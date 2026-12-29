@@ -16,8 +16,10 @@ use camerata_api_types::edits::{Edit, EditField};
 use super::*;
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::SealedReport;
-use crate::report_export::{apply_overlay_under_rules, summary_fingerprint};
+use crate::report_export::overlay::splits::split_subgroup_id;
+use crate::report_export::{apply_overlay_under_rules, summary_fingerprint, ReviewedReport};
 use crate::review_tree::TreeNode;
+use std::collections::BTreeSet;
 
 /// How many packages every build makes.
 const PACKAGES: u64 = 40;
@@ -213,7 +215,15 @@ fn random_report(dice: &mut Dice) -> ScanReport {
         rows.extend(its_rows);
         conventions.push(record);
     }
+    // Half of the packages have a second repository with the same packages in it.
+    let two = dice.roll(2) == 0;
+    for f in (rows.iter_mut()).filter(|f| two && f.rule_id != "SYN-CONVENTION-1") {
+        f.repo = dice.one(&["acme/portal", "acme/shop"]).to_string();
+    }
     let mut report = report_of(rows);
+    if two {
+        report.repos.insert(0, "acme/portal".to_string());
+    }
     report.conventions = conventions;
     let checked = RULES.iter().filter(|_| dice.roll(3) > 0);
     report.provenance.audited_rule_ids = checked.map(|r| r.to_string()).collect();
@@ -305,9 +315,48 @@ fn random_moves(dice: &mut Dice, sealed: &SealedReport, decisions: &[Decision]) 
                 to,
                 seen,
             ));
+            // A text on the group the move makes when no upgrade prints the name.
+            if dice.roll(4) == 0 {
+                let own = split_subgroup_id(&f.group_path[1], to);
+                let field = dice.one(&[
+                    EditField::Summary,
+                    EditField::WhyBusiness,
+                    EditField::WhyTechnical,
+                ]);
+                let was = summary_fingerprint("");
+                moves.push(edit_of(
+                    2000 + moves.len(),
+                    &own,
+                    field,
+                    dice.one(WRITTEN),
+                    was,
+                ));
+            }
         }
     }
     moves
+}
+
+/// Upgrades of one repository that print one name, though nothing a person wrote keeps them apart.
+fn upgrades_of_one_name(reviewed: &ReviewedReport) -> String {
+    let report = reviewed.report();
+    let mut by_name: BTreeMap<(&str, &str), Vec<&TreeNode>> = BTreeMap::new();
+    let groups = report.tree.iter().flat_map(|tree| &tree.nodes);
+    for node in groups.filter(|n| n.id.starts_with("sub:") && n.id.contains(DEP_AUDIT_RULE_ID)) {
+        let rows = report.findings.iter();
+        let inside = rows.filter(|f| node.members.contains(&f.site_key));
+        for repo in inside.map(|f| f.repo.as_str()).collect::<BTreeSet<_>>() {
+            by_name.entry((repo, &node.label)).or_default().push(node);
+        }
+    }
+    let edits = reviewed.applied_edits().iter();
+    let texts: BTreeSet<&str> = edits.map(|e| e.key.as_str()).collect();
+    let has_text = |n: &TreeNode| texts.contains(n.id.as_str());
+    let twice = by_name.into_iter().filter(|(_, nodes)| nodes.len() > 1);
+    let twice = twice.filter(|(_, nodes)| !nodes.iter().any(|n| has_text(n)));
+    twice
+        .map(|(name, nodes)| format!("{} upgrades are named {name:?}\n", nodes.len()))
+        .collect()
 }
 
 /// A text a reviewer writes on a Fix or on a rule of the review tree.
@@ -414,7 +463,8 @@ fn said_of(seed: u64, corpus: &camerata_rules::RuleSet) -> String {
         .problems()
         // That a row still waits for a decision is what the gate asks a reviewer for.
         .filter(|(check, _)| !check.is_missing_decision());
-    messages(&problems.map(|(_, p)| p.clone()).collect::<Vec<_>>())
+    let refused = messages(&problems.map(|(_, p)| p.clone()).collect::<Vec<_>>());
+    refused + &upgrades_of_one_name(&reviewed)
 }
 
 #[tokio::test]

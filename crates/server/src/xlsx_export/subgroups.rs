@@ -143,7 +143,7 @@ pub(crate) struct SubgroupFacts {
     /// The Fix the sub-group is in.
     pub fix_id: String,
     pub label: String,
-    /// Whether a person wrote the label or put a problem in the group ([`ReviewedReport::is_named_by_a_person`]).
+    /// Whether a person wrote the label ([`ReviewedReport::is_named_by_a_person`]).
     pub named_by_a_person: bool,
     pub cause: String,
     /// What the architect reads at the sub-group. Reviewer-only: no client file prints it.
@@ -413,16 +413,22 @@ fn subgroup_facts_with(
                 // (#643), and a package no direct dependency reaches by an override (#828): the
                 // Fix and its worked example say so, from the one producer the row's own Fix and
                 // the Dependencies sheet read. Any other Fix keeps the package upgrade.
-                let ups: Vec<&crate::dep_upgrade_groups::ParentUpgrade> = dep_in_group
+                //
+                // The rows the upgrade is named by say it. What a person moved beside them counts
+                // in what it closes, and gives the example only when those name no version.
+                let (own, beside): (Vec<&DepRow>, Vec<&DepRow>) = dep_in_group
+                    .iter()
+                    .partition(|d| !reviewed.stands_beside_its_upgrade(&d.facts.site_id));
+                let ups: Vec<&crate::dep_upgrade_groups::ParentUpgrade> = own
                     .iter()
                     .filter_map(|d| d.parent_upgrade.as_ref())
                     .collect();
-                let overrides: Vec<&crate::dep_upgrade_groups::OverrideUpgrade> = dep_in_group
+                let overrides: Vec<&crate::dep_upgrade_groups::OverrideUpgrade> = own
                     .iter()
                     .filter_map(|d| d.override_upgrade.as_ref())
                     .collect();
-                let all_via = ups.len() == dep_in_group.len();
-                let all_override = overrides.len() == dep_in_group.len();
+                let all_via = ups.len() == own.len();
+                let all_override = overrides.len() == own.len();
                 let dependency_fix = all_via
                     .then(|| crate::dep_upgrade_groups::parent_upgrade_fix(&ups))
                     .flatten()
@@ -435,7 +441,8 @@ fn subgroup_facts_with(
                 // How many advisories the upgrade closes, and whether to read the release notes first
                 // (#1609): the sentences the review screen shows, from the same producer.
                 let upgrade = crate::dep_upgrade_groups::Upgrade::of(
-                    dep_in_group.iter().filter_map(|d| d.upgrade_row.as_ref()),
+                    own.iter().filter_map(|d| d.upgrade_row.as_ref()),
+                    beside.iter().filter_map(|d| d.upgrade_row.as_ref()),
                 );
                 // A Fix whose every row is an override row has one sentence, the highest fixed
                 // version: its worked example states that one, not whichever row sorts first
@@ -443,24 +450,30 @@ fn subgroup_facts_with(
                 let override_example = all_override
                     .then(|| crate::dep_upgrade_groups::override_fix(&overrides))
                     .flatten();
+                let to_reach = |package: &str| {
+                    let moved = upgrade.as_ref().and_then(|u| u.move_of(package));
+                    moved.and_then(|m| m.to.as_deref())
+                };
                 let example = override_example
                     .or_else(|| {
-                        dep_in_group.iter().find_map(|d| {
+                        own.iter().chain(&beside).find_map(|d| {
                             match (&d.parent_upgrade, &d.override_upgrade) {
                                 (Some(up), _) => {
                                     crate::dep_upgrade_groups::parent_upgrade_fix(&[up])
                                 }
-                                (None, Some(o)) => crate::dep_upgrade_groups::override_fix(&[o]),
+                                (None, Some(o)) => to_reach(&o.package)
+                                    .map(|v| {
+                                        crate::dep_upgrade_groups::override_label(&o.package, v)
+                                    })
+                                    .map(|label| format!("{label}."))
+                                    .or_else(|| crate::dep_upgrade_groups::override_fix(&[o])),
                                 // The version of the Fix's name, which fixes every advisory of
                                 // the package, and never one row's own.
                                 (None, None) => {
                                     let (package, _) =
                                         d.package.rsplit_once('@').unwrap_or((&d.package, ""));
-                                    upgrade
-                                        .as_ref()
-                                        .and_then(|u| u.move_of(package))
-                                        .and_then(|m| m.to.as_ref())
-                                        .or(d.fixed_version.as_ref())
+                                    to_reach(package)
+                                        .or(d.fixed_version.as_deref())
                                         .map(|v| format!("Upgrade {} to >= {v}.", d.package))
                                 }
                             }

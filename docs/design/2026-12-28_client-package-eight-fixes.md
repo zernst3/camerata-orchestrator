@@ -181,6 +181,11 @@ These sentences keep their words and stand in fewer or other places:
 | Two leftovers of cut advice | "change only those: marshmallow." in Python without Django, and a half list for Ruby in a Rails app | Repair them in the next change of `fix_fit.rs`. Nothing wrong is said, the text only reads badly |
 | A task that depends on the order of the rows | A group of mixed rules without a leading row takes its name from the first row, for an inspection that never went through the grouping | Older than this change. Give it a change of its own |
 | A client's name with a backtick | The check of the text style refuses the package, as it did before this work | Leave it. No real name has one |
+| A moved problem after the upgrade got another name | A problem is moved to an upgrade by its name. When a rescan raises the version, or a ruling is taken back, the problem stands beside the upgrade under the old name | Save which upgrade was meant, not only its name. It changes what a move stores, so give it a change of its own |
+| A decision on a fix with problems in two repositories | The fix of one repository has an id of its own. A decision on it does not keep a group a reviewer made with problems of both | Look for the ids of each repository too |
+| An upgrade with nothing of its own left | All its advisories are ruled out or moved away and only the problem of another package is in it. That problem goes back to the upgrade of its own package. When there is none, the upgrade takes the name of that package. The name the reviewer chose is gone either way | Keep. The chosen name would name an advisory that was ruled out. A reviewer can still give the group a name of their own |
+| An upgrade with another package in it | The name and the instruction speak of the package the upgrade was made for. The other package counts in "closes 3 advisories" and is listed with its places, no line names it | A line on the second package would help. It is a new sentence, so it needs the owner |
+| One name in two repositories, for other rules | Only the upgrades of dependencies are kept apart by repository. A group of any other rule can hold problems of several repositories, so one name is one group there | Keep. Those groups are made across repositories on purpose |
 
 ## 5. Rules whose own text holds a gap
 
@@ -258,14 +263,22 @@ The branch `claude/package-on-rescan` holds this work and the rescan work (`fix/
 
 **Three things only the two together showed:**
 
-- **Two upgrades with one name.** The rescan work puts a problem that a reviewer moves to a printed name into the group of that name. This work names an upgrade by the advisories that are left after the rulings, which happens later. A problem moved to such a name made a second upgrade beside the first. The two are one fix now, unless a decision was made on the group itself.
-- **A group with the problem of another package.** No name of the engine fits an upgrade once a person moved another package's problem into it. The gate no longer compares that name.
+- **Two upgrades with one name.** The rescan work puts a problem that a reviewer moves to a printed name into the group of that name. This work names an upgrade by the advisories that are left after the rulings, which happens later. A problem moved to such a name made a second upgrade beside the first. The two are one fix now, unless a decision was made on the group itself or a text was written on it.
+- **A group with the problem of another package.** The upgrade keeps the name of the package it was made for, and its instruction speaks of the same one. The gate compares the two.
 - **A rule with nothing to report.** After a rescan more rules stand as "Nothing to report, not counted as clean" on the Rules checked sheet. The scorecard counted them as "with something reported". It names them on their own now, sentence 23 under "Changed after the review".
 
 The random packages also hold rescans now: conventions counted in the earlier inspection, questions the earlier inspection asked and advisories moved to a name the review shows. They found one more package the gate refused wrongly, with a fix a reviewer began with "Flagged as".
 
-**Recorded outputs.** In `count_surfaces` the fingerprint of the workbook changes, and the PDF data holds one number more: how many critical tasks are marked First. No count changes. In `export_faults/900.txt` four places in the workbook move by two. The number of fix texts in the tests is 40.
+**What the review of the joined branch changed.** All three sit where the move of a reviewer meets the new way upgrades get their names:
 
-**What ran on the joined state.** Formatting, clippy for the whole workspace and for the app with its review feature, all library tests of the server (without the test of 30,000 places), all integration test files of the server and the CLI, the tests of the other crates and of the app, 1,000 random packages with none refused. The first pages of the PDF were looked at as pictures, with all critical tasks First.
+- **The name of an upgrade.** It comes from the advisories that are left of what the upgrade was made for. A problem of another package moved into it no longer decides the name, and an advisory that was ruled out never does. "What to do" is worked out from the same rows, so the gate compares the name with it again. Only a group an older version stored with several upgrades in it is still left out, once a person moved something there.
+- **Two repositories.** The name of an upgrade does not say its repository. A move now looks in the repository of the problem only. When no upgrade there has the name, the problem gets a group of its own.
+- **A text on a group.** A summary or a reason a reviewer wrote on a group keeps the group, as a decision on it does. Before, the text was in no file after the group was joined. A text that was taken back keeps nothing.
 
-**What did not run.** What part 10 names, and the click-through tests of the app on the joined state. The small sentence "Start with the ones marked First." was read in the PDF data, not looked at in a picture.
+The random packages now have two repositories in half of the cases, with moves between their upgrades and texts on the groups that makes. They also check that no repository has two upgrades of one name, unless a person wrote on one. That found one more case: a problem moved into an upgrade whose own advisories were all ruled out made a second upgrade of its package. It goes back to the first now, unless a decision or a text holds the group.
+
+The newest state of the rescan work is in too (another call of the same address settles no earlier difference). No sentence a client reads is new.
+
+**Recorded outputs.** The repairs after the review change none. Before that, in `count_surfaces` the fingerprint of the workbook changes, and the PDF data holds one number more: how many critical tasks are marked First. No count changes. In `export_faults/900.txt` four places in the workbook move by two. The number of fix texts in the tests is 40.
+
+**What ran on the joined state.** The full run after the last repairs is not finished yet.

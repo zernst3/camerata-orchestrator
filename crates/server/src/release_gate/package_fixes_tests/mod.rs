@@ -23,6 +23,7 @@ mod contradictions_said;
 mod estimates;
 mod first_page;
 mod large;
+mod moved_upgrades;
 mod order;
 mod pdf_pages;
 mod questions;

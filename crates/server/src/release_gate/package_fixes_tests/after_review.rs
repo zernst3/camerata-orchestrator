@@ -45,7 +45,7 @@ fn page_two_and_the_three_things_say_nothing_a_text_denies() {
 
 // ── the name of an upgrade ────────────────────────────────────────────────────────────────
 
-fn advisory(id: &str, fixed: &str) -> Finding {
+pub(super) fn advisory(id: &str, fixed: &str) -> Finding {
     let mut f = row(DEP_AUDIT_RULE_ID, "package-lock.json", 0, "high", id);
     f.snippet = "lodash@4.17.0".to_string();
     f.captures.insert("advisory".to_string(), id.to_string());
@@ -102,7 +102,7 @@ fn a_saved_name_with_another_version_is_written_again() {
 }
 
 /// The reviewer moves `f` to the group `name`.
-fn moved_to(name: &str, f: &Finding) -> Edit {
+pub(super) fn moved_to(name: &str, f: &Finding) -> Edit {
     Edit {
         id: format!("edit-{}", f.site_key),
         key: f.site_key.clone(),
