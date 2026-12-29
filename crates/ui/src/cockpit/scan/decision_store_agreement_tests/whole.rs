@@ -329,6 +329,50 @@ async fn a_decision_that_was_taken_back_on_its_way_gives_way() {
     assert_eq!(server.holds(FIRST), (None, 0));
 }
 
+/// The same for a group decision, whose rows go back to Unresolved: its line says that it was not
+/// stored.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_group_decision_that_was_taken_back_on_its_way_says_that_it_was_not_stored() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    a_waiting_group(&mut screen, &server).await;
+    server.with(|held| {
+        held.taken_back_before = true;
+        held.takes_no_group = false;
+    });
+    let said = format!("on 2 rows was not stored. {TAKEN_BACK_BEFORE_MESSAGE}");
+    screen.until("the line", |html| html.contains(&said)).await;
+    table_reads(&mut screen, 2, 2).await;
+    assert_eq!(server.holds(FIRST), (None, 0));
+}
+
+/// A group decision whose answer was lost, taken back in another window before this one knows that
+/// it was stored: the rows go back to Unresolved here, and the reviewer hears why.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_group_decision_taken_back_elsewhere_after_a_lost_answer_is_said() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+    let mut screen = Mounted::mount_app(project);
+    table_reads(&mut screen, 2, 2).await;
+    group_prompt(&mut screen, FIRST).await;
+    server.with(|held| held.lose_an_answer = true);
+    // The store is not read here before the other window has taken it back.
+    server.store_answers.send_replace(false);
+    screen.click(PROMPT_COMMIT);
+    until_server(&mut screen, "the group", || server.holds(SECOND).1 == 1).await;
+    server.with(|held| {
+        for record in &mut held.records {
+            record.revoked_at = Some("2026-12-22T10:00:00Z".to_string());
+        }
+    });
+    server.store_answers.send_replace(true);
+    let said = "was stored and then taken back elsewhere. Decide again if you do not agree.";
+    screen.until("the line", |html| html.contains(said)).await;
+    table_reads(&mut screen, 2, 2).await;
+    assert_eq!(server.holds(FIRST), (None, 1), "not stored again");
+}
+
 /// Two lines: the second one moves up when the first is taken back. A double press takes back the
 /// first one only.
 #[tokio::test(flavor = "current_thread")]

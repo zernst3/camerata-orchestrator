@@ -367,3 +367,29 @@ async fn accept_takes_one_text_and_escape_leaves_the_box_alone() {
     assert_eq!(accepted.len(), 1);
     assert!(texts.contains(&accepted[0].shown.as_str()) && accepted[0].new.is_none());
 }
+
+/// Save is for a changed text: with the same words, or none, there is nothing to store, and the
+/// place would count as looked at.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn save_is_off_until_the_text_says_something_else() {
+    let server = server(json(&waiting(&["One compliance."])), json(&waiting(&[]))).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = window_open(&server).await;
+    page.click(control::EDIT);
+    page.until("the text box", |h| h.contains("export-words-input"))
+        .await;
+    for (text, off) in [
+        ("One compliance.", true),
+        (" One compliance. ", true),
+        ("  ", true),
+        ("One review.", false),
+    ] {
+        page.type_text(control::INPUT, text);
+        page.pump(100).await;
+        let html = dioxus_ssr::render(&page.vdom);
+        let save = &html[html.find("export-words-save").expect("Save")..];
+        let save = &save[..save.find('>').expect("its end")];
+        assert_eq!(save.contains("disabled"), off, "{text:?}: {save}");
+    }
+}

@@ -311,3 +311,67 @@ async fn yes_and_no_take_one_click_of_a_double_click() {
         assert!(html[from..to].contains("data-one-click"), "{mark}");
     }
 }
+
+/// A refused answer leaves the card as it was before: the same Yes goes out on the next press, or
+/// the reviewer could answer no card any more.
+#[tokio::test(flavor = "current_thread")]
+async fn after_a_refused_yes_the_card_can_be_answered_again() {
+    let (mut on, [first, next, _]) = three_cards().await;
+    *on.writes.refuse.borrow_mut() = Some("The project is locked.".to_string());
+    on.page.click(ENGINE_YES);
+    on.page
+        .until("the refusal", |h| h.contains("The project is locked."))
+        .await;
+    assert!(on.written().is_empty());
+    *on.writes.refuse.borrow_mut() = None;
+    on.page.click(ENGINE_YES);
+    on.page.pump(300).await;
+    let written = on.written();
+    let [Written::EngineVerdict(key, answer)] = written.as_slice() else {
+        panic!("one answer: {written:?}");
+    };
+    assert_eq!((key, answer.right), (&first.site_key, true));
+    assert_eq!(on.card(), some(&next));
+}
+
+/// "Duplicate of another row" offers the rows of the group to merge into, read for this card, and
+/// no other answer reads them.
+#[tokio::test(flavor = "current_thread")]
+async fn a_duplicate_can_be_merged_into_a_row_of_its_group() {
+    let mut data = dataset_base();
+    let sampled = data.engine.cards.iter().position(|c| {
+        let node = &c.site.group_path[2];
+        data.node_rows
+            .iter()
+            .any(|(id, at)| id == node && at.len() > 1)
+    });
+    let card = data
+        .engine
+        .cards
+        .swap_remove(sampled.expect("a card of a group"));
+    let (node, own) = (card.site.group_path[2].clone(), card.site.site_key.clone());
+    let others: Vec<String> = data
+        .rows
+        .iter()
+        .filter(|r| r.group_path.last() == Some(&node) && r.site_key != own)
+        .map(|r| r.site_key.clone())
+        .collect();
+    assert!(!others.is_empty());
+    data.engine.cards = vec![card];
+    data.engine.cards[0].verdict = None;
+    let mut on = Page::over(data, None).await;
+    on.page.click(&format!("chip:{ENGINE_CHIP}"));
+    on.page.until("the card", |h| h.contains(ENGINE_NO)).await;
+    on.page.click(ENGINE_NO);
+    on.page.pump(100).await;
+    on.page.click("engine-wrong-3");
+    let html = on
+        .page
+        .until("the rows", |h| {
+            h.contains("Pick the row this one duplicates")
+        })
+        .await;
+    for key in &others {
+        assert!(html.contains(&format!("<option value=\"{key}\"")), "{key}");
+    }
+}

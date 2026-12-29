@@ -269,6 +269,44 @@ pub(crate) async fn to_its_end<T: 'static>(
 mod tests {
     use super::*;
 
+    /// The Rescan card reads this when its run is over: a run that failed, or that the server does
+    /// not know any more, is said with its reason, and no other one is called a failure.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_run_without_a_result_says_why_only_when_it_failed_or_is_gone() {
+        use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+        let job = |status: &str, project: &str, message: Option<&str>| {
+            serde_json::json!({
+                "job": { "status": status, "project_id": project, "message": message }
+            })
+        };
+        let silent = "it failed, and the server did not say why.";
+        for (answer, why) in [
+            (
+                job("failed", "p1", Some("The key is out.")),
+                Some("The key is out."),
+            ),
+            (job("failed", "p1", None), Some(silent)),
+            (job("done", "p1", Some("All parts ran.")), None),
+            (job("cancelled", "p1", Some("You stopped it.")), None),
+            (job("running", "p1", None), None),
+            (
+                job("failed", "p2", Some("Of another project.")),
+                Some(JOB_GONE_MESSAGE),
+            ),
+            (serde_json::Value::Null, Some(JOB_GONE_MESSAGE)),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(path("/api/onboard/audit/job/j1"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&answer))
+                .mount(&server)
+                .await;
+            let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+            let job = AuditJob::new(&AppFolder::default(), "p1", "j1");
+            assert_eq!(job.why_no_result().await.as_deref(), why, "{answer}");
+        }
+    }
+
     /// A server that answers the window's first look and nothing after it. Each way to start an
     /// inspection stops waiting for it and says so, so Start does not stay off for good.
     #[tokio::test(flavor = "current_thread")]
