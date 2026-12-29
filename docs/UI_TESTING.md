@@ -296,7 +296,9 @@ that acts, before the app's listeners see it, and the test fails naming it; so a
 under a press can make a test fail but never makes the app act on the wrong thing. Once the pointer
 is on the target, a re-draw that removes it with no copy in its place and leaves something that acts
 under the pointer fails the test too, naming that thing; the harness does not guess which element
-was meant. To see a test hold on a loaded machine, run it with `CAMERATA_CLICK_CPU_SLOWDOWN=6`:
+was meant. `CAMERATA_CLICK_PICTURES=<folder>` writes the pictures a test takes for people
+(`Stack::picture`); no test compares them. To see a test hold on a loaded machine, run it with
+`CAMERATA_CLICK_CPU_SLOWDOWN=6`:
 every page then runs six times slower than the machine can (Chrome's own CPU throttling, over the
 DevTools protocol).
 

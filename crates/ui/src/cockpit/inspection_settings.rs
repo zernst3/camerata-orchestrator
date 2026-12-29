@@ -28,6 +28,9 @@ use camerata_ui_core::inspection_settings::{
 use camerata_ui_core::models::ModelsResp;
 use dioxus::prelude::*;
 
+use super::scan::WRITES_WAIT;
+use super::settings_overlay::{HeardLater, SettingsDoor};
+use super::tree::{run_to_the_end_of, WritesOut};
 use super::ProjectView;
 use crate::server_line::sent;
 
@@ -177,6 +180,9 @@ pub(crate) struct InspectionSettingsViewProps {
     /// Bumped after a refused write so a select that showed the refused pick is built fresh.
     #[props(default)]
     pub epoch: u32,
+    /// Who hears of a setting that is stored after this has closed.
+    #[props(default)]
+    pub later: Option<HeardLater>,
     pub on_event: EventHandler<InspectionEvent>,
 }
 
@@ -330,11 +336,13 @@ pub(crate) fn InspectionSettingsView(props: InspectionSettingsViewProps) -> Elem
             super::rules::BackendEditor {
                 project: project.clone(),
                 disabled: run_locked,
+                later: props.later.clone(),
                 on_changed: move |backend| on_event.call(InspectionEvent::BackendSaved(backend)),
             }
             super::rules::ClientEngagementEditor {
                 project: project.clone(),
                 disabled: run_locked,
+                later: props.later.clone(),
                 on_changed: move |(engagement, opt_in)| {
                     on_event.call(InspectionEvent::EngagementSaved(engagement, opt_in));
                 },
@@ -343,6 +351,7 @@ pub(crate) fn InspectionSettingsView(props: InspectionSettingsViewProps) -> Elem
                 project_id: project.id.clone(),
                 initial: project.scan_exclusions.clone(),
                 disabled: run_locked,
+                later: props.later.clone(),
                 on_saved: move |list| on_event.call(InspectionEvent::ExclusionsSaved(list)),
             }
             if let Some(line) = conflict {
@@ -399,9 +408,13 @@ pub(crate) fn InspectionSettingsHost(
     project_id: String,
     #[props(default)] run_in_flight: bool,
     #[props(default)] on_changed: Option<EventHandler<ProjectView>>,
+    /// The way to the page for a change that is stored after the settings have closed.
+    #[props(default)]
+    door: Option<SettingsDoor>,
     #[props(default)] api: InspectionApi,
 ) -> Element {
     let app_folder = use_app_folder_copy();
+    let writes = try_use_context::<WritesOut>();
     let mut project = use_signal(|| None::<ProjectView>);
     let mut load_failed = use_signal(|| false);
     let mut saving = use_signal(|| false);
@@ -415,7 +428,12 @@ pub(crate) fn InspectionSettingsHost(
     use_future(move || {
         let api = load_api.clone();
         let id = load_id.clone();
+        let writes = writes.clone();
         async move {
+            // A change that was sent just before the settings closed may still be on its way.
+            if let Some(writes) = writes {
+                writes.over(&id, WRITES_WAIT).await;
+            }
             match api.0.project(&id).await {
                 Some(p) => project.set(Some(p)),
                 None => load_failed.set(true),
@@ -460,31 +478,44 @@ pub(crate) fn InspectionSettingsHost(
                 write_id.clone()
             };
             let api = write_api.clone();
-            spawn(async move {
-                saving.set(true);
-                save_error.set(None);
-                saved.set(None);
-                match api
-                    .0
-                    .set_step(&app_folder(), &id, stage.step_key(), value.trim())
-                    .await
-                {
-                    Ok(updated) => {
-                        project.set(Some(updated.clone()));
-                        saved.set(Some(stage));
-                        if let Some(on_changed) = on_changed {
-                            on_changed.call(updated);
+            let folder = app_folder();
+            let toasts = try_consume_context::<Signal<Vec<crate::toast::Toast>>>();
+            saving.set(true);
+            save_error.set(None);
+            saved.set(None);
+            run_to_the_end_of(
+                &id.clone(),
+                async move {
+                    let step = stage.step_key();
+                    api.0.set_step(&folder, &id, step, value.trim()).await
+                },
+                move |answer| {
+                    match answer {
+                        Ok(updated) => {
+                            project.set(Some(updated.clone()));
+                            saved.set(Some(stage));
+                            if let Some(on_changed) = on_changed {
+                                on_changed.call(updated);
+                            }
+                        }
+                        Err(failure) => {
+                            save_error.set(Some(save_failure_line(stage, &failure)));
+                            // The select shows the refused pick; build it fresh so it shows what
+                            // the project still holds.
+                            epoch += 1;
                         }
                     }
-                    Err(failure) => {
-                        save_error.set(Some(save_failure_line(stage, &failure)));
-                        // The select shows the refused pick; build it fresh so it shows what the
-                        // project still holds.
-                        epoch += 1;
+                    saving.set(false);
+                },
+                move |answer| match (answer, door, toasts) {
+                    (Ok(updated), Some(door), _) => door.stored_later(current, |_| updated),
+                    (Err(failure), _, Some(toasts)) => {
+                        let why = save_failure_line(stage, &failure);
+                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
                     }
-                }
-                saving.set(false);
-            });
+                    _ => {}
+                },
+            );
         }
     });
 
@@ -504,9 +535,14 @@ pub(crate) fn InspectionSettingsHost(
             }
         };
     };
+    let later = door.map(|door| HeardLater {
+        door,
+        then: current.clone(),
+    });
     rsx! {
         InspectionSettingsView {
             project: current,
+            later,
             models,
             models_loading,
             run_in_flight,

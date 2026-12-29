@@ -24,6 +24,9 @@ use super::top_bar::NavHere;
 pub(crate) const KEEPS_ESC: &str = "keeps";
 /// On a search box: Esc is the box's while there is text in it.
 pub(crate) const KEEPS_ESC_WITH_TEXT: &str = "with-text";
+/// On a frame whose fields have no use for Esc: the press goes on. The field is let go of first,
+/// because some save what was typed only when they are left.
+pub(crate) const PASSES_ESC: &str = "passes";
 
 /// The page's half. It never stops or changes an event.
 const ESC_JS: &str = r#"
@@ -44,11 +47,13 @@ const ESC_JS: &str = r#"
             if (e.key !== "Escape" || e.repeat || e.isComposing) return;
             if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
             var at = document.activeElement;
-            var text = "elsewhere";
+            var text = "elsewhere", leave = null;
             if (at && at.closest && at.closest('[data-esc="keeps"]')) text = "keeps";
             else if (typedIn(at)) {
-                var empties = at.getAttribute("data-esc") === "with-text";
-                text = empties && at.value === "" ? "passes" : "keeps";
+                var said = at.closest("[data-esc]");
+                var how = said ? said.getAttribute("data-esc") : "";
+                if (how === "passes") leave = at;
+                text = leave || (how === "with-text" && at.value === "") ? "passes" : "keeps";
             }
             var windows = Array.prototype.slice.call(document.querySelectorAll(
                 '.rule-modal-overlay, .deep-export-modal-overlay, [aria-modal="true"]'));
@@ -63,7 +68,10 @@ const ESC_JS: &str = r#"
                 screen: page ? page.getAttribute("data-screen") : ""
             };
             // After the handlers of the page: a window that closes itself is gone by then.
-            setTimeout(function () { window.__camerataEscSend(press); }, 0);
+            setTimeout(function () {
+                if (leave && document.activeElement === leave) leave.blur();
+                window.__camerataEscSend(press);
+            }, 0);
         }, true);
     }
     await new Promise(function () {});

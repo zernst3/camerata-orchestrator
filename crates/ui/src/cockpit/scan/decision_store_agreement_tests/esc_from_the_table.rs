@@ -171,7 +171,9 @@ async fn settings_open_by_gear_by_s_and_by_link() {
         page.click(OVERLAY_BACK);
         page.until("the page alone", |html| !html.contains(SETTINGS))
             .await;
-        assert_eq!(focused().as_deref(), Some(way_in));
+        // Or to the next one that is there, when the change took that one away.
+        let back = focused().unwrap_or_default();
+        assert_eq!(back.split(" or ").next(), Some(way_in), "{back}");
     }
 }
 

@@ -7,8 +7,8 @@
 
 use dioxus::prelude::*;
 
-use super::esc::EscLayer;
-use super::viewer::{focus_element, focus_element_in_place, focus_when_there};
+use super::esc::{EscLayer, PASSES_ESC};
+use super::viewer::{focus_element, focus_first_there, focus_when_there};
 
 /// The id of **Back**, the last stop of the keyboard in the frame.
 pub(crate) const OVERLAY_BACK: &str = "overlay-back";
@@ -25,6 +25,10 @@ pub(crate) fn Overlay(
     title: String,
     /// The id of what opened it: the keyboard goes back there.
     opened_by: String,
+    /// Where the keyboard goes when that is not there any more, the first of these that is: what
+    /// was changed here can take away the button that led here.
+    #[props(default)]
+    or_to: Vec<&'static str>,
     /// What the keyboard goes on to from the frame, as soon as it is there.
     #[props(default)]
     first: Option<String>,
@@ -38,12 +42,24 @@ pub(crate) fn Overlay(
             focus_when_there(first);
         }
     });
-    use_drop(move || focus_element_in_place(&opened_by));
+    use_drop(move || {
+        let ids: Vec<&str> = std::iter::once(opened_by.as_str()).chain(or_to).collect();
+        focus_first_there(&ids, false);
+    });
+    // Text marked with the mouse from inside to the outside ends in a click on the backdrop, which
+    // is no press on it.
+    let mut pressed_inside = use_hook(|| CopyValue::new(false));
     rsx! {
         div {
             class: "rule-modal-overlay nav-overlay",
             "data-overlay": slug,
-            onclick: move |_| close.call(()),
+            "data-esc": PASSES_ESC,
+            onmousedown: move |_| pressed_inside.set(false),
+            onclick: move |_| {
+                if !pressed_inside.replace(false) {
+                    close.call(());
+                }
+            },
             section {
                 id: OVERLAY_PANEL,
                 class: "nav-overlay-panel",
@@ -51,6 +67,10 @@ pub(crate) fn Overlay(
                 "aria-modal": "true",
                 "aria-label": "{title}",
                 tabindex: "-1",
+                onmousedown: move |e| {
+                    pressed_inside.set(true);
+                    e.stop_propagation();
+                },
                 onclick: move |e| e.stop_propagation(),
                 // A window like the others: `Layer::Overlay` is for one the navigation itself holds.
                 EscLayer { on_close: close }
@@ -108,6 +128,7 @@ mod tests {
                     slug: "inspection-settings",
                     title: "Settings",
                     opened_by: DOOR,
+                    or_to: vec!["the-page"],
                     on_close: move |()| open.set(false),
                     p { "inside" }
                 }
@@ -139,6 +160,10 @@ mod tests {
         page.click(OVERLAY_BACK);
         page.until("the page alone", |h| !h.contains("inside"))
             .await;
-        assert_eq!(went_to(), [DOOR], "and goes back to what opened it");
+        assert_eq!(
+            went_to(),
+            [format!("{DOOR} or the-page")],
+            "and goes back to what opened it, or on to the page"
+        );
     }
 }

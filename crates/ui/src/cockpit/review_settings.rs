@@ -22,12 +22,13 @@ use camerata_api_types::review_view::{
 use camerata_ui_core::review_settings::{
     budget_line, effect_sentence, field_action, field_hint, formula_apply_state,
     preview_is_current, preview_request, reason_choices, reason_label, reason_locked, reasons_note,
-    revert_field, sample_apply_state, sample_hint, sample_size, toggle_reason, ApplyState, Field,
-    FieldAction, SettingsDraft, SettingsEvent,
+    sample_apply_state, sample_hint, sample_size, toggle_reason, ApplyState, Field, FieldAction,
+    SettingsDraft, SettingsEvent,
 };
 use dioxus::prelude::*;
 
 use super::kept_forms::{use_field, Field as KeptField, NotSavedLine};
+use super::settings_overlay::SettingsDoor;
 use super::tree::{run_to_the_end, LeftBehind};
 
 use camerata_ui::review_io::{ReviewApi, ReviewWrites};
@@ -265,7 +266,7 @@ pub(crate) async fn save_sample(
 }
 
 #[derive(Clone, PartialEq, Props)]
-pub struct ReviewSettingsHostProps {
+pub(crate) struct ReviewSettingsHostProps {
     /// Reads and writes of the project's review settings.
     pub api: ReviewApi,
     /// Whose they are. What is typed and not applied is kept for it; blank keeps nothing.
@@ -277,12 +278,15 @@ pub struct ReviewSettingsHostProps {
     /// Called once the line has been re-marked, with the outcome, so the shell can reload the
     /// queue and show "No model call was made".
     pub on_applied: EventHandler<EscalationBudgetOutcome>,
+    /// The way to the page for a formula that is stored after the settings have closed.
+    #[props(default)]
+    pub door: Option<SettingsDoor>,
 }
 
 /// The host: loads the settings through the source, keeps the draft, previews the line on the
 /// server as the formula is typed, and applies.
 #[component]
-pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
+pub(crate) fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
     let mut view = use_signal(|| None::<SettingsData>);
     let mut load_error = use_signal(|| None::<String>);
     let kept = use_field(
@@ -319,6 +323,7 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
     let run_in_flight = props.run_in_flight;
     let source = props.api.clone();
     let on_applied = props.on_applied;
+    let door = props.door;
     let handler = EventHandler::new(move |event: SettingsEvent| {
         let (Some(current_view), Some(current)) = (view(), draft()) else {
             return;
@@ -388,12 +393,8 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                             saving,
                             save_error,
                             on_applied,
+                            door,
                         );
-                    }
-                    FieldAction::Revert => {
-                        let next = revert_field(&current, &current_view, field);
-                        request_preview(&source, &current_view, &next, view, draft, preview);
-                        draft.set(Some(next));
                     }
                     FieldAction::Nothing => {}
                 }
@@ -410,6 +411,7 @@ pub fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                     saving,
                     save_error,
                     on_applied,
+                    door,
                 );
             }
         }
@@ -485,12 +487,14 @@ fn apply(
     mut saving: Signal<bool>,
     mut save_error: Signal<Option<String>>,
     on_applied: EventHandler<EscalationBudgetOutcome>,
+    door: Option<SettingsDoor>,
 ) {
     let mut draft = kept.text;
     let source = source.clone();
     saving.set(true);
     save_error.set(None);
     let left = LeftBehind::here();
+    let toasts = try_consume_context();
     let sample = current.sample.clone();
     run_to_the_end(
         async move {
@@ -520,7 +524,10 @@ fn apply(
             }
             saving.set(false);
         },
-        move |applied| left.hear(SETTINGS, applied.map(|_| ())),
+        move |applied| match (applied, door) {
+            (Ok((outcome, _)), Some(door)) => door.formula_applied(toasts, outcome),
+            (applied, _) => left.hear(SETTINGS, applied.map(|_| ())),
+        },
     );
 }
 

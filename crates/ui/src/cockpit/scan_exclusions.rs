@@ -6,7 +6,10 @@
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
+use super::inspection_settings::InspectionEvent;
 use super::kept_forms::{use_field, NotSavedLine};
+use super::settings_overlay::HeardLater;
+use super::tree::{run_to_the_end_of, LeftBehind};
 use crate::server_line::sent;
 
 /// The html id of the list's text box and of its Save button, so a test drives the real controls.
@@ -132,6 +135,9 @@ pub(super) fn ScanExclusionsEditor(
     /// Told the saved list after each successful save.
     #[props(default)]
     on_saved: Option<EventHandler<Vec<String>>>,
+    /// Who hears of it when it is stored after the settings have closed.
+    #[props(default)]
+    later: Option<HeardLater>,
     /// Locked while a run is in flight.
     #[props(default)]
     disabled: bool,
@@ -169,8 +175,8 @@ pub(super) fn ScanExclusionsEditor(
     use_effect(move || {
         if let Some((id, list)) = LATEST_EXCLUSIONS() {
             if id == watched {
-                let dirty = patterns_of(&text.peek()) != *base.peek();
-                if dirty {
+                let typed = patterns_of(&text.peek());
+                if typed != *base.peek() && typed != list {
                     if list != *base.peek() {
                         pending.set(Some(list));
                     }
@@ -185,36 +191,52 @@ pub(super) fn ScanExclusionsEditor(
     let save = move |_| {
         let patterns = patterns_of(&text());
         let based_on = base();
-        let pid = pid.clone();
-        let pid_for_publish = pid.clone();
+        let (pid, folder, later) = (pid.clone(), app_folder(), later.clone());
+        let (published, left) = (pid.clone(), LeftBehind::here());
+        let typed = text();
         saving.set(true);
         saved.set(false);
         error.set(None);
-        spawn(async move {
-            match save_scan_exclusions(&app_folder(), &pid, &patterns, &based_on).await {
+        let published_later = published.clone();
+        run_to_the_end_of(
+            &pid.clone(),
+            async move { save_scan_exclusions(&folder, &pid, &patterns, &based_on).await },
+            move |answer| {
+                match answer {
+                    Ok(done) => {
+                        let list = done.list;
+                        show(list.clone());
+                        pending.set(None);
+                        publish_exclusions(&published, list.clone());
+                        unmatched.set(done.unmatched);
+                        unchecked.set(done.unchecked);
+                        saved.set(true);
+                        if let Some(on_saved) = on_saved {
+                            on_saved.call(list);
+                        }
+                    }
+                    Err(refused) => {
+                        // The list the server holds now (not a possibly stale shared copy) is
+                        // what "Reload" shows.
+                        if let Some(current) = refused.current {
+                            pending.set(Some(current));
+                        }
+                        error.set(Some(refused.message));
+                    }
+                }
+                saving.set(false);
+            },
+            move |answer| match answer {
                 Ok(done) => {
-                    let list = done.list;
-                    show(list.clone());
-                    pending.set(None);
-                    publish_exclusions(&pid_for_publish, list.clone());
-                    unmatched.set(done.unmatched);
-                    unchecked.set(done.unchecked);
-                    saved.set(true);
-                    if let Some(on_saved) = on_saved {
-                        on_saved.call(list);
+                    field.stored_as(&typed, done.list.join("\n"));
+                    publish_exclusions(&published_later, done.list.clone());
+                    if let Some(later) = later {
+                        later.stored(&InspectionEvent::ExclusionsSaved(done.list));
                     }
                 }
-                Err(refused) => {
-                    // The list the server holds now (not a possibly stale shared copy) is what
-                    // "Reload" shows.
-                    if let Some(current) = refused.current {
-                        pending.set(Some(current));
-                    }
-                    error.set(Some(refused.message));
-                }
-            }
-            saving.set(false);
-        });
+                Err(refused) => left.hear(EXCLUSIONS_LABEL, Err(refused.message)),
+            },
+        );
     };
     rsx! {
         div { class: "tier-map-editor scan-exclusions-editor",

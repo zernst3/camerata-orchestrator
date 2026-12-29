@@ -3,7 +3,8 @@
 use super::package_place::PackageSave;
 use super::running_export::{use_reread_after_a_refusal, use_saved_id};
 use super::*;
-use crate::cockpit::settings_overlay::OpenTheSetting;
+use crate::cockpit::kept_forms::{use_field, NotSavedLine};
+use crate::cockpit::settings_overlay::{OpenTheSetting, CLIENT_NAME};
 use camerata_ui_core::export_progress::Running;
 
 /// The `inspection` query of an export request: the opened inspection's id (#790), or nothing
@@ -312,37 +313,65 @@ pub(super) fn ClientNameField(
 ) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut name = use_signal(|| initial.clone());
-    let blank = name().trim().is_empty();
+    // A name that was typed and is not saved is there again when the field is back.
+    let field = use_field(&project_id, "client-name", || initial.clone());
+    let mut name = field.text;
+    // The name that is on its way to the server.
+    let mut sending = use_signal(|| None::<String>);
+    let blank = name.read().trim().is_empty();
+    // When the field is left after an edit, and when it is left again after a refusal.
+    let save = use_callback(move |()| {
+        let value = name.peek().clone();
+        let last = sending.peek().clone();
+        if last.unwrap_or_else(|| field.saved.peek().clone()) == value {
+            return;
+        }
+        sending.set(Some(value.clone()));
+        let (folder, pid, sent) = (app_folder(), project_id.clone(), value.clone());
+        let say = move |saved: Result<(), String>| match saved {
+            Ok(()) => {
+                field.stored(value.clone());
+                crate::toast::push_toast(
+                    toasts,
+                    crate::toast::ToastKind::Info,
+                    "Client name saved.",
+                );
+            }
+            Err(why) => crate::toast::push_toast(
+                toasts,
+                crate::toast::ToastKind::Error,
+                format!("Client name: {why}"),
+            ),
+        };
+        let (here, of) = (say.clone(), sent.clone());
+        // The package carries the name: an export pressed right after it waits.
+        crate::cockpit::tree::run_to_the_end_of(
+            &project_id,
+            async move { super::set_client_name(&folder, &pid, &sent).await },
+            move |saved| {
+                here(saved);
+                if sending.peek().as_ref() == Some(&of) {
+                    sending.set(None);
+                }
+            },
+            say,
+        );
+    });
     rsx! {
         div {
             class: "audit-model-row inspection-client-row",
             label { class: "audit-model-label", r#for: "inspection-client-name", "Client name" }
             input {
-                id: "inspection-client-name",
+                id: CLIENT_NAME,
                 class: "audit-export-input",
                 placeholder: "Required before export",
                 value: "{name}",
                 disabled,
                 oninput: move |e| name.set(e.value()),
-                onchange: move |_| {
-                    let pid = project_id.clone();
-                    let value = name();
-                    // The package carries the name: an export pressed right after it waits.
-                    let project = pid.clone();
-                    let folder = app_folder();
-                    let left = crate::cockpit::tree::LeftBehind::here();
-                    crate::cockpit::tree::run_to_the_end_of(
-                        &project,
-                        async move { super::set_client_name(&folder, &pid, &value).await },
-                        move |saved| match saved {
-                            Ok(()) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Client name saved."),
-                            Err(msg) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg),
-                        },
-                        move |saved| left.hear("Client name", saved),
-                    );
-                },
+                onchange: move |_| save.call(()),
+                onblur: move |_| save.call(()),
             }
+            NotSavedLine { when: field.is_unsaved() && sending.read().is_none() }
             if blank {
                 span { class: "section-hint",
                     "Required before export. It fills the confidentiality line on every page of the report and every sheet of the workbook."
@@ -433,7 +462,7 @@ fn OperatorFiles(
 }
 
 /// How long an export waits for a decision that is being saved before it is refused.
-pub(super) const WRITES_WAIT: std::time::Duration = if cfg!(test) {
+pub(in crate::cockpit) const WRITES_WAIT: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_millis(400)
 } else {
     std::time::Duration::from_secs(5)

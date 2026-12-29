@@ -66,6 +66,25 @@ pub(in crate::cockpit) fn focus_when_nothing_has_it(id: &str) {
     ));
 }
 
+/// The keyboard goes to the first of `ids` that is on the page and takes it. When what had it goes
+/// a moment later, because the same answer or change took it away, the next one gets it.
+/// `only_if_lost`: nothing happens while something still has it.
+pub(in crate::cockpit) fn focus_first_there(ids: &[&str], only_if_lost: bool) {
+    #[cfg(test)]
+    FOCUS_LOG.with(|l| l.borrow_mut().push(ids.join(" or ")));
+    let page = super::super::app::CONSOLE_PAGE;
+    let list = serde_json::json!(ids);
+    dioxus::document::eval(&format!(
+        "var go=function(){{{list}.some(function(id){{var el=document.getElementById(id);\
+            if(!el)return false;el.focus({{preventScroll:true}});\
+            return document.activeElement===el;}});}};\
+         var look=function(){{var a=document.activeElement;\
+            if(!a||a===document.body||a.id==='{page}')go();}};\
+         if({only_if_lost})look();else go();\
+         setTimeout(look,50);"
+    ));
+}
+
 /// [`focus_element_in_place`], unless the reviewer has gone on to another field meanwhile: a form
 /// that closes after a slow answer does not take the keyboard from what is typed now.
 pub(in crate::cockpit) fn focus_unless_typing(id: &str) {

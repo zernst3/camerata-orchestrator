@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::cockpit::settings_overlay::OpenTheSetting;
+use crate::cockpit::viewer::focus_first_there;
 use crate::delivery_notice::Delivery;
 use camerata_ui_core::inspection_views::{view_to_show, InspectionView, ViewCounts};
 use camerata_ui_core::project_inspection;
@@ -24,6 +25,10 @@ fn refusal_of(state: PreflightState) -> Option<String> {
         PreflightState::Loading | PreflightState::Refused { .. } => None,
     }
 }
+
+/// Said when a changed setting got no answer for so long that nothing is planned or started.
+const SETTING_ON_ITS_WAY: &str = "A change that was just made is still being saved. Look in the \
+     settings that it is there, then press Inspect again.";
 
 /// The html id of the button that shows the one table: Queue, or the old screens' Review button.
 const REVIEW_OPEN_ID: &str = "review-open";
@@ -176,8 +181,24 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         let now = run_choices.get();
         if *planned_for.peek() != now {
             planned_for.set(now);
-            preflight.set(None);
+            if preflight.replace(None).is_some() {
+                focus_first_there(&[CHANGE_THIS_RUN], true);
+            }
             pending_start.set(None);
+        }
+    });
+    // A setting of the project does the same, also one that was stored after the settings had
+    // closed: the plan was made with the old one. While an inspection that was asked for still
+    // waits for that answer there is no plan yet, and it goes on.
+    let mut planned_project = use_signal(|| None::<ProjectView>);
+    use_effect(move || {
+        let live = live_project.and_then(|l| l.0.read().clone());
+        let now = live.or_else(|| active_project_res.read().clone().flatten());
+        let before = planned_project.replace(now.clone());
+        if before.is_some() && before != now && pending_start.peek().is_some() {
+            pending_start.set(None);
+            preflight.set(None);
+            focus_first_there(&[CHANGE_THIS_RUN], true);
         }
     });
     // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
@@ -1342,6 +1363,60 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     };
 
     let project_missing = project_id.is_empty();
+    // Sends the inspection the pre-flight is of.
+    let start_now = use_callback(move |()| {
+        if is_running() {
+            return;
+        }
+        let Some(p) = pending_start.take() else {
+            return;
+        };
+        preflight.set(None);
+        audit.set(None);
+        // Decisions are the server's and carry across a re-audit by site key
+        // (an exact match keeps its decision; a moved or new site is
+        // Unresolved because its key is not in the map). The map is NOT
+        // cleared: the write-through bridge would read that as the reviewer
+        // undoing every decision.
+        triage_view.set(TriageState::Unresolved);
+        view_on.set(InspectionView::Queue);
+        detail_finding.set(None);
+        // Clear any PREVIOUS run's failure banner — a fresh scan starting
+        // is not itself a failure, and a stale message here would look
+        // like this new run already failed before it even began.
+        forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
+        run.begin();
+        // A job of the server, kept above the page: whichever screen shows by
+        // then, the answer to the start and the run are followed.
+        let (given, folder) = (project_here.peek().clone(), app_folder());
+        run.spawn(async move {
+            let project = project_of(given, &folder).await.unwrap_or_default();
+            let started = jobs
+                .begin(folder, project, move |folder, project| async move {
+                    audit_job_start(
+                        &folder,
+                        &project,
+                        &p.repos,
+                        &p.rules,
+                        &p.exec_mode,
+                        p.incremental,
+                        p.deep,
+                        p.run_ai_review,
+                        p.run_deterministic,
+                        p.max_cost_usd,
+                    )
+                    .await
+                })
+                .await;
+            match started {
+                Ok(job) => run.follow(job, jobs).await,
+                Err(why) => run.not_started(format!("The inspection was not started: {why}")),
+            }
+        });
+    });
+    // For the two buttons that wait until a changed setting is stored.
+    let (writes_start, project_start) = (writes_out.clone(), project_id.clone());
+    let (writes_audit, project_audit) = (writes_out.clone(), project_id.clone());
     rsx! {
         {draft_line}
         // The saved draft cannot be read: this screen saves nothing over it. A banner, not a
@@ -2052,6 +2127,66 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             {
                 let repos_audit = report.repos.clone();
                 let recommended_audit = recommended_mode.clone();
+                let mut audit_now = move |rules: Vec<SelectedAuditRule>| {
+                            // The finder as it is now: this may have waited for its change.
+                            let live = live_project.and_then(|l| l.0.peek().clone());
+                            let now = live.or_else(|| active_project_res.peek().clone().flatten());
+                            let finder = now.map(|p| p.review.finder).unwrap_or_default();
+                            let repos = repos_audit.clone();
+                            let choices = run_choices.get();
+                            let mode = choices.mode.unwrap_or(recommended_audit.clone());
+                            // The checks the operator picked, as the two request flags.
+                            let (ai, det) = choices.checks.flags();
+                            let deep = choices.deep && ai;
+                            // The Agent finder always inspects every file; the Engine finder
+                            // is incremental unless Full inspection is ticked (only files
+                            // changed since the last inspection cost AI tokens).
+                            let incremental = camerata_ui_core::scan::inspection_run::incremental_flag(finder, choices.full);
+                            // A spend limit that is not a positive number stops the scan from
+                            // starting (and says why) rather than silently running unlimited.
+                            let max_cost = match camerata_ui_core::scan::parse_spend_limit(&choices.spend_limit) {
+                                Ok(v) => v,
+                                Err(msg) => {
+                                    job_failed_message.set(Some(msg));
+                                    return;
+                                }
+                            };
+                            // Every scan runs as a saved server-side job, whatever the picked mode:
+                            // the job is the only path that saves the run (its journal and
+                            // checkpoints), so it is the only one "Run what remains" can resume,
+                            // and its progress is pollable. The picked mode still decides HOW the
+                            // model is called (see `exec_mode`); "Background job" is the server's
+                            // default.
+                            // Run mode is the Engine finder's: an Agent run sends the default, whatever
+                            // an earlier Engine pick left in the box.
+                            let exec_mode = if finder == camerata_api_types::project::ProjectFinder::Agent {
+                                "auto".to_string()
+                            } else {
+                                job_exec_mode(&mode)
+                            };
+                            // The pre-flight first (#564): the plan of exactly this inspection is
+                            // fetched and shown, and Start in the panel sends it.
+                            let pending = PendingStart {
+                                repos,
+                                rules,
+                                exec_mode,
+                                incremental,
+                                deep,
+                                run_ai_review: ai,
+                                run_deterministic: det,
+                                max_cost_usd: max_cost,
+                            };
+                            forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
+                            pending_start.set(Some(pending.clone()));
+                            preflight.set(Some(PreflightState::Loading));
+                            spawn(async move {
+                                let state = fetch_plan(&pending).await;
+                                // A newer Inspect or a Back while this was in flight wins.
+                                if pending_start.peek().as_ref() == Some(&pending) {
+                                    preflight.set(Some(state));
+                                }
+                            });
+                        };
                 // Per-repo binding drives RECOMMENDATION (pre-selection), NOT visibility: every
                 // repo's table shows the WHOLE rule library so the architect can manually add
                 // ANY rule to ANY repo. (Filtering visibility by the repo binding hid rules that
@@ -2139,61 +2274,32 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 });
                             })
                         },
-                        on_audit: move |rules: Vec<SelectedAuditRule>| {
-                            let repos = repos_audit.clone();
-                            let choices = run_choices.get();
-                            let mode = choices.mode.unwrap_or(recommended_audit.clone());
-                            // The checks the operator picked, as the two request flags.
-                            let (ai, det) = choices.checks.flags();
-                            let deep = choices.deep && ai;
-                            // The Agent finder always inspects every file; the Engine finder
-                            // is incremental unless Full inspection is ticked (only files
-                            // changed since the last inspection cost AI tokens).
-                            let incremental = camerata_ui_core::scan::inspection_run::incremental_flag(finder, choices.full);
-                            // A spend limit that is not a positive number stops the scan from
-                            // starting (and says why) rather than silently running unlimited.
-                            let max_cost = match camerata_ui_core::scan::parse_spend_limit(&choices.spend_limit) {
-                                Ok(v) => v,
-                                Err(msg) => {
-                                    job_failed_message.set(Some(msg));
-                                    return;
+                        on_audit: {
+                            let (writes, project) = (writes_audit.clone(), project_audit.clone());
+                            move |rules: Vec<SelectedAuditRule>| {
+                                if !writes.any(&project) {
+                                    return audit_now(rules);
                                 }
-                            };
-                            // Every scan runs as a saved server-side job, whatever the picked mode:
-                            // the job is the only path that saves the run (its journal and
-                            // checkpoints), so it is the only one "Run what remains" can resume,
-                            // and its progress is pollable. The picked mode still decides HOW the
-                            // model is called (see `exec_mode`); "Background job" is the server's
-                            // default.
-                            // Run mode is the Engine finder's: an Agent run sends the default, whatever
-                            // an earlier Engine pick left in the box.
-                            let exec_mode = if finder == camerata_api_types::project::ProjectFinder::Agent {
-                                "auto".to_string()
-                            } else {
-                                job_exec_mode(&mode)
-                            };
-                            // The pre-flight first (#564): the plan of exactly this inspection is
-                            // fetched and shown, and Start in the panel sends it.
-                            let pending = PendingStart {
-                                repos,
-                                rules,
-                                exec_mode,
-                                incremental,
-                                deep,
-                                run_ai_review: ai,
-                                run_deterministic: det,
-                                max_cost_usd: max_cost,
-                            };
-                            forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
-                            pending_start.set(Some(pending.clone()));
-                            preflight.set(Some(PreflightState::Loading));
-                            spawn(async move {
-                                let state = fetch_plan(&pending).await;
-                                // A newer Inspect or a Back while this was in flight wins.
-                                if pending_start.peek().as_ref() == Some(&pending) {
-                                    preflight.set(Some(state));
-                                }
-                            });
+                                // A setting that was just changed is on its way: the plan is made
+                                // once the server has it.
+                                pending_start.set(None);
+                                preflight.set(Some(PreflightState::Loading));
+                                let (writes, project) = (writes.clone(), project.clone());
+                                let mut audit_now = audit_now.clone();
+                                spawn(async move {
+                                    let stored = writes.over(&project, WRITES_WAIT).await;
+                                    let still_asked = pending_start.peek().is_none()
+                                        && matches!(*preflight.peek(), Some(PreflightState::Loading));
+                                    match (still_asked, stored) {
+                                        (true, true) => audit_now(rules),
+                                        (true, false) => {
+                                            let why = SETTING_ON_ITS_WAY.to_string();
+                                            preflight.set(Some(PreflightState::Failed(why)));
+                                        }
+                                        (false, _) => {}
+                                    }
+                                });
+                            }
                         },
                         ExportProposedRulesCsv { rules: all_rules }
                     }
@@ -2223,38 +2329,23 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             pending_start.set(None);
                         },
                         on_start: move |()| {
-                            if is_running() {
-                                return;
+                            let (writes, project) = (writes_start.clone(), project_start.clone());
+                            if !writes.any(&project) {
+                                return start_now.call(());
                             }
-                            let Some(p) = pending_start.take() else {
-                                return;
-                            };
-                            preflight.set(None);
-                            audit.set(None);
-                            // Decisions are the server's and carry across a re-audit by site key
-                            // (an exact match keeps its decision; a moved or new site is
-                            // Unresolved because its key is not in the map). The map is NOT
-                            // cleared: the write-through bridge would read that as the reviewer
-                            // undoing every decision.
-                            triage_view.set(TriageState::Unresolved);
-                            view_on.set(InspectionView::Queue);
-                            detail_finding.set(None);
-                            // Clear any PREVIOUS run's failure banner — a fresh scan starting
-                            // is not itself a failure, and a stale message here would look
-                            // like this new run already failed before it even began.
-                            forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
-                            run.begin();
-                            // A job of the server, kept above the page: whichever screen shows by
-                            // then, the answer to the start and the run are followed.
-                            let (given, folder) = (project_here.peek().clone(), app_folder());
-                            run.spawn(async move {
-                                let project = project_of(given, &folder).await.unwrap_or_default();
-                                let started = jobs.begin(folder, project, move |folder, project| async move {
-                                    audit_job_start(&folder, &project, &p.repos, &p.rules, &p.exec_mode, p.incremental, p.deep, p.run_ai_review, p.run_deterministic, p.max_cost_usd).await
-                                }).await;
-                                match started {
-                                    Ok(job) => run.follow(job, jobs).await,
-                                    Err(why) => run.not_started(format!("The inspection was not started: {why}")),
+                            // The plan is of the settings as they were. When the one that is on
+                            // its way changes them, the pre-flight closes and nothing starts.
+                            let planned = pending_start.peek().clone();
+                            spawn(async move {
+                                let stored = writes.over(&project, WRITES_WAIT).await;
+                                let live = live_project.and_then(|l| l.0.peek().clone());
+                                let same = live.is_none() || live == *planned_project.peek();
+                                if stored && same && *pending_start.peek() == planned {
+                                    start_now.call(());
+                                } else if !stored && *pending_start.peek() == planned {
+                                    pending_start.set(None);
+                                    let why = SETTING_ON_ITS_WAY.to_string();
+                                    preflight.set(Some(PreflightState::Failed(why)));
                                 }
                             });
                         },

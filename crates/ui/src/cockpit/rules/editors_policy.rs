@@ -1,5 +1,8 @@
 use super::*;
+use crate::cockpit::inspection_settings::InspectionEvent;
 use crate::cockpit::kept_forms::{use_field, NotSavedLine};
+use crate::cockpit::settings_overlay::HeardLater;
+use crate::cockpit::tree::run_to_the_end_of;
 
 /// L3 agentic code-review gate editor (R7): a toggle (on/off) and a model selector.
 ///
@@ -275,6 +278,9 @@ pub(in crate::cockpit) fn ClientEngagementEditor(
     /// follows the control.
     #[props(default)]
     on_changed: Option<EventHandler<(bool, bool)>>,
+    /// Who hears of it when it is stored after the settings have closed.
+    #[props(default)]
+    later: Option<HeardLater>,
     /// Locked while a run is in flight.
     #[props(default)]
     disabled: bool,
@@ -291,30 +297,44 @@ pub(in crate::cockpit) fn ClientEngagementEditor(
         engagement.set(next_engagement);
         opt_in.set(next_opt_in);
         saving.set(true);
-        let pid = pid.clone();
-        spawn(async move {
-            match set_project_client_engagement(&app_folder(), &pid, next_engagement, next_opt_in)
-                .await
-            {
-                Some((confirmed_engagement, confirmed_opt_in)) => {
-                    engagement.set(confirmed_engagement);
-                    opt_in.set(confirmed_opt_in);
-                    if let Some(on_changed) = on_changed {
-                        on_changed.call((confirmed_engagement, confirmed_opt_in));
+        let (pid, folder, later) = (pid.clone(), app_folder(), later.clone());
+        let refused = move || {
+            crate::toast::push_toast(
+                toasts,
+                crate::toast::ToastKind::Error,
+                "Could not update the client engagement setting.",
+            );
+        };
+        run_to_the_end_of(
+            &pid.clone(),
+            async move {
+                set_project_client_engagement(&folder, &pid, next_engagement, next_opt_in).await
+            },
+            move |answer| {
+                match answer {
+                    Some(confirmed) => {
+                        engagement.set(confirmed.0);
+                        opt_in.set(confirmed.1);
+                        if let Some(on_changed) = on_changed {
+                            on_changed.call(confirmed);
+                        }
+                    }
+                    None => {
+                        engagement.set(previous.0);
+                        opt_in.set(previous.1);
+                        refused();
                     }
                 }
-                None => {
-                    engagement.set(previous.0);
-                    opt_in.set(previous.1);
-                    crate::toast::push_toast(
-                        toasts,
-                        crate::toast::ToastKind::Error,
-                        "Could not update the client engagement setting.",
-                    );
+                saving.set(false);
+            },
+            move |answer| match (answer, later) {
+                (Some((on, tooling)), Some(later)) => {
+                    later.stored(&InspectionEvent::EngagementSaved(on, tooling));
                 }
-            }
-            saving.set(false);
-        });
+                (None, _) => refused(),
+                _ => {}
+            },
+        );
     };
     let mut save_engagement = save.clone();
     let mut save_opt_in = save;
@@ -369,6 +389,9 @@ pub(in crate::cockpit) fn BackendEditor(
     /// Told the server's confirmed backend after each save (see [`ClientEngagementEditor`]).
     #[props(default)]
     on_changed: Option<EventHandler<ProjectBackend>>,
+    /// Who hears of it when it is stored after the settings have closed.
+    #[props(default)]
+    later: Option<HeardLater>,
     /// Locked while a run is in flight.
     #[props(default)]
     disabled: bool,
@@ -384,7 +407,7 @@ pub(in crate::cockpit) fn BackendEditor(
         // Cloned per invocation (`seg` is called once per segment) so the `move` onclick
         // closure below moves this fresh clone, not the `pid` `seg` itself captured — moving
         // the latter would make `seg` an `FnOnce`, unable to render the second segment.
-        let pid = pid.clone();
+        let (pid, later) = (pid.clone(), later.clone());
         rsx! {
             button {
                 key: "{label}",
@@ -404,32 +427,38 @@ pub(in crate::cockpit) fn BackendEditor(
                     // Optimistic flip so the control responds immediately; reconciled (or
                     // reverted) below once the server confirms what it actually persisted.
                     backend.set(candidate);
-                    let pid = pid.clone();
+                    let (pid, folder, later) = (pid.clone(), app_folder(), later.clone());
+                    let say = move |confirmed: Option<ProjectBackend>| match confirmed {
+                        Some(backend) => crate::toast::push_toast(
+                            toasts,
+                            crate::toast::ToastKind::Info,
+                            format!("Backend set to {} for this project.", backend.label()),
+                        ),
+                        None => crate::toast::push_toast(
+                            toasts,
+                            crate::toast::ToastKind::Error,
+                            "Could not update the project backend.",
+                        ),
+                    };
                     saving.set(true);
-                    spawn(async move {
-                        match set_project_backend(&app_folder(), &pid, candidate).await {
-                            Some(confirmed) => {
-                                backend.set(confirmed);
-                                if let Some(on_changed) = on_changed {
-                                    on_changed.call(confirmed);
-                                }
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Info,
-                                    format!("Backend set to {} for this project.", confirmed.label()),
-                                );
+                    run_to_the_end_of(
+                        &pid.clone(),
+                        async move { set_project_backend(&folder, &pid, candidate).await },
+                        move |confirmed| {
+                            backend.set(confirmed.unwrap_or(previous));
+                            if let Some((on_changed, confirmed)) = on_changed.zip(confirmed) {
+                                on_changed.call(confirmed);
                             }
-                            None => {
-                                backend.set(previous);
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    "Could not update the project backend.",
-                                );
+                            say(confirmed);
+                            saving.set(false);
+                        },
+                        move |confirmed| {
+                            if let Some((later, confirmed)) = later.zip(confirmed) {
+                                later.stored(&InspectionEvent::BackendSaved(confirmed));
                             }
-                        }
-                        saving.set(false);
-                    });
+                            say(confirmed);
+                        },
+                    );
                 },
                 "{label}"
             }

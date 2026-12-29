@@ -14435,8 +14435,20 @@ beside a refusal call `door.open(place, opened_by)`. The place is a part or a fi
 `ui_core::settings_place::SettingsField::named_in` reads the field out of the sentence of a refusal.
 The review registers its `ReviewApi` with the door while it is on the page, so its settings join the
 overlay, and an applied formula reaches it through the door too. A review that stands alone provides
-its own door. The frame gives the keyboard back to the element `opened_by`, wraps Tab at both ends and
-closes through `EscLayer`.
+its own door. The frame gives the keyboard back to the element `opened_by`, or to the first of `or_to`
+that is still there (`focus_first_there`), wraps Tab at both ends and closes through `EscLayer`. It is
+marked `data-esc="passes"`, so Esc in one of its fields closes it too. A click on the backdrop that began
+with a press inside, as when text is marked with the mouse, is no press beside it.
+
+*A change just before the settings close.* Every write of the overlay goes through `run_to_the_end_of`
+and never through `spawn`: the finder and every model row, the backend, the client engagement and its
+tooling, the list of excluded files, the client name, the escalation formula and the sample size. An answer
+that comes when the settings are gone goes to `HeardLater`, which puts the change into
+`SettingsDoor::project` (the `LiveProject` of the page), so the line "This run", the estimate and the
+pre-flight follow. A refusal becomes a toast that names the setting. Settings that open again meanwhile
+wait for the write before they read the project (`WritesOut::over`), and so do **Inspect** and **Start**:
+a run never starts with the value that was just changed. When the answer does not come in time they say so
+and start nothing.
 
 *Movement.* `.cockpit` says in `data-nav-direction` which way the last move went (`NavHere`), and
 `style.rs` slides the screen in from that side; an overlay appears and rises a little. The time, the
@@ -16944,7 +16956,9 @@ The handler is on the menu's own element and cancels the browser's default, so E
   press that was made on another screen does nothing, so two quick presses never skip a level. A
   window without a layer (the question of the Start panel) keeps the page under it.
 - `data-esc="keeps"` marks an element whose Esc is its own, and `data-esc="with-text"` a search box
-  that keeps it only while there is text in it. Every other text field and `select` keeps it.
+  that keeps it only while there is text in it. `data-esc="passes"` on a frame means that its fields have
+  no use for Esc: the press goes on, after the field was let go of (`blur`), because some save what was
+  typed only when they are left. Every other text field and `select` keeps it.
 - After a move the keyboard has to be somewhere: `focus_when_nothing_has_it` gives it to the page
   (`#console-page`) and the table takes it when a row is in hand.
 

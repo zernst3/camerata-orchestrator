@@ -2784,6 +2784,20 @@ impl Stack {
             });
     }
 
+    /// Write a picture of the window as `<name>.png` into the folder `CAMERATA_CLICK_PICTURES`
+    /// names. Without it nothing is taken: the pictures are for people, no test compares them.
+    #[allow(dead_code)]
+    pub fn picture(&self, name: &str) {
+        use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption::Png;
+        let Some(folder) = std::env::var_os("CAMERATA_CLICK_PICTURES") else {
+            return;
+        };
+        let taken = self.tab.capture_screenshot(Png, None, None, true);
+        let taken = taken.unwrap_or_else(|e| panic!("{}", self.with_chrome(e.to_string())));
+        let file = Path::new(&folder).join(format!("{name}.png"));
+        std::fs::write(&file, taken).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    }
+
     /// Size the window the page is drawn in, in CSS pixels (a short or a narrow window).
     pub fn set_window(&self, width: u32, height: u32) {
         self.tab

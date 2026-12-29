@@ -57,7 +57,6 @@ impl ApplyState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldAction {
     Apply,
-    Revert,
     Nothing,
 }
 
@@ -255,29 +254,12 @@ pub fn sample_apply_state(
 }
 
 /// What `key` (a DOM key name) does in a field when its Apply is `apply`: Enter applies when it
-/// can, Esc always reverts the field.
+/// can. Esc is not the field's: it closes the settings, and what was typed is there again.
 pub fn field_action(key: &str, apply: &ApplyState) -> FieldAction {
     match key {
         "Enter" if apply.enabled() => FieldAction::Apply,
-        "Escape" => FieldAction::Revert,
         _ => FieldAction::Nothing,
     }
-}
-
-/// `draft` with `field` back at its saved value.
-pub fn revert_field(
-    draft: &SettingsDraft,
-    view: &ReviewSettingsView,
-    field: Field,
-) -> SettingsDraft {
-    let saved = SettingsDraft::from_view(view);
-    let mut out = draft.clone();
-    match field {
-        Field::Rate => out.rate = saved.rate,
-        Field::Floor => out.floor = saved.floor,
-        Field::Sample => out.sample = saved.sample,
-    }
-    out
 }
 
 /// Whether `reason` is ticked and cannot be changed: evidence unverified is always escalated

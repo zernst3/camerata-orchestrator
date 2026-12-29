@@ -11,11 +11,11 @@ use camerata_ui_core::console_nav::{InspectionOverlay, NavPlace};
 use camerata_ui_core::settings_place::{SettingsField, SettingsPlace};
 use dioxus::prelude::*;
 
-use super::inspection_settings::InspectionSettingsHost;
+use super::inspection_settings::{with_event, InspectionEvent, InspectionSettingsHost};
 use super::overlay::Overlay;
 use super::review_settings::ReviewSettingsHost;
-use super::review_shell::applied_message;
-use super::scan::SPEND_LIMIT_ID;
+use super::review_shell::{applied_message, REVIEW_SETTINGS};
+use super::scan::{CHANGE_THIS_RUN, SPEND_LIMIT_ID};
 use super::scan_exclusions::EXCLUSIONS_TEXT_ID;
 use super::ProjectView;
 
@@ -25,7 +25,7 @@ pub(crate) const SETTINGS_GEAR: &str = "inspection-settings-gear";
 const THIS_RUN: &str = "settings-this-run";
 const REVIEW: &str = "settings-review";
 const WHERE_IT_RUNS: &str = "backend-editor";
-const CLIENT_NAME: &str = "inspection-client-name";
+pub(crate) const CLIENT_NAME: &str = "inspection-client-name";
 
 /// The settings are open: what they show first, and the id of what opened them.
 #[derive(Clone, PartialEq, Debug)]
@@ -42,6 +42,8 @@ pub(crate) struct SettingsDoor {
     review: Signal<Option<ReviewApi>>,
     /// The escalation formulas that were applied, counted: the review reads its numbers again.
     applied: Signal<(u32, Option<EscalationBudgetOutcome>)>,
+    /// The project as a setting last left it, for everything on the page that reads one.
+    project: Signal<Option<ProjectView>>,
 }
 
 impl SettingsDoor {
@@ -51,6 +53,7 @@ impl SettingsDoor {
             open: Signal::new(None),
             review: Signal::new(None),
             applied: Signal::new((0, None)),
+            project: Signal::new(None),
         }
     }
 
@@ -86,9 +89,65 @@ impl SettingsDoor {
         });
     }
 
+    /// The project as the settings last left it; `None` while nothing was changed here.
+    pub(crate) fn project(self) -> Signal<Option<ProjectView>> {
+        self.project
+    }
+
+    /// A setting was stored when the settings were not open any more. `change` puts it into the
+    /// project the page shows; `then` is the project as it was when the setting was sent. A page
+    /// that has gone needs nothing: it reads the project again when it is back.
+    pub(crate) fn stored_later(
+        self,
+        then: ProjectView,
+        change: impl FnOnce(ProjectView) -> ProjectView,
+    ) {
+        let mut project = self.project;
+        let Ok(now) = project.try_peek().map(|now| now.clone()) else {
+            return;
+        };
+        let now = now.unwrap_or_else(|| then.clone());
+        if now.id == then.id {
+            project.set(Some(change(now)));
+        }
+    }
+
+    /// An escalation formula was applied: the review reads its numbers again, and a toast says what
+    /// it did to the line.
+    pub(crate) fn formula_applied(
+        self,
+        toasts: Option<Signal<Vec<crate::toast::Toast>>>,
+        outcome: EscalationBudgetOutcome,
+    ) {
+        if let Some(toasts) = toasts {
+            let said = applied_message(&outcome);
+            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, said);
+        }
+        let mut applied = self.applied;
+        let Ok(before) = applied.try_peek().map(|now| now.0) else {
+            return;
+        };
+        applied.set((before + 1, Some(outcome)));
+    }
+
     /// How many formulas were applied, and the last one's outcome.
     pub(crate) fn applied(self) -> (u32, Option<EscalationBudgetOutcome>) {
         self.applied.read().clone()
+    }
+}
+
+/// Where a setting of `then` is heard of that was stored after the settings had closed.
+#[derive(Clone, PartialEq)]
+pub(crate) struct HeardLater {
+    pub door: SettingsDoor,
+    /// The project as it was when the setting was sent.
+    pub then: ProjectView,
+}
+
+impl HeardLater {
+    pub(crate) fn stored(self, event: &InspectionEvent) {
+        let change = |project| with_event(project, event);
+        self.door.stored_later(self.then, change);
     }
 }
 
@@ -152,12 +211,14 @@ fn OpenSettings(
             slug: InspectionOverlay::InspectionSettings.slug(),
             title: InspectionOverlay::InspectionSettings.title(),
             opened_by: open.opened_by,
+            or_to: vec![CHANGE_THIS_RUN, SETTINGS_GEAR, REVIEW_SETTINGS],
             first: first_in(open.at).map(str::to_string),
             on_close: move |()| door.close(),
             InspectionSettingsHost {
                 project_id: project_id.clone(),
                 run_in_flight,
                 on_changed,
+                door,
             }
             if let Some(this_run) = this_run {
                 section { id: THIS_RUN, class: "settings-part", tabindex: "-1", {this_run} }
@@ -169,18 +230,8 @@ fn OpenSettings(
                         api,
                         project_id,
                         run_in_flight,
-                        on_applied: move |outcome: EscalationBudgetOutcome| {
-                            if let Some(toasts) = toasts {
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Info,
-                                    applied_message(&outcome),
-                                );
-                            }
-                            let mut applied = door.applied;
-                            let count = applied.peek().0 + 1;
-                            applied.set((count, Some(outcome)));
-                        },
+                        door,
+                        on_applied: move |outcome| door.formula_applied(toasts, outcome),
                     }
                 }
             }

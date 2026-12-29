@@ -315,7 +315,7 @@ fn apply_is_ready_only_for_a_valid_change_and_never_during_a_write_or_a_run() {
 }
 
 #[test]
-fn enter_applies_when_apply_is_ready_and_escape_always_reverts() {
+fn enter_applies_when_apply_is_ready_and_esc_is_not_the_fields() {
     assert_eq!(
         field_action("Enter", &ApplyState::Ready),
         FieldAction::Apply
@@ -333,7 +333,7 @@ fn enter_applies_when_apply_is_ready_and_escape_always_reverts() {
         );
         assert_eq!(
             field_action("Escape", &not_ready),
-            FieldAction::Revert,
+            FieldAction::Nothing,
             "{not_ready:?}"
         );
     }
@@ -342,34 +342,6 @@ fn enter_applies_when_apply_is_ready_and_escape_always_reverts() {
         field_action("Tab", &ApplyState::Ready),
         FieldAction::Nothing
     );
-}
-
-#[test]
-fn escape_puts_the_field_back_to_its_saved_value_and_leaves_the_others() {
-    let v = view();
-    let typed = SettingsDraft {
-        rate: "9".into(),
-        floor: "99".into(),
-        sample: "999".into(),
-        reasons: vec![EscalationReason::DataLoss],
-    };
-    let saved = draft(&v);
-    let r = revert_field(&typed, &v, Field::Rate);
-    assert_eq!(
-        (&r.rate, &r.floor, &r.sample),
-        (&saved.rate, &typed.floor, &typed.sample)
-    );
-    let r = revert_field(&typed, &v, Field::Floor);
-    assert_eq!(
-        (&r.rate, &r.floor, &r.sample),
-        (&typed.rate, &saved.floor, &typed.sample)
-    );
-    let r = revert_field(&typed, &v, Field::Sample);
-    assert_eq!(
-        (&r.rate, &r.floor, &r.sample),
-        (&typed.rate, &typed.floor, &saved.sample)
-    );
-    assert_eq!(r.reasons, typed.reasons, "reasons are not a typed field");
 }
 
 #[test]

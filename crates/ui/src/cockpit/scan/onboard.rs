@@ -583,9 +583,9 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let active_project = use_resource(fetch_active_project);
     let active_project = active_project.read().clone().flatten();
     // What the settings last saved, shared with the results' run block (see `LiveProject`).
-    let mut live_project = use_signal(|| None::<ProjectView>);
-    use_context_provider(|| LiveProject(live_project));
     let settings = use_context_provider(SettingsDoor::new);
+    let mut live_project = settings.project();
+    use_context_provider(|| LiveProject(live_project));
     let run_in_flight = jobs.busy(project.read().as_deref());
     // Read the saved inspections again when a run ends (#1188). A run the operator stopped, or one
     // that failed, is listed as unfinished from then on; the list read when the screen opened

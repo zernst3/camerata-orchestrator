@@ -145,7 +145,7 @@ Every inspection runs the project's selected rules and keeps a frozen copy of th
 | 2026-12-25 | "Project quick settings" goes. The view Repos holds the repositories until Repository Workspace takes them (#1180). |
 | 2026-12-25 | Esc always goes up one level: from a console to the project menu and from the menu to Projects, after it has closed whatever is open. |
 | 2026-12-28 | The project menu replaces the row of tabs (#1253). A project opens on its menu whatever state its onboarding is in, also after "Continue where you left off". |
-| 2026-12-28 | Esc is built as decided on 2026-12-25. It closes the window opened last, and with none open it goes one level up. A text field keeps it, and an empty search box lets it through. |
+| 2026-12-28 | Esc is built as decided on 2026-12-25. It closes the window opened last, and with none open it goes one level up. A text field keeps it, and an empty search box lets it through. In the settings of an inspection a field has no use for Esc, so there it closes them and what was typed is kept (review of 2026-12-29). |
 | 2026-12-28 | The run chip is in the bar of every project screen and on Projects (#1514). Until the Status overlay is built, a press opens the Inspection at the part of the page that says what the run does. |
 
 ## Open questions

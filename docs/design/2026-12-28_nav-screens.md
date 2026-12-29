@@ -36,6 +36,7 @@
 - **Reopening at the last place after a crash.** The logic is there (`AppNav::saved`, `AppNav::reopen`), nothing writes it down yet.
 - **Pictures.** See "Pictures" below: the new ones have to be approved on a Mac.
 - **Points of review 3 for later.** Someone who leaves Settings between **Save** and the answer can find "Not saved yet." on a value that was saved; saving again puts it right. The summary for the client is dropped when the server never said which inspection was the latest. In Limits the line "Not saved yet." is far below the first fields. The gallery has no state of the projects list with and without a match.
+- **Points of review 4 for later.** After **Change the client name** the old refusal stays under the export button until the next export. The two gears have the same name and open different places, until D2. The gear at the top does not say that the settings hold something that is not saved.
 - **#1180** (repositories and rules leave the Inspection), so no entry of the menu is ever closed yet.
 
 ## Choices
@@ -85,7 +86,10 @@ Made without asking, each the careful way.
 
 - Until the strip is built (D2) there are two gears: one at the top of the page, and the one in the progress line that opens the settings of the review.
 - The choices of a run show in the settings once there are rules to run with, as before.
-- Changing a choice of the run still closes the pre-flight.
+- Changing a choice of the run still closes the pre-flight. So does a changed setting of the project now, for example another finder: the figures were for the old one.
+- **Inspect** and **Start** wait for a setting that is still on its way to the server. Without an answer they start nothing and say why.
+- Esc in a field of the settings closes them. In the escalation formula and the sample size Esc used to put the saved number back; now what was typed stays, with "Not saved yet." beside it, because closing must not lose it.
+- A client name that the server refused stays in its field. It is sent again when the field is left the next time.
 - The way to the setting stands above the pre-flight and not in it, because that file belongs to another branch. "Add the Anthropic API key" keeps its own button.
 - The two steps of the walkthrough about the client name and the spend limit now point at the gear and at "Change", because the fields themselves are behind them.
 
@@ -125,9 +129,11 @@ Made without asking, each the careful way.
 5. Untick a rule on the results, go to Rules at once and come back. The tick is still off.
 6. Open a project whose folder isn't linked. Read the results and export. Only starting an inspection is held, with the reason.
 7. On Projects, search by name.
-8. On the Inspection page press **Settings**, type a spend limit and press **Back**. The line "This run" says it. Clear the client name, try to export and press **Change the client name**.
+8. On the Inspection page press **Settings**, type a spend limit and press Esc. The line "This run" says it. Pick another finder and press **Back** at once: the line follows. Clear the client name, try to export and press **Change the client name**.
 
 ## Pictures
+
+The settings overlay in the real app, with the sample project: [1440 by 900](nav-screens/settings-overlay-1440x900.png) and [1000 by 800](nav-screens/settings-overlay-1000x800.png). The click-through `the_settings_fit_a_large_and_a_small_window` takes them.
 
 The committed pictures are taken on macOS, and this work was done on Linux, so no picture is changed on this branch.
 

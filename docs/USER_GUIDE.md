@@ -524,7 +524,8 @@ Above the menu and above every part is a bar with **Back** (one step up), a brea
 nothing and loses nothing: a running inspection goes on, and ticks, filters, open rows and half a
 typed reason are there when you come back. **Esc** does what Back does when nothing is open. With
 a window, a prompt or a menu open it closes only the one you opened last, one per press. While you
-type in a field Esc stays in that field.
+type in a field Esc stays in that field. The fields of the settings of an inspection are the exception:
+there Esc closes the settings and what you typed is kept.
 
 While an inspection runs, the bar says so on every screen: *Inspection running: 14 of 40 parts*. It
 also says *Paused at the spend limit* until you approve more or press **Stop here**, and *Inspection
@@ -1963,8 +1964,13 @@ this run and the settings of the review. **Settings** at the top of the page ope
 progress line and the key `S` open it at the settings of the review, and **Change** beside the line
 "This run" opens it at the choices of this run. When a start or an export is refused because of a
 setting, a button beside the reason, for example **Change the spend limit**, leads to that field.
-**Back** or Esc puts the settings away and the page is as it was. A formula, a list or a limit that
-was typed and not applied is there again the next time.
+**Back** or Esc puts the settings away and the page is as it was, also while the keyboard is in a field.
+A formula, a list or a limit that was typed and not applied is there again the next time. A client name
+is saved when you leave its field, so also by Esc. When the server refuses it, a message says so, the
+name stays in the field and "Not saved yet." stands beside it. You can close the settings right after a
+change: it is stored all the same, a message says when the server refuses it, and an inspection that you
+ask for meanwhile waits until it is stored. A changed setting closes an open pre-flight, because its
+figures were for the old one.
 
 **The progress strip.** Under the buttons one line says where the review stands, for example
 `Undecided 1,204 of 30,112 · Confirmed 27,900 · Ignored 600 · FP 310 · Tech debt 98 · Held 3`.
