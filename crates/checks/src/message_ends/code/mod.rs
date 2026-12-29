@@ -6,11 +6,12 @@ mod makers;
 mod names;
 mod uses;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::constants::Climbed;
+use super::fields::Body;
 use super::form::{End, Gap, OtherEnd, Road, Side};
 use super::pattern::{Pattern, Piece};
 use super::reach::Elsewhere;
@@ -189,6 +190,8 @@ pub(super) struct Code<'p, 's> {
     read: RefCell<HashSet<At>>,
     pub(super) only_logged: Climbed,
     pub(super) in_types: Climbed,
+    /// The interfaces and type names by their name. Built on first use.
+    types: OnceCell<HashMap<&'s str, Vec<At>>>,
     packages: &'p [Package],
 }
 
@@ -210,6 +213,7 @@ impl<'p, 's> Code<'p, 's> {
             read: RefCell::default(),
             only_logged: Climbed::default(),
             in_types: Climbed::default(),
+            types: OnceCell::new(),
             packages,
         }
     }
@@ -246,6 +250,7 @@ impl<'p, 's> Code<'p, 's> {
             handler: None,
             proven: name.by.is_none_or(|by| by.sure),
             not_shown: None,
+            body: Body::NotShown,
             repo: self.repo.to_string(),
             place: self.place(name.by.map_or(at, |by| by.call)),
         }
@@ -459,6 +464,35 @@ impl<'p, 's> Code<'p, 's> {
             rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         };
         SHORT.iter().any(|start| package.starts_with(start)) || self.own.iter().any(is_own)
+    }
+
+    /// The declarations of a type: in the file, or else the only one of the repository.
+    pub(super) fn types_called(&self, file: FileId, name: &str) -> Vec<At> {
+        let types = self.types.get_or_init(|| {
+            let mut found: HashMap<&'s str, Vec<At>> = HashMap::new();
+            for (file, module) in self.program.files() {
+                let tree = &module.tree;
+                for node in tree.subtree(tree.root()) {
+                    if matches!(
+                        tree.kind(node),
+                        "interface_declaration" | "type_alias_declaration"
+                    ) {
+                        if let Some(name) = tree.child(node, "name") {
+                            let all = found.entry(tree.text(name)).or_default();
+                            all.push(At { file, node });
+                        }
+                    }
+                }
+            }
+            found
+        });
+        let all = types.get(name).map_or(&[][..], Vec::as_slice);
+        let here: Vec<At> = all.iter().filter(|at| at.file == file).copied().collect();
+        match (here.is_empty(), all) {
+            (false, _) => here,
+            (true, [only]) => vec![*only],
+            _ => Vec::new(),
+        }
     }
 
     /// Where a message goes: the function, wherever it is written.

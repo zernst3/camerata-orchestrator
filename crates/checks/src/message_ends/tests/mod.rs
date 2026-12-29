@@ -15,6 +15,7 @@ mod reach;
 mod socket_io;
 mod supabase;
 mod usable_connections;
+mod usable_fields;
 mod whole_app;
 
 use super::compare::Outcome;

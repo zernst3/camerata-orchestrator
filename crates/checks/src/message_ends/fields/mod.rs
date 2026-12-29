@@ -1,0 +1,182 @@
+//! What a message carries: the values a sender gives it, and what a receiver takes out of them.
+//!
+//! Both sides are read by themselves, by [`given`] and [`taken`] for JavaScript and TypeScript and
+//! by `readers::python::fields` for Python. [`compare`] holds them against each other and sees no
+//! library.
+
+pub mod compare;
+pub(super) mod given;
+pub(super) mod taken;
+pub(super) mod words;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::client_server::Place;
+
+/// What an end has to do with the values of its message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Body {
+    /// The code doesn't show it.
+    #[default]
+    NotShown,
+    Given(Given),
+    Taken(Taken),
+}
+
+/// The values that a sender gives with a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Given {
+    pub values: Vec<Shape>,
+    /// Those that are given by name.
+    pub named: BTreeMap<String, Shape>,
+    /// Whether it may give more than these.
+    pub open: bool,
+}
+
+/// What one value is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shape {
+    Fields(Fields),
+    One(What),
+    /// `null`, `undefined`, `None`
+    Nothing,
+    Unknown,
+}
+
+/// The fields of an object.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fields {
+    pub all: BTreeMap<String, Shape>,
+    /// Whether it may have more than these.
+    pub open: bool,
+}
+
+/// A kind of value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum What {
+    Text,
+    Number,
+    Truth,
+    List,
+    Function,
+    /// An object. Only said of what a receiver needs.
+    Fields,
+}
+
+/// What a receiver takes out of a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Taken {
+    pub reads: Vec<Read>,
+    /// The values, and the fields in them, that go on whole: more of them may be read there.
+    pub goes_on: BTreeSet<Path>,
+    /// The names of the parameters, for a message whose values are given by name.
+    pub names: Vec<String>,
+    /// The most values it takes. `None` when one too many does no harm.
+    pub most: Option<usize>,
+    /// Whether it answers with what it returns, so that it gets no function to call.
+    pub answers_itself: bool,
+}
+
+/// A value by its place in the message, and the fields that lead to a part of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Path {
+    pub value: usize,
+    pub fields: Vec<String>,
+}
+
+/// One value or field that a receiver reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    pub path: Path,
+    pub need: Need,
+    /// What it has to be there.
+    pub what: Option<What>,
+    pub when: When,
+    pub place: Place,
+}
+
+/// What happens without the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Need {
+    /// The code asks whether it is there, or has something else for it.
+    Asked,
+    /// It goes on as nothing.
+    Used,
+    /// The code fails.
+    Needed,
+}
+
+/// Whether every message gets to a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum When {
+    /// Something in the message itself decides.
+    ByMessage,
+    /// Something else decides.
+    Sometimes,
+    Always,
+}
+
+impl Path {
+    pub(super) fn of(value: usize) -> Self {
+        Path {
+            value,
+            fields: Vec::new(),
+        }
+    }
+
+    pub(super) fn with(&self, field: &str) -> Self {
+        let mut path = self.clone();
+        path.fields.push(field.to_string());
+        path
+    }
+}
+
+impl Shape {
+    /// What it is, when that is known.
+    pub fn what(&self) -> Option<What> {
+        match self {
+            Shape::Fields(_) => Some(What::Fields),
+            Shape::One(what) => Some(*what),
+            Shape::Nothing | Shape::Unknown => None,
+        }
+    }
+
+    /// Either of two values: `paid ? { id, total } : { id }`. A field that one lacks may be there.
+    pub(super) fn or(self, other: Shape) -> Shape {
+        match (self, other) {
+            (Shape::Fields(one), Shape::Fields(other)) => Shape::Fields(one.or(other)),
+            (one, other) if one == other => one,
+            _ => Shape::Unknown,
+        }
+    }
+}
+
+impl Fields {
+    fn or(self, mut other: Fields) -> Fields {
+        let mut all = BTreeMap::new();
+        for (name, shape) in self.all {
+            let shape = match other.all.remove(&name) {
+                Some(second) => shape.or(second),
+                None => Shape::Unknown,
+            };
+            all.insert(name, shape);
+        }
+        all.extend(other.all.into_keys().map(|name| (name, Shape::Unknown)));
+        Fields {
+            all,
+            open: self.open || other.open,
+        }
+    }
+
+    /// `{ ...other, name }`: what comes later counts.
+    pub(super) fn spread(&mut self, other: Shape) {
+        match other {
+            Shape::Fields(other) => {
+                self.open |= other.open;
+                self.all.extend(other.all);
+            }
+            Shape::Nothing => {}
+            Shape::One(_) | Shape::Unknown => self.open = true,
+        }
+    }
+}

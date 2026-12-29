@@ -149,7 +149,7 @@ impl<'t> File<'t> {
 }
 
 /// The text of a string: `"paid"`, `f"order:{kind}"`.
-fn pieces(file: &File<'_>, string: Node<'_>) -> Pattern {
+pub(super) fn pieces(file: &File<'_>, string: Node<'_>) -> Pattern {
     if string.kind() != "string" {
         return Pattern::open();
     }

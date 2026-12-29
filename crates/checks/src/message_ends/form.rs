@@ -1,6 +1,7 @@
 //! The one form every reader fills. It knows no library.
 
 use super::code::Written;
+use super::fields::Body;
 use super::pattern::Pattern;
 use crate::client_server::Place;
 
@@ -66,6 +67,8 @@ pub struct End {
     pub proven: bool,
     /// Why the code doesn't show the name, when it isn't put together at run time.
     pub not_shown: Option<&'static str>,
+    /// What it gives with the message, or takes out of it.
+    pub body: Body,
     pub repo: String,
     pub place: Place,
 }

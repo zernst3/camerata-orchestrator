@@ -55,6 +55,9 @@ fn main() {
     if list {
         for (end, outcome) in lists.ends.iter().zip(&found.outcomes) {
             println!("{}: {}", shown(end), words(outcome));
+            if arguments.iter().any(|a| a == "--parts") {
+                println!("  proven {} {:?}", end.proven, end.body);
+            }
         }
         for gap in &lists.gaps {
             println!(
@@ -66,6 +69,16 @@ fn main() {
                 gap.road.unwrap_or("every library")
             );
         }
+        for doubt in &found.doubts {
+            println!(
+                "doubt: {:?} {:?} read at {}:{} of {}",
+                doubt.why,
+                doubt.path,
+                doubt.place.file,
+                doubt.place.line,
+                shown(&lists.ends[doubt.end])
+            );
+        }
         for (number, difference) in found.differences.iter().enumerate() {
             let held = if difference.is_held() {
                 ", for a person to decide"
@@ -73,6 +86,12 @@ fn main() {
                 ""
             };
             println!("difference {number}: {:?}{held}", difference.kind);
+            if let Some(part) = &difference.part {
+                println!(
+                    "  part {:?} {:?} read at {}:{}",
+                    part.wrong, part.path, part.read.file, part.read.line
+                );
+            }
             for end in &difference.ends {
                 println!("  {}", shown(&lists.ends[*end]));
             }

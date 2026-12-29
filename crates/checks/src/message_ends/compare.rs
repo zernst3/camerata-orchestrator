@@ -3,6 +3,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
+use super::fields::compare::{hold, Part, Unclear, Wrong};
+use super::fields::{Body, Path};
 use super::form::{End, Gap, Lists, OtherEnd, Side};
 use super::near;
 use super::pattern::{Fit, Pattern};
@@ -89,6 +91,8 @@ pub enum Kind {
     NobodyReceives,
     /// Received, and nothing sends it.
     NobodySends,
+    /// Both ends are there, and they don't agree on what the message holds.
+    OtherParts,
 }
 
 /// Why two ends look like each other's other end.
@@ -127,6 +131,19 @@ pub struct Difference {
     /// The same of a text with the channel that may be its other end after all, though it does not
     /// look like it: a row for a table, a call of a store.
     pub beside: Option<(String, Place)>,
+    /// What both ends don't agree on, for [`Kind::OtherParts`]. The first of `ends` receives, and
+    /// the others are the senders it is about.
+    pub part: Option<Part>,
+}
+
+/// Something about the parts of a message that nobody can tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doubt {
+    pub why: Unclear,
+    pub path: Path,
+    /// The receiver.
+    pub end: usize,
+    pub place: Place,
 }
 
 impl Difference {
@@ -144,6 +161,7 @@ pub struct Comparison {
     /// One for each end, in the order of the lists.
     pub outcomes: Vec<Outcome>,
     pub differences: Vec<Difference>,
+    pub doubts: Vec<Doubt>,
 }
 
 impl Comparison {
@@ -206,6 +224,7 @@ pub fn compare(lists: &Lists) -> Comparison {
             found.outcomes[*end] = Outcome::Differs(at);
         }
     }
+    parts(lists, &index, &says_new, &mut found);
     let alike = found.differences.iter().filter_map(|d| d.alike.as_ref());
     let alike: HashSet<usize> = alike.flat_map(|a| &a.ends).copied().collect();
     for (at, outcome) in found.outcomes.iter_mut().enumerate() {
@@ -217,6 +236,63 @@ pub fn compare(lists: &Lists) -> Comparison {
         }
     }
     found
+}
+
+/// Holds what each message carries against what its receiver takes out of it.
+fn parts(
+    lists: &Lists,
+    index: &Index<'_>,
+    says_new: &HashSet<(&'static str, Side)>,
+    found: &mut Comparison,
+) {
+    for (at, end) in lists.ends.iter().enumerate() {
+        let Body::Taken(taken) = &end.body else {
+            continue;
+        };
+        if found.outcomes[at] != Outcome::Met || !end.proven || end.name.plain().is_none() {
+            continue;
+        }
+        let others = index.other_ends(end);
+        let senders = others.iter().filter(|(_, fit)| *fit == Fit::Yes);
+        let senders: Vec<usize> = senders.map(|(at, _)| *at).collect();
+        let is_new = says_new.contains(&(end.road.name, end.side));
+        let hidden = hides(&lists.gaps, end, false)
+            .or_else(|| hides(&lists.gaps, end, true).filter(|_| is_new));
+        let is_whole = others.len() == senders.len() && hidden.is_none();
+        let bodies = senders.iter().map(|at| match lists.ends[*at].proven {
+            true => &lists.ends[*at].body,
+            false => &Body::NotShown,
+        });
+        let bodies: Vec<&Body> = bodies.collect();
+        let held = hold(taken, &bodies, is_whole);
+        for part in held.parts {
+            // Who waits for an answer may get it from another receiver.
+            if part.wrong == Wrong::NotAnswered {
+                let all = part.senders.iter().map(|at| &lists.ends[senders[*at]]);
+                let mut all = all.map(|sender| index.other_ends(sender).len());
+                if all.any(|receivers| receivers != 1) {
+                    continue;
+                }
+            }
+            let of = part.senders.iter().map(|at| senders[*at]);
+            found.outcomes[at] = Outcome::Differs(found.differences.len());
+            found.differences.push(Difference {
+                kind: Kind::OtherParts,
+                ends: std::iter::once(at).chain(of).collect(),
+                alike: None,
+                told: None,
+                beside: None,
+                part: Some(part),
+            });
+        }
+        let doubts = held.unclear.into_iter();
+        found.doubts.extend(doubts.map(|(why, path, place)| Doubt {
+            why,
+            path,
+            end: at,
+            place,
+        }));
+    }
 }
 
 /// The ends by road, side and name.
@@ -529,6 +605,7 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
         }),
         told: first_in(&lists.told, group.end),
         beside: first_in(&lists.beside, group.end),
+        part: None,
     })
     .collect()
 }

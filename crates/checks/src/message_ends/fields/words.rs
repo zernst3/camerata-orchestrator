@@ -1,0 +1,54 @@
+//! What is wrong with a part of a message, in words.
+
+use super::compare::Wrong;
+use super::{Path, What};
+
+/// `order.id`, or the place of a whole value: `value 2`.
+pub(in crate::message_ends) fn path(path: &Path) -> String {
+    match path.fields.as_slice() {
+        [] => format!("value {}", path.value + 1),
+        fields => format!("`{}`", fields.join(".")),
+    }
+}
+
+fn what(what: What) -> &'static str {
+    match what {
+        What::Text => "a text",
+        What::Number => "a number",
+        What::Truth => "true or false",
+        What::List => "a list",
+        What::Function => "a function",
+        What::Fields => "an object",
+    }
+}
+
+/// The sentence after the name of the message. `reads` and `gives` are places.
+pub(in crate::message_ends) fn sentence(
+    wrong: Wrong,
+    part: &Path,
+    instead: Option<&str>,
+    (reads, gives): (&str, &str),
+) -> String {
+    let part = path(part);
+    let mut line = match wrong {
+        Wrong::NotGiven => {
+            format!("{part} is read in {reads}, and no sender gives it, in {gives}.")
+        }
+        Wrong::LeftOut => format!("{part} is read in {reads}, and it is not given in {gives}."),
+        Wrong::OtherKind(given, needed) => format!(
+            "{part} is {} in {gives}, and {reads} takes {}.",
+            what(given),
+            what(needed)
+        ),
+        Wrong::TooMany => {
+            format!("{gives} gives {part}, and the receiver in {reads} fails with so many values.")
+        }
+        Wrong::NotAnswered => {
+            format!("{gives} waits for an answer, and the receiver in {reads} takes no function to give it with.")
+        }
+    };
+    if let Some(instead) = instead {
+        line += &format!(" `{instead}` is given, and it is not read there.");
+    }
+    line
+}

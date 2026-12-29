@@ -459,6 +459,24 @@ impl<'t> Walk<'t> {
         let key = key.map_or("", |k| self.files[at].text(k));
         let up = self.files[at].up(member);
         let call = up.filter(|up| up.child_by_field_name("function") == Some(member));
+        let from = self.ends.len();
+        self.used(at, member, (key, call), conn);
+        let is_listener = matches!(key, "on" | "on_event" | "event");
+        if is_listener && self.ends.len() > from {
+            let body = self.taken_by(at, member, call, conn.part);
+            for end in &mut self.ends[from..] {
+                end.body = body.clone();
+            }
+        }
+    }
+
+    fn used(
+        &mut self,
+        at: usize,
+        member: Node<'t>,
+        (key, call): (&'t str, Option<Node<'t>>),
+        conn: Conn,
+    ) {
         match (key, call) {
             ("emit" | "send" | "call", Some(call)) => self.sends(at, call, key, conn, None),
             ("on", Some(call)) => {
@@ -533,6 +551,7 @@ impl<'t> Walk<'t> {
             }
         };
         self.end((Side::Sends, conn), channel, name, at, call);
+        self.carries(self.given(at, call, method, None));
     }
 
     /// One end for each name that the expression `name` may be, where the name is given.
@@ -550,8 +569,13 @@ impl<'t> Walk<'t> {
                 Side::Receives => every(name),
                 Side::Sends => name,
             };
+            let body = match of.0 {
+                Side::Sends => self.given(at, node, "emit", by),
+                Side::Receives => Body::NotShown,
+            };
             let (at, node) = by.unwrap_or((at, node));
             self.end(of, channel.clone(), name, at, node);
+            self.carries(body);
         }
     }
 
@@ -614,6 +638,8 @@ impl<'t> Walk<'t> {
                         file,
                         name,
                     );
+                    let skip = self.values_before(conn.part);
+                    self.carries(self.taken(file, node, skip));
                 }
                 continue;
             }

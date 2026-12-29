@@ -5,6 +5,7 @@
 //! with that side then.
 
 mod callers;
+mod fields;
 mod names;
 mod scopes;
 mod upward;
@@ -22,6 +23,7 @@ use crate::extract::ecma_walk::{descendants, line, named_children, text};
 use crate::extract::paths::is_test_path;
 use crate::extract::python;
 use crate::extract::resolver::resolve_python_module;
+use crate::message_ends::fields::Body;
 use crate::message_ends::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::Pattern;
 use scopes::{Import, Scope, Scopes};
@@ -541,6 +543,7 @@ impl<'t> Walk<'t> {
             // What stands around a mistake in the file may be read wrongly.
             proven: conn.proven && !self.files[file].is_broken(),
             not_shown: None,
+            body: Body::NotShown,
             repo: self.repo.to_string(),
             place: self.place(file, node),
         });

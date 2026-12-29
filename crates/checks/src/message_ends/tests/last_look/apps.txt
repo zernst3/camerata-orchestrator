@@ -377,7 +377,7 @@ async def play(sid, data):
 --- web.ts
 import { io } from "socket.io-client";
 const s = io();
-s.emit("play");
+s.emit("play", 1);
 s.on("scores", a);
 === BAD G31 the page sends answer:send, Python waits for answer
 --- main.py

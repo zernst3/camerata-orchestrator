@@ -2,6 +2,7 @@
 //! and its places. It is never a row, because no person can decide it from the code.
 
 use super::compare::{Comparison, Outcome, Reason, Silence};
+use super::fields::words;
 use super::form::Lists;
 use super::readers::is_compared;
 use crate::client_server::Place;
@@ -69,6 +70,13 @@ pub fn notes(lists: &Lists, found: &Comparison) -> Vec<Note> {
             Reason::Outside(_) => add(reason.to_string(), None, own, message),
             Reason::NotProven => add(reason.to_string(), Some(()), own, message),
         }
+    }
+    for doubt in &found.doubts {
+        let end = &lists.ends[doubt.end];
+        let what = words::path(&doubt.path);
+        let message = format!("{} {} {} {what}", end.road.name, end.channel, end.name);
+        let why = doubt.why.words().to_string();
+        add(why, None, (&end.repo, &doubt.place), Some(message));
     }
     for gap in &lists.gaps {
         if let Some(road) = gap.road.filter(|road| !is_compared(road)) {

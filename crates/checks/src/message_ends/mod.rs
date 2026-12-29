@@ -20,6 +20,7 @@ mod branches;
 mod code;
 pub mod compare;
 mod constants;
+pub mod fields;
 pub mod form;
 mod lines;
 mod mentions;

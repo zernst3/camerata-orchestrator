@@ -2,6 +2,7 @@
 //! [`Note`](super::Note) one more.
 
 use super::compare::{Comparison, Difference, Kind, Like};
+use super::fields::words;
 use super::form::{End, Lists, Side};
 use super::notes::notes;
 use crate::client_server::Place;
@@ -59,6 +60,16 @@ fn sentence(difference: &Difference, ends: &[End]) -> String {
     let mut line = match difference.kind {
         Kind::NobodyReceives => format!("{what} is sent in {places}, and nothing receives it."),
         Kind::NobodySends => format!("{what} is received in {places}, and nothing sends it."),
+        Kind::OtherParts => {
+            let Some((part, end)) = difference.part.as_ref().zip(difference.ends.first()) else {
+                return what;
+            };
+            let reads = in_repo(&ends[*end].repo, &part.read);
+            let gives = listed(difference.ends[1..].iter().map(place));
+            let instead = part.instead.as_deref();
+            let words = words::sentence(part.wrong, &part.path, instead, (&reads, &gives));
+            format!("{what}: {words}")
+        }
     };
     if let Some(alike) = &difference.alike {
         let other = alike.ends.first().map(|at| &ends[*at].name);

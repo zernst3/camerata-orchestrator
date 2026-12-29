@@ -118,6 +118,9 @@ From 2026-12-29 on this check is measured on real open source apps and repaired 
 |---|---|---|---|---|---|---|---|---|
 | 0, before any repair | 10 | 22 | 0 | 11 | 11 | 0 of 14 | 0 | 62 on 10 apps |
 | 1, connections and names | 10 | 22 | 7 | 2 | 13 | 0 of 14 | 0 | 15 on 5 apps, the other 5 use what isn't read yet |
+| 2, fields inside a message (Socket.IO) | the 5 with Socket.IO | 14 | 14 | 0 | 0 | 0 of 6 | 0 | 20 on 5 apps |
+
+Rounds 1 and 2 also report 7 places in the unchanged apps. Each was checked by hand and is a real fault of the app: a message that only one end has left, a field that no sender gives, an object where a list is needed.
 
 **Why connections came before fields.** In round 0 nearly every open end hung on a connection that wasn't followed. A field can only be compared for two ends that met, so fields would have found nothing. The 13 faults still without a word are in fields, in Celery, in plain web sockets and in window events.
 
@@ -130,3 +133,18 @@ From 2026-12-29 on this check is measured on real open source apps and repaired 
 5. `.on(` and `.emit(` of something else (a page, a player) are no messages. The coverage line names them with 0 messages.
 
 **What round 1 gives up on purpose.** A wrong namespace isn't found when the code doesn't show which one the app connects to. A name that only a build still has is no other end when the written code has most names.
+
+**Fields (round 2).** Each sender says which values it gives and which fields they have. Each receiver says what it reads, whether it asks first, and whether every message gets to that place. A difference is:
+
+1. A field that is read without asking, and that no known sender gives.
+2. A field that one sender leaves out where the receiver fails without it.
+3. A field the receiver asks for, when the sender gives one with nearly that name that isn't read there (`note_id`, `noteId`).
+4. A value of another kind: an object where `.forEach` is called, a text where a field is read.
+5. In Python, another number of values than the handler takes. In JavaScript, an answer that the sender waits for and the receiver has no function for.
+
+Everything else gets one of two lines: a sender leaves the field out and the code goes on without it, or the code doesn't show whether it is sent. A field whose use depends on another field of the same message (`if (msg.kind === "a")`) is no fault when some sender gives it.
+
+## For the owner
+
+1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.
+2. **Cloning.** To measure on whole repositories and not on published packages, this environment has to reach `codeload.github.com` for public repositories.

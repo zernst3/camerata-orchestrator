@@ -1,0 +1,368 @@
+//! Holds what the receivers take against what the senders give.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{Body, Fields, Given, Need, Path, Read, Shape, Taken, What, When};
+use crate::client_server::Place;
+use crate::message_ends::near;
+
+/// What is wrong with a part of a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Wrong {
+    /// The receiver reads it, and nobody gives it.
+    NotGiven,
+    /// The receiver can't do without it, and some of the senders leave it out.
+    LeftOut,
+    /// It is given as another kind of value than the receiver takes.
+    OtherKind(What, What),
+    /// The receiver takes fewer values than are given, and fails with more.
+    TooMany,
+    /// The sender waits for an answer, and the receiver takes no function to give it with.
+    NotAnswered,
+}
+
+/// One part of a message that is not right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub wrong: Wrong,
+    /// The value and the field in words: `order.id` of the first value.
+    pub path: Path,
+    /// Where the receiver reads it.
+    pub read: Place,
+    /// A field that is given, that nobody reads, and that may be this one under another name.
+    pub instead: Option<String>,
+    /// The senders it is about, by their position in the list that was given.
+    pub senders: Vec<usize>,
+}
+
+/// Why nobody can tell about a part of a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unclear {
+    /// The receiver asks for it, and nobody gives it.
+    OnlyAsked,
+    /// One sender leaves it out, and the receiver goes on without it.
+    SomeLeaveOut,
+    /// The receiver hands on a value, and nobody gives one.
+    NoValue,
+    /// Another sender may give it.
+    MayBeGiven,
+}
+
+impl Unclear {
+    pub fn words(self) -> &'static str {
+        match self {
+            Unclear::OnlyAsked | Unclear::SomeLeaveOut | Unclear::NoValue => {
+                "a field is read that a sender leaves out, and the code goes on without it"
+            }
+            Unclear::MayBeGiven => "the code does not show whether a field that is read is sent",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    pub parts: Vec<Part>,
+    pub unclear: Vec<(Unclear, Path, Place)>,
+}
+
+/// What one sender has at a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum There {
+    Is(What),
+    Nothing,
+    /// It is there, and the code doesn't show what it is.
+    Something,
+    /// Nobody can tell whether it is there.
+    Unknown,
+    Missing,
+    /// What it should be a field of is something else.
+    NotIn(What),
+}
+
+/// Holds one receiver against its senders. `all_known` says that there are no others.
+pub fn hold(taken: &Taken, senders: &[&Body], all_known: bool) -> Found {
+    let given: Vec<Option<Given>> = senders
+        .iter()
+        .map(|body| match body {
+            Body::Given(given) => Some(without_answer(given, taken)),
+            _ => None,
+        })
+        .collect();
+    let mut found = Found::default();
+    let mut all: BTreeMap<&Path, Vec<&Read>> = BTreeMap::new();
+    for read in &taken.reads {
+        all.entry(&read.path).or_default().push(read);
+    }
+    let mut settled: BTreeSet<&Path> = BTreeSet::new();
+    for (path, reads) in &all {
+        // What is said of an object holds for its fields.
+        let is_in =
+            |outer: &&&Path| outer.value == path.value && path.fields.starts_with(&outer.fields);
+        if settled.iter().any(|outer| is_in(&outer)) {
+            continue;
+        }
+        let there: Vec<There> = given
+            .iter()
+            .map(|given| match given {
+                Some(given) => at(given, taken, path),
+                None => There::Unknown,
+            })
+            .collect();
+        let of = Of {
+            taken,
+            given: &given,
+            there,
+            all_known: all_known && !given.is_empty(),
+        };
+        if of.look(path, reads, &mut found) {
+            settled.insert(path);
+        }
+    }
+    count(taken, &given, &mut found);
+    found
+}
+
+/// The function that waits for an answer is no value for a receiver that answers by returning.
+fn without_answer(given: &Given, taken: &Taken) -> Given {
+    let mut given = given.clone();
+    if taken.answers_itself && given.values.last() == Some(&Shape::One(What::Function)) {
+        given.values.pop();
+    }
+    given
+}
+
+fn at(given: &Given, taken: &Taken, path: &Path) -> There {
+    let named = taken.names.get(path.value).and_then(|n| given.named.get(n));
+    let Some(mut shape) = given.values.get(path.value).or(named) else {
+        return match given.open {
+            true => There::Unknown,
+            false => There::Missing,
+        };
+    };
+    for field in &path.fields {
+        shape = match shape {
+            Shape::Fields(Fields { all, open }) => match all.get(field) {
+                Some(shape) => shape,
+                None if *open => return There::Unknown,
+                None => return There::Missing,
+            },
+            Shape::One(what) => return There::NotIn(*what),
+            Shape::Nothing | Shape::Unknown => return There::Unknown,
+        };
+    }
+    match shape {
+        Shape::Nothing => There::Nothing,
+        shape => shape.what().map_or(There::Something, There::Is),
+    }
+}
+
+struct Of<'a> {
+    taken: &'a Taken,
+    given: &'a [Option<Given>],
+    there: Vec<There>,
+    all_known: bool,
+}
+
+impl Of<'_> {
+    fn those(&self, is_it: impl Fn(There) -> bool) -> Vec<usize> {
+        let all = self.there.iter().enumerate();
+        all.filter(|(_, there)| is_it(**there))
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    /// Whether something was said of the path, so that nothing more is of its fields.
+    fn look(&self, path: &Path, reads: &[&Read], found: &mut Found) -> bool {
+        let is_asked = reads.iter().any(|read| read.need == Need::Asked);
+        // The place that needs it most.
+        let most = reads.iter().max_by_key(|read| (read.need, read.when));
+        let Some(most) = most else {
+            return false;
+        };
+        let missing = self.those(|there| there == There::Missing);
+        // A sender that leaves it out and gives something like it that nobody reads.
+        let misnamed = missing.iter().copied();
+        let misnamed: Vec<(usize, String)> = misnamed
+            .filter_map(|sender| Some((sender, self.instead(path, sender)?)))
+            .collect();
+        let mut say = |wrong: Wrong, senders: Vec<usize>| {
+            let mut instead = misnamed.iter().filter(|(at, _)| senders.contains(at));
+            found.parts.push(Part {
+                wrong,
+                path: path.clone(),
+                read: most.place.clone(),
+                instead: instead.next().map(|(_, name)| name.clone()),
+                senders,
+            });
+            true
+        };
+        let unknown = self.those(|there| there == There::Unknown);
+        let has = self.there.len() - missing.len() - unknown.len();
+        if missing.is_empty() {
+            if has == 0 && !is_asked && !path.fields.is_empty() {
+                let place = most.place.clone();
+                found
+                    .unclear
+                    .push((Unclear::MayBeGiven, path.clone(), place));
+                return true;
+            }
+            return self
+                .other_kind(reads)
+                .is_some_and(|(wrong, senders)| say(wrong, senders));
+        }
+        // Of the senders that are known none gives it.
+        let none = has == 0 && unknown.is_empty();
+        let nobody = none && self.all_known;
+        if is_asked {
+            if !misnamed.is_empty() {
+                let senders = misnamed.iter().map(|(at, _)| *at).collect();
+                return say(
+                    if nobody {
+                        Wrong::NotGiven
+                    } else {
+                        Wrong::LeftOut
+                    },
+                    senders,
+                );
+            }
+            if !nobody || path.fields.is_empty() {
+                return true;
+            }
+            found
+                .unclear
+                .push((Unclear::OnlyAsked, path.clone(), most.place.clone()));
+            return true;
+        }
+        if nobody && path.fields.is_empty() && most.need == Need::Used {
+            let place = most.place.clone();
+            found.unclear.push((Unclear::NoValue, path.clone(), place));
+            return true;
+        }
+        if nobody {
+            return say(Wrong::NotGiven, missing);
+        }
+        // One that isn't known may give it, but these get here too.
+        let gets_here = none && !path.fields.is_empty() && most.when != When::ByMessage;
+        if gets_here
+            || !misnamed.is_empty()
+            || (most.need == Need::Needed && most.when == When::Always)
+        {
+            return say(Wrong::LeftOut, missing);
+        }
+        let why = match has {
+            0 => Unclear::MayBeGiven,
+            _ => Unclear::SomeLeaveOut,
+        };
+        if most.when != When::ByMessage {
+            found.unclear.push((why, path.clone(), most.place.clone()));
+        }
+        true
+    }
+
+    /// A value of another kind than the receiver takes.
+    fn other_kind(&self, reads: &[&Read]) -> Option<(Wrong, Vec<usize>)> {
+        let needs = reads
+            .iter()
+            .filter(|read| read.when == When::Always && read.need != Need::Asked);
+        let needs: BTreeSet<What> = needs.filter_map(|read| read.what).collect();
+        let mut needs = needs.into_iter();
+        let (Some(need), None) = (needs.next(), needs.next()) else {
+            return None;
+        };
+        let is_other = |there: There| matches!(there, There::Is(what) if what != need);
+        let others = self.those(is_other);
+        let There::Is(given) = *self.there.get(*others.first()?)? else {
+            return None;
+        };
+        // A list and a text have fields that no code here names.
+        (!(need == What::Fields && matches!(given, What::List | What::Function)))
+            .then_some((Wrong::OtherKind(given, need), others))
+    }
+
+    /// A field beside it that `sender` gives and that is not read here, when it looks like this
+    /// one.
+    fn instead(&self, path: &Path, sender: usize) -> Option<String> {
+        let (field, outer) = path.fields.split_last()?;
+        let outer = Path {
+            value: path.value,
+            fields: outer.to_vec(),
+        };
+        let is_read = |name: &str| {
+            let of = outer.with(name);
+            self.taken.reads.iter().any(|read| read.path == of)
+        };
+        let given = self.given[sender].as_ref()?;
+        let named = self.taken.names.get(path.value);
+        let named = named.and_then(|n| given.named.get(n));
+        let mut shape = given.values.get(path.value).or(named)?;
+        for field in &outer.fields {
+            let Shape::Fields(fields) = shape else {
+                return None;
+            };
+            shape = fields.all.get(field)?;
+        }
+        let Shape::Fields(fields) = shape else {
+            return None;
+        };
+        let names = fields.all.keys();
+        let mut alike = names.filter(|n| !is_read(n) && is_alike(n, field));
+        alike.next().cloned()
+    }
+}
+
+/// `orderId` and `order_id`, `user` and `username`.
+fn is_alike(one: &str, other: &str) -> bool {
+    let plain = |name: &str| -> String {
+        let letters = name.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let (one, other) = (plain(one), plain(other));
+    let shorter = one.len().min(other.len());
+    one == other
+        || (shorter >= 4 && (one.contains(&other) || other.contains(&one)))
+        || (shorter >= 5 && near::distance(&one, &other).is_some_and(|d| d <= 2))
+}
+
+/// Values that the receiver has no place for.
+fn count(taken: &Taken, given: &[Option<Given>], found: &mut Found) {
+    let place = taken.reads.first().map(|read| read.place.clone());
+    let place = place.unwrap_or(Place {
+        file: String::new(),
+        line: 0,
+        end_line: 0,
+    });
+    let over = |is_it: &dyn Fn(&Given) -> bool| -> Vec<usize> {
+        let all = given.iter().enumerate();
+        all.filter(|(_, given)| given.as_ref().is_some_and(is_it))
+            .map(|(at, _)| at)
+            .collect()
+    };
+    let mut say = |wrong: Wrong, value: usize, senders: Vec<usize>| {
+        if !senders.is_empty() {
+            found.parts.push(Part {
+                wrong,
+                path: Path::of(value),
+                read: place.clone(),
+                instead: None,
+                senders,
+            });
+        }
+    };
+    if let Some(most) = taken.most {
+        say(
+            Wrong::TooMany,
+            most,
+            over(&|given| given.values.len() > most),
+        );
+    }
+    if !taken.answers_itself {
+        let takes = taken.names.len();
+        let waits = |given: &Given| {
+            given.values.len() > takes && given.values.last() == Some(&Shape::One(What::Function))
+        };
+        let goes_on = taken.goes_on.iter().any(|path| path.value >= takes);
+        if !goes_on {
+            say(Wrong::NotAnswered, takes, over(&waits));
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! The comparison with lists written by hand: every difference, everything that is right and
 //! stays silent, and every "not compared".
 
+use super::super::fields::Body;
 use super::super::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use super::super::pattern::Pattern;
 use super::super::{compare, Alike, Comparison, Difference, Kind, Like, Outcome, Reason, Silence};
@@ -51,6 +52,7 @@ fn end(side: Side, road: Road, name: &str) -> End {
         handler: None,
         proven: true,
         not_shown: None,
+        body: Body::NotShown,
         repo: "acme/shop".to_string(),
         place: place(1),
     }
@@ -111,6 +113,7 @@ fn difference(kind: Kind, ends: &[usize]) -> Difference {
         alike: None,
         told: None,
         beside: None,
+        part: None,
     }
 }
 

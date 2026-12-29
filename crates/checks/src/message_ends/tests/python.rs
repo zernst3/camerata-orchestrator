@@ -3,7 +3,7 @@
 use super::{linked, repo, Seen};
 
 const SERVER: &str = "import socketio\n\nsio = socketio.AsyncServer(async_mode=\"asgi\")\nasgi = socketio.ASGIApp(sio)\n\n\n@sio.event\nasync def connect(sid, environ):\n    print(\"connected\", sid)\n\n\n@sio.on(\"game:join\")\nasync def join(sid, data):\n    await sio.enter_room(sid, data[\"code\"])\n    await sio.emit(\"game:players\", [data[\"name\"]], room=data[\"code\"])\n";
-const APP: &str = "import { io } from \"socket.io-client\";\nconst socket = io(import.meta.env.VITE_URL);\nsocket.on(\"game:players\", show);\nexport const join = (code) => socket.emit(\"game:join\", { code });\n";
+const APP: &str = "import { io } from \"socket.io-client\";\nconst socket = io(import.meta.env.VITE_URL);\nsocket.on(\"game:players\", show);\nexport const join = (code, name) => socket.emit(\"game:join\", { code, name });\n";
 
 fn with(server: &str, app: &str) -> Seen {
     repo(&[("api/main.py", server), ("web/game.ts", app)])
@@ -135,11 +135,11 @@ fn the_ways_to_write_a_server_in_python() {
         // An enum, and a table of names.
         "class Ev(str, Enum):\n    JOIN = \"game:join\"\n    PLAYERS = \"game:players\"\n\n\n@sio.on(Ev.JOIN.value)\nasync def join(sid, data):\n    await sio.emit(Ev.PLAYERS, [])\n",
         // A class that holds the server.
-        "class Hub:\n    def __init__(self, server):\n        self.server = server\n        self.server.on(\"game:join\", self.join)\n\n    async def join(self, sid):\n        await self.server.emit(\"game:players\", [], to=sid)\n\n\nhub = Hub(sio)\n",
+        "class Hub:\n    def __init__(self, server):\n        self.server = server\n        self.server.on(\"game:join\", self.join)\n\n    async def join(self, sid, data):\n        await self.server.emit(\"game:players\", [], to=sid)\n\n\nhub = Hub(sio)\n",
         // By its type, by a keyword, and with another name in the function.
-        "def setup(app, *, server: socketio.AsyncServer = None):\n    @server.on(\"game:join\", namespace=\"/\")\n    async def join(sid):\n        await server.emit(event=\"game:players\", data=[])\n\n\nsetup(app, server=sio)\n",
+        "def setup(app, *, server: socketio.AsyncServer = None):\n    @server.on(\"game:join\", namespace=\"/\")\n    async def join(sid, data):\n        await server.emit(event=\"game:players\", data=[])\n\n\nsetup(app, server=sio)\n",
         // A server that sends from another program, and an exception that is caught.
-        "@sio.on(\"game:join\")\nasync def join(sid):\n    pass\n\n\nasync def tell():\n    out = socketio.AsyncRedisManager(URL, write_only=True)\n    await out.emit(\"game:players\", [])\n",
+        "@sio.on(\"game:join\")\nasync def join(sid, data):\n    pass\n\n\nasync def tell():\n    out = socketio.AsyncRedisManager(URL, write_only=True)\n    await out.emit(\"game:players\", [])\n",
         "@app.get(\"/x\")\nasync def x(request):\n    await request.app.state.sio.emit(\"game:players\", [])\n\n\napp.state.sio = sio\nsio.on(\"game:join\", handler=join)\n",
     ] {
         good(format!("{head}{body}"));
@@ -162,7 +162,7 @@ fn a_constant_that_also_goes_elsewhere_in_python_leaves_it_open() {
 /// Another class may keep something else under the same key, and its `send` is no message here.
 #[test]
 fn the_same_key_in_another_class_is_something_else() {
-    let head = "import boto3\nimport socketio\n\n\nclass Hub:\n    def __init__(self):\n        self.client = socketio.AsyncServer()\n        self.client.on(\"game:join\", self.join)\n\n    async def join(self, sid):\n        await self.client.emit(\"game:players\", [])\n\n\n";
+    let head = "import boto3\nimport socketio\n\n\nclass Hub:\n    def __init__(self):\n        self.client = socketio.AsyncServer()\n        self.client.on(\"game:join\", self.join)\n\n    async def join(self, sid, data):\n        await self.client.emit(\"game:players\", [])\n\n\n";
     let other = "class Queue:\n    def __init__(self):\n        self.client = boto3.client(\"sqs\")\n\n    def put(self, kind):\n        self.client.send(kind)\n        self.client.emit(\"stored\")\n        self.client.purge()\n";
     with(&format!("{head}{other}"), APP).is_right();
     // A class that builds on it, and somebody who has the object.
@@ -178,7 +178,7 @@ fn the_same_key_in_another_class_is_something_else() {
 #[test]
 fn flask_answers_in_the_namespace_it_was_asked_in() {
     let server = "from flask_socketio import Namespace, SocketIO, emit\n\nsocketio = SocketIO(app)\n\n\n@socketio.on(\"join\", namespace=\"/chat\")\ndef join(data):\n    emit(\"joined\", data)\n    tell()\n\n\n@socketio.on(\"ask\")\ndef ask(data):\n    emit(\"answer\", data)\n\n\ndef tell():\n    emit(\"told\")\n";
-    let app = "import { io } from \"socket.io-client\";\nconst chat = io(\"/chat\");\nconst main = io();\nchat.on(\"joined\", show);\nchat.on(\"told\", show);\nchat.emit(\"join\");\nmain.on(\"answer\", show);\nmain.emit(\"ask\");\n";
+    let app = "import { io } from \"socket.io-client\";\nconst chat = io(\"/chat\");\nconst main = io();\nchat.on(\"joined\", show);\nchat.on(\"told\", show);\nchat.emit(\"join\", 1);\nmain.on(\"answer\", show);\nmain.emit(\"ask\", 1);\n";
     let seen = with(server, app);
     assert_eq!(seen.differences(), Vec::<String>::new());
     let open: Vec<String> = seen.not_compared();

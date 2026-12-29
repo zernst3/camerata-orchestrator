@@ -80,10 +80,10 @@ const s = io();
 const j = io("/jobs");
 j.emit("start", 1);
 j.on("started", a);
-s.emit("leave");
+s.emit("leave", 1);
 s.on("gone", a);
-s.emit("a");
-s.emit("b");
+s.emit("a", 1);
+s.emit("b", 1);
 s.on("c", a);
 === GOOD H05 the server is made in a function and got by another
 --- live.py

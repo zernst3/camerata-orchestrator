@@ -10,6 +10,9 @@ use super::{apart, Library, Use};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{At, FileId, Value};
 use crate::message_ends::code::{Code, Maker, Written};
+use crate::message_ends::fields::given::given;
+use crate::message_ends::fields::taken::taken;
+use crate::message_ends::fields::{Body, Shape, What};
 use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side, NOBODY_KNOWS};
 use crate::message_ends::pattern::{Pattern, Piece};
 use by_name::is_called_a_server;
@@ -551,8 +554,8 @@ impl<'s> Walk<'_, '_, 's> {
             Side::Sends => part.sends_on(),
             Side::Receives => part.receives_on(),
         };
-        let handler = self.code.argument(call, 1);
-        let handler = handler.and_then(|h| self.code.handler(h));
+        let function = self.code.argument(call, 1);
+        let handler = function.and_then(|h| self.code.handler(h));
         for name in names {
             let mut end = self.code.end(side, road, namespace, name, call);
             if side == Side::Receives {
@@ -560,6 +563,7 @@ impl<'s> Walk<'_, '_, 's> {
                 if let Some(beside) = name.beside {
                     end.handler = self.code.handler(beside);
                 }
+                end.body = self.taken(name, function);
                 if let Some(name) = name.pattern.plain() {
                     let is_server = part == Part::ServerSocket && !proven && name == OWN_OF_SERVERS;
                     end.other_end = match is_server {
@@ -568,12 +572,40 @@ impl<'s> Walk<'_, '_, 's> {
                     };
                 }
             }
+            if side == Side::Sends {
+                end.body = self.given(name, call);
+            }
             end.proven &= proven;
             match name.by {
                 Some(by) if !by.sure => self.not_sure.push((by.call, end)),
                 _ => self.lists.ends.push(end),
             }
         }
+    }
+
+    /// What a listener takes out of the message.
+    fn taken(&self, name: &Written, function: Option<At>) -> Body {
+        let code = self.code;
+        let function = name.beside.or_else(|| {
+            let by = name.by.map(|by| by.call);
+            let mut all = code.functions(function?).into_iter();
+            all.find(|(given, _)| given.is_none_or(|given| Some(given.call) == by))?
+                .1
+        });
+        let taken = function.and_then(|function| taken(code, function, 0));
+        taken.map_or(Body::NotShown, Body::Taken)
+    }
+
+    /// `emit(name, ...)` and `send(...)`.
+    fn given(&self, name: &Written, call: At) -> Body {
+        let method = self.code.method(call).map(|(_, method)| method);
+        let first = usize::from(matches!(method, Some("emit" | "emitWithAck")));
+        let values: Vec<At> = self.code.arguments(call).into_iter().skip(first).collect();
+        let mut given = given(self.code, &values, call, name.by.map(|by| by.call));
+        if method == Some("emitWithAck") && !given.open {
+            given.values.push(Shape::One(What::Function));
+        }
+        Body::Given(given)
     }
 
     fn sent_by_the_library(&self, part: Part, name: &str, at: At) -> OtherEnd {

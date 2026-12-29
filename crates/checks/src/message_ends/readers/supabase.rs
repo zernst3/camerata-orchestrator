@@ -11,6 +11,7 @@ use super::{Library, Use};
 use crate::client_server::app::flow::Act;
 use crate::client_server::syntax::At;
 use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Written};
+use crate::message_ends::fields::Body;
 use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Pattern, Piece};
 
@@ -80,6 +81,7 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
             };
             for channel in channels {
                 lists.ends.push(End {
+                    body: Body::NotShown,
                     channel,
                     ..end.clone()
                 });

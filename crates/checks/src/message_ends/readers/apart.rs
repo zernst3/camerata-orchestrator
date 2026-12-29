@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use super::Source;
+use crate::message_ends::fields::Body;
 use crate::message_ends::form::Lists;
 use crate::model_calls::skipped;
 
@@ -93,7 +94,14 @@ pub(super) fn together(lists: &mut Lists) {
     for gap in &mut lists.gaps {
         gap.is_built |= gap.place.file.ends_with(BUILT);
     }
-    let ends = lists.ends.iter_mut().map(|end| &mut end.place);
+    let ends = lists.ends.iter_mut().flat_map(|end| {
+        let reads = match &mut end.body {
+            Body::Taken(taken) => taken.reads.as_mut_slice(),
+            _ => &mut [],
+        };
+        let reads = reads.iter_mut().map(|read| &mut read.place);
+        std::iter::once(&mut end.place).chain(reads)
+    });
     let texts = [&mut lists.gaps, &mut lists.told, &mut lists.beside];
     let texts = texts.into_iter().flatten().map(|gap| &mut gap.place);
     for place in ends.chain(texts) {

@@ -366,7 +366,7 @@ fn an_app_without_a_server_is_not_compared() {
 
 #[test]
 fn an_unknown_namespace_counts_as_the_one_that_has_the_name() {
-    let app = "import { io } from \"socket.io-client\";\nconst socket = io(address());\nsocket.emit(\"order:jion\");\nsocket.on(\"order:paid\", show);\n";
+    let app = "import { io } from \"socket.io-client\";\nconst socket = io(address());\nsocket.emit(\"order:jion\", 7);\nsocket.on(\"order:paid\", show);\n";
     let seen = repo(&[("server/io.ts", SERVER), ("web/a.ts", app)]);
     assert_eq!(
         seen.differences(),

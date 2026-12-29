@@ -1,0 +1,278 @@
+//! The values that a sender in JavaScript or TypeScript gives a message.
+
+use super::{Fields, Given, Shape, What};
+use crate::client_server::app::flow::{uses, Act, Reach, Start};
+use crate::client_server::app::kept::is_changed;
+use crate::client_server::syntax::module::is_function;
+use crate::client_server::syntax::{plain_key, At, Value};
+use crate::message_ends::code::Code;
+
+/// Objects in objects, names for names, functions that give a value back.
+const MAX_DEPTH: usize = 6;
+const REACH: Reach = Reach {
+    everywhere: false,
+    copies: false,
+    steps: 400,
+};
+
+/// The values `values` of the message that `call` sends. `by` is the call of the helper around it
+/// that is looked at, when one is.
+pub(in crate::message_ends) fn given(
+    code: &Code<'_, '_>,
+    values: &[At],
+    call: At,
+    by: Option<At>,
+) -> Given {
+    let mut found = Given::default();
+    let look = Look {
+        code,
+        call,
+        sends: call,
+        by,
+    };
+    for value in values {
+        if code.program.kind(*value) == "spread_element" {
+            // `(name, ...rest) => socket.emit(name, ...rest)`
+            let rest = code
+                .program
+                .rest_of(*value)
+                .zip(by.filter(|by| *by != call));
+            let Some((rest, by)) = rest else {
+                found.open = true;
+                break;
+            };
+            let more = code.arguments(by).into_iter().skip(rest.index);
+            let look = Look {
+                call: by,
+                by: None,
+                ..look
+            };
+            for value in more {
+                if code.program.kind(value) == "spread_element" {
+                    found.open = true;
+                    break;
+                }
+                found.values.push(look.shape(value, MAX_DEPTH));
+            }
+            break;
+        }
+        found.values.push(look.shape(*value, MAX_DEPTH));
+    }
+    found
+}
+
+struct Look<'c, 'p, 's> {
+    code: &'c Code<'p, 's>,
+    /// The call whose arguments are looked at.
+    call: At,
+    /// The call that sends the message.
+    sends: At,
+    by: Option<At>,
+}
+
+impl Look<'_, '_, '_> {
+    fn shape(&self, at: At, left: usize) -> Shape {
+        let Some(left) = left.checked_sub(1) else {
+            return Shape::Unknown;
+        };
+        let program = self.code.program;
+        let made = match program.value(at) {
+            Value::Code(made) => made,
+            // The helper around the call gets it from its caller.
+            Value::Param(_, param) if param.path.is_empty() && param.default.is_none() => {
+                let given = self.by.filter(|by| *by != self.call);
+                let given = given.and_then(|by| self.code.argument(by, param.index));
+                let is_it = given.is_some_and(|given| given != at);
+                return match given.filter(|_| is_it) {
+                    Some(given) => Look {
+                        by: None,
+                        call: self.by.unwrap_or(self.call),
+                        ..*self
+                    }
+                    .shape(given, left),
+                    None => Shape::Unknown,
+                };
+            }
+            Value::Global(path) if path == ["undefined"] => return Shape::Nothing,
+            _ => return Shape::Unknown,
+        };
+        let Some(module) = program.module(made.file) else {
+            return Shape::Unknown;
+        };
+        let tree = &module.tree;
+        let here = |node| At {
+            file: made.file,
+            node,
+        };
+        match tree.kind(made.node) {
+            "object" => Shape::Fields(self.object(at, made, left)),
+            "string" | "template_string" => Shape::One(What::Text),
+            "number" => Shape::One(What::Number),
+            "true" | "false" => Shape::One(What::Truth),
+            "null" | "undefined" => Shape::Nothing,
+            "array" => Shape::One(What::List),
+            kind if is_function(kind) => Shape::One(What::Function),
+            "ternary_expression" => {
+                let of = |field| tree.child(made.node, field).map(here);
+                match (of("consequence"), of("alternative")) {
+                    (Some(one), Some(other)) => self.shape(one, left).or(self.shape(other, left)),
+                    _ => Shape::Unknown,
+                }
+            }
+            "unary_expression" if tree.text(made.node).starts_with('!') => Shape::One(What::Truth),
+            "binary_expression" => {
+                let operator = tree.child(made.node, "operator");
+                match operator.map_or("", |o| tree.text(o)) {
+                    "===" | "!==" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "in" | "instanceof" => {
+                        Shape::One(What::Truth)
+                    }
+                    "-" | "*" | "/" | "%" => Shape::One(What::Number),
+                    _ => Shape::Unknown,
+                }
+            }
+            "call_expression" => self.called(made, left),
+            _ => Shape::Unknown,
+        }
+    }
+
+    /// What a call gives: a known one, or a function of the repository with one `return`.
+    fn called(&self, call: At, left: usize) -> Shape {
+        let program = self.code.program;
+        let known = program.module(call.file).and_then(|module| {
+            let called = module.tree.child(call.node, "function")?;
+            match module.tree.text(called) {
+                "String" | "JSON.stringify" => Some(What::Text),
+                "Number" | "parseInt" | "parseFloat" | "Date.now" => Some(What::Number),
+                "Boolean" => Some(What::Truth),
+                "Object.keys" | "Object.values" | "Object.entries" | "Array.from" => {
+                    Some(What::List)
+                }
+                _ => None,
+            }
+        });
+        if let Some(what) = known {
+            return Shape::One(what);
+        }
+        let Some(function) = program.callee(call) else {
+            return Shape::Unknown;
+        };
+        let is_plain = program.module(function.file).is_some_and(|module| {
+            let head = module.tree.text(function.node);
+            !head.starts_with("async") && !head.starts_with("function*")
+        });
+        match program.returns(function).as_slice() {
+            [only] if is_plain => {
+                let inner = Look {
+                    by: None,
+                    call,
+                    ..*self
+                };
+                inner.shape(*only, left)
+            }
+            _ => Shape::Unknown,
+        }
+    }
+
+    fn object(&self, at: At, made: At, left: usize) -> Fields {
+        let program = self.code.program;
+        let mut fields = Fields::default();
+        let Some(module) = program.module(made.file) else {
+            fields.open = true;
+            return fields;
+        };
+        let tree = &module.tree;
+        let here = |node| At {
+            file: made.file,
+            node,
+        };
+        for member in tree.children(made.node) {
+            match tree.kind(member) {
+                "pair" => match (tree.child(member, "key"), tree.child(member, "value")) {
+                    (Some(key), Some(value)) if !tree.is(key, "computed_property_name") => {
+                        let shape = self.shape(here(value), left);
+                        fields
+                            .all
+                            .insert(plain_key(tree.text(key)).to_string(), shape);
+                    }
+                    _ => fields.open = true,
+                },
+                "shorthand_property_identifier" => {
+                    let shape = self.shape(here(member), left);
+                    fields.all.insert(tree.text(member).to_string(), shape);
+                }
+                "method_definition" => match tree.child(member, "name") {
+                    Some(name) => {
+                        let shape = Shape::One(What::Function);
+                        fields
+                            .all
+                            .insert(plain_key(tree.text(name)).to_string(), shape);
+                    }
+                    None => fields.open = true,
+                },
+                "spread_element" => match tree.children(member).next() {
+                    Some(from) => fields.spread(self.maybe(here(from), left)),
+                    None => fields.open = true,
+                },
+                "comment" => {}
+                _ => fields.open = true,
+            }
+        }
+        if is_changed(program, at, None) {
+            self.changes(made, &mut fields);
+        }
+        fields
+    }
+
+    /// `...(paid && { total })`: the fields may be there.
+    fn maybe(&self, at: At, left: usize) -> Shape {
+        let Some(module) = self.code.program.module(at.file) else {
+            return Shape::Unknown;
+        };
+        let tree = &module.tree;
+        let node = module.bare(at.node);
+        let part = |field| {
+            let node = tree.child(node, field)?;
+            Some(self.shape(At { node, ..at }, left))
+        };
+        let (one, other) = match tree.kind(node) {
+            "binary_expression" => (Some(Shape::Fields(Fields::default())), part("right")),
+            "ternary_expression" => (part("consequence"), part("alternative")),
+            _ => return self.shape(at, left),
+        };
+        let some = |shape: Option<Shape>| match shape {
+            Some(Shape::Nothing) => Shape::Fields(Fields::default()),
+            Some(shape) => shape,
+            None => Shape::Unknown,
+        };
+        some(one).or(some(other))
+    }
+
+    /// `order.total = 5` after the object was made. Any other change may add every field.
+    fn changes(&self, made: At, fields: &mut Fields) {
+        for one in uses(self.code.program, &[Start::Made(made)], REACH).uses {
+            match (one.path.as_slice(), one.act) {
+                ([field], Act::Written(_)) if *field != "*" => {
+                    fields.all.insert((*field).to_string(), Shape::Unknown);
+                }
+                // A change further in.
+                ([field, ..], Act::Written(_) | Act::Called(_)) if *field != "*" => {
+                    fields.all.insert((*field).to_string(), Shape::Unknown);
+                }
+                ([_, ..], Act::Leaves(_)) | (_, Act::Copied) => {}
+                ([], Act::Leaves(Some(call))) if self.only_reads(call) => {}
+                _ => fields.open = true,
+            }
+        }
+    }
+
+    /// Whether a call that gets the object leaves it as it is: the one that sends it.
+    fn only_reads(&self, call: At) -> bool {
+        call == self.call
+            || call == self.sends
+            || self.code.program.module(call.file).is_some_and(|module| {
+                let called = module.tree.child(call.node, "function");
+                let name = called.map_or("", |c| module.tree.text(c));
+                name.starts_with("console.") || name == "JSON.stringify"
+            })
+    }
+}
