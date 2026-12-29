@@ -257,9 +257,15 @@ fn ways_to_make_a_server() {
 #[test]
 fn files_of_next_js() {
     const HANDLER: &str = "export function GET() { return Response.json({}); }";
+    const API: &str = "export default function run(req, res) { res.json({}); }";
     let first = ("app/api/z/route.ts", HANDLER);
     assert_rows(include_str!("cases/files_of_next.txt"), |path| {
-        let said = without_places(&[NEXT, first, (path, HANDLER)], first.0);
+        let handler = if path.contains("pages/") {
+            API
+        } else {
+            HANDLER
+        };
+        let said = without_places(&[NEXT, first, (path, handler)], first.0);
         said.replace("GET ", "").replace(" gives[+]", "")
     });
 }

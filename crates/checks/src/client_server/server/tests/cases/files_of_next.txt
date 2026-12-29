@@ -1,4 +1,4 @@
-The address of a file of Next.js that exports `GET`.
+The address of a file of Next.js that exports `GET`, or one function in `pages`.
 
 /a | app/a/route.ts
 / | app/route.ts
@@ -19,6 +19,24 @@ nothing | lib/app/a/route.ts
 /_x | app/%5Fx/route.ts
 /über | app/über/route.ts
 /a[id] | app/a[id]/route.ts
+ANY /api/a | pages/api/a.ts
+ANY /api/a | src/pages/api/a.js
+ANY /api | pages/api/index.ts
+ANY /api/a | pages/api/a/index.ts
+ANY /api/reindex | pages/api/reindex.ts
+ANY /api/a/re-index | pages/api/a/re-index.ts
+ANY /api/index/a | pages/api/index/a.ts
+ANY /api/a.b | pages/api/a.b.ts
+ANY /api | pages/api.ts
+ANY /api | pages/api.js
+nothing | pages/apis.ts
+nothing | pages/a/api.ts
+nothing | pages/a.ts
+ANY /api/{value} | pages/api/[id].ts
+ANY /api/{one or more} | pages/api/[...all].ts
+ANY /api/{anything} | pages/api/[[...all]].ts
+nothing | pages/api/a.json
+nothing | lib/pages/api/a.ts
 
 # Wrong today: what the code says, and what is true in the line above each. A repair changes these rows.
 # Next.js takes this ending only with a setting.

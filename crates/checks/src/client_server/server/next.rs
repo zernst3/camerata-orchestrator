@@ -95,12 +95,8 @@ pub(crate) fn read<'s>(
                 )),
                 (None, _) => {}
             }
-        } else if let Some(rest) = inner.strip_prefix("pages/api/") {
-            let stem = rest.rsplit_once('.').map_or(rest, |(s, _)| s);
-            let stem = stem
-                .strip_suffix("index")
-                .map_or(stem, |s| s.trim_end_matches('/'));
-            match (folder_pattern(&format!("api/{stem}")), file) {
+        } else if let Some(stem) = in_pages(inner) {
+            match (folder_pattern(stem), file) {
                 (Some(pattern), Some(file)) => api_file(program, file, pattern, app),
                 (Some(pattern), None) => app.routes.push(Route::unread_handler(
                     pattern,
@@ -117,6 +113,18 @@ pub(crate) fn read<'s>(
     }
     apps.retain(|a| !a.routes.is_empty() || !a.opens.is_empty() || !a.rewrites.is_empty());
     apps
+}
+
+/// The address of `pages/api/orders.ts`, `pages/api/orders/index.ts` or `pages/api.ts`.
+fn in_pages(path: &str) -> Option<&str> {
+    let inner = path.strip_prefix("pages/")?;
+    if is_named(inner, "api") && !inner.contains('/') {
+        return Some("api");
+    }
+    let stem = inner.rsplit_once('.').map_or(inner, |(stem, _)| stem);
+    // `reindex` is a name of its own.
+    stem.starts_with("api/")
+        .then(|| stem.strip_suffix("/index").unwrap_or(stem))
 }
 
 /// Whether the file at `path` is `name` with an ending of JavaScript or TypeScript.

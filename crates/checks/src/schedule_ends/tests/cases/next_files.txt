@@ -35,6 +35,8 @@ agrees | /api/jobs/7 << app/api/jobs/[id]/route.ts ++ app/api/jobs/route.ts
 agrees | /api/clean << pages/api/clean.ts
 agrees | /api/clean << src/pages/api/clean.ts
 agrees | /api/clean << pages/api/clean/index.ts
+agrees | /api << pages/api.ts
+agrees | /api/reindex << pages/api/reindex.ts
 agrees | /api/7 << pages/api/[id].ts
 open: OnlyCatchAll @ pages/api/[...all].ts:1 | /api/7/8 << pages/api/[...all].ts
 no route @ app/api/other/route.ts:1 | /api/clean << pages/api/clean.py
@@ -103,7 +105,3 @@ no route @ app/api/clean-carts/route.ts:1 | /api/clean << app/api/clean-carts/ro
 no route @ app/api/clean/route.ts:1 | /api/clean/carts << app/api/clean/route.ts ++ app/jobs/route.ts
 no route @ app/api/clean-carts/route.ts:1 | /jobs/clean-old-carts << app/api/jobs/route.ts ++ app/api/clean-carts/route.ts
 open: EndingNotShown | /api/clean << app/api/clean/route.ts ++ express.ts: import express from "express"; express().get("/x", run);
-
-# Wrong today, with what is true.
-# `agrees`: Next.js answers `/api` from this file as well.
-no route @ app/api/other/route.ts:1 | /api << pages/api.ts
