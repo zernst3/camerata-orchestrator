@@ -7,13 +7,16 @@
 //!
 //! One problem with several places has a row for each, all in the same words. Each goes to a place of its
 //! own as long as there is one.
+//!
+//! A row can stand at another call than its own. Then its place is a guess, and the row says so
+//! ([`super::PLACE_CAPTURE`]).
 
 use std::collections::HashSet;
 
 use camerata_api_types::app_server::{AppServer, Call, Entry, RepoLists, Saved};
 
 use super::reads::{holds_whole, reads};
-use super::{calls_of, said_first, Earlier};
+use super::{calls_of, is_a_guess, mark_as_a_guess, said_first, Earlier};
 use crate::ai_audit::title_and_explanation;
 use crate::app_server::not_listed::holds_no_code;
 use crate::app_server::rows::about;
@@ -42,12 +45,17 @@ pub(super) fn places(
     let mut now = Now::of(earlier, lists);
     // The rows whose place is known best choose first.
     let mut in_order: Vec<(usize, &Finding)> = rows.iter().enumerate().collect();
-    in_order.sort_by_key(|(_, f)| now.doubt(f));
+    in_order.sort_by_key(|(_, f)| (is_a_guess(f), now.doubt(f)));
     let mut found = Vec::new();
     for (at, f) in in_order {
-        if let Some(there) = now.place(f) {
+        // The lists hold only the files that changed this time, and the call can be in another one.
+        let stays = || is_a_guess(f).then(|| f.clone());
+        if let Some(mut there) = now.place(f).or_else(stays) {
             now.taken.insert(Taken::by(&there, &there.path, there.line));
             let own = now.own_call(f, &there);
+            if !now.is_known(f, &there, own) {
+                mark_as_a_guess(&mut there);
+            }
             found.push((at, (there, own)));
         }
     }
@@ -109,21 +117,46 @@ impl<'a> Now<'a> {
         }
     }
 
+    /// Whether the call of `f` is at `there` for sure, or the line that reads its name. In any other case
+    /// the place is a guess, and stays one: the next rescan would take the line there for its own.
+    fn is_known(&self, f: &Finding, there: &Finding, own: Own) -> bool {
+        let is_the_only_one = || {
+            let calls = self.list.into_iter().flat_map(calls_of);
+            let called = Called::of(f);
+            let same = calls.filter(|c| called.as_ref().is_some_and(|called| called.is(c)));
+            same.count() == 1
+        };
+        let nobody_looked = self.earlier.not_read.contains(&f.path);
+        !is_a_guess(f)
+            && (nobody_looked
+                || self.line_of(there).is_some_and(|line| is_quoted(f, line))
+                || match own {
+                    Own::Here => true,
+                    Own::AnyOfThem => is_the_only_one(),
+                    Own::NotShown => false,
+                })
+    }
+
+    /// The code at the place of `f`.
+    fn line_of(&self, f: &Finding) -> Option<&'a str> {
+        self.text_of(&f.path)?.lines().nth(f.line.checked_sub(1)?)
+    }
+
     /// What the lists say of the call of `f`, which stands at `there` now. Another call can have the same
-    /// address, and the comparison of that one says nothing of this one.
+    /// address, and the comparison of that one says nothing of this one. Of a row whose place is a guess
+    /// they say nothing.
     fn own_call(&self, f: &Finding, there: &Finding) -> Own {
-        let Some(called) = Called::of(f) else {
+        let Some(called) = Called::of(f).filter(|_| !is_a_guess(f)) else {
             return Own::NotShown;
         };
         let calls = || self.list.into_iter().flat_map(calls_of);
         let is_listed_there = calls()
             .any(|c| (&c.place.path, c.place.line) == (&there.path, there.line) && called.is(c));
-        let code = self.text_of(&there.path);
-        let code = code.and_then(|text| text.lines().nth(there.line.checked_sub(1)?));
         let end = end_of_its_address(f);
         let shows_the_address =
             |line: &&str| end.as_deref().is_some_and(|end| holds_whole(line, end));
-        let is_its_line = code
+        let is_its_line = self
+            .line_of(there)
             .filter(shows_the_address)
             .is_some_and(|line| is_quoted(f, line));
         if there.path == f.path && is_listed_there && is_its_line {

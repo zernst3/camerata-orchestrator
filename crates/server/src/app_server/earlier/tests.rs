@@ -54,7 +54,16 @@ fn placed(f: &Finding, files: &[(&str, &str)], lists: Option<&AppServer>) -> Opt
 fn all_placed(rows: &[Finding], files: &[(&str, &str)], lists: Option<&AppServer>) -> Vec<Finding> {
     let earlier = of_files(files);
     let found = place::places(&earlier, rows.to_vec(), lists);
-    found.into_iter().map(|(f, _)| f).collect()
+    found
+        .into_iter()
+        .map(|(f, _)| without_the_note(f))
+        .collect()
+}
+
+/// Without what is noted of its place, which `shared.rs` tests.
+fn without_the_note(mut f: Finding) -> Finding {
+    f.captures.remove(PLACE_CAPTURE);
+    f
 }
 
 const SAYS: &str = "The app calls an address the server does not have";
@@ -228,7 +237,7 @@ fn a_question_claims_nothing_and_stays_as_it_is() {
 #[test]
 fn a_difference_that_the_rescan_finds_itself_is_not_asked_about() {
     let asked = as_question(row(SAYS));
-    let is_found = |now: Finding| is_found_again(&asked, &[now]);
+    let is_found = |now: Finding| is_found_again(&asked, &mut [now]);
     assert!(is_found(row(SAYS)));
     let mut elsewhere = row(SAYS);
     elsewhere.line = 9;
@@ -473,7 +482,10 @@ fn a_row_of_a_file_that_is_not_read_any_more_stays() {
     let lists = compared(Vec::new());
     let rows = |earlier: &Earlier| {
         let found = place::places(earlier, vec![row(SAYS)], Some(&lists));
-        found.into_iter().map(|(f, _)| f).collect::<Vec<_>>()
+        found
+            .into_iter()
+            .map(|(f, _)| without_the_note(f))
+            .collect::<Vec<_>>()
     };
     assert_eq!(rows(&earlier), [row(SAYS)]);
     earlier.not_read.clear();
