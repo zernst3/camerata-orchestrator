@@ -113,13 +113,62 @@ Links by name also make a part's context a little larger. That is not in the est
 
 ## 7. How to measure it
 
-`camerata trace-questions --run <run id> --max-cost-usd <limit>` runs only this step on a saved run and lists each question, the places, the answer and the old and new severity. `--json` gives the same for a program. It needs the folders at the inspected code and changes nothing in the run.
+`camerata trace-questions --run <run id> --max-cost-usd <limit>` runs only this step on a saved run and lists each question, the places, the answer and the old and new severity. Without the limit it prints the number of questions and the estimate, and asks nothing. It needs the folders at the inspected code and changes nothing in the run. It does not measure section 1, because the parts are not read again.
 
-It does not measure section 1, because the parts are not read again.
+**The runs.** At least two finished runs of different repositories, so that one style of code doesn't decide it. Trace each of them twice, because a model doesn't answer the same way every time:
+
+```bash
+camerata trace-questions --run <run id> --max-cost-usd <limit> --json > first.json
+```
+
+```bash
+camerata trace-questions --run <run id> --max-cost-usd <limit> --json > second.json
+```
+
+**The list to read.** Every row that was cleared, joined to another finding or rated lower. A person opens the code of each and writes down right or wrong, before looking at the reason the step gives:
+
+```bash
+jq -r '
+  def rank: {"critical":4,"high":3,"medium":2,"low":1}[ascii_downcase] // 0;
+  .questions[].rows[] | select(.left == null)
+  | if .same_as then "joined" elif .now == null then "cleared"
+    elif (.now|rank) < (.before|rank) then "lower" else empty end
+    + "\t\(.repo) \(.path):\(.line)\t\(.rule)\t\(.before) -> \(.now // .same_as // "no problem")"
+' first.json
+```
+
+**The numbers.** One line for each result, the reasons why rows stay open with the most common first, and the cost of a question:
+
+```bash
+jq '[.questions[].rows[] | if .left then "open" elif .same_as then "joined"
+  else .traced.outcome // "settled" end] | group_by(.) | map({(.[0]): length}) | add' first.json
+```
+
+```bash
+jq -r '.questions[].rows[].left // empty' first.json | sort | uniq -c | sort -rn
+```
+
+```bash
+jq '{questions: (.questions|length), calls, failed: (.failed|length), cost_usd,
+  per_question: (.cost_usd / ([(.questions|length), 1] | max))}' first.json
+```
+
+**Reasons not to switch it on.** The first three hold for a single case:
+
+| What is seen | What it means |
+|---|---|
+| One row was cleared or joined to another finding, and the problem is real | A problem would be lost. Find out which check let it through and add the form to `tests/hidden/` first |
+| One row was rated lower than its rule says for what can still happen | The same |
+| One row is cleared in one pass and a fault in the other | The answer is luck. The second reader doesn't hold it back |
+| More than one in ten of the faults that were rated higher is wrong | The person at the table gets more work than the step takes away |
+| Fewer than one in four rows is settled, "can't tell" included | It isn't worth its cost. Read the reasons why rows stay open, and teach the code the most common form that is right |
+| A question costs more than twice the figure in section 6 | The estimate before a run misleads. Correct the two call figures first |
+
+The one in ten, the one in four and the twice are my judgment. No row that is wrongly cleared is no proof either: with 30 rows read and none wrong, up to one in ten may still be wrong. So the "no fault" rows of the first runs with the switch on should be read as well.
 
 ## 8. Open choices
 
-1. **When to switch it on.** Recommended: after one or two saved runs in which every "no fault" was read by a person and none was wrong. A wrong "no fault" costs more than an open question.
+1. **When to switch it on.** Recommended: after two saved runs, measured as section 7 says, show none of its reasons against it. A wrong "no fault" costs more than an open question.
 2. **Names from several repositories of one project.** Two apps in one project can use the same event name and not know each other. The step then lists both senders. Recommended: leave it, because it errs toward keeping the finding.
 3. **Six questions to a call.** Fewer cost more, more make it likelier that one is answered in haste. Recommended: decide after the first measure.
 4. **Reasons that name no code.** "Whether this is intended" goes to the person and is not asked. Recommended: leave it.
