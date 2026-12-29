@@ -80,7 +80,7 @@ fn an_example_of_another_part_is_never_called_nothing() {
     ];
     assert_eq!(
         lines(&compared(&spelling)),
-        ["not compared: REDIS_URL: an example file names a similar setting, and no file we read uses it"]
+        ["not compared: REDIS_URL: another place names a similar setting, and no file we read uses it"]
     );
 }
 

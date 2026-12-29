@@ -15,7 +15,12 @@ use crate::extract::resolver::directory_of;
 const MAX_LETTERS: usize = 80;
 
 pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
-    let is_example = |s: &&Set| matches!(s.kind, Kind::Example | Kind::EnvFile);
+    let is_example = |s: &&Set| {
+        !matches!(
+            s.kind,
+            Kind::Code | Kind::ExampleComment | Kind::StartedToo | Kind::Workflow
+        )
+    };
     let in_example = |s: &&Set| is_example(s) || s.kind == Kind::ExampleComment;
     let named = ends.sets.iter().filter(in_example);
     let named: BTreeSet<&str> = named.map(|s| s.name.as_str()).collect();
@@ -30,6 +35,9 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     if unused.is_empty() {
         return;
     }
+    let examples = ends.sets.iter();
+    let examples = examples.filter(|s| matches!(s.kind, Kind::Example | Kind::EnvFile));
+    let in_examples: BTreeSet<&str> = examples.map(|s| s.name.as_str()).collect();
     // The code may put something in front of the word or behind it: `ACME` and `API_KEY` make
     // `ACME_API_KEY`.
     let is_part = |word: &str| {
@@ -62,7 +70,14 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     continue;
                 }
                 looked_at.insert(word);
-                let is_like = |name: &&str| near(word, name).is_some_and(|n| n != Near::SameEnds);
+                let is_like = |name: &&str| {
+                    // A page and a file that starts the app name settings of others too.
+                    let most = match in_examples.contains(*name) {
+                        true => Near::Similar,
+                        false => Near::Spelling,
+                    };
+                    near(word, name).is_some_and(|n| n <= most)
+                };
                 if !unused.iter().any(is_like) {
                     continue;
                 }
@@ -86,6 +101,7 @@ fn is_of_the_app(path: &str) -> bool {
     // A file that sets up a host gives settings and reads none.
     let sets_up = [".bicep", ".tf", ".hcl", ".tfvars", ".nix"];
     may_hold_code(path)
+        && !super::mentions::is_page(path)
         && !sets_up.iter().any(|end| path.ends_with(end))
         && !super::compare::is_folder_beside(directory_of(path))
 }

@@ -80,7 +80,7 @@ fn the_only_similar_pair_is_certain() {
 
 #[test]
 fn two_possible_pairs_or_the_example_of_another_part_stay_open() {
-    let similar = "an example file names a similar setting, and no file we read uses it";
+    let similar = "another place names a similar setting, and no file we read uses it";
     let two = with("STRIPE_SECRET=\nSTRIPE_TEST_SECRET_KEY=\n", READ);
     assert_eq!(
         lines(&two),

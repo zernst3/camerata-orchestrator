@@ -26,6 +26,10 @@ pub(super) struct Service<'t> {
     /// Folders of the repository that it sees while it runs.
     pub(super) mounts: Vec<&'t str>,
     pub(super) names: Vec<Named<'t>>,
+    /// All names it is given, also those whose value comes from outside.
+    pub(super) given: Vec<Named<'t>>,
+    /// No service: a part under `x-..` that services take over.
+    pub(super) is_shared: bool,
     /// It gets a whole file of settings.
     pub(super) takes_file: bool,
 }
@@ -34,6 +38,7 @@ pub(super) struct Service<'t> {
 /// what stands in braces or is taken from another place is not.
 pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
     let mut services: Vec<Service<'_>> = Vec::new();
+    let mut shared: Vec<Service<'_>> = Vec::new();
     let mut all_read = true;
     // The keys around the line, each with its depth.
     let mut around: Vec<(usize, &str)> = Vec::new();
@@ -52,6 +57,8 @@ pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
             let entry = entry.trim_matches(['"', '\'']);
             match (keys.as_slice(), services.last_mut()) {
                 (["services", _, "environment"], Some(service)) => {
+                    let name = entry.split('=').next().unwrap_or(entry);
+                    service.given.push((name, i));
                     let pair = entry.split_once('=');
                     if let Some((name, _)) = pair.filter(|(_, value)| is_value(value)) {
                         service.names.push((name, i));
@@ -93,13 +100,26 @@ pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
                 "target" => service.target = Some(written),
                 _ => {}
             },
-            (["services", _, "environment"], Some(service)) if is_value(value) => {
-                service.names.push((key, i));
+            (["services", _, "environment"], Some(service)) => {
+                service.given.push((key, i));
+                if is_value(value) {
+                    service.names.push((key, i));
+                }
+            }
+            ([], _) if key.starts_with("x-") => shared.push(Service {
+                is_shared: true,
+                ..Service::default()
+            }),
+            ([part, ..], _) if part.starts_with("x-") => {
+                if let Some(part) = shared.last_mut() {
+                    part.given.push((key, i));
+                }
             }
             _ => {}
         }
         around.push((depth, key));
     }
+    services.extend(shared);
     (services, all_read)
 }
 

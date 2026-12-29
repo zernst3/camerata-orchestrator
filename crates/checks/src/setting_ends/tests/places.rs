@@ -52,12 +52,14 @@ fn a_wrong_name_is_found_wherever_the_setting_is_named() {
 }
 
 #[test]
-fn a_page_that_names_both_or_too_few_says_nothing() {
+fn a_page_that_names_both_says_nothing_and_a_short_one_counts() {
     let both = "- `REDIS_URI`: a\n- `REDIS_URL`: b\n- `MAIL_KEY`: c\n";
-    let few = "- `REDIS_URI`: a\n- `MAIL_KEY`: c\n";
-    for text in [both, few] {
+    let few_both = "- `REDIS_URI`: a\n- `REDIS_URL`: b\n";
+    for text in [both, few_both] {
         assert!(found(&[("README.md", text)]).is_empty(), "{text}");
     }
+    let few = "- `REDIS_URI`: a\n- `MAIL_KEY`: c\n";
+    assert_eq!(found(&[("README.md", few)]), other("README.md:1"));
     // A workflow that doesn't run the code has settings of its own.
     let workflow =
         "jobs:\n  a:\n    steps:\n      - run: ship\n        env:\n          REDIS_URI: x\n";

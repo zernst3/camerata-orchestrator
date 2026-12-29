@@ -23,12 +23,13 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         let names = text.lines().zip(1..);
         let names = names.filter_map(|(line, i)| Some((listed(line)?, i)));
         let names: Vec<(SettingName, usize)> = names.collect();
-        if names.len() < MIN_NAMES {
-            continue;
-        }
+        let kind = match names.len() < MIN_NAMES {
+            true => Kind::PageLine,
+            false => Kind::Page,
+        };
         ends.sets.extend(names.into_iter().map(|(name, line)| Set {
             name,
-            kind: Kind::Page,
+            kind,
             unit: unit.clone(),
             place: at(path, line),
         }));

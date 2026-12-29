@@ -78,7 +78,7 @@ fn another_kind_of_key_that_has_a_default_is_open() {
     let code = "import os\nos.getenv('MAIL_API_KEY', 'a')\n";
     let found = of("MAIL_API_TOKEN", code);
     assert!(
-        matches!(found.as_slice(), [line] if line.starts_with("not compared: MAIL_API_KEY: an example")),
+        matches!(found.as_slice(), [line] if line.starts_with("not compared: MAIL_API_KEY: another")),
         "{found:?}"
     );
     assert!(of("MAIL_API_KEY", code).is_empty());

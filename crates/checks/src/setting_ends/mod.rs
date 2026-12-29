@@ -59,6 +59,7 @@ mod parts;
 mod programs;
 mod python;
 mod schema;
+mod started;
 mod stops;
 mod tools;
 mod unread_forms;
@@ -112,6 +113,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     example_file::read(repo.files, &packages, &mut ends);
     pages::read(repo.files, &packages, &mut ends);
     programs.set(&mut ends);
+    started::read(repo, &packages, &mut ends);
     workflows::read(repo.files, &packages, &mut ends);
     mentions::read(repo.files, &packages, &mut ends);
     by_word::read(repo.files, &packages, &mut ends);

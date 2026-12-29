@@ -142,7 +142,7 @@ pub(super) fn is_host(path: &str, text: &str) -> bool {
 }
 
 /// The name of an image without its version and the usual place it comes from.
-fn plain_image(image: &str) -> &str {
+pub(super) fn plain_image(image: &str) -> &str {
     let image = image.split('@').next().unwrap_or(image);
     let from = image.rfind('/').map_or(0, |i| i + 1);
     let image = image[from..]
@@ -152,7 +152,7 @@ fn plain_image(image: &str) -> &str {
     image.strip_prefix("library/").unwrap_or(image)
 }
 
-fn is_published(image: &str) -> bool {
+pub(super) fn is_published(image: &str) -> bool {
     PUBLISHED.contains(&plain_image(image))
 }
 

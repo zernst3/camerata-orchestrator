@@ -12,6 +12,7 @@ use super::form::{
 };
 use super::mentions::is_for_a_try;
 use super::names::{is_plural, near};
+use super::started::top;
 use crate::client_server::server::packages::within;
 use crate::client_server::Place;
 use crate::extract::resolver::directory_of;
@@ -127,6 +128,8 @@ struct Look<'e> {
     unused: Vec<&'e Set>,
     /// Names a package reads and its example does not have.
     unset: Vec<(&'e str, &'e SettingName)>,
+    /// Pages of which half of the listed names, or more, are settings that the code uses.
+    of_the_app: BTreeSet<&'e str>,
     /// The names on the pages.
     on_page: BTreeSet<&'e SettingName>,
     /// Packages whose example names nearly every setting the code uses.
@@ -176,7 +179,16 @@ impl<'e> Look<'e> {
     /// What an example names and nothing uses, not even code that puts the name together of parts
     /// that stand in the files.
     fn unused_examples(&self) -> Vec<Set> {
-        let is_example = |s: &&&Set| matches!(s.kind, Kind::Example | Kind::EnvFile);
+        let is_example = |s: &&&Set| match s.kind {
+            Kind::Example | Kind::EnvFile => true,
+            Kind::Page => {
+                let is_told = self.ends.may_read.contains_key(&s.name);
+                self.of_the_app.contains(s.place.file.as_str()) && !is_told
+            }
+            // A package, or a program of the image, may read what it is given at the start.
+            Kind::Started | Kind::StartedToo => !self.ends.may_read.contains_key(&s.name),
+            _ => false,
+        };
         self.unused
             .iter()
             .filter(is_example)
@@ -212,6 +224,13 @@ impl<'e> Look<'e> {
         };
         let is_used =
             |s: &&Set| read.contains(&s.name) || ends.used.contains(&s.name) || is_part(&s.name);
+        let mut listed: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        for set in of(Kind::Page) {
+            let (all, known) = listed.entry(set.place.file.as_str()).or_default();
+            *all += 1;
+            *known += usize::from(read.contains(&set.name));
+        }
+        let of_the_app = listed.iter().filter(|(_, (all, known))| known * 2 >= *all);
         // For each package: the settings the code uses as they are, and those the example names.
         let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
         for ((unit, name), reads) in by_name {
@@ -231,6 +250,7 @@ impl<'e> Look<'e> {
             complete: complete.map(|(unit, _)| unit).collect(),
             ends,
             files_whole,
+            of_the_app: of_the_app.map(|(file, _)| *file).collect(),
             on_page: of(Kind::Page).map(|s| &s.name).collect(),
             named_in: ends
                 .sets
@@ -259,6 +279,9 @@ impl<'e> Look<'e> {
         if self.examples.contains(&(unit, name)) {
             return match self.beside(unit, name) {
                 Some((Near::Slip, set)) => Outcome::Other(Near::Slip, set),
+                Some((_, set)) if set.kind == Kind::Started => {
+                    Outcome::Not(Why::SimilarName, Some(set))
+                }
                 Some((_, set)) => Outcome::Not(Why::SetElsewhere, Some(set)),
                 None => Outcome::Agree,
             };
@@ -293,7 +316,15 @@ impl<'e> Look<'e> {
         };
         // `MAIL_HOST` of the app is another one than `TRIAL_MAIL_HOST` of a tool beside it.
         let is_of_a_tool = near == Near::Similar && reads.iter().all(|r| is_beside(&r.place));
-        let doubt = if !is_only || is_of_a_tool {
+        // A program that is given nothing else of this code may be another one.
+        let is_started = |r: &&Read| {
+            let at = (set.place.file.clone(), top(&r.place.file).to_string());
+            self.ends.starts.contains(&at)
+        };
+        let is_of_another = matches!(set.kind, Kind::Started | Kind::Deployment)
+            && near > Near::Spelling
+            && !reads.iter().any(is_started);
+        let doubt = if !is_only || is_of_a_tool || is_of_another {
             Some(Why::SimilarName)
         } else if near == Near::Slip {
             // Whatever else sets the right name, the example has a mistake in it, and no part that is
@@ -320,12 +351,21 @@ impl<'e> Look<'e> {
     fn beside(&self, unit: &str, name: &SettingName) -> Option<(Near, &'e Set)> {
         let mut fits = self.unused.iter().filter_map(|set| {
             let near = near(name.as_str(), set.name.as_str())?;
-            let is_example = matches!(set.kind, Kind::Example | Kind::EnvFile);
+            let is_started = set.kind == Kind::Started;
+            // Nobody lists two settings that differ in one letter.
+            let is_typo = near == Near::Slip && set.kind != Kind::Deployment;
+            let is_example = is_started || matches!(set.kind, Kind::Example | Kind::EnvFile);
             let counts = near == Near::Slip || (is_example && near < Near::SameEnds);
             let is_beside = set.unit == unit
                 && counts
                 && !self.ends.used_by_tests.contains(&set.name)
-                && !self.named_in.contains(&(set.place.file.as_str(), name));
+                && set.kind != Kind::StartedToo
+                && (set.kind != Kind::PageLine
+                    || near == Near::Slip
+                    || !self.ends.on_pages.contains(name))
+                && (is_started
+                    || is_typo
+                    || !self.named_in.contains(&(set.place.file.as_str(), name)));
             is_beside.then_some((near, *set))
         });
         let (first, set) = fits.next()?;
@@ -426,7 +466,12 @@ impl<'e> Look<'e> {
             .iter()
             .filter(|s| within(unit, &s.unit) || s.unit == unit)
             // A page that names both means two settings.
-            .filter(|s| s.kind != Kind::Page || !self.on_page.contains(name))
+            .filter(|s| match s.kind {
+                _ if is_near(name, &s.name) == Some(Near::Slip) => s.kind != Kind::StartedToo,
+                Kind::Page => !self.on_page.contains(name),
+                Kind::PageLine => !self.ends.on_pages.contains(name),
+                kind => kind != Kind::StartedToo,
+            })
             .filter(|s| !self.ends.used_by_tests.contains(&s.name))
         {
             if let Some(near) = is_near(name, &set.name) {

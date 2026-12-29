@@ -7,6 +7,11 @@ use crate::ends_notes::{grouped, Note};
 
 /// Why a name that only the example has is worth a note, and no more than that.
 const UNUSED: &str = "an example file names it, and no file we read uses it";
+/// The same for a name that a program of the app is given.
+const UNUSED_AT_START: &str = "a file that starts the app names it, and no file we read uses it";
+
+/// The same for a name in the list of a page.
+const UNUSED_ON_PAGE: &str = "a page lists it, and no file we read uses it";
 
 /// The longest name that is taken for one.
 const MAX_NAME: usize = 80;
@@ -85,6 +90,12 @@ pub enum Kind {
     Page,
     /// A file that runs the app and gives it a value.
     Deployment,
+    /// A file that runs one of several programs of the app. The setting may not be there for all.
+    Started,
+    /// The same, and the right name stands beside it.
+    StartedToo,
+    /// A line of a README that has no list of settings.
+    PageLine,
     /// A workflow, for the code of the repository that it runs.
     Workflow,
     /// The code itself, for itself or for a program it starts.
@@ -120,6 +131,10 @@ pub struct Ends {
     /// Those of them that get a value there. A line that only hands a name on, `A: ${A}`, or lists
     /// it for a person to set gives none.
     pub valued: BTreeSet<SettingName>,
+    /// Lines that give a program of the app a setting. `A: ${A}` there doesn't use the name.
+    pub handed: BTreeSet<(String, u32)>,
+    /// Files that start a program, each with the top folders of the code that reads what they give.
+    pub starts: BTreeSet<(String, String)>,
     /// Names that stand as a word in any code or any other file that may use them.
     pub used: BTreeSet<SettingName>,
     /// Names that only test code uses.
@@ -173,7 +188,7 @@ impl Why {
             Why::OnlyElsewhere => "only an example file of another part of the repo names it",
             Why::SetElsewhere => "the code or another file may set it",
             Why::SimilarName => {
-                "an example file names a similar setting, and no file we read uses it"
+                "another place names a similar setting, and no file we read uses it"
             }
             Why::NamesHidden => "a part that is not read may use or set the name",
             Why::ListCutOff => "not every file of the repo was looked at",
@@ -209,8 +224,9 @@ impl OtherName {
         };
         let what = match self.kind {
             Kind::Page => "the list on the page",
+            Kind::PageLine => "the page",
             Kind::EnvFile => "the file with the settings",
-            Kind::Deployment => "the file that runs the app",
+            Kind::Deployment | Kind::Started | Kind::StartedToo => "the file that runs the app",
             Kind::Workflow => "the workflow",
             Kind::Example | Kind::ExampleComment | Kind::Code => "the example file",
         };
@@ -319,7 +335,14 @@ impl Comparison {
         // The other half of a pair that is held stands beside it.
         let is_in_pair = |s: &&Set| self.other_names.iter().any(|o| o.set_at == s.place);
         let unused = self.set_and_not_used.iter().filter(|s| !is_in_pair(s));
-        let unused = unused.map(|s| (UNUSED, s.place.clone()));
+        let unused = unused.map(|s| {
+            let words = match s.kind {
+                Kind::Started | Kind::StartedToo => UNUSED_AT_START,
+                Kind::Page => UNUSED_ON_PAGE,
+                _ => UNUSED,
+            };
+            (words, s.place.clone())
+        });
         grouped(open.chain(not_read).chain(unused))
     }
 }

@@ -145,6 +145,13 @@ fn in_code(before: &str, after: &str, is_own: bool) -> Does {
     }
 }
 
+/// Whether `line` gives the setting `word` its own value from outside.
+fn hands_on(line: &str, word: &str) -> bool {
+    let line = line.trim_start().trim_start_matches(['-', ' ', '"', '\'']);
+    let rest = line.strip_prefix(word);
+    rest.is_some_and(|rest| rest.starts_with([':', '=', '"', '\'']))
+}
+
 /// Whether the place that sets `word` in a file of settings has a value for it. `next` is the line
 /// below, where a list has the value of the name above.
 fn has_value(word: &str, before: &str, after: &str, next: &str) -> bool {
@@ -191,6 +198,11 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         .map(|s| (s.place.file.as_str(), s.place.line, s.name.as_str()))
         .collect();
     let own = own_variables(files);
+    let mut given_in: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for (path, line) in &ends.handed {
+        let lines = given_in.entry(path.as_str()).or_default();
+        lines.insert(*line as usize);
+    }
     let (mut elsewhere, mut valued) = (BTreeSet::new(), BTreeSet::new());
     let (mut used, mut used_by_tests) = (BTreeSet::new(), BTreeSet::new());
     let mut parts = Parts::default();
@@ -232,12 +244,22 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         // What a workflow sets is for its own steps, and no host of the app.
         let (is_workflow, is_code) = (path.starts_with(".github/"), has_reader(path));
         let is_try = is_for_a_try(path);
+        let handed: BTreeSet<usize> = given_in.get(path.as_str()).cloned().unwrap_or_default();
+        let is_handed = |line: u32| handed.contains(&(line as usize));
         let next = text.lines().skip(1).chain(std::iter::once(""));
         for ((line, at), next) in text.lines().zip(1..).zip(next) {
             for (word, before, after) in words(line).filter(|(w, _, _)| wanted.contains(w)) {
                 let does = match (is_code, sets || path.ends_with(".ini")) {
                     (true, _) if written.contains(&(path.as_str(), at, word)) => Does::Nothing,
                     (true, _) => in_code(before, after, own.contains(word)),
+                    // `A: ${A}` in what starts the app hands the name on, and nothing reads it there.
+                    (_, true)
+                        if before.ends_with(['$', '{'])
+                            && is_handed(at)
+                            && hands_on(line, word) =>
+                    {
+                        Does::Nothing
+                    }
                     (_, true) => in_data(before, after),
                     _ => Does::Uses,
                 };
