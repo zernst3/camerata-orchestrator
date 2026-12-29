@@ -20,9 +20,9 @@ use axum::Json;
 use super::{
     decision_changed_words, disposition_state, rows_now_words, translate_draft, ApplyKeptReq,
     Decision, DecisionCtx, DecisionError, DecisionRecorded, DecisionState, DecisionStoreError,
-    DecisionsResp, DraftDisposition, KeptRow, MigrateDraftReq, MigrationOutcome, Moves,
-    NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, RowNow, Scope,
-    ALREADY_TAKEN_BACK_START, MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY,
+    DecisionsResp, DraftDisposition, MigrateDraftReq, MigrationOutcome, Moves, NewDecisionReq,
+    PostDecisionsReq, RevokeReq, RevokeResp, RowNow, Scope, ALREADY_TAKEN_BACK_START,
+    MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY,
 };
 use crate::served_inspection::{served_name, writable, InspectionQuery};
 use crate::AppState;
@@ -562,6 +562,31 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                     .filter(|m| keep.all.contains(m.as_str()))
                     .cloned(),
             );
+            // A row whose severity was set on this group is covered only as the sender saw it.
+            // One who says nothing about severities (an older screen) leaves it as it is.
+            let shown: BTreeMap<&str, &str> = (req.seen_members.iter().flatten())
+                .map(|m| (m.key.as_str(), m.severity.trim()))
+                .collect();
+            let mut changed = Vec::new();
+            for (key, now) in &keep.severity_set_here {
+                if req.except.contains(key) || !members.contains(key) {
+                    continue;
+                }
+                match shown.get(key.as_str()).copied().unwrap_or_default() {
+                    "" => with_held.except.push(key.clone()),
+                    was if was.eq_ignore_ascii_case(now) => {}
+                    was => changed.push((key.as_str(), was)),
+                }
+            }
+            if !changed.is_empty() {
+                let rows = &reviewed.report().findings;
+                let was: BTreeMap<&str, &str> = changed.into_iter().collect();
+                let lines = rows.iter().filter_map(|f| {
+                    let was = was.get(f.site_key.as_str())?;
+                    Some(severity_now(f, was))
+                });
+                return severity_changed(&lines.collect::<Vec<_>>());
+            }
             // The rows left alone because the reviewer decided them on the row itself: named on
             // the node record, so the app can say so and offer the explicit apply.
             let kept_own: Vec<String> = members
@@ -617,6 +642,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 .collect();
             if let Some(refused) =
                 place_ruling_refusal(reviewed, node_id, head.as_deref(), &written, &with_held)
+            {
+                return refused;
+            }
+            // A row can be more severe than it was on the sender's screen: a severity taken back
+            // in another window. What the decision would write is compared whatever it was held for.
+            if let Some(refused) =
+                raised_since_shown(reviewed, &shown, |key| written.contains(&key))
             {
                 return refused;
             }
@@ -1026,7 +1058,8 @@ pub(crate) async fn apply_to_kept(
             allowed.retain(|k| own.contains(k.as_str()));
         }
     }
-    if let Some(refused) = raised_since_shown(reviewed, seen, &allowed) {
+    let shown = seen.iter().map(|s| (s.key.as_str(), s.severity.trim()));
+    if let Some(refused) = raised_since_shown(reviewed, &shown.collect(), |k| allowed.contains(k)) {
         return refused;
     }
     // One that waited was decided when the reviewer asked for it, not when it arrived.
@@ -1052,48 +1085,52 @@ pub(crate) async fn apply_to_kept(
     }
 }
 
-/// The refusal of an apply over a row that is critical or high now and was less severe on the screen
-/// the reviewer pressed it on ([`KeptRow::severity`]). A group decision is refused there too, because
-/// it names the holds. `allowed` are the rows the apply would change.
+/// The refusal of a decision over a row that is critical or high now and was less severe on the
+/// screen it was made on. `shown` is the severity each row had there (blank when the sender said
+/// none), `writes` says which rows the decision would change.
 fn raised_since_shown(
     reviewed: &crate::report_export::ReviewedReport,
-    seen: &[KeptRow],
-    allowed: &std::collections::HashSet<String>,
+    shown: &BTreeMap<&str, &str>,
+    writes: impl Fn(&str) -> bool,
 ) -> Option<Response> {
     use crate::severity_bounds::settle::{is_major, rank_of};
-    const NAMED: usize = 5;
-    let shown: BTreeMap<&str, &str> = seen
-        .iter()
-        .filter(|s| !s.severity.trim().is_empty() && allowed.contains(&s.key))
-        .map(|s| (s.key.as_str(), s.severity.trim()))
-        .collect();
     let raised: Vec<String> = reviewed
         .report()
         .findings
         .iter()
         .filter_map(|f| {
-            let was = *shown.get(f.site_key.as_str())?;
+            let key = f.site_key.as_str();
+            let was = *shown.get(key).filter(|was| !was.is_empty())?;
             let now = f.severity.as_str();
-            (is_major(now) && rank_of(now) < rank_of(was))
-                .then(|| format!("{}:{} is {now} now and was {was}", f.path, f.line))
+            if !writes(key) {
+                return None;
+            }
+            (is_major(now) && rank_of(now) < rank_of(was)).then(|| severity_now(f, was))
         })
         .collect();
-    if raised.is_empty() {
-        return None;
-    }
+    (!raised.is_empty()).then(|| severity_changed(&raised))
+}
+
+fn severity_now(f: &crate::onboard::Finding, was: &str) -> String {
+    format!("{}:{} is {} now and was {was}", f.path, f.line, f.severity)
+}
+
+/// The refusal of a decision over rows that are not as severe as the screen showed them.
+fn severity_changed(raised: &[String]) -> Response {
+    const NAMED: usize = 5;
     let more = match raised.len().saturating_sub(NAMED) {
         0 => String::new(),
         n => format!(", and {n} more"),
     };
     let named = raised[..raised.len().min(NAMED)].join(", ");
-    Some(refusal(
+    refusal(
         StatusCode::CONFLICT,
         "members_changed",
         format!(
             "How severe a row is {MEMBERS_CHANGED_FRAGMENT}: {named}{more}. Nothing was changed. \
              Look again and decide."
         ),
-    ))
+    )
 }
 
 /// `POST /api/projects/:id/decisions/:decision_id/needed-me`: set the "Needed me" flag on one

@@ -204,6 +204,8 @@ fn reviewer_edits_keep_scope_and_only_a_set_severity_gives_the_reviewers_reason(
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
+        group_node: None,
     };
     let set = row_of("set@1.0.0");
     let reworded = row_of("reworded@1.0.0");

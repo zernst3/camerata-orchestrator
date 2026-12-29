@@ -5,7 +5,7 @@
 //! plan a place decision makes (which rules it writes, which it leaves out and why), the sentence
 //! that names them all, and the ticks that leave a carried rule out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::decisions::{DecisionState, SeenMember};
 use camerata_api_types::review_view::{CarriedRuleView, SiteRow};
@@ -155,6 +155,7 @@ pub fn place_plan(
         ruling_scope: None,
         decided_alone: Vec::new(),
         excluded_decided_alone: Vec::new(),
+        severity_set_here: BTreeMap::new(),
         by_name: None,
         hidden_by_view: 0,
         head_by_name: None,
@@ -165,6 +166,7 @@ pub fn place_plan(
             std::iter::once(super::batch::seen_member(carrier))
                 .chain(carrier.carries.iter().map(|c| SeenMember {
                     decision: c.decision.as_ref().map_or(String::new(), |d| d.id.clone()),
+                    severity: c.severity.clone(),
                     ..SeenMember::undecided(&c.site_key, c.held.is_some())
                 }))
                 .collect()
@@ -209,11 +211,14 @@ pub fn place_plan(
         needs_own: bool,
         /// The reviewer decided the row on the row itself: a place decision never changes it.
         decided_alone: bool,
+        /// Its severity was set on this same place: no decision of the row's own.
+        severity_set_here: bool,
         /// Whether that decision is the row's own record, which an apply-to-kept can replace.
         own_record: bool,
         decision: Option<&'a DecisionState>,
         carried: bool,
     }
+    let set_here = |on: Option<&String>| on == Some(&carrier.place_id);
     let mut members = vec![Member {
         key: &carrier.site_key,
         rule: PlanRule {
@@ -223,7 +228,8 @@ pub fn place_plan(
         },
         held: carrier.held,
         needs_own: carrier.needs_own_decision,
-        decided_alone: carrier.decided_alone,
+        decided_alone: carrier.decided_alone && !set_here(carrier.severity_set_on.as_ref()),
+        severity_set_here: set_here(carrier.severity_set_on.as_ref()),
         own_record: has_own_record(carrier.decision.as_ref()),
         decision: carrier.decision.as_ref().map(|d| &d.state),
         carried: false,
@@ -237,7 +243,8 @@ pub fn place_plan(
         },
         held: c.held,
         needs_own: c.needs_own_decision,
-        decided_alone: c.decided_alone,
+        decided_alone: c.decided_alone && !set_here(c.severity_set_on.as_ref()),
+        severity_set_here: set_here(c.severity_set_on.as_ref()),
         own_record: has_own_record(c.decision.as_ref()),
         decision: c.decision.as_ref().map(|d| &d.state),
         carried: true,
@@ -282,6 +289,9 @@ pub fn place_plan(
             plan.already_recorded.push(key);
             plan.left_out.push((m.rule, LeftOutWhy::Already));
         } else {
+            if m.severity_set_here {
+                plan.note_severity_set_here(&m.rule.severity, &key);
+            }
             plan.keys.push(key);
             plan.written.push(m.rule);
         }
@@ -574,6 +584,10 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
             thousands(plan.hidden_by_view)
         ));
     }
+    if let Some(set) = super::batch::severity_set_sentence(plan) {
+        s.push(' ');
+        s.push_str(&set);
+    }
     if plan.by_name.is_some() {
         s.push_str(" It is a ruling on that rule by name, the ruling its hold needs.");
     }
@@ -682,6 +696,7 @@ mod tests {
             decision: None,
             needs_own_decision: false,
             decided_alone: false,
+            severity_set_on: None,
         }
     }
 
@@ -764,6 +779,26 @@ mod tests {
         assert!(!sentence.contains("Kept its own decision"), "{sentence}");
     }
 
+    /// A severity set on the place itself is covered by the decision on it, and named. One set on
+    /// another group stays as it is.
+    #[test]
+    fn a_place_plan_covers_a_rule_whose_severity_was_set_on_the_place() {
+        let mut c = carrier();
+        c.carries[2].decided_alone = true;
+        c.carries[2].severity_set_on = Some(c.place_id.clone());
+        let severity = c.carries[2].severity.clone();
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert!(plan.keys.contains(&"key3".to_string()), "{plan:?}");
+        let said = plan_sentence(&plan);
+        let named = format!(" 1 row, its severity was set with the group: {severity}.");
+        assert!(said.contains(&named), "{said}");
+
+        c.carries[2].severity_set_on = Some("sub:SEC-3/x".to_string());
+        let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
+        assert_eq!(plan.excluded_decided_alone, ["key3"], "{plan:?}");
+        assert!(!plan_sentence(&plan).contains("was set with the group"));
+    }
+
     /// #1215: the plan sends the members the server counted at the place (its own list, with
     /// each member's held flag), so the server can tell a row added or a hold changed since from
     /// what the reviewer saw. With no list from the server, the carrier and what it carries.
@@ -773,15 +808,14 @@ mod tests {
         c.carries[0].held = Some(HoldReason::EvidenceUnverified);
         let seen = |key: &str, held: bool| SeenMember::undecided(key, held);
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
-        assert_eq!(
-            plan.seen,
-            vec![
-                seen("key0", false),
-                seen("key1", true),
-                seen("key2", false),
-                seen("key3", false),
-            ]
-        );
+        let with = |at: usize, severity: &str| SeenMember {
+            severity: severity.to_string(),
+            ..seen(&format!("key{at}"), at == 1)
+        };
+        let carried = c.carries.iter().enumerate();
+        let shown = std::iter::once(with(0, &c.severity))
+            .chain(carried.map(|(i, r)| with(i + 1, &r.severity)));
+        assert_eq!(plan.seen, shown.collect::<Vec<_>>());
         c.place_members = vec![
             seen("key0", false),
             seen("key1", true),

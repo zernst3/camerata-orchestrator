@@ -473,6 +473,8 @@ pub struct SeenMember {
     pub stale: String,
     /// How severe the review showed the row, blank when it is not said. A screen says it again when
     /// it applies the decision to a row that kept its own ([`KeptRow::severity`]).
+    /// A group decision covers a row whose severity was set on that same group only when it is said
+    /// here and still so.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub severity: String,
 }

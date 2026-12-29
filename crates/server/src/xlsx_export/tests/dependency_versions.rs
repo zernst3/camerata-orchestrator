@@ -545,6 +545,8 @@ fn node_edit(n: usize, node: &str, field: EditField, base: &str, new: &str) -> E
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
+        group_node: None,
     }
 }
 

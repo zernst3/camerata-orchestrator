@@ -379,6 +379,11 @@ pub struct CarriedRuleView {
     /// The reviewer decided this row on the row itself (their own record, or a severity edit).
     #[serde(default)]
     pub decided_alone: bool,
+    /// The group the row's severity was set on together with others, when that severity is the only
+    /// decision of its own the row has. A decision on this same group covers the row, although it is
+    /// [`Self::decided_alone`]; every other one leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity_set_on: Option<String>,
 }
 
 /// The row that carries this one (D2): where its decision is made unless it is decided alone.
@@ -551,6 +556,11 @@ pub struct SiteRow {
     /// that needs its own decision.
     #[serde(default)]
     pub decided_alone: bool,
+    /// The group the row's severity was set on together with others, when that severity is the only
+    /// decision of its own the row has. A decision on this same group covers the row, although it is
+    /// [`Self::decided_alone`]; every other one leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity_set_on: Option<String>,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
     /// Who found the row, as a person reads it after "found by": `a fixed check`, `eslint`,
@@ -891,6 +901,20 @@ pub struct TreeNodeView {
     /// The reviewer's edit of the technical reason, applied or stale.
     #[serde(default)]
     pub why_technical_edit: Option<EditView>,
+    /// The severity that was set on the rows of this node together, while it counts on some.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity_together: Option<SeverityTogetherView>,
+}
+
+/// One severity a person set on the rows of a group together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeverityTogetherView {
+    /// What takes it back ([`crate::edits::Edit::group`]).
+    pub group: String,
+    pub severity: String,
+    /// The rows whose severity it is now.
+    pub rows: usize,
 }
 
 /// `GET /api/projects/:id/review/tree`: nodes, counts and markers only; never sites (spec U1).

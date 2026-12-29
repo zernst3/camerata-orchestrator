@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use camerata_api_types::audit::RuleConvention;
-use camerata_api_types::decisions::StandardRuling;
+use camerata_api_types::decisions::{effective_by_key, Decision, StandardRuling};
 use camerata_api_types::edits::{Edit, EditField};
 use camerata_rules::RuleSet;
 use chrono::{DateTime, Utc};
@@ -35,8 +35,8 @@ fn in_force(from: &str, until: Option<&str>, now: Time) -> bool {
 }
 
 /// Whether an edit of `field` lets the rules move the severity of a row. An edit of the severity
-/// itself does not count: a group decision never covers a row while it carries one
-/// (`release_gate::holds::kept_out_for_node`), so nobody decided the group while it stood.
+/// itself does not count here: a group decision covers a row that carries one only when that severity
+/// was set on the same group, and those are [`mark_decided_under_a_severity`]'s.
 fn moves_severity(field: EditField) -> bool {
     matches!(field, EditField::RuleId | EditField::Kind)
 }
@@ -163,6 +163,58 @@ impl<'a> Raises<'a> {
         settle_rows(&mut row, rules);
         let [row] = row;
         Some(row.severity)
+    }
+}
+
+/// Mark every critical or high row that has a group decision made while a severity set on the group
+/// showed it less severe, and that severity is gone now. Whoever decided the group did not see the
+/// row this severe. The routes refuse to take such a severity back; this holds for every other way
+/// it can go (two requests at the same moment, an edit that went stale).
+///
+/// Moments are whole seconds. A severity taken back in the second of the decision counts as gone
+/// after it: the row is asked about once more, never let through unseen.
+pub(super) fn mark_decided_under_a_severity(
+    rows: &mut [Finding],
+    edits: &[Edit],
+    records: &[Decision],
+) {
+    let mut gone: HashMap<&str, Vec<&Edit>> = HashMap::new();
+    let on_a_group = |e: &&Edit| e.field == EditField::Severity && e.group_node.is_some();
+    for e in edits.iter().filter(on_a_group) {
+        gone.entry(e.key.as_str()).or_default().push(e);
+    }
+    if gone.is_empty() {
+        return;
+    }
+    let in_force = effective_by_key(records);
+    for f in rows.iter_mut().filter(|f| is_major(&f.severity)) {
+        let Some(edits) = gone.get(f.site_key.as_str()) else {
+            continue;
+        };
+        let record = in_force.get(f.site_key.as_str());
+        let Some(record) = record.filter(|r| r.inherited_from.is_some()) else {
+            continue;
+        };
+        let decided = time(&record.decided_at);
+        let stood = |e: &&&Edit| {
+            let until = e.discarded_at.as_deref().map(time);
+            time(&e.at) <= decided && until.is_none_or(|until| until >= decided)
+        };
+        let Some(shown) = edits.iter().rev().find(stood) else {
+            continue;
+        };
+        if rank_of(&shown.new) <= rank_of(&f.severity) {
+            continue;
+        }
+        let Some(after) = decided.checked_add_signed(chrono::Duration::seconds(1)) else {
+            continue;
+        };
+        let raised = shown.discarded_at.as_deref().map_or(after, time).max(after);
+        let mark = f.captures.get(RAISED_ON_LOAD_CAPTURE);
+        if mark.is_none_or(|at| time(at) < raised) {
+            f.captures
+                .insert(RAISED_ON_LOAD_CAPTURE.to_string(), raised.to_rfc3339());
+        }
     }
 }
 

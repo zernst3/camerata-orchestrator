@@ -313,6 +313,7 @@ impl<'a> ReviewComposer<'a> {
                 summary_edit: self.node_edit_of(n, EditField::Summary),
                 why_business_edit: self.node_edit_of(n, EditField::WhyBusiness),
                 why_technical_edit: self.node_edit_of(n, EditField::WhyTechnical),
+                severity_together: self.inputs.reviewed.severity_together(&n.id),
             })
             .collect();
         TreeView {

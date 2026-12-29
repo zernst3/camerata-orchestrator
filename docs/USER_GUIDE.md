@@ -2189,7 +2189,7 @@ writes, then press again."). Commit with **Commit →** or Enter, cancel with **
   package agrees with the screen: a rule ruled out by name, a False positive or an Ignored, carries
   nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
   problems sheet.
-- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The offer names each critical, high and unsure row whose decision it would replace. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
+- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The offer names each critical, high and unsure row whose decision it would replace. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. One whose severity you set on this same group is covered instead ("12 rows, their severity was set together: medium.") and keeps that severity. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier. A press on such a row opens the row
   itself; **Go to carrier** in its detail leads to the other one.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
@@ -2198,6 +2198,42 @@ writes, then press again."). Commit with **Commit →** or Enter, cancel with **
 If nothing is left to write, the prompt says "Nothing to write: every site here is held, an outlier
 you did not tick, already recorded or kept its own decision." After a batch the Undo bar works for five
 seconds, then stays, greyed.
+
+**One severity for a whole group.** Rows that share one cause can still have different severities.
+With the cursor on a Fix, a rule group, a rule or an area press **E**, then **S** (or **Severity,
+all** in its pane). The form names every row with its severity, file and headline. Choose the
+severity and read what changes ("3 high to medium, 1 is medium already."), type the reason and press
+Enter or **Commit →**. One reason stands for all of them and is required: the client reads it beside
+each row. Then:
+
+- Each row that changes gets an ordinary severity edit, all of them or none. A row that has the
+  severity already is left as it is. **Undo** takes all of them back at once; a row you changed again
+  since keeps the later severity, and the message names it.
+- Decisions stay. A Confirmed row is covered too and is still Confirmed.
+- A row whose severity you set before keeps it and is named. **Change them too** takes those rows
+  along.
+- Left out, each with the reason: held rows, merged rows, outliers you did not tick, and every
+  critical, high or unsure outlier. For a rule or an area also every critical, high and unsure row:
+  change those on the row or in their own group. A rule or an area cannot make rows critical or high
+  either.
+- A severity you set counts as your own decision on that row, as it does when you edit the row
+  itself: the export no longer waits for one there. You can still decide **the same group** afterwards,
+  with **C** for example: the decision goes on top, the severity and its reason stay, and the form says
+  so ("12 rows, their severity was set together: medium."). A decision on another group leaves these
+  rows as they are, and so does every group decision for a row whose severity you set on the row itself.
+- **Take the severity back** stands in the group's pane for as long as the severity counts, beside what
+  was set ("12 rows had their severity set together: medium."). Every row then has the severity it had
+  before, except one you changed again since. To take back a decision you made on top as well, press
+  **Take the group decision back** first, then **Take the severity back**. While the decision stands the
+  severity stays wherever a row would be critical or high again without it, because the group was not
+  decided like that. The message names the rows. After the next inspection the severity is each row's
+  own: change it on the row then.
+- When a row changed since you opened the form (in another window, for example), nothing is written.
+  The message names the row, the form shows it as it is now, and what you typed is still there.
+- As with a decision on a group, nothing is saved in the first third of a second after the rows came
+  up, or came up anew.
+
+After an inspection these edits hold or go stale row by row, like any other edit.
 
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
@@ -6575,7 +6611,7 @@ Rules that hold everywhere:
 | Table | `Shift+Left` | Close everything |
 | Table | `Enter` | On a node: open it and step into its sites |
 | Table, node | `C` `I` `F` `T` | Batch decision: shows the plan first. `C` offers a note, the others need a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
-| Table, node | `E` | Edit the node's summary (reason required) |
+| Table, node | `E` then a letter | `S` one severity for its rows, `E` its summary (both need a reason). `Esc` or any other letter does nothing |
 | Table, outlier row | `Space` | Tick or untick the outlier for the next batch. A major or unsure outlier is always left out, and a ticked one stays out |
 | Table, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision, after a list that names the critical, high and unsure ones; **Keep their own** dismisses the offer |
 | Table, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
@@ -6697,7 +6733,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Candidate** (**below the line**): wanted by the group reviewer or the engine but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
 - **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out. Each reason: [Every word of the table](#every-word-of-the-table).
-- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity, with a decision record of their own. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record. A row decided only by a severity edit has no record to replace, so it is left as it is and no apply is offered for it.
+- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity, with a decision record of their own. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record. A row decided only by a severity edit has no record to replace, so it is left as it is and no apply is offered for it. When the severity was set on this same group, the decision covers the row and the severity stays.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
 - **Carried by** / **Also matches**: a rule that fires at a place where another row already stands;
@@ -6877,6 +6913,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "A reason is required to move 1 site to “X”." / "This decision needs a reason. Only Confirm can be left without one." / "A reason is required to ..." | Ignore, False positive, every batch decision but Confirm and most corrections need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
+| "This group changed after you looked: ... No severity was changed. ..." | A row of the group has another severity, is held, was merged or left the group since the form opened. | The form shows the rows as they are now. Check them and save again. |
+| "A rule or an area cannot make rows critical or high. ..." | One severity for a rule or an area can only be medium or low. | Raise the row itself, or its Fix or rule group. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
 | "A row can be moved to the kind defect. A deviation needs the convention numbers the engine measured, so it cannot be set by hand." | Kind edits only go to defect. | Choose defect or leave the kind. |
 | "A rule group needs a name." / "The site is already in that rule group." / "A new rule group needs a label." | A move was refused. | Fix the name or pick another group. |

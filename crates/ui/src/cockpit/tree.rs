@@ -42,8 +42,10 @@ use camerata_ui_core::tree::batch::{
     why_text, BatchPlan, TreeUndo,
 };
 use camerata_ui_core::tree::export::Door;
+use camerata_ui_core::tree::group_severity::SeverityForm;
 use camerata_ui_core::tree::keys::{
-    heard_keys, keys_hint, keys_hint_texts, tree_command, tree_keys_armed, TreeCommand,
+    group_edit_command, heard_keys, keys_hint, keys_hint_texts, tree_command, tree_keys_armed,
+    TreeCommand, GROUP_EDIT_HINT,
 };
 use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION, NO_ROWS};
 use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
@@ -60,6 +62,7 @@ use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
 use camerata_ui::review_source::ReviewSourceError;
+use group_severity::{GroupSeverity, GroupSeverityForm, SetTogether, SeverityAsk, GROUP_SEVERITY};
 
 /// The DOM id of the tree's focusable region. Tabbing into it arms the keys.
 pub(crate) const TREE_REGION_ID: &str = "camerata-tree-region";
@@ -128,6 +131,13 @@ pub(crate) enum TreePrompt {
         reason: String,
         error: Option<String>,
     },
+    /// `E` was pressed on a group: the next letter says what is edited.
+    PickEdit { node: String },
+    /// One severity for the whole group; `None` while its rows are being read.
+    Severity {
+        node: String,
+        form: Option<SeverityForm>,
+    },
     /// The reason for one site's Ignore or False positive.
     Site {
         node: String,
@@ -147,6 +157,8 @@ impl TreePrompt {
             | Self::PlanFailed { node, .. }
             | Self::Summary { node, .. }
             | Self::Why { node, .. }
+            | Self::PickEdit { node }
+            | Self::Severity { node, .. }
             | Self::Site { node, .. } => node,
         }
     }
@@ -172,10 +184,16 @@ impl TreePrompt {
         }
     }
 
+    /// Whether it has fields that take the keyboard from the table. The wait after `E` has none.
+    fn takes_keys(&self) -> bool {
+        !matches!(self, Self::PickEdit { .. })
+    }
+
     /// Whether the reviewer has typed nothing in it, so that closing it loses nothing.
     fn is_untouched(&self, index: &TreeIndex) -> bool {
         match self {
-            Self::Planning { .. } | Self::PlanFailed { .. } => true,
+            Self::Planning { .. } | Self::PlanFailed { .. } | Self::PickEdit { .. } => true,
+            Self::Severity { form, .. } => form.as_ref().is_none_or(|f| f.is_untouched()),
             Self::Batch { reason, .. } | Self::Site { reason, .. } => reason.trim().is_empty(),
             Self::Summary {
                 node, text, reason, ..
@@ -304,6 +322,9 @@ pub(crate) fn TreeScreen(
     /// "Tech debt now" on a group: the other bucket of the same decision (#1624).
     #[props(default)]
     on_batch_now: Callback<()>,
+    /// One severity for the whole group.
+    #[props(default)]
+    on_severity: Callback<SeverityAsk>,
     /// Take the group's own decision, by its id, back from every row it decided.
     #[props(default)]
     on_group_unresolved: Callback<String>,
@@ -340,7 +361,7 @@ pub(crate) fn TreeScreen(
     on_detail: Callback<DetailEvent>,
 ) -> Element {
     let armed = tree_keys_armed(focus);
-    let prompt_open = prompt.is_some();
+    let prompt_open = prompt.as_ref().is_some_and(TreePrompt::takes_keys);
     let cursor_kind = state.cursor_kind(&index);
     let in_hand = state.in_hand(&index).cloned();
     // The table's own keyboard handling stops a key it acts on from rising to the region, so the
@@ -523,6 +544,7 @@ pub(crate) fn TreeScreen(
                         on_commit: on_prompt_commit,
                         on_cancel: on_prompt_cancel,
                         on_scope: on_prompt_scope,
+                        on_severity,
                     }
                 }
                 if let Some(pane) = side_pane {
@@ -535,6 +557,7 @@ pub(crate) fn TreeScreen(
                         prompt: prompt_here.clone(),
                         on_batch,
                         on_batch_now,
+                        on_severity,
                         on_group_unresolved,
                         on_edit_summary,
                         on_edit_why,
@@ -652,6 +675,7 @@ fn NodeSide(
     #[props(default)]
     outliers: Vec<camerata_ui_core::tree::table::OutlierLink>,
     #[props(default)] on_goto: Callback<(String, String, String)>,
+    #[props(default)] on_severity: Callback<SeverityAsk>,
     /// The critical, high and unsure rows "Apply to them too" would decide again.
     #[props(default)]
     kept_major: Vec<unshown::MajorRow>,
@@ -698,7 +722,7 @@ fn NodeSide(
                 if !editing_summary {
                     button {
                         class: "btn-edit-sm",
-                        title: "Edit this summary. It needs a reason. Press E while the tree has focus.",
+                        title: "Edit this summary. It needs a reason. Press E twice while the tree has focus.",
                         onclick: move |_| on_edit_summary.call(()),
                         "Edit"
                     }
@@ -778,6 +802,14 @@ fn NodeSide(
                     onclick: move |_| on_batch_now.call(()),
                     "Tech debt now, all"
                 }
+                button {
+                    class: "btn-edit-sm pane-dispose",
+                    "data-control": GROUP_SEVERITY,
+                    disabled: !allowed,
+                    title: if allowed { "One severity for the rows of this group. You see each row first, and it needs a reason. Decisions stay. Press E, then S, while the tree has focus." } else { "{blocked}" },
+                    onclick: move |_| on_severity.call(SeverityAsk::Open),
+                    "Severity, all"
+                }
                 if allowed && (c.outliers > 0 || c.held > 0) {
                     span { class: "node-actions-note",
                         "{batch_note(c.outliers, c.held)}"
@@ -792,6 +824,7 @@ fn NodeSide(
                     on_text: on_prompt_text,
                     on_commit: on_prompt_commit,
                     on_cancel: on_prompt_cancel,
+                    on_severity,
                 }
             }
             div { class: "node-facts",
@@ -817,6 +850,7 @@ fn NodeSide(
                     }
                 }
             }
+            SetTogether { set: node.severity_together.clone(), on_severity }
             if let Some((decision_id, sentence)) = kept_here {
                 p { class: "node-kept-own",
                     span { "{sentence}" }
@@ -1034,9 +1068,16 @@ fn TreePromptView(
     /// An answer to "What are you ruling out?": `true` is the whole place.
     #[props(default)]
     on_scope: Callback<bool>,
+    #[props(default)] on_severity: Callback<SeverityAsk>,
 ) -> Element {
     let on_commit = super::decide_guard::use_commit_once_seen(prompt.plan(), on_commit);
     match prompt {
+        TreePrompt::PickEdit { .. } => rsx! {
+            p { class: "site-detail-chord", role: "status", "{GROUP_EDIT_HINT}" }
+        },
+        TreePrompt::Severity { form, .. } => rsx! {
+            GroupSeverityForm { node_label, form, on_severity, on_reason, on_commit, on_cancel }
+        },
         TreePrompt::Planning { read, total, .. } => rsx! {
             div { class: "queue-reason-prompt",
                 p { class: "batch-read",
@@ -1193,6 +1234,9 @@ fn MajorRows(rows: Vec<camerata_ui_core::tree::unshown::MajorRow>) -> Element {
 fn ReasonField(
     reason: String,
     placeholder: String,
+    /// Whether it takes the keyboard when it opens.
+    #[props(default = true)]
+    focus: bool,
     on_reason: Callback<String>,
     on_commit: Callback<()>,
     on_cancel: Callback<()>,
@@ -1205,9 +1249,11 @@ fn ReasonField(
             placeholder: "{placeholder}",
             value: "{reason}",
             onmounted: move |e| {
-                spawn(async move {
-                    let _ = e.set_focus(true).await;
-                });
+                if focus {
+                    spawn(async move {
+                        let _ = e.set_focus(true).await;
+                    });
+                }
             },
             oninput: move |e| on_reason.call(e.value()),
             onkeydown: move |e: KeyboardEvent| {
@@ -1433,6 +1479,13 @@ pub(crate) fn TreeHost(
         review: review.clone(),
         waiting: waiting.clone(),
     };
+    let group_severity = GroupSeverity {
+        api: api.clone(),
+        writes: page_writes.clone(),
+        state,
+        undo,
+        epoch,
+    };
     let has_rows = use_memo(move || !drawn.read().is_empty());
     page::use_kept_scroll(kept.scroll, has_rows);
     use_effect(move || {
@@ -1636,7 +1689,7 @@ pub(crate) fn TreeHost(
 
     // The prompt held the keyboard. However it closes (cancelled, written or refused), the tree
     // gets it back: the next key is the next row's decision, with no click in between.
-    let prompt_open = use_memo(move || prompt.read().is_some());
+    let prompt_open = use_memo(move || prompt.read().as_ref().is_some_and(TreePrompt::takes_keys));
     let mut prompt_was_open = use_signal(|| false);
     use_effect(move || {
         let open = prompt_open();
@@ -2370,10 +2423,18 @@ pub(crate) fn TreeHost(
     let commit = use_callback({
         let api = api.clone();
         let page_writes = page_writes.clone();
+        let group_severity = group_severity.clone();
         move |()| {
             drop_the_jump.call(());
             let current = prompt.peek().clone();
             match current {
+                Some(TreePrompt::Severity {
+                    node,
+                    form: Some(form),
+                }) => {
+                    let place = place_label(&drawn.peek(), &node);
+                    group_severity.save(node, &form, place, &run_id());
+                }
                 Some(TreePrompt::Batch {
                     node,
                     state: st,
@@ -2617,6 +2678,23 @@ pub(crate) fn TreeHost(
         }
     });
 
+    let on_severity = use_callback(move |ask: SeverityAsk| {
+        if let SeverityAsk::TakeBack(group) = ask {
+            super::viewer::focus_element_in_place(TREE_REGION_ID);
+            return group_severity.take_back(group);
+        }
+        if ask != SeverityAsk::Open {
+            group_severity.change(ask);
+            return;
+        }
+        drop_the_jump.call(());
+        if let Some(id) = group_in_hand.call(()) {
+            if let Some(view) = drawn.peek().node(&id) {
+                group_severity.open(view);
+            }
+        }
+    });
+
     // The Engine Check cards have the side pane.
     let checking = use_memo(move || state.read().view.engine_check.is_some());
     // THE COMMANDS of the table, one function for a key and for the palette's line of it.
@@ -2629,6 +2707,7 @@ pub(crate) fn TreeHost(
                 | TreeCommand::Close
                 | TreeCommand::Enter
                 | TreeCommand::CollapseAll
+                | TreeCommand::EditGroup
                 | TreeCommand::EditSummary
                 | TreeCommand::Detail(_)
         ) {
@@ -2667,6 +2746,12 @@ pub(crate) fn TreeHost(
             TreeCommand::Site(PaneCommand::Dispose(st) | PaneCommand::PromptFor(st)) => {
                 decide_in_hand.call(st);
             }
+            TreeCommand::EditGroup => {
+                if let Some(node) = group_in_hand.call(()) {
+                    prompt.set(Some(TreePrompt::PickEdit { node }));
+                }
+            }
+            TreeCommand::GroupSeverity => on_severity.call(SeverityAsk::Open),
             TreeCommand::EditSummary => {
                 if let Some(id) = group_in_hand.call(()) {
                     open_summary(&idx, &id, prompt);
@@ -2712,6 +2797,18 @@ pub(crate) fn TreeHost(
                     lanes.0.set(next);
                     return;
                 }
+            }
+        }
+        // The same for a group after `E`. A letter that names nothing ends the wait and does
+        // nothing else.
+        let waits = matches!(prompt.peek().as_ref(), Some(TreePrompt::PickEdit { .. }));
+        if waits && *focus.peek() == PaneFocus::Cursor {
+            prompt.set(None);
+            if let Some(cmd) = group_edit_command(&key, mods) {
+                run_command.call(cmd);
+            }
+            if key.chars().count() == 1 || key == "Escape" {
+                return;
             }
         }
         // While the detail waits for the letter of a field (`E` was pressed), the press is its.
@@ -2780,7 +2877,7 @@ pub(crate) fn TreeHost(
             let api = api.clone();
             let writes = page_writes.clone();
             page_writes.run(async move {
-                let done = revoke_undo(&*api.writes, &entry).await;
+                let done = group_severity::take_back(&*api.writes, &entry).await;
                 if !writes.here() {
                     writes.changed();
                     if let Err(failure) = done {
@@ -2793,9 +2890,7 @@ pub(crate) fn TreeHost(
                     Ok(since) => {
                         // Rows decided again since are not undone: that is said, or the reviewer
                         // takes them for Unresolved.
-                        if let Some(words) =
-                            camerata_api_types::decisions::decided_since_words(&since)
-                        {
+                        if let Some(words) = since {
                             writes.toast(crate::toast::ToastKind::Warning, words);
                         }
                         // Undone rows are no longer reviewed, as in the Flat view.
@@ -3327,7 +3422,7 @@ pub(crate) fn TreeHost(
             on_dismiss_left: move |()| left_open.set(None),
             on_key,
             on_focus: move |f: PaneFocus| {
-                if let Some(next) = camerata_ui_core::triage::next_pane_focus(f, prompt.peek().is_some()) {
+                if let Some(next) = camerata_ui_core::triage::next_pane_focus(f, prompt.peek().as_ref().is_some_and(TreePrompt::takes_keys)) {
                     focus.set(next);
                 }
             },
@@ -3391,6 +3486,7 @@ pub(crate) fn TreeHost(
             on_retry: move |()| reload_tree.call(()),
             on_batch: move |st: TriageState| batch_in_hand.call((st, false)),
             on_batch_now: move |()| batch_in_hand.call((TriageState::TechDebt, true)),
+            on_severity,
             on_group_unresolved: move |id: String| {
                 super::viewer::focus_element_in_place(TREE_REGION_ID);
                 if let Some(yes) = may_decide.call(()) {
@@ -3477,6 +3573,10 @@ pub(crate) fn TreeHost(
                     TreePrompt::Batch { reason, .. }
                     | TreePrompt::Summary { reason, .. }
                     | TreePrompt::Why { reason, .. }
+                    | TreePrompt::Severity {
+                        form: Some(SeverityForm { reason, .. }),
+                        ..
+                    }
                     | TreePrompt::Site { reason, .. },
                 ) = prompt.write().as_mut()
                 {
@@ -3896,6 +3996,7 @@ fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
 }
 
 mod door;
+pub(crate) mod group_severity;
 mod page;
 mod reader;
 mod review_table;

@@ -29,6 +29,8 @@ fn headline(id: &str, f: &Finding, new: &str) -> Edit {
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
+        group_node: None,
     }
 }
 

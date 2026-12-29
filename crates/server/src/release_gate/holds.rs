@@ -136,6 +136,10 @@ pub struct NodeKeepOut {
     /// their severity (PO ruling on #611: a group decision never changes such a row). A subset of
     /// [`Self::all`].
     pub kept_own: std::collections::HashSet<String>,
+    /// The rows the decision does write whose severity was set on this same node, with that severity
+    /// ([`needs_decision::severity_set_on`]). The sender has to have seen it: a severity can have
+    /// been set in another window since.
+    pub severity_set_here: std::collections::BTreeMap<String, String>,
 }
 
 /// The rows a decision on `node_id` must leave out. Every major (critical or high) or unsure row,
@@ -151,7 +155,9 @@ pub struct NodeKeepOut {
 ///
 /// A row the reviewer decided on the row itself is never changed by a group decision, whatever its
 /// severity: it is left out too, and named in [`NodeKeepOut::kept_own`] unless another rule above
-/// already keeps it out for good.
+/// already keeps it out for good. A row whose only decision of its own is a severity set on this same
+/// node is not left out: the decision goes on top and the severity stays
+/// ([`NodeKeepOut::severity_set_here`]).
 pub fn kept_out_for_node(
     reviewed: &ReviewedReport,
     node_id: &str,
@@ -194,9 +200,15 @@ pub fn kept_out_for_node(
         }
         kept
     };
+    let set_here = |f: &Finding| needs_decision::severity_set_on(f, reviewed) == Some(node_id);
+    let severity_set_here = findings
+        .iter()
+        .filter(|f| !others.contains(&f.site_key) && set_here(f))
+        .map(|f| (f.site_key.clone(), f.severity.clone()))
+        .collect();
     let own: std::collections::HashSet<String> = findings
         .iter()
-        .filter(|f| needs_decision::decided_alone(f, reviewed))
+        .filter(|f| needs_decision::decided_alone(f, reviewed) && !set_here(f))
         .map(|f| f.site_key.clone())
         .filter(|k| !others.contains(k))
         .collect();
@@ -211,6 +223,7 @@ pub fn kept_out_for_node(
     NodeKeepOut {
         all: others,
         kept_own,
+        severity_set_here,
     }
 }
 

@@ -355,6 +355,11 @@ impl<'a> ReviewComposer<'a> {
                         f,
                         self.inputs.reviewed,
                     ),
+                    severity_set_on: crate::release_gate::needs_decision::severity_set_on(
+                        f,
+                        self.inputs.reviewed,
+                    )
+                    .map(str::to_string),
                 }
             })
             .collect()
@@ -480,6 +485,11 @@ impl<'a> ReviewComposer<'a> {
                 f,
                 self.inputs.reviewed,
             ),
+            severity_set_on: crate::release_gate::needs_decision::severity_set_on(
+                f,
+                self.inputs.reviewed,
+            )
+            .map(str::to_string),
             review_level: self.inputs.reviewed.review_level(f).cloned(),
             found_by: found_by(&self.index.ways_checked.provenance(f)),
             added_by_reviewer: f

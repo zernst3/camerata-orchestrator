@@ -144,6 +144,15 @@ pub struct Edit {
     /// The stale edit this one reapplies, when it does.
     #[serde(default)]
     pub reapplied_from: Option<String>,
+    /// The write this edit belongs to, when one severity was set for several rows at once: every
+    /// edit of it has the same id here, so one undo takes them all back. An older version reads
+    /// such an edit as one of its row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The group (a tree node id) the severity was set on, with [`Self::group`]. A decision on
+    /// that same group covers the row too; one on any other group leaves the row alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_node: Option<String>,
 }
 
 impl Edit {
@@ -196,6 +205,76 @@ pub struct SplitReq {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SplitRecorded {
     pub edits: Vec<Edit>,
+}
+
+/// `POST /api/projects/:id/edits/group-severity`: one severity for rows of a group, written
+/// together or not at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupSeverityReq {
+    /// The group (a Fix, a rule group, a rule or an area) whose rows these are.
+    pub node: String,
+    pub severity: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub run_id: String,
+    /// The rows that change, each as the screen showed it.
+    pub rows: Vec<SeveritySeen>,
+}
+
+/// One row of a [`GroupSeverityReq`] as its sender saw it. The server writes nothing when a row is
+/// something else by now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeveritySeen {
+    pub key: String,
+    pub severity: String,
+    /// The severity edit in force on the row (its id), blank for none. A severity a person set is
+    /// replaced only when it is named here.
+    #[serde(default)]
+    pub edit: String,
+}
+
+/// The reply to a [`GroupSeverityReq`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupSeverityRecorded {
+    /// What takes all of them back ([`Edit::group`]).
+    pub group: String,
+    /// One edit for each row that changed.
+    pub edits: Vec<Edit>,
+}
+
+/// The reply to `POST /api/projects/:id/edits/groups/:group_id/discard`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditGroupDiscarded {
+    pub edits: Vec<Edit>,
+    /// The rows (`path:line`) whose severity was changed again since. They keep the later one.
+    #[serde(default)]
+    pub edited_since: Vec<String>,
+}
+
+/// How [`group_changed_words`] begins.
+const GROUP_CHANGED_START: &str = "This group changed after you looked";
+
+/// The refusal of a write over rows that are not as its sender saw them.
+pub fn group_changed_words(rows: &[String]) -> String {
+    let named: Vec<&str> = rows.iter().take(5).map(String::as_str).collect();
+    let more = match rows.len().saturating_sub(5) {
+        0 => String::new(),
+        n => format!(", and {n} more"),
+    };
+    let colon = if named.is_empty() { "" } else { ": " };
+    format!(
+        "{GROUP_CHANGED_START}{colon}{}{more}. No severity was changed. Look again and save it \
+         again.",
+        named.join(", ")
+    )
+}
+
+/// Whether `message` is that refusal, so the screen reads the rows again.
+pub fn is_group_changed(message: &str) -> bool {
+    message.contains(GROUP_CHANGED_START)
 }
 
 /// `POST /api/projects/:id/edits/:edit_id/reapply`: reapply a stale edit to the site it now
@@ -360,7 +439,37 @@ mod tests {
             stale: false,
             discarded_at: None,
             reapplied_from: None,
+            group: None,
+            group_node: None,
         }
+    }
+
+    /// The tie of a group's edits is written only when there is one, and an edit without it (an
+    /// older file) is read as one of its row.
+    #[test]
+    fn the_tie_of_a_group_is_written_only_where_there_is_one() {
+        let tied = Edit {
+            group: Some("group-edit-000001".into()),
+            ..sample()
+        };
+        let mut json = serde_json::to_value(&tied).unwrap();
+        assert_eq!(serde_json::from_value::<Edit>(json.clone()).unwrap(), tied);
+        json.as_object_mut().unwrap().remove("group");
+        assert_eq!(serde_json::from_value::<Edit>(json).unwrap(), sample());
+    }
+
+    #[test]
+    fn a_group_that_changed_is_said_with_its_rows_and_known_by_its_words() {
+        let rows: Vec<String> = (1..=7).map(|n| format!("a.rs:{n} is low now")).collect();
+        let said = group_changed_words(&rows);
+        assert!(said.contains(": a.rs:1 is low now, a.rs:2 is low now"));
+        assert!(said.contains("a.rs:5 is low now, and 2 more. No severity was changed."));
+        let bare = group_changed_words(&[]);
+        assert!(bare.starts_with("This group changed after you looked. No severity"));
+        assert!(is_group_changed(&said) && is_group_changed(&bare));
+        assert!(!is_group_changed(
+            "This group is not in the latest inspection."
+        ));
     }
 
     /// The wire shape of an edit and of every editable field is pinned: a rename is a change to

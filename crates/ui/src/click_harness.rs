@@ -152,21 +152,30 @@ impl Mounted {
     /// Type `text` into the most recently drawn input marked `data-control=<mark>`: its `oninput`
     /// handler gets the whole new value, as the browser sends it.
     pub(crate) fn type_text(&self, mark: &str, text: &str) {
+        self.send_text("input", mark, text);
+    }
+
+    /// Choose `value` in the most recently drawn select marked `data-control=<mark>`.
+    pub(crate) fn choose(&self, mark: &str, value: &str) {
+        self.send_text("change", mark, value);
+    }
+
+    fn send_text(&self, event: &str, mark: &str, text: &str) {
         let marks = self.marks.borrow();
         let id = self
             .listeners
             .borrow()
             .iter()
             .rev()
-            .find(|(name, id)| name == "input" && marks.get(id).is_some_and(|m| m == mark))
+            .find(|(name, id)| name == event && marks.get(id).is_some_and(|m| m == mark))
             .map(|(_, id)| *id)
-            .unwrap_or_else(|| panic!("no input {mark}: {marks:?}"));
+            .unwrap_or_else(|| panic!("no {event} {mark}: {marks:?}"));
         let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
             dioxus::html::SerializedFormData::new(text.to_string(), Vec::new()),
         )));
         self.vdom
             .runtime()
-            .handle_event("input", dioxus::dioxus_core::Event::new(data, true), id);
+            .handle_event(event, dioxus::dioxus_core::Event::new(data, true), id);
     }
 
     /// The regions that take keys once they have the focus, in the order they were drawn: the

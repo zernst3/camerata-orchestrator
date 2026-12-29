@@ -273,6 +273,8 @@ mod queue_store;
 mod edited_text;
 #[path = "clickthrough/group_confirm_reason.rs"]
 mod group_confirm_reason;
+#[path = "clickthrough/group_severity.rs"]
+mod group_severity;
 #[path = "clickthrough/no_decision_lost.rs"]
 mod no_decision_lost;
 

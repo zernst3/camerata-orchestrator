@@ -574,11 +574,12 @@ fn a_row_a_group_decided_is_not_decided_alone() {
     let first = &sites(&idx, &st)[0];
     let mut row = st.site(&first.0, &first.1).expect("a row").clone();
     row.decided_alone = false;
+    row.severity_set_on = Some("area:auth".to_string());
     let mut waits = view_of(&saved(&row.site_key, DecisionState::Confirmed));
     waits.inherited_from = Some("waiting:area:auth".to_string());
     put_waiting(&mut row, &Some(waits.clone()));
-    assert!(!row.decided_alone);
+    assert!(!row.decided_alone && row.severity_set_on.is_some());
     waits.inherited_from = None;
     put_waiting(&mut row, &Some(waits));
-    assert!(row.decided_alone);
+    assert!(row.decided_alone && row.severity_set_on.is_none());
 }

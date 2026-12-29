@@ -13,8 +13,8 @@ use std::pin::Pin;
 
 use camerata_api_types::decisions::{Decision, DecisionRecorded, NewDecisionReq, RevokeResp};
 use camerata_api_types::edits::{
-    AddFindingReq, ClientAckRecorded, ClientAckReq, EditDiscarded, EditRecorded, FindingAdded,
-    NewEditReq,
+    AddFindingReq, ClientAckRecorded, ClientAckReq, EditDiscarded, EditGroupDiscarded,
+    EditRecorded, FindingAdded, GroupSeverityRecorded, GroupSeverityReq, NewEditReq,
 };
 use camerata_api_types::review::EscalationBudget;
 use camerata_api_types::review_view::{
@@ -309,6 +309,16 @@ impl ReviewWrites for FixtureReviewSource {
     fn discard_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {
         self.log("discard_edit");
         self.recorded.discard_edit(edit_id)
+    }
+
+    fn set_group_severity(&self, req: GroupSeverityReq) -> SourceFuture<'_, GroupSeverityRecorded> {
+        self.log("set_group_severity");
+        self.recorded.set_group_severity(req)
+    }
+
+    fn discard_edit_group<'a>(&'a self, group: &'a str) -> SourceFuture<'a, EditGroupDiscarded> {
+        self.log("discard_edit_group");
+        self.recorded.discard_edit_group(group)
     }
 
     fn reapply_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditRecorded> {

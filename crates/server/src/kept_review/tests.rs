@@ -249,6 +249,35 @@ async fn every_edit_path_shows_on_the_next_read() {
         "review/sites",
     )
     .await;
+    let row = on
+        .saved
+        .rows()
+        .into_iter()
+        .find(|f| f.severity == "medium" || f.severity == "low");
+    let row = row.expect("a row a rule covers");
+    let other = if row.severity == "low" {
+        "medium"
+    } else {
+        "low"
+    };
+    let set = on
+        .write(
+            "one severity for a group",
+            "edits/group-severity",
+            json!({ "node": format!("rule:{}", row.rule_id), "severity": other,
+                    "reason": "one cause",
+                    "rows": [{ "key": row.site_key, "severity": row.severity }] }),
+            "reviewed-report",
+        )
+        .await;
+    let group = set["group"].as_str().expect("a group id");
+    on.write(
+        "the undo of that",
+        &format!("edits/groups/{group}/discard"),
+        json!({}),
+        "reviewed-report",
+    )
+    .await;
     on.write(
         "a split",
         "edits/split",

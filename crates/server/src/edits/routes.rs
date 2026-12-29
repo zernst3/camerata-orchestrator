@@ -3,6 +3,8 @@
 //! - `GET /api/projects/:id/edits`: every edit, and the ones that are stale on the latest run.
 //! - `POST /api/projects/:id/edits`: one edit of one field of one site.
 //! - `POST /api/projects/:id/edits/split`: move sites to a sub-group of their own.
+//! - `POST /api/projects/:id/edits/group-severity` and `.../edits/groups/:group_id/discard`: one
+//!   severity for the rows of a group, and its undo.
 //! - `POST /api/projects/:id/edits/:edit_id/reapply` and `.../discard`: what a stale edit offers.
 //! - `GET` and `POST /api/projects/:id/client-texts`: a text that sounds like a certificate, changed or accepted.
 //! - `POST /api/projects/:id/added-findings`: a finding the engine missed.
@@ -22,8 +24,8 @@ use axum::Json;
 use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
 use camerata_api_types::edits::{
     AddFindingReq, ClientAckRecorded, ClientAckReq, DiscardReq, Edit, EditDiscarded, EditError,
-    EditField, EditRecorded, EditsResp, FindingAdded, MergeReq, NewEditReq, ReapplyReq,
-    SplitRecorded, SplitReq, StaleEditView,
+    EditField, EditRecorded, EditsResp, FindingAdded, GroupSeverityReq, MergeReq, NewEditReq,
+    ReapplyReq, SplitRecorded, SplitReq, StaleEditView,
 };
 use camerata_api_types::review_view::{ClientTextsRecorded, ClientTextsReq};
 
@@ -52,19 +54,24 @@ fn refusal(status: StatusCode, code: &str, message: impl Into<String>) -> Respon
         .into_response()
 }
 
-fn store_refusal(e: &EditStoreError) -> Response {
-    let status = match e {
+pub(super) fn status_of(e: &EditStoreError) -> StatusCode {
+    match e {
         EditStoreError::ReasonRequired(_)
         | EditStoreError::KeyRequired
         | EditStoreError::InvalidValue(_)
         | EditStoreError::NoChange
         | EditStoreError::AddedFindingIncomplete(_) => StatusCode::UNPROCESSABLE_ENTITY,
         EditStoreError::NotFound(_) => StatusCode::NOT_FOUND,
-        EditStoreError::AlreadyDiscarded(_) => StatusCode::CONFLICT,
+        EditStoreError::AlreadyDiscarded(_) | EditStoreError::EditedMeanwhile => {
+            StatusCode::CONFLICT
+        }
         EditStoreError::Persist(_) => StatusCode::INTERNAL_SERVER_ERROR,
         EditStoreError::Corrupt => StatusCode::SERVICE_UNAVAILABLE,
-    };
-    refusal(status, e.code(), e.to_string())
+    }
+}
+
+fn store_refusal(e: &EditStoreError) -> Response {
+    refusal(status_of(e), e.code(), e.to_string())
 }
 
 /// The 503 every edit route answers for a project whose edit file (or decision file) was damaged.
@@ -151,15 +158,29 @@ pub(crate) fn overlay_of(
     sealed: &SealedReport,
     rules: Option<&camerata_rules::RuleSet>,
 ) -> ReviewedReport {
+    let edits = state.edits.list(id);
+    overlay_with(state, id, inspection, sealed, rules, &edits)
+}
+
+/// [`overlay_of`] with `edits` in the place of the stored ones.
+pub(super) fn overlay_with(
+    state: &AppState,
+    id: &str,
+    inspection: &str,
+    sealed: &SealedReport,
+    rules: Option<&camerata_rules::RuleSet>,
+    edits: &[Edit],
+) -> ReviewedReport {
     let texts = state.edits.client_texts(id);
     let reviewed = apply_overlay_under_rules(
         sealed,
         &crate::client_wording::with_client_reasons(state.decisions.list(id), &texts),
-        &state.edits.list(id),
+        edits,
         &state.edits.added(id),
         &crate::conventions::rulings_ever_for_run(&state.decisions.standards(id), inspection),
         rules,
     )
+    .with_group_severities(inspection, edits)
     .with_engine_check(
         state
             .engine_check
@@ -178,7 +199,7 @@ pub(crate) fn overlay_of(
 
 /// The row with `key` in the latest inspection as the engine sealed it (the fingerprint an edit
 /// is made against is the sealed row's), and the same row with the overlay applied.
-fn rows_of<'a>(
+pub(super) fn rows_of<'a>(
     sealed: &'a SealedReport,
     reviewed: &'a ReviewedReport,
     key: &str,
@@ -197,7 +218,7 @@ fn rows_of<'a>(
     Some((sealed_row, reviewed_row))
 }
 
-fn draft_for(
+pub(super) fn draft_for(
     sealed_row: &Finding,
     reviewed_row: &Finding,
     field: EditField,
@@ -530,6 +551,49 @@ fn split_carries_live_node_decision(state: &AppState, id: &str, edit: &Edit) -> 
         .any(|d| matches!(&d.scope, Scope::Node(node) if node == &node_id))
 }
 
+/// `POST /api/projects/:id/edits/group-severity`: [`super::group_severity::set`].
+pub(crate) async fn post_group_severity(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
+    Json(req): Json<GroupSeverityReq>,
+) -> Response {
+    if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
+    }
+    match super::group_severity::set(&state, &id, &req, &now()).await {
+        Ok(done) => Json(done).into_response(),
+        Err(e) => {
+            let (status, code, message) = e.parts();
+            refusal(status, code, message)
+        }
+    }
+}
+
+/// `POST /api/projects/:id/edits/groups/:group_id/discard`: the undo of the above.
+pub(crate) async fn discard_group_severity(
+    State(state): State<AppState>,
+    Path((id, group)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
+) -> Response {
+    if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
+    }
+    match super::group_severity::take_back(&state, &id, &group, &now()) {
+        Ok(done) => Json(done).into_response(),
+        Err(why) => {
+            let (status, code, words) = why.parts();
+            refusal(status, code, words)
+        }
+    }
+}
+
 /// `POST /api/projects/:id/edits/:edit_id/discard`.
 pub(crate) async fn discard_edit(
     State(state): State<AppState>,
@@ -561,7 +625,13 @@ pub(crate) async fn discard_edit(
             "Undo the decision on this group first.",
         );
     }
-    match state.edits.discard(&id, &edit_id, &now()) {
+    let now = now();
+    let decided = super::group_severity::decided_since(&state, &id, |e| e.id == edit_id, &now);
+    if !decided.is_empty() {
+        let (status, code, words) = super::group_severity::Refused::DecidedSince(decided).parts();
+        return refusal(status, code, words);
+    }
+    match state.edits.discard(&id, &edit_id, &now) {
         Ok(edit) => Json(EditDiscarded { edit }).into_response(),
         Err(e) => store_refusal(&e),
     }

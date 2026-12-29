@@ -199,7 +199,10 @@ pub fn put_waiting(row: &mut SiteRow, d: &Option<DecisionView>) {
     });
     row.merged_into = row.merged_into.take().filter(|m| Some(&m.key) == into);
     row.decision.clone_from(d);
-    row.decided_alone |= d.as_ref().is_some_and(|d| d.inherited_from.is_none());
+    if d.as_ref().is_some_and(|d| d.inherited_from.is_none()) {
+        row.decided_alone = true;
+        row.severity_set_on = None;
+    }
 }
 
 /// What was sent for a group.
@@ -209,6 +212,8 @@ pub enum GroupSent {
     Decision(TriageState, String),
     /// A text of the group: its summary, or why it matters.
     Text(String),
+    /// One severity for its rows, and the reason.
+    Severity(String, String),
     /// Its decision is taken back.
     TakenBack,
 }
@@ -220,6 +225,7 @@ impl GroupSent {
                 format!("This group is still being saved as {}.", state.label())
             }
             Self::Text(_) => "A text of this group is still being saved.".to_string(),
+            Self::Severity(..) => "The severity of this group is still being saved.".to_string(),
             Self::TakenBack => "The group decision is still being taken back.".to_string(),
         };
         format!("{what} Nothing else was saved on it.")

@@ -71,6 +71,9 @@ pub struct BatchPlan {
     /// Rows decided alone only by a severity edit: left out of the batch and not offered the
     /// apply.
     pub excluded_decided_alone: Vec<String>,
+    /// Of the rows it writes, the ones whose severity was set on this same node, by severity. They
+    /// keep it, with its reason.
+    pub severity_set_here: BTreeMap<String, Vec<String>>,
     /// A place ruling about one rule only (#333): the site key of the row that heads the place
     /// when that row is one a place decision leaves out (held, needing a decision of its own, or
     /// decided on the row itself). The ruling is then written on that row by name, as a site
@@ -107,8 +110,15 @@ pub struct BatchPlan {
 /// Whether a Fix or rule group decision covers a row the gate needs a decision on: not one the
 /// reviewer decided alone, and not an outlier (the server leaves a critical or unsure outlier out
 /// whatever the request lists). The one predicate for the plan and the table.
-pub fn row_is_covered(row: &SiteRow) -> bool {
-    !row.decided_alone && !is_outlier(row)
+pub fn row_is_covered(row: &SiteRow, node: &str) -> bool {
+    !keeps_its_own(row, node) && !is_outlier(row)
+}
+
+/// Whether a decision on `node` leaves the row as it is because the reviewer decided it on the row
+/// itself. A severity set on this same node for several rows is not that: the decision goes on top
+/// of it (the server's rule, `release_gate::holds::kept_out_for_node`).
+fn keeps_its_own(row: &SiteRow, node: &str) -> bool {
+    row.decided_alone && row.severity_set_on.as_deref() != Some(node)
 }
 
 /// Whether a row decided alone is one the app offers to apply the group decision to later: the
@@ -234,6 +244,11 @@ impl BatchPlan {
         out
     }
 
+    pub(super) fn note_severity_set_here(&mut self, severity: &str, key: &str) {
+        let rows = self.severity_set_here.entry(severity.to_string());
+        rows.or_default().push(key.to_string());
+    }
+
     /// Nothing would be written.
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
@@ -267,7 +282,7 @@ pub fn seen_member(row: &SiteRow) -> SeenMember {
             .map(|d| d.id.clone())
             .unwrap_or_default(),
         stale: crate::edits::replaces::pending_stale_id(row).unwrap_or_default(),
-        ..SeenMember::default()
+        severity: row.severity.clone(),
     }
 }
 
@@ -305,6 +320,7 @@ pub fn batch_plan(
         covers_needing_decision: 0,
         decided_alone: Vec::new(),
         excluded_decided_alone: Vec::new(),
+        severity_set_here: BTreeMap::new(),
         by_name: None,
         hidden_by_view: 0,
         head_by_name: None,
@@ -336,7 +352,7 @@ pub fn batch_plan(
             .is_some_and(|d| matches!(d.state, DecisionState::MergedInto(_)))
         {
             plan.excluded_merged.push(row.site_key.clone());
-        } else if row.decided_alone && offers_apply(row, covers) {
+        } else if keeps_its_own(row, node) && offers_apply(row, covers) {
             // The reviewer decided this row on the row itself: a group decision never changes it,
             // whatever its severity. A row with a record of its own is named as kept own and
             // offered the explicit apply; one decided only by a severity edit is left out.
@@ -348,7 +364,7 @@ pub fn batch_plan(
             } else {
                 plan.excluded_decided_alone.push(row.site_key.clone());
             }
-        } else if row.needs_own_decision && !(covers && row_is_covered(row)) {
+        } else if row.needs_own_decision && !(covers && row_is_covered(row, node)) {
             // The gate needs a decision on this row. The server leaves it alone for a rule, an
             // area or a place decision. For a Fix or rule group decision it leaves it as it is
             // when the reviewer already decided it on the row itself (own record or a severity
@@ -368,6 +384,9 @@ pub fn batch_plan(
             }
             if row.needs_own_decision {
                 plan.major.push(super::unshown::MajorRow::of(row));
+            }
+            if row.severity_set_on.as_deref() == Some(node) {
+                plan.note_severity_set_here(&row.severity, &row.site_key);
             }
             plan.keys.push(row.site_key.clone());
         }
@@ -393,6 +412,9 @@ pub fn leave_out_other_lists(
     plan.keys = keys;
     plan.on_another_list = out;
     plan.major.retain(|m| !elsewhere.contains_key(&m.site_key));
+    for rows in plan.severity_set_here.values_mut() {
+        rows.retain(|key| !elsewhere.contains_key(key));
+    }
     for key in &plan.on_another_list {
         let row = elsewhere[key];
         plan.covers_needing_decision -= usize::from(row.held.is_some());
@@ -420,6 +442,38 @@ pub fn note_hidden_by_view(plan: &mut BatchPlan, rows: &[SiteRow], view: &super:
 
 /// The sentence the prompt shows: `This writes 12 site records. 2 outliers are excluded unless
 /// you tick them. 1 held row is excluded. 1 merged row is excluded.` Clauses with nothing to say are left out.
+/// `12 rows, their severity was set together: medium.`, with the number of each severity when
+/// they have several. `None` when the plan writes no such row.
+pub(super) fn severity_set_sentence(plan: &BatchPlan) -> Option<String> {
+    let mut by_severity: Vec<(&str, usize)> = (plan.severity_set_here.iter())
+        .map(|(severity, rows)| (severity.as_str(), rows.len()))
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    let worst_first = |s: &str| {
+        crate::edits::SEVERITIES
+            .iter()
+            .position(|known| *known == s)
+    };
+    by_severity.sort_by_key(|(s, _)| worst_first(s).unwrap_or(usize::MAX));
+    let n: usize = by_severity.iter().map(|(_, n)| n).sum();
+    let what = match by_severity.as_slice() {
+        [] => return None,
+        [(severity, _)] => (*severity).to_string(),
+        several => {
+            let each = several
+                .iter()
+                .map(|(s, n)| format!("{} {s}", thousands(*n)));
+            each.collect::<Vec<_>>().join(", ")
+        }
+    };
+    let whose = plural(
+        n,
+        "row, its severity was set with the group",
+        "rows, their severity was set together",
+    );
+    Some(format!("{} {whose}: {what}.", thousands(n)))
+}
+
 pub fn plan_sentence(plan: &BatchPlan) -> String {
     if plan.is_place_plan() {
         return super::place::place_sentence(plan);
@@ -437,6 +491,10 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
         ));
     } else {
         s.push('.');
+    }
+    if let Some(set) = severity_set_sentence(plan) {
+        s.push(' ');
+        s.push_str(&set);
     }
     let o = plan.excluded_outliers.len();
     if o > 0 {
@@ -699,6 +757,9 @@ pub struct TreeUndo {
     pub timed_rows: Vec<String>,
     /// The review timer's rows the `also_revoke` records decided.
     pub also_timed_rows: Vec<String>,
+    /// Set when the bar stands for edits that were written together and for no decision: what
+    /// takes all of them back.
+    pub edit_group: Option<String>,
 }
 
 impl TreeUndo {
@@ -731,6 +792,7 @@ impl TreeUndo {
             done: false,
             timed_rows: Vec::new(),
             also_timed_rows: Vec::new(),
+            edit_group: None,
         }
     }
 
@@ -746,6 +808,16 @@ impl TreeUndo {
             done: false,
             timed_rows: Vec::new(),
             also_timed_rows: Vec::new(),
+            edit_group: None,
+        }
+    }
+
+    /// The bar after edits that were written together (`Edit::group`).
+    pub fn for_edits(group: &str, message: String, now_ms: u64) -> Self {
+        Self {
+            message,
+            edit_group: Some(group.to_string()),
+            ..Self::for_site("", TriageState::Unresolved, now_ms)
         }
     }
 
@@ -789,6 +861,7 @@ impl TreeUndo {
             // The first record is revoked: what is left decided the `also` rows.
             timed_rows: self.also_timed_rows.clone(),
             also_timed_rows: Vec::new(),
+            edit_group: None,
         })
     }
 
@@ -1102,6 +1175,7 @@ mod tests {
                     .as_ref()
                     .map(|d| d.id.clone())
                     .unwrap_or_default(),
+                severity: r.severity.clone(),
                 ..SeenMember::undecided(r.site_key.clone(), r.held.is_some())
             })
             .collect();
@@ -1443,6 +1517,64 @@ mod tests {
             sentence.contains("1 row is decided by a severity edit and is left as it is."),
             "{sentence}"
         );
+    }
+
+    /// A severity set on this same group is no decision of a row's own: the group's goes on top. The
+    /// plan names those rows by severity, and the critical ones as in every group decision. The
+    /// same row stays as it is under another group, with a severity of its own, and as an outlier.
+    #[test]
+    fn a_severity_set_on_the_group_is_covered_by_its_decision_and_named() {
+        let here = "fix:0123456789ab";
+        let set = |i: usize, severity: &str, on: Option<&str>| {
+            let mut r = plain(i);
+            r.severity = severity.to_string();
+            r.needs_own_decision = severity == "critical";
+            r.decided_alone = true;
+            r.severity_set_on = on.map(str::to_string);
+            r
+        };
+        let mut odd = outlier(100);
+        odd.needs_own_decision = true;
+        odd.decided_alone = true;
+        odd.severity_set_on = Some(here.to_string());
+        let rows = vec![
+            plain(0),
+            set(1, "medium", Some(here)),
+            set(2, "critical", Some(here)),
+            set(3, "medium", Some(here)),
+            set(4, "medium", Some("sub:OTHER/1")),
+            set(5, "medium", None),
+            odd,
+        ];
+        let plan_of = |node: &str, rows: &[SiteRow]| {
+            batch_plan(node, &DecisionState::Confirmed, rows, &BTreeSet::new())
+        };
+        let key = |i: usize| rows[i].site_key.clone();
+        let plan = plan_of(here, &rows);
+        assert_eq!(plan.keys, [key(0), key(1), key(2), key(3)], "{plan:?}");
+        assert_eq!(plan.excluded_decided_alone, [key(4), key(5)]);
+        assert_eq!(plan.excluded_held, [key(6)], "the outlier");
+        let major: Vec<&String> = plan.major.iter().map(|m| &m.site_key).collect();
+        assert_eq!(major, [&rows[2].site_key], "shown first");
+        let said = plan_sentence(&plan);
+        assert!(
+            said.contains(" 3 rows, their severity was set together: 1 critical, 2 medium."),
+            "{said}"
+        );
+        assert!(said.contains("2 rows are decided by a severity edit"));
+        let said = plan_sentence(&plan_of(here, &rows[..2]));
+        assert!(
+            said.contains(" 1 row, its severity was set with the group: medium."),
+            "{said}"
+        );
+
+        let other = plan_of("rule:SEC-1", &rows);
+        assert_eq!(other.keys, [key(0)], "{other:?}");
+        assert!(!plan_sentence(&other).contains("set together"));
+
+        // What the decision was made on goes with it: the server checks the severity too.
+        let seen: Vec<&str> = plan.seen.iter().map(|m| m.severity.as_str()).collect();
+        assert_eq!(seen[1..4], ["medium", "critical", "medium"]);
     }
 
     /// The server leaves a critical or unsure outlier out of a Fix or rule group decision whatever
