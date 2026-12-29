@@ -158,6 +158,7 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
         "corpus-reviews/2027-Q1/fixes/supabase.md",
         "review log of the rule library, not documentation",
     ),
+    ("reviews/", "review logs of branches, not documentation"),
     (
         "UI_BACKLOG.md",
         "internal planning: the UI backlog is not product documentation",
