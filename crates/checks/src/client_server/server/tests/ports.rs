@@ -150,6 +150,40 @@ fn a_port_of_a_server_that_hands_its_requests_to_the_app() {
 }
 
 #[test]
+fn a_port_of_an_app_that_a_class_or_a_helper_holds() {
+    for server in [
+        "class Api { constructor() { this.app = app; } } const one = new Api(); one.app.listen(4000);",
+        "class Api { constructor() { this.app = app; } } new Api().app.listen(4000);",
+        "class Api { constructor() { this.app = app; } } const one = new Api();
+         http.createServer(one.app).listen(4000);",
+        "class Api { constructor() { this.server = http.createServer(app); } }
+         const one = new Api(); one.server.listen(4000);",
+        "function make() { return http.createServer(app); } make().listen(4000);",
+        "const make = () => http.createServer(app); const server = make(); server.listen(4000);",
+        "import spdy from 'spdy'; spdy.createServer({ key }, app).listen(4000);",
+        "import serverless from 'serverless-http'; http.createServer(serverless(app)).listen(4000);",
+    ] {
+        let said = express(&format!("import http from 'node:http'; {server}"));
+        assert_eq!(said, [4000], "{server}");
+    }
+    for other in [
+        "class Api { constructor() { this.other = live; this.app = app; } } const one = new Api();
+         one.other.listen(9000);",
+        "class Api { constructor() { this.live = make(); } } class Two { constructor() { this.app = app; } }
+         const one = new Api(); one.app.listen(9000);",
+        "function make() { return http.createServer(live); } make().listen(9000);",
+        "function make(on) { if (on) return http.createServer(app); return live; } make(1).listen(9000);",
+        "function make() { return make(); } make().listen(9000);",
+        // Nobody knows what these packages do with the app.
+        "import proxy from 'some-proxy'; proxy.createServer(app).listen(9000);",
+        "import wrap from 'some-wrap'; http.createServer(wrap(app)).listen(9000);",
+    ] {
+        let said = express(&format!("import http from 'node:http'; {other} app.listen(4000);"));
+        assert_eq!(said, [4000], "{other}");
+    }
+}
+
+#[test]
 fn any_free_port_is_none() {
     assert!(express("app.listen(0);").is_empty());
     assert!(hono("serve({ port: 0, fetch: app.fetch });").is_empty());

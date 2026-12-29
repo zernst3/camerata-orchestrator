@@ -318,6 +318,19 @@ export default app;
 Hono in ""
 server.ts:3 GET /v2 gives[a]
 
+=== a handler of Hono without an address after the app went to code that is not read
+--- server.ts
+import { Hono } from 'hono';
+import { setUp } from 'some-set-up';
+const app = new Hono();
+setUp(app);
+app.get((c) => c.json({ a: 1 }));
+export default app;
+--- expected
+Hono in ""
+server.ts:5 ? /{anything} needs[+] gives[a +]
+server.ts:4 open /: NotRead
+
 === a handler of Hono without an address behind one that goes before everything
 --- server.ts
 import { Hono } from 'hono';
