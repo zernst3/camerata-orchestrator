@@ -379,17 +379,24 @@ pub(crate) async fn finding_route(
     // The clone only, read only, through the model-input checkpoint (`source_of` redacts).
     let window = match read_refusal(&project.repos, &f.repo, &f.path) {
         Some(_) => None,
-        None => crate::edits::routes::source_of(&state, &id, &f.repo, &f.path)
-            .await
-            .into_iter()
-            .next()
-            .and_then(|(path, text)| {
-                // The checkpoint again, with redaction forced on whatever the feature flag says:
-                // the chat never sends raw code (idempotent on already redacted text).
-                let checked = crate::onboard::redact::files_for_model_with(&[(path, text)], true);
-                let (_, text) = checked.into_iter().next()?;
-                wide_window(&f.path, &text, f.line)
-            }),
+        None => {
+            // The commit of the inspection the row is read from, as the look-ups read it.
+            let sha = latest
+                .sha_for(&f.repo)
+                .filter(|s| crate::client_source::git::is_full_sha(s));
+            crate::edits::routes::source_at(&state, &id, &f.repo, &f.path, sha)
+                .await
+                .into_iter()
+                .next()
+                .and_then(|(path, text)| {
+                    // The checkpoint again, with redaction forced on whatever the feature flag says:
+                    // the chat never sends raw code (idempotent on already redacted text).
+                    let checked =
+                        crate::onboard::redact::files_for_model_with(&[(path, text)], true);
+                    let (_, text) = checked.into_iter().next()?;
+                    wide_window(&f.path, &text, f.line)
+                })
+        }
     };
     let corpus = crate::routes::load_review_corpus_strict(&state, &id, Some(latest.id.as_str()))
         .await

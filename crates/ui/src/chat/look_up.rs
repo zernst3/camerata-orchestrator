@@ -67,12 +67,12 @@ impl Rounds {
         asked.truncate(room);
         if !asked.is_empty() {
             let req = LookUpReq {
-                key: f.site_key,
-                mark: f.code.mark,
+                key: f.site_key.clone(),
+                mark: f.code.mark.clone(),
                 model: model.to_string(),
                 look_ups: asked,
             };
-            let done = match caller.look_up(&f.project_id, &req).await {
+            let done = match caller.look_up(&f, &req).await {
                 Ok(done) => done,
                 Err(why) => failed(req.look_ups, &why),
             };
@@ -100,12 +100,17 @@ fn failed(asked: Vec<LookUp>, why: &str) -> Vec<LookedUp> {
         .collect()
 }
 
-/// `POST /api/projects/:id/chat/look-up`.
+/// `POST /api/projects/:id/chat/look-up?inspection=<id>`: in the inspection `about` was read from.
 pub(super) async fn send_look_up(
     folder: &camerata_ui::app_folder::AppFolder,
-    project_id: &str,
+    about: &FindingContext,
     req: &LookUpReq,
 ) -> Result<Vec<LookedUp>, String> {
+    let project_id = &about.project_id;
+    let inspection: Vec<(&str, &str)> = match about.inspection.as_str() {
+        "" => Vec::new(),
+        id => vec![("inspection", id)],
+    };
     let resp = crate::server_line::sent(
         folder,
         reqwest::Client::new()
@@ -113,6 +118,7 @@ pub(super) async fn send_look_up(
                 "{}/api/projects/{project_id}/chat/look-up",
                 crate::bff_base()
             ))
+            .query(&inspection)
             .json(req),
     )
     .await
@@ -190,7 +196,8 @@ pub(crate) fn looked_up_line(l: &LookedUp, whole: bool) -> String {
         (Some(why), _) => format!(": did not run. {why}"),
         (None, LookUp::Open { .. }) => String::new(),
         (None, LookUp::Find { .. }) => match (l.places.len(), l.more) {
-            (0, _) => ": no line in the files the inspection covers".to_string(),
+            (0, true) => ": did not run to its end, so nothing was found out".to_string(),
+            (0, false) => ": no line in the files the inspection covers".to_string(),
             (1, false) => ": 1 line".to_string(),
             (n, false) => format!(": {n} lines"),
             (n, true) => format!(": the first {n} lines, there are more"),

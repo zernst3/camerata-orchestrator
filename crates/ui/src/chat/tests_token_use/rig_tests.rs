@@ -454,6 +454,7 @@ pub(in crate::chat) fn context(
             site_key: "row-a".into(),
             serial: 1,
             code: Default::default(),
+            inspection: String::new(),
         }),
         ..ChatContext::default()
     }

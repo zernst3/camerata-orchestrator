@@ -17154,8 +17154,12 @@ both come from the finding. Before it reads any code it asks `chat_lock`, the ru
 that every chat call passes. It reads through the code viewer's own functions:
 `client_source::read::source_for_read` (only `SourceRead::Git` with a commit that is there, never the
 working tree), `symbol_refs::find_at_commit`, `source_file::read_bytes` and `redacted_lines` over the
-whole file before the piece is cut, `scope_for_read` and `is_noise_path`. Each failure has its own
-reason in `LookedUp::refused`. Nothing is stored and no model is called.
+whole file before the piece is cut, `scope_for_read` and `is_noise_path`. A file that is left out is
+not searched at all (`symbol_search::grep_output`, `admit`), so its lines take no room. A search that was
+cut off with no line to show is a failure too. Each failure has its own reason in
+`LookedUp::refused`. The app names the inspection that the finding was read from
+(`FindingContext::inspection`), so a newer one changes neither the lines nor the commit below the
+answer. `finding_route` reads the code beside the row at the same commit. Nothing is stored and no model is called.
 `UsageLedger::record_code_look_ups` counts them (`code_look_ups` in the usage snapshot).
 
 *Where the results stand.* They are held on `ChatContext::look_ups` for the one question and go into the
@@ -17170,8 +17174,10 @@ and answers `code: CodeAccess`: the marks' code, the commit, the lines shown and
 looked up, if so. The look-ups of the finding use the same marks. The code is derived from the text and
 a random seed drawn once per process (`with_seed`), so the same text gets the same marks and a second
 question can use the cache. The design asked for new marks with every question. What matters is that
-the marks were not known when the file was written, and that holds here too. Piece headers and the
-sentences outside the marks never hold a path, a name or a line from the repository. A result that
+the marks were not known when the file was written, and that holds here too. The header of the finding
+and of a look-up and the sentences outside the marks never hold a path, a name or a line from the
+repository. The finding's place is only in the panel's own label (`Source::listed_as` gives the models
+another name). A result that
 contains the marks' own code is not sent.
 
 *Below the answer.* `looked_at_for` makes `LookedAt` from what the last request really held: a look-up

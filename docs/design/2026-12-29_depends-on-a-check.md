@@ -411,6 +411,11 @@ From the review of the second step. Its three faults are repaired: two different
 
 - Half an answer (who said it and the note) is gone when another row is picked. The other forms of the pane do the same. The list of kept texts that is being built for the navigation should take this form in too.
 
+From the review of the look-up. Its three faults are repaired: a search that was cut off said "nothing found", a look-up could read a newer inspection than the list names and the path of the finding stood outside the marks.
+
+- **Places the answer names** also lists an address with a port, such as `example.com:443`, as a place that was not shown. A place written without its folder (`job.rs:1`) and a place that stands only in the text about the finding are marked as not shown too. The mark is too careful there and hides nothing.
+- The inspection results that the chat sends beside a finding hold paths and the start of each detail without marks. That was so before the look-up. They hold no code, but a file's name can carry an order there too. It belongs to all of the chat and not to this step.
+
 ## For the owner
 
 - In the files for tools (`all-findings.csv`, `all-findings.json` and `inspection.json`) a finding with an open check has the label "Confirmed by the reviewer" in `disposition_label`. The open check stands on the same row in its own field. Somebody who reads only the label takes the finding for decided. The workbook says "Confirmed, depends on a check". Should the label say the same? It is a text a client reads, so it stays as it is until that is decided.

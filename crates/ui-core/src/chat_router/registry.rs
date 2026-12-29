@@ -54,6 +54,8 @@ fn one_line(s: &str) -> String {
 pub struct Source {
     id: String,
     label: String,
+    /// What the directory calls the source when that must differ from the panel's label.
+    listed_as: Option<String>,
     lit: bool,
     client_material: bool,
     /// Changes from one question to the next (the chat's earlier turns, the row asked about), so
@@ -73,6 +75,7 @@ impl Source {
         Self {
             id: id.to_string(),
             label: label.to_string(),
+            listed_as: None,
             lit,
             client_material,
             per_question: false,
@@ -85,6 +88,16 @@ impl Source {
     pub fn per_question(mut self) -> Self {
         self.per_question = true;
         self
+    }
+    /// Call the source `name` in the directory, which a model reads. For a label that holds text
+    /// of the inspected repository, a file's name for example.
+    #[must_use]
+    pub fn listed_as(mut self, name: &str) -> Self {
+        self.listed_as = Some(name.to_string());
+        self
+    }
+    fn listed(&self) -> &str {
+        self.listed_as.as_deref().unwrap_or(&self.label)
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -445,7 +458,7 @@ fn render_source(s: &Source, tier: Tier) -> String {
             out.push_str(&format!(
                 "- {} | {} ({} pieces; name this id to get the best matches for the question) | ~{}t\n",
                 s.id,
-                s.label,
+                s.listed(),
                 s.pieces.len(),
                 s.tokens()
             ));
@@ -489,7 +502,7 @@ fn render_fitting(head: &str, visible: &[&Source], start: Tier, cap: u64) -> Str
 fn render_directory(head: &str, visible: &[&Source], tiers: &[Tier]) -> String {
     let mut out = String::from(head);
     for (i, s) in visible.iter().enumerate() {
-        out.push_str(&format!("## {}\n", s.label));
+        out.push_str(&format!("## {}\n", s.listed()));
         out.push_str(&render_source(s, tiers[i]));
     }
     out

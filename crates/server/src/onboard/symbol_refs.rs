@@ -262,20 +262,20 @@ async fn git_grep(at: Where<'_>, symbol: &str, limits: SearchLimits, admit: Admi
     let (dir_owned, symbol_owned, max_output) =
         (dir.to_path_buf(), symbol.to_string(), limits.max_output);
     let extra_dirs = super::files::extra_exclude_dirs();
+    let (noise, admitted) = (extra_dirs.clone(), admit.clone());
     let run = async {
         let searched = crate::client_source::git::blocking_until_dropped(move |stop| {
             let _slot = slot;
-            grep_output(&dir_owned, &scope, &symbol_owned, max_output, stop)
+            let read = |path: &str| !is_noise_path(path, &noise) && admitted(path);
+            grep_output(&dir_owned, &scope, &symbol_owned, max_output, &read, stop)
         })
         .await;
         match searched {
-            Ok(Ok((bytes, false))) => {
-                Ok(parse_in_pool(bytes, tree, false, extra_dirs, admit).await)
-            }
+            Ok(Ok((bytes, false))) => parse_in_pool(bytes, tree, false, extra_dirs, admit).await,
             // Past the cap: the cut can fall inside a record, so only whole records are kept.
             Ok(Ok((bytes, true))) => {
                 let kept = whole_records(&bytes).to_vec();
-                Ok(parse_in_pool(kept, tree, true, extra_dirs, admit).await)
+                parse_in_pool(kept, tree, true, extra_dirs, admit).await
             }
             Ok(Err(NotSearched::Stopped)) => Err(FindingContextOutcome::SearchTooSlow),
             Ok(Err(NotSearched::Failed(_))) | Err(_) => Err(FindingContextOutcome::SearchFailed),
@@ -299,20 +299,21 @@ pub(crate) async fn find_at_commit(dir: &Path, sha: &str, symbol: &str, admit: A
     .await
 }
 
-/// [`parse_hits`] on the blocking pool (it redacts up to [`MAX_HITS`] lines).
+/// [`parse_hits`] on the blocking pool (it redacts up to [`MAX_HITS`] lines). A crash there is a
+/// failed search, not an empty one.
 async fn parse_in_pool(
     bytes: Vec<u8>,
     sha: Option<&str>,
     truncated: bool,
     extra_dirs: Vec<String>,
     admit: Admit,
-) -> (Vec<Hit>, bool) {
+) -> Searched {
     let sha = sha.map(str::to_string);
     tokio::task::spawn_blocking(move || {
         parse_hits(&bytes, sha.as_deref(), truncated, &extra_dirs, &*admit)
     })
     .await
-    .unwrap_or_default()
+    .map_err(|_| FindingContextOutcome::SearchFailed)
 }
 
 #[derive(serde::Serialize)]

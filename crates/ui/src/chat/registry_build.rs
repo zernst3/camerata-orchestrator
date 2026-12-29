@@ -370,6 +370,9 @@ fn finding_text(f: &FindingContext) -> String {
 
 /// The id of the focused finding's piece: always included in the prompt when present.
 pub(crate) const FOCUSED_FINDING_PIECE: &str = "finding:focused";
+/// What a model reads about that piece outside its text. The finding's path is not in it: whoever
+/// writes the repository writes the names of its files.
+pub(crate) const FOCUSED_FINDING_NAME: &str = "The focused finding";
 
 impl ChatContext {
     /// The registry for the next message: the one list the panel, the directory and the prompt
@@ -503,10 +506,11 @@ impl ChatContext {
                 client,
                 vec![PieceSpec::new(
                     FOCUSED_FINDING_PIECE,
-                    &format!("The focused finding {} at {}:{}", f.rule_id, f.path, f.line),
+                    FOCUSED_FINDING_NAME,
                     &finding_text(f),
                 )],
             )
+            .listed_as(FOCUSED_FINDING_NAME)
             .per_question());
         }
         r

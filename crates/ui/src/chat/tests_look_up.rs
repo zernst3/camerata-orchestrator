@@ -9,6 +9,7 @@ use camerata_server::inspections::{InspectionEntry, InspectionKind};
 use camerata_server::llm::{usage_cost_usd, CacheTtl, CallUsage, PriceBasis};
 use camerata_server::onboard::{AuditedRef, Finding, ScanReport};
 use camerata_server::AppState;
+use camerata_ui_core::chat_router::Assembled;
 use std::path::Path;
 
 const REPO: &str = "acme/app";
@@ -30,32 +31,13 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
-/// A clone with an inspected row in [`JOB`], put into `ctx` the way "Ask about this finding" does.
-async fn about_a_row(state: &AppState, ctx: &mut ChatContext) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir(dir.path().join("src")).unwrap();
-    let write = |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
-    let filler: String = (0..300).map(|n| format!("fn f{n}() {{}}\n")).collect();
-    write(JOB, &format!("fn run() {{ log(payload_of()); }}\n{filler}"));
-    write(HOSTILE_FILE, HOSTILE);
-    write("src/secret.rs", "SECRET-LINE\n");
-    git(dir.path(), &["init", "-q"]);
-    git(dir.path(), &["add", "-A"]);
-    git(dir.path(), &["commit", "-q", "-m", "x"]);
-    let sha = git(dir.path(), &["rev-parse", "HEAD"]);
-
-    let project = ctx.project_id().unwrap().to_string();
-    let folder = dir.path().to_string_lossy().into_owned();
-    state.settings().set_repo_path(REPO, Some(folder));
-    state
-        .projects()
-        .update(&project, |p| p.repos = vec![REPO.to_string()])
-        .unwrap();
+/// Keep an inspection of the clone as it is now, with one row at `path`; its key.
+fn inspect(state: &AppState, project: &str, dir: &Path, path: &str) -> String {
     let mut report = ScanReport::gated(&[REPO.to_string()]);
     report.gated = false;
     report.findings = vec![Finding {
         repo: REPO.to_string(),
-        path: JOB.to_string(),
+        path: path.to_string(),
         line: 1,
         rule_id: "ACME-RULE-1".to_string(),
         severity: "high".to_string(),
@@ -66,7 +48,7 @@ async fn about_a_row(state: &AppState, ctx: &mut ChatContext) -> tempfile::TempD
     }];
     report.provenance.audited_refs = vec![AuditedRef {
         repo: REPO.to_string(),
-        sha: Some(sha),
+        sha: Some(git(dir, &["rev-parse", "HEAD"])),
         branch: None,
         origin_url: None,
         default_branch: None,
@@ -74,13 +56,40 @@ async fn about_a_row(state: &AppState, ctx: &mut ChatContext) -> tempfile::TempD
     }];
     report.provenance.started_at = "2026-11-02T10:00:00Z".to_string();
     report.provenance.finished_at = "2026-11-02T10:00:00Z".to_string();
-    let entry = InspectionEntry::from_report(&project, report, InspectionKind::Full);
+    let entry = InspectionEntry::from_report(project, report, InspectionKind::Full);
     let entry = state.inspections().append(entry).unwrap();
-    let key = entry.report.findings[0].site_key.clone();
+    entry.report.findings[0].site_key.clone()
+}
+
+/// A clone with an inspected row in [`JOB`], put into `ctx` the way "Ask about this finding" does.
+async fn about_a_row(state: &AppState, ctx: &mut ChatContext) -> tempfile::TempDir {
+    about_a_row_in(JOB, state, ctx).await
+}
+
+async fn about_a_row_in(file: &str, state: &AppState, ctx: &mut ChatContext) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    let write = |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
+    let filler: String = (0..300).map(|n| format!("fn f{n}() {{}}\n")).collect();
+    write(JOB, &format!("fn run() {{ log(payload_of()); }}\n{filler}"));
+    write(HOSTILE_FILE, HOSTILE);
+    write("src/secret.rs", "SECRET-LINE\n");
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "x"]);
+
+    let project = ctx.project_id().unwrap().to_string();
+    let folder = dir.path().to_string_lossy().into_owned();
+    state.settings().set_repo_path(REPO, Some(folder));
+    state
+        .projects()
+        .update(&project, |p| p.repos = vec![REPO.to_string()])
+        .unwrap();
+    let key = inspect(state, &project, dir.path(), file);
     let asked = FindingContext {
         rule_id: "ACME-RULE-1".into(),
         severity: "high".into(),
-        path: JOB.into(),
+        path: file.into(),
         line: 1,
         repo: REPO.into(),
         project_id: project.clone(),
@@ -228,6 +237,58 @@ async fn on_the_command_line_the_system_prompt_stays_and_the_results_ride_in_the
     assert_eq!(cost, (want * 1e6).round() as u64);
 }
 
+/// The inspected file's own name tries to steer. No request holds it outside the marks: not the
+/// line above the finding, and not the list the router picks from.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_path_of_the_finding_itself_stands_between_the_marks() {
+    let rig = Rig::api().await;
+    let mut ctx = rig.context();
+    let _clone = about_a_row_in(HOSTILE_FILE, &rig.state, &mut ctx).await;
+    rig.script.answers(&["I cannot tell."]);
+    ask_turn(&ctx, QUESTIONS[0], &mut Vec::new()).await;
+    let sent = rig.script.take();
+    assert!(sent
+        .iter()
+        .any(|s| s.is_answer() && s.text().contains("HOSTILE")));
+    for s in &sent {
+        let out = outside(&ctx, &s.text());
+        assert!(!out.contains("HOSTILE"), "{out}");
+    }
+    let all = ctx.registry().question_directory(true, BUDGET);
+    assert!(
+        all.contains(FOCUSED_FINDING_NAME) && !all.contains("HOSTILE"),
+        "{all}"
+    );
+}
+
+/// An inspection that ends while the assistant answers doesn't change what a look-up reads: the
+/// list below the answer names the commit the finding was read at.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_look_up_reads_the_commit_that_the_list_names() {
+    let rig = Rig::api().await;
+    let mut ctx = rig.context();
+    let clone = about_a_row(&rig.state, &mut ctx).await;
+    let old = git(clone.path(), &["rev-parse", "HEAD"]);
+    std::fs::write(clone.path().join(JOB), "fn run() { log(masked()); }\n").unwrap();
+    git(clone.path(), &["commit", "-qam", "newer"]);
+    let project = ctx.project_id().unwrap().to_string();
+    let key = inspect(&rig.state, &project, clone.path(), JOB);
+    assert_eq!(key, ctx.finding.as_ref().unwrap().site_key);
+
+    rig.script
+        .answers(&["[[open: src/job.rs 1-1]]", "It is logged."]);
+    let resp = ask_turn(&ctx, QUESTIONS[0], &mut Vec::new()).await;
+    let sent = rig.script.take();
+    let last = sent.iter().rfind(|s| s.is_answer()).unwrap().text();
+    assert!(
+        last.contains("=== look-up:1") && !last.contains("masked()"),
+        "{last}"
+    );
+    assert_eq!(resp.looked_at.unwrap().commit, old);
+}
+
 /// Two rounds and four look-ups. After that the model is told to answer, and a further marker is
 /// taken out of what the person reads.
 #[tokio::test]
@@ -307,6 +368,16 @@ async fn full_results_stay_inside_the_limit() {
             assert!(at.look_ups.iter().any(|(_, whole)| !whole));
         }
     }
+    // The same for the finding's own piece: lines that were cut off with it were not shown.
+    let mut a = ctx.routed_prompt(&["user-guide".to_string()], QUESTIONS[4], BUDGET);
+    let shown = |a: &Assembled| {
+        looked_at_for(&ctx, "See src/job.rs:1.", a, None)
+            .unwrap()
+            .named
+    };
+    assert!(shown(&a)[0].shown);
+    a.cut.push(FOCUSED_FINDING_PIECE.to_string());
+    assert!(!shown(&a)[0].shown);
 }
 
 /// Without a row, or with one whose code cannot be read, a marker does nothing and the model is
@@ -381,6 +452,10 @@ fn the_list_is_written_by_the_app_and_marks_what_was_not_shown() {
     assert_eq!(
         looked_up_line(&find(0, false), true),
         "Find send: no line in the files the inspection covers"
+    );
+    assert_eq!(
+        looked_up_line(&find(0, true), true),
+        "Find send: did not run to its end, so nothing was found out"
     );
     assert_eq!(
         looked_up_line(&find(50, true), true),

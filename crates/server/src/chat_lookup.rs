@@ -51,6 +51,8 @@ const COMMIT_GONE: &str = "The inspected commit is not in the local copy of the 
 const TOO_SLOW: &str = "This took too long and was stopped.";
 const NO_SUCH_NAME: &str =
     "This cannot be searched for. A name has only letters, digits and _ $ - . : in it.";
+/// The search stopped at its size limit and has no line to show for it.
+const LINE_TOO_LONG: &str = "The first line with this name is too long to be read here.";
 const NO_SUCH_PLACE: &str = "This is not a path inside the repository.";
 const LEFT_OUT: &str =
     "The inspection leaves this file out, because it is generated, comes from outside or was \
@@ -299,6 +301,9 @@ async fn look_up_at(
                 hits.truncate(FIND_MAX_LINES);
                 more = true;
             }
+            if hits.is_empty() && more {
+                return Err(LINE_TOO_LONG.to_string());
+            }
             let told = match (hits.len(), more) {
                 (0, _) => "The search ran. This name does not stand in any file the inspection \
                            covers."
@@ -306,9 +311,10 @@ async fn look_up_at(
                 (n, false) => format!("The search ran. All lines with this name: {n}."),
                 (n, true) => format!("The search ran. The first {n} lines; there are more."),
             };
+            // The lines are redacted; their paths are not yet.
             let lines = hits
                 .iter()
-                .map(|h| format!("{}:{}: {}\n", h.path, h.line, h.text))
+                .map(|h| format!("{}:{}: {}\n", redact_visible(&h.path), h.line, h.text))
                 .collect();
             let places = hits
                 .into_iter()

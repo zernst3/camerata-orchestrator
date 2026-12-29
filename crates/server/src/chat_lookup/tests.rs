@@ -169,16 +169,16 @@ async fn nothing_found_and_not_searched_are_two_answers() {
 #[tokio::test]
 async fn each_place_that_may_not_be_read_says_its_own_reason() {
     let fx = fixture();
-    write_file(&fx.checkout, "vendor/lib.rs", "KEEP-OUT\n");
-    write_file(&fx.checkout, "node_modules/x/index.js", "KEEP-OUT\n");
-    std::fs::write(fx.checkout.join("blob.dat"), b"\xff\xfe\x00KEEP-OUT").unwrap();
+    write_file(&fx.checkout, "vendor/lib.rs", "KEEP_OUT\n");
+    write_file(&fx.checkout, "node_modules/x/index.js", "KEEP_OUT\n");
+    std::fs::write(fx.checkout.join("blob.dat"), b"\xff\xfe\x00KEEP_OUT").unwrap();
     std::fs::write(
         fx.checkout.join("big.txt"),
-        "KEEP-OUT 0123456789\n".repeat(300_000),
+        "KEEP_OUT 0123456789\n".repeat(300_000),
     )
     .unwrap();
     let outside = fx.root.join("outside.txt");
-    std::fs::write(&outside, "KEEP-OUT\n").unwrap();
+    std::fs::write(&outside, "KEEP_OUT\n").unwrap();
     std::os::unix::fs::symlink(&outside, fx.checkout.join("link.txt")).unwrap();
     let sha = commit_all(&fx.checkout, "files");
     let key = inspect(&fx, REPO, Some(&sha), "src/main.rs");
@@ -204,7 +204,7 @@ async fn each_place_that_may_not_be_read_says_its_own_reason() {
         let said = got.refused.clone().unwrap_or_default();
         assert!(said.starts_with(why), "{path}: {said}");
         assert!(
-            got.places.is_empty() && !got.text.contains("KEEP-OUT"),
+            got.places.is_empty() && !got.text.contains("KEEP_OUT"),
             "{path}"
         );
         assert!(got.text.contains("nothing was found out"), "{path}");
@@ -212,7 +212,8 @@ async fn each_place_that_may_not_be_read_says_its_own_reason() {
     let past = one(&fx, &key, open("src/main.rs", 90, 99)).await;
     assert_eq!(past.refused.unwrap(), "The file has 3 lines and not these.");
     // The same filter for a search.
-    let found = one(&fx, &key, find("KEEP-OUT")).await;
+    let found = one(&fx, &key, find("KEEP_OUT")).await;
+    assert_eq!((found.refused, found.places.len()), (None, FIND_MAX_LINES));
     let paths: Vec<_> = found.places.iter().map(|p| p.path.as_str()).collect();
     assert!(
         paths.iter().all(|p| *p == "big.txt"),
@@ -335,6 +336,85 @@ async fn the_limits_hold_on_the_server_too() {
         (status, body["code"].as_str()),
         (StatusCode::BAD_REQUEST, Some("invalid_mark"))
     );
+}
+
+/// The lines of a file that is left out do not take the room of the others, and a search that has
+/// nothing to show because it was cut off is not "nothing found".
+#[tokio::test]
+async fn a_search_that_was_cut_off_is_never_nothing_found() {
+    let fx = fixture();
+    let long = |name: &str| format!("{name}(); {}\n", "x".repeat(9_000_000));
+    write_file(&fx.checkout, "dist/bundle.js", &long("createLink"));
+    write_file(&fx.checkout, "assets/data.ts", &long("only_here"));
+    write_file(&fx.checkout, "src/job.ts", "createLink(payload);\n");
+    let sha = commit_all(&fx.checkout, "a bundle");
+    let key = inspect(&fx, REPO, Some(&sha), "src/job.ts");
+
+    let found = one(&fx, &key, find("createLink")).await;
+    assert!(found.refused.is_none() && !found.more, "{}", found.text);
+    assert_eq!(found.places.len(), 1);
+    assert_eq!(found.places[0].path, "src/job.ts");
+
+    let cut = one(&fx, &key, find("only_here")).await;
+    assert!(cut.refused.unwrap().contains("too long to be read"));
+    assert!(cut.text.contains("nothing was found out"), "{}", cut.text);
+    assert!(!cut.text.contains("does not stand"), "{}", cut.text);
+}
+
+/// A newer inspection does not change what is read about a row of the one it was asked in: the
+/// code beside the row, the commit it names and the look-ups.
+#[tokio::test]
+async fn an_inspection_that_is_named_is_the_one_that_is_read() {
+    let fx = fixture();
+    write_file(&fx.checkout, "src/job.rs", "log(old_line());\n");
+    let old = commit_all(&fx.checkout, "old");
+    let key = inspect(&fx, REPO, Some(&old), "src/job.rs");
+    let first = fx.state.inspections.latest(&fx.project_id).unwrap().id;
+    write_file(&fx.checkout, "src/job.rs", "log(new_line());\n");
+    let new = commit_all(&fx.checkout, "new");
+    let again = inspect(&fx, REPO, Some(&new), "src/job.rs");
+    assert_eq!(key, again, "the same row in both");
+
+    let uri = format!("/api/projects/{}/chat/look-up", fx.project_id);
+    let ask = serde_json::to_string(&req(&key, vec![open("src/job.rs", 1, 1)])).unwrap();
+    for (query, line) in [
+        (format!("?inspection={first}"), "old_line"),
+        (String::new(), "new_line"),
+    ] {
+        let post = Request::post(format!("{uri}{query}"))
+            .header("content-type", "application/json")
+            .body(Body::from(ask.clone()))
+            .unwrap();
+        let (status, body) = send(&fx, post).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let text = body["looked_up"][0]["text"].as_str().unwrap();
+        assert!(text.contains(line), "{query}: {text}");
+    }
+
+    let (_, body) = focus_in(&fx, &key, &format!("&inspection={first}")).await;
+    assert_eq!(body["code"]["commit"], old.as_str());
+    let text = body["text"].as_str().unwrap();
+    assert!(
+        text.contains("old_line") && !text.contains("new_line"),
+        "{text}"
+    );
+}
+
+/// A secret in the name of a file is masked on a found line, as it is everywhere else.
+#[tokio::test]
+async fn a_secret_in_a_file_name_does_not_come_back() {
+    let fx = fixture();
+    let p = planted(SecretShape::SupabaseSecretKey);
+    write_file(
+        &fx.checkout,
+        &format!("src/{}.rs", p.value),
+        "named_so();\n",
+    );
+    let sha = commit_all(&fx.checkout, "a name");
+    let key = inspect(&fx, REPO, Some(&sha), "src/main.rs");
+    let got = one(&fx, &key, find("named_so")).await;
+    assert_eq!(got.places.len(), 1);
+    assert!(!got.text.contains(&p.value), "{}", got.text);
 }
 
 /// A key on a found line, in an opened piece and one that begins above the piece.
@@ -490,7 +570,14 @@ async fn the_rule_for_client_material_comes_before_any_read() {
 }
 
 async fn focus(fx: &Fx, key: &str) -> (StatusCode, serde_json::Value) {
+    focus_in(fx, key, "").await
+}
+
+async fn focus_in(fx: &Fx, key: &str, more: &str) -> (StatusCode, serde_json::Value) {
     let key: String = key.bytes().map(|b| format!("%{b:02X}")).collect();
-    let uri = format!("/api/projects/{}/chat/finding?key={key}", fx.project_id);
+    let uri = format!(
+        "/api/projects/{}/chat/finding?key={key}{more}",
+        fx.project_id
+    );
     send(fx, Request::get(uri).body(Body::empty()).unwrap()).await
 }

@@ -92,7 +92,11 @@ pub(super) trait ChatCaller {
     async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String>;
 
     /// Look things up in the code of the row asked about. No model is called.
-    async fn look_up(&self, _project_id: &str, _req: &LookUpReq) -> Result<Vec<LookedUp>, String> {
+    async fn look_up(
+        &self,
+        _about: &FindingContext,
+        _req: &LookUpReq,
+    ) -> Result<Vec<LookedUp>, String> {
         Err("Nothing can be looked up here.".to_string())
     }
 }
@@ -105,8 +109,12 @@ impl ChatCaller for HttpCaller {
         send_chat(&self.0, ask).await
     }
 
-    async fn look_up(&self, project_id: &str, req: &LookUpReq) -> Result<Vec<LookedUp>, String> {
-        super::look_up::send_look_up(&self.0, project_id, req).await
+    async fn look_up(
+        &self,
+        about: &FindingContext,
+        req: &LookUpReq,
+    ) -> Result<Vec<LookedUp>, String> {
+        super::look_up::send_look_up(&self.0, about, req).await
     }
 }
 

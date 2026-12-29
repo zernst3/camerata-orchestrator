@@ -293,6 +293,7 @@ async fn refocus(
             *finding = FindingContext {
                 focused: read.text,
                 code: read.code,
+                inspection: read.inspection,
                 serial: finding.serial,
                 ..FindingContext::of_row(project, &kept.row)
             };

@@ -350,6 +350,7 @@ pub(crate) fn with_focus(
     if let FocusRead::Ready(focused) = read {
         f.focused.clone_from(&focused.text);
         f.code.clone_from(&focused.code);
+        f.inspection.clone_from(&focused.inspection);
     }
     Some(f)
 }
