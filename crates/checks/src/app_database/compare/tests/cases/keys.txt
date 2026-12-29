@@ -76,5 +76,5 @@ column people.nope (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, 
 orders.total open: a function is called total, and; 0 of 1 | orders: id, total
 orders.total open: a function gives it, and what; 0 of 1 | orders: id, total (x)
 column orders.totals (never made), read, in 0001_step.sql:1; 1 of 1 | orders: id, totals
-column orders.cmin (never made), read, in 0001_step.sql:1; 1 of 1 | orders: ctid, xmin, tableoid, cmin
+column orders.oid (never made), read, in 0001_step.sql:1; 1 of 1 | orders: ctid, xmin, xmax, cmin, cmax, tableoid, oid
 column orders.ID (never made), read, in 0001_step.sql:1, perhaps id of 1; column orders.Id (never made), read, in 0001_step.sql:1, perhaps id of 1; 1 of 1 | orders: Id, ID
