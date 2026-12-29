@@ -112,14 +112,14 @@ pub(super) fn field_of(source: &Source, range: Range<usize>, field: &str) -> Opt
     }
     let pair = source.pairs.iter().find(|p| p.open == open)?;
     let all = split(source, open + 1..pair.close);
-    let own = all.iter().enumerate().filter_map(|(n, part)| {
+    let mut own = all.iter().enumerate().filter_map(|(n, part)| {
         let text = &source.code[part.clone()];
         let key = text.split(':').next()?;
         let is_it = key.trim().trim_matches(['"', '\'']) == field;
         let from = part.start + if text.contains(':') { key.len() + 1 } else { 0 };
         is_it.then_some((n, from..part.end))
     });
-    let (n, own) = own.last()?;
+    let (n, own) = own.next_back()?;
     // `{ hookSecret: a, ...local }` may have another one.
     let mut later = all[n + 1..].iter();
     let is_last = !later.any(|part| source.bare[part.clone()].trim_start().starts_with("..."));
