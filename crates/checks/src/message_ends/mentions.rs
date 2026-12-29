@@ -7,6 +7,7 @@
 //! decides it with the line in front of them.
 
 mod files;
+pub(super) mod own_functions;
 mod sending;
 mod silent;
 

@@ -22,6 +22,7 @@ mod usable_page;
 mod usable_sockets;
 mod usable_tasks;
 mod usable_types;
+mod usable_wrapped;
 mod whole_app;
 
 use super::compare::Outcome;

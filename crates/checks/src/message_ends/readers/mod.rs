@@ -19,7 +19,7 @@ use std::collections::HashSet;
 
 use super::code::{Code, Package};
 use super::form::{Gap, Lists, Road};
-use super::mentions;
+use super::mentions::{self, own_functions};
 use super::pattern::Pattern;
 use super::reach::{Elsewhere, Unread};
 use crate::client_server::syntax::{is_ecma, At, Program};
@@ -98,7 +98,8 @@ const NOT_READ_IN_PYTHON: &[(&str, &str)] = &[
 /// Whether a reader fills both sides of this road.
 pub(super) fn is_compared(road: &str) -> bool {
     let mut roads = LIBRARIES.iter().flat_map(|library| library.roads);
-    road == components::ROAD.name || roads.any(|known| known.name == road)
+    [components::ROAD.name, own_functions::ROAD.name].contains(&road)
+        || roads.any(|known| known.name == road)
 }
 
 /// Read both sides of every library in all repositories.
@@ -117,6 +118,7 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
     let own = own_packages(sources);
     let packages: Vec<Vec<Package>> = sources.iter().map(packages_of).collect();
     let mut others = Vec::new();
+    let mut names = own_functions::Names::default();
     for (source, packages) in sources.iter().zip(&packages) {
         // A test is no sender and no receiver of the app.
         let (program, unread) = Program::read(source.files, |path| !skipped(path));
@@ -131,6 +133,7 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
         let mut read_in_python = python::read(source, &mut lists);
         let is_followed_in_python = python::follows_sockets(source);
         mentions::of_code(&code, source.spec, &mut others);
+        own_functions::asked(&code, source.spec, &mut names);
         for (path, text) in source.files {
             let is_read = is_ecma(path) && !skipped(path) && !unread.contains_key(path);
             if !is_read && may_tell(path) {
@@ -155,6 +158,7 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
         }
     }
     by_type::add(&mut lists);
+    own_functions::add(&mut lists, &mut others, &names);
     mentions::add(&mut lists, &others);
     for library in &LIBRARIES {
         (library.settle)(&mut lists);
