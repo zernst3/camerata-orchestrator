@@ -764,6 +764,19 @@ mod tests {
         );
     }
 
+    /// The screens check a text while it is typed against their own copy of list 1.
+    #[test]
+    fn the_words_the_screens_check_are_the_words_of_the_contract() {
+        let contract: Vec<&str> = FRAMEWORK_CLAIM_WORDS
+            .iter()
+            .flat_map(|w| w.forms.iter().copied())
+            .collect();
+        assert_eq!(
+            contract,
+            camerata_api_types::certificate_words::CERTIFICATE_WORDS
+        );
+    }
+
     /// The bound of the work: a word that starts no form is held to none.
     #[test]
     fn a_word_that_starts_no_form_is_held_to_no_form() {

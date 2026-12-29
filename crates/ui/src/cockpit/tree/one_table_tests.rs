@@ -34,6 +34,7 @@ mod around;
 mod cards;
 mod in_hand;
 mod palette;
+mod saved_form;
 mod scroll;
 
 type Toasts = Signal<Vec<crate::toast::Toast>>;

@@ -188,6 +188,10 @@ mod rule_index;
 #[path = "clickthrough/scheduler_entry.rs"]
 mod scheduler_entry;
 
+// "Depends on a check": the form, its one undo and its text in the package.
+#[path = "clickthrough/depends_on_check.rs"]
+mod depends_on_check;
+
 // #703: the review strip's headline counts Tasks.
 #[path = "clickthrough/task_headline.rs"]
 mod task_headline;

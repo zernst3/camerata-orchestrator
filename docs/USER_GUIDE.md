@@ -2257,7 +2257,12 @@ server refuses a blank reason either way.
    the linter named; its message is in **Detail**. A row of an inspection saved before that line was
    kept shows no snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
-   reach, rank 12 · why "..." · outlier: different object "..."`) lines.
+   reach, rank 12 · why "..." · outlier: different object "..."`) lines. Beside each of them, and beside
+   **Finder unsure** under **Possible false positive**, stands the button **Use in Detail** when the
+   reviewer gave a reason. It opens the **Detail** for editing with the reviewer's words below the
+   present text and the reason "Taken from a reviewer's note". The words were written for you and not
+   for the client, so read them first. Nothing is saved until you press **Commit**, and **Cancel**
+   leaves the Detail as it was. No note reaches the client's package by itself.
 8. **Also flagged by**, **Possible duplicate of** (see below), **Also matches at this place**
    (the other rules that fire at the same place; each has a checkbox "Include this rule in the place
    decision", its own severity, kind and hold; a **Decide alone** button opens that rule's
@@ -2288,9 +2293,53 @@ server refuses a blank reason either way.
     The package prints a reason with a comma or a colon where you typed a long dash. Your own record
     keeps what you typed. The same holds for the name of a rule group, the project title, the client's
     name and the other texts of the export.
-12. **Buttons**: the four decisions, **Merge into** (key M), **Add finding** (key A) and, on a row the
+12. **Buttons**: the four decisions, **Depends on a check** (key D, see below), **Merge into** (key M), **Add finding** (key A) and, on a row the
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."
+
+**Depends on a check.** Some findings can't be rated from the code you are shown. A job logs a whole
+payload, and only another file shows what the payload can hold. Or an endpoint is open to everyone,
+and only the owner of the product knows if that is intended. Press **D** or the button **Depends on a
+check**. A form opens, already filled in and marked "Proposed, please read":
+
+- **What to check.** One of three ready questions, picked by the kind of the finding: "What can this
+  value hold?", "Is this meant to be open to everyone?" or "Is this already prevented somewhere else?".
+  One press picks another. When it takes the place of a text you typed, an **Undo** beside it brings
+  yours back. If the finder said what it could not settle, its sentence follows. If not,
+  the second reviewer's sentence follows when that reviewer asked for more code. A sharper question of
+  your own is better for the client than the ready one.
+- **How to check it.**
+- **What each answer means.** Two or three answers, each with a severity or "No problem". The form
+  starts with the row's severity and the second reviewer's. If they agree, it starts with the row's
+  and the one below it. It never starts with "No problem": say that yourself when it is true. What you
+  write after the first sentence of an answer is printed after its severity ("Yes. The unchecked
+  input is still a fault.").
+- **Counts until somebody has checked.** The highest severity of the answers, unless you pick another.
+
+**Save** (Ctrl or Cmd with Enter) does three things in one step. It writes the check below the Detail
+("Check this first: ..."), it sets the severity that counts and it marks this row **Confirmed**. One
+**Undo** takes back all three. If a part can't be saved, the parts before it are taken back and the
+form says why. The form refuses an empty part, fewer than two answers, answers that all lead to the
+same result and a word such as "certified", which the client's files never say. Other rules at the same
+place keep their own decisions. Press **D** again to change the check: the form opens with the one the
+row has, and what you save takes its place. If you changed that paragraph by hand in the Detail, the
+form may open with a proposal instead.
+
+If the review service stops answering during a Save, the app reads the row's edits again and takes
+back what this Save had stored. If that isn't possible either, the form says that a part may be saved
+and asks you to look at the edits of the row.
+
+You can go on to the next row while a Save runs. What you have open there stays as it is when the Save
+ends. If the Save is refused, an error message over the page names the place and says why. It stays until
+you close it. This holds for every form of the detail.
+
+The button is off on a row that is merged or thrown out. It is also off on a row that is held for more
+than being critical, high or unsure, for example when the quoted code was not found. Its hover text
+says which. Such a row needs that settled first.
+
+The client reads the check in the finding's text: in the workbook's **More detail** and in the file
+for tools. The tickets print the text of the whole Fix, so the check is not on them yet. **Why the
+severity changed** says "The severity depends on a check." when Save changed the severity.
 
 **The undo bar.** After an edit, a merge or a **Reapply**, a bar at the very top of the pane, above
 the site's header line, says what was done, with an undo button for five seconds. When the five
@@ -6495,6 +6544,7 @@ Rules that hold everywhere:
 | Table, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
 | Table, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
 | Table, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` rule group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
+| Table, place | `D` | Depends on a check: open the form, filled in (after `E` the letter is the Detail's) |
 | Table, place | `M` | Merge into another site |
 | Table, place | `A` | Add a finding the engine missed |
 | Table, place | `U` | Move to a rule group |
