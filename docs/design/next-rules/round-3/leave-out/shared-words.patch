@@ -370,3 +370,10 @@ diff --git a/crates/server/src/ai_audit.rs b/crates/server/src/ai_audit.rs
  pub use digest_parse::*;
 -mod asserted_words;
  mod document_placeholder;
+diff --git a/docs/design/engine-finder-removal-ledger.md b/docs/design/engine-finder-removal-ledger.md
+--- a/docs/design/engine-finder-removal-ledger.md
++++ b/docs/design/engine-finder-removal-ledger.md
+@@ -87,3 +87,2 @@
+ | `crates/server/src/ai_audit/alternatives.rs` | 1,223 | 0 | delete | 17 | 0 | 1,178 | 28 | The alternatives stage; only `audit_repo` calls `recommend_alternatives_in`. The run journal's `alternatives_system_prompt` and `is_recommendations_reply` serve only the resume of an Engine run, which #527 refuses. Carry over: `finding_evidence_texts` (17 kept lines), which the fix stage uses, moves to `fix_stage.rs`. Goes with the file (only Engine code and Engine-only tests use these): `recommend_alternatives`, `recommend_alternatives_in`, `build_alternatives_block`, `parse_alternative_recommendations`, `normalize_requested_path` (used by `audit_run.rs`), `trimmed_evidence`, `alternatives_cache_breakpoints`, `alternatives_system_prompt`, `is_recommendations_reply` and `build_rules_block`, whose other callers are the scan prompt's Engine-only `plan_scan_inputs` (`digest_parse.rs`) and `scan_passes.rs`'s `representative_scan_sample`, which goes after the #527 preflight change. `RuleAlternatives` is defined in `ai_audit.rs`, not here, and stays (the Agent finder's conventions read it). | #526 |
+-| `crates/server/src/ai_audit/asserted_words.rs` | 264 | 0 | keep | 264 | 0 | 0 | 0 | Tells whether a text claims a harm or denies it; `severity_rules.rs`, which is kept, uses it. |  |
+ | `crates/server/src/ai_audit/audit_run.rs` | 980 | 0 | delete | 4 | 0 | 976 | 0 | `audit_repo`, the Engine finder's entry. Callers: the Engine branch of `onboard.rs` (through `consensus::run_audit_passes`) and the `rescan-alternatives` route; #525 removes the route and consensus, #526 the branch. | #526 |

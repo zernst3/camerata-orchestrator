@@ -1,8 +1,11 @@
 # Round 3 of the rule changes: proposals
 
-December 29, 2026, third version. Nothing here is in the library yet. Each changed text waits as a patch in
+December 29, 2026, fourth version. Nothing here is in the library yet. Each changed text waits as a patch in
 `round-3/library/` and each new test case in `round-3/cases/`. The four changes to the engine are commits of their own on this
-branch, two of them with repairs. For each a patch in `round-3/leave-out/` takes it out again.
+branch, with repairs. For each a patch in `round-3/leave-out/` takes it out again.
+
+**The fourth version** follows two outside reviewers who read the final wording. What they said, what was taken and why stands in
+[round-4-outside-readings.md](round-4-outside-readings.md). The sentences below are the new ones.
 
 ## What the reviews changed
 
@@ -35,10 +38,11 @@ a counter.
 | 1 | SQL-DB-NPLUSONE-1 | Such a call in a loop counts as a query in a loop | Catches more | Yes |
 | 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | Anybody can list files in a public bucket that are meant for single users or teams: high in place of medium, and critical when they are sensitive | Severity up | Yes |
 | 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | People without an account can read a private bucket whose files aren't meant for everyone: named as a fault, high or critical | Catches more | Yes |
+| 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | People without an account see only the names of private files: named as a fault, medium | Catches more | Yes |
 | 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | Others can read files that aren't sensitive: high, where the text gave no severity | Severity up | Yes |
-| 3 | Engine, commit 3dd5d2f50 | A redirect that also takes over an account keeps its rating | Severity up | Yes |
-| 3 | Engine, commit da6fa8201 | "Takes over any account" raises a rating as "take over any account" does today | Severity up | Yes |
-| 4 | Engine, commits 41e620128, efac7a37e and 0a06067d6 | A rule of the customer's own keeps the severity that its text names for a redirect | Severity up or down, as the customer wrote | Yes |
+| 3 | Engine, commits 3dd5d2f50 and b47385fdc | A redirect that also takes over an account is at least high, and medium when it only helps phishing | Severity up, and down for phishing | Yes |
+| 3 | Engine, commits da6fa8201 and b47385fdc | "Takes over any account" raises a rating as "take over any account" does today, and neither does where the sentence denies it | Severity up, and down for a denial | Yes |
+| 4 | Engine, commits 41e620128, efac7a37e, 0a06067d6 and e9a46da64 | A rule of the customer's own keeps the severity that its text names for a redirect | Severity up or down, as the customer wrote | Yes |
 | 5 | SUPABASE-REALTIME-AUTHORIZATION-1 | Who is online on a public channel: medium, and high with contact data, a location or where being there is private | Severity up | Yes |
 | 6 | SEC-SIGNIN-RETURN-ADDRESS-EXACT-1 | The highest severity is high, as its text says | Severity down | Yes |
 | 6 | Engine, commits 20b6a4ae1, a8e6fa6ba and 0a06067d6 | "Without authentication" no longer lifts a plain redirect to high | Severity down | Your decision, I lean to yes |
@@ -49,12 +53,12 @@ a counter.
 | 7 | SQL-INVARIANTS-CONSTRAINTS-1 | The same | Wording only | Yes |
 | 7 | SQL-PRIVILEGED-WRITE-AUDIT-1 | The gap for the action | Wording only | Yes |
 | 7 | SQL-SOFT-DELETE-PARTIAL-INDEX-1 | The gaps in two commands become an example | Wording only | Yes |
-| 7 | SQL-TIMESTAMPTZ-1 | The gaps in one command become an example | Wording only | Yes |
+| 7 | SQL-TIMESTAMPTZ-1 | The gaps in one command become an example, and the zone a gap that can't run | Wording only | Yes |
 | 7 | SUPABASE-AUTH-MFA-PRIVILEGED-1 | The gap for the action | Wording only | Yes |
 | 7 | SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1 | The gaps in two commands become an example | Wording only | Yes |
 | 7 | SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 | The gap for the types of the parameters. The function's name stays, because the check fills it in | Wording only | Yes |
 | 7 | SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 | The gaps in two commands become an example | Wording only | Yes |
-| 7 | SUPABASE-FUNC-SEARCH-PATH-1 | As in the rule on dynamic SQL | Wording only | Yes |
+| 7 | SUPABASE-FUNC-SEARCH-PATH-1 | The gaps for the function and the types of its parameters | Wording only | Yes |
 | 7 | SUPABASE-STORAGE-SIGNED-URL-1 | The gaps for the column and the bucket | Wording only | Yes |
 | 7 | SUPABASE-EXPOSURE-MATVIEW-1 | The gaps for the view, with an example in the commands | Wording only | Yes |
 | 7 | SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 | Seven gaps, with an example in the commands | Wording only | Yes |
@@ -92,7 +96,7 @@ version 9 to 10. **Severity down.**
 
 - In what the rule says
   - Before: (nothing)
-  - After: A call through the Supabase client to the app's own database counts as an ordinary database query, unless the code shows that it can take two seconds or more, such as a report over a whole table.
+  - After: A call through the Supabase client to the app's own database counts as an ordinary database query, unless the code shows that it can take two seconds or more, such as a report over millions of rows.
 
 **Why.** The text lists the synchronous Supabase client under the database calls, which are medium. The same call goes over
 HTTP to another service without a short time limit, which is high. One fault had two severities.
@@ -154,13 +158,16 @@ version 11 to 12. The sentences belong together and come in one patch.
   - After: The fault is a policy that lets anyone without an account write, one that lets them read private files that aren't meant for everyone, a policy that lets every signed-in user overwrite or delete the files of single users or teams or read files meant only for them, an insert policy that lets users write into each other's folders and a select policy on a whole public bucket.
 - In what the rule says
   - Before: (nothing)
-  - After: When such a policy covers SELECT or ALL on a private bucket whose files aren't meant for everyone, people without an account can read them, which is high, or critical when the files are sensitive as described under fault two.
+  - After: It is the same fault when a policy for them covers SELECT or ALL and lets them download files from a private bucket that aren't meant for everyone, also when they can't write there. That is high, or critical when the code shows that the files are sensitive as described under fault two. A policy that only lets them list such files shows the names and not the content, which is medium.
 - In what the rule says
   - Before: When the code shows whose files they are but not what they hold, it stays high.
   - After: When the code shows whose files they are, it is high in every other case, also when they aren't sensitive or when the code doesn't show what they hold.
 - In what the rule says
   - Before: (nothing)
-  - After: When the files are sensitive or meant only for single users or teams, the severity of fault two holds.
+  - After: When the list leads people to files that they shouldn't see, it is high, or critical when the code shows that the files are sensitive as described under fault two, because anyone can download a file from a public bucket by its path.
+- In what the rule says, among what is correct
+  - Before: a bucket whose files all signed-in users share or may see, with policies to match, such as profile pictures that every signed-in user can read; a SELECT policy limited to downloads with `storage.allow_any_operation` or `storage.allow_only_operation`;
+  - After: a bucket whose files all signed-in users share or may see, when its policies let in nobody else, such as profile pictures that every signed-in user can read; a SELECT policy limited to downloads with `storage.allow_any_operation` or `storage.allow_only_operation`, when everybody it applies to may see the files;
 - In the advice
   - Before: Then look at the files in `<bucket>` that have no `owner_id`.
   - After: Then look at the files in the bucket that have no `owner_id`.
@@ -171,23 +178,25 @@ version 11 to 12. The sentences belong together and come in one patch.
   - Before: A policy on `storage.objects` for `anon`, `public` or every signed-in user covers a whole bucket or a fixed folder, although its files belong to single users or teams or people without an account shouldn't write there, or a SELECT policy lets anyone list a whole public bucket.
   - After: A policy on `storage.objects` for `anon`, `public` or every signed-in user covers a whole bucket or a fixed folder, although its files belong to single users or teams or people without an account shouldn't read or write there, or a SELECT policy lets anyone list a whole public bucket.
 
-**Where they stand.** The sentence on people without an account ends fault one, after "overwrite or delete it. High." The
-sentence "When the files are sensitive or meant only for single users or teams, the severity of fault two holds." ends fault
-four, after "Medium."
+**Where they stand.** The three sentences on people without an account end fault one, after "overwrite or delete it. High." The
+sentence on the list ends fault four, after "Medium."
 
 **Why, and what each changes for a finding.**
 
 - **A public bucket with private files. Severity up.** Fault four said medium for every bucket, while fault two says critical for
   invoices and high for other files of single users. Listing them now has the same severity. Files that everybody may see, such
-  as portraits on a public page, stay medium.
+  as portraits on a public page, stay medium. Files that only signed-in users should see count too now.
 - **Reading without an account. Catches more.** Fault one named only writing. A private bucket that everybody can read was
   in no fault by its own words, although fault two gave a severity for sensitive files. It is now high, or critical for sensitive
   files. That holds for files of single users and for a bucket that all signed-in users share, such as a paid course.
+- **Only the names. Catches more.** A policy can allow the list and not the download. Such a policy is medium.
+- **Only the download. Catches more.** A policy limited to downloads was correct for whomever it let in. Now it is correct only
+  when they may see the files.
 - **Files that aren't sensitive. Severity up.** The text had no severity for them, so the AI could choose medium. It is now
   high.
 
-The reviewer asked for these severities in an earlier round. The words come from the review of this page, except the
-sentence on files that aren't sensitive, which is mine and which the review called fine.
+The reviewer asked for these severities in an earlier round. The words on fault one, fault four and what is correct were made clearer
+after the outside reading.
 
 **The gap for the bucket. Wording only.** Nobody fills `<bucket>` in this rule, so a client read `bucket_id = 'the affected
 bucket'` in a policy to copy. The commands now hold an example with a note to use one's own name.
@@ -208,14 +217,17 @@ rule reports the policy that lists them. An app can have both, at two places.
   it saw none.
 - **Not confirmed by a test:** I had no live Supabase project, so the behavior of Storage itself comes from the pages.
 
-**Cases.** Four apps, seven cases. I ran the two new ones, `sheets-of-a-paid-course` and `bed-plans-in-a-public-bucket`, on
-PostgreSQL 16 with small stand-ins for Supabase's own tables. A visitor sees the files only in the faulty version.
+**Cases.** Four apps, ten cases. I ran five of them, the four on the paid course and `bed-plans-in-a-public-bucket`, on
+PostgreSQL 16 with small stand-ins for Supabase's own tables. A visitor sees the files or their names only in the faulty version.
 
 | Case | Severity | What it shows |
 | --- | --- | --- |
 | `passports-in-a-private-bucket` | critical | People without an account read identity cards |
 | `scores-without-an-account` | high | People without an account read files that aren't sensitive |
 | `sheets-of-a-paid-course` | high | People without an account read files that all signed-in users share |
+| `sheets-by-download-without-an-account` | high | The policy allows only downloads, but for people without an account |
+| `names-of-the-paid-sheets` | medium | People without an account see the names and can't open the files |
+| `sheets-in-a-public-bucket` | high | Everybody lists files in a public bucket that all signed-in users share |
 | `photos-of-hired-violins` | high | Every signed-in user reads files of others that aren't sensitive |
 | `invoices-in-a-public-bucket` | critical | Everybody lists invoices in a public bucket |
 | `bed-plans-in-a-public-bucket` | high | Everybody lists drawings in a public bucket that each belong to one user |
@@ -233,10 +245,15 @@ unless its words name something worse. "Account takeover" counted, the verb didn
 
 - **Commit 3dd5d2f50** adds the forms of "take over the account", "take over an account", "take over another user's account" and
   "set a new password" to the list of worse effects. It only keeps the rating that the AI gave. It never raises one.
+- **Commit b47385fdc** follows the outside reading. A redirect that takes over an account is at least high now. When the text says that it
+  only helps phishing to get there, it stays medium. **Less strict:** "account takeover" by phishing made such a finding critical
+  until now. A sign-in code or another secret that goes along keeps a high rating too.
 - **Commit da6fa8201** lets such words raise a rating, which is the second half of your point. "Take over any account",
   "impersonate any user" and "assume any user's identity" already made a finding critical. Now their other forms do too:
   takes, taking and the like. One account isn't enough for that: "takes over the account that is signed in on it" stays as
   rated.
+- **Commit b47385fdc** also reads the sentence around such words. "PKCE prevents the recipient from taking over any account" raises
+  nothing now. **Less strict:** the older words, such as "take over any account", raised a rating there too. In doubt they still count.
 - A redirect that only stands behind a page for passwords stays medium. That is tested.
 - "Assuming any user's identity" ends at high, because "assuming" also opens a condition and a condition stops at high.
 
@@ -244,8 +261,10 @@ unless its words name something worse. "Account takeover" counted, the verb didn
 log in as any user", "gets into the victim's account", "hijacks the account" and "the session is stolen". It set no condition, so
 they aren't in these commits.
 
-**Tests.** `severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account` and
-`severity_floor_reads_a_full_compromise_in_every_form_of_its_verb`. A case for `prove-rule` can't show this: such a finding
+**Tests.** `severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account`,
+`severity_ceiling_open_redirect_that_only_helps_phishing_stays_medium`, `severity_ceiling_open_redirect_keeps_high_for_a_secret`,
+`severity_floor_reads_a_full_compromise_in_every_form_of_its_verb` and
+`severity_floor_counts_a_full_compromise_only_where_it_is_claimed`. A case for `prove-rule` can't show this: such a finding
 has an id that the AI made up, and a case tests one rule of the library.
 
 ## Point 4: rules of the customer's own
@@ -261,6 +280,7 @@ redirects, because its text rates the fault. A rule that the customer wrote has 
 | Names no severity | critical | medium | medium, as before |
 | "Keep the number of redirects low." | low | medium | medium, as before |
 | "A redirect is low.", and the finding leaks a session token | low | high | high, as before |
+| "A redirect that leaks a token is medium.", and the finding does | high | high | medium |
 
 **Commit 41e620128.** The reviewer wanted to exempt every rule of the customer's own. I chose the narrower way, because a limit
 may change only where the rule's own text names that severity.
@@ -273,11 +293,16 @@ A text such as "traffic is low" still counts as a rating. It has an effect only 
 the other words on the list of point 6. In all other cases a customer's "low" doesn't count, and the finding is at least medium.
 "Rate a redirect low." and "Redirect findings: low" don't count as a rating yet. Such a finding stays medium, the safe side.
 
+**Commit e9a46da64** follows the outside reading. What the customer's text says about redirects in general, at any severity, takes nothing
+from a high rating when the finding leaks a secret, runs script or takes over an account. When the text rates just that harm, as in "a
+redirect that leaks a token is medium", its severity holds, up and down. That goes further than efac7a37e. **It can be less strict,** as the customer wrote.
+
 **One limit of it.** The start page of the app hands an inspection only rules of the library today. A rule of the customer's
 own arrives when the request for the inspection holds it. The change works there and has no effect elsewhere.
 
 **Tests.** `severity_ceiling_open_redirect_follows_the_customers_own_rule`,
-`severity_ceiling_lets_a_customers_low_hold_only_for_a_plain_redirect` and, through the whole severity check with a
+`severity_ceiling_lets_a_customers_low_hold_only_for_a_plain_redirect`,
+`severity_ceiling_customers_rating_never_covers_a_harm_it_does_not_name` and, through the whole severity check with a
 stand-in for the AI, `the_severity_check_keeps_what_the_customers_own_rule_says_about_a_redirect`.
 
 ## Point 5: a public channel that shows who is online
@@ -288,7 +313,7 @@ version 7 to 8. **Severity up** in the cases it names. The gap for the topic is 
 
 - In what the rule says
   - Before: It's high for messages, documents and personal notifications and medium when the channel shares only who is online or typing.
-  - After: It's high for messages, documents and personal notifications. When the channel shares only who is online or typing, it's medium, also with a name, a picture or a user id, and high when an email address, a phone number or a person's location goes along or when being there tells something private, such as who is a patient of a practice.
+  - After: It's high for messages, documents and personal notifications. When the channel shares only who is online or typing, it's medium, also with a name, a picture or a user id. It's high when what is sent or the presence key holds an email address, a phone number or a person's location, or when the code shows that taking part gives away something sensitive by itself, such as being a patient of a practice. That only members should get in doesn't make it high.
 - In the advice
   - Before: First add policies on `realtime.messages` for `<topic>`: one for `select`, so that its members can receive, and one for `insert` where clients send.
   - After: First add policies on `realtime.messages` for the channel's topic: one for `select`, so that its members can receive, and one for `insert` where clients send.
@@ -299,7 +324,8 @@ say what holds when more than a dot beside a name is sent.
 - **Medium** when only who is online or typing is shared, also with a name, a picture or a user id. A stranger learns who
   works when, and can send false entries.
 - **High** with an email address, a phone number or a person's location, because strangers can collect them.
-- **High** when being there is private in itself, such as the waiting room of a practice.
+- **High** when taking part gives away something sensitive by itself, such as the waiting room of a practice. That only members
+  should get in isn't enough for it.
 - **Not low.** Everybody on the internet can listen, and in doubt the rating is too high rather than too low.
 
 **One fault, one rule.** Personal data in Presence that the feature doesn't use belongs to
@@ -316,7 +342,8 @@ SUPABASE-REALTIME-PRESENCE-IDENTITY-1, on private channels too. This rule report
 - **Drawn from two pages:** none of them says in one sentence that a stranger reads Presence on a public channel. It follows
   from the first and the third.
 
-**Cases.** `colleagues-at-the-desk`: medium. `patients-in-a-course`: high, because the name of the course names the illness.
+**Cases.** `colleagues-at-the-desk`: medium. `colleagues-by-their-address`: high, because the presence key is the email address.
+`patients-in-a-course`: high, because the name of the course names the illness.
 
 ## Point 6: the reviewer's sentences marked as later
 
@@ -384,6 +411,9 @@ plain redirects stay high by chance. That is the safe side.
 starts, because "footpath" holds one of them. `code=` counts as a sign-in code unless it is the status of the answer. The code of
 a plain redirect often names one, such as `RedirectResponse(to, status_code=302)`, and they would all have been high.
 
+**After the outside reading** nothing changes here. One reviewer feared that another fault, such as a missing header, keeps a plain
+redirect high. It doesn't, and commit bb9a376c0 tests it. What the open route itself gives away still counts, such as personal data or a write.
+
 **What speaks against it.** In doubt the rating should be too high. Here the text leaves no doubt, but it is your decision
 that is narrowed.
 
@@ -407,7 +437,9 @@ tests it says "revoke execute on function the affected function(the affected res
 - In a sentence the gap becomes plain words.
 - In a command it becomes an example with ordinary names, and the text says to use one's own.
 - `<path>` and `<file>` stay, because they are always filled.
-- `<function-name>` stays in a sentence of the two rules whose check knows the name. In their commands dots take its place.
+- `<function-name>` stays in a sentence of SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1, whose check knows the name. In the commands dots
+  take its place.
+- The time zone is a gap of dots too. With a real zone in it the command ran as it stood and moved every time by hours.
 
 **What it changes for a finding.** Nothing: no fault, no severity. So there is no case for `prove-rule`.
 
@@ -491,7 +523,7 @@ version 6 to 7
 
 - In the advice
   - Before: If a deleted row's value may be used again: first create the new index, `CREATE UNIQUE INDEX CONCURRENTLY ... ON <table> (<column>) WHERE deleted_at IS NULL`, outside a transaction. Then change every upsert to `ON CONFLICT (<column>) WHERE deleted_at IS NULL`.
-  - After: If a deleted row's value may be used again: first create the new index, `CREATE UNIQUE INDEX CONCURRENTLY users_live_email ON users (email) WHERE deleted_at IS NULL` with your own names, outside a transaction. Then change every upsert to `ON CONFLICT (email) WHERE deleted_at IS NULL`, again with your own column.
+  - After: If a deleted row's value may be used again: first create the new index, `CREATE UNIQUE INDEX CONCURRENTLY users_live_email ON users (email) WHERE deleted_at IS NULL` with your own names, outside a transaction. Then change every upsert to `ON CONFLICT (email) WHERE deleted_at IS NULL`, again with your own column. As long as the old index or constraint exists, PostgreSQL uses it as well, and `DO UPDATE` then changes the deleted row. So add `WHERE users.deleted_at IS NULL` after the assignments, or to the condition that stands there, with your own table name or its alias. Treat an upsert that changes no row as a value that is still in use.
 
 ### SQL-TIMESTAMPTZ-1
 
@@ -499,7 +531,7 @@ version 10 to 11
 
 - In the advice
   - Before: First find out in which time zone the values of `<table>.<column>` were written, and take a backup. On a small table change the type with `ALTER TABLE ... ALTER COLUMN ... TYPE timestamptz USING <column> AT TIME ZONE '<known-write-zone>'`.
-  - After: First find out in which time zone the values of the column were written, and take a backup. On a small table change the type with `ALTER TABLE orders ALTER COLUMN paid_at TYPE timestamptz USING paid_at AT TIME ZONE 'America/New_York'`, with your own names and the zone the values were written in.
+  - After: First find out in which time zone the values of the column were written, and take a backup. On a small table change the type with `ALTER TABLE orders ALTER COLUMN paid_at TYPE timestamptz USING paid_at AT TIME ZONE '...'`, with your own names. In place of the dots put the zone in which the values were written, such as `Europe/Berlin`. As long as the dots stand there, PostgreSQL refuses the command. A wrong zone moves every time by hours without an error.
 
 ### SUPABASE-AUTH-MFA-PRIVILEGED-1
 
@@ -539,7 +571,7 @@ version 13 to 14
 
 - In the advice
   - Before: For a function that is in use, the smallest change is a new migration with `alter function <function-name>(<argument-types>) set search_path = public, extensions, pg_temp;`.
-  - After: For a function that is in use, the smallest change is a new migration that sets the search path of `<function-name>`: `alter function ... set search_path = public, extensions, pg_temp;`, with its name and the types of its parameters in place of the dots.
+  - After: For a function that is in use, the smallest change is a new migration that sets the search path of the function: `alter function ... set search_path = public, extensions, pg_temp;`, with its name and the types of its parameters in place of the dots.
 
 ### SUPABASE-STORAGE-SIGNED-URL-1
 
@@ -572,7 +604,7 @@ version 7 to 8
 
 - In the advice
   - Before: In a trigger use `realtime.send(jsonb_build_object(...), <event>, <topic>, true)` in place of `realtime.broadcast_changes(...)`.
-  - After: In a trigger use `realtime.send(jsonb_build_object(...), 'changed', 'order:' || new.id, true)`, with your own event and topic, in place of `realtime.broadcast_changes(...)`.
+  - After: In a trigger use `realtime.send(jsonb_build_object(...), 'changed', 'order:' || coalesce(new.id, old.id), true)`, with your own event and topic, in place of `realtime.broadcast_changes(...)`. When a row is deleted, `new` is empty, so take the fields of the payload from `old` there.
 - In the advice
   - Before: For `postgres_changes` on `<table>` the same people can also read `<column>` with a normal query, so a `select` on the subscription doesn't close the gap. Move `<column>` into a table of its own.
   - After: For `postgres_changes` the same people can also read the column with a normal query, so a `select` on the subscription doesn't close the gap. Move the column into a table of its own.
@@ -602,7 +634,7 @@ version 9 to 10
 
 - In the advice
   - Before: Take the id from the action's own repository and not from a fork, and compare it with the publisher's release page. `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>*'` shows it.
-  - After: Take the id from the action's own repository and not from a fork, and compare it with the publisher's release page. `git ls-remote https://github.com/acme/deploy-action 'refs/tags/v4.2.1' 'refs/tags/v4.2.1^{}'` shows it, with the address and the tag of your action.
+  - After: Take the id from the action's own repository and not from a fork, and compare it with the publisher's release page. This command shows it when you replace the address and the tag in both places: `git ls-remote https://github.com/acme/deploy-action 'refs/tags/v4.2.1' 'refs/tags/v4.2.1^{}'`.
 
 ### PROC-STORY-DOCS-1
 
@@ -631,7 +663,6 @@ version 2 to 3
   just what it is for.
 - **Free every rule of the customer's own from the limit on redirects.** One that names no severity would lose the only
   measure there is.
-- **Add "account takeover" to the list of worse effects.** It already makes a finding critical.
 - **Change the limit on CORS for rules of the customer's own.** It has the same gap as the limit on redirects. It isn't in
   the collected points, so I only note it.
 - **Follow the other proposals of `severity-reach.md` now,** such as those for the Firebase checks. They are proposals of that
@@ -641,17 +672,19 @@ version 2 to 3
 
 ## After your yes
 
-**The engine.** The four changes are on this branch already. To take one out, apply its patch. They work in any order and
-together. Points 4 and 6 share a list of words, so each of their patches leaves it in place. When you take out both, apply the last
-patch after them. With all five the code of the engine is as it was before:
+**The engine.** The four changes are on this branch already. To take one out, apply its patch. The first
+four work in any order and together. They share some words, so each leaves those in place. The last three patches only clean up what
+nothing uses any more. With all seven the code of the engine is as it was before:
 
 | Commit | Patch in `round-3/leave-out/` |
 | --- | --- |
-| 3dd5d2f50 | `point-3-account.patch` |
-| da6fa8201 | `point-3-any-account.patch` |
-| 41e620128, efac7a37e and its part of 0a06067d6 | `point-4-own-rules.patch` |
-| 20b6a4ae1, a8e6fa6ba and its part of 0a06067d6 | `point-6-open-route.patch` |
-| The list in 0a06067d6, only after both patches above | `points-4-and-6-word-list.patch` |
+| 3dd5d2f50 and its part of b47385fdc | `point-3-account.patch` |
+| da6fa8201 and its part of b47385fdc | `point-3-any-account.patch` |
+| 41e620128, efac7a37e, e9a46da64 and its part of 0a06067d6 | `point-4-own-rules.patch` |
+| 20b6a4ae1, a8e6fa6ba, bb9a376c0 and its part of 0a06067d6 | `point-6-open-route.patch` |
+| The list in 0a06067d6, only after both patches of points 4 and 6 | `points-4-and-6-word-list.patch` |
+| The words for a taken over account, only after `point-3-account` and the one above | `points-3-4-and-6-account-words.patch` |
+| What is left of b47385fdc with the row of c5cf74ff9, only after all others | `shared-words.patch` |
 
 ```bash
 git apply docs/design/next-rules/round-3/leave-out/point-6-open-route.patch
@@ -701,20 +734,20 @@ On this branch with the last change of the engine, and with the library as it is
 | Check | Result |
 | --- | --- |
 | Tests of `camerata-rules` | 608 of 608 pass, and the example in the documentation |
-| Tests of `camerata-server`, without the two `30k_site` tests | 11,441 of 11,441 pass |
+| Tests of `camerata-server`, without the two `30k_site` tests | 11,447 of 11,447 pass |
 | Free check of the cases of `prove-rule` in the library | 18 of 18 pass |
 | `cargo clippy --workspace --all-targets` with `RUSTFLAGS="-D warnings"` | No warning |
 | `scripts/ci-script-tests.sh` | 32 of 32 pass |
 
-Each of the four patches for one point in `leave-out` was also tried alone, and both of points 4 and 6 together with the one for their
-list. The code builds without a warning each time. The patches apply in every order, and with all five the engine is as it was before.
+Each of the four patches for one point in `leave-out` was also tried alone, and points 4 and 6 and then point 3 together with the ones
+that clean up. The code builds without a warning each time and the severity tests pass. The patches apply in each of the 226 allowed
+orders, and with all seven the engine is as it was before.
 
-With all 24 patches and thirteen cases in place, for the time of the test only. This ran before the last change of the engine. The
-texts and cases haven't changed since:
+With all 24 patches and 17 cases in place, for the time of the test only:
 
 - The lock took 24 new versions, and all 608 tests of `camerata-rules` pass.
-- All 11,439 tests of `camerata-server` pass, with the recorded snapshot written again.
-- The free check of the cases passes for all of them, the thirteen new ones included.
+- All 11,447 tests of `camerata-server` pass, with the recorded snapshot written again.
+- The free check of the cases passes for all of them, the 17 new ones included.
 
 The checks ran on Linux and not on a Mac:
 
