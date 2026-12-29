@@ -126,6 +126,8 @@ Still open. None of them calls a right address wrong:
 - `res.writeHead(400); res.end()` in front of Express opens the whole server, `res.status(400).end()` doesn't.
 - `app.ready().then(…)` of Fastify opens the whole server, `app.ready(callback)` doesn't.
 - `const o = { port: 4000, fetch: app.fetch }; serve(o)`: no port is found, because `serve` could change the object.
+- `const make = (h) => http.createServer(h); make(app).listen(4000); make(live).listen(9000)`: the service of `app` gets both
+  ports, before it had none. The answer would have to look at the arguments of the one call. Nothing reads the port yet.
 - `export default { port: 3000, fetch: app.fetch }` of Bun: the port isn't read.
 - Two more ports aren't found, and a call to `http://localhost:4000` then finds no service: `let app; function start() {
   app = express(); app.listen(4000); }`, and a server that gets the app by `server.on("request", app)` or by a
@@ -183,6 +185,14 @@ Found and left to the session that works on this comparison. The first two can h
 Not followed, and said so: `.or("…")`, quoted column names, a client in a static member, a getter, `useRef` or a
 parameter without a type.
 
+Rows that hold a wrong result stand under "Wrong today" in the case files. Each hides a fault and none invents one:
+
+| Row | It says | PostgreSQL |
+|---|---|---|
+| `b text not null default null` | a new row can do without `b` | refuses the row |
+| a trigger `for each statement`, or with neither of the two words | the trigger fills `b` | refuses the row, such a trigger fills nothing |
+| `create table if not exists a (id int, c int)` after `a` was made | `a` has `c` | `a` keeps its old columns |
+
 ## 3. `tool_ends`
 
 7,029 changes that a test could notice, 3,106 not noticed before. The new cases notice 307 of them: 800 rows and apps.
@@ -213,11 +223,24 @@ the same checks may take or drop them:**
 | `function getIt() { return get(args.id) }`, called without anything | nobody read `id`, so a field that no description has went unnoticed. In Python as well, and `dict(get_order=lambda a: …)` counted for every tool | `3a2701087` |
 | `args.update(user)`, `{**args, **user}` | "nobody reads the field" as the reason for "can't tell" | `fa61e3389` |
 | `tool_choice: { type: "function", function: { name } }`, and calls that go back into the messages | a second description without fields, so "two descriptions differ" in a correct app | `b17d0c9e9` |
+| `tool_choice` as above, when the code doesn't show the tools (a JSON file, a function that loads them); the same for `allowed_tools`, a list of names | "needs `orderId`, its description has no such field": false and certain. In Python the commit above brought it in, in TypeScript it is older | "The choice of a tool never describes its fields" |
 | `const { address: { city } } = args` | nobody read `address`: a tool without that field "agreed" | `18b732351` |
 
 Open. **These say "can do without" although the code refuses the call, so a missing field is reported too softly:** `if
 (!("nope" in args)) throw`, `if "nope" not in args: raise`, `assert "nope" in args`, `if not args.get("nope"): raise`,
 `args.get("nope").strip()`, and a check that stands above the choice of the tool.
+
+An object that only names a tool counts as a tool only where the code puts it into a list: written there, by `push`,
+`unshift`, `concat`, `append` or `insert`, by a function that is called in the list, or one for each name. Quieter than
+before in one place: an object in a map (`{ ping: { type: "function", function: { name } } }`) no longer counts, because it
+looks the same as a table of choices.
+
+Open. **Two more findings that are certain and false, both older. They belong to the session that works on this check:**
+
+| Input | It says | True |
+|---|---|---|
+| `const user = session.user ?? args.user; return get(args.orderId, user.id)` | the tool "needs `user`" | it does without |
+| `const key = name === "get_order" ? args.orderId : args.email;` above the choice of the tool | the other tool "needs `orderId`" | it reads `email` |
 
 Open, with "can't tell" or nothing where more could be said:
 
@@ -356,10 +379,10 @@ app reaches, and what an app reads from an answer (see section 1).
 
 ## How the last state was checked
 
-- All tests of `camerata-checks`: 4,924 library tests and all test files pass, 5 are ignored as before.
-- `camerata-server`: the 242 tests whose name holds `app_server` and the 3 of `two_ends` pass. The others were not run.
+- All tests of `camerata-checks`: 4,926 library tests and all test files pass, 5 are ignored as before.
+- `camerata-server`: the 242 tests whose name holds `app_server` and the 3 of `two_ends` passed before the first review round, whose repair touches `tool_ends` only. The others were not run.
 - `cargo fmt --check` and `clippy -D warnings --tests` for `camerata-checks` are clean.
 - `scripts/ci-script-tests.sh`: 30 pass, 2 fail on this machine, and this branch changes no script. `test-ui-build-artifact.sh`
   needs `zstd`, which isn't installed here. The test of the disk guard reads the free space as empty here.
-- The coverage was measured before the last commits to `listens.rs` and the tolerant tests.
+- The coverage was measured before the last commits to `listens.rs`, the tolerant tests and the first review round.
 - Not run: a whole inspection, and the browser tests. No model was run.
