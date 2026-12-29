@@ -25,21 +25,22 @@ impl RowChatStore {
                 .map(|c| serde_json::to_vec(c).map_or(0, |json| json.len() as u64))
                 .sum::<u64>()
         });
-        let aside = self.leftovers(project_id);
+        let aside = self.leftovers(project_id).unwrap_or_default();
         let aside = aside.iter().filter_map(|f| std::fs::metadata(f).ok());
         held.unwrap_or_default() + aside.map(|m| m.len()).sum::<u64>()
     }
 
-    /// The project's files beside its own: one that was put aside, and a write that never ended.
-    fn leftovers(&self, project_id: &str) -> Vec<PathBuf> {
+    /// The project's files beside its own: those that were put aside, and a write that never ended.
+    pub(crate) fn leftovers(&self, project_id: &str) -> std::io::Result<Vec<PathBuf>> {
         let Some(file) = self.file_for(project_id) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        ["json.corrupt", "json.tmp"]
-            .map(|ending| file.with_extension(ending))
-            .into_iter()
-            .filter(|f| std::fs::symlink_metadata(f).is_ok())
-            .collect()
+        let mut found = super::put_aside(&file)?;
+        let half = file.with_extension("json.tmp");
+        if std::fs::symlink_metadata(&half).is_ok() {
+            found.push(half);
+        }
+        Ok(found)
     }
 
     /// Delete the conversations about rows of `repo`. `remove` takes one file off the disk.
@@ -63,7 +64,11 @@ impl RowChatStore {
             Ok(removed) => removed,
             Err(e) => return failed(&e),
         };
-        for file in self.leftovers(project_id) {
+        let leftovers = match self.leftovers(project_id) {
+            Ok(files) => files,
+            Err(e) => return failed(&RowChatError::Unreadable(e)),
+        };
+        for file in leftovers {
             match remove(&file) {
                 PurgeOutcome::Removed => removed = true,
                 PurgeOutcome::AlreadyAbsent => {}

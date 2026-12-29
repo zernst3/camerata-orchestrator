@@ -843,36 +843,42 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
     // The per-project stores (and their stray temp and corrupt files). Decisions, edits, the
     // Engine Check and the re-check holds go with the memory step; the inspection files wait for
     // everything else.
-    let stores: [(&str, Option<PathBuf>, bool); 6] = [
+    let chats = state.row_chats.file_for(&project.id);
+    let chat_files = match state.row_chats.leftovers(&project.id) {
+        Ok(beside) => beside.into_iter().chain(chats).collect(),
+        // The folder could not be listed: the names that are known.
+        Err(_) => store_files(chats),
+    };
+    let stores: [(&str, Vec<PathBuf>, bool); 6] = [
         (
             "inspection store",
-            state.inspections.file_for(&project.id),
+            store_files(state.inspections.file_for(&project.id)),
             true,
         ),
         (
             "decision store",
-            state.decisions.file_for(&project.id),
+            store_files(state.decisions.file_for(&project.id)),
             false,
         ),
-        ("edit store", state.edits.file_for(&project.id), false),
+        (
+            "edit store",
+            store_files(state.edits.file_for(&project.id)),
+            false,
+        ),
         (
             "engine check store",
-            state.engine_check.file_for(&project.id),
+            store_files(state.engine_check.file_for(&project.id)),
             false,
         ),
         (
             "re-check hold store",
-            state.recheck_holds.file_for(&project.id),
+            store_files(state.recheck_holds.file_for(&project.id)),
             false,
         ),
-        (
-            "chat conversations",
-            state.row_chats.file_for(&project.id),
-            false,
-        ),
+        ("chat conversations", chat_files, false),
     ];
-    for (cat, main, last) in stores {
-        for f in store_files(main) {
+    for (cat, files, last) in stores {
+        for f in files {
             if std::fs::symlink_metadata(&f).is_ok() {
                 let st = path_step(cat, f.clone());
                 let st = Step {

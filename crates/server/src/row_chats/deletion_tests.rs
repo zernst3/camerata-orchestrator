@@ -25,6 +25,7 @@ fn ask(store: &RowChatStore, project: &str, repo: &str) -> Result<(ChatId, Excha
         },
         question: "Is it reachable?",
         inspection: "insp-1",
+        line_before: None,
         now: "2026-12-01T10:00:00Z",
     };
     store.ask(project, new).map_err(|e| e.to_string())
@@ -69,6 +70,8 @@ async fn deleting_the_source_takes_the_conversations_about_that_repository_only(
     // A copy that could not be read any more, and a write that never ended.
     let aside = file.with_extension("json.corrupt");
     std::fs::write(&aside, QUOTED).expect("written");
+    let second = file.with_extension("json.corrupt-2");
+    std::fs::write(&second, QUOTED).expect("written");
     let half = file.with_extension("json.tmp");
     std::fs::write(&half, QUOTED).expect("written");
 
@@ -85,7 +88,7 @@ async fn deleting_the_source_takes_the_conversations_about_that_repository_only(
     );
     let on_disk = std::fs::read_to_string(&file).expect("the other repository's stay");
     assert!(!on_disk.contains(QUOTED), "{on_disk}");
-    assert!(!aside.exists() && !half.exists());
+    assert!(!aside.exists() && !second.exists() && !half.exists());
     let left = store.list(pid).expect("read").0;
     assert_eq!(left.iter().map(|c| &c.id).collect::<Vec<_>>(), [&other.0]);
     // An answer that was on its way when the source went.

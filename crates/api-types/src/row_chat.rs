@@ -63,8 +63,30 @@ pub struct RowExchange {
     /// The inspection the row was read from; blank when the project had none.
     #[serde(default)]
     pub inspection: String,
+    /// The line the questions before this one were about, when this one can be about another place
+    /// with the same code ([`ChatRow::other_place_than`]).
+    #[serde(default)]
+    pub line_before: Option<usize>,
     #[serde(default)]
     pub answer: Option<RowAnswer>,
+}
+
+/// Take the question `again` out of `asked`. What it said about the ones before it
+/// ([`RowExchange::line_before`]) is then said by the one after it.
+pub fn take_out<T>(
+    asked: &mut Vec<T>,
+    again: impl Fn(&T) -> bool,
+    line_before: impl Fn(&mut T) -> &mut Option<usize>,
+) {
+    let Some(at) = asked.iter().position(again) else {
+        return;
+    };
+    let mut gone = asked.remove(at);
+    if let Some(next) = asked.get_mut(at) {
+        let line = *line_before(&mut gone);
+        let next = line_before(next);
+        *next = next.or(line);
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +172,9 @@ pub struct AskedRowChat {
     /// The row as the latest inspection has it, and that inspection.
     pub row: ChatRow,
     pub inspection: String,
+    /// [`RowExchange::line_before`] of the kept question.
+    #[serde(default)]
+    pub line_before: Option<usize>,
 }
 
 /// `POST /api/projects/:id/chats/:chat_id/answer`: the answer to a kept question.

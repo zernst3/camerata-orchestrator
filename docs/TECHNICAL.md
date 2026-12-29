@@ -17190,7 +17190,9 @@ and `chat::focus_tests::a_focused_read_for_another_row_or_another_ask_is_still_r
 key, rule, place) and its `RowExchange`s, each with the inspection it was asked on. A question is
 written before it is sent and its answer when it comes, both through `redact_visible`. A write that
 fails is refused and changes nothing in memory; a file that cannot be parsed is set aside as
-`.json.corrupt` and the list says so. The routes (`row_chats/routes.rs`):
+`.json.corrupt`, a second one as `.json.corrupt-2` and so on, and the list says so for as long as a copy
+is there. The file that follows counts its ids on from the time of day in milliseconds, so none can be
+one of the damaged file. Both deletions remove every copy (`RowChatStore::leftovers`). The routes (`row_chats/routes.rs`):
 
 | Route | What it does |
 |---|---|
@@ -17203,7 +17205,9 @@ fails is refused and changes nothing in memory; a file that cannot be parsed is 
 None of them asks a model. `row_chats/places.rs` finds where a conversation's row stands in the latest
 inspection: by its key (an ordinal at its end counts equal code in the file from the top, so it can mean
 another one of those rows by now; when the code stood or stands in several places and the row is in
-another line, `RowPlace::other_place_than` has the line that was asked about and the chat says so), or by the key that `review_tree::match_runs` gives for the inspections since
+another line, `RowPlace::other_place_than` has the line that was asked about and the chat says so; the
+next question keeps that line as `RowExchange::line_before`, for the person and in the history the model
+gets), or by the key that `review_tree::match_runs` gives for the inspections since
 the last question (cached until the project's inspections change). `RowPlace::row` is empty when the
 finding could not be found again, and `RowPlace::earlier` is set when something was asked on an earlier inspection.
 In the UI `chat/row_chats.rs` holds the open conversations (`Desk`, `Talk`), so an answer is addressed
@@ -17228,7 +17232,7 @@ them), not in the client package, a CSV, a ticket or a log. The project deletion
 looks at that under the lock it writes with, so no question or answer that comes in during the
 deletion brings the file back. A deletion that fails opens the project again. The deletion of a
 repository's source removes its conversations (`PurgedKind::RowChats`), and `RowChatMarks::source_deleted`
-takes the ones held by the chat off the screen (called by the deletion and by "Finish deleting"). The design and its open points are in
+takes the ones held by the chat off the screen (called by the deletion and by "Finish deleting", and not after a refusal, which deleted nothing). The design and its open points are in
 `docs/design/2026-12-29_chat-per-row.md`.
 Tests: `row_chats/tests.rs`, `row_chats/deletion_tests.rs`, `version_one_path_tests.rs` (every file of the client package),
 `client_source/delete_project_tests.rs`, `cockpit/ask/row_chat_tests.rs`,

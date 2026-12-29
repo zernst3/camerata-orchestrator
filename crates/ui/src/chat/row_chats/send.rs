@@ -126,7 +126,7 @@ impl RowQuestion {
                 Some(kept)
             }
             Err(e) if e.is_not_kept() => {
-                self.desk.write().is_not_kept(self.talk);
+                self.desk.write().is_not_kept(self.talk, ask);
                 let why = format!(
                     "{} So this question and its answer are gone when the app closes.",
                     e.message

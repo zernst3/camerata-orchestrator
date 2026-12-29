@@ -156,6 +156,7 @@ impl Respond for ChatsStub {
                     question: ask.question,
                     asked_at: format!("2026-12-01T10:{n:02}:00Z"),
                     inspection: held.inspection.clone(),
+                    line_before: None,
                     answer: None,
                 };
                 let parts: Vec<&str> = ask.key.split('\u{0}').collect();
@@ -186,6 +187,7 @@ impl Respond for ChatsStub {
                     exchange: exchange.id,
                     row,
                     inspection: exchange.inspection,
+                    line_before: None,
                 };
                 ok(serde_json::to_value(answer).unwrap()).set_delay(after(held.ask_takes))
             }

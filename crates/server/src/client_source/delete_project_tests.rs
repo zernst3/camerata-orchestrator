@@ -209,11 +209,13 @@ fn seed(
         row: camerata_api_types::row_chat::ChatRow::default(),
         question: sentinel,
         inspection: "insp-1",
+        line_before: None,
         now: NOW,
     };
     state.row_chats.ask(pid, asked).unwrap();
     let chats = state.row_chats.file_for(pid).unwrap();
     put(chats.with_extension("json.corrupt"), sentinel.to_string());
+    put(chats.with_extension("json.corrupt-2"), sentinel.to_string());
 
     // Stray leftovers beside the inspection file.
     let insp = state.inspections.file_for(pid).unwrap();
