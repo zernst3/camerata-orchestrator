@@ -1,5 +1,6 @@
 //! Where the description of a tool, or a part of it, stands after it was written.
 
+mod objects;
 mod used;
 
 use std::cell::{Cell, RefCell};
@@ -10,7 +11,7 @@ use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{is_function, Bound, Name, PythonProgram, Value};
 use crate::tool_ends::form::{Described, Unsure};
-use crate::tool_ends::parts::{open, Level, Part, SCHEMAS, TOOLS};
+use crate::tool_ends::parts::{open, Level, Named, Part, SCHEMAS, TOOLS};
 
 /// Expressions followed into one another.
 const MAX_DEPTH: usize = 40;
@@ -39,6 +40,10 @@ struct Parts<'p, 's> {
     called: HashSet<&'s str>,
     /// What the code puts into the list or the dict that a name holds.
     added: HashMap<(FileId, Name<'s>), Vec<NodeId>>,
+    /// Fields of objects that hold a part of a description.
+    fields: HashMap<&'s str, Vec<At>>,
+    /// What the change that is looked at names.
+    named: Named,
     depth: Cell<usize>,
 }
 
@@ -61,6 +66,8 @@ pub(super) fn read(
         methods: methods(program, written),
         called: called(program),
         added: added(program),
+        fields: HashMap::new(),
+        named: Named::default(),
         depth: Cell::new(0),
     };
     for (at, tool) in written {
@@ -68,6 +75,7 @@ pub(super) fn read(
             parts.add(*at, Part::one(Level::Tool, *tool));
         }
     }
+    parts.find_fields();
     parts.callbacks();
     for (file, tree) in program.files() {
         for node in tree.subtree(tree.root()) {
@@ -80,8 +88,30 @@ pub(super) fn read(
             if part.level == Level::Tool && tree.is(node, "dictionary") {
                 copies.push(at);
             }
+            parts.named.give(described, None);
             if let Some((opens, reason)) = parts.used(tree, at, &part) {
+                let few = parts.changed_there(tree, at, part.clone());
+                if few != part {
+                    for tool in &few.tools {
+                        described[*tool].changed_alone = true;
+                    }
+                }
+                let part = few;
+                if parts.named.give(described, Some(&part)) {
+                    continue;
+                }
                 let place = program.place(at);
+                if std::env::var("TMPDEBUG").is_ok() {
+                    eprintln!(
+                        "OPENS {}:{} {:?} {:?} n={} {}",
+                        place.file,
+                        place.line,
+                        opens,
+                        part.level,
+                        part.tools.len(),
+                        reason
+                    );
+                }
                 open(described, &part, opens, &Unsure { place, reason });
             }
         }
@@ -167,7 +197,7 @@ impl<'s> Parts<'_, 's> {
         match tree.kind(at.node) {
             "identifier" => self.name(tree, at),
             // `self.tools`, `module.TOOLS`.
-            "attribute" => self.of_value(at),
+            "attribute" => self.of_value(at).or_else(|| self.field(at)),
             "subscript" => {
                 let part = self.of(child("value")?)?;
                 let index = child("subscript")?;
@@ -312,6 +342,7 @@ impl<'s> Parts<'_, 's> {
                 let is_name = self.program.text(key).as_deref() == Some("name");
                 is_name.then(|| self.program.child(method, "object"))??
             }
+            "attribute" => return self.named_by_field(at),
             _ => return None,
         };
         self.of(on).filter(|part| part.level == Level::Tool)

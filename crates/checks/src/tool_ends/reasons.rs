@@ -64,6 +64,8 @@ pub(super) const SET_AT_TIMES: &str =
     "the code may set a field itself, and the description does not have it";
 pub(super) const TWO_DESCRIPTIONS: &str = "two descriptions with one name have different fields";
 pub(super) const CHANGED: &str = "the description is changed after it was written";
+pub(super) const REQUIRED_SET: &str =
+    "the code says anew which fields the model must give, for descriptions that are not followed,";
 pub(super) const EVERY_OTHER: &str = "code runs for every name that is not asked for";
 pub(super) const TESTED: &str = "the name decides what runs in a way that is not followed";
 pub(super) const LOOKED_UP: &str = "what runs is looked up by the name and is not shown";

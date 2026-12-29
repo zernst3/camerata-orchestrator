@@ -99,7 +99,7 @@ S["properties"]["c"] = {}
 S["description"] = "x"
 T = [{"name": "a", "input_schema": S}]
 "#;
-    assert_eq!(described_in_python(later), ["a(b?, ...) by code"]);
+    assert_eq!(described_in_python(later), ["a(b?, c?, ...) by code"]);
 }
 
 #[test]

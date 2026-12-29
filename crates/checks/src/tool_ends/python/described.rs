@@ -453,12 +453,14 @@ impl Reader<'_, '_> {
         let program = self.program;
         let name = program.text(found.name)?;
         let (tool, is_other) = self.taken_as(code, name, &found)?;
-        self.registered.entry(found.by).or_default().push(TakenIn {
-            call: code,
-            name: found.name,
-            tool,
-            is_other,
-        });
+        if let Some(by) = found.by {
+            self.registered.entry(by).or_default().push(TakenIn {
+                call: code,
+                name: found.name,
+                tool,
+                is_other,
+            });
+        }
         Some(tool)
     }
 
@@ -585,6 +587,8 @@ impl Reader<'_, '_> {
             by,
             place: self.program.place(code),
             changed: None,
+            added: Default::default(),
+            changed_alone: false,
         });
         self.known.insert(code, Some(tool));
         tool

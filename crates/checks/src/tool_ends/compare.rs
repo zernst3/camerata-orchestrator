@@ -3,15 +3,18 @@
 //! A difference is certain only when nothing on its way was left open. In every other case the
 //! tool is named with the line that was not understood.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::fits::{listed, misfits};
-use super::form::{Answer, Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure};
+use super::form::{
+    Answer, Change, Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure,
+};
 use super::reasons::{
     ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_HAVE_MORE, MAY_HOLD_CODE,
-    NOTHING_SEEN, NO_ANSWER, SET_AT_TIMES, TOOLS_NOT_SHOWN, TWO_DESCRIPTIONS,
+    NOTHING_SEEN, NO_ANSWER, REQUIRED_SET, SET_AT_TIMES, TOOLS_NOT_SHOWN, TWO_DESCRIPTIONS,
 };
 use super::services::Services;
+use super::written::{may_rename, read_by};
 use crate::client_server::Place;
 use crate::ends_shared::spot;
 
@@ -102,6 +105,9 @@ pub struct Compared {
     pub notes: Vec<NotCompared>,
     /// Tools whose two ends say the same.
     pub agree: usize,
+    /// Tools whose description goes on where it is not followed: they were compared as it is
+    /// written. With the first place of each.
+    pub as_written: Vec<Unsure>,
 }
 
 struct Comparison<'a> {
@@ -250,6 +256,12 @@ impl<'a> Comparison<'a> {
         }
     }
 
+    /// Where code that `tool` may meet writes `name` ([`super::written`]).
+    fn written(&self, tool: &Described, name: &str) -> Option<&'a Place> {
+        let mut places = self.ends.written.get(name)?.iter().map(|one| &one.place);
+        places.find(|at| self.services.may_serve(&at.file, &tool.place.file))
+    }
+
     /// The code that can run `tool`: that of its own service, or any when it has none.
     fn dispatches(&self, tool: &Described) -> Vec<&'a Dispatch> {
         let others = self.others(tool);
@@ -299,7 +311,22 @@ impl<'a> Comparison<'a> {
             .map(|d| (runs_others(&d), d))
             .filter(|(count, _)| *count > 0)
             .max_by(|(a, x), (b, y)| a.cmp(b).then(y.place.cmp(&x.place)));
-        if let Some(change) = tool.changed.as_ref().filter(|change| change.renames) {
+        let leftovers = || {
+            let runs = dispatches.iter().flat_map(|d| &d.runs);
+            runs.map(|run| run.name.as_str())
+                .filter(|name| !self.ends.described.iter().any(|d| d.name == *name))
+        };
+        // A new name for this tool alone has to stand somewhere. One for all of its list, such as
+        // `shop_` before each, has the old one inside.
+        let may_be = |change: &&Change| {
+            let mut names = leftovers();
+            change.renames
+                && (runner.is_none()
+                    || names.any(|name| {
+                        name.contains(&tool.name) || self.written(tool, name).is_some()
+                    }))
+        };
+        if let Some(change) = tool.changed.as_ref().filter(may_be) {
             self.open(tool, said(&change.unsure), change.unsure.clone());
             return;
         }
@@ -322,12 +349,7 @@ impl<'a> Comparison<'a> {
             self.open(tool, reason.to_string(), stuck(tool, NOTHING_SEEN));
             return;
         };
-        let leftovers = dispatches
-            .iter()
-            .flat_map(|d| &d.runs)
-            .map(|run| run.name.as_str())
-            .filter(|name| !self.ends.described.iter().any(|d| d.name == *name));
-        let run_instead = closest(&tool.name, leftovers);
+        let run_instead = closest(&tool.name, leftovers());
         let is_spelling = run_instead.is_some_and(|other| spelled_alike(&tool.name, other));
         let difference = Difference {
             tool: tool.name.clone(),
@@ -429,7 +451,35 @@ impl<'a> Comparison<'a> {
             return;
         }
         let change = same_name.iter().find_map(|d| d.changed.as_ref());
-        let is_whole = |d: &&Described| d.fields.whole && d.changed.is_none();
+        let is_whole = |d: &&Described| d.fields.whole;
+        // Code on the way that writes the name of a field may have put it in or taken it out.
+        let places: BTreeMap<&str, Place> = change
+            .into_iter()
+            .flat_map(|_| self.ends.written.keys())
+            .filter_map(|name| Some((name.as_str(), self.written(tool, name)?.clone())))
+            .collect();
+        // Code that treats every tool of the list alike gives this one another field only where it
+        // writes both names, or the name of the tool.
+        let is_alone = same_name.iter().any(|d| d.changed_alone);
+        let of_tools = self.ends.described.len();
+        let may_be_added = |field: &str, instead: Option<&str>| {
+            let is_written = places.contains_key(field);
+            // A field for a group of tools leaves none of them with a field that the model must
+            // give and nobody reads.
+            let is_lost = |d: &&Described| {
+                instead.is_some_and(|name| d.fields.needed.get(name) == Some(&true))
+            };
+            let few = if same_name.iter().all(is_lost) {
+                of_tools / 3
+            } else {
+                0
+            };
+            let is_for_it = !is_alone && read_by(self.ends, field) <= few.max(1);
+            let one = instead.filter(|_| is_written && is_for_it);
+            one.map_or(is_written, |instead| {
+                may_rename(self.ends, &tool.name, field, instead)
+            })
+        };
         let more_at = change.map_or_else(
             || stuck(tool, MAY_HAVE_MORE),
             |change| change.unsure.clone(),
@@ -476,7 +526,8 @@ impl<'a> Comparison<'a> {
                 let reason = if with > 0 {
                     let reason = format!("two descriptions with this name have different fields, and only one has `{field}`, which the code reads in {place}");
                     Some((reason, here(TWO_DESCRIPTIONS)))
-                } else if !same_name.iter().all(is_whole) {
+                } else if !same_name.iter().all(is_whole) || may_be_added(field, described_instead)
+                {
                     hidden.push(format!("`{field}` in {place}"));
                     continue;
                 } else if read.need == Need::HandedOn && described_instead.is_none() {
@@ -510,7 +561,18 @@ impl<'a> Comparison<'a> {
             let reason = format!("{more}, and the code reads {}", hidden.join(", "));
             self.open(tool, reason, more_at.clone());
         }
+        let required_set = self.ends.required_set.as_ref();
         for misfit in misfits(&same_name, runs) {
+            let is_missing = matches!(misfit.kind, Kind::MayBeMissing { .. });
+            if let (Some(at), Some(_), true) = (required_set, change, is_missing) {
+                is_silent = false;
+                let unsure = Unsure {
+                    place: at.clone(),
+                    reason: REQUIRED_SET.to_string(),
+                };
+                self.open(tool, said(&unsure), unsure);
+                continue;
+            }
             // A schema cannot say "only together with this value", so nobody can put it right.
             if let Some(reason) = misfit.unless {
                 self.found.notes.push(NotCompared {
@@ -539,6 +601,7 @@ impl<'a> Comparison<'a> {
         // Code that reads nothing at all may only stand in for what runs the tool.
         let reads_any = runs.iter().any(|run| !run.reads.is_empty());
         let mut lost: Vec<String> = Vec::new();
+        let mut may_be_gone: Option<&Place> = None;
         for field in needed {
             let is_read = runs.iter().any(|run| run.reads.contains_key(field));
             let is_told = same_name
@@ -547,24 +610,30 @@ impl<'a> Comparison<'a> {
             if !is_read && (is_told || is_silent) && !taken.contains(field.as_str()) {
                 is_silent = false;
                 lost.push(format!("`{field}`"));
+                may_be_gone = may_be_gone.or(places.get(field.as_str()));
             }
         }
         if !lost.is_empty() {
             let run = spot(&runs[0].place);
+            let them = if lost.len() == 1 { "it" } else { "them" };
+            let unless = may_be_gone.map_or(String::new(), |at| {
+                format!(", unless {} takes {them} out of the description", spot(at))
+            });
             self.found.unread.push(NotCompared {
                 tool: tool.name.clone(),
                 place: tool.place.clone(),
                 reason: format!(
-                    "the model must give {}, and the code that runs the tool in {run} never reads {}",
-                    lost.join(", "),
-                    if lost.len() == 1 { "it" } else { "them" }
+                    "the model must give {}, and the code that runs the tool in {run} never reads {them}{unless}",
+                    lost.join(", ")
                 ),
-                is_likely: reads_any,
+                is_likely: reads_any && may_be_gone.is_none(),
                 stuck: None,
             });
         }
         if is_silent && same_name.iter().all(is_whole) {
             self.found.agree += 1;
+            let change = change.map(|change| change.unsure.clone());
+            self.found.as_written.extend(change);
         } else if is_silent {
             self.open(tool, more, more_at);
         }
@@ -600,6 +669,7 @@ fn unread_instead<'a>(tool: &'a Described, runs: &[&Run], field: &str) -> Option
         .iter()
         .map(|(name, needed)| (name.as_str(), *needed))
         .filter(|(name, _)| !runs.iter().any(|r| r.reads.contains_key(*name)))
+        .filter(|(name, _)| !tool.added.contains(*name))
         .collect();
     closest(field, unread.iter().map(|(name, _)| *name)).or_else(|| {
         let mut needed = unread.iter().filter(|(_, needed)| *needed);
@@ -623,8 +693,9 @@ fn swapped<'a>(same_name: &[&'a Described], runs: &[&'a Run]) -> Option<&'a str>
         .collect();
     let mut unread = described.difference(&read);
     let only = unread.next().filter(|_| unread.next().is_none())?;
+    let is_added = same_name.iter().any(|d| d.added.contains::<str>(only));
     let is_thought = words(only).iter().any(|w| THOUGHTS.contains(&w.as_str()));
-    (read.difference(&described).count() == 1 && !is_thought).then_some(only)
+    (read.difference(&described).count() == 1 && !is_thought && !is_added).then_some(only)
 }
 
 /// Words of a field the model fills to think, or to tell people what it does.
@@ -740,6 +811,19 @@ fn sentence(difference: &Difference) -> String {
 }
 
 impl Compared {
+    /// The tools of which only the written description was compared.
+    fn said_as_written(&self) -> Option<String> {
+        let first = self.as_written.iter().min_by_key(|unsure| &unsure.place)?;
+        let (count, them) = match self.as_written.len() {
+            1 => ("1 tool was".to_string(), "its description"),
+            count => (format!("{count} tools were"), "their descriptions"),
+        };
+        Some(format!(
+            "{count} compared with {them} as written, because what the code does with {them} later is not followed, first in {}.",
+            spot(&first.place)
+        ))
+    }
+
     /// The result for the operator, one line each: what is certain, what a person decides, what
     /// can't be told and what was not read.
     pub fn lines(&self) -> Vec<String> {
@@ -787,6 +871,7 @@ impl Compared {
             .chain(unread)
             .chain(open)
             .chain(not_read)
+            .chain(self.said_as_written())
             .collect()
     }
 }

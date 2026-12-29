@@ -332,8 +332,14 @@ fn runs(program: &PythonProgram<'_>, run_by: &HashSet<String>, class: At) -> Opt
 
 /// How a function gets the fields, by its parameters alone.
 fn as_written(program: &PythonProgram<'_>, code: At) -> Takes {
+    // `def run(args, **context)`: the app gives the rest.
+    let is_rest = |rest: &Parameter<'_>| rest.star == Star::Two;
     match filled_by_the_model(program, code).as_slice() {
-        [(index, only)] if only.star == Star::None && WHOLE.contains(&only.name) => {
+        [(index, first), rest @ ..]
+            if first.star == Star::None
+                && WHOLE.contains(&first.name)
+                && rest.iter().all(|(_, one)| is_rest(one)) =>
+        {
             Takes::AsOne(*index)
         }
         _ => Takes::Each,
@@ -346,6 +352,10 @@ pub(super) fn takes_alone(program: &PythonProgram<'_>, code: At, schema: At) -> 
     let described = super::schema::fields(program, schema);
     let is_one = |name: &str| described.needed.contains_key(name);
     let parameters = filled_by_the_model(program, code);
+    let is_field = |one: &(usize, Parameter<'_>)| is_one(one.1.name);
+    if parameters.len() > 1 && parameters.first().is_some_and(is_field) {
+        return Some(Takes::Each);
+    }
     let is_sure = takes != Takes::Each || parameters.iter().any(|(_, p)| is_one(p.name));
     is_sure.then_some(takes)
 }
@@ -444,6 +454,52 @@ pub(super) fn fields_in_order<'s>(
 
 /// The key under which an object of the repository holds its code, and the code.
 pub(super) fn held(program: &PythonProgram<'_>, given: &Members) -> Option<(String, At)> {
-    let mut all = given.list.iter();
-    all.find_map(|(key, at)| Some((key.clone(), function(program, *at)?)))
+    run_of(program, given.list.iter())
+}
+
+/// Words of a key whose function is asked about a tool and does not run it: `check_fn`,
+/// `is_enabled`, `schema_overrides`.
+const ASKED: &[&str] = &[
+    "check",
+    "is",
+    "has",
+    "can",
+    "enabled",
+    "available",
+    "condition",
+    "when",
+    "valid",
+    "validate",
+    "validator",
+    "override",
+    "overrides",
+    "schema",
+    "schemas",
+    "deadline",
+    "timeout",
+    "cost",
+    "format",
+    "formatter",
+    "render",
+    "renderer",
+    "describe",
+    "description",
+];
+
+/// The function among some entries that runs the tool, with its key.
+pub(super) fn run_of<'a>(
+    program: &PythonProgram<'_>,
+    all: impl Iterator<Item = &'a (String, At)>,
+) -> Option<(String, At)> {
+    let functions = all.filter_map(|(key, at)| Some((key, function(program, *at)?)));
+    let functions: Vec<(&String, At)> = functions.collect();
+    let runs = |(key, _): &&(&String, At)| {
+        let words = crate::tool_ends::compare::words(key);
+        !words.iter().any(|word| ASKED.contains(&word.as_str()))
+    };
+    let found = functions.iter().find(runs).or(match functions.as_slice() {
+        [only] => Some(only),
+        _ => None,
+    })?;
+    Some((found.0.clone(), found.1))
 }

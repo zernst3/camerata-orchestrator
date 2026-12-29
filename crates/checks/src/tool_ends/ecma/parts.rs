@@ -12,7 +12,7 @@ use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::ends_shared::CallsByFunction;
 use crate::tool_ends::form::{Described, Unsure};
-use crate::tool_ends::parts::{open, Level, Part, SCHEMAS, TOOLS};
+use crate::tool_ends::parts::{open, Level, Named, Part, SCHEMAS, TOOLS};
 
 /// Expressions followed into one another.
 const MAX_DEPTH: usize = 40;
@@ -55,6 +55,8 @@ struct Parts<'p, 's> {
     /// Functions that a list is handed to: `tools.map(convert)`.
     callbacks: HashMap<At, Part>,
     callers: CallsByFunction,
+    /// What the change that is looked at names.
+    named: Named,
     depth: Cell<usize>,
 }
 
@@ -75,6 +77,7 @@ pub(super) fn read(
         known: RefCell::default(),
         callbacks: HashMap::new(),
         callers: CallsByFunction::default(),
+        named: Named::default(),
         depth: Cell::new(0),
     };
     for (at, tool) in written {
@@ -94,12 +97,15 @@ pub(super) fn read(
             if part.level == Level::Tool && module.tree.is(node, "object") {
                 copies.push(at);
             }
+            parts.named.give(described, None);
             if let Some((opens, reason)) = parts.used(module, at, &part) {
                 let unsure = Unsure {
                     place: Place::of(program, at),
                     reason,
                 };
-                open(described, &part, opens, &unsure);
+                if !parts.named.give(described, Some(&part)) {
+                    open(described, &part, opens, &unsure);
+                }
             }
         }
     }

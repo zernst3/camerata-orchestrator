@@ -504,6 +504,8 @@ impl<'s> Reader<'_, 's> {
             by,
             place: Place::of(self.program, code),
             changed: None,
+            added: Default::default(),
+            changed_alone: false,
         });
         self.known.insert(code, tool);
         Element::Tool(tool)

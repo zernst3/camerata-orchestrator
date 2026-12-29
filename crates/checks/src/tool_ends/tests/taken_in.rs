@@ -434,6 +434,8 @@ def chat(messages):
             "tides needs harbour",
         );
     }
+    // What is not followed is compared as it is written, and says so.
     let other = source(r#"{k: changed(v) for k, v in t.items()}"#, "port");
-    is_open(&[("app/a.py", &other)], "tides");
+    let found = compared(&[("app/a.py", &other)]);
+    assert_eq!((found.agree, found.as_written.len()), (1, 1));
 }

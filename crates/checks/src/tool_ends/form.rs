@@ -151,6 +151,10 @@ pub struct Described {
     /// The first place that changes the description after it was written, or that does something
     /// with it that was not understood.
     pub changed: Option<Change>,
+    /// Fields that code adds after it was written, as a rule to every tool of a list.
+    pub(super) added: BTreeSet<String>,
+    /// Whether some code changes it by itself, and not with every tool of its list.
+    pub(super) changed_alone: bool,
 }
 
 /// A description that is not told as it is written.
@@ -277,6 +281,16 @@ pub struct NotRead {
     pub hides_code: bool,
 }
 
+/// A place where code may put the name of a field into a description, or take it out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Written {
+    pub(super) place: Place,
+    /// It stands there with a type.
+    pub(super) is_field: bool,
+    /// It is one of many names in a list.
+    pub(super) is_of_many: bool,
+}
+
 /// Both ends of the AI tools of one repository.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ToolEnds {
@@ -295,6 +309,11 @@ pub struct ToolEnds {
     pub asks: BTreeSet<String>,
     pub unread: Vec<NotRead>,
     pub asked: Vec<Asked>,
+    /// Names on which the two ends of a tool differ, and where the code may put them into a
+    /// description or take them out ([`super::written`]).
+    pub(super) written: BTreeMap<String, Vec<Written>>,
+    /// The first place where the code says anew which fields a model must give.
+    pub(super) required_set: Option<Place>,
 }
 
 impl ToolEnds {
@@ -316,6 +335,8 @@ impl ToolEnds {
         self.asks.extend(other.asks);
         self.unread.extend(other.unread);
         self.asked.extend(other.asked);
+        self.written.extend(other.written);
+        self.required_set = self.required_set.take().or(other.required_set);
     }
 
     /// The code that picks by name and does something with the arguments, so it runs tools.

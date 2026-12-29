@@ -2,6 +2,7 @@
 //! must not be, and every one that is not read must say so.
 
 mod apps;
+mod as_written;
 mod ask;
 mod changed;
 mod compare_ecma;

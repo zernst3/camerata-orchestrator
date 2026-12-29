@@ -423,6 +423,8 @@ fn tell(ends: &mut ToolEnds, question: &Question, answer: &Answer, name: &str) {
             by: RunBy::Code,
             place: place(at),
             changed: None,
+            added: Default::default(),
+            changed_alone: false,
         });
     }
 }

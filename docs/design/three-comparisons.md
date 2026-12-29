@@ -378,6 +378,17 @@ The brief is `docs/plans/2026-12-29_comparisons-until-usable.md` on `brief/revie
 | 2, values in TypeScript | 244 | 187 | 0 | 32 | 16 | 3 | 5 |
 | 3, tools of an app's own style | 351 | 293 | 0 | 11 | 22 | 2 | 0 |
 | 4, the first review's causes | 351 | 293 | 0 | 11 | 22 | 2 | 0 |
+| 5, descriptions that go on out of sight | 351 | 293 | 0 | 11 | 22 | 2 | 0 |
+
+Three more apps came in for round 5, 26 tools described with both ends in one of them before the round and 53 after it:
+
+| App | Tools that agree | "Can't tell" before | "Can't tell" after |
+|---|---|---|---|
+| A large Python app with a registry of tools | 53 | 43 | 2 |
+| A large TypeScript app | 6 | 10 | 10 |
+| An app without tools for a model | 0 | 2 | 2 |
+
+In a copy of the Python app six faults were planted in six tools, beside one correct change: 5 certain, 1 "can't tell", and the correct change is not reported. The open one is a wrong name whose right name is still read beside it.
 
 **What round 3 reads now**
 
@@ -393,6 +404,12 @@ The brief is `docs/plans/2026-12-29_comparisons-until-usable.md` on `brief/revie
 - **A list of objects and a map made from it,** also when a copy leaves out the code: `({ execute, ...spec }) => spec`, `{k: v for k, v in tool.items() if k != "run"}`.
 - **Lists that are joined, filtered and handed on:** `[...A, ...B]`, `A.concat(B)`, `A + B`, and the ways to ask whose tool a name is (`A.some(..)`, `any(..)`, a set of the names).
 - **A name that is handed on to code which does nothing for it** counts as run by nobody.
+
+**What round 5 reads now**
+
+- **A description that goes on where nobody follows it** (a registry object, a cleaning step, a package) used to leave every tool open. Code that renames, adds or removes a field has to write its name somewhere: with a type, near the words of a schema, or in a call with a tool. So such tools are compared as they are written, unless the name in question stands in such a place. One line says how many tools that were and where the first is.
+- **A field that code adds to each description** with a literal name counts as described from then on, and code that reads another name is found.
+- **A registry of objects in Python:** dataclasses and classes that hold the schema and the code, a call `register_tool(name=, schema=, handler=)` of an object that isn't shown, and keys that a loop names one by one. A function that is only asked about a tool (`check_fn=`) is no longer taken for the code that runs it.
 
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)
 
@@ -429,3 +446,4 @@ The two notes of round 2: a wrong name that is read in one function with the rig
 1. **Stored data compares now.** The brief of 2026-12-29 asks for it (causes 6 and 7). The lines still start with "Counted stored data in", because other places know that start. "Compared stored data in" would be truer.
 2. **New sentences for the operator, none for clients:** "`cartItems` is read from local storage in ..., and nothing writes it. `cart-items` is written ..., and nothing reads it."; "the code in ... reads `quantity` from it, and nothing writes that"; "compares it with `true`, and only `1` is written"; "Worth knowing: ...".
 3. **Two choices that can be taken back.** A folder whose name starts with a dot (`.agents`) hides no code of the product. An old name that is read in the same function as the new one is never a certain report: reporting it would find one more of the 22 planted faults, and accuse every app that still looks under an old name.
+4. **AI tools are compared with their descriptions as written** where the code that changes them later is not followed. New sentences for the operator: "45 tools were compared with their descriptions as written, because what the code does with their descriptions later is not followed, first in ...", and "Worth knowing about ...: ... never reads it, unless ... takes it out of the description." What it could get wrong: code that builds the new name from parts (`"har" + "bour"`), or a package that renames fields. Neither was met in the practice apps.

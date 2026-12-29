@@ -10,6 +10,7 @@ fn ecma(more: &str, given: &str) -> Compared {
         r#"
 import Anthropic from "@anthropic-ai/sdk";
 import Ajv from "ajv";
+import {{ KEY, R, S, more, patch, patchAll, addReason, withReason, withReasons, schemaOf }} from "./more.js";
 const client = new Anthropic();
 const tools = [
   {{ name: "find_order", description: "Find", input_schema: {{ type: "object", properties: {{ code: {{ type: "string" }} }}, required: ["code"] }} }},
@@ -23,14 +24,48 @@ export async function turn(messages) {{
 }}
 "#
     );
-    compared(&[("src/agent.js", &source)])
+    compared(&[("src/agent.js", &source), ("src/more.js", MORE_JS)])
 }
+
+/// What the apps put into a description. A field that code adds has its name there.
+const MORE_JS: &str = r#"
+export const KEY = "reason";
+export const R = { type: "string" };
+export const S = { type: "object", properties: { code: R, reason: R }, required: ["code", "reason"] };
+export const more = { input_schema: S };
+export const schemaOf = () => S;
+export const withReason = (what) => Object.assign(what, more);
+export const addReason = (tool) => ({ ...tool, ...more });
+export const withReasons = (tools) => tools.map(addReason);
+export const patch = (schema) => { schema.properties.reason = R; };
+export const patchAll = (tools) => { for (const one of tools) patch(one.input_schema); };
+"#;
+const MORE_PY: &str = r#"
+KEY = "reason"
+R = {"type": "string"}
+S = {"type": "object", "properties": {"code": R, "reason": R}, "required": ["code", "reason"]}
+more = {"input_schema": S}
+def schema_of(tool):
+    return S
+def with_reason(what):
+    return {**what, **more}
+def add_reason(tool):
+    return {**tool, **more}
+def with_reasons(tools):
+    return [add_reason(one) for one in tools]
+def patch(schema):
+    schema["properties"]["reason"] = R
+def patch_all(tools):
+    for one in tools:
+        patch(one["input_schema"])
+"#;
 
 fn python(more: &str, given: &str) -> Compared {
     let source = format!(
         r#"
 import copy, json, jsonschema
 import anthropic
+from more import KEY, R, S, more, patch, patch_all, add_reason, with_reason, with_reasons, schema_of
 client = anthropic.Anthropic()
 TOOLS = [
     {{"name": "find_order", "description": "Find", "input_schema": {{"type": "object", "properties": {{"code": {{"type": "string"}}}}, "required": ["code"]}}}},
@@ -43,15 +78,16 @@ def turn(messages):
             find_order(block.input["code"], block.input["reason"].strip())
 "#
     );
-    compared(&[("agent.py", &source)])
+    compared(&[("agent.py", &source), ("more.py", MORE_PY)])
 }
 
+/// The field that the code adds is seen, so both ends agree, or the tool stays open.
 #[track_caller]
 fn open(found: &Compared, case: &str) {
     assert!(found.differences.is_empty(), "{case}: {:#?}", found.lines());
     let says = |l: &String| l.starts_with("Can't tell") && l.contains("`find_order`");
     assert!(
-        found.lines().iter().any(says),
+        found.agree == 1 || found.lines().iter().any(says),
         "{case}: {:#?}",
         found.lines()
     );
@@ -77,7 +113,7 @@ fn a_changed_description_opens_its_fields() {
         "tools.forEach(add); function add(t) { t.input_schema.properties.reason = R; }",
         "tools.find((t) => t.name === \"find_order\").input_schema.properties.reason = R;",
         "extend(tools); function extend(list) { for (const t of list) t.input_schema.properties.reason = R; }",
-        "patch(tools);",
+        "patchAll(tools);",
         "for (const t of tools) patch(t.input_schema);",
     ] {
         open(&ecma(more, "tools"), more);
@@ -88,7 +124,7 @@ fn a_changed_description_opens_its_fields() {
         "tools.map((t) => ({ ...t, ...more }))",
         "tools.map((t) => Object.assign({}, t, { input_schema: S }))",
         "tools.map(addReason)",
-        "withReason(tools)",
+        "withReasons(tools)",
         "[...tools.map((t) => { const c = structuredClone(t); c.input_schema.properties.reason = R; return c; })]",
     ] {
         open(&ecma("", given), given);
@@ -130,7 +166,7 @@ fn a_changed_description_opens_its_fields_in_python() {
         "for t in TOOLS:\n    t[\"input_schema\"][\"required\"].append(\"reason\")",
         "for t in TOOLS:\n    t[\"input_schema\"].setdefault(\"required\", []).append(\"reason\")",
         "def extend(tools):\n    for t in tools:\n        t[\"input_schema\"][\"properties\"][\"reason\"] = R\nextend(TOOLS)",
-        "patch(TOOLS)",
+        "patch_all(TOOLS)",
         "for t in TOOLS:\n    patch(t[\"input_schema\"])",
     ] {
         open(&python(more, "TOOLS"), more);
@@ -142,7 +178,7 @@ fn a_changed_description_opens_its_fields_in_python() {
         "[t | {\"input_schema\": S} for t in TOOLS]",
         "[dict(t, input_schema=S) for t in TOOLS]",
         "list(map(add_reason, TOOLS))",
-        "with_reason(TOOLS)",
+        "with_reasons(TOOLS)",
     ] {
         open(&python("", given), given);
     }

@@ -5,6 +5,7 @@ use super::{
     At, Entry, Level, Module, NodeId, Part, Parts, Value, READS_LIST, TOOLS,
 };
 use crate::tool_ends::ecma::needs::is_log;
+use crate::tool_ends::ecma::objects::constant;
 use crate::tool_ends::parts::Opens;
 use crate::tool_ends::reasons::{description_goes_to, CHANGED, DESCRIPTION_USED};
 
@@ -54,8 +55,11 @@ impl<'s> Parts<'_, 's> {
                 if is_set && level == Level::List && is_known {
                     return None;
                 }
-                let is_set = is_set || is_gone || tree.is(around, "update_expression");
-                changed(is_set.then(|| level.opens(key))?)
+                let is_set = is_set || tree.is(around, "update_expression");
+                if is_gone {
+                    return changed(level.opens(key));
+                }
+                changed(is_set.then(|| self.named.opens(level, key))?)
             }
             "arguments" => self.passed(module, here(node), level),
             "spread_element" if tree.is(tree.parent(up), "arguments") => {
@@ -102,6 +106,10 @@ impl<'s> Parts<'_, 's> {
         let here = |node| At { node, ..at };
         match tree.kind(at.node) {
             "array" if level == Level::Fields => {
+                let more = tree.children(at.node);
+                let more = more.filter(|n| !tree.is(*n, "spread_element"));
+                let texts = more.map(|n| constant(self.program, here(n)));
+                texts.for_each(|field| self.named.must_be_given(field));
                 let mut items = tree.children(at.node);
                 items
                     .any(|n| {
@@ -133,8 +141,8 @@ impl<'s> Parts<'_, 's> {
                     let more = members(self.program, object);
                     let hidden = (!more.whole).then_some(None);
                     let keys = more.list.iter().map(|(key, _)| Some(*key));
-                    let mut opens = keys.chain(hidden).filter_map(|key| level.opens(key));
-                    opens.next()
+                    let opens = keys.chain(hidden);
+                    opens.filter_map(|key| self.named.opens(level, key)).max()
                 }
                 _ => level.opens(None),
             },
@@ -142,7 +150,7 @@ impl<'s> Parts<'_, 's> {
             Entry::Key(key) => {
                 let is_same = part.is_some_and(|part| level.under(Some(key)) == Some(part.level))
                     || (*key == "name" && self.of_name(value).is_some());
-                (!is_same).then(|| level.opens(Some(key)))?
+                (!is_same).then(|| self.named.opens(level, Some(key)))?
             }
         }
     }
@@ -159,6 +167,10 @@ impl<'s> Parts<'_, 's> {
         let is_read = READS_LIST.contains(&name) || name == "reduce";
         match level {
             Level::Fields if CHANGES_FIELDS.contains(&name) => {
+                let given = module.arguments(call.node).into_iter();
+                let given = given.filter(|_| name != "set");
+                let texts = given.map(|node| constant(self.program, At { node, ..call }));
+                texts.for_each(|field| self.named.must_be_given(field));
                 return Some((Opens::Fields, CHANGED.to_string()));
             }
             Level::Fields if is_read || name == "hasOwnProperty" => return None,

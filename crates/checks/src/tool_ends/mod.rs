@@ -33,6 +33,7 @@ mod reasons;
 mod services;
 mod watching;
 mod words;
+mod written;
 
 #[cfg(test)]
 mod tests;
@@ -49,5 +50,6 @@ pub fn tool_ends(repo: &RepoView<'_>) -> ToolEnds {
     ends.add(python::read(repo.files));
     let is_read = |path: &str| ecma::reads(path) || python::reads(path);
     mentions::find(repo.files, is_read, &mut ends);
+    written::find(repo.files, &mut ends);
     ends
 }

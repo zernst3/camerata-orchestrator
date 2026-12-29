@@ -50,12 +50,15 @@ pub(super) fn named_by_callers(
         }
         _ => return None,
     };
-    let Value::Param { function, index } = program.value(here(key)) else {
-        return None;
-    };
     if !matches!(roles.of(here(on)), Some(Role::Args(_))) {
         return None;
     }
+    if let Some(keys) = of_a_loop(program, here(key)) {
+        return Some(keys.into_iter().map(|key| (key, at, need)).collect());
+    }
+    let Value::Param { function, index } = program.value(here(key)) else {
+        return None;
+    };
     let default = program.parameters(function).get(index)?.default;
     let default = default.and_then(|node| program.text(At { node, ..function }));
     let callers = program.callers(function).iter().map(|call| {
@@ -69,6 +72,29 @@ pub(super) fn named_by_callers(
     callers
         .collect::<Option<Vec<_>>>()
         .filter(|all| !all.is_empty())
+}
+
+/// The texts that a loop gives the name at `at` one by one: `for key in ("page", "size")`.
+fn of_a_loop(program: &PythonProgram<'_>, at: At) -> Option<Vec<String>> {
+    let tree = program.tree(at.file)?;
+    let here = |node| At { node, ..at };
+    let [Bound::Other(target)] = program.bound(at.file, program.name_at(at)?) else {
+        return None;
+    };
+    let around = tree.parent(*target);
+    if !matches!(tree.kind(around), "for_statement" | "for_in_clause") {
+        return None;
+    }
+    let mut from = bare(program, here(tree.child(around, "right")?));
+    if let Value::Code(code) = program.value(from) {
+        from = code;
+    }
+    if !matches!(program.kind(from), "list" | "tuple" | "set") {
+        return None;
+    }
+    let all = program.tree(from.file)?.children(from.node);
+    let texts: Option<Vec<String>> = all.map(|node| program.text(At { node, ..from })).collect();
+    texts.filter(|texts| !texts.is_empty())
 }
 
 /// How much the code at `at` needs the field `key` it reads there. `None` when it writes it.

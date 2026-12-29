@@ -228,6 +228,19 @@ impl<'s> Runner<'_, '_, '_, 's> {
         })
     }
 
+    /// Whether it gives more of a tool call than its name and the values of fields.
+    fn gives_more_than_a_field(&self, call: At) -> bool {
+        let arguments = self.program().arguments(call);
+        arguments.iter().any(|a| {
+            let at = At {
+                node: a.value,
+                ..call
+            };
+            let role = self.flow.roles.of(at);
+            role.is_some_and(|role| !matches!(role, Role::Name | Role::Field(..)))
+        })
+    }
+
     /// Go into a function that gets the arguments.
     fn enter(&self, function: At, left: usize, found: &mut Found<'_>) {
         if is_wrapped(self.program(), function) {
@@ -262,9 +275,12 @@ impl<'s> Runner<'_, '_, '_, 's> {
             if let Some(function) = program.callee(*at) {
                 self.parameters(*at, function, is_for_it, found);
                 found.below.insert(function);
+                let is_whole = self.gives_more_than_a_field(*at);
                 match left.checked_sub(1) {
-                    Some(left) => self.enter(function, left, found),
-                    None if found.seen.contains(&function) => {}
+                    Some(left) if is_whole => self.enter(function, left, found),
+                    Some(left) => self.down(function, left, found),
+                    // Deep down only the value of a field, which hides no other field.
+                    None if found.seen.contains(&function) || !is_whole => {}
                     None => self.lose(found, *at, TOO_DEEP),
                 }
             }

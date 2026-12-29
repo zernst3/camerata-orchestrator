@@ -67,7 +67,10 @@ impl<'s> Parts<'_, 's> {
                 if is_set && level == Level::List && is_known {
                     return None;
                 }
-                if is_set || tree.is(around, "delete_statement") {
+                if is_set {
+                    return changed(self.named.opens(level, key.as_deref()));
+                }
+                if tree.is(around, "delete_statement") {
                     return changed(level.opens(key.as_deref()));
                 }
                 // `tool[key]` may be the schema.
@@ -131,6 +134,25 @@ impl<'s> Parts<'_, 's> {
         }
     }
 
+    /// The part that `entry.update(more)` at `at` changes: the tools that `more` is there for.
+    pub(super) fn changed_there(&self, tree: &Syntax<'s>, at: At, part: Part) -> Part {
+        let method = tree.parent(at.node);
+        let call = At {
+            node: tree.parent(method),
+            ..at
+        };
+        let name = tree.child(method, "attribute").map(|n| tree.text(n));
+        let is_update = name == Some("update") && tree.is(call.node, "call");
+        let more = first_argument(self.program, call).filter(|_| is_update);
+        match more.and_then(|more| self.only_for(more)) {
+            Some(only) => Part {
+                tools: part.tools.intersection(&only).copied().collect(),
+                ..part
+            },
+            None => part,
+        }
+    }
+
     /// Whether the entries of the part at `at` are taken over into another dict.
     fn is_picked(&self, tree: &Syntax<'s>, at: At) -> bool {
         let mut node = at.node;
@@ -153,6 +175,10 @@ impl<'s> Parts<'_, 's> {
         match tree.kind(at.node) {
             // `[*schema["required"], "reason"]`.
             "list" if level == Level::Fields => {
+                let more = tree.children(at.node);
+                let more = more.filter(|n| !tree.is(*n, "list_splat"));
+                let texts = more.map(|n| self.program.text(here(n)));
+                texts.for_each(|field| self.named.must_be_given(field));
                 let is_more = |node| {
                     let from = tree
                         .children(node)
@@ -190,7 +216,9 @@ impl<'s> Parts<'_, 's> {
                     let more = members(self.program, dict);
                     let hidden = (!more.whole).then_some(None);
                     let keys = more.list.iter().map(|(key, _)| Some(key.as_str()));
-                    keys.chain(hidden).filter_map(|key| level.opens(key)).max()
+                    keys.chain(hidden)
+                        .filter_map(|key| self.named.opens(level, key))
+                        .max()
                 }
                 _ => level.opens(None),
             },
@@ -198,7 +226,7 @@ impl<'s> Parts<'_, 's> {
             Entry::Key(key) => {
                 let is_same = part.is_some_and(|part| level.under(Some(key)) == Some(part.level))
                     || (key == "name" && self.of_name(value).is_some());
-                (!is_same).then(|| level.opens(Some(key)))?
+                (!is_same).then(|| self.named.opens(level, Some(key)))?
             }
         }
     }
@@ -216,6 +244,11 @@ impl<'s> Parts<'_, 's> {
         match (name, level) {
             ("append" | "extend" | "insert", Level::List) => None,
             ("append" | "extend" | "insert" | "remove" | "clear", Level::Fields) => {
+                let last = arguments
+                    .last()
+                    .filter(|_| matches!(name, "append" | "insert"));
+                let field = last.and_then(|a| self.program.text(here(a.value)));
+                self.named.must_be_given(field);
                 changed(Some(Opens::Fields))
             }
             ("update", _) => {
@@ -225,7 +258,8 @@ impl<'s> Parts<'_, 's> {
                 });
                 changed(opens.max())
             }
-            ("setdefault" | "pop", _) => changed(level.opens(key.as_deref())),
+            ("setdefault", _) => changed(self.named.opens(level, key.as_deref())),
+            ("pop", _) => changed(level.opens(key.as_deref())),
             // `tool.get(key)` may be the schema.
             ("get", Level::Tool | Level::Schema) if key.is_none() => lost(),
             ("items", Level::List) => {
@@ -300,10 +334,10 @@ impl<'s> Parts<'_, 's> {
             }
             return lost();
         }
-        if name.is_some_and(|name| TOOLS.contains(&name)) || self.is_request(at) {
-            return None;
-        }
-        lost()
+        let is_known = name.is_some_and(|name| TOOLS.contains(&name))
+            || self.is_request(at)
+            || self.goes_into_a_field(call, at);
+        (!is_known).then(lost)?
     }
 
     /// `client.agents.create(**spec)` of a package: its tools go to a model.

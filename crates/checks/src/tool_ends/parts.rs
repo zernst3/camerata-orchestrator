@@ -4,7 +4,8 @@
 //! on, copied as it is, or read. A change to a field, or a use that no reader follows, leaves the
 //! fields open ([`super::form::Described::changed`]).
 
-use std::collections::BTreeSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::form::{Change, Described, Unsure};
 
@@ -135,13 +136,67 @@ impl Part {
     }
 }
 
+/// The names of fields that one change puts into a description, each with whether the model must
+/// give it.
+#[derive(Default)]
+pub(super) struct Named {
+    fields: RefCell<BTreeMap<String, bool>>,
+    /// The change does more than that.
+    does_more: Cell<bool>,
+}
+
+impl Named {
+    /// What `key` opens at `level` when it is set. The name of a field is kept.
+    pub(super) fn opens(&self, level: Level, key: Option<&str>) -> Option<Opens> {
+        let opens = level.opens(key);
+        match (level, key) {
+            (Level::Fields, Some(key)) => {
+                self.fields.borrow_mut().entry(key.to_string()).or_default();
+            }
+            _ if opens.is_some() => self.does_more.set(true),
+            _ => {}
+        }
+        opens
+    }
+
+    /// `field` is put into the list of those that the model must give. `None`: it is not shown.
+    pub(super) fn must_be_given(&self, field: Option<String>) {
+        match field {
+            Some(field) => {
+                self.fields.borrow_mut().insert(field, true);
+            }
+            None => self.does_more.set(true),
+        }
+    }
+
+    /// The tools of `part` have these fields as well from now on. Gives back whether the change
+    /// is nothing but that.
+    pub(super) fn give(&self, described: &mut [Described], part: Option<&Part>) -> bool {
+        let names = self.fields.take();
+        for tool in part.into_iter().flat_map(|part| &part.tools) {
+            let Some(tool) = described.get_mut(*tool) else {
+                continue;
+            };
+            for (name, must) in &names {
+                if !tool.fields.needed.contains_key(name) {
+                    tool.added.insert(name.clone());
+                }
+                *tool.fields.needed.entry(name.clone()).or_default() |= must;
+            }
+        }
+        !self.does_more.take() && !names.is_empty()
+    }
+}
+
 /// Leave the tools of `part` open. The first place of each kind is kept.
 pub(super) fn open(described: &mut [Described], part: &Part, opens: Opens, unsure: &Unsure) {
+    let is_alone = part.tools.len() == 1;
     for tool in &part.tools {
         let Some(tool) = described.get_mut(*tool) else {
             continue;
         };
         let renames = opens == Opens::Name;
+        tool.changed_alone |= is_alone;
         if tool.changed.as_ref().is_none_or(|c| renames && !c.renames) {
             tool.changed = Some(Change {
                 unsure: unsure.clone(),

@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use super::dicts::{dict, function, Members};
-use super::makers::{by_name, fields_in_order, schema_key};
+use super::dicts::{dict, Members};
+use super::makers::{by_name, fields_in_order, run_of, schema_key};
 use super::schema::is_schema;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::At;
@@ -16,8 +16,8 @@ const MAX_KEPT: usize = 4;
 
 /// One call that takes in a tool.
 pub(super) struct Registered {
-    /// The function that is called.
-    pub(super) by: At,
+    /// The function that is called, when it is shown.
+    pub(super) by: Option<At>,
     pub(super) name: At,
     pub(super) schema: At,
     pub(super) code: At,
@@ -27,15 +27,21 @@ pub(super) struct Registered {
 
 /// The tool that the call at `call` takes in.
 pub(super) fn called(program: &PythonProgram<'_>, call: At) -> Option<Registered> {
-    let by = program.callee(call)?;
-    let given = arguments(program, call, by)?;
+    let by = program.callee(call);
+    let given = match by {
+        Some(by) => arguments(program, call, by)?,
+        // `ctx.register_tool(name="search", schema=SCHEMA, handler=search)` of an object that is
+        // not shown says it with the names of its arguments.
+        None => by_name(program, call, &[]),
+    };
     let (name, schema) = parts(program, &given)?;
     let held = given.list.iter();
-    let (key, code) = held
-        .filter(|(_, at)| *at != name && *at != schema)
-        .find_map(|(key, at)| Some((key.clone(), function(program, *at)?)))?;
+    let held = held.filter(|(_, at)| *at != name && *at != schema);
+    let (key, code) = run_of(program, held)?;
     let mut keys = BTreeSet::from([key.clone()]);
-    kept(program, by, &key, MAX_KEPT, &mut keys);
+    if let Some(by) = by {
+        kept(program, by, &key, MAX_KEPT, &mut keys);
+    }
     Some(Registered {
         by,
         name,
@@ -64,7 +70,7 @@ pub(super) fn above(program: &PythonProgram<'_>, code: At) -> Option<Registered>
             }
         }
         Some(Registered {
-            by,
+            by: Some(by),
             name,
             schema,
             code,
