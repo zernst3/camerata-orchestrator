@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use super::full_app::INSPECTION;
+use super::full_app::{INSPECTION, RULES};
 use super::support::{get_json, js_str, Screen, Seed, Stack};
 
 /// Settings, as this story reads it: the Limits section has drawn its rows.
@@ -59,6 +59,33 @@ fn a_limit_changed_in_settings_is_saved_and_kept_after_a_reload() {
         stack.page_text().contains("Default: 3"),
         "the default is still shown beside it"
     );
+    stack.assert_no_model_calls();
+}
+
+/// Review 2 of the navigation screens: a limit that was typed and not saved is still there after a
+/// look at the Rules, and says that it is not the one in use. Saved, the line goes.
+#[test]
+fn a_limit_that_was_not_saved_says_so_after_a_look_at_the_rules() {
+    const LINE: &str = ".limits-section [data-control='form-not-saved']";
+    let stack = Stack::open_app(Seed::Base);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&LIMITS_ON_SETTINGS);
+    wait_field(&stack, "3");
+    stack.type_into(AGENTS_FIELD, "", "7");
+    stack.wait_text(LINE, "Not saved yet.");
+    stack.open_screen(&RULES);
+    stack.open_screen(&LIMITS_ON_SETTINGS);
+    wait_field(&stack, "7");
+    stack.wait_text(LINE, "Not saved yet.");
+    assert_eq!(agents_at_once(&stack)["value"], 3, "3 is in use");
+
+    stack.click("[data-control='limits-save']", "Save limits");
+    stack.wait_toast("Limits saved. They apply from the next run start.");
+    stack.wait_for(
+        "the line is gone",
+        &format!("!document.querySelector({})", js_str(LINE)),
+    );
+    assert_eq!(agents_at_once(&stack)["value"], 7);
     stack.assert_no_model_calls();
 }
 

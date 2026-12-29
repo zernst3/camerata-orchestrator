@@ -6,7 +6,7 @@
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
-use super::kept_forms::use_field;
+use super::kept_forms::{use_field, NotSavedLine};
 use crate::server_line::sent;
 
 /// The html id of the list's text box and of its Save button, so a test drives the real controls.
@@ -247,6 +247,7 @@ pub(super) fn ScanExclusionsEditor(
                     onclick: save,
                     "Save list"
                 }
+                NotSavedLine { when: patterns_of(&text.read()) != *base.read() }
                 if saved() {
                     span {
                         class: "audit-model-hint inspection-settings-saved",

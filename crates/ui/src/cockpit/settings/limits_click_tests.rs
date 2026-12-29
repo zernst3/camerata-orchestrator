@@ -820,3 +820,19 @@ async fn the_batch_highlight_budget_is_set_through_its_row_and_shown_after_a_rel
     );
     assert!(html.contains("Default: 5"), "the default beside it");
 }
+
+/// Review 2 of group C, must-fix 3: the typed 7 stood in the form after a look at another screen
+/// like the limit in use, which was 3.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_typed_limit_says_that_it_is_not_saved_until_it_is() {
+    use crate::cockpit::kept_forms::{NOT_SAVED, NOT_SAVED_MARK};
+    let (server, _held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    assert!(!m.html().contains(NOT_SAVED), "nothing is typed");
+    m.type_into("limit-input-agents_at_once", "7").await;
+    assert_eq!(text_of(&m.html(), NOT_SAVED_MARK), NOT_SAVED);
+    m.click("limits-save").await;
+    m.until("the line goes", |h| !h.contains(NOT_SAVED)).await;
+    assert!(m.html().contains("value=\"7\""), "the 7 is in use now");
+}

@@ -8,6 +8,7 @@ use crate::cockpit::kept_forms::use_field;
 pub(in crate::cockpit) const OWN_RULE_NAME: &str = "own-rule-name";
 pub(in crate::cockpit) const OWN_RULE_TEXT: &str = "own-rule-text";
 pub(in crate::cockpit) const RULESET_TO_IMPORT: &str = "ruleset-to-import";
+pub(in crate::cockpit) const IMPORT_RULESET: &str = "import-ruleset";
 
 #[component]
 pub(super) fn OwnRuleForm(
@@ -17,10 +18,13 @@ pub(super) fn OwnRuleForm(
 ) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut name = use_field(&project_id, OWN_RULE_NAME, String::new).text;
-    let mut body = use_field(&project_id, OWN_RULE_TEXT, String::new).text;
+    let name_field = use_field(&project_id, OWN_RULE_NAME, String::new);
+    let mut name = name_field.text;
+    let body_field = use_field(&project_id, OWN_RULE_TEXT, String::new);
+    let mut body = body_field.text;
     // None = all repos.
-    let mut applies_to = use_field(&project_id, "own-rule-repos", Vec::<String>::new).text;
+    let on_field = use_field(&project_id, "own-rule-repos", Vec::<String>::new);
+    let mut applies_to = on_field.text;
     rsx! {
         div { class: "custom-rule-editor",
             input { class: "addressee-input", "data-control": OWN_RULE_NAME, placeholder: "name", value: "{name}", oninput: move |e| name.set(e.value()) }
@@ -66,14 +70,14 @@ pub(super) fn OwnRuleForm(
                         let (called, says, on) = (name(), body(), applies_to());
                         if called.trim().is_empty() || says.trim().is_empty() { return; }
                         let pid = project_id.clone();
-                        // Clear the inputs only after a confirmed save so a
-                        // failed request doesn't silently discard the typed rule.
+                        // Clear the inputs only after a confirmed save so a failed request
+                        // doesn't silently discard the typed rule, nor what was typed since.
                         spawn(async move {
                             if add_custom_rule(&app_folder(), &pid, &called, &says, &on).await {
                                 refresh += 1;
-                                name.set(String::new());
-                                body.set(String::new());
-                                applies_to.set(Vec::new());
+                                name_field.stored_as(&called, String::new());
+                                body_field.stored_as(&says, String::new());
+                                on_field.stored_as(&on, Vec::new());
                             } else {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the custom rule.");
                             }
@@ -87,7 +91,7 @@ pub(super) fn OwnRuleForm(
 }
 
 #[component]
-pub(super) fn ImportRulesetForm(
+pub(in crate::cockpit) fn ImportRulesetForm(
     project_id: String,
     repos: Vec<String>,
     mut refresh: Signal<u32>,
@@ -95,9 +99,11 @@ pub(super) fn ImportRulesetForm(
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let emit_rules = crate::features::on(crate::features::Feature::EmitRulesToRepos);
-    let mut text = use_field(&project_id, RULESET_TO_IMPORT, String::new).text;
+    let text_field = use_field(&project_id, RULESET_TO_IMPORT, String::new);
+    let mut text = text_field.text;
     // None = the scoping that is in the imported JSON.
-    let mut only_in = use_field(&project_id, "import-repos", Vec::<String>::new).text;
+    let on_field = use_field(&project_id, "import-repos", Vec::<String>::new);
+    let mut only_in = on_field.text;
     rsx! {
         textarea {
             class: "routine-prompt-input",
@@ -141,11 +147,12 @@ pub(super) fn ImportRulesetForm(
         }
         button {
             class: "btn-run",
+            "data-control": IMPORT_RULESET,
             onclick: move |_| {
                 let (id, raw, on) = (project_id.clone(), text(), only_in());
                 if raw.trim().is_empty() { return; }
                 // Re-scope to the chosen repos client-side (no-op when none chosen).
-                let json = if on.is_empty() { raw } else { apply_repos_to_ruleset(&raw, &on) };
+                let json = if on.is_empty() { raw.clone() } else { apply_repos_to_ruleset(&raw, &on) };
                 spawn(async move {
                     if import_ruleset(&app_folder(), &id, json).await {
                         let message = if emit_rules {
@@ -155,9 +162,10 @@ pub(super) fn ImportRulesetForm(
                         };
                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, message);
                         refresh += 1;
-                        // Only now: a ruleset that was refused stays there to be corrected.
-                        text.set(String::new());
-                        only_in.set(Vec::new());
+                        // Only now: a ruleset that was refused stays there to be corrected, and
+                        // so does one that was pasted since.
+                        text_field.stored_as(&raw, String::new());
+                        on_field.stored_as(&on, Vec::new());
                     } else {
                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed — check the JSON shape.");
                     }

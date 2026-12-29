@@ -854,6 +854,15 @@ impl DecisionQueue {
         }
     }
 
+    /// Whether a decision, an Undo or a request without an answer is nowhere but here and in the
+    /// saved draft: who throws the draft away and closes the app loses it.
+    pub fn draft_alone_has_some(&self, shown: &Shown) -> bool {
+        let draft = self.draft(shown);
+        !draft.pending.is_empty()
+            || !draft.unanswered.is_empty()
+            || draft.asks.iter().any(WaitingAsk::waits)
+    }
+
     /// [`Self::unsynced`] for an export where no screen shows the decisions.
     pub fn unsynced_here(&self) -> Vec<UnsyncedChange> {
         self.unsynced(&self.wanted.borrow())

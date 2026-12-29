@@ -1,5 +1,5 @@
 use super::*;
-use crate::cockpit::kept_forms::use_field;
+use crate::cockpit::kept_forms::{use_field, NotSavedLine};
 
 /// Model Efficiency Profile selector + Apply button with confirm popup.
 ///
@@ -548,6 +548,7 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
                 disabled: saving(),
                 onclick: move |_| {
                     let pid = pid.clone();
+                    let typed = (fast(), balanced(), strongest(), vision_chain());
                     // Filter out empty entries from the chains.
                     let fast_chain: Vec<String> = fast().into_iter()
                         .map(|s| s.trim().to_string())
@@ -576,10 +577,10 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
                     saving.set(true);
                     spawn(async move {
                         if set_project_tier_map(&app_folder(), &pid, &map).await {
-                            fast_field.stored(map.fast);
-                            balanced_field.stored(map.balanced);
-                            strongest_field.stored(map.strongest);
-                            vision_field.stored(map.vision);
+                            fast_field.stored_as(&typed.0, map.fast);
+                            balanced_field.stored_as(&typed.1, map.balanced);
+                            strongest_field.stored_as(&typed.2, map.strongest);
+                            vision_field.stored_as(&typed.3, map.vision);
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Fleet model bands saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save fleet model bands.");
@@ -588,6 +589,12 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
                     });
                 },
                 if saving() { "Saving\u{2026}" } else { "Save fleet model bands" }
+            }
+            NotSavedLine {
+                when: fast_field.is_unsaved()
+                    || balanced_field.is_unsaved()
+                    || strongest_field.is_unsaved()
+                    || vision_field.is_unsaved(),
             }
 
             // ── Designer (vision) band ─────────────────────────────────────────
@@ -924,6 +931,7 @@ pub(in crate::cockpit) fn StallThresholdsEditor(project: ProjectView) -> Element
                 },
                 if saving() { "Saving\u{2026}" } else { "Save thresholds" }
             }
+            NotSavedLine { when: watched_field.is_unsaved() || routine_field.is_unsaved() }
         }
     }
 }

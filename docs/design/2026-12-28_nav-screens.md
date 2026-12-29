@@ -31,6 +31,7 @@
 - **The line "at a glance" on the project menu.** It needs figures that no route gives in one answer yet.
 - **Reopening at the last place after a crash.** The logic is there (`AppNav::saved`, `AppNav::reopen`), nothing writes it down yet.
 - **Pictures.** See "Pictures" below: the new ones have to be approved on a Mac.
+- **Complete onboarding** throws the draft away too, and it does not wait for a decision the server has not stored. The open app still sends it; it is lost only when the app is closed before that. It was so before this work.
 - **#1180** (repositories and rules leave the Inspection), so no entry of the menu is ever closed yet.
 
 ## Choices
@@ -44,7 +45,8 @@ Made without asking, each the careful way.
 - The kept ticks are merged with what the Rules screen put into the saved draft meanwhile. Neither takes the other's.
 - **Set up a new inspection** drops the table's place, the ticks and the picked repositories, and cancels a save that still waits. Half typed reasons stay: they belong to a place in the code.
 - An earlier inspection lists the texts that were typed there and never stored, to copy.
-- A form with a **Save** of its own keeps what was typed and not saved: the list of excluded files, a rule of your own, a ruleset to import, the product brief, the operating principles, the project memory, the limits, the model bands, the L3 review and the stall thresholds. A ruleset that was refused stays in its field too; before, it was cleared.
+- A form with a **Save** of its own keeps what was typed and not saved: the list of excluded files, a rule of your own, a ruleset to import, the product brief, the operating principles, the project memory, the limits, the model bands, the L3 review and the stall thresholds. A ruleset that was refused stays in its field too; before, it was cleared. Beside **Save** such a form says "Not saved yet." while it holds something that is not in use. A form that only adds something (a rule, a ruleset, a learning) has no such line, because nothing in it looks like a setting.
+- **Set up a new inspection** on the results is held while a decision is not stored on the server, and says why. Otherwise the line "Your earlier inspections and decisions are kept." would not be true in every case. The dialog on Projects names that case instead, as before.
 - The forms of Governed Development are not kept. That part is off in version one.
 - The project title and **Prepared by** typed for an export are kept for the project. An **Executive summary override** stays with the inspection it was written for: the next inspection starts without one, and the text is there again when the earlier inspection is opened. An export that meets a newer inspection goes without it and says so.
 - An undo in the code viewer closes its prompt and keeps the text.

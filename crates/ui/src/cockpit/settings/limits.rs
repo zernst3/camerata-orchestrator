@@ -21,7 +21,7 @@ use camerata_api_types::limits::{
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
-use crate::cockpit::kept_forms::use_field;
+use crate::cockpit::kept_forms::{use_field, NotSavedLine};
 use crate::server_line::sent;
 
 // The `data-control` marks the click tests find controls by. Named here, not written inline: an
@@ -291,6 +291,7 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
                             onclick: move |_| confirm_reset.set(true),
                             "Reset to defaults"
                         }
+                        NotSavedLine { when: field.is_unsaved() }
                     }
                     if confirm_reset() {
                         div { class: "limits-confirm", "data-control": MARK_CONFIRM,

@@ -12,6 +12,21 @@ use dioxus::prelude::*;
 
 use super::scan::{use_kept, KeptAbove, Sessions};
 
+/// What a form says beside its **Save** while it holds something that is not in use.
+pub(crate) const NOT_SAVED: &str = "Not saved yet.";
+/// The mark of that line.
+pub(crate) const NOT_SAVED_MARK: &str = "form-not-saved";
+
+/// The line beside a form's **Save**. A kept value would look like the one in use without it.
+#[component]
+pub(crate) fn NotSavedLine(when: bool) -> Element {
+    rsx! {
+        if when {
+            span { class: "form-not-saved", role: "status", "data-control": NOT_SAVED_MARK, {NOT_SAVED} }
+        }
+    }
+}
+
 /// The forms of every project of this window.
 pub(crate) type FormSessions = Sessions<ProjectForms>;
 
@@ -57,6 +72,24 @@ impl<V: Clone + PartialEq + 'static> Field<V> {
             text.set(value.clone());
         }
         saved.set(value);
+    }
+
+    /// The store took `sent` from this field and keeps it as `value`, without the blanks around it
+    /// for one, or as nothing for a form that is empty again. The field shows that, unless something else was typed meanwhile.
+    pub(crate) fn stored_as(self, sent: &V, value: V) {
+        let Self {
+            mut text,
+            mut saved,
+        } = self;
+        if *text.peek() == *sent {
+            text.set(value.clone());
+        }
+        saved.set(value);
+    }
+
+    /// Whether it holds something that is not saved. The component that asks follows both.
+    pub(crate) fn is_unsaved(self) -> bool {
+        *self.text.read() != *self.saved.read()
     }
 }
 

@@ -6,6 +6,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::click_harness::Mounted;
+use crate::cockpit::rules::{ImportRulesetForm, IMPORT_RULESET, RULESET_TO_IMPORT};
 use crate::cockpit::scan_exclusions::{
     ScanExclusionsEditor, CHANGED_ELSEWHERE, EXCLUSIONS_SAVE_ID, EXCLUSIONS_TEXT_ID,
 };
@@ -13,6 +14,7 @@ use crate::cockpit::scan_exclusions::{
 const TYPED: &str = "typed";
 const AWAY: &str = "away";
 const STORE: &str = "store";
+const STORE_TRIMMED: &str = "store-trimmed";
 const OTHER: &str = "other";
 
 thread_local! {
@@ -34,6 +36,16 @@ fn Form(project: String) -> Element {
                 field.stored(now);
             },
         }
+        button {
+            "data-control": STORE_TRIMMED,
+            onclick: move |_| {
+                let sent = text.peek().clone();
+                let kept = sent.trim().to_string();
+                save(&kept);
+                field.stored_as(&sent, kept);
+            },
+        }
+        NotSavedLine { when: field.is_unsaved() }
         p { "over {field.saved}" }
     }
 }
@@ -94,6 +106,49 @@ async fn what_was_typed_into_a_form_stays_for_its_project_until_it_is_saved() {
         "a form that is as it was saved shows what is saved now: {}",
         page.html()
     );
+}
+
+/// Review 2 of group C, must-fix 3: a kept value looked like the one in use.
+#[tokio::test(flavor = "current_thread")]
+async fn what_is_kept_and_not_saved_says_so_until_it_is_saved() {
+    save("3");
+    let mut page = Mounted::mount_app(window);
+    assert!(!page.html().contains(NOT_SAVED), "{}", page.html());
+    page.type_text(TYPED, "7");
+    page.pump(20).await;
+    for _ in 0..2 {
+        page.click(AWAY);
+        page.pump(20).await;
+    }
+    assert!(holds(&page, "7"), "{}", page.html());
+    assert!(page.html().contains(NOT_SAVED), "{}", page.html());
+    page.type_text(TYPED, "3");
+    page.pump(20).await;
+    assert!(!page.html().contains(NOT_SAVED), "typed back by hand");
+    page.type_text(TYPED, "7");
+    page.click(STORE);
+    page.pump(20).await;
+    assert!(!page.html().contains(NOT_SAVED), "{}", page.html());
+}
+
+/// A value that is stored without the blanks around it is saved all the same, and it follows what
+/// is saved later.
+#[tokio::test(flavor = "current_thread")]
+async fn a_value_stored_without_its_blanks_is_a_saved_one() {
+    save("a model");
+    let mut page = Mounted::mount_app(window);
+    page.type_text(TYPED, " a better model ");
+    page.pump(20).await;
+    page.click(STORE_TRIMMED);
+    page.pump(20).await;
+    assert!(holds(&page, "a better model"), "{}", page.html());
+    assert!(!page.html().contains(NOT_SAVED), "{}", page.html());
+    save("another window's");
+    for _ in 0..2 {
+        page.click(AWAY);
+        page.pump(20).await;
+    }
+    assert!(holds(&page, "another window&#39;s"), "{}", page.html());
 }
 
 /// A save that names what it was typed over must not name a newer list nobody has seen.
@@ -165,4 +220,40 @@ async fn half_a_list_of_excluded_files_never_drops_what_was_agreed_meanwhile() {
         serde_json::from_slice(&save.expect("a save").body).expect("a body");
     assert_eq!(body["based_on"], json!(["app/a"]), "{body}");
     assert!(page.html().contains("app/mine"), "{}", page.html());
+}
+
+fn a_ruleset_to_import() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(FormSessions::default);
+    let refresh = use_signal(|| 0_u32);
+    rsx! { ImportRulesetForm { project_id: "p1", repos: Vec::<String>::new(), refresh } }
+}
+
+/// What was pasted between the press and the answer is not the ruleset that was imported.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_import_empties_its_field_only_of_what_it_took() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "ok": true }))
+                .set_delay(std::time::Duration::from_millis(300)),
+        )
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(a_ruleset_to_import);
+    for (since, left) in [(None, ""), (Some("the next one"), "the next one")] {
+        page.type_text(RULESET_TO_IMPORT, "the first one");
+        page.pump(20).await;
+        page.click(IMPORT_RULESET);
+        page.pump(50).await;
+        if let Some(text) = since {
+            page.type_text(RULESET_TO_IMPORT, text);
+        }
+        page.pump(600).await;
+        assert!(holds(&page, left), "{}", page.html());
+        assert!(!holds(&page, "the first one"), "{}", page.html());
+    }
 }

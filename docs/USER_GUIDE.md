@@ -472,7 +472,9 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   also a decision that the server refused or did not answer. The exception is one that could not be
   saved before Camerata was last closed: only the draft has it, so continue first to keep it. The
   button stands apart from the other one and asks once more (**Confirm: set up a new inspection**).
-  The results screen has the same button at the bottom, with the same second press. While an inspection runs the dialog is called **An inspection is running**
+  The results screen has the same button at the bottom, with the same second press. There it waits while a decision is not
+  stored on the server yet, and says so: it opens when the decision is stored or you have taken it back.
+  While an inspection runs the dialog is called **An inspection is running**
   and still names an earlier one that can be opened. It is called **This project has an inspection**
   when one can be opened, and **Onboarding in progress** otherwise.
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
@@ -672,7 +674,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    folder change made in another project does not name it. A project that never touched the
    repository is never named. The same confirm appears on **Resolve…** on
    the repo health panel, on **Select existing clone...** in the **Link this project's repo**
-   dialog and on **Link to this folder...** in the Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
+   dialog and on **Link to this folder...** in Repository Workspace. A folder Camerata could not check (a broken `.git` file, say) is refused under the
    picker with the reason. While a pick is being checked and saved its buttons are off, so a double
    click saves once.
 
@@ -1904,6 +1906,7 @@ gone from the new inspection, open the earlier one: it lists what you began to t
 
 **A form you did not save stays too.** What you typed into a form of the settings, the rules or the
 limits is there when you come back, for as long as the app is open. It is not in use until you save it.
+Beside **Save** it says "Not saved yet." for as long as the form holds something that is not in use.
 
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
@@ -3563,12 +3566,12 @@ clones there) or **Select existing clone...** (pick the folder; a folder whose o
 is rejected with the reason; a clone that would change the folder another project reads for the
 repo asks first, naming those projects, with **Change for all** and **Cancel**, as in onboarding). **Dismiss (stay paused)** closes the dialog and leaves the project
 paused. A repo whose source was deleted (§5a) says so instead: "Source for owner/repo was deleted on
-<date>. Re-fetch source from the Workspace tab to rescan."
+<date>. Re-fetch source in Repository Workspace to rescan."
 
 ### 5a. Delete a client's source code, and fetch it back
 
 When an inspection has been delivered, the client's code should not stay on the operator's machine. Each repo
-card in the **Workspace** tab has a collapsed **Danger zone** with **Delete source code from this
+card in **Repository Workspace** has a collapsed **Danger zone** with **Delete source code from this
 machine**. Findings, the review screen and every export stay; only the code goes.
 
 **What the card tells the operator.** Next to the repo name the card says where the code stands:
@@ -3580,7 +3583,7 @@ machine**. Findings, the review screen and every export stay; only the code goes
   3 rules have. Run a full inspection to use them." and lists the changed rules that have findings
   in that inspection, with how many. It names ten rules at most and says how many more
   there are. When the record of the rules it ran with can't be read, it
-  says they can't be compared and why. **Run a full inspection** opens the **Inspection** tab.
+  says they can't be compared and why. **Run a full inspection** opens **Inspection**.
   Nothing starts by itself and the saved inspection stays as it is. A changed rule the inspection
   did not use is not mentioned, and neither is a new version number or review date on the same text.
 - *Source at `9b7e21c`, 14 commits newer than the inspection (`3f2a9c1`)*: the operator has moved on. The
@@ -3693,7 +3696,7 @@ hand if the client requires it (Claude Code keeps sessions under `~/.claude/proj
 **While the source is deleted.** The project keeps working. Findings, triage, the PDF, the Excel
 workbook and the product package all regenerate from the stored inspection. Anything that needs the
 code (scan, rescan, adding rules to a repo, emitting rules locally, opening a pull request, governed
-development) is switched off, and says "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source from the Workspace tab
+development) is switched off, and says "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source in Repository Workspace
 to rescan." In a finding, the code area reads "Source deleted on 24 Oct 2026, re-fetch to view" with
 the quoted line still shown above it.
 
@@ -6557,7 +6560,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Create a project | Projects home, "Create a project", name, **Create & open** (§1). |
 | Move a project to another machine | **Export** on its card, **Import project (JSON)...** on the other (§1). |
 | Start over on a repo | **Reset onboarding** on the project card; it asks **Confirm reset** (§3). |
-| Run a first guided inspection | The **Guided inspection** switch on the Inspection tab, or Help > **Start walkthrough** (§2a). |
+| Run a first guided inspection | The **Guided inspection** switch in Inspection, or Help > **Start walkthrough** (§2a). |
 | Run scheduled inspections with the app closed (Mac) | Inspection > **Schedule health** > **Install scheduler entry** (§3e). |
 | Onboard a repo | Inspection > browse to the folder > pick rules > audit (§3). |
 | Choose the agent finder | Review > Settings > **Finder** (§3b). |
@@ -6623,7 +6626,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "CAMERATA_TEST_CLOCK is set, so this run would be dated by a test clock..." | A test's fixed clock is set in the environment, and a client inspection is never dated by it. | Unset `CAMERATA_TEST_CLOCK`, or add `--internal`. |
 | "...was saved before Camerata recorded when an inspection started... cannot be dated" | A run saved by an older Camerata has no inspection date, and neither its saved report nor its record gives one. | Start the inspection again. |
 | "Select at least one rule (tick its checkbox) to audit against." | No rule is ticked. | Tick a rule. |
-| "Source for <repo> was deleted. Re-fetch source from the Workspace tab to rescan." | The client's source was deleted from this machine (§5a). | Re-fetch it, then rescan. |
+| "Source for <repo> was deleted. Re-fetch source in Repository Workspace to rescan." | The client's source was deleted from this machine (§5a). | Re-fetch it, then rescan. |
 | "Paused" (a dash on screen) "link this project's repo before you can run it." or "...N repos still need a local clone before this project can run." | A repo has no local folder. | Use **Link repo** or clone it (§5). |
 | "Can't reach the engine" | The local server is not answering on its port. | Keep the app open and follow the line at the bottom of the window. The app starts a server that crashed by itself; otherwise press **Start again** there. |
 | "Proposing rules could not start: no model key is set..." / "The model refused the request..." / "...the service could not be reached..." / "...took too long and was stopped..." / "No repository could be read..." (a red notice under **Propose rules**) | Propose rules failed for the cause the sentence names (§3). Nothing you chose was changed. | Do what the sentence says (add a key in Settings, check the connection, check the repository folder), then press **Retry**. A failure marked "does not recognise" shows what Camerata saw; send that to support if Retry fails again. |

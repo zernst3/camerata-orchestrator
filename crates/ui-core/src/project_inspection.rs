@@ -84,6 +84,10 @@ pub const SET_UP_ANEW: &str = "Set up a new inspection";
 pub const SET_UP_ANEW_CONFIRM: &str = "Confirm: set up a new inspection";
 /// What the button leaves, beside it on the results screen and in [`START_OVER`].
 pub const EARLIER_ARE_KEPT: &str = "Your earlier inspections and decisions are kept.";
+/// Beside the button instead of [`EARLIER_ARE_KEPT`], while a decision is only in the draft that it
+/// would throw away.
+pub const ANEW_WAITS: &str = "A decision of yours is not stored yet, and a new set up would lose \
+    it. This button opens when the server has stored it or you have taken it back.";
 
 /// What **Set up a new inspection** throws away and what it does not touch, in the dialog. A decision
 /// that waits for the server outlives it in the open app. After a restart only the draft has it,
@@ -210,6 +214,7 @@ mod tests {
             assert!(START_OVER.contains(part), "{part}: {START_OVER}");
         }
         assert!(START_OVER.contains("or set up a new inspection"));
+        assert!(!ANEW_WAITS.contains('\u{2014}') && !ANEW_WAITS.contains("  "));
         // One that the server refused in the open app is kept.
         assert!(!START_OVER.contains("decisions that could not be saved yet"));
         assert!(!START_OVER.contains('\u{2014}') && !START_OVER.contains("  "));

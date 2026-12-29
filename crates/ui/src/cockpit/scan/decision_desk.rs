@@ -245,6 +245,12 @@ impl DecisionDesk {
         desk
     }
 
+    /// Whether the saved draft is the only place besides this app that has a decision, of those in
+    /// `shown` or of the requests that wait. A memo that asks follows `shown`.
+    pub(super) fn holds_alone(&self, shown: Signal<HashMap<String, Disposition>>) -> bool {
+        self.queue.draft_alone_has_some(&shown.read())
+    }
+
     /// The screen that shows the decisions in `shown` goes. Another may be up already.
     pub(super) fn step_down(&self, shown: Signal<HashMap<String, Disposition>>) {
         if self.screen.get().is_some_and(|up| up.dispositions == shown) {

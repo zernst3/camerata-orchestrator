@@ -256,7 +256,10 @@ When you run `cargo run -p camerata-ui`:
    the reviewer is on another screen of the project or on the Projects home, and the results screen
    shows the run at once when it comes back. The screen is still taken down when it is left; only the
    session stays. **Propose rules** with no results on the screen, **Set up a new inspection** and an import over the
-   project begin a new session (`KeptAbovePage::start_anew`). `Sessions<T>` is the one way to keep something per
+   project begin a new session (`KeptAbovePage::start_anew`). On the results screen **Set up a new
+   inspection** is held while `DecisionQueue::draft_alone_has_some`: a decision the server has not
+   stored is only in the draft, and the button throws the draft away. The second press waits for a
+   write of the table that is on its way and looks again. `Sessions<T>` is the one way to keep something per
    project; `use_kept` gives a component that is mounted alone, in a test, a session of its own.
    Tests: `run_session_tests.rs` and `job_of_project_tests.rs`.
    In the window `AuditJobs::busy` is true from the press on, also while the answer is awaited and
@@ -14420,7 +14423,10 @@ not saved: after a restart the field is blank again and a client inspection asks
 *Forms with a Save of their own.* What was typed into one and not saved is kept for its project in the
 same way (`cockpit/kept_forms.rs`, `FormSessions`, `use_field(project, name, saved)`). A `Field` holds
 the text and the saved value it was typed over. A field nobody typed in follows the saved value; a
-save calls `stored`, and the text stays only when it was typed on meanwhile.
+save calls `stored`, and the text stays only when it was typed on meanwhile. A save that stores another
+value than the text (the model bands without their blanks, a rule form that is empty again) calls
+`stored_as` with what was sent. `NotSavedLine` beside each **Save** says "Not saved yet." while
+`Field::is_unsaved`: without it a kept limit looks like the one in use.
 
 *Typed text and late redraws.* The app redraws a text field after each key, and the framework
 applies that redraw one animation frame later. A key pressed in between used to be lost, because the
@@ -14641,7 +14647,7 @@ runs reports under, leaves the AI reviewer's findings in unchanged files as they
 
 Nothing is written to the inspection's findings. `source_ui::RescanRulesNote` shows the answer under
 the button on the Workspace card and on a unit's retest, with **Run a full inspection**, which only
-opens the Inspection tab. The card offers **Rescan changes** at the inspected commit too
+opens Inspection. The card offers **Rescan changes** at the inspected commit too
 (`camerata_ui_core::source::offers_rescan_changes`). `camerata rescan-changes` prints the same words
 (`camerata_client::Client::rescan_changes`). Rules newly selected or dropped in the project's settings
 are not compared: a full inspection uses them.
@@ -16904,7 +16910,7 @@ entry, or `project-menu`. A console that is left is unmounted. What must outlast
 the page: `RunSession`, `ReviewSession`, `KeptTables` and `TextSessions`. `PickedRepos` is in the
 shell too, one list for each project.
 
-**The menu's keys** are pure (`MenuCursor::press`): up and down go round, Home and End, Enter opens.
+**The menu's keys** are pure (`MenuCursor::press`): up and down stop at the ends, Home and End, Enter opens.
 The handler is on the menu's own element and cancels the browser's default, so Enter opens once.
 
 **Esc** (`cockpit/esc.rs`, plan story C3) is the adapter of the ladder in `console_nav::esc_step`.

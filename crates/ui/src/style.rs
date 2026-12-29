@@ -2684,6 +2684,7 @@ html, body {
   margin: 12px 0 4px;
 }
 .onboard-actionbar-spacer { flex: 1 1 auto; }
+.form-not-saved { font-size: 12px; font-weight: 600; color: #b42318; margin-left: 10px; }
 .onboard-anew-hint { font-size: 11.5px; color: var(--ink-soft); }
 /* Drop btn-run's standalone bottom margin so "Complete onboarding" lines up with "Set up a new inspection". */
 .onboard-actionbar .btn-run { margin-bottom: 0; }

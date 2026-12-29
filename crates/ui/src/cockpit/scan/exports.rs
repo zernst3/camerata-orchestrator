@@ -433,7 +433,7 @@ fn OperatorFiles(
 }
 
 /// How long an export waits for a decision that is being saved before it is refused.
-const EXPORT_WAITS: std::time::Duration = if cfg!(test) {
+pub(super) const WRITES_WAIT: std::time::Duration = if cfg!(test) {
     std::time::Duration::from_millis(400)
 } else {
     std::time::Duration::from_secs(5)
@@ -565,7 +565,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
             let mut unsynced = Vec::new();
             // The table sends its decisions itself, and the queue has one only after it got no
             // answer. A package made meanwhile would not hold it.
-            let mut saved = writes.over(&pid, EXPORT_WAITS).await;
+            let mut saved = writes.over(&pid, WRITES_WAIT).await;
             let is_on_page = desk.is_some();
             let mut not_read = None;
             let to_read = match (desk, desks) {

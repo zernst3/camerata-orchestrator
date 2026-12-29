@@ -1,6 +1,6 @@
 //! Per-project editors: product brief, operating principles, hierarchy schema, memory.
 
-use super::kept_forms::use_field;
+use super::kept_forms::{use_field, NotSavedLine};
 use super::*;
 
 /// Editor for the per-project PRODUCT BRIEF (#112): a scaffolded free-text area + Save. The brief
@@ -53,6 +53,7 @@ pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> 
                 },
                 if saving() { "Saving\u{2026}" } else { "Save brief" }
             }
+            NotSavedLine { when: field.is_unsaved() }
         }
     }
 }
@@ -142,6 +143,7 @@ pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u3
                 },
                 if saving() { "Saving\u{2026}" } else { "Save principles" }
             }
+            NotSavedLine { when: field.is_unsaved() }
         }
     }
 }
@@ -334,6 +336,7 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
                 },
                 if saving() { "Saving\u{2026}" } else { "Save hierarchy" }
             }
+            NotSavedLine { when: field.is_unsaved() }
         }
     }
 }

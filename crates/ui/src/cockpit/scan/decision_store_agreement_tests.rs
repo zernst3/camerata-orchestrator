@@ -25,6 +25,7 @@ use tokio::sync::watch;
 mod after_another_screen;
 mod esc_from_the_table;
 mod off_screen;
+mod set_up_anew;
 mod viewer_prompt;
 mod whole;
 
@@ -92,8 +93,9 @@ struct Held {
     takes_no_undo: bool,
     /// The row whose decision the server fails to write, while it answers everything else.
     fails_at: Option<usize>,
-    /// The draft the screen saved last.
+    /// The draft the screen saved last, and how often the draft was thrown away.
     saved: Value,
+    thrown_away: usize,
     /// The row an export's evidence check holds, and whether an export has found it.
     evidence_gone_at: Option<usize>,
     hold_found: bool,
@@ -172,6 +174,7 @@ impl Server {
         };
         let app = Router::new()
             .route("/api/onboard/draft", get(draft).post(save_draft))
+            .route("/api/onboard/draft/clear", post(throw_away))
             .route("/api/projects", get(projects))
             .route("/api/projects/active", get(active).post(opened))
             .route("/api/projects/:id/decisions", post(decide).get(decisions))
@@ -497,6 +500,11 @@ async fn export_progress(Query(asked): Query<BTreeMap<String, String>>) -> Json<
 
 async fn save_draft(State(server): State<Server>, Json(draft): Json<Value>) -> &'static str {
     server.with(|held| held.saved = draft);
+    "{}"
+}
+
+async fn throw_away(State(server): State<Server>) -> &'static str {
+    server.with(|held| held.thrown_away += 1);
     "{}"
 }
 

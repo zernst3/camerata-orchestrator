@@ -640,10 +640,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let waiting_changed = kept.waiting;
     // The writes of the table that are on their way: the export waits for them. The app holds them;
     // these results mounted alone have their own.
-    use_hook(|| {
-        if try_consume_context::<crate::cockpit::tree::WritesOut>().is_none() {
-            provide_context(crate::cockpit::tree::WritesOut::default());
-        }
+    let writes_out = use_hook(|| {
+        try_consume_context::<crate::cockpit::tree::WritesOut>()
+            .unwrap_or_else(|| provide_context(crate::cockpit::tree::WritesOut::default()))
+    });
+    // **Set up a new inspection** throws the draft away: not while only the draft has a decision.
+    let anew_waits = use_memo(move || {
+        let _ = (waiting_changed(), bridge_tick(), sync_errors.read().len());
+        desk.read()
+            .as_ref()
+            .is_some_and(|desk| desk.holds_alone(dispositions))
     });
     let table_desk = use_hook(|| kept.table_desk.clone());
     use_context_provider(|| super::one_table::Waiting {
@@ -1856,17 +1862,23 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     span { class: "onboard-save-error", role: "status", {WAITS_FOR_THE_DRAFT} }
                 }
                 div { class: "onboard-actionbar-spacer" }
-                span { class: "onboard-anew-hint", {project_inspection::EARLIER_ARE_KEPT} }
+                if anew_waits() {
+                    span { class: "onboard-save-error", role: "status", {project_inspection::ANEW_WAITS} }
+                } else {
+                    span { class: "onboard-anew-hint", {project_inspection::EARLIER_ARE_KEPT} }
+                }
                 button {
                     class: "btn-secondary danger",
                     "data-control": CTRL_START_OVER,
+                    disabled: anew_waits() || !draft_loaded(),
                     onclick: move |_| {
                         if restart_arm() {
                             let (folder, kept_anew) = (folder.clone(), kept_restart.clone());
                             let above = above_restart.clone();
                             let desk = desk.peek().clone();
+                            let writes = writes_out.clone();
                             spawn(async move {
-                                let project = match desk {
+                                let project = match &desk {
                                     Some(desk) => desk.project_id().await,
                                     None => {
                                         let given = project_here.peek().clone();
@@ -1874,6 +1886,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                     }
                                 };
                                 restart_arm.set(false);
+                                // A decision of the table is in the queue only when it got no answer.
+                                let stored = writes.over(&project, super::exports::WRITES_WAIT).await;
+                                if !stored || desk.is_some_and(|desk| desk.holds_alone(dispositions)) {
+                                    crate::toast::push_toast(
+                                        toasts,
+                                        crate::toast::ToastKind::Error,
+                                        project_inspection::ANEW_WAITS,
+                                    );
+                                    return;
+                                }
                                 match clear_onboarding_draft(&folder, &project).await {
                                     Ok(()) => {
                                         run.start_anew();

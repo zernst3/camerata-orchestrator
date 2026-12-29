@@ -370,6 +370,48 @@ fn a_group_decision_waits_for_the_server_through_a_reload() {
     stack.assert_no_model_calls();
 }
 
+/// **Set up a new inspection** throws the draft away. While only the draft has a decision, after a
+/// restart too, the button is held and says why; once the server has the decision it goes, and the
+/// decision is still there.
+#[test]
+fn a_new_set_up_waits_for_a_decision_that_is_not_stored() {
+    const ANEW: &str = "[data-control='start-over']";
+    let held = |held: bool| format!("document.querySelector(\"{ANEW}\")?.disabled === {held}");
+    let stack = open(SAVED);
+    let row = row_in(&stack, COVERED);
+    let waits = screen_says(NOT_STORED);
+    go_to_the_group(&stack);
+    stack.wait_for("the button is there", &held(false));
+    stack.cut_writes(Some("/decisions"));
+    confirm_the_group(&stack);
+    stack.wait_for("it is said", &waits);
+    stack.wait_for("the button is held", &held(true));
+    wait_for_the_draft(&stack);
+    stack.reload();
+    reach(&stack);
+    stack.wait_for("held after a restart", &held(true));
+    stack.wait_text(
+        ".onboard-actionbar",
+        "A decision of yours is not stored yet",
+    );
+
+    stack.cut_writes(None);
+    stack.wait_for("the button opens", &held(false));
+    stack.wait_text(
+        ".onboard-actionbar",
+        "Your earlier inspections and decisions are kept.",
+    );
+    stack.click(ANEW, "Set up a new inspection");
+    stack.click(ANEW, "Confirm: set up a new inspection");
+    stack.wait_for(
+        "the results go",
+        &format!("T.count({}) === 0", js_str(ANEW)),
+    );
+    let kept = on(&stack.store("decisions"), &row);
+    assert_eq!(kept.len(), 1, "the decision is kept: {kept:?}");
+    stack.assert_no_model_calls();
+}
+
 /// The button on the line that reports a decision the server did not take.
 const TAKE_BACK: &str = ".decisions-error [data-control=\"decision-take-back\"]";
 

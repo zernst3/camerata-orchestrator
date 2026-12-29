@@ -276,11 +276,14 @@ fn one_that_cannot_be_stored_says_why_and_keeps_nothing_back() {
     );
     assert!(queue.is_empty(), "nothing goes on by itself");
     assert_eq!(held(&queue).len(), 1);
+    let alone = || queue.draft_alone_has_some(&queue.wanted.borrow());
+    assert!(alone(), "only the draft has it");
     // Decided again it takes the place of the refused one.
     let again = group(DecisionState::Confirmed, &[("d", "")]);
     assert_eq!(queue.in_the_way(&again), None);
     queue.undo_ask(GROUP);
     assert!(held(&queue).is_empty());
+    assert!(!alone());
 }
 
 /// Nothing goes over a decision that waits, and a group decision leaves out a row whose own

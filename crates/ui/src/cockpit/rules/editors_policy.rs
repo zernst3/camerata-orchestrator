@@ -1,5 +1,5 @@
 use super::*;
-use crate::cockpit::kept_forms::use_field;
+use crate::cockpit::kept_forms::{use_field, NotSavedLine};
 
 /// L3 agentic code-review gate editor (R7): a toggle (on/off) and a model selector.
 ///
@@ -225,6 +225,13 @@ pub(in crate::cockpit) fn L3ReviewEditor(project: ProjectView) -> Element {
                     });
                 },
                 if saving() { "Saving\u{2026}" } else { "Save L3 review settings" }
+            }
+            NotSavedLine {
+                when: enabled_field.is_unsaved()
+                    || model_field.is_unsaved()
+                    || on_error_field.is_unsaved()
+                    || fix_rounds_field.is_unsaved()
+                    || tier_field.is_unsaved(),
             }
         }
     }
