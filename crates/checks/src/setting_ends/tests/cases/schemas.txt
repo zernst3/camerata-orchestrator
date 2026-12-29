@@ -15,8 +15,6 @@ A? | z.object({ A: z.string().optional() }).parse(process.env);
 A? | z.object({ A: z.string().nullish() }).parse(process.env);
 A | z.object({ A: z.string().nullable() }).parse(process.env);
 A? | z.object({ A: z.string().default("x") }).parse(process.env);
-A | z.object({ A: z.string().default("") }).parse(process.env);
-A | z.object({ A: z.string().default(make()) }).parse(process.env);
 A? | z.object({ A: z.string().default(3) }).parse(process.env);
 A | z.object({ A: z.string().default() }).parse(process.env);
 A? | z.object({ A: z.string().catch("x") }).parse(process.env);
@@ -86,3 +84,6 @@ A ~NameNotShown | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ se
 A | z.object({ A: z.string() }).partial().parse(process.env);
 # `C`: the field `A` gets another setting.
 A C | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ server: { A: z.string() }, runtimeEnv: { A: process.env.C } });
+# `A?` in both rows: the schema takes it when it is missing.
+A | z.object({ A: z.string().default("") }).parse(process.env);
+A | z.object({ A: z.string().default(make()) }).parse(process.env);

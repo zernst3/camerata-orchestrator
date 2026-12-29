@@ -369,6 +369,26 @@ fn an_old_name_beside_a_new_one_with_the_same_handler_is_silent_while_the_new_on
     assert_eq!(found.differences.len(), 2);
 }
 
+#[test]
+fn a_handler_with_the_same_name_in_another_repository_is_another_handler() {
+    let handled = |name: &str, repo: &str| {
+        let mut end = receives(name);
+        end.handler = Some("ship".to_string());
+        end.repo = repo.to_string();
+        end
+    };
+    let payment = |repo: &str| {
+        let ends = [
+            sends("order.paid"),
+            handled("order.paid", "acme/shop"),
+            handled("payment", repo),
+        ];
+        of(ends.to_vec()).outcomes[2].clone()
+    };
+    assert_eq!(payment("acme/shop"), Outcome::Silent(Silence::SameHandler));
+    assert_eq!(payment("acme/mail"), Outcome::Differs(0));
+}
+
 // ── not compared ─────────────────────────────────────────────────────────────
 
 #[test]

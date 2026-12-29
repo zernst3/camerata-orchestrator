@@ -103,7 +103,6 @@ get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs n
 get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | return get(args.orderId, Math.min(args.nope ?? 5, 5));
 get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | return get(args.orderId, Math.min(args.nope, 5) || 5);
 get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | return get(args.orderId, args.nope instanceof Date);
-get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const id = session.id ?? args.nope; return get(args.orderId, id.x);
 get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const id = session.ok ? args.nope : 1; return get(args.orderId, id.x);
 get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const id = session.ok ? args.orderId : args.nope; return get(id);
 get_order(orderId?); refund_order(amount~, orderId!) => 2 agree | const id = args.orderId || session.id; return get(id);
@@ -180,3 +179,7 @@ get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | const { orderI
 get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | const { more: { deep } } = session; return get(args.orderId, deep);
 get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | args.nope = 1; const { orderId, nope: { deep } } = args; return get(orderId, deep);
 get_order(nope=, orderId!); refund_order(amount~, orderId!) => get_order open: the code sets `nope` itself only on some ways,; 1 agree | if (session.ok) args.nope = 1; const { orderId, nope: { deep } } = args; return get(orderId, deep);
+
+# Wrong today, with what is true.
+# The tool does without the field: the other of the two values is taken first, and an app may not describe it on purpose.
+get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const id = session.id ?? args.nope; return get(args.orderId, id.x);

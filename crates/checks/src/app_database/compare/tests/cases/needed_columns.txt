@@ -25,8 +25,11 @@ left out a.b (needed), in 0002_step.sql:1; 1 of 1 | b int not null references a 
 left out a.b (needed), in 0002_step.sql:1; 1 of 1 | b int not null references a (id) deferrable initially deferred
 left out a.b (needed), in 0002_step.sql:1; 1 of 1 | b my_type not null
 1 of 1 | b timestamp not null default now()
-1 of 1 | b text not null default null
 left out a.b (needed), in 0002_step.sql:1; 1 of 1 | b text, primary key (b)
 left out a.b (needed), in 0002_step.sql:1; 1 of 1 | b text, constraint k primary key (b)
 1 of 1 | b text, unique (b)
 1 of 1 | like z
+
+# Wrong today, with what is true.
+# A new row needs `b`: PostgreSQL refuses one without it, whatever the default says.
+1 of 1 | b text not null default null

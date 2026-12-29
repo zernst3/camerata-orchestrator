@@ -63,7 +63,6 @@ column a.b (never made), read, in 0002_step.sql:1; table n (never made); 4 of 4 
 table n (never made); 4 of 4 | drop table if exists a; create table a (id int primary key, b text, c int);
 column a.c (never made), read, in 0001_step.sql:1; 4 of 4 | create table n (id int primary key);
 column a.c (never made), read, in 0001_step.sql:1; 4 of 4 | create table if not exists n (id int primary key);
-table n (never made); 4 of 4 | create table if not exists a (id int, c int);
 column a.c (never made), read, in 0001_step.sql:1; 4 of 4 | create unlogged table n (id int);
 column a.c (never made), read, in 0001_step.sql:1; table n (never made); 4 of 4 | create temp table n (id int);
 column a.c (never made), read, in 0001_step.sql:1; table n (never made); 4 of 4 | create temporary table n (id int);
@@ -175,3 +174,7 @@ table n (never made); a.c open: it may exist: the statement could; 3 of 4 | /* a
 table n (never made); 4 of 4 | ALTER TABLE A ADD COLUMN C INT;
 column a.c (never made), read, in 0001_step.sql:1; table n (never made); 4 of 4 | create event trigger t on ddl_command_end execute function f();
 column a.c (never made), read, in 0001_step.sql:1; table n (never made); 4 of 4 | create rule r as on insert to a do instead nothing;
+
+# Wrong today, with what is true.
+# `a` keeps the columns it had, so `a.c` is never made.
+table n (never made); 4 of 4 | create table if not exists a (id int, c int);

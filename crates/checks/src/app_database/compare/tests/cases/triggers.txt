@@ -9,8 +9,6 @@ left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before upda
 left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t before delete on a for each row execute function t();
 left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t after insert on a for each row execute function t();
 left out a.b (needed), in 0001_step.sql:1; 1 of 1 | create trigger t instead of insert on a for each row execute function t();
-1 of 1 | create trigger t before insert on a for each statement execute function t();
-1 of 1 | create trigger t before insert on a execute function t();
 1 of 1 | create trigger t before insert on a for each row when (new.b is null) execute function t();
 1 of 1 | create trigger t before insert on a for each row when (new.id > 1) execute function t();
 1 of 1 | create or replace trigger t before insert on public.a for each row execute function public.t();
@@ -58,6 +56,11 @@ a.b open: a trigger that runs `t` may; 0 of 1 | create trigger t before insert o
 1 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin alter table a disable trigger t; alter table a enable trigger t; end $$;
 a.b open: a trigger that runs `t` may; 0 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin alter trigger t on a rename to t2; end $$; drop trigger t2 on a;
 a open: it may be gone: a statement; 0 of 1 | create trigger t before insert on a for each row execute function t(); do $$ begin alter table a rename to a2; end $$;
+
+# Wrong today, with what is true.
+# Both rows: the trigger runs once for the statement and fills nothing, so a new row needs `b`.
+1 of 1 | create trigger t before insert on a for each statement execute function t();
+1 of 1 | create trigger t before insert on a execute function t();
 
 # Without it.
 1 of 1 | create function t() returns trigger language plpgsql as $f$ begin new.b := 'x'; return new; end $f$; create trigger t before insert on a for each row execute function t();
