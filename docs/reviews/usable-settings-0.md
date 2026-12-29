@@ -90,10 +90,12 @@ Still no verdict.
 | | Start | `d2358daf7` | `3520d7bd3` |
 |---|---|---|---|
 | Reported for certain, of 24 | 0 | 6 | 6 |
-| Can't tell, or left to a person | 11 | 8 | 10 |
-| Passed over without a word | 13 | 10 | 8 |
+| Can't tell, or left to a person | 11 | 7 | 9 |
+| Passed over without a word | 13 | 11 | 9 |
 | False reports | 0 | 0 | 0 |
 | Can't tell on the 5 unchanged apps, as the program counts | 34 | 7 | 9 |
+
+The faults of the last two columns were matched to the lines of the program one by one, with the place of each. That gives 7 and 11 for `d2358daf7`, where the second look above says 8 and 10.
 
 On three further apps, with 11 other faults: 5 certain (3 before), 5 can't tell, 1 passed over, no false report.
 
@@ -103,8 +105,8 @@ On three further apps, with 11 other faults: 5 certain (3 before), 5 can't tell,
 
 **Why faults are still passed over without a word:**
 
-12. **A package with the same first word.** A name that a file gives to the app gets no line when its first word is also a word in the name of an installed package. This is meant for packages that read their own settings. But the name of the app itself is often such a word, because it has packages of its own family (`shop` and `shop-language-data`), and then it holds for every setting of the app. This alone hides 4 of the 8. The example file shows how to do it: there the same case is left to a person, with "an installed package may read it by itself". The name of the project itself should not count at all.
+12. **A package with the same first word.** A name that a file gives to the app gets no line when its first word is also a word in the name of an installed package. This is meant for packages that read their own settings. But the name of the app itself is often such a word, because it has packages of its own family (`shop` and `shop-language-data`), and then it holds for every setting of the app. This alone hides 4 of the 9. The example file shows how to do it: there the same case is left to a person, with "an installed package may read it by itself". The name of the project itself should not count at all.
 13. **A README with one or two names** is only looked at for a mistake in the spelling. Another word in the name (`DB_URL` for `DATABASE_URL`) gets no line there, while a list of three names gets one.
-14. **A setting that is renamed in the code**, with the example still on the old name, is passed over when the old name also stands in the code as a field or a constant.
+14. **A setting that is renamed in the code**, with the example still on the old name, is passed over when the old name also stands in the code as a field or a constant. This hides 3 of the 9.
 
 Schedules are as they were: cron files are not read, and no line says so.
