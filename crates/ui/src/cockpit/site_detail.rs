@@ -35,6 +35,7 @@ use camerata_ui_core::edits::{
     DetailAction, DetailContext, DetailMode, DetailUndo, DetailWrite, FieldState, LineAction,
     LineTone, Snippet, SplitChoice, ThrowOutChoice, UndoAction, SPLIT_NEW_VALUE,
 };
+use camerata_ui_core::tree::word_help::{flags_hover, stage1_hover, stage2_hover};
 use camerata_ui_core::tree::{file_line, is_outlier, kind_tag_of, severity_badge, severity_label};
 use camerata_ui_core::triage::TriageState;
 use dioxus::prelude::*;
@@ -432,13 +433,13 @@ pub(crate) fn SiteDetailView(
             if let Some(text) = stage1 {
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Stage 1" }
-                    span { class: "site-detail-value", "{text}" }
+                    span { class: "site-detail-value", title: "{stage1_hover(&row)}", "{text}" }
                 }
             }
             if let Some(text) = stage2 {
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Stage 2" }
-                    span { class: "site-detail-value", "{text}" }
+                    span { class: "site-detail-value", title: "{stage2_hover(&row)}", "{text}" }
                 }
             }
             if let Some(text) = flagged {
@@ -532,7 +533,9 @@ pub(crate) fn SiteDetailView(
             if !row.review_flags.is_empty() {
                 p { class: "site-detail-line site-detail-flags",
                     span { class: "site-detail-label", "Wording flags" }
-                    span { class: "site-detail-value", "{row.review_flags.join(\"; \")}" }
+                    span { class: "site-detail-value", title: "{flags_hover(&row.review_flags)}",
+                        "{row.review_flags.join(\"; \")}"
+                    }
                 }
             }
 

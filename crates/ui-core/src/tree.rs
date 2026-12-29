@@ -35,13 +35,13 @@ pub mod table;
 pub mod timing;
 pub mod unshown;
 pub mod views;
+pub mod word_help;
 
 use camerata_api_types::audit::FindingKind;
 use camerata_api_types::decisions::DecisionState;
-use camerata_api_types::review::{
-    EscalationReason, EscalationState, OutlierReason, PossibleFalsePositive,
-};
+use camerata_api_types::review::{EscalationState, OutlierReason, PossibleFalsePositive};
 use camerata_api_types::review_view::{Marker, NodeCountsView, SamePlaceView, SiteRow, TreeLevel};
+use camerata_api_types::triage_words::{capitalised, marker_sentence, Stage1Answer};
 
 // ── What a screen is showing ──────────────────────────────────────────────────────────────
 
@@ -277,10 +277,7 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
             Marker::Held => Chip {
                 class: "mark-held",
                 label: "\u{1f512} held".to_string(),
-                tip: row.held.map_or_else(
-                    || "Held from export until it is decided.".to_string(),
-                    |h| format!("Held from export: {}. Decide it to release.", h.phrase()),
-                ),
+                tip: word_help::held_tip(row),
             },
             Marker::Escalated => Chip {
                 class: if over {
@@ -289,7 +286,7 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                     "mark-esc"
                 },
                 label: if over { "ESC over" } else { "ESC" }.to_string(),
-                tip: escalation_tip(row, over),
+                tip: word_help::escalation_tip(row, over),
             },
             Marker::OverBudget => {
                 if row.markers.contains(&Marker::Escalated) {
@@ -298,25 +295,20 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                 Chip {
                     class: "mark-over",
                     label: "over".to_string(),
-                    tip: "Past the escalation budget, for a reason that may exceed it.".to_string(),
+                    tip: marker_sentence(Marker::OverBudget).to_string(),
                 }
             }
             Marker::Candidate => Chip {
                 class: "mark-cand",
                 label: "candidate".to_string(),
-                tip: "The group reviewer wanted this escalated; it is below the line.".to_string(),
+                tip: marker_sentence(Marker::Candidate).to_string(),
             },
             Marker::Outlier => {
                 let reason = row.stage2.as_ref().and_then(|s| s.outlier_reason);
                 Chip {
                     class: "mark-outlier",
                     label: reason.map_or("outlier", outlier_phrase).to_string(),
-                    tip: row
-                        .stage2
-                        .as_ref()
-                        .map(|s| s.outlier_why.clone())
-                        .filter(|w| !w.is_empty())
-                        .unwrap_or_else(|| "Does not share its rule group's cause.".to_string()),
+                    tip: word_help::outlier_tip(row),
                 }
             }
             Marker::NewSinceDecision => {
@@ -331,15 +323,13 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                         || "\u{25cf} new since decision".to_string(),
                         |d| format!("\u{25cf} new since {d}"),
                     ),
-                    tip: row
-                        .new_since_decision
-                        .as_ref()
-                        .map_or_else(String::new, |n| {
-                            format!(
-                            "A member the group decision did not cover ({} others were covered).",
-                            n.covered
-                        )
-                        }),
+                    tip: marker_sentence(Marker::NewSinceDecision).to_string()
+                        + &row
+                            .new_since_decision
+                            .as_ref()
+                            .map_or_else(String::new, |n| {
+                                format!("\nThe group decision covers {} other rows.", n.covered)
+                            }),
                 }
             }
             Marker::Stale => {
@@ -350,14 +340,13 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                 Chip {
                     class: "mark-stale",
                     label: was.unwrap_or_else(|| "stale edit".to_string()),
-                    tip: "An earlier decision or edit no longer applies. It is shown beside the row and nothing was applied."
-                        .to_string(),
+                    tip: marker_sentence(Marker::Stale).to_string(),
                 }
             }
             Marker::Moved if row.moved_from.as_ref().is_some_and(|m| m.calls.is_some()) => Chip {
                 class: "mark-moved",
                 label: "calls changed".to_string(),
-                tip: "The row is about all calls of one kind, and they are not the ones of the earlier inspection any more."
+                tip: "This row is about all calls of one kind and they changed since the earlier inspection, so look at the new ones."
                     .to_string(),
             },
             Marker::Moved => Chip {
@@ -367,7 +356,7 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                     .as_ref()
                     .and_then(|m| m.line)
                     .map_or_else(|| "moved".to_string(), |l| format!("moved, was line {l}")),
-                tip: "The code moved; the row has a new key.".to_string(),
+                tip: marker_sentence(Marker::Moved).to_string(),
             },
             Marker::PossibleDuplicate => Chip {
                 class: "mark-dup",
@@ -387,15 +376,16 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                         || "carried".to_string(),
                         |b| format!("carried by {} at {}:{}", b.rule_id, base_name(&b.path), b.line),
                     ),
-                    tip: by.map_or_else(String::new, |b| {
-                        format!("Carried by {} at {}:{}. ", b.rule_id, b.path, b.line)
-                    }) + "Another row at this place carries this rule. It is decided there unless you decide this rule alone.",
+                    tip: marker_sentence(Marker::Carried).to_string()
+                        + &by.map_or_else(String::new, |b| {
+                            format!("\nCarried by {} at {}:{}.", b.rule_id, b.path, b.line)
+                        }),
                 }
             }
             Marker::Edited => Chip {
                 class: "mark-edited",
                 label: "\u{270e} edited".to_string(),
-                tip: "The reviewer changed a field of this row.".to_string(),
+                tip: marker_sentence(Marker::Edited).to_string(),
             },
         };
         chips.push(chip);
@@ -406,7 +396,7 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
 /// The hover text of the Possible false positive chip: every reason the engine has, as its
 /// sentence, and what the flag does not do.
 pub fn possible_false_positive_tip(row: &SiteRow) -> String {
-    let mut parts = vec!["The engine has reasons to doubt this row.".to_string()];
+    let mut parts = vec![marker_sentence(Marker::PossibleFalsePositive).to_string()];
     parts.extend(
         row.possible_false_positive
             .as_ref()
@@ -419,7 +409,7 @@ pub fn possible_false_positive_tip(row: &SiteRow) -> String {
 /// The hover text of the Possible duplicate chip: the engine's link, the other causes at this
 /// place, and what the hint does not do.
 pub fn possible_duplicate_tip(row: &SiteRow) -> String {
-    let mut parts = Vec::new();
+    let mut parts = vec![marker_sentence(Marker::PossibleDuplicate).to_string()];
     if let Some(d) = row.possible_duplicate_of.as_ref() {
         parts.push(format!(
             "The engine linked it to {} at {}:{}. {}",
@@ -436,32 +426,13 @@ pub fn possible_duplicate_tip(row: &SiteRow) -> String {
                 .join("; ")
         ));
     }
-    parts.push(
-        "It may be the same problem found twice. It stays a problem until you rule on it."
-            .to_string(),
-    );
+    parts.push("It stays a problem until you rule on it.".to_string());
     parts.join(" ")
 }
 
-fn escalation_tip(row: &SiteRow, over: bool) -> String {
-    let reason = row
-        .stage2
-        .as_ref()
-        .and_then(|s| s.reason)
-        .map(EscalationReason::phrase);
-    let rank = row.stage2.as_ref().and_then(|s| s.global_rank);
-    let mut tip = String::from("In the escalation queue");
-    if let Some(r) = reason {
-        tip.push_str(&format!(" for {r}"));
-    }
-    if let Some(n) = rank {
-        tip.push_str(&format!(", rank {n}"));
-    }
-    if over {
-        tip.push_str(", past the budget");
-    }
-    tip.push('.');
-    tip
+/// The row's place on the escalation list, when it has one.
+fn escalation_rank_of(row: &SiteRow) -> Option<u32> {
+    row.stage2.as_ref().and_then(|s| s.global_rank)
 }
 
 /// The Markers column of a row: at most two chips, the rest folded into `+N` with a tooltip
@@ -481,13 +452,13 @@ impl MarkerCell {
         (!self.folded.is_empty()).then(|| format!("+{}", self.folded.len()))
     }
 
-    /// The folded chips' labels, one per line, for the `+N` tooltip.
+    /// The folded chips' own hover texts, for the `+N` tooltip.
     pub fn fold_tip(&self) -> String {
         self.folded
             .iter()
-            .map(|c| c.label.as_str())
+            .map(Chip::hover)
             .collect::<Vec<_>>()
-            .join("\n")
+            .join("\n\n")
     }
 }
 
@@ -526,12 +497,11 @@ pub fn severity_badge(severity: &str) -> &'static str {
 /// The Stage 1 column: whether stage 1 judged the finding real as one letter, then the effort.
 /// `Y low`, `N`, `? high`; `unread` when stage 1 did not read the site.
 pub fn stage1_cell(row: &SiteRow) -> String {
-    let letter = match row.stage1.real.as_str() {
-        "yes" => "Y",
-        "no" => "N",
-        "unclear" => "?",
-        _ => return "unread".to_string(),
-    };
+    let answer = Stage1Answer::of(&row.stage1.real);
+    let letter = answer.mark();
+    if answer == Stage1Answer::Unread {
+        return letter.to_string();
+    }
     match row.stage1.effort.as_deref().filter(|e| !e.is_empty()) {
         Some(effort) => format!("{letter} {effort}"),
         None => letter.to_string(),
@@ -546,20 +516,12 @@ pub fn stage2_cell(row: &SiteRow) -> String {
     };
     if s.state != EscalationState::NotACandidate {
         if let Some(reason) = s.reason {
-            return capitalize(reason.phrase());
+            return capitalised(reason.phrase());
         }
     }
     s.outlier_reason
-        .map(|r| capitalize(outlier_phrase(r)))
+        .map(|r| capitalised(outlier_phrase(r)))
         .unwrap_or_default()
-}
-
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
 }
 
 /// How the Decision column draws its cell.

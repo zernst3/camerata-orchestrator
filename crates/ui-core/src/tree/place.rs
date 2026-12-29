@@ -28,17 +28,15 @@ pub fn also_match_chip(row: &SiteRow) -> Option<Chip> {
     Some(Chip {
         class: "mark-also",
         label: format!("+{n} also match"),
-        tip: row
-            .carries
-            .iter()
-            .map(|c| {
+        tip: std::iter::once(camerata_api_types::triage_words::ALSO_MATCH.to_string())
+            .chain(row.carries.iter().map(|c| {
                 format!(
                     "{} ({}, {})",
                     c.rule_id,
                     c.severity,
                     kind_tag(c.kind.as_ref())
                 )
-            })
+            }))
             .collect::<Vec<_>>()
             .join("\n"),
     })
@@ -897,7 +895,8 @@ mod tests {
         assert_eq!(chip.class, "mark-also");
         assert_eq!(
             chip.tip,
-            "SEC-1 (high, defect)\nSEC-2 (medium, defect)\nSEC-3 (low, defect)"
+            "Other rules found something at this place too, so a decision here can cover them as \
+             well.\nSEC-1 (high, defect)\nSEC-2 (medium, defect)\nSEC-3 (low, defect)"
         );
         let mut alone = row;
         alone.carries.clear();
