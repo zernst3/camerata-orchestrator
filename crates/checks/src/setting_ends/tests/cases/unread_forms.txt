@@ -1,0 +1,25 @@
+A file that may read any setting in a form that isn't read yet (`~`), or `-`.
+
+~ | src/b.ts: import { ConfigService } from "@nestjs/config";
+~ | src/b.ts: config.getOrThrow("A");
+- | src/b.ts: config.get("A");
+~ | src/b.ts: import { A } from "$env/static/private";
+~ | src/b.js: import { env } from "$env/dynamic/private";
+~ | a.py: os.environ["A"]
+~ | a.py: os.getenv("A")
+~ | a.py: class S(BaseSettings): pass
+- | a.py: print("A")
+~ | a.go: os.Getenv("A")
+~ | a.go: os.LookupEnv("A")
+~ | a.go: os.Environ()
+~ | a.go: envconfig.Process("", &s)
+~ | a.go: viper.Get("a")
+- | a.go: fmt.Println("A")
+~ | a.vue: process.env.A
+~ | a.vue: import.meta.env.A
+~ | a.svelte: import { A } from "$env/static/public";
+~ | a.svelte: import.meta.env.A
+~ | a.astro: import.meta.env.A
+- | a.astro: const a = 1;
+- | a.md: process.env.A
+- | node_modules/x/a.py: os.environ["A"]

@@ -1,0 +1,497 @@
+Small apps and all that is said of their settings: how many of each kind, the names that are nearly one, what is left
+open with its reason, names that nothing uses, and files that aren't read.
+
+=== GOOD the example names it
+--- .env.example
+SHOP_KEY=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 agree
+
+=== GOOD a comment of the example names it
+--- .env.example
+# SHOP_KEY=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 agree
+
+=== BAD the example has another spelling
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== BAD the example has a longer name
+--- .env.example
+SHOP_API_KEY=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_API_KEY @ .env.example:1
+not used: SHOP_API_KEY @ .env.example:1
+
+=== OPEN another spelling stands in a comment only
+--- .env.example
+# SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 open
+not compared: SHOP_KEY: nothing in the files sets it, and a host may
+
+=== OPEN both spellings are used
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY); send(process.env.SHOP_KYE);
+--- expected
+1 agree, 1 open
+not compared: SHOP_KEY: nothing in the files sets it, and a host may
+
+=== OPEN the other spelling is used in another language
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- jobs/b.rb
+ENV["SHOP_KYE"]
+--- expected
+1 open
+not compared: SHOP_KEY: nothing in the files sets it, and a host may
+
+=== OPEN two names of the example are near
+--- .env.example
+SHOP_KYE=
+SHOPKEY=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 open
+not compared: SHOP_KEY: an example file names a similar setting, and no file we read uses it
+similar: SHOPKEY @ .env.example:2
+not used: SHOP_KYE @ .env.example:1
+not used: SHOPKEY @ .env.example:2
+
+=== OPEN two names of the code are near
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY, process.env.SHOPKYE);
+--- expected
+2 open
+not compared: SHOPKYE: an example file names a similar setting, and no file we read uses it
+not compared: SHOP_KEY: an example file names a similar setting, and no file we read uses it
+similar: SHOP_KYE @ .env.example:1
+similar: SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== BAD two names of the code are near, and one is given
+--- .env.example
+SHOP_KYE=
+SHOPKYE=
+--- src/a.ts
+send(process.env.SHOP_KEY, process.env.SHOPKYE);
+--- expected
+1 agree, 1 other name
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== BAD a near name of the code that a tool sets doesn't count
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- .env.example
+SHOP_NODE_ENV=
+--- src/a.ts
+send(process.env.NODE_ENV, process.env.SHOP_NODE_EVN);
+--- expected
+1 given, 1 other name
+other name: SHOP_NODE_EVN @ src/a.ts:1 and SHOP_NODE_ENV @ .env.example:1
+not used: SHOP_NODE_ENV @ .env.example:1
+
+=== OPEN the code sets it itself
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+process.env.SHOP_KEY = read(); send(process.env.SHOP_KEY);
+--- expected
+1 open
+not compared: SHOP_KEY: the code or another file may set it
+similar: SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== GOOD the code sets it itself and nothing is near
+--- .env.example
+OTHER=
+--- src/a.ts
+process.env.SHOP_KEY = read(); send(process.env.SHOP_KEY);
+--- expected
+1 agree
+not used: OTHER @ .env.example:1
+
+=== OPEN a script may set it
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- start.sh
+export SHOP_KEY=1
+--- expected
+1 open
+not compared: SHOP_KEY: the code or another file may set it
+similar: SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== OPEN a script may set it and nothing is near
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- start.sh
+export SHOP_KEY=1
+--- expected
+1 open
+not compared: SHOP_KEY: the code or another file may set it
+not used: OTHER @ .env.example:1
+
+=== OPEN a part isn't read
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY); send(process.env[name]);
+--- expected
+1 open
+not compared: SHOP_KEY: a part that is not read may use or set the name
+similar: SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+not read: src/a.ts:1: the code puts the name together while it runs
+
+=== OPEN a file breaks off
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- src/b.ts
+export function b( { [ (
+--- expected
+1 open
+not compared: SHOP_KEY: a part that is not read may use or set the name
+similar: SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+not read: src/b.ts:1: a file, or a part of it, could not be read
+
+=== OPEN nothing sets it
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 open
+not compared: SHOP_KEY: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== GOOD nothing sets it and the code can do without
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.SHOP_KEY ?? "x");
+--- expected
+1 not needed
+not used: OTHER @ .env.example:1
+
+=== OPEN the code can do without in one place only
+--- .env.example
+OTHER=
+--- src/a.ts
+send(process.env.SHOP_KEY ?? "x"); send(process.env.SHOP_KEY);
+--- expected
+1 open
+not compared: SHOP_KEY: nothing in the files sets it, and a host may
+not used: OTHER @ .env.example:1
+
+=== BAD the code can do without, but the example has another spelling
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY ?? "x");
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== OPEN no file names the settings
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 not stated
+
+=== OPEN a compose file could name it
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- compose.yml
+services:
+  db:
+    image: postgres
+--- expected
+1 open
+not compared: SHOP_KEY: nothing in the files sets it, and a host may
+
+=== BAD each package has its own example
+--- web/package.json
+{}
+--- web/.env.example
+SHOP_KYE=
+--- web/src/a.ts
+send(process.env.SHOP_KEY);
+--- api/package.json
+{}
+--- api/.env.example
+SHOP_KEY=
+--- api/src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 agree, 1 other name
+other name: SHOP_KEY @ web/src/a.ts:1 and SHOP_KYE @ web/.env.example:1
+not used: SHOP_KYE @ web/.env.example:1
+
+=== OPEN only the example of another package names it
+--- web/package.json
+{}
+--- web/.env.example
+OTHER=
+--- web/src/a.ts
+send(process.env.SHOP_KEY);
+--- api/package.json
+{}
+--- api/.env.example
+SHOP_KEY=
+--- api/src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 agree, 1 open
+not compared: SHOP_KEY: only an example file of another part of the repo names it
+not used: OTHER @ web/.env.example:1
+
+=== OPEN the example around the package has another spelling
+--- package.json
+{}
+--- .env.example
+SHOP_KYE=
+--- web/package.json
+{}
+--- web/src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 open
+not compared: SHOP_KEY: an example file names a similar setting, and no file we read uses it
+similar: SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== OPEN the example around the package names it
+--- package.json
+{}
+--- .env.example
+SHOP_KEY=
+--- web/package.json
+{}
+--- web/src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 not stated
+
+=== OPEN the example of a package beside it is no partner
+--- web/package.json
+{}
+--- web/src/a.ts
+send(process.env.SHOP_KEY);
+--- api/package.json
+{}
+--- api/.env.example
+SHOP_KYE=
+--- expected
+1 not stated
+not used: SHOP_KYE @ api/.env.example:1
+
+=== BAD two packages read the wrong name, each counts for itself
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- web/package.json
+{}
+--- web/src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 other name, 1 open
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_KYE @ .env.example:1
+not compared: SHOP_KEY: an example file names a similar setting, and no file we read uses it
+similar: SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== GOOD the example and the code end their lines as Windows does
+--- .env.example
+SHOP_KEY=<CR>
+OTHER_KEY=<CR>
+--- src/a.ts
+send(process.env.SHOP_KEY);<CR>
+send(process.env.OTHER_KEY);<CR>
+--- expected
+2 agree
+
+=== BAD the example and the code end their lines as Windows does
+--- .env.example
+SHOP_KYE=<CR>
+OTHER_KEY=<CR>
+--- src/a.ts
+send(process.env.OTHER_KEY);<CR>
+send(process.env.SHOP_KEY);<CR>
+--- expected
+1 agree, 1 other name
+other name: SHOP_KEY @ src/a.ts:2 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== BAD a very long line before it
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+const text = "<LONG>"; send(process.env.SHOP_KEY);
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== BAD names that aren't English
+--- .env.example
+SCHLUESSEL_BUECHER=
+--- src/größe.ts
+const schlüssel = process.env.SCHLUESSEL_BUCEHER;
+--- expected
+1 other name
+other name: SCHLUESSEL_BUCEHER @ src/größe.ts:1 and SCHLUESSEL_BUECHER @ .env.example:1
+not used: SCHLUESSEL_BUECHER @ .env.example:1
+
+=== BAD read through a helper in another file
+--- .env.example
+SHOP_KYE=
+--- src/need.ts
+export const need = (name: string) => { const value = process.env[name]; if (!value) throw new Error(name); return value; };
+--- src/a.ts
+import { need as get } from "./need";
+send(get("SHOP_KEY"));
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:2 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== GOOD read through a helper in another file
+--- .env.example
+SHOP_KEY=
+--- src/need.ts
+export const need = (name: string) => { const value = process.env[name]; if (!value) throw new Error(name); return value; };
+--- src/a.ts
+import { need as get } from "./need";
+send(get("SHOP_KEY"));
+--- expected
+1 agree
+
+=== BAD read through an object of another file
+--- .env.example
+SHOP_KYE=
+--- src/env.ts
+export const env = process.env;
+--- src/a.ts
+import { env as settings } from "./env";
+send(settings.SHOP_KEY);
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:2 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== BAD a schema in another file
+--- .env.example
+SHOP_KYE=
+--- src/fields.ts
+import { z } from "zod";
+export const fields = z.object({ SHOP_KEY: z.string() });
+--- src/env.ts
+import { fields } from "./fields";
+export const env = fields.parse(process.env);
+--- expected
+1 other name
+other name: SHOP_KEY @ src/fields.ts:2 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== WRONG TODAY only a test reads the other spelling, and the app itself doesn't
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- src/a.test.ts
+expect(process.env.SHOP_KYE);
+--- expected
+1 open
+not compared: SHOP_KEY: nothing in the files sets it, and a host may
+
+=== BAD the text for people alone names the other spelling
+--- .env.example
+SHOP_KYE=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- README.md
+Set SHOP_KYE first.
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== BAD the settings of a person name the other spelling too
+--- .env.example
+SHOP_KYE=
+--- .env.local
+SHOP_KYE=1
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+
+=== OPEN a file for the host names the other spelling
+--- .env.example
+SHOP_KYE=
+--- turbo.json
+{ "globalEnv": ["SHOP_KYE"] }
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 open
+not compared: SHOP_KEY: nothing in the files sets it, and a host may
+
+=== OPEN an example without an end
+--- .env.example
+SHOP_KYE="1
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 open
+not compared: SHOP_KEY: a part that is not read may use or set the name
+similar: SHOP_KYE @ .env.example:1
+not used: SHOP_KYE @ .env.example:1
+not read: .env.example:1: a value in the example file has no end
+
+=== WRONG TODAY a mark at the start hides the first name, and the setting counts as misspelled
+--- .env.example
+<BOM>SHOP_KEY=
+SHOP_KEYS=
+--- src/a.ts
+send(process.env.SHOP_KEY);
+--- expected
+1 other name
+other name: SHOP_KEY @ src/a.ts:1 and SHOP_KEYS @ .env.example:2
+not used: SHOP_KEYS @ .env.example:2

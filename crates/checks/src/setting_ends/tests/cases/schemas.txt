@@ -1,0 +1,88 @@
+A schema of zod that all settings are given to, or a list of `createEnv`. What it names is read there. `A?`: the schema
+takes it when it is missing. `z` is imported from zod.
+
+A | z.object({ A: z.string() }).parse(process.env);
+A | z.object({ A: z.string() }).safeParse(process.env);
+A | await z.object({ A: z.string() }).parseAsync(process.env);
+A | await z.object({ A: z.string() }).safeParseAsync(process.env);
+~HandedOnWhole | z.object({ A: z.string() }).decode(process.env);
+~HandedOnWhole | z.object({ A: z.string() }).check(process.env);
+A | z.strictObject({ A: z.string() }).parse(process.env);
+A | z.looseObject({ A: z.string() }).parse(process.env);
+~HandedOnWhole | z.record({ A: z.string() }).parse(process.env);
+~HandedOnWhole | z.union([z.object({ A: z.string() })]).parse(process.env);
+A? | z.object({ A: z.string().optional() }).parse(process.env);
+A? | z.object({ A: z.string().nullish() }).parse(process.env);
+A | z.object({ A: z.string().nullable() }).parse(process.env);
+A? | z.object({ A: z.string().default("x") }).parse(process.env);
+A | z.object({ A: z.string().default("") }).parse(process.env);
+A | z.object({ A: z.string().default(make()) }).parse(process.env);
+A? | z.object({ A: z.string().default(3) }).parse(process.env);
+A | z.object({ A: z.string().default() }).parse(process.env);
+A? | z.object({ A: z.string().catch("x") }).parse(process.env);
+A? | z.object({ A: z.string().prefault("x") }).parse(process.env);
+A? | z.object({ A: z.string().min(1).optional().describe("the key") }).parse(process.env);
+A? | z.object({ A: z.optional(z.string()) }).parse(process.env);
+A | z.object({ A: z.coerce.number() }).parse(process.env);
+A? | z.object({ A: z.coerce.number().default(3) }).parse(process.env);
+A | z.object({ A: other() }).parse(process.env);
+A | z.object({ A: other }).parse(process.env);
+A | z.object({ "A": z.string() }).parse(process.env);
+~HandedOnWhole | z.object({ [name]: z.string() }).parse(process.env);
+~HandedOnWhole | z.object({ A }).parse(process.env);
+~HandedOnWhole | z.object({ ...more, A: z.string() }).parse(process.env);
+~HandedOnWhole | z.object(more).parse(process.env);
+~HandedOnWhole | z.object().parse(process.env);
+- | z.object({}).parse(process.env);
+- | z.object({ a: z.string() }).parse(process.env);
+A C | z.object({ A: z.string(), C: z.string() }).parse(process.env);
+A C | z.object({ A: z.string() }).extend({ C: z.string() }).parse(process.env);
+A C | z.object({ A: z.string() }).safeExtend({ C: z.string() }).parse(process.env);
+A? | z.object({ A: z.string() }).extend({ A: z.string().optional() }).parse(process.env);
+A | z.object({ A: z.string().optional() }).extend({ A: z.string() }).parse(process.env);
+C A? | z.object({ A: z.string(), C: z.string() }).extend({ A: z.string().optional() }).parse(process.env);
+~HandedOnWhole | z.object({ A: z.string() }).extend(more).parse(process.env);
+A C | z.object({ A: z.string() }).merge(z.object({ C: z.string() })).parse(process.env);
+~HandedOnWhole | z.object({ A: z.string() }).merge(more).parse(process.env);
+A C? | z.object({ A: z.string() }).extend({ C: z.string() }).extend({ C: z.string().optional() }).parse(process.env);
+~HandedOnWhole | z.object({ A: z.string() }).pick({ A: true }).parse(process.env);
+~HandedOnWhole | z.object({ A: z.string() }).omit({ A: true }).parse(process.env);
+A | z.object({ A: z.string() }).strict().parse(process.env);
+A | z.object({ A: z.string() }).passthrough().parse(process.env);
+A | z.object({ A: z.string() }).refine((all) => all.A).parse(process.env);
+A | z.object({ A: z.string() }).transform((all) => all.A).parse(process.env);
+A | z.object({ A: z.string() }).superRefine(check).parse(process.env);
+~HandedOnWhole | z.object({ A: z.string() }).unknown().parse(process.env);
+A | const all = z.object({ A: z.string() }); export const env = all.parse(process.env);
+A? | const text = z.string().optional(); z.object({ A: text }).parse(process.env);
+A | const fields = { A: z.string() }; z.object(fields).parse(process.env);
+~HandedOnWhole | const all = z.object({ A: z.string() }); check(all, process.env);
+A | const all = z.object({ A: z.string() }); all.parse({ ...process.env });
+A | const all = z.object({ A: z.string() }); all.parse({ A: process.env.A });
+- | const all = z.object({ A: z.string() }); all.parse(read());
+A | const all = z.object({ A: z.string() }); const env = process.env; all.parse(env);
+~HandedOnWhole | const { parse } = z.object({ A: z.string() }); parse(process.env);
+~HandedOnWhole | const y = other; y.object({ A: y.string() }).parse(process.env);
+~HandedOnWhole | import * as y from "yup"; y.object({ A: y.string() }).parse(process.env);
+A | import { object, string } from "zod"; object({ A: string() }).parse(process.env);
+A | import * as v from "zod/v4"; v.object({ A: v.string() }).parse(process.env);
+~HandedOnWhole | import * as v from "zodiac"; v.object({ A: v.string() }).parse(process.env);
+~HandedOnWhole | JSON.parse(process.env);
+A | JSON.parse(process.env.A);
+A | import { createEnv } from "@t3-oss/env-core"; createEnv({ server: { A: z.string() }, runtimeEnv: process.env });
+A | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ client: { A: z.string() }, runtimeEnv: { A: process.env.A } });
+A? | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ shared: { A: z.string().optional() }, runtimeEnv: { A: process.env.A } });
+C A | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ server: { C: z.string() }, runtimeEnv: { A: process.env.A } });
+A? A | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ server: { A: z.string().optional() }, runtimeEnv: { A: process.env.A }, other: [process.env.A] });
+A ~NameNotShown | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ server: { ...more }, runtimeEnv: { A: process.env.A } });
+~NameNotShown | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ server: more, runtimeEnv: process.env });
+- | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ runtimeEnv: process.env });
+~NameNotShown | import { createEnv } from "@t3-oss/env-nextjs"; createEnv(more);
+~NameNotShown | import { createEnv } from "@t3-oss/env-nextjs"; createEnv();
+~HandedOnWhole | import { createEnv } from "other"; createEnv({ server: { A: z.string() }, runtimeEnv: process.env });
+
+# Wrong today, with what is true.
+# `A?`: after `partial` every field may be missing.
+A | z.object({ A: z.string() }).partial().parse(process.env);
+# `C`: the field `A` gets another setting.
+A C | import { createEnv } from "@t3-oss/env-nextjs"; createEnv({ server: { A: z.string() }, runtimeEnv: { A: process.env.C } });

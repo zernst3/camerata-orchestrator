@@ -1,5 +1,6 @@
 //! Each planted fault has a correct twin, and each doubt ends as "not compared" with its reason.
 
+mod cases;
 mod code_shapes;
 mod differences;
 mod example_files;

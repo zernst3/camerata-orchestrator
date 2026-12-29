@@ -1,0 +1,41 @@
+What stands under `environment` of a service that is built here, and the names it gives. A name counts only with a value
+of its own: `${A}` hands on what somebody else has to set.
+
+A:5 | A: 1
+A:5 | A: "1"
+- | A:
+- | A: ""
+- | A: ''
+- | A: # later
+A:5 | A: 1 # the key
+- | A: ${A}
+- | A: $A
+- | A: x-${B}
+A:5 | A: ${A:-1}
+- | A: ${A:-}
+- | A: ${A:-$B}
+- | A: ${A:-${B}}
+- | A: ${A:?missing}
+A:5 | "A": 1
+A:5 | 'A': 1
+- | a: 1
+A:5 B:6 | A: 1<NL>B: 2
+A:5 B:8 | A: 1<NL><NL># more<NL>B: 2
+A:5 | A: 1<NL>B: ${B}
+A:5 | - A=1
+A:5 | - "A=1"
+A:5 | - 'A=1'
+- | - A=
+- | - A
+- | - A=${A}
+A:5 | - A=${A:-1}
+A:5 | - A=1 # the key
+A:5 B:6 | - A=1<NL>- B=2
+- | - A: 1
+- | <<: *all
+A:6 | <<: *all<NL>A: 1
+- | { A: 1 }
+
+# Wrong today, with what is true.
+# `A:5`: it has a value of its own, as with `:-`.
+- | A: ${A-1}

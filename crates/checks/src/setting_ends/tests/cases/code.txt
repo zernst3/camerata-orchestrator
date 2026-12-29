@@ -1,0 +1,124 @@
+One line of `src/a.ts` and what is read from it. `A` is a setting that is needed, `A?` one the code can do without,
+`=A` one that the code sets, `~...` something that may use or set any name.
+
+A | process.env.A
+A | process.env["A"]
+A | process.env['A']
+~NameNotShown | process.env[`A`]
+A | globalThis.process.env.A
+A | global.process.env.A
+A | window.process.env.A
+A | import.meta.env.A
+A | Bun.env.A
+A | Deno.env.get("A")
+~NameNotShown | Deno.env.get(`A`)
+A? | Deno.env.get("A") ?? "x"
+~NameNotShown | Deno.env.get(name)
+=A | Deno.env.set("A", "1")
+~WritesNotShown | Deno.env.set(name, "1")
+~HandedOnWhole | Deno.env.toObject()
+A | import { env } from "process"; send(env.A);
+A | import { env } from "node:process"; send(env.A);
+A | import { env as all } from "node:process"; send(all.A);
+A | import process from "node:process"; send(process.env.A);
+A | import * as p from "node:process"; send(p.env.A);
+A | const { env } = require("process"); send(env.A);
+- | import { argv } from "process"; send(argv.A);
+- | import { env } from "./env"; send(env.A);
+- | import { env } from "some-package"; send(env.A);
+~FormNotRead | import { env } from "cloudflare:workers"; send(env.A);
+~FormNotRead | import { env } from "cloudflare:workers"; send(env["A"]);
+~FormNotRead | import { env } from "cloudflare:workers"; const { A } = env;
+~FormNotRead | export default { fetch(request, env) { send(env.A); } };
+~FormNotRead | export default { fetch(request, env) { send(env["A"]); } };
+~FormNotRead | export default { fetch(request, env) { const { A } = env; send(A); } };
+~FormNotRead | app.get("/", (c) => send(c.env.A));
+~FormNotRead | app.get("/", (c) => { const { A } = c.env; send(A); });
+~FormNotRead | class Job { run() { send(this.env.A); } }
+~FormNotRead | class Job { run() { send(this.env["A"]); } }
+- | class Job { run() { send(this.settings.A); } }
+- | send(config.env.A);
+- | send(config.A);
+- | process.env.a
+- | process.env.toString()
+A | process.env.A.length
+A | const env = process.env; send(env.A);
+A | const env = process.env; send(env["A"]);
+A | const settings = process.env; send(settings.A);
+A | const { env } = process; send(env.A);
+A | const { A } = process.env;
+A | const { A: key } = process.env;
+A | const { "A": key } = process.env;
+A? | const { A = "x" } = process.env;
+A | const { A = "" } = process.env;
+A | const { A = undefined } = process.env;
+A | const { A = stop() } = process.env;
+A? | const { A: key = "x" } = process.env;
+A | const { A: key = "" } = process.env;
+A ~NameNotShown | const { A, ...rest } = process.env;
+~NameNotShown | const { [name]: key } = process.env;
+A | const { /* the key */ A } = process.env;
+A B? C | const { A, B = "x", C: c } = process.env;
+A | let { A } = process.env as Settings;
+A? | "A" in process.env
+A? | !("A" in process.env)
+- | "A" in settings
+~HandedOnWhole | if (process.env) send(1);
+- | export const env = process.env;
+~HandedOnWhole | export default process.env;
+~HandedOnWhole | send(process.env);
+~HandedOnWhole | send({ ...process.env });
+~HandedOnWhole | send({ env: process.env });
+~HandedOnWhole | send({ all: { env: process.env } });
+~HandedOnWhole | send([process.env]);
+~HandedOnWhole | const all = { ...process.env, B: "1" };
+~HandedOnWhole | const env = process.env; send(env);
+~HandedOnWhole | const env = process.env; send({ env });
+A | const env = process.env; const other = env; send(other.A);
+~HandedOnWhole | const env = process.env; send({ ...env });
+~HandedOnWhole | const environment = process.env; send(environment);
+~HandedOnWhole | Object.keys(process.env)
+~HandedOnWhole | for (const name in process.env) send(name);
+~HandedOnWhole | for (const [name, value] of Object.entries(process.env)) send(name);
+~HandedOnWhole | return process.env;
+A | send((process.env).A);
+A | send(process.env!.A!);
+A | send((process.env as any).A);
+~NameNotShown | process.env[name]
+~NameNotShown | process.env["A" + "_B"]
+~NameNotShown | process.env[`A_${name}`]
+~NameNotShown | process.env[first ? "A" : "B"]
+A | const name = "A"; send(process.env[name]);
+A | const names = { key: "A" }; send(process.env[names.key]);
+~NameNotShown | for (const name of ["A", "B"]) check(process.env[name]);
+A B | function need(name) { return process.env[name]; } need("A"); need("B");
+A | const need = (name) => process.env[name]; need("A");
+A? | const need = (name) => process.env[name]; need("A") ?? "x";
+A | const need = (name) => process.env[name]; need("A") || stop();
+~NameNotShown | const need = (name) => process.env[name]; need(which);
+~NameNotShown | const need = (name) => process.env[name]; need();
+A | const need = (first, name) => process.env[name]; need("X", "A");
+A | const need = (name) => process.env[name] ?? stop(name); need("A");
+A | const need = (name, other) => process.env[name] ?? other; need("A", "x");
+~NameNotShown | const need = ({ name }) => process.env[name]; need({ name: "A" });
+A | const need = (name) => Deno.env.get(name); need("A");
+A | const need = (name) => process.env[name]; const get = need; get("A");
+~NameNotShown | const need = (name) => process.env[name]; need(first ? "A" : "B");
+- | const need = (name) => process.env[name];
+~WritesNotShown | const need = (name) => { process.env[name] = "1"; }; need("A");
+- | // process.env.A
+- | const text = "process.env.A";
+A | const text = `uses ${process.env.A}`;
+A A B | process.env.A; process.env.A; process.env.B
+
+# Wrong today, with what is true.
+# `A`: the same as `process.env.A`.
+- | process["env"].A
+# `A?`: like `"A" in process.env`.
+- | Deno.env.has("A")
+# It may ask for any name.
+- | A in process.env
+# The same.
+- | name in process.env
+# `A B`, or that the names aren't shown. Nothing calls the function by its name, and that isn't said.
+- | ["A", "B"].forEach((name) => check(process.env[name]));
