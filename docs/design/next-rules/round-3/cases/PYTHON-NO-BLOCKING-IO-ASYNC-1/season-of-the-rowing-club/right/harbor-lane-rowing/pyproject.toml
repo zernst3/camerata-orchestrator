@@ -1,0 +1,10 @@
+[project]
+name = "harbor-lane-rowing"
+version = "1.4.0"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi==0.168.4",
+    "pydantic-settings==2.16.4",
+    "supabase==2.34.3",
+    "uvicorn==0.58.0",
+]

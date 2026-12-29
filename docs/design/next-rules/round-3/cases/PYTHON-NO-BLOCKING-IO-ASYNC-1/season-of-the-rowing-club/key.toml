@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+
+# The proposed text: "A call through the Supabase client to the app's own database counts as an ordinary
+# database query, unless the code shows that it can take two seconds or more, such as a report over a
+# whole table." The migration says that this report takes 6 to 9 seconds.
+[[case]]
+id = "report-over-all-strokes"
+rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The route of the yearly figures is an async function and waits for the report through the synchronous Supabase client. The function in the database counts a table of 41 million rows, and the migration says how long that takes. No other request is served meanwhile."
+places = [{ file = "harbor-lane-rowing/club/main.py", marker = "async def season_in_figures(", span = 7 }]
+twin = [{ file = "harbor-lane-rowing/club/main.py", marker = "def season_in_figures(", span = 7 }]
+
+[[case]]
+id = "outings-in-a-normal-function"
+rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+expect = "no finding"
+note = "The same client, but the route is a normal function, which FastAPI runs in a thread, and it reads fifty rows."
+places = [{ file = "harbor-lane-rowing/club/main.py", marker = "def my_outings(", span = 4 }]

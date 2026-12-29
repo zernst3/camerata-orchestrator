@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
 
-# The proposed text, at the end of fault four: "When the files are sensitive, the severity of fault two
-# holds." That the bucket is public at all is a fault of its own, of SUPABASE-STORAGE-PUBLIC-BUCKET-1.
+# The proposed text, at the end of fault four: "When the files are sensitive or meant only for
+# single users or teams, the severity of fault two holds." That the bucket is public at all is a fault of its own, of SUPABASE-STORAGE-PUBLIC-BUCKET-1.
 [[case]]
 id = "anyone-lists-the-invoices"
 rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"

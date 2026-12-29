@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
 
-# The proposed text: "Otherwise it is medium, also for an ordinary database query, and a call through the
-# Supabase client to the app's own database counts as a database query." The client has its default time
-# limit here.
+# The proposed text: "Otherwise it is medium, also for an ordinary database query. A call through the
+# Supabase client to the app's own database counts as an ordinary database query". It adds one row, and
+# the client has its default time limit.
 [[case]]
 id = "one-upsert-through-the-supabase-client"
 rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"

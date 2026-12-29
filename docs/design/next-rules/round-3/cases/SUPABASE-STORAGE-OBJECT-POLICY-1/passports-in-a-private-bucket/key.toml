@@ -5,9 +5,9 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
 
-# The proposed text: "When such a policy covers SELECT or ALL on a private bucket whose files belong to
-# single users or teams, people without an account can read them, which is high, or critical when the
-# files are sensitive as described under fault two." In the other case the open files are photos.
+# The proposed text: "When such a policy covers SELECT or ALL on a private bucket whose files aren't
+# meant for everyone, people without an account can read them, which is high, or critical when the files
+# are sensitive as described under fault two." In the other case the open files are photos.
 [[case]]
 id = "anyone-reads-the-identity-cards"
 rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"

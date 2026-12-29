@@ -1,24 +1,40 @@
 # Round 3 of the rule changes: proposals
 
-December 28, 2026. Nothing here is in the library yet. Each changed text waits as a patch in `round-3/library/` and each new
-test case in `round-3/cases/`. The four changes to the engine are commits of their own on this branch. For each a patch in
+December 29, 2026, second version. Nothing here is in the library yet. Each changed text waits as a patch in `round-3/library/` and each new
+test case in `round-3/cases/`. The four changes to the engine are commits of their own on this branch, two of them with a repair. For each a patch in
 `round-3/leave-out/` takes it out again.
+
+## What the first review changed
+
+An independent review read the first version and asked for six changes. All six are made:
+
+| Nr | What the review found | What changed |
+| --- | --- | --- |
+| 1 | A redirect that leaks a sign-in code or a session cookie lost its minimum too | It keeps it (commit a8e6fa6ba) |
+| 2 | The word "low" anywhere in a customer's rule could hold a leaked session token at low | "Low" counts only where the text rates a plain redirect with it (commit efac7a37e) |
+| 3 | No severity for a private bucket that all signed-in users share and that people without an account can read | The storage rule names it: high |
+| 4 | The sentence on Python made a slow report medium too | A call that can take two seconds or more stays high |
+| 5 | The command in CICD-PIN-THIRD-PARTY-ACTIONS-1 also printed other versions | It names one version |
+| 6 | Nobody fills the gap for the bucket in the storage rule | It is gone, and the other rules with such a gap are listed under point 7 |
+
+Its two small better wordings are in as well. There are two new cases, and the case on the redirect no longer writes to a log or
+a counter.
 
 ## For the owner
 
 | Point | Rule | What changes | More or less strict | Recommendation |
 | --- | --- | --- | --- | --- |
-| 1 | PYTHON-NO-BLOCKING-IO-ASYNC-1 | A call through the Supabase client to the app's database is medium, no longer medium or high | Severity down | Yes |
+| 1 | PYTHON-NO-BLOCKING-IO-ASYNC-1 | A call through the Supabase client to the app's database is medium, and high only when it can take two seconds or more | Severity down | Yes |
 | 1 | SQL-DB-NPLUSONE-1 | Such a call in a loop counts as a query in a loop | Catches more | Yes |
-| 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | Anybody can list sensitive files in a public bucket: critical in place of medium | Severity up | Yes |
-| 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | People without an account can read a private bucket: named as a fault, high or critical | Catches more | Yes |
+| 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | Anybody can list files in a public bucket that are meant for single users or teams: high in place of medium, and critical when they are sensitive | Severity up | Yes |
+| 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | People without an account can read a private bucket whose files aren't meant for everyone: named as a fault, high or critical | Catches more | Yes |
 | 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | Others can read files that aren't sensitive: high, where the text gave no severity | Severity up | Yes |
 | 3 | Engine, commit 3dd5d2f50 | A redirect that also takes over an account keeps its rating | Severity up | Yes |
 | 3 | Engine, commit da6fa8201 | "Takes over any account" raises a rating as "take over any account" does today | Severity up | Yes |
-| 4 | Engine, commit 41e620128 | A rule of the customer's own keeps the severity that its text names for a redirect | Severity up or down, as the customer wrote | Yes |
-| 5 | SUPABASE-REALTIME-AUTHORIZATION-1 | Who is online on a public channel: medium, and high with contact data or where being there is private | Severity up | Yes |
+| 4 | Engine, commits 41e620128 and efac7a37e | A rule of the customer's own keeps the severity that its text names for a redirect | Severity up or down, as the customer wrote | Yes |
+| 5 | SUPABASE-REALTIME-AUTHORIZATION-1 | Who is online on a public channel: medium, and high with contact data, a location or where being there is private | Severity up | Yes |
 | 6 | SEC-SIGNIN-RETURN-ADDRESS-EXACT-1 | The highest severity is high, as its text says | Severity down | Yes |
-| 6 | Engine, commit 20b6a4ae1 | "Without authentication" no longer lifts a plain redirect to high | Severity down | Your decision, I lean to yes |
+| 6 | Engine, commits 20b6a4ae1 and a8e6fa6ba | "Without authentication" no longer lifts a plain redirect to high | Severity down | Your decision, I lean to yes |
 | 7 | SUPABASE-REALTIME-AUTHORIZATION-1 | The gap for the topic | Wording only | Yes |
 | 7 | SQL-DB-INDEX-1 | The two gaps for the table and its column | Wording only | Yes |
 | 7 | SQL-ENUM-TEXT-CONSTRAINT-1 | The gaps for the table and its column, with an example of the check | Wording only | Yes |
@@ -44,10 +60,12 @@ test case in `round-3/cases/`. The four changes to the engine are commits of the
 
 **Look at three of them first:**
 
-1. **The redirect on an open route (point 6).** It narrows a decision you made earlier. Without a yes, take commit 20b6a4ae1 out with
+1. **The redirect on an open route (point 6).** It narrows a decision you made earlier. Without a yes, take it out with
    `round-3/leave-out/point-6-open-route.patch`.
-2. **The maximum for return addresses (point 6).** It takes critical away. The text names nothing above high.
-3. **The Supabase client in Python (point 1).** It takes high away where the client has its long default time limit.
+2. **The maximum for return addresses (point 6).** It takes critical away. The text names nothing above high. Public
+   ratings of such faults are mostly high too, with one critical.
+3. **The Supabase client in Python (point 1).** It takes high away from quick queries, although
+   the client has a long default time limit.
 
 ## How to read the details
 
@@ -56,7 +74,7 @@ test case in `round-3/cases/`. The four changes to the engine are commits of the
   that looks alike and is correct.
 - **No paid run was made.** The cases passed the free check of their shape. Whether the AI finds the faults and rates them
   as the new texts say is still open. That is the third of the four steps.
-- Every page named here was read on December 28, 2026.
+- Every page named here was read on December 28, 2026, unless a line says otherwise.
 
 ## Point 1: the Supabase client in Python
 
@@ -65,14 +83,15 @@ test case in `round-3/cases/`. The four changes to the engine are commits of the
 version 9 to 10. **Severity down.**
 
 - In what the rule says
-  - Before: Otherwise it is medium, also for an ordinary database query.
-  - After: Otherwise it is medium, also for an ordinary database query, and a call through the Supabase client to the app's own database counts as a database query.
+  - Before: (nothing)
+  - After: A call through the Supabase client to the app's own database counts as an ordinary database query, unless the code shows that it can take two seconds or more, such as a report over a whole table.
 
 **Why.** The text lists the synchronous Supabase client under the database calls, which are medium. The same call goes over
 HTTP to another service without a short time limit, which is high. One fault had two severities.
 
-**What it changes for a finding.** It is reported as before. It is always medium, where the AI could choose high until now.
-Calls to Supabase Auth, Storage or an Edge Function aren't calls to the database. They stay calls to an outside service.
+**What it changes for a finding.** It is reported as before. A quick query is medium, where the AI could choose high until now.
+When the code shows that the call can take two seconds or more, it stays high, as the text already says of every call. Calls to
+Supabase Auth, Storage or an Edge Function aren't calls to the database. They stay calls to an outside service.
 
 **What speaks against it.** The client waits up to 120 seconds by default. When the database hangs, the server hangs with
 it. The text already calls every ordinary database query medium, also with a driver that has no time limit at all, so I
@@ -87,8 +106,12 @@ follow the text.
 - **Not confirmed in the documentation:** the page on creating the client in Python gave an error (404), so both facts come
   from the source code only.
 
-**Case.** `donation-kept-in-supabase`: medium. A route in FastAPI writes one row through the client. The route beside it does
-the same in a normal function, which is correct.
+**Cases.**
+
+- `donation-kept-in-supabase`: medium. A route in FastAPI writes one row through the client. The route beside it does the same in
+  a normal function, which is correct.
+- `season-of-the-rowing-club`: high. An async route waits for a report over a table of 41 million rows. The migration says that it
+  takes 6 to 9 seconds.
 
 ### SQL-DB-NPLUSONE-1
 
@@ -116,35 +139,50 @@ beside it calls a parcel service that takes one parcel at a time, which is corre
 
 ### SUPABASE-STORAGE-OBJECT-POLICY-1
 
-version 11 to 12. The three sentences belong together and come in one patch.
+version 11 to 12. The sentences belong together and come in one patch.
 
 - In the short text for the first look
   - Before: The fault is a policy that lets anyone without an account write, a policy that lets every signed-in user overwrite or delete the files of single users or teams or read files meant only for them, an insert policy that lets users write into each other's folders and a select policy on a whole public bucket.
-  - After: The fault is a policy that lets anyone without an account write, one that lets them read the private files of single users or teams, a policy that lets every signed-in user overwrite or delete the files of single users or teams or read files meant only for them, an insert policy that lets users write into each other's folders and a select policy on a whole public bucket.
+  - After: The fault is a policy that lets anyone without an account write, one that lets them read private files that aren't meant for everyone, a policy that lets every signed-in user overwrite or delete the files of single users or teams or read files meant only for them, an insert policy that lets users write into each other's folders and a select policy on a whole public bucket.
 - In what the rule says
   - Before: (nothing)
-  - After: When such a policy covers SELECT or ALL on a private bucket whose files belong to single users or teams, people without an account can read them, which is high, or critical when the files are sensitive as described under fault two.
+  - After: When such a policy covers SELECT or ALL on a private bucket whose files aren't meant for everyone, people without an account can read them, which is high, or critical when the files are sensitive as described under fault two.
 - In what the rule says
   - Before: When the code shows whose files they are but not what they hold, it stays high.
   - After: When the code shows whose files they are, it is high in every other case, also when they aren't sensitive or when the code doesn't show what they hold.
 - In what the rule says
   - Before: (nothing)
-  - After: When the files are sensitive, the severity of fault two holds.
+  - After: When the files are sensitive or meant only for single users or teams, the severity of fault two holds.
+- In the advice
+  - Before: Then look at the files in `<bucket>` that have no `owner_id`.
+  - After: Then look at the files in the bucket that have no `owner_id`.
+- In the advice
+  - Before: For insert use `with check (bucket_id = '<bucket>' and (storage.foldername(name))[1] = (select auth.jwt()->>'sub'))`, for select and delete `using (bucket_id = '<bucket>' and owner_id = (select auth.uid()::text))` and for update the same `using` plus `with check (bucket_id = '<bucket>' and owner_id = (select auth.uid()::text) and (storage.foldername(name))[1] = (select auth.jwt()->>'sub'))`, so that a file can't be moved into another user's folder.
+  - After: For insert use `with check (bucket_id = 'invoices' and (storage.foldername(name))[1] = (select auth.jwt()->>'sub'))`, with the name of your bucket in place of `invoices`, for select and delete `using (bucket_id = 'invoices' and owner_id = (select auth.uid()::text))` and for update the same `using` plus `with check (bucket_id = 'invoices' and owner_id = (select auth.uid()::text) and (storage.foldername(name))[1] = (select auth.jwt()->>'sub'))`, so that a file can't be moved into another user's folder.
+- In what the rule says
+  - Before: A policy on `storage.objects` for `anon`, `public` or every signed-in user covers a whole bucket or a fixed folder, although its files belong to single users or teams or people without an account shouldn't write there, or a SELECT policy lets anyone list a whole public bucket.
+  - After: A policy on `storage.objects` for `anon`, `public` or every signed-in user covers a whole bucket or a fixed folder, although its files belong to single users or teams or people without an account shouldn't read or write there, or a SELECT policy lets anyone list a whole public bucket.
 
 **Where they stand.** The sentence on people without an account ends fault one, after "overwrite or delete it. High." The
-sentence "When the files are sensitive, the severity of fault two holds." ends fault four, after "Medium."
+sentence "When the files are sensitive or meant only for single users or teams, the severity of fault two holds." ends fault
+four, after "Medium."
 
 **Why, and what each changes for a finding.**
 
-- **A public bucket with sensitive files. Severity up.** Fault four said medium for every bucket, while fault two says
-  critical for invoices. Listing them is now critical. Files that aren't sensitive stay medium.
+- **A public bucket with private files. Severity up.** Fault four said medium for every bucket, while fault two says critical for
+  invoices and high for other files of single users. Listing them now has the same severity. Files that everybody may see, such
+  as portraits on a public page, stay medium.
 - **Reading without an account. Catches more.** Fault one named only writing. A private bucket that everybody can read was
-  in no fault by its own words, although fault two gave a severity for it. It is now high, or critical for sensitive files.
+  in no fault by its own words, although fault two gave a severity for sensitive files. It is now high, or critical for sensitive
+  files. That holds for files of single users and for a bucket that all signed-in users share, such as a paid course.
 - **Files that aren't sensitive. Severity up.** The text had no severity for them, so the AI could choose medium. It is now
-  high, as the reviewer proposed.
+  high.
 
-The first two sentences are the reviewer's, word for word. For the third the reviewer named only the severity, so its words
-are mine. It covers files that aren't sensitive and files the code says nothing about.
+The first review of the earlier round asked for these severities. The words come from the review of this page, except the
+sentence on files that aren't sensitive, which is mine and which the review called fine.
+
+**The gap for the bucket. Wording only.** Nobody fills `<bucket>` in this rule, so a client read `bucket_id = 'the affected
+bucket'` in a policy to copy. The commands now hold an example with a note to use one's own name.
 
 **One fault, one rule.** That a bucket with private files is public at all belongs to SUPABASE-STORAGE-PUBLIC-BUCKET-1. This
 rule reports the policy that lists them. An app can have both, at two places.
@@ -162,12 +200,14 @@ rule reports the policy that lists them. An app can have both, at two places.
   it saw none.
 - **Not confirmed by a test:** I had no live Supabase project, so the behavior of Storage itself comes from the pages.
 
-**Cases.** Two apps, five cases:
+**Cases.** Three apps, six cases. I ran the new one, `sheets-of-a-paid-course`, on PostgreSQL 16 with small stand-ins for Supabase's
+own tables: a visitor sees the sheets only in the faulty version.
 
 | Case | Severity | What it shows |
 | --- | --- | --- |
 | `passports-in-a-private-bucket` | critical | People without an account read identity cards |
 | `scores-without-an-account` | high | People without an account read files that aren't sensitive |
+| `sheets-of-a-paid-course` | high | People without an account read files that all signed-in users share |
 | `photos-of-hired-violins` | high | Every signed-in user reads files of others that aren't sensitive |
 | `invoices-in-a-public-bucket` | critical | Everybody lists invoices in a public bucket |
 | `portraits-listed-by-anyone` | medium | Everybody lists portraits in a public bucket, as before |
@@ -191,6 +231,10 @@ unless its words name something worse. "Account takeover" counted, the verb didn
 - A redirect that only stands behind a page for passwords stays medium. That is tested.
 - "Assuming any user's identity" ends at high, because "assuming" also opens a condition and a condition stops at high.
 
+**Left for a later round.** The review found words that still fall from critical to medium: "resets the password of any member", "can
+log in as any user", "gets into the victim's account", "hijacks the account" and "the session is stolen". It set no condition, so
+they aren't in these commits.
+
 **Tests.** `severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account` and
 `severity_floor_reads_a_full_compromise_in_every_form_of_its_verb`. A case for `prove-rule` can't show this: such a finding
 has an id that the AI made up, and a case tests one rule of the library.
@@ -206,9 +250,15 @@ redirects, because its text rates the fault. A rule that the customer wrote has 
 | The same | critical | medium | high |
 | "... critical on the payment page, and low in the help pages." | low | medium | low |
 | Names no severity | critical | medium | medium, as before |
+| "Keep the number of redirects low." | low | medium | medium, as before |
+| "A redirect is low.", and the finding leaks a session token | low | high | high, as before |
 
 **Commit 41e620128.** The reviewer wanted to exempt every rule of the customer's own. I chose the narrower way, because a limit
 may change only where the rule's own text names that severity.
+
+**Commit efac7a37e** repairs what the review found. "Low" counts only where the text rates with it, such as "a redirect is low", "low:"
+or "low severity". When the redirect hands a credential over, high stays the minimum, and the customer's text can only raise it.
+A text such as "traffic is low" still counts as a rating. It has an effect only when the AI itself rated a plain redirect low.
 
 **One limit of it.** The start page of the app hands an inspection only rules of the library today. A rule of the customer's
 own arrives when the request for the inspection holds it. The change works there and has no effect elsewhere.
@@ -224,7 +274,7 @@ version 7 to 8. **Severity up** in the cases it names. The gap for the topic is 
 
 - In what the rule says
   - Before: It's high for messages, documents and personal notifications and medium when the channel shares only who is online or typing.
-  - After: It's high for messages, documents and personal notifications. When the channel shares only who is online or typing, it's medium, also with a name, a picture or a user id, and high when an email address, a phone number or a place goes along or when being there tells something private, such as who is a patient of a practice.
+  - After: It's high for messages, documents and personal notifications. When the channel shares only who is online or typing, it's medium, also with a name, a picture or a user id, and high when an email address, a phone number or a person's location goes along or when being there tells something private, such as who is a patient of a practice.
 - In the advice
   - Before: First add policies on `realtime.messages` for `<topic>`: one for `select`, so that its members can receive, and one for `insert` where clients send.
   - After: First add policies on `realtime.messages` for the channel's topic: one for `select`, so that its members can receive, and one for `insert` where clients send.
@@ -234,7 +284,7 @@ say what holds when more than a dot beside a name is sent.
 
 - **Medium** when only who is online or typing is shared, also with a name, a picture or a user id. A stranger learns who
   works when, and can send false entries.
-- **High** with an email address, a phone number or a place, because strangers can collect them.
+- **High** with an email address, a phone number or a person's location, because strangers can collect them.
 - **High** when being there is private in itself, such as the waiting room of a practice.
 - **Not low.** Everybody on the internet can listen, and in doubt the rating is too high rather than too low.
 
@@ -282,6 +332,18 @@ rates critical stays critical today, against the text.
 **What speaks against it.** Such a pattern can hand a stranger the proof of a login. The victim has to follow a link first,
 and the text has weighed that. If you see it as critical, the sentence should change and not the setting.
 
+**What you should know before a yes.** Public ratings of this kind of fault are mostly high:
+
+| Fault | Rated by its publisher |
+| --- | --- |
+| [CVE-2023-6291](https://nvd.nist.gov/vuln/detail/CVE-2023-6291) in Keycloak | 7.1, high |
+| [CVE-2024-52289](https://nvd.nist.gov/vuln/detail/CVE-2024-52289) in authentik | 7.9, high |
+
+I read both numbers on December 29, 2026 in the records of the [CVE programme](https://github.com/CVEProject/cvelistV5). The
+review also found 9.8, critical, for the second one in the American database. I couldn't open that database from here, so
+**this number isn't confirmed by me**. The maximum also cuts a finding that says "a full account takeover", which the engine
+raises to critical today.
+
 **Checked.** Supabase recommends "setting the exact redirect URL path for your site URL in production":
 [Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls).
 
@@ -299,6 +361,11 @@ no worse fault. Many redirects are on open routes, so the same fault is medium o
 **Commit 20b6a4ae1** does this for this one rule and only for a plain redirect. The finding is still lifted when it names a
 credential, personal data, a write, a full compromise or an effect such as script. A high rating by the AI stays.
 
+**Commit a8e6fa6ba** repairs what the review found. The rule itself says high when a sign-in code, a token or another secret goes
+along or when the target can run as script. The first version knew few of these words. Now a finding with one of them keeps its
+minimum, and so does a fault that only names a redirect, such as an open admin list that "should redirect to the sign-in". Some
+plain redirects stay high by chance. That is the safe side.
+
 **What speaks against it.** In doubt the rating should be too high. Here the text leaves no doubt, but it is your decision
 that is narrowed.
 
@@ -309,7 +376,8 @@ says "without authentication", it ends at high and not at medium. The two medium
 **Checked.** The harm of an open redirect is mainly phishing: [CWE-601](https://cwe.mitre.org/data/definitions/601.html).
 
 **Test and case.** `severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule`, and the case `link-in-the-letter`:
-medium, on a route without a sign-in.
+medium, on a route without a sign-in. It no longer writes anything, because
+"writes" beside "without authentication" makes a finding high.
 
 ## Point 7: rule texts with gaps
 
@@ -323,6 +391,19 @@ tests it says "revoke execute on function the affected function(the affected res
 - `<function-name>` stays in a sentence of the two rules whose check knows the name. In their commands dots take its place.
 
 **What it changes for a finding.** Nothing: no fault, no severity. So there is no case for `prove-rule`.
+
+**Rules with such a gap that this round doesn't touch.** The collected point named 22 rules, and there are more. They can wait for
+a later round:
+
+| Rule | Where the gap stands |
+| --- | --- |
+| SUPABASE-STORAGE-PUBLIC-BUCKET-1, SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1 | In a command: `where id = '<bucket>'` |
+| SUPABASE-RLS-VIEW-INVOKER-1, SUPABASE-AUTH-USERS-EXPOSED-1 | In a command: `alter view <view>`, `revoke all on <view>` |
+| SUPABASE-AUTH-ANON-SIGNIN-1 | In a command: `create policy ... on <table>` |
+| SUPABASE-EXPOSURE-SCHEMAS-1 | In a command: `.schema('<schema>')` |
+| SUPABASE-RLS-INITPLAN-1, SUPABASE-RLS-PERMISSIVE-TRUE-1, SUPABASE-AUTH-EDGE-JWT-1, FIREBASE-FUNCTIONS-AUTH-1, SQL-FK-CASCADE-FINANCIAL-1 | Only in sentences |
+
+The last row is my own addition. The rest is from the review.
 
 **The branch `claude/package-eight-fixes`** prints a readable phrase in place of such a gap, for example "the affected
 column", and its release check names a gap that is left over. Both changes fit together: with these texts there is less to
@@ -339,8 +420,9 @@ view. The other sources:
 - [Broadcast](https://supabase.com/docs/guides/realtime/broadcast): the order in `realtime.send` is payload, event, topic and
   private.
 - [Secure use of GitHub Actions](https://docs.github.com/en/actions/reference/security/secure-use) and
-  [git ls-remote](https://git-scm.com/docs/git-ls-remote): the full commit id and the search by tag. I ran the command on a
-  public action and it printed the id.
+  [git ls-remote](https://git-scm.com/docs/git-ls-remote): the full commit id and the search by tag. I ran the new
+  command on December 29, 2026 on a public action, and it printed the id of that version alone. The first version of this page had
+  a star at the end, which also found later versions.
 - [Doctest in pytest](https://docs.pytest.org/en/stable/how-to/doctest.html): both options.
 
 ### SQL-DB-INDEX-1
@@ -501,7 +583,7 @@ version 9 to 10
 
 - In the advice
   - Before: Take the id from the action's own repository and not from a fork, and compare it with the publisher's release page. `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>*'` shows it.
-  - After: Take the id from the action's own repository and not from a fork, and compare it with the publisher's release page. `git ls-remote https://github.com/acme/deploy-action 'refs/tags/v4.2.1*'` shows it, with the address and the tag of your action.
+  - After: Take the id from the action's own repository and not from a fork, and compare it with the publisher's release page. `git ls-remote https://github.com/acme/deploy-action 'refs/tags/v4.2.1' 'refs/tags/v4.2.1^{}'` shows it, with the address and the tag of your action.
 
 ### PROC-STORY-DOCS-1
 
@@ -547,8 +629,8 @@ together, and with all four the code of the engine is as it was before:
 | --- | --- |
 | 3dd5d2f50 | `point-3-account.patch` |
 | da6fa8201 | `point-3-any-account.patch` |
-| 41e620128 | `point-4-own-rules.patch` |
-| 20b6a4ae1 | `point-6-open-route.patch` |
+| 41e620128 and efac7a37e | `point-4-own-rules.patch` |
+| 20b6a4ae1 and a8e6fa6ba | `point-6-open-route.patch` |
 
 ```bash
 git apply docs/design/next-rules/round-3/leave-out/point-6-open-route.patch

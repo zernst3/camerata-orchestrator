@@ -1,5 +1,5 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 0125af453..16fdf8bd8 100644
+index 8576c1a34..5afa387a4 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
 @@ -38,17 +38,9 @@ pub(super) const UNAUTHENTICATED_OR_FULL_COMPROMISE_PHRASES: &[&str] = &[
@@ -39,10 +39,10 @@ index 0125af453..16fdf8bd8 100644
  
  /// Owner ruling R-8: an agent finder problem (it carries the `finder-problem` capture) that only
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index ded7467a2..22dc4a4ac 100644
+index 295dedec7..ddf2819b2 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1450,39 +1450,6 @@ fn the_word_unauthenticated_in_a_convention_rows_message_does_not_floor_it_to_cr
+@@ -1478,39 +1478,6 @@ fn the_word_unauthenticated_in_a_convention_rows_message_does_not_floor_it_to_cr
      assert_eq!(out.calibration_rationale, None);
  }
  

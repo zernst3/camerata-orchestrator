@@ -6,7 +6,7 @@ twin = "right"
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
 
 # The rule's text on fault four: "Downloads don't need it, and it lets anyone it applies to list every
-# file. Medium." It stays for files that aren't sensitive: these portraits are on a public page.
+# file. Medium." It stays for these files: the portraits are on a public page.
 [[case]]
 id = "anyone-lists-the-portraits"
 rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"

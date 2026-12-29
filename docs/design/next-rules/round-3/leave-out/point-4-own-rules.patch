@@ -30,10 +30,10 @@ index 4f7e088f9..25c1572c8 100644
  }
  
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 0125af453..3fdaeefd6 100644
+index 8576c1a34..c1764bcd2 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -906,14 +906,8 @@ pub(super) fn mentions_client_only_privilege_gate(text: &str) -> bool {
+@@ -945,14 +945,8 @@ pub(super) fn mentions_client_only_privilege_gate(text: &str) -> bool {
  /// finding's prose, and must never demote it). R3 is a full bidirectional clamp like R2; R4 is
  /// cap-only like R1. R1 is checked last.
  pub(crate) fn apply_severity_ceiling_rule(f: Finding) -> Finding {
@@ -49,7 +49,7 @@ index 0125af453..3fdaeefd6 100644
      if out.severity != before {
          let why = out
              .calibration_rationale
-@@ -1032,35 +1026,7 @@ fn clamp_to(f: &mut Finding, target: &str, rationale: &str) {
+@@ -1071,85 +1065,7 @@ fn clamp_to(f: &mut Finding, target: &str, rationale: &str) {
      f.calibration_rationale = Some(rationale.to_string());
  }
  
@@ -73,9 +73,59 @@ index 0125af453..3fdaeefd6 100644
 -        .map(str::to_ascii_lowercase)
 -        .collect();
 -    let text = words.join(" ");
+-    let finding = calibration_floor_scan_text(f);
 -    (0..crate::rated_text::SEVERITIES.len())
--        .filter(|i| crate::rated_text::names(&text, crate::rated_text::SEVERITIES[*i]))
+-        .filter(|i| match crate::rated_text::SEVERITIES[*i] {
+-            // The only one that lets a finding end below the redirect's own severity.
+-            "low" => {
+-                rates_with_low(&text)
+-                    && !["token", "cookie", "secret", " code", "credential"]
+-                        .iter()
+-                        .any(|w| finding.contains(w))
+-            }
+-            severity => crate::rated_text::names(&text, severity),
+-        })
 -        .collect()
+-}
+-
+-/// Whether `text` rates something low ("a redirect is low", "low: help pages", "low severity") and
+-/// doesn't merely use the word ("keep the number low", "low-traffic pages", "it is low effort"). The
+-/// words of `text` are in small letters and stand one space apart.
+-fn rates_with_low(text: &str) -> bool {
+-    const RATES: [&str; 11] = [
+-        "is", "are", "be", "stays", "stay", "remains", "rated", "as", "and", "or", "but",
+-    ];
+-    const GOES_ON: [&str; 14] = [
+-        "when",
+-        "if",
+-        "unless",
+-        "in",
+-        "on",
+-        "for",
+-        "with",
+-        "without",
+-        "and",
+-        "or",
+-        "but",
+-        "otherwise",
+-        "after",
+-        "behind",
+-    ];
+-    let words: Vec<&str> = text.split(' ').collect();
+-    let bare: Vec<&str> = words
+-        .iter()
+-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-'))
+-        .collect();
+-    (0..words.len()).filter(|i| bare[*i] == "low").any(|i| {
+-        let before = if i == 0 { "" } else { bare[i - 1] };
+-        let after = bare.get(i + 1).copied().unwrap_or_default();
+-        // The sentence or its part ends here, or goes on with the case that is meant.
+-        let ends = !words[i].ends_with("low") || after.is_empty() || GOES_ON.contains(&after);
+-        words[i].ends_with(':')
+-            || before == "severity"
+-            || after == "severity"
+-            || (RATES.contains(&before) && ends)
+-    })
 -}
 -
 -pub(super) fn apply_severity_ceiling_rule_inner(
@@ -86,14 +136,20 @@ index 0125af453..3fdaeefd6 100644
      // W31 — checked FIRST, and cap-only.
      //
      // A row the engine flagged as possibly deliberate cannot be told apart from a deliberate
-@@ -1209,34 +1175,6 @@ pub(super) fn apply_severity_ceiling_rule_inner(
+@@ -1298,40 +1214,6 @@ pub(super) fn apply_severity_ceiling_rule_inner(
          && !camerata_rules::rule_names::library().has_rule(&f.rule_id)
          && !hides_a_worse_effect
      {
 -        // A rule that the customer wrote rates its fault too. A severity that its text names stays,
 -        // and the limit is never below the highest one it names. A text without a severity changes
 -        // nothing.
--        let named = severities_of_the_customers_rule(&f, rules);
+-        // Such a text can't make a redirect milder that hands a credential over.
+-        let mut named = severities_of_the_customers_rule(&f, rules);
+-        if redirect_target == "high" {
+-            named.retain(|i| {
+-                severity_rank(crate::rated_text::SEVERITIES[*i]) >= severity_rank(redirect_target)
+-            });
+-        }
 -        if named
 -            .iter()
 -            .any(|i| crate::rated_text::SEVERITIES[*i] == f.severity)
@@ -121,7 +177,7 @@ index 0125af453..3fdaeefd6 100644
          if redirect_target == "high" {
              clamp_to(
                  &mut f,
-@@ -1301,15 +1239,3 @@ pub fn apply_severity_ceiling_rules(findings: Vec<Finding>) -> Vec<Finding> {
+@@ -1396,15 +1278,3 @@ pub fn apply_severity_ceiling_rules(findings: Vec<Finding>) -> Vec<Finding> {
          .map(apply_severity_ceiling_rule)
          .collect()
  }
@@ -138,10 +194,10 @@ index 0125af453..3fdaeefd6 100644
 -        .collect()
 -}
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index ded7467a2..c469dbc90 100644
+index 295dedec7..c111ec0a2 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -998,86 +998,6 @@ fn severity_ceiling_open_redirect_leaves_a_rule_of_the_library_alone() {
+@@ -998,114 +998,6 @@ fn severity_ceiling_open_redirect_leaves_a_rule_of_the_library_alone() {
      }
  }
  
@@ -188,9 +244,37 @@ index ded7467a2..c469dbc90 100644
 -        rated("custom-EXACT-targets", "high", OPEN_REDIRECT_TEXT, high),
 -        "high"
 -    );
--    // With a credential sent along the redirect's own severity is high, as before.
+-    // With a credential sent along the redirect's own severity is high, as before. The text can raise
+-    // it and never lower it.
 -    assert_eq!(rated(id, "low", CHAINED_REDIRECT_TEXT, high), "high");
 -    assert_eq!(rated(id, "critical", CHAINED_REDIRECT_TEXT, silent), "high");
+-    assert_eq!(
+-        rated(id, "critical", CHAINED_REDIRECT_TEXT, all),
+-        "critical"
+-    );
+-    for (text, rates) in [
+-        ("A redirect is low.", true),
+-        ("A redirect is LOW in the help pages.", true),
+-        ("Low: a redirect from the help pages.", true),
+-        ("Redirects have a low severity.", true),
+-        ("Severity: low", true),
+-        // The word alone rates nothing.
+-        ("Keep the number of redirects low.", false),
+-        (
+-            "Low-traffic pages may redirect. All others go through the list.",
+-            false,
+-        ),
+-        ("Redirects are checked. It is low effort.", false),
+-    ] {
+-        let plain = if rates { "low" } else { "medium" };
+-        assert_eq!(rated(id, "low", OPEN_REDIRECT_TEXT, text), plain, "{text}");
+-        for given in ["low", "medium"] {
+-            let out = rated(id, given, CHAINED_REDIRECT_TEXT, text);
+-            assert_eq!(out, "high", "{given}: {text}");
+-        }
+-        let code = format!("{OPEN_REDIRECT_TEXT} It appends the sign-in code.");
+-        assert_eq!(rated(id, "low", &code, text), "medium", "{text}");
+-    }
 -    // The text of one rule says nothing about a finding of another, or of an id a model made up.
 -    for other in [
 -        "AI-EXACT-TARGETS-1",

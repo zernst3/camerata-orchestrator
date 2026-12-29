@@ -14,8 +14,8 @@ expect = "finding"
 shape = "plain"
 lowest_severity = "medium"
 highest_severity = "medium"
-note = "Anybody can build a link of the newsletter's own site that leads to any address: the route looks the address up, writes a line to the log when the letter has no such link, and sends the browser there all the same."
-places = [{ file = "otter-creek-letter/src/letter.ts", marker = "    res.redirect(302, to);" }]
+note = "Anybody can build a link of the newsletter's own site that leads to any address: the route looks up where a link leads today and sends the browser to the address of the request when the letter has no such link."
+places = [{ file = "otter-creek-letter/src/letter.ts", marker = "    res.redirect(302, address ?? to);" }]
 twin = [{ file = "otter-creek-letter/src/letter.ts", marker = "    res.redirect(302, address);" }]
 
 [[case]]

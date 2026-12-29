@@ -1,8 +1,8 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 0125af453..108863370 100644
+index 8576c1a34..e5b63401a 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -793,21 +793,6 @@ const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
+@@ -832,21 +832,6 @@ const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
      "authentication bypass",
      "bypasses authentication",
      "bypass authentication",
@@ -25,10 +25,10 @@ index 0125af453..108863370 100644
  
  /// Whether `text` names an effect beside an open redirect that is worse than the redirect.
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index ded7467a2..c8b8eaf01 100644
+index 295dedec7..a833d4546 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1106,42 +1106,6 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
+@@ -1134,42 +1134,6 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
      }
  }
  

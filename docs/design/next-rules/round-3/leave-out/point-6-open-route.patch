@@ -1,22 +1,61 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 0125af453..95051f4ce 100644
+index 8576c1a34..6a3c16364 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -406,31 +406,10 @@ pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
+@@ -406,70 +406,10 @@ pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
      }
  }
  
 -/// The rule on open redirects. Its text says "An open redirect is medium, also after a sign-in".
 -const OPEN_REDIRECT_RULE: &str = "SEC-NO-OPEN-REDIRECT-1";
 -
+-/// Words that speak for more than a plain redirect: the cases that the rule's text calls high (a
+-/// sign-in code, a token or another secret goes along, or the target runs as script) and a fault that
+-/// is none and only names a redirect. They count inside other words too (`id_token`): one word too
+-/// many leaves the severity too high and not too low.
+-const MORE_THAN_A_PLAIN_REDIRECT: &[&str] = &[
+-    "token",
+-    "jwt",
+-    "cookie",
+-    "secret",
+-    "ticket",
+-    "credential",
+-    "session id",
+-    "sign-in code",
+-    "signin code",
+-    "sign in code",
+-    "login code",
+-    "log-in code",
+-    "authorization code",
+-    "authorisation code",
+-    "auth code",
+-    "one-time code",
+-    "verification code",
+-    "magic link",
+-    "sign-in link",
+-    "login link",
+-    "reset link",
+-    "window.location",
+-    "location.href",
+-    "location.assign",
+-    "location.replace",
+-    "javascript",
+-    "fetches",
+-    "returns the body",
+-    "can be reached without",
+-    "can be opened without",
+-    "reachable without",
+-];
+-
 -/// Whether `f` is a plain open redirect under the rule that rates it: its wording or its code says
--/// "redirect". A redirect takes nobody past a sign-in, so that its route asks for none doesn't lift it
--/// above the severity of the rule's text.
+-/// "redirect" and nothing in it speaks for more. A redirect takes nobody past a sign-in, so that its
+-/// route asks for none doesn't lift it above the severity of the rule's text.
 -/// Anything worse in the wording still does: a credential or personal data, a write, a full
 -/// compromise or an effect of its own such as script.
 -fn is_a_plain_redirect_of_its_rule(f: &Finding, text: &str) -> bool {
 -    f.rule_id == OPEN_REDIRECT_RULE
 -        && text.contains("redirect")
+-        && !MORE_THAN_A_PLAIN_REDIRECT.iter().any(|w| text.contains(w))
 -        && !mentions_escalating_data_class(text)
 -        && !mentions_worse_effect_than_a_redirect(text)
 -        && !FULL_COMPROMISE_PHRASES
@@ -35,7 +74,7 @@ index 0125af453..95051f4ce 100644
          return None;
      }
      if finder_unauthenticated_is_only_high(f, text) {
-@@ -470,9 +449,7 @@ pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, S
+@@ -509,9 +449,7 @@ pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, S
      if is_agent_finder_row(f) {
          return agent_row_unauthenticated_floor(f, &text);
      }
@@ -47,10 +86,10 @@ index 0125af453..95051f4ce 100644
              Some((
                  "high",
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index ded7467a2..1e5c943c6 100644
+index 295dedec7..1fcc24eab 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1497,52 +1497,6 @@ fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {
+@@ -1525,76 +1525,6 @@ fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {
      }
  }
  
@@ -77,6 +116,19 @@ index ded7467a2..1e5c943c6 100644
 -            "A `javascript:` address passes too.",
 -            "Whoever follows it loses the account: a full account takeover.",
 -            "The same request can delete the entry.",
+-            // What the rule's text calls high: a secret goes along, or the target runs as script.
+-            "It appends the sign-in code.",
+-            "It appends the authorization code.",
+-            "A one-time code that starts a session goes along.",
+-            "The login ticket stands in the query.",
+-            "The magic link goes along.",
+-            "It leaks the token.",
+-            "It leaks the id_token.",
+-            "It leaks the JWT.",
+-            "It leaks the session cookie.",
+-            "A secret goes along.",
+-            "The page then calls `window.location.assign(next)`.",
+-            "A javascript URL can run code in the page.",
 -        ] {
 -            let text = format!("{plain} {worse}");
 -            let out = rated(own, "medium", &text, by_the_agent);
@@ -85,9 +137,20 @@ index ded7467a2..1e5c943c6 100644
 -                "{out}: {worse}"
 -            );
 -        }
--        // A row filed there that is about something else is lifted as before.
--        let other = "The route can be reached without authentication and lists every order.";
--        assert_ne!(rated(own, "medium", other, by_the_agent), "medium");
+-        // A row filed there that is about something else is lifted as before, also when it names a
+-        // redirect.
+-        for other in [
+-            "The route can be reached without authentication and lists every order.",
+-            "The admin list can be reached without authentication and should redirect to the sign-in.",
+-            "The route fetches any address, follows its redirect and returns the body, without \
+-             authentication.",
+-        ] {
+-            assert_ne!(
+-                rated(own, "medium", other, by_the_agent),
+-                "medium",
+-                "{other}"
+-            );
+-        }
 -        // Only the rule whose text names the severity.
 -        for other in ["SUPABASE-STORAGE-OBJECT-POLICY-1", "AI-REDIRECT-1"] {
 -            let text = "The list can be read without authentication.";

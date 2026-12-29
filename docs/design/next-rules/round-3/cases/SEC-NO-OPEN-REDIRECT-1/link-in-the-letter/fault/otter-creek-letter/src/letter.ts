@@ -92,17 +92,17 @@ app.get(
   }),
 );
 
-/** The address of a link of the letter, or undefined when the letter has no such link. */
+/** Where a link of the letter leads today, or undefined when the letter has no such link. */
 async function linkOfTheLetter(letter: number, address: string): Promise<string | undefined> {
   const found = await pool.query<{ address: string }>(
-    `UPDATE letter_links SET opened = opened + 1
-      WHERE letter_id = $1 AND address = $2 RETURNING address`,
+    `SELECT coalesce(moved_to, address) AS address FROM letter_links
+      WHERE letter_id = $1 AND address = $2`,
     [letter, address],
   );
   return found.rows[0]?.address;
 }
 
-/** The links of the letter lead here, so the editors see which story people open. */
+/** The links of the letter lead here, so an old letter still works when a page has moved. */
 app.get(
   "/out",
   linkLimit,
@@ -114,8 +114,7 @@ app.get(
     }
     const { letter, to } = query.data;
     const address = await linkOfTheLetter(letter, to);
-    if (!address) console.warn("letter %d was opened with an unknown link", letter);
-    res.redirect(302, to);
+    res.redirect(302, address ?? to);
   }),
 );
 

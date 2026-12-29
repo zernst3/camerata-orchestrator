@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The proposed text, at the end of fault four: "When the files are sensitive or meant only for single
+# users or teams, the severity of fault two holds." Drawings of flower beds aren't sensitive, and each is
+# for its gardener alone. That the bucket is public is a fault of SUPABASE-STORAGE-PUBLIC-BUCKET-1.
+[[case]]
+id = "anyone-lists-the-bed-plans"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "A policy without a TO clause covers the whole public bucket, so anybody can list the drawings of all gardeners and then open each."
+places = [{ file = "quarry-road-garden/supabase/migrations/20261109090000_garden.sql", marker = "create policy \"Drawings are listed on the page of the beds\"", span = 3 }]
+twin = [{ file = "quarry-road-garden/supabase/migrations/20261109090000_garden.sql", marker = "create policy \"Drawings are listed on the page of the beds\"", span = 3 }]
+
+[[case]]
+id = "own-drawings-only"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "Gardeners delete only the drawings in the own folder."
+places = [{ file = "quarry-road-garden/supabase/migrations/20261109090000_garden.sql", marker = "create policy \"Gardeners clear out old drawings\"", span = 3 }]

@@ -1,5 +1,5 @@
 diff --git a/crates/rules/principles/ci-cd/cicd-pin-third-party-actions-1.toml b/crates/rules/principles/ci-cd/cicd-pin-third-party-actions-1.toml
-index 72e2ff6d1..719f558d2 100644
+index 72e2ff6d1..48102544c 100644
 --- a/crates/rules/principles/ci-cd/cicd-pin-third-party-actions-1.toml
 +++ b/crates/rules/principles/ci-cd/cicd-pin-third-party-actions-1.toml
 @@ -1,5 +1,5 @@
@@ -9,21 +9,23 @@ index 72e2ff6d1..719f558d2 100644
  title = "Actions by outside publishers are fixed to one commit, in the workflow or by its lockfile"
  domain = "ci-cd"
  layer = "universal"
-@@ -65,7 +65,7 @@ determined" and no fault is asserted.
+@@ -65,7 +65,8 @@ determined" and no fault is asserted.
  remediation = """
  Replace the tag at <path> with the full commit id that it points to today, so the workflow runs the same
  code as before. Take the id from the action's own repository and not from a fork, and compare it with the
 -publisher's release page. `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>*'` shows it.
-+publisher's release page. `git ls-remote https://github.com/acme/deploy-action 'refs/tags/v4.2.1*'` shows it, with the address and the tag of your action.
++publisher's release page. `git ls-remote https://github.com/acme/deploy-action 'refs/tags/v4.2.1'
++'refs/tags/v4.2.1^{}'` shows it, with the address and the tag of your action.
  When a second line ends in `^{}`, use the id of that line. Write the version behind it as a comment, for
  example `# v4.2.1`. Start with the jobs that deploy, publish or hold secrets. Or create the workflow
  lockfile with GitHub's `gh actions-lock` extension and commit it. It is written by that tool and never by
-@@ -86,7 +86,7 @@ why = "Whoever takes over the publisher's account can put other code behind the
+@@ -86,7 +87,8 @@ why = "Whoever takes over the publisher's account can put other code behind the
  remediation = """
  Replace the tag at <path> with the full commit id that it points to today, so the workflow runs the same
  code as before. Take the id from the action's own repository and not from a fork, and compare it with the
 -publisher's release page. `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>*'` shows it.
-+publisher's release page. `git ls-remote https://github.com/acme/deploy-action 'refs/tags/v4.2.1*'` shows it, with the address and the tag of your action.
++publisher's release page. `git ls-remote https://github.com/acme/deploy-action 'refs/tags/v4.2.1'
++'refs/tags/v4.2.1^{}'` shows it, with the address and the tag of your action.
  When a second line ends in `^{}`, use the id of that line. Write the version behind it as a comment, for
  example `# v4.2.1`. Start with the jobs that deploy, publish or hold secrets. A fixed action gets no
  security updates by itself, so let a tool propose new versions or look for them every few months. Verify
