@@ -666,21 +666,42 @@ fn capped(mut all: Vec<Text<'_>>) -> Vec<Text<'_>> {
     kept
 }
 
-/// Escapes a client writes in an address are `\/`, `\"` and the like: the sign itself.
+/// Escapes a client writes in an address are `\/`, `\"` and the like: the sign itself. Signs
+/// that are written as a number (`\u00fc`, `\u{fc}`, `\xfc`) are read as what they stand for.
 fn unescape(raw: &str) -> String {
     if !raw.contains('\\') {
         return raw.to_string();
     }
     let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-        } else if let Some(next) = chars.next() {
-            out.push(next);
+    let mut rest = raw;
+    while let Some((before, escape)) = rest.split_once('\\') {
+        out.push_str(before);
+        if let Some((sign, behind)) = numbered(escape) {
+            out.push(sign);
+            rest = behind;
+            continue;
         }
+        let mut signs = escape.chars();
+        out.extend(signs.next());
+        rest = signs.as_str();
     }
+    out.push_str(rest);
     out
+}
+
+/// The sign that `u00fc`, `u{fc}` or `xfc` stands for, and what comes behind it.
+fn numbered(escape: &str) -> Option<(char, &str)> {
+    let (digits, behind) = if let Some(open) = escape.strip_prefix("u{") {
+        open.split_once('}')?
+    } else if let Some(four) = escape.strip_prefix('u') {
+        (four.get(..4)?, four.get(4..)?)
+    } else {
+        let two = escape.strip_prefix('x')?;
+        (two.get(..2)?, two.get(2..)?)
+    };
+    let is_number = digits.chars().all(|d| d.is_ascii_hexdigit());
+    let sign = is_number.then(|| u32::from_str_radix(digits, 16).ok())??;
+    Some((char::from_u32(sign)?, behind))
 }
 
 /// Whether `replace` gets `/\/+$/` or `/^\/+/` and an empty text: it takes slashes off one end.
