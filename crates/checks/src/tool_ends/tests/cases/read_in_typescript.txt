@@ -72,6 +72,7 @@ get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs n
 get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: keys of the arguments are read that the code; 1 agree | const key = "nope"; return get(args.orderId, args[key].x);
 get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: keys of the arguments are read that the code; 1 agree | return get(args.orderId, args[session.key]);
 get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const input = args; return get(input.orderId, input.nope.x);
+get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const f = () => args.nope.x; return get(args.orderId, f());
 get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | console.log(args.nope); return get(args.orderId);
 get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | console.log(args.nope.x); return get(args.orderId);
 get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | return get(args.orderId.trim());
