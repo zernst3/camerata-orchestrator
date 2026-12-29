@@ -378,3 +378,146 @@ not compared: /shop: the folder of the schedule holds no server that can be read
 not compared: /api/clean: the folder of the schedule holds no server that can be read
 because of: vercel.json:1 and -
 because of: vercel.json:1 and -
+
+=== GOOD two apps call the same address at the same time
+--- shop/package.json
+{ "dependencies": { "next": "16" } }
+--- shop/vercel.json
+{ "crons": [{ "path": "/api/clean", "schedule": "0 3 * * *" }] }
+--- shop/app/api/clean/route.ts
+export const GET = () => 1;
+--- staff/package.json
+{ "dependencies": { "next": "16" } }
+--- staff/vercel.json
+{ "crons": [{ "path": "/api/clean", "schedule": "0 3 * * *" }] }
+--- staff/app/api/clean/route.ts
+export const GET = () => 1;
+--- expected
+2 of 2 agree
+
+=== BAD the settings of one app say nothing of the other
+--- shop/package.json
+{ "dependencies": { "next": "16" } }
+--- shop/vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- shop/app/api/clean/route.ts
+export const GET = () => 1;
+--- staff/package.json
+{ "dependencies": { "next": "16" } }
+--- staff/next.config.js
+module.exports = { trailingSlash: true };
+--- staff/vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- staff/app/api/clean/route.ts
+export const GET = () => 1;
+--- expected
+1 of 2 agree
+redirected to the slash: /api/clean @ staff/vercel.json:1 and staff/next.config.js:1
+
+=== BAD a server in another language stands in the app below
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- app/api/other/route.ts
+export const GET = () => 1;
+--- staff/package.json
+{ "dependencies": { "next": "16" } }
+--- staff/app/api/other/route.ts
+export const GET = () => 1;
+--- staff/jobs/server.py
+from flask import Flask
+--- expected
+0 of 1 agree
+no route: /api/clean @ vercel.json:1 and app/api/other/route.ts:1
+
+=== OPEN the same server stands in a folder of the app itself
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- app/api/other/route.ts
+export const GET = () => 1;
+--- jobs/server.py
+from flask import Flask
+--- expected
+0 of 1 agree
+not compared: /api/clean: the app holds another server that is not read
+because of: vercel.json:1 and jobs/server.py:1
+
+=== OPEN the host builds an app of a named framework beside its functions
+--- vercel.json
+{ "framework": "vite", "crons": [{ "path": "/api/clean" }, { "path": "/api/clear" }] }
+--- api/clean.ts
+export const GET = () => 1;
+--- expected
+1 of 2 agree
+not compared: /api/clear: a part of the server that may answer the address is not read
+because of: vercel.json:1 and vercel.json:1
+
+=== OPEN the host has a command of its own
+--- vercel.json
+{ "buildCommand": "make", "crons": [{ "path": "/api/clear" }] }
+--- api/clean.ts
+export const GET = () => 1;
+--- expected
+0 of 1 agree
+not compared: /api/clear: a part of the server that may answer the address is not read
+because of: vercel.json:1 and vercel.json:1
+
+=== OPEN the older settings of the host
+--- vercel.json
+{ "builds": [{ "src": "api/clean.ts", "use": "@vercel/node" }], "crons": [{ "path": "/api/clean" }] }
+--- api/clean.ts
+export const GET = () => 1;
+--- expected
+0 of 1 agree
+not compared: /api/clean: the framework is set up in a way that is not read
+because of: vercel.json:1 and vercel.json:1
+
+=== BAD two addresses in one line, the second is wrong
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean", "schedule": "0 3 * * *" }, { "path": "/api/clear", "schedule": "0 3 * * *" }],
+  "headers": [{ "source": "/api/clear" }] }
+--- app/api/clean/route.ts
+export const GET = () => 1;
+--- expected
+1 of 2 agree
+no route: /api/clear @ vercel.json:1 and app/api/clean/route.ts:1
+
+=== BAD the redirect of the app and that of the host
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- next.config.js
+module.exports = {
+  async redirects() { return [{ source: "/api/old", destination: "/x", permanent: true }]; },
+  async rewrites() { return [{ source: "/api/new", destination: "/api/clean" }]; },
+};
+--- vercel.json
+{ "crons": [{ "path": "/api/old" }, { "path": "/api/new" }, { "path": "/api/clean" }, { "path": "/api/none" }] }
+--- app/api/clean/route.ts
+export const GET = () => 1;
+--- expected
+1 of 4 agree
+redirected by a rule: /api/old @ vercel.json:1 and next.config.js:2
+no route: /api/none @ vercel.json:1 and app/api/clean/route.ts:1
+not compared: /api/new: a rule may send the address somewhere else
+because of: vercel.json:1 and next.config.js:3
+
+=== OPEN the code in front can't be read
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }, { "path": "/api/clear" }] }
+--- middleware.ts
+export function middleware( { [ (
+--- app/api/clean/route.ts
+export const GET = () => 1;
+--- expected
+1 of 2 agree
+not compared: /api/clear: a rule may send the address somewhere else
+agrees: /api/clean: code in front of the routes may answer the address first
+because of: vercel.json:1 and middleware.ts:1
+because of: vercel.json:1 and middleware.ts:1

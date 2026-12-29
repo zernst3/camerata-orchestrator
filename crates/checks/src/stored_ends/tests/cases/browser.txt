@@ -90,7 +90,27 @@ read local a, ? local storage goes to code that is not read | function get(store
 - | "localStorage.getItem('a')";
 write local größe | localStorage.setItem("größe", "1");
 ? local storage goes to code that is not read | const a = { localStorage };
+read session a, read local a | function get(store) { return store.getItem("a"); } get(sessionStorage); get(localStorage);
+? local storage goes to code that is not read | function get(all) { return all.store.getItem("a"); } get({ store: localStorage });
+? local storage goes to code that is not read | function get(store) { return all[store]; } get(localStorage);
+? local storage goes to code that is not read | function get(store) { return store.getItem; } get(localStorage);
+? local storage goes to code that is not read | function get(store) { return store.clear(); } get(localStorage);
+- | const all = { a: 1 }; all[localStorage];
+- | const get = (store = localStorage) => 1;
+- | localStorage && send(1);
+read local a | const get = (key) => localStorage.getItem(key); get("a"); get("a");
+read local aa | const get = (key) => localStorage.getItem(`${key}${key}`); get("a");
+read local ab, read local a | localStorage.getItem("a" + (on ? "b" : ""));
+- | const f = (localStorage) => localStorage;
+- | localStorage.getItem;
+read local a | a = localStorage.a;
+read local a | a[localStorage.a] = 1;
+write local a, read local b | localStorage.a = localStorage.b;
+read local a | send(localStorage.a);
+write local a | localStorage.a = other = "1";
 
 # Wrong today, with what is true.
 # `read local a`.
 - | const { a } = localStorage;
+# `read local a`.
+- | const get = (store = localStorage) => store.getItem("a"); get();

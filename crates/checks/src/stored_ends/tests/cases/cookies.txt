@@ -105,6 +105,17 @@ read cookie a | app.get("/", (req, res) => { res.send(req.cookies.a); });
 read cookie a | app.get("/", (req, res) => { const { a } = req.signedCookies; });
 - | app.get("/", (req, res) => { res.send(req.query.a); });
 remove cookie a | app.get("/", (req, res) => { res.setHeader("Set-Cookie", `a=${req.query.a}; Max-Age=0`); });
+- | import { Cookies } from "js-cookie"; Cookies.get("a");
+- | const { a } = other;
+read cookie a | const { a } = make().cookies;
+read cookie a | make().cookies.get("a");
+read cookie a | make().cookies.a;
+read cookie a | make().signedCookies.a;
+- | import { cookies } from "next/headers"; cookies.get("a");
+- | res.setHeader(SET_COOKIE, "a=1");
+write cookie a | req.cookies.set({ name: "a", name2: "b" });
+write cookie a | req.cookies.set({ ...rest, name: "a" });
+? a key of a cookie that the code does not show | req.cookies.set(options);
 
 # Wrong today, with what is true.
 # Nothing: `size` is a part of the object and no cookie.

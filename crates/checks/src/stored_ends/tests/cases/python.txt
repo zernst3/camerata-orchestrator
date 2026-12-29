@@ -93,6 +93,13 @@ read cookie a | from fastapi import Cookie / class A: / ␣def show(self, a: str
 - | "request.cookies['a']"
 ? a key of a cookie that the code does not show | response.set_cookie(*both)
 ? a key of a cookie that the code does not show | response.set_cookie(**options)
+write cookie a | response.set_cookie(**options, key="a")
+- | def show(a: str = make()): / ␣pass
+read cookie b | from fastapi import Cookie, Depends / def show(a: str = Depends(run), b: str = Cookie()): / ␣pass
+read cookie a, ? keys that the package `redis` keeps | from redis import other as cookies / request.cookies["a"]
+read cookie ab{} | request.cookies["a" f"b{key}"]
+read cookie abc | request.cookies["a" "b" "c"]
+? a key of a cookie that the code does not show | request.cookies[-key]
 
 # Wrong today, with what is true.
 # `read cookie a, read cookie b`, as in TypeScript.
