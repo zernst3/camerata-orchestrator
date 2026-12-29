@@ -8,12 +8,13 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::checkers::{
-    compares, is_a_check, is_a_signature, is_of_a_package, throws_for_a_signature,
+    is_a_check, is_a_signature, is_of_a_package, is_waited_for, throws_for_a_signature,
 };
-use super::conditions::{conditions, is_caught, leaves};
+use super::conditions::{conditions, holds_until, is_caught, leaves, runs_always, stands_in};
 use super::judge::Judge;
 use super::made::{all_behind, all_values, calls_in, root_of, As, Call};
 use super::refusal::{is_a_schema, kept_by, looks_at, Kind, Looks};
+use super::signatures::{is_an_equal, is_ours, Signed};
 use super::source::{parts, words, Function, Source};
 use super::suppliers::last_name;
 
@@ -45,11 +46,10 @@ impl Checks<'_, '_> {
             let is_limited = self.judge.is_limited(source, call, &self.fields);
             return is_limited.then(Looks::default);
         }
+        if self.is_signature {
+            return self.compares(source, call, depth, false);
+        }
         self.each_definition(chain, |source, function| {
-            if self.is_signature {
-                let own = &source.code[function.range.clone()];
-                return mentions(source, function).filter(|_| compares(own));
-            }
             let kind = Kind {
                 counts: &|source, call| self.looks_of(source, call, depth + 1),
                 throws: &|_| None,
@@ -59,13 +59,61 @@ impl Checks<'_, '_> {
         .unwrap_or_else(|| is_of_a_package(chain, self.is_signature).then(Looks::default))
     }
 
+    /// The same for a signature or a key. What is compared with has to be one of the app, and a function
+    /// that only compares two texts leaves that to `is_inner`, the one that calls it.
+    fn compares(
+        &self,
+        source: &Source,
+        call: &Call,
+        depth: usize,
+        is_inner: bool,
+    ) -> Option<Looks> {
+        let chain = call.chain.as_str();
+        if !is_a_signature(chain) || depth > DEEPEST {
+            return None;
+        }
+        let by_its_code = |is_inner: bool| {
+            self.each_definition(chain, |source, function| {
+                let signed = Signed {
+                    source,
+                    function,
+                    nested: &|source, call| {
+                        self.compares(source, call, depth + 1, is_inner).is_some()
+                    },
+                    is_inner,
+                };
+                let is_right = signed.says_yes_only_then() || signed.throws();
+                mentions(source, function).filter(|_| is_right)
+            })
+        };
+        let is_ours = || is_inner || is_ours(source, call);
+        match by_its_code(is_inner) {
+            Some(Some(looks)) => Some(looks),
+            Some(None) if !is_inner && is_ours() => by_its_code(true).flatten(),
+            Some(None) => None,
+            None => {
+                let is_known = is_of_a_package(chain, true);
+                (is_known && (!is_an_equal(chain) || is_ours())).then(|| of_its_name(chain))
+            }
+        }
+    }
+
     /// Whether the function called like this throws for a wrong value: every definition of the name
     /// in the repositories does, or it is one of a package that is known for it.
     pub fn throws(&self, chain: &str) -> Option<Looks> {
         if self.is_signature && throws_for_a_signature(chain) {
-            return Some(Looks::default());
+            return Some(of_its_name(chain));
         }
         let found = self.each_definition(chain, |source, function| {
+            if self.is_signature {
+                let signed = Signed {
+                    source,
+                    function,
+                    nested: &|source, call| self.compares(source, call, 1, false).is_some(),
+                    is_inner: false,
+                };
+                return mentions(source, function).filter(|_| signed.throws());
+            }
             let kind = Kind {
                 counts: &|source, call| self.looks_of(source, call, 1),
                 throws: &|_| None,
@@ -109,6 +157,14 @@ impl Checks<'_, '_> {
     }
 }
 
+/// What a call of a package looks at: all that it is handed.
+fn of_its_name(chain: &str) -> Looks {
+    Looks {
+        is_async: is_waited_for(chain),
+        of: None,
+    }
+}
+
 fn is_async(source: &Source, function: &Function) -> bool {
     let line = source.line_range(source.line(function.head.start)).start;
     let before = &source.bare[line..function.head.start.max(line)];
@@ -149,9 +205,10 @@ pub(super) fn throws_for(
     let body = body_of(function);
     let mut about = BTreeSet::new();
     for one in conditions(source) {
-        if body.contains(&one.range.start)
+        if stands_in(source, function, one.range.start)
             && leaves(source, &one.then) == Some(true)
             && !is_caught(source, one.range.start, body.start)
+            && runs_always(source, function, one.range.start)
         {
             about.extend(
                 kept_by(source, &one.range, kind, one.is_turned)
@@ -163,6 +220,7 @@ pub(super) fn throws_for(
     for call in calls_in(source, &body) {
         if is_a_schema(&call.chain)
             && !is_caught(source, call.start, body.start)
+            && runs_always(source, function, call.start)
             && (kind.counts)(source, &call).is_some()
         {
             about.extend(looks_at(source, &call, &None));
@@ -192,16 +250,19 @@ pub(super) fn decides(
     }
     let own: Vec<_> = conditions(source)
         .into_iter()
-        .filter(|one| body.contains(&one.range.start) && leaves(source, &one.then).is_some())
+        .filter(|one| {
+            stands_in(source, function, one.range.start) && leaves(source, &one.then).is_some()
+        })
         .collect();
     let says_yes = |then: &Range<usize>| words(&source.bare[then.clone()]).any(is_yes);
     // What is right behind `if (!path.startsWith(ROOT)) return false;`
-    let refused: Vec<(usize, BTreeSet<String>)> = own
+    let refused: Vec<(Range<usize>, BTreeSet<String>)> = own
         .iter()
-        .filter(|one| !says_yes(&one.then))
+        .filter(|one| !says_yes(&one.then) && is_on_the_way(source, function, one.range.start))
         .filter_map(|one| {
             let about = kept_by(source, &one.range, kind, one.is_turned)?;
-            Some((one.then.end, about))
+            let until = holds_until(source, function, one.range.start);
+            Some((one.then.end..until.max(one.then.end), about))
         })
         .collect();
     let mut found: Option<BTreeSet<usize>> = None;
@@ -226,7 +287,7 @@ pub(super) fn decides(
         }
         let mut about: BTreeSet<String> = refused
             .iter()
-            .filter(|(end, _)| *end <= at)
+            .filter(|(holds, _)| holds.contains(&at))
             .flat_map(|(_, about)| about.clone())
             .collect();
         if is_yes(own_text) {
@@ -243,6 +304,24 @@ pub(super) fn decides(
         });
     }
     found.filter(|of| !of.is_empty())
+}
+
+/// Whether a condition is asked on every way that goes on behind it. A return before it has left.
+fn is_on_the_way(source: &Source, function: &Function, at: usize) -> bool {
+    let blocks = conditions(source);
+    let mut around = blocks
+        .iter()
+        .filter(|one| function.range.contains(&one.range.start));
+    !around.any(|one| one.then.contains(&at)) && !is_in_an_else(source, function, at)
+}
+
+fn is_in_an_else(source: &Source, function: &Function, at: usize) -> bool {
+    let blocks = source.pairs.iter().filter(|p| p.is_block);
+    let mut around = blocks.filter(|p| function.head.end <= p.open && p.open < at && at < p.close);
+    around.any(|p| {
+        let before = source.bare[..p.open].trim_end();
+        before.ends_with("else") || before.ends_with("catch") || before.ends_with("finally")
+    })
 }
 
 fn is_yes(word: &str) -> bool {
@@ -266,7 +345,7 @@ fn mentions(source: &Source, function: &Function) -> Option<BTreeSet<usize>> {
         look(from..source.end_of(from).min(body.end).max(from));
     }
     for one in conditions(source) {
-        if body.contains(&one.range.start) && leaves(source, &one.then).is_some() {
+        if stands_in(source, function, one.range.start) && leaves(source, &one.then).is_some() {
             look(one.range);
         }
     }

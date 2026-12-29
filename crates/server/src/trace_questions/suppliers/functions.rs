@@ -81,23 +81,38 @@ impl Suppliers<'_> {
 }
 
 impl Suppliers<'_> {
-    /// Whether a file declares the name, written like a constant, as one that may change.
+    /// Whether a file gives a name that is written like a constant or a setting another value later,
+    /// or one of its fields.
     pub fn is_moved(&self, name: &str) -> bool {
-        if !super::super::origin::is_loud(name) {
+        use super::super::origin::{is_a_setting, is_loud};
+        if !is_loud(name) && !is_a_setting(name) {
             return false;
         }
-        let look = format!(r"\b(?:let|var)\s+{}\b", regex::escape(name));
-        let Ok(look) = Regex::new(&look) else {
+        let own = regex::escape(name);
+        // `STATE.path = x`, `STATE['a'].b ||= x`
+        let field = format!(
+            r"\b{own}\s*(?:\??\.\s*[\w$]+|\[[^\]\n]*\])+\s*(?:\|\||\?\?|&&|\+)?=(?:[^=>~]|$)"
+        );
+        let filled = format!(
+            r"\b{own}\s*(?:\.\s*[\w$]+)*\.\s*(?:push|unshift|splice|set|add|append|extend|update|insert|fill)\s*\(|\b(?:assign|merge|extend|defaults|defineProperty|setattr|set)\s*\(\s*{own}\b"
+        );
+        let again = format!(r"\b(?:let|var)\s+{own}\b");
+        let global = format!(r"\bglobal\s[^\n]*\b{own}\b");
+        let looks = [field, filled, again, global].map(|look| Regex::new(&look));
+        let [Ok(field), Ok(filled), Ok(again), Ok(global)] = looks else {
             return true;
         };
         let mut files = self.repos.iter().flat_map(|repo| repo.code.files.iter());
         files.any(|(path, text)| {
             const SCRIPTS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "vue"];
-            let is_script = path
-                .rsplit('.')
-                .next()
-                .is_some_and(|end| SCRIPTS.contains(&end));
-            is_script && runs(path) && has_word(text, name) && look.is_match(text)
+            let end = path.rsplit('.').next().unwrap_or_default();
+            if !runs(path) || super::super::proof::is_data(path) || !has_word(text, name) {
+                return false;
+            }
+            let bare = &Source::of(path, text).bare;
+            [&field, &filled].iter().any(|look| look.is_match(bare))
+                || SCRIPTS.contains(&end) && again.is_match(bare)
+                || end == "py" && global.is_match(bare)
         })
     }
 

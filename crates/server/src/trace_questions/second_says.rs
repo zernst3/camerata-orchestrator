@@ -36,6 +36,8 @@ const NEVER: &str = "cannot_happen";
 const HAPPENS: &str = "can_happen";
 const SAME: &str = "same_problem";
 const OTHER: &str = "two_problems";
+/// The word that rates what is left.
+const WORST: &str = "worst";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct SecondAnswer {
@@ -116,7 +118,7 @@ fn broken(text: &str) -> Vec<Said> {
     let find = FIND.get_or_init(|| Regex::new(r#""(answer|severity)"\s*:\s*"([^"\n]{1,40})"#).ok());
     let hits = find.iter().flat_map(|find| find.captures_iter(text));
     hits.map(|hit| {
-        let word = hit[2].trim().to_ascii_lowercase();
+        let word = hit[2].trim().to_ascii_lowercase().replace([' ', '-'], "_");
         let is_answer = &hit[1] == "answer";
         Said {
             word: if is_answer {
@@ -189,13 +191,14 @@ impl Readings {
     /// What the answer to one finding still lacks, in words for the reader.
     pub(super) fn lacking(&self, judge: &Judge<'_>, asked: &Asked<'_>) -> Vec<String> {
         let n = asked.n;
-        let Some(last) = self.of.get(&n).and_then(|all| all.last()) else {
+        let all = self.of.get(&n).map(Vec::as_slice).unwrap_or_default();
+        let Some(last) = all.last() else {
             return vec![format!("finding {n}: there is no answer")];
         };
         // What it can't tell stays open, and asking again only presses for an answer.
         let is_doubt = match asked.task {
             Task::CanHappen => last.word != NEVER && last.word != HAPPENS,
-            Task::Worst { .. } => last.word == "cannot_tell",
+            Task::Worst { .. } => all.iter().any(Said::rates_nothing),
             Task::SameProblem { .. } => last.word != SAME,
         };
         let Ok(read) = &last.read else {
@@ -244,7 +247,12 @@ impl Readings {
                 }
             }
             Task::Worst { .. } => {
-                if let Some(doubt) = all.iter().find(|said| said.word == "cannot_tell") {
+                if let Some(doubt) = all.iter().find(|said| said.rates_nothing()) {
+                    return Err(doubt.is_no_proof());
+                }
+                // One without a number may be about this finding.
+                let is_unread = |said: &&Said| !said.severity.is_empty() && !said.has_a_rating();
+                if let Some(doubt) = self.loose.iter().find(is_unread) {
                     return Err(doubt.is_no_proof());
                 }
             }
@@ -278,6 +286,16 @@ impl Readings {
 }
 
 impl Said {
+    /// Whether its severity is one of the words that were asked for.
+    fn has_a_rating(&self) -> bool {
+        self.severity == "none" || rank(&self.severity).is_some()
+    }
+
+    /// Whether it says anything but how bad the worst is: "unsure", or "high, without a login".
+    fn rates_nothing(&self) -> bool {
+        self.word != WORST || !self.has_a_rating()
+    }
+
     /// ": the upload route checks nothing", or nothing.
     fn reason(&self) -> String {
         let how = own_words(&crate::name_links::cut(&self.how, 300));

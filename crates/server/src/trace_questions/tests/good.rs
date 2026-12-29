@@ -134,6 +134,42 @@ fn values() -> Vec<Good> {
             "row ? row.path : 'files/none'",
         ),
         built("a setting", &[], "process.env.FILES_PATH"),
+        built(
+            "a row with a default",
+            &["const { path = 'files/none' } = await db.files.find(id);"],
+            "path",
+        ),
+        built(
+            "one of two texts, chosen by a request",
+            &["const path = req.body.big ? 'big.pdf' : 'small.pdf';"],
+            "path",
+        ),
+        built(
+            "a setting or a text",
+            &[],
+            "process.env.FILES_PATH ?? 'files'",
+        ),
+        built(
+            "a store that is made here",
+            &[
+                "const db = drizzle(process.env.DATABASE_URL);",
+                "const row = await db.files.findFirst({ where: eq(files.id, id) });",
+            ],
+            "row.path",
+        ),
+        built(
+            "a question in SQL",
+            &["const { rows } = await pool.query('select path from files where id = $1', [id]);"],
+            "rows[0].path",
+        ),
+        built(
+            "a question in SQL with a name",
+            &[
+                "const LAST = 'select f.path from files f join orders o on o.id = f.order_id where o.id = $1';",
+                "const { rows } = await pool.query(LAST, [id]);",
+            ],
+            "rows[0].path",
+        ),
         in_python("a row of Django", python, "path=row.path"),
         in_python("a text of Python", text, "path=f'files/{row.path}'"),
     ]
@@ -168,7 +204,67 @@ fn checks() -> Vec<Good> {
     in_the_job.answer["suppliers"][0]["between"][0]["path"] = json!(format!("1-shop/{JOB}"));
     in_the_job.files[0].1 = job;
     in_the_job.row.line = 7;
+    let signed = |what, body: &str| {
+        let mut one = checked(
+            what,
+            "signature",
+            &["if (!checkSignature(req.headers.sig, req.rawBody)) return;"],
+            path,
+            (2, "checkSignature(req.headers.sig, req.rawBody)"),
+        );
+        let code = format!("export function checkSignature(sig, body) {{\n{body}\n}}\n");
+        one.files.push(("src/sign.ts".to_string(), code));
+        one
+    };
     vec![
+        signed(
+            "a signature that is looked at first",
+            "  if (!sig || !process.env.SECRET) return false;
+  const own = createHmac('sha256', process.env.SECRET).update(body).digest('hex');
+  if (own.length !== sig.length) return false;
+  return timingSafeEqual(Buffer.from(own), Buffer.from(sig));",
+        ),
+        signed(
+            "a signature with a yes at the end",
+            "  const own = createHmac('sha256', process.env.SECRET).update(body).digest('hex');
+  if (own !== sig) return false;
+  return true;",
+        ),
+        signed(
+            "a signature in a try",
+            "  try {
+    return timingSafeEqual(sign(body), sig);
+  } catch {
+    return false;
+  }",
+        ),
+        signed(
+            "a signature that throws",
+            "  const ok = timingSafeEqual(sign(body), sig);
+  if (!ok) throw new Error('no');
+  return true;",
+        ),
+        check(
+            "a body that is asked about at once",
+            &["if (!bodySchema.safeParse(req.body).success) return;"],
+            path,
+            (2, "bodySchema.safeParse(req.body).success"),
+        ),
+        check(
+            "a body whose result is taken apart",
+            &[
+                "const { success, data } = bodySchema.safeParse(req.body);",
+                "if (!success) return;",
+            ],
+            "data.path",
+            (2, "bodySchema.safeParse(req.body)"),
+        ),
+        check(
+            "an error handed on with next",
+            &["if (!isOwnPath(req.body.path)) return next(new Error('no'));"],
+            path,
+            (2, "if (!isOwnPath(req.body.path))"),
+        ),
         check(
             "a body that is parsed",
             &["const body = bodySchema.parse(await req.json());"],
@@ -254,6 +350,24 @@ fn checks() -> Vec<Good> {
             &["if (req.headers.key !== process.env.HOOK_SECRET) return;"],
             path,
             (2, "if (req.headers.key !== process.env.HOOK_SECRET)"),
+        ),
+        checked(
+            "a signature over the body that is taken apart",
+            "signature",
+            &[
+                "const raw = await req.text();",
+                "if (!verifySignature(req.headers.sig, raw)) return;",
+                "const { path } = JSON.parse(raw);",
+            ],
+            "path",
+            (3, "verifySignature(req.headers.sig, raw)"),
+        ),
+        checked(
+            "what a signature gives back",
+            "signature",
+            &["const event = stripe.webhooks.constructEvent(req.rawBody, req.headers.sig, KEY);"],
+            "event.data.path",
+            (2, "stripe.webhooks.constructEvent(req.rawBody"),
         ),
         checked(
             "a signature of a package that throws",
@@ -603,7 +717,7 @@ async fn good_answers_settle_but_for_the_ones_that_are_listed() {
         .into_iter()
         .flatten()
         .collect();
-    assert_eq!(all.len(), 52);
+    assert_eq!(all.len(), 67);
     let mut open = Vec::new();
     for one in all {
         let files: Vec<(&str, &str)> = one

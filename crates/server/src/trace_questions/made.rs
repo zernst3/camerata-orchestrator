@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::known::{gives, hands_over, Gives};
+use super::known::{hands_over, Gives};
 use super::source::{words, Source};
 
 const NO_VALUES: &[&str] = &[
@@ -206,7 +206,7 @@ pub(super) fn made_of(
         .collect();
     for call in &calls {
         let args = &source.code[call.open + 1..call.close];
-        let what = gives(&call.chain, args);
+        let what = super::stores::gives_here(source, call, &calls);
         let start = call.start.max(range.start);
         if checked.iter().any(|checked| checked.contains(&call.open)) {
             skip.push(start..call.close + 1);
@@ -235,6 +235,7 @@ pub(super) fn made_of(
             made.unknown.push((call.chain.clone(), call.start));
         }
     }
+    skip.extend(only_asked(source, range));
     let is_skipped = |at: usize| skip.iter().any(|range| range.contains(&at));
     made.unknown.retain(|(_, at)| !is_skipped(*at));
     for (chain, at) in chains(source, range) {
@@ -262,6 +263,47 @@ pub(super) fn made_of(
         }
     }
     made
+}
+
+/// What `big ? 'a' : 'b'` only asks: it chooses between the values behind it and is none of them.
+fn only_asked(source: &Source, range: &Range<usize>) -> Vec<Range<usize>> {
+    if !source.is_script {
+        return Vec::new();
+    }
+    let text = source.bare[range.clone()].as_bytes();
+    // For each bracket that is open, where the expression in it begins, and the question in it.
+    let mut open: Vec<(usize, Option<Range<usize>>)> = vec![(0, None)];
+    let mut found = Vec::new();
+    let near = |at: usize| text.get(at).copied().unwrap_or(b' ');
+    for (at, c) in text.iter().enumerate() {
+        let before = if at == 0 { b' ' } else { near(at - 1) };
+        let after = near(at + 1);
+        let Some(last) = open.last_mut() else {
+            return Vec::new();
+        };
+        match c {
+            b'(' | b'[' | b'{' => open.push((at + 1, None)),
+            b')' | b']' | b'}' => {
+                open.pop();
+            }
+            b'?' if before != b'?' && !matches!(after, b'?' | b'.' | b':' | b',' | b')' | b'=') => {
+                *last = (at + 1, Some(last.0..at));
+            }
+            b':' => {
+                if let Some(asked) = last.1.take() {
+                    found.push(range.start + asked.start..range.start + asked.end);
+                }
+                last.0 = at + 1;
+            }
+            b',' | b';' | b'\n' => *last = (at + 1, None),
+            b'=' if after != b'=' && !matches!(before, b'=' | b'!' | b'<' | b'>') => {
+                *last = (at + 1, None);
+            }
+            b'>' if before == b'=' => *last = (at + 1, None),
+            _ => {}
+        }
+    }
+    found
 }
 
 fn is_in_chain(c: char) -> bool {
@@ -331,6 +373,23 @@ pub(super) struct Given {
     pub right: Range<usize>,
 }
 
+/// The brackets in `range` that take something apart, `{ path = 'a' }` in `const { path = 'a' } =
+/// body`, each with the code behind its own sign.
+fn patterns(source: &Source, range: &Range<usize>) -> Vec<(Range<usize>, Range<usize>)> {
+    static SIGN: OnceLock<Option<Regex>> = OnceLock::new();
+    let look = r"^\s*(?::\s*[^=;\n(){}]{1,80})?=(?:[^=>~]|$)";
+    let own = source.pairs.iter();
+    let own = own.filter(|p| range.contains(&p.open) && p.close < range.end);
+    own.filter(|p| source.bare[p.open..].starts_with(['{', '[']))
+        .filter_map(|p| {
+            let after = &source.bare[p.close + 1..range.end];
+            regex(&SIGN, look)?.find(after)?;
+            let from = p.close + 1 + after.find('=')? + 1;
+            Some((p.open..p.close, from..source.end_of(from)))
+        })
+        .collect()
+}
+
 /// Every place in `range` that gives `name` or a part of it something.
 pub(super) fn given(source: &Source, name: &str, range: &Range<usize>) -> Vec<Given> {
     static SET: OnceLock<Option<Regex>> = OnceLock::new();
@@ -338,6 +397,7 @@ pub(super) fn given(source: &Source, name: &str, range: &Range<usize>) -> Vec<Gi
     static PUTS: OnceLock<Option<Regex>> = OnceLock::new();
     let text = source.bare.get(range.clone()).unwrap_or_default();
     let mut found = Vec::new();
+    let patterns = patterns(source, range);
     let set = r"(?m)(\{[^{}=;]*\}|\[[^\[\]=;]*\]|[\w$.\[\], '\x22]+)\s*(?::\s*[^=;\n(){}]{1,80})?(?:\+|:|\?\?|\|\|)?=";
     for hit in regex(&SET, set)
         .into_iter()
@@ -350,13 +410,32 @@ pub(super) fn given(source: &Source, name: &str, range: &Range<usize>) -> Vec<Gi
         let is_other = source.bare[end..].starts_with(['=', '>'])
             || source.bare[..end - 1].ends_with(['!', '<', '>', '=']);
         if !is_other && words(left.as_str()).any(|word| word == name) {
+            let at = range.start + whole.start();
+            let right = end..source.end_of(end);
+            // The sign inside `const { path = 'a' } = body` gives only the default.
+            let sign = end - 1;
+            let around = patterns.iter().filter(|(pair, _)| pair.contains(&sign));
+            let right = match around.min_by_key(|(pair, _)| pair.len()) {
+                Some((pair, _)) => {
+                    let end = super::source::parts(&source.bare[end..pair.end])[0].len() + end;
+                    right.start..end
+                }
+                None => right,
+            };
+            found.push(Given { at, right });
+        }
+    }
+    // And the one behind the bracket gives everything that is taken out of it.
+    for (pair, right) in &patterns {
+        let is_new = !found.iter().any(|one| one.right.start == right.start);
+        if is_new && words(&source.bare[pair.clone()]).any(|word| word == name) {
             found.push(Given {
-                at: range.start + whole.start(),
-                right: end..source.end_of(end),
+                at: pair.start,
+                right: right.clone(),
             });
         }
     }
-    let each = r"\bfor\s*(?:await\s*)?\(?\s*(?:const|let|var)?\s*([^;=\n]{1,80}?)\s+(?:of|in)\s+";
+    let each = r"\bfor\s*(?:await\s*)?\(?\s*(?:const|let|var)?\s*([^;\n]{1,160}?)\s+(?:of|in)\s+";
     for hit in regex(&EACH_OF, each)
         .into_iter()
         .flat_map(|each| each.captures_iter(text))

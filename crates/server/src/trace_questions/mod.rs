@@ -25,6 +25,7 @@ mod checkers;
 mod column_changes;
 mod columns;
 mod conditions;
+mod constants;
 mod definitions;
 mod helpers;
 pub(crate) mod in_scan;
@@ -43,7 +44,9 @@ mod schemas;
 pub(crate) mod second;
 pub mod second_says;
 pub mod sheet;
+mod signatures;
 mod source;
+mod stores;
 pub mod suppliers;
 #[cfg(test)]
 mod tests;

@@ -32,7 +32,7 @@ const MADE_UP: &str = r"(?x)^(?:
   | uuid\.New(?:String)? | time\.Now)$";
 
 /// The names of what talks to a store: whole, or at the end of a longer name.
-const STORES: &str = r"(?ix)^_?(?:\w*(?:db|database|prisma|supabase|knex|repo|repository|dao
+pub(super) const STORES: &str = r"(?ix)^_?(?:\w*(?:db|database|prisma|supabase|knex|repo|repository|dao
     |collection|firestore|mongo|entitymanager|sequelize|drizzle)|pool|orm|conn|connection|cursor
     |tx|trx|sql|em|pg|mysql)$";
 /// Classes that stand for no table.
@@ -94,6 +94,7 @@ fn asks_a_store(chain: &str, args: &str) -> bool {
     static MORE: OnceLock<Option<Regex>> = OnceLock::new();
     static WRITE: OnceLock<Option<Regex>> = OnceLock::new();
     static SQL: OnceLock<Option<Regex>> = OnceLock::new();
+    static ANY: OnceLock<Option<Regex>> = OnceLock::new();
     let mut parts: Vec<&str> = chain.split('.').collect();
     while parts.len() > 2
         && matches!(
@@ -119,35 +120,14 @@ fn asks_a_store(chain: &str, args: &str) -> bool {
     let Some(last) = rest.last() else {
         return false;
     };
-    let is_raw = matches!(
-        last.to_ascii_lowercase().as_str(),
-        "query" | "execute" | "raw" | "$queryrawunsafe" | "queryraw"
-    );
+    // A socket and a form are called like this too, and have the same calls.
+    let is_any = is_like(&ANY, r"(?i)(?:conn|connection|collection)$", root)
+        && rest.iter().all(|part| matches!(*part, "get" | "filter"));
     (is_store || is_table)
-        && (!is_raw || reads_a_table(args))
+        && !is_any
         && !rest.iter().any(|part| is_like(&WRITE, WRITES, part))
         && !is_like(&SQL, WRITES_IN_SQL, args)
         && (asks(last) || rest.iter().any(asks) && is_like(&MORE, GOES_ON, last))
-}
-
-/// Whether a statement of SQL gives back what is stored: it names a table, and nothing is put into
-/// what stands before that. `select $1 as path` gives back what it is handed.
-fn reads_a_table(args: &str) -> bool {
-    static FROM: OnceLock<Option<Regex>> = OnceLock::new();
-    static NAME: OnceLock<Option<Regex>> = OnceLock::new();
-    let from = FROM
-        .get_or_init(|| Regex::new(r"(?i)\bfrom\b").ok())
-        .as_ref();
-    let from = from.and_then(|look| look.find(args));
-    // `db.query(LAST_ORDERS, [id])`, `session.execute(select(Order))`
-    let is_named = is_like(&NAME, r"^\s*(?:[A-Z][A-Z0-9_]+\b|select\()", args);
-    from.map_or(is_named, |from| {
-        let before = &args[..from.start()];
-        before.contains(['"', '\'', '`'])
-            && !["${", "$1", "%s", "+", "?", "{"]
-                .iter()
-                .any(|put| before.contains(put))
-    })
 }
 
 /// Whether a call by this name puts what it is handed somewhere: it sends, adds, writes or starts.
@@ -193,23 +173,12 @@ mod tests {
             "db.rpc",
             "res.json",
             "currentPath",
+            "connection.get",
             "openai.chat.completions.create",
         ] {
             assert_eq!(gives(chain, "id"), Gives::Unknown, "{chain}");
         }
         let sql = "insert into files (path) values ($1) returning path";
         assert_eq!(gives("db.query", sql), Gives::Unknown);
-        for (args, wanted) in [
-            (
-                "'select path from files where id = $1', [id]",
-                Gives::Stored,
-            ),
-            ("select(File).where(File.id == id)", Gives::Stored),
-            ("'select $1 as path', [path]", Gives::Unknown),
-            ("`select '${path}' as path from files`", Gives::Unknown),
-            ("req.body.sql", Gives::Unknown),
-        ] {
-            assert_eq!(gives("db.query", args), wanted, "{args}");
-        }
     }
 }

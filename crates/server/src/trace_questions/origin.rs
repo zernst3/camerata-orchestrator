@@ -193,33 +193,46 @@ pub(super) fn is_loud(name: &str) -> bool {
 /// Whether the name `value`, as used at `at`, holds something of the app: every way back ends at
 /// something known, or the file brings in the whole of it from another one.
 pub(super) fn is_known(source: &Source, value: &str, at: usize) -> bool {
-    let is_brought_in = || {
-        let look = format!(r"\bimport\b[^;'\x22()]*\b{}\b", regex::escape(value));
-        !value.contains('.') && Regex::new(&look).is_ok_and(|look| look.is_match(&source.bare))
-    };
-    way_back(source, value, at, &Ends::default(), &mut Vec::new()).is_ok() || is_brought_in()
+    way_back(source, value, at, &Ends::default(), &mut Vec::new()).is_ok()
+        || !value.contains('.') && is_brought_in(source, value)
 }
 
-/// Whether the file gives a name in capitals something more than once, or in a function.
-fn is_moved_here(source: &Source, name: &str) -> bool {
+/// Whether the file brings a name in from another one.
+fn is_brought_in(source: &Source, name: &str) -> bool {
+    let look = format!(r"\bimport\b[^;'\x22()]*\b{}\b", regex::escape(name));
+    Regex::new(&look).is_ok_and(|look| look.is_match(&source.bare))
+}
+
+/// Whether a name that is written like a setting or a constant is one in this file: nobody hands it
+/// in, a setting is brought in, and a constant gets its value once.
+fn is_one_here(source: &Source, name: &str, at: usize) -> bool {
+    let around = source.around(at);
+    if around.iter().any(|f| f.params.iter().any(|p| p == name)) {
+        return false;
+    }
     let all = given(source, name, &(0..source.bare.len()));
-    // `const settings = req.body` has nothing of the settings but the name.
-    matches!(name, "settings" | "env") && !all.is_empty()
-        || is_loud(name)
-            && (all.len() > 1 || all.iter().any(|one| !source.around(one.at).is_empty()))
+    if is_a_setting(name) {
+        return all.is_empty() && is_brought_in(source, name);
+    }
+    !is_loud(name) || all.len() <= 1 && all.iter().all(|one| source.around(one.at).is_empty())
+}
+
+/// Names that say so and prove nothing.
+pub(super) fn is_a_setting(name: &str) -> bool {
+    matches!(name, "settings" | "env")
 }
 
 /// What may change the object `name` between `from` and `to`, by the byte: somebody else is handed
 /// it, or it is changed under another name.
-fn is_changed(source: &Source, name: &str, from: usize, to: usize) -> Option<usize> {
+pub(super) fn is_changed(source: &Source, name: &str, from: usize, to: usize) -> Option<usize> {
     static QUIET: OnceLock<Option<Regex>> = OnceLock::new();
     let quiet = r"(?i)^(?:console|log|logger|print|debug|tracing|sentry)\b|\.(?:json|log|info|warn|error|debug|captureException)$|^(?:String|Number|Boolean|JSON\.stringify|Object\.(?:keys|values|entries|freeze)|expect|assert|len|str|fmt\.Print\w*)$";
     let range = from..to.max(from);
     for call in calls_in(source, &range) {
         let mut handed = super::source::parts(&source.bare[call.open + 1..call.close]).into_iter();
         let is_handed = handed.any(|part| part.trim() == name);
-        let args = &source.code[call.open + 1..call.close];
-        let is_known = super::known::gives(&call.chain, args) == super::known::Gives::Stored;
+        let what = super::stores::gives_here(source, &call, &[]);
+        let is_known = what == super::known::Gives::Stored;
         if is_handed && call.close < to && !is_known && !is_like(&QUIET, quiet, &call.chain) {
             return Some(call.start);
         }
@@ -323,7 +336,7 @@ fn behind(
     let name = root_of(value);
     let line = source.line_range(source.line(at));
     let is_checked = ends.values.iter().any(|one| covers(one, value));
-    if is_checked || is_fixed(value) && !is_moved_here(source, name) {
+    if is_checked || is_fixed(value) && is_one_here(source, name, at) {
         return Ok(Vec::new());
     }
     if matches!(name, "this" | "self" | "super") || value.starts_with('.') {

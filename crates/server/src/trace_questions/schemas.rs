@@ -9,7 +9,7 @@ use regex::Regex;
 
 use super::checkers::is_tight;
 use super::judge::Judge;
-use super::made::{root_of, Call};
+use super::made::{calls_in, root_of, Call};
 use super::source::{parts, Source};
 use super::suppliers::last_name;
 
@@ -101,11 +101,52 @@ impl Judge<'_> {
         fields: &BTreeSet<String>,
         depth: usize,
     ) -> Option<bool> {
+        if depth > DEEPEST {
+            return Some(false);
+        }
         let entries = entries(source, range);
         if entries.is_empty() {
             return Some(self.one_is_limited(source, range, depth));
         }
         let mut found = None;
+        // What is put onto a schema later holds: `.extend({ path: z.string() })`, `.merge(base)`.
+        const PUTS_ON: &[&str] = &["extend", "safeExtend", "augment", "merge", "concat"];
+        const OPENS: &[&str] = &[
+            "and",
+            "or",
+            "catchall",
+            "transform",
+            "pipe",
+            "preprocess",
+            "catch",
+        ];
+        let is_outside = |at: usize| {
+            let mut pairs = source.pairs.iter().filter(|p| range.contains(&p.open));
+            !pairs.any(|p| p.open < at && at < p.close)
+        };
+        for call in calls_in(source, range) {
+            if !is_outside(call.open) {
+                continue;
+            }
+            let args = call.open + 1..call.close;
+            let one = match call.last() {
+                last if OPENS.contains(&last) => Some(false),
+                last if PUTS_ON.contains(&last) => {
+                    let name = source.bare[args.clone()].trim();
+                    if entries_of(source, &args) {
+                        self.limits(source, &args, fields, depth + 1)
+                    } else if self.suppliers.definitions(last_name(name)).is_empty() {
+                        Some(false)
+                    } else {
+                        self.limits_by_name(last_name(name), fields, depth + 1)
+                    }
+                }
+                _ => None,
+            };
+            if let Some(one) = one {
+                found = Some(found.unwrap_or(true) && one);
+            }
+        }
         for (key, own) in entries {
             let inner = entries_of(source, &own);
             let one = if inner {

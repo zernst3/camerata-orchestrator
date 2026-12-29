@@ -20,7 +20,7 @@ const SIGNATURES: &str = r"(?i)signature|hmac|constructEvent|webhook|timingSafeE
 /// Calls that give or make a signature and compare nothing.
 const MAKES: &str = r"(?:^|\.)(?:create|generate|get|make|build|new|load|fetch|set|log|sign|issue|read)(?:[A-Z_]\w*)?$|(?i:(?:^|[._])(?:hmac|sha\d*)|(?:^|\.)digest)$";
 /// Calls of packages that throw for a wrong signature.
-const THROWS: &str = r"(?i)(?:^|\.)constructEvent(?:Async)?$|(?:webhooks?|svix|wh)\.verify$";
+const THROWS: &str = r"(?i)(?:^|\.)constructEvent(?:Async)?$|(?:webhook|svix|wh)\.verify$";
 
 fn is_like(cell: &'static OnceLock<Option<Regex>>, look: &str, text: &str) -> bool {
     let look = cell.get_or_init(|| Regex::new(look).ok()).as_ref();
@@ -75,25 +75,21 @@ pub(super) fn is_of_a_package(chain: &str, is_signature: bool) -> bool {
     }
 }
 
+/// Whether a call of a package gives back a promise: nothing is known before somebody waits for it.
+pub(super) fn is_waited_for(chain: &str) -> bool {
+    let ends = [
+        "Async",
+        "webhooks.verify",
+        "subtle.verify",
+        "receiver.verify",
+    ];
+    ends.iter().any(|end| chain.ends_with(end))
+}
+
 /// Whether a call of a package throws for a wrong signature.
 pub(super) fn throws_for_a_signature(chain: &str) -> bool {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
     is_like(&FIND, THROWS, chain)
-}
-
-/// Whether the code of a function compares a signature or a key with one that it makes or knows.
-pub(super) fn compares(code: &str) -> bool {
-    static SAFE: OnceLock<Option<Regex>> = OnceLock::new();
-    static PLAIN: OnceLock<Option<Regex>> = OnceLock::new();
-    static MAKES: OnceLock<Option<Regex>> = OnceLock::new();
-    let safe = r"(?i)timing_?safe_?equal|compare_digest|hash_equals|secure_compare|fixedTimeEquals|isEqual\(|constructEvent|hmac\.Equal|\.verify\(";
-    // Not with a text, a number or nothing: `signature !== ''`.
-    let plain = r"[!=]==?\s*(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*";
-    let nothing = r"[!=]==?\s*(?:null|undefined|None|true|false)\b";
-    let code = Regex::new(nothing).map_or_else(|_| code.into(), |look| look.replace_all(code, ""));
-    is_like(&SAFE, safe, &code)
-        || is_like(&PLAIN, plain, &code)
-            && is_like(&MAKES, r"(?i)hmac|digest|sha\d|sign|secret|key", &code)
 }
 
 /// Whether the key in the code is one that every browser gets to see.
@@ -124,7 +120,8 @@ pub(super) fn is_tight(text: &str, is_whole: bool) -> bool {
         .any(|end| text.contains(end));
     let text = text.replace("\\.", "");
     (is_whole || text.contains('^') && is_closed)
-        && ![".*", ".+", "\\S*", "\\S+"]
+        // `[^;]*` forbids one sign and takes every other.
+        && ![".*", ".+", "\\S*", "\\S+", "[^"]
             .iter()
             .any(|any| text.contains(any))
 }

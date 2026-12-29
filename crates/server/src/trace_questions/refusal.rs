@@ -90,7 +90,8 @@ fn part(
     let text = source.bare.get(range.clone())?;
     // That something is there, is a text or is not too long says nothing about what stands in it.
     let loose = r"\btypeof\b|\binstanceof\b|\bisinstance\(|\.(?:length|size|len\(\)|count)\b|\blen\(|\btype\(";
-    if is_like(&VAGUE, loose, text) {
+    // An object is there whatever it holds.
+    if is_like(&VAGUE, loose, text) || text.trim_start().starts_with('{') {
         return None;
     }
     let turned = |good: Good, is_turned: bool| match good {
@@ -133,6 +134,19 @@ fn part(
             all.all(|value| is_known(source, &value, args.start))
         };
         let good = match call.last() {
+            // `safeParse` always gives something, and only a field of it says what.
+            last if last.starts_with("safeParse") => {
+                let after = source.bare[call.close + 1..range.end.max(call.close + 1)].trim_start();
+                let after = after.trim_start_matches(')').trim_start();
+                let field = after
+                    .strip_prefix("?.")
+                    .or_else(|| after.strip_prefix('.'))?;
+                match words(field).next()? {
+                    "success" => Good::WhenTrue,
+                    "error" => Good::WhenFalse,
+                    _ => return None,
+                }
+            }
             // Only what says how a good value looks: `/^[a-z]+$/`, and not `/\.\./`.
             "test" | "match" | "search" | "matches" | "fullmatch" | "full_match" => {
                 shows_a_tight_pattern(source, range, call).then_some(Good::WhenTrue)?
@@ -378,11 +392,16 @@ fn by_a_call(
             return None;
         }
         let is_inside = used.is_some_and(|used| one.then.contains(&used.start));
-        if !says(
-            &source.bare[one.range.clone()],
-            &names,
-            is_inside != one.is_turned,
-        ) {
+        // `const read = schema.safeParse(body)` is there whatever the body was.
+        let asked = &source.bare[one.range.clone()];
+        let asks_a_field = left.contains('{')
+            || [".success", ".error", ".data"]
+                .iter()
+                .any(|field| asked.contains(field));
+        if call.last().starts_with("safeParse") && !asks_a_field {
+            return None;
+        }
+        if !says(asked, &names, is_inside != one.is_turned) {
             return None;
         }
         // The name may have got another value in between.

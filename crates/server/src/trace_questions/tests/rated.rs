@@ -142,7 +142,7 @@ async fn a_rating_falls_when_the_effect_it_rests_on_is_disproved() {
     assert!(row.detail.ends_with(end), "{}", row.detail);
     assert_eq!(
         row.captures[FINDER_WHY_CAPTURE],
-        "The number is taken as it is."
+        "The number is taken as it is, and who writes it could not be seen."
     );
     let traced = Traced::of(row).unwrap();
     assert_eq!(

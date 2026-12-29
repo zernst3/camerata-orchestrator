@@ -319,6 +319,27 @@ async fn a_rating_falls_only_as_far_as_the_second_reader_rates_what_is_left() {
         worst("low", "a wrong number is stored", left),
     ];
     assert_eq!(read(both).await.findings[0].severity, "high");
+    // Only the word `worst` confirms, in every turn, and a severity that can't be read lowers nothing.
+    let as_said = |word: &str| {
+        let mut one = worst("low", "a wrong number is stored", left);
+        one["answer"] = json!(word);
+        one
+    };
+    let low = || worst("low", "a wrong number is stored", left);
+    for all in [
+        vec![as_said("unsure")],
+        vec![as_said("can't tell")],
+        vec![as_said("")],
+        vec![as_said("cannot_happen")],
+        vec![as_said("unsure"), low()],
+        vec![worst("high/critical", everybody, high), low()],
+        vec![worst("high (without a login)", everybody, high), low()],
+        vec![worst("", everybody, high), low()],
+    ] {
+        let said = format!("{all:?}");
+        let after = read(all).await;
+        assert_eq!(after.findings, [super::rated::high_row()], "{said}");
+    }
     for not in [
         worst("low", "a wrong number is stored", "It is always low."),
         worst("low", "", left),

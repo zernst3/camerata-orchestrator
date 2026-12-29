@@ -204,6 +204,8 @@ pub async fn run(
 /// The checks that the examples call without showing them. The step counts a check only when it finds
 /// its code.
 const CHECKS: &[(&str, &str)] = &[
+    ("ROOT", "export const ROOT = '/srv/files';"),
+    ("KINDS", "export const KINDS = ['a', 'b'];"),
     (
         "bodySchema",
         "export const bodySchema = z.object({ id: z.string().uuid(), path: z.enum(['a', 'b']) });",
@@ -222,11 +224,12 @@ const CHECKS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The files with a file of the checks they call and nobody defines.
+/// The files with a file of the checks and constants they use and nobody defines.
 fn with_checks(files: Vec<(String, String)>) -> Vec<(String, String)> {
     let has = |text: String| files.iter().any(|(_, code)| code.contains(&text));
     let missing = CHECKS.iter().filter(|(name, _)| {
-        (has(format!("{name}(")) || has(format!("{name}.")))
+        let is_constant = *name == name.to_uppercase();
+        (is_constant || has(format!("{name}(")) || has(format!("{name}.")))
             && !has(format!("function {name}"))
             && !has(format!("const {name}"))
     });

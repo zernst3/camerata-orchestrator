@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::source::{words, Pair, Source};
+use super::made::given;
+use super::source::{words, Function, Pair, Source};
 
 pub(super) struct Condition {
     pub range: Range<usize>,
@@ -114,6 +115,13 @@ pub(super) fn leaves(source: &Source, then: &Range<usize>) -> Option<bool> {
     let mut hits = find.captures_iter(text).filter_map(|hit| {
         let own = hit.get(1).or_else(|| hit.get(2))?;
         let at = then.start + own.start();
+        // `next(error)` calls the one behind and goes on here, and so does a function of the answer:
+        // `const { redirect } = res`.
+        let is_called = source.bare[at + own.len()..].trim_start().starts_with('(');
+        let is_own_name = || !given(source, own.as_str(), &(0..source.bare.len())).is_empty();
+        if is_called && own.as_str() == "next" || hit.get(2).is_some() && is_own_name() {
+            return None;
+        }
         // Not in a branch of its own, and not in a function that is only made there.
         let is_own = source.block(at).map(|b| b.open) == block
             && !source
@@ -139,7 +147,9 @@ pub(super) fn parts_of(source: &Source, range: &Range<usize>) -> Option<(Vec<Ran
     let text = source.bare.get(range.clone())?;
     let trimmed = text.trim();
     let start = range.start + (text.len() - text.trim_start().len());
-    let is_wrapped = |p: &&Pair| p.open == start && p.close + 1 == start + trimmed.len();
+    let is_wrapped = |p: &&Pair| {
+        p.open == start && p.close + 1 == start + trimmed.len() && trimmed.starts_with('(')
+    };
     if let Some(pair) = source.pairs.iter().find(is_wrapped) {
         return parts_of(source, &(pair.open + 1..pair.close));
     }
@@ -220,4 +230,75 @@ pub(super) fn is_caught(source: &Source, at: usize, start: usize) -> bool {
         }
     }
     false
+}
+
+/// Whether the code at `at` runs whenever the body of `function` gets that far: it stands in no branch,
+/// and nothing before it has left. A loop and a `try` are no branch.
+pub(super) fn runs_always(source: &Source, function: &Function, at: usize) -> bool {
+    static BACK: OnceLock<Option<Regex>> = OnceLock::new();
+    const GOES_IN: &[&str] = &["for", "while", "with", "try", "do", "async"];
+    let start = function.head.end;
+    let Some(back) = BACK.get_or_init(|| Regex::new(r"\breturn\b").ok()).as_ref() else {
+        return false;
+    };
+    let text = source.bare.get(start..at.max(start)).unwrap_or_default();
+    if back
+        .find_iter(text)
+        .any(|hit| stands_in(source, function, start + hit.start()))
+    {
+        return false;
+    }
+    if source.by_indent {
+        let mut indent = source.indent(at);
+        for n in (source.line(function.head.start) + 1..source.line(at)).rev() {
+            let line = source.line_range(n);
+            let own = source.bare[line.clone()].trim();
+            if own.is_empty() || source.indent(line.start) >= indent {
+                continue;
+            }
+            indent = source.indent(line.start);
+            if !words(own)
+                .next()
+                .is_some_and(|word| GOES_IN.contains(&word))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    let blocks = source.pairs.iter().filter(|p| p.is_block);
+    let around = blocks.filter(|p| start <= p.open && p.open < at && at < p.close);
+    // The first of them is the body itself.
+    let mut inner: Vec<&Pair> = around.collect();
+    inner.sort_by_key(|p| p.open);
+    inner.iter().skip(1).all(|pair| {
+        let line = source.line_range(source.line(pair.open)).start;
+        let head = source.bare[line..pair.open].trim_start_matches(['}', ' ', '\t']);
+        words(head)
+            .next()
+            .is_some_and(|word| GOES_IN.contains(&word))
+    })
+}
+
+/// Where the code that an error at `at` jumps over ends: the end of the `try` around it.
+pub(super) fn holds_until(source: &Source, function: &Function, at: usize) -> usize {
+    let start = function.head.end;
+    if source.by_indent {
+        return if is_caught(source, at, start) {
+            at
+        } else {
+            function.range.end
+        };
+    }
+    let blocks = source.pairs.iter().filter(|p| p.is_block);
+    let around = blocks.filter(|p| start <= p.open && p.open < at && at < p.close);
+    let tried = around.filter(|p| source.bare[..p.open].trim_end().ends_with("try"));
+    tried.map(|p| p.close).min().unwrap_or(function.range.end)
+}
+
+/// Whether the code at `at` belongs to the body of `function` itself and to no function in it.
+pub(super) fn stands_in(source: &Source, function: &Function, at: usize) -> bool {
+    let is_behind_the_head = function.head.end <= at && at < function.range.end;
+    let around = source.around(at);
+    is_behind_the_head && around.first().is_some_and(|f| f.range == function.range)
 }

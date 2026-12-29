@@ -15,6 +15,7 @@ use super::judge::{Judge, Row};
 use super::made::{all_values, calls_in, root_of, values, As};
 use super::origin::{covers, follow, Ends, Open};
 use super::refusal::{self, Kind, Refusal};
+use super::signatures::{constants, is_over_a_message, is_with_a_sent_secret, not_signed};
 use super::source::{words, Source};
 use super::suppliers::{last_name, runs};
 
@@ -136,13 +137,14 @@ impl Judge<'_> {
         let own = own.open.into_iter().chain(beside);
         // A name in capitals is a constant, unless the file that has it gives it something later.
         let loud = all_values(&source, &quote, As::Supplier).into_iter();
-        let moved = loud.filter(|value| self.suppliers.is_moved(root_of(value)));
-        let moved = moved.map(|value| Open {
-            why: format!("`{}` gets another value later", root_of(&value)),
-            value,
-            key: None,
-            at: quote.start,
-            handed_to: None,
+        let moved = loud.filter_map(|value| {
+            Some(Open {
+                why: self.is_no_constant(root_of(&value))?,
+                value,
+                key: None,
+                at: quote.start,
+                handed_to: None,
+            })
         });
         own.chain(moved).collect()
     }
@@ -226,6 +228,15 @@ impl Judge<'_> {
         if signed.any(|call| is_over_nothing(&call)) {
             return not("compares a signature that is not made over what is sent");
         }
+        for name in constants(&source, &proof) {
+            let is_moved = self.suppliers.is_moved(&name);
+            if let Some(why) = self
+                .is_no_constant(&name)
+                .filter(|_| is_moved || !is_signature)
+            {
+                return not(&format!("asks for a value that may change: {why}"));
+            }
+        }
         // In the file of the supplier, and in the one of the finding, it stands before the use.
         let is_here = supplier.at.path == *path;
         let mut uses = Vec::new();
@@ -253,7 +264,7 @@ impl Judge<'_> {
         if uses.is_empty() {
             return self
                 .by_a_helper(&source, &proof, &checks, (supplier, rows))
-                .map_err(said);
+                .map_err(|why| said(&why));
         }
         let kind = Kind {
             counts: &|source, call| checks.looks_of(source, call, 0),
@@ -263,6 +274,7 @@ impl Judge<'_> {
         for (used, is) in uses {
             let one = refuses(&source, &proof, &used, &kind).map_err(said)?;
             if is_signature {
+                is_signed(&source, &proof, &used, is).map_err(|why| said(&why))?;
                 continue;
             }
             if is_here {
@@ -292,7 +304,7 @@ impl Judge<'_> {
         proof: &Range<usize>,
         checks: &Checks<'_, '_>,
         (supplier, rows): (&Supplier, &[&Row]),
-    ) -> Result<Option<Refusal>, &'static str> {
+    ) -> Result<Option<Refusal>, String> {
         const AWAY: &str = "stands in a file that is not on the way of the value";
         let around = source.around(proof.start);
         let helper = around.iter().rev().find(|f| f.name.is_some()).ok_or(AWAY)?;
@@ -322,7 +334,7 @@ impl Judge<'_> {
             rows.iter()
                 .map(|row| (row.path.as_str(), row.line, As::Use)),
         );
-        let mut why = AWAY;
+        let mut why = AWAY.to_string();
         for (path, line, is) in places {
             let Some(other) = self.source(path) else {
                 continue;
@@ -338,18 +350,21 @@ impl Judge<'_> {
             for call in all.filter(|call| is_it(&call.chain)) {
                 let call = call.start..call.close + 1;
                 match refuses(&other, &call, &used, &kind) {
-                    Err(not) => why = not,
-                    Ok(_) if checks.is_signature => return Ok(None),
+                    Err(not) => why = not.to_string(),
+                    Ok(_) if checks.is_signature => match is_signed(&other, &call, &used, is) {
+                        Ok(()) => return Ok(None),
+                        Err(not) => why = not,
+                    },
                     Ok(one) if is == As::Supplier => {
                         if one.gives.is_some()
                             || is_about(&one.about, &all_values(&other, &used, is))
                         {
                             return Ok(Some(one));
                         }
-                        why = OTHER;
+                        why = OTHER.to_string();
                     }
                     Ok(one) if is_all(&other, &used, &one, rows) => return Ok(None),
-                    Ok(_) => why = OTHER,
+                    Ok(_) => why = OTHER.to_string(),
                 }
             }
         }
@@ -358,6 +373,28 @@ impl Judge<'_> {
 }
 
 const OTHER: &str = "looks at another value than the one that is handed on";
+
+/// Whether the signature in `proof` says something about the values in `used`.
+fn is_signed(
+    source: &Source,
+    proof: &Range<usize>,
+    used: &Range<usize>,
+    is: As,
+) -> Result<(), String> {
+    if !is_over_a_message(source, proof) {
+        return Ok(());
+    }
+    if is_with_a_sent_secret(source, proof) {
+        return Err("is made with a secret that comes with the request".to_string());
+    }
+    match not_signed(source, proof, used, is) {
+        None => Ok(()),
+        Some(value) => Err(format!(
+            "is made over the body, and `{}` does not come out of it",
+            crate::two_ends::own_words(&value)
+        )),
+    }
+}
 
 /// What the check in `proof` refuses before `used` runs.
 fn refuses(
