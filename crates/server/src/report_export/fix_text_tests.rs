@@ -1068,9 +1068,9 @@ const EXPECTED_CORPUS_TEXTS: usize = 872;
 /// 36 since the client wording of saved texts: one more test row carries a fix text.
 /// 37 since the package was held to the table: `tests/package_row_parity.rs` holds one.
 /// 38 since the eight fixes of the client package: `package_fixes_tests` holds one.
-/// 40 since their review: two more rows there carry a fix text.
-/// 41 since #1839: `app_server/earlier/tests.rs` holds one ("Make the two sides agree.").
-const EXPECTED_FIXTURE_TEXTS: usize = 41;
+/// 39 since their review: one more row there carries a fix text.
+/// 40 since #1839: `app_server/earlier/tests.rs` holds one ("Make the two sides agree.").
+const EXPECTED_FIXTURE_TEXTS: usize = 40;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the

@@ -101,31 +101,65 @@ fn a_saved_name_with_another_version_is_written_again() {
     agrees(&entries, &json);
 }
 
+/// The reviewer moves `f` to the group `name`.
+fn moved_to(name: &str, f: &Finding) -> Edit {
+    Edit {
+        id: format!("edit-{}", f.site_key),
+        key: f.site_key.clone(),
+        field: EditField::Subgroup,
+        old: String::new(),
+        new: name.to_string(),
+        reason: "one upgrade".to_string(),
+        by: "a reviewer".to_string(),
+        at: "2026-11-04T09:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        fingerprint_at_edit: camerata_api_types::fingerprint::fingerprint(&f.rule_id, &f.snippet),
+        stale: false,
+        discarded_at: None,
+        reapplied_from: None,
+    }
+}
+
+/// The list of the app offers the names the package prints. A name that follows from a ruling is
+/// one of them, so a problem moved to it joins that upgrade and makes no second one of its name.
+/// The name saved before the ruling still finds its upgrade too.
+#[test]
+fn a_problem_moved_to_the_name_of_an_upgrade_joins_it_after_a_ruling() {
+    let mut other = advisory("SYN-ADV-3", "6.2.0");
+    other.snippet = "qs@6.0.1".to_string();
+    let mut report = two_advisories();
+    report.findings.push(other);
+    report.assign_site_keys();
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &[]);
+    let ruled_out = decided(
+        &report,
+        |f| f.detail.contains("SYN-ADV-2"),
+        &wire("FalsePositive", "the function is not used"),
+    );
+    let sealed = report.seal();
+    let moved = (sealed.findings.iter().find(|f| f.snippet.starts_with("qs"))).expect("the row");
+    let now = "Upgrade lodash from 4.17.0 to >= 4.17.21";
+    for typed in [now, "Upgrade lodash from 4.17.0 to >= 4.18.0"] {
+        let edits = [moved_to(typed, moved)];
+        let reviewed = crate::report_export::apply_overlay(&sealed, &[], &edits, &[])
+            .with_legacy_dispositions(ruled_out.clone());
+        let (entries, json) = written_of(&reviewed, None);
+        let plan = sheet(&entries, v::FIX_PLAN);
+        let names = column(&plan, v::H_FIX);
+        assert_eq!(names.len(), 1, "{typed}: {names:?}");
+        if typed == now {
+            assert_eq!(names[0], now);
+        }
+        agrees(&entries, &json);
+    }
+}
+
 #[test]
 fn the_name_a_reviewer_gave_an_upgrade_stays_and_is_never_compared() {
     let sealed = two_advisories().seal();
     let name = "Upgrade lodash to 4.18.1";
-    let edits: Vec<Edit> = sealed
-        .findings
-        .iter()
-        .enumerate()
-        .map(|(n, f)| Edit {
-            id: format!("edit-{n}"),
-            key: f.site_key.clone(),
-            field: EditField::Subgroup,
-            old: String::new(),
-            new: name.to_string(),
-            reason: "one upgrade".to_string(),
-            by: "a reviewer".to_string(),
-            at: "2026-11-04T09:00:00Z".to_string(),
-            run_id: "insp-1".to_string(),
-            fingerprint_at_edit: camerata_api_types::fingerprint::fingerprint(
-                &f.rule_id, &f.snippet,
-            ),
-            stale: false,
-            discarded_at: None,
-            reapplied_from: None,
-        })
+    let edits: Vec<Edit> = (sealed.findings.iter())
+        .map(|f| moved_to(name, f))
         .collect();
     let reviewed = crate::report_export::apply_overlay(&sealed, &[], &edits, &[]);
     let (entries, json) = written_of(&reviewed, None);
@@ -218,13 +252,21 @@ fn a_fix_written_on_the_second_problem_of_a_rule_does_not_stop_the_package() {
 /// A reviewer may begin a fix with the words the export joins two texts with.
 #[test]
 fn a_fix_that_begins_like_a_joined_one_does_not_stop_the_package() {
-    let mut waived = row("SYN-A-1", "src/a.ts", 5, "medium", "The name is kept");
-    waived.status = crate::finding_status::WAIVED_INLINE.to_string();
-    waived.fix_specific = Some("Also flagged as another rule: do that first".to_string());
-    let open = row("SYN-B-1", "src/a.ts", 5, "high", "The total is wrong");
-    let (entries, json) = confirmed(report_of(vec![open, waived]));
-    let problems = super::super::fix_heading::problems(&entries, &json, &[]);
-    assert!(problems.is_empty(), "{}", messages(&problems));
+    let waived = crate::finding_status::WAIVED_INLINE;
+    for (status, fix) in [
+        (waived, "Also flagged as another rule: do that first"),
+        ("", "Flagged as a risk: move it to the server"),
+    ] {
+        let mut beside = row("SYN-A-1", "src/a.ts", 5, "medium", "The name is kept");
+        beside.status = status.to_string();
+        beside.fix_specific = Some(fix.to_string());
+        let open = row("SYN-B-1", "src/a.ts", 5, "high", "The total is wrong");
+        let (entries, json) = confirmed(report_of(vec![open, beside]));
+        let said = &column(&sheet(&entries, v::ALL_PROBLEMS), v::H_WHAT_TO_DO_HERE)[0];
+        assert!(said.starts_with("Also flagged as a"), "{fix}: {said}");
+        let problems = super::super::fix_heading::problems(&entries, &json, &[]);
+        assert!(problems.is_empty(), "{fix}: {}", messages(&problems));
+    }
 }
 
 /// The random packages found this one too: a convention set to Now stood in the box as a problem.

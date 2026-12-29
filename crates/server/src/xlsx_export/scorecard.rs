@@ -204,6 +204,11 @@ pub(super) fn scorecard_rows(
                 .iter()
                 .filter(|(rid, _)| areas.area(rid) == *area && facts.fired.contains(*rid))
                 .count();
+        let not_clean = of_area
+            .iter()
+            .filter(|rid| !facts.fired.contains(**rid))
+            .filter(|rid| matches!(result_of(rid), (RuleResult::NotShownClean, false)))
+            .count();
         let left_out = *area == dependency_area && !dependency_claim::fully_checked(report);
         let [critical, high, medium, low] = facts.problems;
         out.push(CategoryRowJson {
@@ -217,7 +222,13 @@ pub(super) fn scorecard_rows(
             clean_rules: tally.clean,
             rules_with_gap: tally.with_gap,
             rules_nothing_to_check: tally.nothing_to_check,
-            rules_line: scorecard_rules_line(checked, tally.clean, gaps_in_checked, tally),
+            rules_line: scorecard_rules_line(
+                checked,
+                tally.clean,
+                not_clean,
+                gaps_in_checked,
+                tally,
+            ),
         });
     }
     out.sort_by(|a, b| (rank(&a.status), &a.category).cmp(&(rank(&b.status), &b.category)));

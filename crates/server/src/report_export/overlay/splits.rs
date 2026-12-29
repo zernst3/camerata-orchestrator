@@ -191,6 +191,53 @@ pub(super) fn apply_splits(
     }
 }
 
+/// Put each group a split made into the group of the engine that prints the same name, and say
+/// whether one was. The engine names an upgrade by the advisories that are left
+/// ([`crate::dep_upgrade_groups::name_by_what_is_left`]), so it can print a name that no group had
+/// when the sites were moved: the person chose it from the list, and it is the one group they meant.
+/// A group with a decision of its own stays. `decided` are the ids of the nodes with one.
+pub(super) fn join_by_printed_name(
+    tree: &mut ReviewTree,
+    rows: &mut [Finding],
+    decided: &HashSet<&str>,
+) -> bool {
+    let of_the_engine: HashMap<(String, String), String> = tree
+        .nodes
+        .iter()
+        .filter(|n| n.level == NodeLevel::Subgroup && !is_named_by_a_split(&n.id))
+        .filter_map(|n| Some(((n.parent.clone()?, printed_label(&n.label)), n.id.clone())))
+        .collect();
+    let joins: HashMap<String, String> = tree
+        .nodes
+        .iter()
+        .filter(|n| is_named_by_a_split(&n.id) && !is_decided(&n.id, decided))
+        .filter_map(|n| {
+            let name = (n.parent.clone()?, printed_label(&n.label));
+            Some((n.id.clone(), of_the_engine.get(&name)?.clone()))
+        })
+        .collect();
+    if joins.is_empty() {
+        return false;
+    }
+    let (gone, mut kept): (Vec<TreeNode>, Vec<TreeNode>) = std::mem::take(&mut tree.nodes)
+        .into_iter()
+        .partition(|n| joins.contains_key(&n.id));
+    for from in gone {
+        if let Some(to) = kept.iter_mut().find(|n| n.id == joins[&from.id]) {
+            to.members.extend(from.members);
+            to.members.sort();
+            to.outliers.extend(from.outliers);
+        }
+    }
+    tree.nodes = kept;
+    for group in rows.iter_mut().filter_map(|f| f.group_path.get_mut(2)) {
+        if let Some(to) = joins.get(group) {
+            group.clone_from(to);
+        }
+    }
+    true
+}
+
 /// The group a split of the site `key` to the name `typed` put it in, in the reviewed `tree`: the
 /// group that holds the site when it prints that name, else the id a group of the name gets.
 /// `None` for a site the tree does not have.

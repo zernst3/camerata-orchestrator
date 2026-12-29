@@ -5,7 +5,8 @@
 //! a change of a check, run more of them than every build does: `CAMERATA_RANDOM_PACKAGES=500`.
 
 use camerata_api_types::audit::{
-    ConventionObservedKind, DeviationKind, FindingKind, StandardSource,
+    ConventionObservedKind, DeviationKind, FindingKind, OptionCensus, RuleConvention,
+    StandardSource, StandardState,
 };
 use camerata_api_types::decisions::{
     ClientAck, Decision, DecisionState, RulingScope, Scope, StandardChoice, StandardRuling,
@@ -14,6 +15,7 @@ use camerata_api_types::edits::{Edit, EditField};
 
 use super::*;
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
+use crate::onboard::SealedReport;
 use crate::report_export::{apply_overlay_under_rules, summary_fingerprint};
 use crate::review_tree::TreeNode;
 
@@ -66,6 +68,10 @@ const SAID: &[&str] = &[
     "The total is wrong",
     "The Django view asks once per order",
     "The upload keeps the name of the file",
+    // A rescan asks about what an earlier inspection found.
+    "The app may call an address the server does not have \u{2014} An earlier inspection compared the \
+     app with its server and found this: The app calls `POST /api/orders`. This inspection read only \
+     the files that changed",
 ];
 
 /// What a reviewer may write anywhere: words the package or the gate has a use for of its own.
@@ -111,7 +117,8 @@ fn random_row(dice: &mut Dice) -> Finding {
     f.effort = [None, Some("low"), Some("medium"), Some("high")][dice.roll(4)].map(str::to_string);
     f.category = [None, Some("Security"), Some("Architecture")][dice.roll(3)].map(str::to_string);
     if dice.roll(2) == 0 {
-        f.fix_specific = Some(format!("Check it in {path}, step {}.", dice.roll(9)));
+        let when = dice.one(&["", "", "When it is still so: "]);
+        f.fix_specific = Some(format!("{when}Check it in {path}, step {}.", dice.roll(9)));
     }
     f
 }
@@ -131,12 +138,20 @@ fn random_advisory(dice: &mut Dice, n: usize) -> Finding {
     f
 }
 
-/// A convention of the rule `rule`, with places that depart from it or none.
-fn random_convention(dice: &mut Dice, rule: &str) -> Vec<Finding> {
+/// A convention of the rule `rule`, with places that depart from it or none. A rescan can give its
+/// counts as those of the earlier inspection.
+fn random_convention(dice: &mut Dice, rule: &str) -> (Vec<Finding>, RuleConvention) {
     let (checked, departing) = (3 + dice.roll(9), dice.roll(3));
     let following = checked - dice.roll(departing + 1);
     let mut follows = row(rule, "src/list.ts", 4, "info", "");
-    follows.detail = crate::conventions::followed_sentence("Named exports", rule, following, 0);
+    let counted_earlier = dice.roll(3) == 0;
+    follows.detail = if counted_earlier {
+        format!(
+            "The codebase mostly followed \"Named exports\" for {rule} in the earlier inspection."
+        )
+    } else {
+        crate::conventions::followed_sentence("Named exports", rule, following, 0)
+    };
     follows.kind = Some(FindingKind::ConventionObserved(ConventionObservedKind {
         convention_option_id: "named".to_string(),
         convention_label: "Named exports".to_string(),
@@ -144,7 +159,7 @@ fn random_convention(dice: &mut Dice, rule: &str) -> Vec<Finding> {
         differs_from_default: None,
         other_places: 0,
         open_places: 0,
-        checked_places: Some(checked),
+        checked_places: Some(checked).filter(|_| !counted_earlier),
     }));
     let mut rows = vec![follows];
     for n in 0..departing {
@@ -154,13 +169,37 @@ fn random_convention(dice: &mut Dice, rule: &str) -> Vec<Finding> {
             convention_label: "Named exports".to_string(),
             standard_source: Some(StandardSource::Observed),
             differs_from_default: None,
-            assessed_sites: Some(checked),
-            following_sites: Some(following),
+            assessed_sites: Some(checked).filter(|_| !counted_earlier),
+            following_sites: Some(following).filter(|_| !counted_earlier),
             deviating_sites: departing,
         }));
         rows.push(departs);
     }
-    rows
+    let way = |id: &str, label: &str, count: usize| OptionCensus {
+        option_id: id.to_string(),
+        label: label.to_string(),
+        violates: false,
+        count: Some(count),
+        places: Vec::new(),
+    };
+    let record = RuleConvention {
+        repo: "acme/shop".to_string(),
+        rule_id: rule.to_string(),
+        observed_option_id: Some("named".to_string()),
+        assessed_places: Some(checked),
+        counted_earlier,
+        options: vec![
+            way("named", "Named exports", following),
+            way("default", "Default exports", checked - following),
+        ],
+        standard: StandardState {
+            option_id: Some("named".to_string()),
+            source: StandardSource::Observed,
+            ..StandardState::default()
+        },
+        ..RuleConvention::default()
+    };
+    (rows, record)
 }
 
 fn random_report(dice: &mut Dice) -> ScanReport {
@@ -168,10 +207,14 @@ fn random_report(dice: &mut Dice) -> ScanReport {
     for n in 0..dice.roll(6) {
         rows.push(random_advisory(dice, n));
     }
+    let mut conventions = Vec::new();
     if dice.roll(2) == 0 {
-        rows.extend(random_convention(dice, "SYN-CONVENTION-1"));
+        let (its_rows, record) = random_convention(dice, "SYN-CONVENTION-1");
+        rows.extend(its_rows);
+        conventions.push(record);
     }
     let mut report = report_of(rows);
+    report.conventions = conventions;
     let checked = RULES.iter().filter(|_| dice.roll(3) > 0);
     report.provenance.audited_rule_ids = checked.map(|r| r.to_string()).collect();
     report.assign_site_keys();
@@ -239,6 +282,32 @@ fn random_edit(dice: &mut Dice, n: usize, f: &Finding) -> Edit {
     };
     let seen = camerata_api_types::fingerprint::fingerprint(&f.rule_id, &f.snippet);
     edit_of(n, &f.site_key, field, new, seen)
+}
+
+/// Moves of advisories to a name the review already shows for an upgrade, with the rulings so far
+/// or without them: the app offers these names.
+fn random_moves(dice: &mut Dice, sealed: &SealedReport, decisions: &[Decision]) -> Vec<Edit> {
+    let ruled = apply_overlay_under_rules(sealed, decisions, &[], &[], &[], None);
+    let shown = [&sealed.tree, &ruled.report().tree].into_iter().flatten();
+    let names: Vec<&str> = (shown.flat_map(|tree| &tree.nodes))
+        .filter(|n| n.id.contains(DEP_AUDIT_RULE_ID) && n.id.starts_with("sub:"))
+        .map(|n| n.label.as_str())
+        .collect();
+    let mut moves = Vec::new();
+    for f in (sealed.findings.iter()).filter(|f| f.rule_id == DEP_AUDIT_RULE_ID) {
+        if !names.is_empty() && dice.roll(3) == 0 {
+            let seen = camerata_api_types::fingerprint::fingerprint(&f.rule_id, &f.snippet);
+            let to = dice.one(&names);
+            moves.push(edit_of(
+                2000 + moves.len(),
+                &f.site_key,
+                EditField::Subgroup,
+                to,
+                seen,
+            ));
+        }
+    }
+    moves
 }
 
 /// A text a reviewer writes on a Fix or on a rule of the review tree.
@@ -316,6 +385,7 @@ fn said_of(seed: u64, corpus: &camerata_rules::RuleSet) -> String {
             edits.push(random_text_of_a_node(dice, edits.len() + 1000, node));
         }
     }
+    edits.extend(random_moves(dice, &sealed, &decisions));
     let rulings = random_ruling(dice);
     let reviewed =
         apply_overlay_under_rules(&sealed, &decisions, &edits, &[], &rulings, Some(corpus));

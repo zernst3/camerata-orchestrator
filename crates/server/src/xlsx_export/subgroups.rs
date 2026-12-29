@@ -143,7 +143,7 @@ pub(crate) struct SubgroupFacts {
     /// The Fix the sub-group is in.
     pub fix_id: String,
     pub label: String,
-    /// Whether a person wrote the label ([`ReviewedReport::is_named_by_a_person`]).
+    /// Whether a person wrote the label or put a problem in the group ([`ReviewedReport::is_named_by_a_person`]).
     pub named_by_a_person: bool,
     pub cause: String,
     /// What the architect reads at the sub-group. Reviewer-only: no client file prints it.
@@ -331,7 +331,7 @@ fn subgroup_facts_with(
                 .map(|d| **d)
                 .collect();
             let label = super::fix_lead::client_label(node);
-            let named_by_a_person = reviewed.is_named_by_a_person(&node.id, &node.label);
+            let named_by_a_person = reviewed.is_named_by_a_person(node);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
             let summary = client_text("summary", node.summary.as_deref().unwrap_or_default());
             let why_business = client_text(

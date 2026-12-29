@@ -46,7 +46,7 @@ use crate::edits::AddedFinding;
 use crate::engine_discard::RestoredKeys;
 use crate::onboard::{Finding, SealedReport};
 use crate::release_gate::evidence::ReviewerDecisions;
-use crate::review_tree::{ReviewTree, TextSource};
+use crate::review_tree::{ReviewTree, TextSource, TreeNode};
 
 pub(crate) mod splits;
 use splits::SplitMove;
@@ -269,10 +269,14 @@ impl ReviewedReport {
         self
     }
 
-    /// Whether a person wrote the name of the rule group `id`: by splitting it off or in place of
-    /// the engine's own words. A check never compares such a name.
-    pub(crate) fn is_named_by_a_person(&self, id: &str, label: &str) -> bool {
-        splits::is_named_by_a_split(id) || self.client_texts.written(label).next().is_some()
+    /// Whether a person wrote the name of the rule group `node`, by splitting it off or in place of
+    /// the engine's own words, or put a problem in it. A check never compares such a name: with
+    /// the problem of another upgrade in it, no name of the engine fits.
+    pub(crate) fn is_named_by_a_person(&self, node: &TreeNode) -> bool {
+        splits::is_named_by_a_split(&node.id)
+            || self.client_texts.written(&node.label).next().is_some()
+            || (self.applied.iter())
+                .any(|e| e.field == EditField::Subgroup && node.members.contains(&e.key))
     }
 
     /// What the Engine Check store holds about this run: the release gate holds every site the
@@ -444,13 +448,9 @@ impl ReviewedReport {
             f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID && is_ruled_out(dispositions, f)
         });
         if rules_an_advisory_out {
-            self.report = self.report.overlaid(|r| {
-                if let Some(tree) = r.tree.as_mut() {
-                    crate::dep_upgrade_groups::name_by_what_is_left(tree, &r.findings, |f| {
-                        !is_ruled_out(dispositions, f)
-                    });
-                }
-            });
+            self.report = self
+                .report
+                .overlaid(|r| name_the_upgrades(r, dispositions, &HashSet::new()));
         }
         // #937: these rulings are the decisions now, so the Not reviewed rows about findings from
         // another check count the rows they leave. Copied only when the report has such a row.
@@ -716,11 +716,7 @@ pub fn apply_overlay_under_rules(
                 r.ledger.record_place_merge(block);
             }
         }
-        if let Some(tree) = r.tree.as_mut() {
-            crate::dep_upgrade_groups::name_by_what_is_left(tree, &r.findings, |f| {
-                !is_ruled_out(&dispositions, f)
-            });
-        }
+        name_the_upgrades(r, &dispositions, &decided_nodes);
         // The reviewer's node summaries replace the model's, after the tree is in its final
         // shape (a rebuild or a split would otherwise carry the model's text over them). The base
         // text is the tree's text before any node text edit.
@@ -958,6 +954,37 @@ fn free_site_key(f: &Finding, taken: &HashSet<String>) -> String {
         })
         .find(|k| !taken.contains(k))
         .unwrap_or_default()
+}
+
+/// Write the names of the upgrades from the advisories no ruling took out
+/// ([`crate::dep_upgrade_groups::name_by_what_is_left`]). A group a person named like one of them is
+/// part of it then, and its problems count for the name.
+fn name_the_upgrades(
+    r: &mut crate::onboard::ScanReport,
+    dispositions: &HashMap<String, DispositionWire>,
+    decided_nodes: &HashSet<&str>,
+) {
+    let Some(tree) = r.tree.as_mut() else {
+        return;
+    };
+    let name = |tree: &mut ReviewTree, rows: &[Finding]| {
+        crate::dep_upgrade_groups::name_by_what_is_left(tree, rows, |f| {
+            !is_ruled_out(dispositions, f)
+        });
+    };
+    name(tree, &r.findings);
+    let mut joined = false;
+    // Each turn takes at least one group away.
+    while splits::join_by_printed_name(tree, &mut r.findings, decided_nodes) {
+        joined = true;
+        name(tree, &r.findings);
+    }
+    if joined {
+        let block = tree.refresh_fixes(&r.findings);
+        r.ledger.record_fix_merge(block);
+        let places = tree.refresh_places(&r.findings);
+        r.ledger.record_place_merge(places);
+    }
 }
 
 /// The site key a finding added to a report holding `rows` gets: the normal key, with the lowest

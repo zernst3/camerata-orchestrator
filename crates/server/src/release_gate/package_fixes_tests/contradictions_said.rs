@@ -158,15 +158,19 @@ fn the_rules_of_an_area_add_up() {
     };
     for (line, wanted) in [
         (
-            scorecard_rules_line(8, 4, 0, tally(0, 6)),
+            scorecard_rules_line(8, 4, 0, 0, tally(0, 6)),
             "14 rules: 4 clean, 4 with something reported, 6 with nothing to check",
         ),
         (
-            scorecard_rules_line(3, 1, 1, tally(2, 0)),
+            scorecard_rules_line(6, 4, 1, 0, tally(0, 0)),
+            "6 rules: 4 clean, 1 with something reported, 1 not counted as clean",
+        ),
+        (
+            scorecard_rules_line(3, 1, 0, 1, tally(2, 0)),
             "4 rules: 1 clean, 2 with something reported (1 not fully checked), 1 not fully checked",
         ),
-        (scorecard_rules_line(1, 1, 0, tally(0, 0)), "1 rule: 1 clean"),
-        (scorecard_rules_line(0, 0, 0, tally(0, 0)), "0 rules"),
+        (scorecard_rules_line(1, 1, 0, 0, tally(0, 0)), "1 rule: 1 clean"),
+        (scorecard_rules_line(0, 0, 0, 0, tally(0, 0)), "0 rules"),
     ] {
         assert_eq!(line, wanted);
     }

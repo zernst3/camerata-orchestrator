@@ -151,6 +151,7 @@ The repairs changed these sentences after the owner had approved the table. They
 
 | Nr | Where | Before | After | Why |
 |---|---|---|---|---|
+| 23 | Scorecard, rules of an area, a rule with nothing to report that is not counted as clean | 6 rules: 4 clean, 2 with something reported | 6 rules: 4 clean, 1 with something reported, 1 not counted as clean | Rules checked says "Nothing to report, not counted as clean" of the same rule. Found when the rescan work was joined, see part 11 |
 | 25 | Page 2, first words, no critical fix is First in the plan | The code has critical problems: 1 critical task is open and should be done before anything else. | The code has critical problems: 1 critical task is open. | The reviewer set it to Next or Later, so the plan says otherwise |
 | 30 | Page 2, first words, only medium or low questions wait | This inspection left no work to do. | No critical or high severity problem is open. 2 smaller problems still wait for a decision. | Something is still open |
 | 31 | Page 2, what is exposed, nothing for signed-in users | As the code reads, nobody has to sign in to use 2 of the critical and high severity problems. | As the code reads, 2 of the critical and high severity problems can be used without signing in. | The form of the approved sentence with one number |
@@ -246,3 +247,19 @@ The window with the texts to look at and the help of the export have no picture.
 - **A run with real model calls.** This change makes none.
 - **The click-through tests of the app after the review.** They ran before it. The repairs change one text of the app, the help of the export, and no picture shows it.
 - **One script test**, `test-cargo-disk-guard.sh`, fails on this Linux machine. It is about removing build folders, and this change touches no script.
+
+## 11. Joined with the rescan work
+
+The branch `claude/package-on-rescan` holds this work and the rescan work (`fix/rescan-and-runs`), which lands first. The approved branch `claude/package-eight-fixes` stays as it was reviewed.
+
+**The two met in five files.** Both sides added a function to `conventions.rs`, and both stay. The rescan work gave the moves of problems a file of their own (`overlay/splits.rs`), and the question whether a person split a group off went there too. The other three hold recorded numbers.
+
+**Three things only the two together showed:**
+
+- **Two upgrades with one name.** The rescan work puts a problem that a reviewer moves to a printed name into the group of that name. This work names an upgrade by the advisories that are left after the rulings, which happens later. A problem moved to such a name made a second upgrade beside the first. The two are one fix now, unless a decision was made on the group itself.
+- **A group with the problem of another package.** No name of the engine fits an upgrade once a person moved another package's problem into it. The gate no longer compares that name.
+- **A rule with nothing to report.** After a rescan more rules stand as "Nothing to report, not counted as clean" on the Rules checked sheet. The scorecard counted them as "with something reported". It names them on their own now, sentence 23 under "Changed after the review".
+
+The random packages also hold rescans now: conventions counted in the earlier inspection, questions the earlier inspection asked and advisories moved to a name the review shows. They found one more package the gate refused wrongly, with a fix a reviewer began with "Flagged as".
+
+**Recorded outputs.** In `count_surfaces` only the fingerprint of the workbook changes, no count. In `export_faults/900.txt` four places in the workbook move by two. The number of fix texts in the tests is 40.

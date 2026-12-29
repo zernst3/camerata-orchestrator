@@ -311,10 +311,15 @@ fn wrong(said: &str, own: &[&Value], all: &Fixes<'_>, must_say: bool) -> Option<
         // The owner's name can hold ": " itself, so every one is tried as the end of it.
         Some(after_a_name(rest).any(|text| all.any_alike(text)))
     };
+    // A reviewer can begin a fix with such words, and then it is a row's own text. The export puts
+    // "Also" before the second text at a place.
+    let begins_so = || {
+        said.strip_prefix(ALSO_FLAGGED)
+            .is_some_and(|rest| all.any_alike(&said) || all.any_alike(&format!("{FLAGGED}{rest}")))
+    };
     match borrowed(WRITTEN_FOR).or_else(|| borrowed(ALSO_FLAGGED)) {
         Some(true) => None,
-        // A reviewer can begin a fix with these words, and then it is the row's own text.
-        Some(false) if said.starts_with(ALSO_FLAGGED) && all.any_alike(&said) => None,
+        Some(false) if begins_so() => None,
         _ => Some("stands over the fix of another problem, or of none, and does not say so"),
     }
 }

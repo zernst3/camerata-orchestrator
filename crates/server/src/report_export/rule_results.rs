@@ -382,14 +382,16 @@ pub(crate) fn problems_of_all_areas(rows: &[super::CategoryRowJson]) -> usize {
 /// The scorecard cell: every rule of the area once, by what came of it, so the parts add up to the
 /// number in front: "14 rules: 4 clean, 4 with something reported, 6 with nothing to check". A zero
 /// is left out. `gaps_in_checked` are the rules not checked in full that are among `checked`
-/// because they reported something: they stand in brackets behind those.
+/// because they reported something: they stand in brackets behind those. `not_clean` are the rules
+/// among `checked` that reported nothing and are not counted as clean, as Rules checked says.
 pub(crate) fn scorecard_rules_line(
     checked: usize,
     clean: usize,
+    not_clean: usize,
     gaps_in_checked: usize,
     tally: ResultTally,
 ) -> String {
-    let reported = checked.saturating_sub(clean);
+    let reported = checked.saturating_sub(clean + not_clean);
     let gaps_in_checked = gaps_in_checked.min(reported).min(tally.with_gap);
     let gaps_beside = tally.with_gap - gaps_in_checked;
     let mut parts = Vec::new();
@@ -407,6 +409,7 @@ pub(crate) fn scorecard_rules_line(
     } else {
         part(reported, "with something reported");
     }
+    part(not_clean, "not counted as clean");
     part(gaps_beside, "not fully checked");
     part(tally.nothing_to_check, "with nothing to check");
     let all = checked + gaps_beside + tally.nothing_to_check;
