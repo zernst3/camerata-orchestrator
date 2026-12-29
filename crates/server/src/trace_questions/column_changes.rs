@@ -10,6 +10,7 @@ use super::answers::Quoted;
 use super::judge::Judge;
 use super::others::plain;
 use super::source::{words, Source};
+use super::suppliers::runs;
 use crate::two_ends::out_of_room;
 
 /// A statement that may change the column. `path` is the one in the agent's room.
@@ -22,7 +23,7 @@ pub(super) struct Change {
 const LOOKS: &[(What, &str)] = &[
     (
         What::Column,
-        r"\balter\s+(?:column\s+)?(\w+)\s+(?:set\s+data\s+)?type\b",
+        r"\balter\s+(?:column\s+)?(?:if\s+exists\s+)?(\w+)",
     ),
     (What::Column, r"\bmodify\s+(?:column\s+)?(\w+)"),
     (What::Column, r"\bchange\s+(?:column\s+)?(\w+)"),
@@ -55,13 +56,13 @@ fn looks() -> &'static [(What, Regex)] {
 /// The statements that name a whole table: what is done, and the name.
 fn tables() -> Option<&'static Regex> {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    let look = r"(?i)\b(?P<what>create|alter|drop)\s+(?:(?:global|local|temp|temporary|unlogged|foreign)\s+)*table\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?(?P<name>[\w.]+(?:\s*,\s*[\w.]+)*)";
+    let look = r"(?i)\b(?P<what>create|alter|drop)\s+(?:(?:global|local|temp|temporary|unlogged|foreign)\s+)*table\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?(?P<name>\w+(?:\s*\.\s*\w+)*(?:\s*,\s*\w+(?:\s*\.\s*\w+)*)*)";
     FIND.get_or_init(|| Regex::new(look).ok()).as_ref()
 }
 
 fn renames() -> Option<&'static Regex> {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    FIND.get_or_init(|| Regex::new(r"(?i)\brename\s+to\s+([\w.]+)").ok())
+    FIND.get_or_init(|| Regex::new(r"(?i)\brename\s+to\s+(\w+(?:\s*\.\s*\w+)*)").ok())
         .as_ref()
 }
 
@@ -114,8 +115,9 @@ pub(super) fn changes(judge: &Judge<'_>, table: &str, column: &str, at: &Quoted)
                 });
             };
             if !path.ends_with(".sql") {
-                if !is_own && is_migration(path) {
-                    let has = |line: &str| words(line).any(&is_table);
+                let has = |line: &str| words(line).any(&is_table);
+                let changes = || words(text).any(|w| plain(w) == column) && says_a_change(text);
+                if !is_own && runs(path) && (is_migration(path) || changes()) {
                     if let Some(line) = text.lines().position(has) {
                         add(line + 1);
                     }
@@ -208,6 +210,14 @@ fn in_statement(statement: &str, is_table: impl Fn(&str) -> bool, column: &str) 
     hits
 }
 
+/// Whether a text of any language has the words for a change of a table, wherever it stands.
+fn says_a_change(text: &str) -> bool {
+    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
+    let look = r"(?i)\balter[_\s]*(?:table|column)|(?:change|modify|rename|drop|add|recreate|retype)_?(?:column|data_?type|table)\b|\.alter\(\)";
+    let find = FIND.get_or_init(|| Regex::new(look).ok()).as_ref();
+    find.is_none_or(|find| find.is_match(text))
+}
+
 /// A file that changes the database in another language than SQL.
 fn is_migration(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
@@ -215,12 +225,14 @@ fn is_migration(path: &str) -> bool {
     folders.pop();
     let is_code = [
         ".py", ".js", ".ts", ".mjs", ".cjs", ".rb", ".php", ".go", ".cs", ".java", ".kt", ".ex",
-        ".exs",
+        ".exs", ".xml", ".yml", ".yaml", ".json",
     ]
     .iter()
     .any(|end| lower.ends_with(end));
     is_code
         && folders.iter().any(|folder| {
-            folder.contains("migration") || matches!(*folder, "migrate" | "versions" | "changes")
+            folder.contains("migration")
+                || matches!(*folder, "migrate" | "versions" | "changes" | "patches")
+                || folder.contains("changelog")
         })
 }

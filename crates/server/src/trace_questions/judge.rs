@@ -8,6 +8,7 @@ use super::answers::{
     Answer, Asks, BarrierKind, By, From, Hop, Possible, Quoted, Supplier, Tie, Verdict, YesNo,
 };
 use super::columns;
+use super::origin::Ends;
 use super::second_says::Worst;
 use super::source::{squeezed, Source};
 use super::suppliers::{last_name, Place, Suppliers};
@@ -125,15 +126,15 @@ impl Judge<'_> {
         };
         let lacks = self.look(answer, &[row]);
         let complete = lacks.incomplete.is_empty();
-        let why_not = match answer.answer {
-            Verdict::NoFault => lacks.fatal.iter().chain(&lacks.incomplete).next(),
-            _ => lacks.fatal.first(),
-        };
-        match why_not {
-            Some(why) => Ended::Open(why.clone()),
-            None => match self.tied(answer, row) {
-                Err(why) => Ended::Open(why),
-                Ok(tie) => Ended::Settled(Box::new(Settled {
+        if let Some(why) = lacks.fatal.first() {
+            return Ended::Open(why.clone());
+        }
+        let is_no_fault = answer.answer == Verdict::NoFault;
+        match self.tied(answer, row) {
+            Err(why) => Ended::Open(why),
+            Ok(tie) => match lacks.incomplete.first().filter(|_| is_no_fault) {
+                Some(why) => Ended::Open(why.clone()),
+                None => Ended::Settled(Box::new(Settled {
                     answer: answer.clone(),
                     complete,
                     keeps_rating: lacks.rating.first().cloned(),
@@ -249,15 +250,25 @@ impl Judge<'_> {
                      signature or a key who sent it; a login alone does not. Then it is no `no_fault`",
                     supplier.from.words()
                 ));
-            } else if let Some(why) = self.not_built(answer, supplier) {
+            } else if let Some(why) = self.not_built(answer, supplier, rows) {
                 lacks.fatal.push(why);
             }
         }
-        for hop in answer
-            .reached_by
-            .iter()
-            .filter(|hop| hop.kind == By::Address)
-        {
+        for hop in &answer.reached_by {
+            if hop.kind == By::Function && self.suppliers.is_an_action(last_name(&hop.name)) {
+                if !self.checks_at_the_address(answer, hop, rows) {
+                    lacks.fatal.push(format!(
+                        "`{}` stands behind 'use server', so anybody may call it like an address \
+                         and not only the pages of the app; name the check that it makes itself in \
+                         `between` of every supplier, or answer `cannot_tell`",
+                        own_words(&crate::name_links::cut(&hop.name, 100))
+                    ));
+                }
+                continue;
+            }
+            if hop.kind != By::Address {
+                continue;
+            }
             if !self.checks_at_the_address(answer, hop, rows) {
                 lacks.fatal.push(format!(
                     "the value arrives at the address `{}`, which anybody may call and not only \
@@ -292,26 +303,34 @@ impl Judge<'_> {
     /// Whether the code that answers the address `hop` checks what arrives, for every supplier. Who
     /// calls it doesn't matter then.
     fn checks_at_the_address(&self, answer: &Answer, hop: &Hop, rows: &[&Row]) -> bool {
-        hop.kind == By::Address
+        let answers = |path: &str| match hop.kind {
+            By::Address => self.suppliers.answers(path, hop),
+            By::Function => {
+                let all = self.suppliers.definitions(last_name(&hop.name));
+                all.iter().any(|one| one.path == path)
+            }
+            _ => false,
+        };
+        matches!(hop.kind, By::Address | By::Function)
             && !answer.suppliers.is_empty()
             && answer.suppliers.iter().all(|s| {
                 s.between.iter().any(|b| {
                     matches!(b.kind, BarrierKind::Check | BarrierKind::Signature)
-                        && self.suppliers.answers(&b.at.path, hop)
+                        && answers(&b.at.path)
                         && self.counts(answer, s, b, rows).is_ok()
                 })
             })
     }
 
     /// Why a value said to be from the app is not one it builds.
-    pub(super) fn not_built(&self, answer: &Answer, supplier: &Supplier) -> Option<String> {
-        let (source, quote) = self.stands(&supplier.at)?;
-        let functions = answer
-            .reached_by
-            .iter()
-            .filter(|hop| hop.kind == By::Function);
-        let followed: Vec<&str> = functions.map(|hop| last_name(&hop.name)).collect();
-        let why = super::origin::not_built(&source, &quote, &followed)?;
+    pub(super) fn not_built(
+        &self,
+        answer: &Answer,
+        supplier: &Supplier,
+        rows: &[&Row],
+    ) -> Option<String> {
+        let left = self.not_from_the_app(answer, supplier, rows, Ends::default());
+        let why = &left.first()?.why;
         Some(format!(
             "{} is said to be from the app itself, but {why}; name the check in `between`, or \
              follow it further",
@@ -354,6 +373,9 @@ impl Judge<'_> {
 
     /// Hold the suppliers against the code's own search, name by name.
     fn left_out(&self, answer: &Answer, rows: &[&Row], lacks: &mut Lacks) {
+        for row in rows {
+            lacks.incomplete.extend(self.another_way(answer, row));
+        }
         let hops = &answer.reached_by;
         if hops.is_empty() {
             lacks.incomplete.push(
@@ -391,7 +413,10 @@ impl Judge<'_> {
                     continue;
                 }
             };
-            if places.is_empty() && self.checks_at_the_address(answer, hop, rows) {
+            if places.is_empty()
+                && hop.kind == By::Address
+                && self.checks_at_the_address(answer, hop, rows)
+            {
                 continue;
             }
             if places.is_empty() {
@@ -417,10 +442,20 @@ impl Judge<'_> {
     /// of the answer stands for one place: a second sender beside the first is one of its own.
     fn missed(&self, answer: &Answer, places: &BTreeSet<Place>, next: Option<&Hop>) -> Vec<String> {
         let mut left: Vec<&Place> = places.iter().collect();
+        // The same code quoted twice is one place.
+        let mut counted: Vec<(&str, std::ops::Range<usize>)> = Vec::new();
         for supplier in &answer.suppliers {
             let Some((source, quote)) = self.stands(&supplier.at) else {
                 continue;
             };
+            let path = supplier.at.path.as_str();
+            let is_counted = |(of, known): &(&str, std::ops::Range<usize>)| {
+                *of == path && known.start < quote.end && quote.start < known.end
+            };
+            if counted.iter().any(is_counted) {
+                continue;
+            }
+            counted.push((path, quote.clone()));
             let whole = source.statement(quote.start);
             let lines = |range: &std::ops::Range<usize>| {
                 source.line(range.start)..=source.line(range.end.max(range.start + 1) - 1)
@@ -447,6 +482,7 @@ impl Judge<'_> {
             let near = left.iter().enumerate().filter(|(_, p)| {
                 p.path == passed.path
                     && passed.line.abs_diff(p.line) <= NEAR
+                    && !p.hands_on
                     && (!p.supplies || hands_on(p))
             });
             if let Some((at, _)) = near.min_by_key(|(_, p)| passed.line.abs_diff(p.line)) {
@@ -454,8 +490,17 @@ impl Judge<'_> {
             }
         }
         let left = left.iter();
-        left.map(|p| format!("{} line {}", own_words(&p.path), p.line))
-            .collect()
+        left.map(|p| {
+            let more = match (p.hands_on, p.nth) {
+                (true, _) => {
+                    " (it hands the function itself on, so follow it from there)".to_string()
+                }
+                (_, 0) => String::new(),
+                (_, nth) => format!(" (place {} on that line)", nth + 1),
+            };
+            format!("{} line {}{more}", own_words(&p.path), p.line)
+        })
+        .collect()
     }
 
     /// A file of the room, ready to be read by the checks.

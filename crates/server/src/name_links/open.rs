@@ -9,7 +9,19 @@ use regex::Regex;
 use super::{shapes, Constants, Side};
 
 /// A call that sends messages written as objects, or handed to it by another name.
-const SENDS: &str = r"(?P<of>[\w$]*)\s*\.\s*(?P<how>send|sendEvent|sendMany)\s*\(\s*";
+const SENDS: &str = r#"(?x)(?P<of>[\w$]*)\s*(?:
+      \.\s*(?P<how>send|sendEvent|sendMany)
+    | \??\.?\[\s*["'](?P<text>send|sendEvent|sendMany)["']\s*\])\s*\(\s*"#;
+/// What sends answers, letters or bytes, and no message to a job.
+const OTHERS: &str = r"(?i)^(?:res|resp|response|reply|rep|xhr|ws|wss|socket|sock|h|parent|child|worker|process|port)$|mail|sms|push|telegram|slack|resend|sendgrid|twilio|chat|request";
+/// A client of messages under another name in this file: `import { inngest as client }`,
+/// `const bus = inngest`.
+const CLIENTS: &str = r"(?x)\b\w*(?i:inngest|event|bus)\w*\s+as\s+(?P<a>[\w$]+)
+    | \b(?:const|let|var)\s+(?P<b>[\w$]+)\s*=\s*(?:new\s+)?[\w$.]*(?i:inngest|event|bus)\w*\s*(?:[;(]|$)
+    | \bimport\s+(?P<c>[\w$]+)\s+from\s+\S*(?i:inngest|event|bus)";
+/// The sending function taken out of its client: `const { send } = inngest`.
+const TAKEN: &str = r"(?x)\{[^{}=]*\b(?:send|sendEvent|sendMany)\b\s*(?::\s*(?P<a>[\w$]+))?[^{}=]*\}\s*=\s*[\w$.]*\w
+    | \b(?:const|let|var)\s+(?P<b>[\w$]+)\s*=\s*[\w$.]+\.(?:send|sendEvent|sendMany)\b(?:\.bind\([^)]*\))?\s*(?:;|\n|$)";
 /// The key that names the message.
 const NAME: &str = r"\bname\s*(?P<sign>[:,}\]])\s*";
 
@@ -68,58 +80,108 @@ fn is_shown(text: &str, at: usize, constants: &Constants) -> bool {
         || after.starts_with("//")
 }
 
+/// The names that a file gives a client of messages, or what sends for it.
+fn names_of(cell: &'static OnceLock<Option<Regex>>, look: &str, text: &str) -> Vec<String> {
+    let hits = regex(cell, look).into_iter();
+    let hits = hits.flat_map(|look| look.captures_iter(text));
+    hits.map(|hit| {
+        let names = ["a", "b", "c"].iter().filter_map(|of| hit.name(of));
+        let name = names.map(|name| name.as_str().to_string()).next();
+        name.unwrap_or_else(|| "send".to_string())
+    })
+    .collect()
+}
+
+/// How sure it is that a call sends messages to jobs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Client {
+    Yes,
+    /// Nothing says what it sends.
+    Maybe,
+    No,
+}
+
+/// Whether what is handed to a sending call, from the byte `at`, has a message under a name that
+/// the code doesn't show.
+fn sends_open(text: &str, at: usize, client: Client, constants: &Constants) -> bool {
+    static KEY: OnceLock<Option<Regex>> = OnceLock::new();
+    let Some(key) = regex(&KEY, NAME) else {
+        return true;
+    };
+    let inside = &text[at..at + closing(&text[at..])];
+    // `step.sendEvent('id', {...})`
+    let starts = if inside.starts_with(['\'', '"', '`']) {
+        inside
+            .split_once(',')
+            .map_or("", |(_, rest)| rest.trim_start())
+    } else {
+        inside
+    };
+    if !starts.starts_with(['{', '[']) {
+        // `client.send(new PutObjectCommand(...))` says what it is.
+        let is_command = starts.starts_with("new ") && starts.contains("Command(");
+        return client != Client::No && !starts.is_empty() && !is_command;
+    }
+    let is_name_shown = |name: &regex::Captures<'_>| {
+        let end = name.get(0).map_or(0, |name| name.end());
+        &name["sign"] == ":" && is_shown(text, at + end, constants)
+    };
+    let mut names = key.captures_iter(inside).peekable();
+    let Some(first) = names.peek() else {
+        // `[first, second]` and `{ ...message }` have their names elsewhere.
+        let is_elsewhere = starts.starts_with('[') || starts.contains("...");
+        return client == Client::Yes || client == Client::Maybe && is_elsewhere;
+    };
+    // An object with a `name` in what it carries is no message with an open name.
+    let has_shown = is_name_shown(first);
+    let is_open = names.any(|name| !is_name_shown(&name));
+    is_open && (starts.starts_with('[') || !has_shown)
+}
+
 /// The bytes at which `text` sends something under a name it doesn't show.
 pub(crate) fn senders(text: &str, constants: &Constants) -> Vec<usize> {
     static CALL: OnceLock<Option<Regex>> = OnceLock::new();
-    static KEY: OnceLock<Option<Regex>> = OnceLock::new();
+    static OTHER: OnceLock<Option<Regex>> = OnceLock::new();
+    static CLIENT: OnceLock<Option<Regex>> = OnceLock::new();
+    static TAKE: OnceLock<Option<Regex>> = OnceLock::new();
     let mut found = Vec::new();
+    let clients = names_of(&CLIENT, CLIENTS, text);
     for hit in regex(&CALL, SENDS)
         .into_iter()
         .flat_map(|call| call.captures_iter(text))
     {
-        let (Some(whole), Some(key)) = (hit.get(0), regex(&KEY, NAME)) else {
+        let Some(whole) = hit.get(0) else {
             continue;
         };
-        let rest = &text[whole.end()..];
-        let inside = &rest[..closing(rest)];
-        let of = hit
-            .name("of")
-            .map_or("", |of| of.as_str())
-            .to_ascii_lowercase();
-        let is_events = &hit["how"] != "send"
+        let how = hit.name("how").or_else(|| hit.name("text"));
+        let of = hit.name("of").map_or("", |of| of.as_str());
+        let lower = of.to_ascii_lowercase();
+        let is_events = how.is_some_and(|how| how.as_str() != "send")
+            || clients.iter().any(|client| client == of)
             || ["inngest", "event", "bus"]
                 .iter()
-                .any(|word| of.contains(word));
-        // `step.sendEvent('id', {...})`
-        let starts = if inside.starts_with(['\'', '"', '`']) {
-            inside
-                .split_once(',')
-                .map_or("", |(_, rest)| rest.trim_start())
+                .any(|word| lower.contains(word));
+        let client = if is_events {
+            Client::Yes
+        } else if of.is_empty() || regex(&OTHER, OTHERS).is_none_or(|look| look.is_match(of)) {
+            Client::No
         } else {
-            inside
+            Client::Maybe
         };
-        if starts.starts_with(['{', '[']) {
-            let mut names = key.captures_iter(inside).peekable();
-            if names.peek().is_none() {
-                if is_events {
-                    found.push(whole.start());
-                }
-                continue;
-            }
-            let is_open = names.any(|name| {
-                let end = name.get(0).map_or(0, |name| name.end());
-                &name["sign"] != ":" || !is_shown(text, whole.end() + end, constants)
-            });
-            // An object with a `name` in what it carries is no message with an open name.
-            let has_shown = key.captures_iter(inside).next().is_some_and(|name| {
-                let end = name.get(0).map_or(0, |name| name.end());
-                &name["sign"] == ":" && is_shown(text, whole.end() + end, constants)
-            });
-            if is_open && (starts.starts_with('[') || !has_shown) {
-                found.push(whole.start());
-            }
-        } else if is_events && !starts.is_empty() {
+        if sends_open(text, whole.end(), client, constants) {
             found.push(whole.start());
+        }
+    }
+    // `const { send } = inngest; send(message)`
+    let mut taken = names_of(&TAKE, TAKEN, text);
+    taken.sort_unstable();
+    taken.dedup();
+    for name in taken {
+        let call = Regex::new(&format!(r"(?:^|[^.\w$]){}\s*\(\s*", regex::escape(&name)));
+        for hit in call.iter().flat_map(|call| call.find_iter(text)) {
+            if sends_open(text, hit.end(), Client::Yes, constants) {
+                found.push(hit.end() - 1);
+            }
         }
     }
     for shape in shapes::open()
@@ -172,6 +234,12 @@ mod tests {
             "inngest.send([{ name: 'a/b' }, { name: kind }])",
             "bus.emit(kind, data)",
             "mailQueue.add(`a` + b, data)",
+            "import { inngest as client } from './c';\nclient.send(message)",
+            "const { send } = inngest;\nawait send(message)",
+            "const { send: put } = getClient();\nput(message)",
+            "inngest['send'](message)",
+            "pipe.send(message)",
+            "pipe.send({ ...message, data })",
         ] {
             assert_eq!(senders(text, &constants).len(), 1, "{text}");
         }
@@ -181,6 +249,9 @@ mod tests {
             "res.send({ ok: true })",
             "res.send(body)",
             "bus.emit('paid', data)",
+            "s3.send(new PutObjectCommand({ Key: key }))",
+            "mailer.send({ to, subject })",
+            "ws.send(message)",
         ] {
             assert!(senders(text, &constants).is_empty(), "{text}");
         }

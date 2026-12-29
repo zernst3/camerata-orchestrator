@@ -19,6 +19,8 @@ pub struct Pair {
 pub struct Function {
     pub name: Option<String>,
     pub params: Vec<String>,
+    /// Its parameters, with the brackets around them.
+    pub head: Range<usize>,
     pub range: Range<usize>,
     /// Handed to a call as it is written: `rows.map((row) => ...)` has `rows.map`.
     pub handed_to: Option<String>,
@@ -31,6 +33,10 @@ pub struct Source {
     pub bare: String,
     pub pairs: Vec<Pair>,
     pub functions: Vec<Function>,
+    /// What a text puts together at run time stands in `bare` too: `a/${path}`.
+    pub is_script: bool,
+    /// Blocks go by how far a line is indented.
+    pub by_indent: bool,
     starts: Vec<usize>,
 }
 
@@ -38,6 +44,10 @@ fn ends_with(path: &str, ends: &[&str]) -> bool {
     let path = path.to_ascii_lowercase();
     ends.iter().any(|end| path.ends_with(end))
 }
+
+const SCRIPTS: &[&str] = &[
+    ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte", ".astro",
+];
 
 fn by_indent(path: &str) -> bool {
     ends_with(path, &[".py", ".rb"])
@@ -364,6 +374,8 @@ impl Source {
             bare,
             pairs,
             functions: Vec::new(),
+            is_script: ends_with(path, SCRIPTS),
+            by_indent: by_indent(path),
             starts,
         };
         source.functions = if by_indent(path) {
@@ -472,6 +484,29 @@ impl Source {
         start..end.max(at)
     }
 
+    /// `range` with the ends of every bracket that opens in it.
+    pub fn whole(&self, range: &Range<usize>) -> Range<usize> {
+        let open = self.pairs.iter().filter(|p| range.contains(&p.open));
+        let end = open.map(|p| p.close + 1).max().unwrap_or(range.end);
+        range.start..end.max(range.end)
+    }
+
+    /// What runs at a line: the statement that it ends, or stands in.
+    pub fn used_at(&self, line: usize) -> Range<usize> {
+        let line = self.line_range(line);
+        let text = &self.bare[line.clone()];
+        let first = line.start + (text.len() - text.trim_start().len());
+        let last = line.start + text.trim_end().len();
+        let whole = self.statement(last.saturating_sub(1).max(first));
+        // A handler that starts in this line is more than the line.
+        let is_open = whole.end > line.end && self.block(whole.end.max(1) - 1) != self.block(first);
+        if is_open {
+            first..last.max(first)
+        } else {
+            whole
+        }
+    }
+
     /// The innermost block around `at`.
     pub fn block(&self, at: usize) -> Option<Pair> {
         let around = self
@@ -540,18 +575,24 @@ impl Source {
         for (arrow, _) in self.bare.match_indices("=>") {
             let before = self.bare[..arrow].trim_end();
             let head = self.head_of(before);
-            let (from, params) = match head {
-                Some(pair) => (pair.open, params_of(&self.bare[pair.open + 1..pair.close])),
+            let (head, params) = match head {
+                Some(pair) => (
+                    pair.open..pair.close + 1,
+                    params_of(&self.bare[pair.open + 1..pair.close]),
+                ),
                 None => {
                     let name = last_name(before);
-                    (before.len() - name.len(), vec![name.to_string()])
+                    let own = before.len() - name.len()..before.len();
+                    (own, vec![name.to_string()])
                 }
             };
+            let from = head.start;
             let body = arrow + 2 + leading_space(&self.bare[arrow + 2..]);
             let (name, handed_to) = self.named(from);
             found.push(Function {
                 name,
                 params,
+                head,
                 range: from..self.end_of(body),
                 handed_to,
             });
@@ -575,6 +616,7 @@ impl Source {
             found.push(Function {
                 name: found_as.0,
                 params: params_of(&self.bare[head.open + 1..head.close]),
+                head: head.open..head.close + 1,
                 range: head.open..block.close + 1,
                 handed_to: found_as.1,
             });
@@ -633,6 +675,7 @@ impl Source {
             found.push(Function {
                 name: Some(name),
                 params,
+                head: pair.map_or(range.clone(), |p| p.open..p.close + 1),
                 range: range.start..end,
                 handed_to: None,
             });
@@ -646,7 +689,7 @@ fn leading_space(text: &str) -> usize {
 }
 
 /// `map<Row>` without the types: the call is `map`.
-fn strip_types(text: &str) -> &str {
+pub(super) fn strip_types(text: &str) -> &str {
     let text = text.trim_end();
     if !text.ends_with('>') || text.ends_with("=>") {
         return text;

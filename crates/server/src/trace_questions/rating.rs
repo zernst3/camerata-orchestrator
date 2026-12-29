@@ -244,7 +244,7 @@ impl Judge<'_> {
         }
         for supplier in answer.suppliers.iter().filter(|s| s.from == From::App) {
             if self.checked(answer, supplier, rows).is_err() {
-                lacks.extend(self.not_built(answer, supplier));
+                lacks.extend(self.not_built(answer, supplier, rows));
             }
         }
         lacks.extend(rows.iter().filter_map(|row| self.not_followed(answer, row)));
@@ -256,7 +256,8 @@ impl Judge<'_> {
         !answer.suppliers.is_empty()
             && answer.suppliers.iter().all(|supplier| {
                 self.checked(answer, supplier, rows).is_ok()
-                    || supplier.from == From::App && self.not_built(answer, supplier).is_none()
+                    || supplier.from == From::App
+                        && self.not_built(answer, supplier, rows).is_none()
             })
     }
 }

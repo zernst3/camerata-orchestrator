@@ -1,6 +1,7 @@
-//! Whether a value that is said to be built by the app comes out of a request after all, or is only
-//! what the function was handed. The names in the quoted code are followed back through the
-//! assignments of the function, and of the functions around it.
+//! Where a value is from. The code follows it back through the assignments of the function and of
+//! the functions around it, and takes it for one the app builds only when every way ends at
+//! something it knows ([`super::known`]). A parameter, an import, `this` and a call it doesn't know
+//! leave the value open: a list of bad sources would never end.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -8,6 +9,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+use super::made::{chain_before, given, made_of, regex, root_of, As, Given, Made};
 use super::source::{words, Function, Source};
 
 /// Names passed on one after the other before the search gives up.
@@ -16,276 +18,148 @@ const DEEPEST: usize = 6;
 /// Reads something out of a request, an event or a message.
 const READS: &str = r"(?x)
   \b(?i:req|request|ctx|context|c\.req|event|message|msg|job|payload|r)\s*\??\.\s*
-    (?i:body|query|params|param\b|headers?\b|json\(|formData|form\b|args\b|get_json|data\b|files?\b
+    (?i:body|query|params|param\b|headers?\b|json\b|formData|form\b|args\b|get_json|data\b|files?\b
       |nextUrl|url\b|cookies?\b|rawBody|text\(|values\b|value\b|content\b|POST\b|GET\b|COOKIES\b
       |META\b|query_params|queryStringParameters|pathParameters|input\(|all\(|FormValue|PathValue
       |getParameter|getHeader)
   | \b(?:headers|cookies)\(\) | (?i:formData|searchParams|queryParams|routeParams)\b
   | \buse(?:Params|SearchParams)\( | \$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER)\b
-  | \$request\b | \bparams\[ | \bc\.(?:Query|Param|PostForm|Bind\w*)\(
-  | \blocation\.(?:search|hash) | \bdocument\.cookie | \bJSON\.parse\(";
+  | \$request\b | \bparams(?:\[|\.fetch\b) | \bc\.(?:Query|Param|PostForm|Bind\w*)\(
+  | \blocation\.(?:search|hash) | \bdocument\.cookie | \b(?:local|session)Storage\b";
 
-/// Calls that give back what is stored, whatever they are asked with.
-const LOOKUPS: &str =
-    r"(?i)(?:^|\.)(?:find\w*|select\w*|query\w*|get_?by\w*|by_?id\w*|eq|where|get_object_or_404)$";
 /// Calls that hand each part of a list to the function written in them.
-const EACH: &str = r"(?:^|\.)(?:map|forEach|filter|flatMap|find|some|every|each|reduce)$";
-
-const NO_VALUES: &[&str] = &[
-    "await",
-    "new",
-    "return",
-    "async",
-    "typeof",
-    "const",
-    "let",
-    "var",
-    "if",
-    "else",
-    "for",
-    "of",
-    "in",
-    "is",
-    "not",
-    "and",
-    "or",
-    "true",
-    "false",
-    "null",
-    "undefined",
-    "None",
-    "True",
-    "False",
-    "function",
-    "import",
-    "export",
-    "this",
-    "self",
-    "yield",
-    "as",
-    "satisfies",
-    "delete",
-    "void",
-    "throw",
-    "instanceof",
-    "nil",
-];
-
-fn regex(cell: &'static OnceLock<Option<Regex>>, text: &str) -> Option<&'static Regex> {
-    cell.get_or_init(|| Regex::new(text).ok()).as_ref()
-}
+const EACH: &str = r"(?:^|\.)(?:map|forEach|filter|flatMap|find|some|every|each|reduce|sort)$";
 
 fn is_like(cell: &'static OnceLock<Option<Regex>>, look: &str, text: &str) -> bool {
     regex(cell, look).is_none_or(|look| look.is_match(text))
 }
 
-fn is_lookup(callee: &str) -> bool {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    // `findOneAndUpdate` and `findOrCreate` may give back what they were handed.
-    static WRITES: OnceLock<Option<Regex>> = OnceLock::new();
-    let writes = r"(?i)(?:updat|replac|creat|insert|upsert|modif|sav|build)\w*$";
-    regex(&FIND, LOOKUPS).is_some_and(|look| look.is_match(callee))
-        && !is_like(&WRITES, writes, callee)
+/// Why a value is not known to be one the app builds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Open {
+    /// As it is written: `event.data.path`. A call is named by its names.
+    pub value: String,
+    /// The name it is handed on under: `path` in `{ path: event.data.name }`.
+    pub key: Option<String>,
+    pub at: usize,
+    pub why: String,
+    /// The value is what a function is handed, with the name of the function when it has one.
+    pub handed_to: Option<Option<String>>,
 }
 
-/// Where the code of `range` reads a request, by the byte. What a lookup in a store is asked with
-/// is no part of the value.
+/// What came of following a piece of code back.
+#[derive(Debug, Default)]
+pub(super) struct Followed {
+    pub open: Vec<Open>,
+    /// What it asks a store for, on every way.
+    pub lookups: Vec<Range<usize>>,
+}
+
+/// Where a way back may end, beside what the code knows by itself.
+#[derive(Debug, Default)]
+pub(super) struct Ends<'a> {
+    /// The functions whose callers the answer looks at.
+    pub functions: Vec<&'a str>,
+    /// The values that a check has looked at: `body` for `body.path`.
+    pub values: BTreeSet<String>,
+    /// The calls that give back what they checked.
+    pub calls: Vec<Range<usize>>,
+    /// A call that the code doesn't know is followed through what it is handed.
+    pub through_calls: bool,
+}
+
+impl Ends<'_> {
+    fn made_of(&self, source: &Source, range: &Range<usize>, is: As) -> Made {
+        let mut made = made_of(source, range, is, &self.functions, &self.calls);
+        if self.through_calls {
+            made.unknown.clear();
+        }
+        made
+    }
+}
+
+/// Whether what is true of `whole` is true of `value`: `body` for `body.path`.
+pub(super) fn covers(whole: &str, value: &str) -> bool {
+    let rest = value.strip_prefix(whole);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// Follow every value of `range` back.
+pub(super) fn follow(source: &Source, range: &Range<usize>, is: As, ends: &Ends<'_>) -> Followed {
+    let mut out = Followed::default();
+    let made = ends.made_of(source, range, is);
+    out.lookups.extend(made.lookups);
+    if let Some(at) = hidden_in_a_text(source, range) {
+        out.open.push(Open {
+            value: String::new(),
+            key: key_of(source, at),
+            at,
+            why: format!(
+                "the text in line {} there has values in it",
+                source.line(at)
+            ),
+            handed_to: None,
+        });
+    }
+    for (chain, at) in made.unknown {
+        out.open.push(Open {
+            why: unknown(source, &chain, at),
+            value: chain,
+            key: key_of(source, at),
+            at,
+            handed_to: None,
+        });
+    }
+    for (value, at) in made.names {
+        let way = way_back(source, &value, at, ends, &mut out.lookups);
+        if let Err((why, handed_to)) = way {
+            let key = key_of(source, at);
+            out.open.push(Open {
+                value,
+                key,
+                at,
+                why,
+                handed_to,
+            });
+        }
+    }
+    out
+}
+
+fn unknown(source: &Source, chain: &str, at: usize) -> String {
+    if let Some(read) = reads(source, at..source.end_of(at)) {
+        return taken_out(source, read);
+    }
+    format!(
+        "it calls `{}` in line {}, and the code doesn't know what that gives back",
+        crate::two_ends::own_words(chain.trim_start_matches('.')),
+        source.line(at)
+    )
+}
+
+/// Where the code of `range` reads a request, by the byte.
 fn reads(source: &Source, range: Range<usize>) -> Option<usize> {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
     let text = source.code.get(range.clone())?;
-    // `JSON.parse(await ...)` alone says nothing: whatever it reads is followed by its name.
-    let asked = asked_with(source, &range);
-    let mut hits = regex(&FIND, READS)?
-        .find_iter(text)
-        .map(|hit| range.start + hit.start());
-    hits.find(|at| {
-        let is_parse = source.code[*at..].starts_with("JSON.parse");
-        !is_parse && !asked.iter().any(|asked| asked.contains(at))
+    let hit = regex(&FIND, READS)?.find(text)?;
+    Some(range.start + hit.start())
+}
+
+/// A text in which the language puts values, other than between backticks: `f"{path}"`, `"#{path}"`.
+fn hidden_in_a_text(source: &Source, range: &Range<usize>) -> Option<usize> {
+    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
+    if source.is_script {
+        return None;
+    }
+    let look = r#"\b[fF][rR]?["']|\$"|#\{|\$\{?[A-Za-z_]|\\\(|\{[A-Za-z_]\w*[}:]"#;
+    let code = source.code.get(range.clone())?;
+    let is_text = |n: usize| source.bare.as_bytes().get(n) != source.code.as_bytes().get(n);
+    let hits = regex(&FIND, look)?.find_iter(code);
+    let mut hits = hits.map(|hit| (range.start + hit.start(), range.start + hit.end()));
+    hits.find(|(at, end)| {
+        is_text(*at) || source.code[..*end].ends_with(['"', '\'']) && is_text(*end)
     })
-}
-
-/// The brackets of the lookups in `range`.
-fn asked_with(source: &Source, range: &Range<usize>) -> Vec<Range<usize>> {
-    let own = source.pairs.iter().filter(|p| range.contains(&p.open));
-    own.filter(|p| source.bare[p.open..].starts_with('('))
-        .filter(|p| is_lookup(chain_before(&source.bare[range.start..p.open])))
-        .map(|p| p.open..p.close)
-        .collect()
-}
-
-fn chain_before(text: &str) -> &str {
-    let text = text.trim_end();
-    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | '?');
-    let from = text.char_indices().rev().find(|(_, c)| !is_part(*c));
-    &text[from.map_or(0, |(at, c)| at + c.len_utf8())..]
-}
-
-/// The values in the code of `range`: `row.path` and `id`, and neither the keys of an object nor
-/// what is called.
-pub fn values(source: &Source, range: &Range<usize>) -> BTreeSet<String> {
-    static CHAIN: OnceLock<Option<Regex>> = OnceLock::new();
-    let look = r"[A-Za-z_$][\w$]*(?:\s*(?:\?\.|\.)\s*[A-Za-z_$][\w$]*)*";
-    let text = source.bare.get(range.clone()).unwrap_or_default();
-    let asked = asked_with(source, range);
-    let mut found = BTreeSet::new();
-    let hits = regex(&CHAIN, look)
-        .into_iter()
-        .flat_map(|look| look.find_iter(text));
-    for (n, hit) in hits.enumerate() {
-        let at = range.start + hit.start();
-        let before = source.bare[..at].trim_end();
-        let after = source.bare[range.start + hit.end()..].trim_start();
-        let chain: String = hit
-            .as_str()
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '?')
-            .collect();
-        let root = chain.split('.').next().unwrap_or_default();
-        let is_key = after.starts_with(':')
-            && !after.starts_with("::")
-            && before.ends_with(['{', ','])
-            // `f(name: value)` of some languages and `{ name: value }` are keys alike.
-            || after.starts_with('=') && !after.starts_with("==") && before.ends_with(['(', ',']);
-        if is_key
-            || before.ends_with('.')
-            || NO_VALUES.contains(&root)
-            || asked.iter().any(|asked| asked.contains(&at))
-        {
-            continue;
-        }
-        if after.starts_with('(') {
-            // `row.path.trim()` is about `row.path`. The call that sends is about what it is given.
-            let has_none = after.trim_start_matches('(').trim_start().starts_with(')');
-            let object = chain.rsplit_once('.').map(|(object, _)| object.to_string());
-            found.extend(object.filter(|_| has_none || n > 0));
-            continue;
-        }
-        found.insert(chain);
-    }
-    found
-}
-
-/// What a name is given: where, and the code on the right.
-struct Given {
-    at: usize,
-    right: Range<usize>,
-}
-
-/// Every place in `range` that gives `name` or a part of it something.
-fn given(source: &Source, name: &str, range: &Range<usize>) -> Vec<Given> {
-    static SET: OnceLock<Option<Regex>> = OnceLock::new();
-    static EACH_OF: OnceLock<Option<Regex>> = OnceLock::new();
-    static PUTS: OnceLock<Option<Regex>> = OnceLock::new();
-    let text = source.bare.get(range.clone()).unwrap_or_default();
-    let mut found = Vec::new();
-    let set = r"(?m)(\{[^{}=;]*\}|\[[^\[\]=;]*\]|[\w$.\[\], ]+)\s*(?::\s*[^=;\n(){}]{1,80})?(?:\+|:|\?\?|\|\|)?=";
-    for hit in regex(&SET, set)
-        .into_iter()
-        .flat_map(|set| set.captures_iter(text))
-    {
-        let (Some(whole), Some(left)) = (hit.get(0), hit.get(1)) else {
-            continue;
-        };
-        let end = range.start + whole.end();
-        let is_other = source.bare[end..].starts_with(['=', '>'])
-            || source.bare[..end - 1].ends_with(['!', '<', '>', '=']);
-        if !is_other && words(left.as_str()).any(|word| word == name) {
-            found.push(Given {
-                at: range.start + whole.start(),
-                right: end..source.end_of(end),
-            });
-        }
-    }
-    let each = r"\bfor\s*(?:await\s*)?\(?\s*(?:const|let|var)?\s*([^;=\n]{1,80}?)\s+(?:of|in)\s+";
-    for hit in regex(&EACH_OF, each)
-        .into_iter()
-        .flat_map(|each| each.captures_iter(text))
-    {
-        if let (Some(whole), Some(left)) = (hit.get(0), hit.get(1)) {
-            let end = range.start + whole.end();
-            if words(left.as_str()).any(|word| word == name) {
-                let line = source.line_range(source.line(end)).end;
-                found.push(Given {
-                    at: range.start + whole.start(),
-                    right: end..source.end_of(end).min(line),
-                });
-            }
-        }
-    }
-    // `Object.assign(row, req.body)`, `row.push(x)`.
-    let puts = r"([\w$.]+)\s*\(";
-    for hit in regex(&PUTS, puts)
-        .into_iter()
-        .flat_map(|puts| puts.captures_iter(text))
-    {
-        let (Some(whole), Some(callee)) = (hit.get(0), hit.get(1)) else {
-            continue;
-        };
-        let open = range.start + whole.end() - 1;
-        let Some(pair) = source.pairs.iter().find(|p| p.open == open) else {
-            continue;
-        };
-        let inside = open + 1..pair.close;
-        let callee = callee.as_str();
-        let first = super::source::parts(&source.bare[inside.clone()])[0]
-            .trim()
-            .to_string();
-        let puts_into =
-            (callee.ends_with("assign") || callee.ends_with("merge") || callee.ends_with("extend"))
-                && first == name;
-        let method = callee
-            .strip_prefix(name)
-            .and_then(|rest| rest.strip_prefix('.'));
-        let changes = method.is_some_and(|m| {
-            matches!(
-                m,
-                "push" | "unshift" | "set" | "append" | "add" | "update" | "splice"
-            )
-        });
-        if puts_into || changes {
-            found.push(Given {
-                at: open,
-                right: inside,
-            });
-        }
-    }
-    found
-}
-
-/// Why the value quoted at `quote` is not one the app builds. `followed` has the functions whose
-/// callers the answer looks at.
-pub fn not_built(source: &Source, quote: &Range<usize>, followed: &[&str]) -> Option<String> {
-    let own = source.line_range(source.line(quote.start)).start
-        ..source.line_range(source.line(quote.end.max(1) - 1)).end;
-    if let Some(at) = reads(source, own) {
-        return Some(taken_out(source, at));
-    }
-    let mut seen = BTreeSet::new();
-    let mut names: Vec<(String, usize)> = values(source, quote)
-        .into_iter()
-        .map(|value| (root_of(&value), quote.start))
-        .collect();
-    for _ in 0..DEEPEST {
-        let mut next = Vec::new();
-        for (name, at) in names {
-            if !seen.insert((name.clone(), at)) {
-                continue;
-            }
-            match behind(source, &name, at, quote.end, followed) {
-                Err(why) => return Some(why),
-                Ok(more) => next.extend(more),
-            }
-        }
-        if next.is_empty() {
-            return None;
-        }
-        names = next;
-    }
-    Some("its value passes through more names than the code follows".to_string())
-}
-
-fn root_of(value: &str) -> String {
-    value.split('.').next().unwrap_or(value).to_string()
+    .map(|(at, _)| at)
 }
 
 fn taken_out(source: &Source, at: usize) -> String {
@@ -295,90 +169,192 @@ fn taken_out(source: &Source, at: usize) -> String {
     )
 }
 
-/// The names that `name` has its value from, as used at `at` in the code before `end`.
+/// A setting of the app, or a constant by the way it is written.
+pub(super) fn is_fixed(value: &str) -> bool {
+    const SETTINGS: &[&str] = &[
+        "process.env",
+        "import.meta.env",
+        "Deno.env",
+        "Bun.env",
+        "os.environ",
+        "settings",
+        "env",
+    ];
+    let name = root_of(value);
+    let is_loud = |c: char| c.is_uppercase() || c.is_numeric() || c == '_';
+    SETTINGS.iter().any(|one| covers(one, value)) || name.len() > 1 && name.chars().all(is_loud)
+}
+
+/// The key that the value at `at` stands behind: `path` for `{ path: pick(event) }` and `{ path }`.
+fn key_of(source: &Source, at: usize) -> Option<String> {
+    let mut at = at;
+    loop {
+        let around = source.pairs.iter().filter(|p| p.open < at && at < p.close);
+        let pair = around.max_by_key(|p| p.open).filter(|p| !p.is_block)?;
+        let inside = &source.bare[pair.open + 1..pair.close];
+        let mut from = pair.open + 1;
+        let own = super::source::parts(inside).into_iter().find(|part| {
+            let is_here = (from..=from + part.len()).contains(&at);
+            from += part.len() + 1;
+            is_here
+        })?;
+        let word = own.trim_start().trim_start_matches(['"', '\'']);
+        let end = word.find(|c: char| !c.is_alphanumeric() && c != '_' && c != '$');
+        let (key, rest) = word.split_at(end.unwrap_or(word.len()));
+        let rest = rest.trim_start_matches(['"', '\'']).trim_start();
+        let is_key = rest.starts_with(':') || rest.starts_with('=') && !rest.starts_with("==");
+        let is_short = rest.is_empty() && source.bare[pair.open..].starts_with('{');
+        if !key.is_empty() && (is_key || is_short) {
+            return Some(key.to_string());
+        }
+        at = pair.open;
+    }
+}
+
+type NotKnown = (String, Option<Option<String>>);
+
+/// Follow the name `value` as it is used at `at` until every way ends at something known.
+fn way_back(
+    source: &Source,
+    value: &str,
+    at: usize,
+    ends: &Ends<'_>,
+    lookups: &mut Vec<Range<usize>>,
+) -> Result<(), NotKnown> {
+    let mut seen = BTreeSet::new();
+    let mut names = vec![(value.to_string(), at)];
+    for _ in 0..DEEPEST {
+        let mut next = Vec::new();
+        for (name, at) in names {
+            if seen.insert((name.clone(), at)) {
+                next.extend(behind(source, &name, at, ends, lookups)?);
+            }
+        }
+        if next.is_empty() {
+            return Ok(());
+        }
+        names = next;
+    }
+    Err((
+        "its value passes through more names than the code follows".to_string(),
+        None,
+    ))
+}
+
+/// The names that `value` is made of where it is given, as used at `at`.
 fn behind(
     source: &Source,
-    name: &str,
+    value: &str,
     at: usize,
-    end: usize,
-    followed: &[&str],
-) -> Result<Vec<(String, usize)>, String> {
+    ends: &Ends<'_>,
+    lookups: &mut Vec<Range<usize>>,
+) -> Result<Vec<(String, usize)>, NotKnown> {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
+    let shown = || crate::two_ends::own_words(&crate::name_links::cut(value, 80));
+    let name = root_of(value);
+    let line = source.line_range(source.line(at));
+    let is_checked = ends.values.iter().any(|one| covers(one, value));
+    if is_checked || is_fixed(value) {
+        return Ok(Vec::new());
+    }
+    if matches!(name, "this" | "self" | "super") || value.starts_with('.') {
+        return Err((format!("`{}` is filled somewhere else", shown()), None));
+    }
     let around = source.around(at);
-    let ranges = around
-        .iter()
-        .map(|f| (f.range.start..f.range.end.min(end.max(at)), Some(*f)));
+    let ranges = around.iter().map(|f| (f.range.clone(), Some(*f)));
     for (range, function) in ranges.chain([(0..source.bare.len(), None)]) {
         let is_param = function.is_some_and(|f| f.params.iter().any(|p| p == name));
         let mut next = Vec::new();
         let mut is_given = false;
-        for one in given(source, name, &range) {
-            // The same name in a function beside this one is another.
-            let is_seen = source.around(one.at).iter().all(|f| f.range.contains(&at));
-            if !is_seen || is_param && function.is_some_and(|f| in_head(source, f, one.at)) {
+        let all = given(source, name, &range);
+        for one in &all {
+            let inner = source.around(one.at).into_iter();
+            let mut inner = inner.filter(|f| !f.range.contains(&at));
+            // The same name in a function beside this one is another when it is made there.
+            let is_other =
+                inner.any(|f| f.params.iter().any(|p| p == name) || makes(source, f, name, &all));
+            if is_other || is_param && function.is_some_and(|f| f.head.contains(&one.at)) {
                 continue;
             }
             is_given = true;
-            if let Some(read) = reads(source, one.right.clone()) {
-                return Err(taken_out(source, read));
+            let made = ends.made_of(source, &one.right, As::Value);
+            if let Some((chain, at)) = made.unknown.first() {
+                return Err((unknown(source, chain, *at), None));
             }
-            let from = one.right.start;
-            next.extend(
-                values(source, &one.right)
-                    .iter()
-                    .map(|v| (root_of(v), from)),
-            );
+            if let Some(at) = hidden_in_a_text(source, &one.right) {
+                let line = source.line(at);
+                return Err((
+                    format!("the text in line {line} there has values in it"),
+                    None,
+                ));
+            }
+            lookups.extend(made.lookups);
+            next.extend(made.names);
         }
         if let Some(function) = function.filter(|_| is_param) {
             match (&function.handed_to, &function.name) {
                 (Some(callee), _) if is_like(&FIND, EACH, callee) => {
-                    next.push((root_of(callee), function.range.start.saturating_sub(1)));
+                    let object = called_on(source, function);
+                    let made = ends.made_of(source, &object, As::Value);
+                    if let Some((chain, at)) = made.unknown.first() {
+                        return Err((unknown(source, chain, *at), None));
+                    }
+                    lookups.extend(made.lookups);
+                    next.extend(made.names);
                 }
-                (_, Some(own)) if followed.contains(&own.as_str()) => {}
+                (_, Some(own)) if ends.functions.contains(&own.as_str()) => {}
                 (_, own) => {
                     let of = own.as_deref().unwrap_or("the function around it");
-                    return Err(format!(
-                        "`{}` is only what `{}` is handed, so whoever calls that has to be followed",
-                        crate::two_ends::own_words(name),
-                        crate::two_ends::own_words(of)
-                    ));
+                    let why = match reads(source, line.clone()) {
+                        Some(read) => taken_out(source, read),
+                        None => format!(
+                            "`{}` is only what `{}` is handed, so whoever calls that has to be \
+                             followed",
+                            shown(),
+                            crate::two_ends::own_words(of)
+                        ),
+                    };
+                    return Err((why, Some(own.clone())));
                 }
             }
             return Ok(next);
         }
         if is_given {
-            next.retain(|(next, _)| next != name);
             return Ok(next);
         }
     }
-    Ok(Vec::new())
+    let why = match reads(source, line) {
+        Some(read) => taken_out(source, read),
+        None => format!(
+            "nothing in that file shows what gives `{}` its value",
+            shown()
+        ),
+    };
+    Err((why, None))
 }
 
-/// Whether `at` stands among the parameters of `function`.
-fn in_head(source: &Source, function: &Function, at: usize) -> bool {
-    let head = source.pairs.iter().find(|p| p.open == function.range.start);
-    head.is_some_and(|head| head.open <= at && at <= head.close)
+/// The list behind `rows.map(...)`, for the function that is handed to it.
+fn called_on(source: &Source, function: &Function) -> Range<usize> {
+    let at = function.range.start;
+    let around = source.pairs.iter().filter(|p| p.open < at && at < p.close);
+    let open = around.map(|p| p.open).max().unwrap_or(0);
+    let (from, _) = chain_before(source, open);
+    let dot = source.bare[..open].rfind('.').unwrap_or(0);
+    from..dot.max(from)
 }
 
-/// Every value that goes into `quote`, also under the names it had before.
-pub fn all_values(source: &Source, quote: &Range<usize>) -> BTreeSet<String> {
-    let mut found = values(source, quote);
-    let mut names: Vec<String> = found.iter().map(|value| root_of(value)).collect();
-    let mut seen = BTreeSet::new();
-    let around = source.around(quote.start);
-    let range = around
-        .last()
-        .map_or(0..quote.end, |f| f.range.start..quote.end);
-    while let Some(name) = names.pop() {
-        if !seen.insert(name.clone()) || seen.len() > 50 {
-            continue;
-        }
-        for one in given(source, &name, &range) {
-            for value in values(source, &one.right) {
-                names.push(root_of(&value));
-                found.insert(value);
-            }
-        }
-    }
-    found
+/// Whether `name` is made in `function`, and is not a name of the file that it only fills.
+fn makes(source: &Source, function: &Function, name: &str, all: &[Given]) -> bool {
+    const MAKES: &[&str] = &["const", "let", "var", "val", "for"];
+    let own = all.iter().filter(|one| function.range.contains(&one.at));
+    let mut own = own.filter(|_| !name.is_empty());
+    own.any(|one| {
+        let before = source.bare[..one.at].trim_end();
+        let code = &source.bare[one.at..one.right.start];
+        words(code).any(|word| MAKES.contains(&word))
+            || code.contains(":=")
+            || words(before)
+                .last()
+                .is_some_and(|word| MAKES.contains(&word) && before.ends_with(word))
+    })
 }

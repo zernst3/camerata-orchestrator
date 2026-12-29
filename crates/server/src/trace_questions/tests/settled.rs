@@ -150,7 +150,7 @@ async fn an_event_that_nobody_sends_is_a_check_for_a_person() {
 
 const HOOK: &str = "src/api/hook.ts";
 const SIGNED: &str = "app.post('/api/hook', async (req, res) => {
-  verifySignature(req.headers['x-signature'], req.rawBody);
+  if (!verifySignature(req.headers['x-signature'], req.rawBody)) return res.sendStatus(401);
   await inngest.send({ name: 'file/uploaded', data: { path: req.body.path } });
 });
 ";

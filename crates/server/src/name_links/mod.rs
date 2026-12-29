@@ -334,7 +334,7 @@ impl Constants {
     }
 
     /// What `EVENTS.PAID` may stand for.
-    fn texts_of(&self, constant: &str) -> Vec<&str> {
+    pub(crate) fn texts_of(&self, constant: &str) -> Vec<&str> {
         let word = constant.rsplit('.').next().unwrap_or(constant);
         let texts = self.0.get(word).map(|constant| &constant.texts);
         let few = texts.filter(|texts| texts.len() <= MAX_TEXTS_OF_A_CONSTANT);

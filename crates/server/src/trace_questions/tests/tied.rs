@@ -142,7 +142,7 @@ async fn a_tie_that_code_does_not_find_ties_nothing() {
 }
 
 #[tokio::test]
-async fn a_shared_name_clears_no_place_and_the_name_of_the_value_does() {
+async fn a_shared_name_clears_no_place() {
     // The same package stands in both files, and the job on the other event trusts its own sender.
     let sends = "import { mailroom } from './m';\nexport const done = async (id) => {\n  \
                  const row = await db.files.find(id);\n  mailroom.send({ \
@@ -172,7 +172,8 @@ async fn a_shared_name_clears_no_place_and_the_name_of_the_value_does() {
         after.lines
     );
 
-    // The code that carries the value has the name of the field, in the spelling of the table.
+    // A name that also stands in the code that carries the value ties two spellings of one field.
+    // It clears nothing either: the form has senders of its own.
     let form = "export const form = z.object({ orderNumber: z.string() });\n";
     let stored = "export const done = async (id) => {\n  \
                   const row = await db.files.find(id);\n  inngest.send({ name: 'file/uploaded', \
@@ -188,7 +189,13 @@ async fn a_shared_name_clears_no_place_and_the_name_of_the_value_does() {
         "place": 1, "name": "orderNumber", "line": 1, "quote": "orderNumber: z.string()",
         "how": "the form field of the stored number",
     }]);
-    let answer = with(no_fault(&[sent]), "ties", tie);
-    let after = run(files, vec![row("src/form.ts", 1)], says(&[answer])).await;
-    assert_eq!(after.discarded.len(), 1, "{:?}", after.lines);
+    let answer = with(no_fault(std::slice::from_ref(&sent)), "ties", tie.clone());
+    let form = || row("src/form.ts", 1);
+    let after = run(files, vec![form()], says(&[answer])).await;
+    assert_eq!(after.findings, [form()], "{:?}", after.lines);
+    assert!(after.open().contains("only shares the name"));
+    // It carries a rating that goes up.
+    let answer = with(fault(&[sent], "high"), "ties", tie);
+    let after = run(files, vec![form()], says(&[answer])).await;
+    assert_eq!(after.findings[0].severity, "high", "{:?}", after.lines);
 }

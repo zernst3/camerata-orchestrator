@@ -44,6 +44,14 @@ impl Judge<'_> {
                 ));
                 return lacks;
             }
+            if let Some(open) = self.comes_in(row) {
+                lacks.push(format!(
+                    "`asks` is `code`, and a value of the reported line comes in from outside its \
+                     function ({}), so it matters who hands it in; follow it to its suppliers",
+                    open.why
+                ));
+                return lacks;
+            }
         }
         for at in &answer.shown_by {
             if !runs(&at.path) || is_data(&at.path) {

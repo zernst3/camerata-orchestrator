@@ -25,7 +25,7 @@ impl Suppliers<'_> {
     pub fn definitions(&self, name: &str) -> Vec<Definition> {
         let escaped = regex::escape(name);
         let defines = Regex::new(&format!(
-            r"\b(?:function\*?|def|fn|func|class|const|let|var|val|macro_rules!)\s+(?:\([^)]*\)\s*)?(?:\w+\.)?{escaped}\b|\bexports\.{escaped}\s*="
+            r"\b(?:function\*?|def|fn|func|fun|class|const|let|var|val|macro_rules!)\s+(?:\([^)]*\)\s*)?(?:\w+\.)?{escaped}\b|\bexports\.{escaped}\s*="
         ));
         let renames = Regex::new(&format!(r"([\w$]+)\s+as\s+{escaped}\b"));
         let (Ok(defines), Ok(renames)) = (defines, renames) else {
@@ -80,6 +80,97 @@ impl Suppliers<'_> {
     }
 }
 
+impl Suppliers<'_> {
+    /// Whether the function `name` stands behind 'use server', at the top of its file or of its
+    /// body: the browser calls it like an address.
+    pub fn is_an_action(&self, name: &str) -> bool {
+        let is_said = |code: &str| {
+            let code = code.trim_start().trim_start_matches('{').trim_start();
+            code.starts_with("'use server'") || code.starts_with("\"use server\"")
+        };
+        self.repos.iter().any(|repo| {
+            let files = repo.code.files.iter();
+            let mut files = files.filter(|(path, text)| runs(path) && text.contains("use server"));
+            files.any(|(path, text)| {
+                let source = Source::of(path, text);
+                let own = source.functions.iter();
+                let mut own = own.filter(|f| f.name.as_deref() == Some(name));
+                own.any(|f| {
+                    let from = source.bare[f.head.end..].find('{');
+                    let body = from.map_or("", |from| &source.code[f.head.end + from..]);
+                    is_said(&source.code) || is_said(body)
+                })
+            })
+        })
+    }
+}
+
+/// Languages that write the type of what comes back before the name of a function.
+fn has_types_first(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    let ends = [
+        ".java", ".cs", ".kt", ".kts", ".scala", ".dart", ".cpp", ".cc", ".c", ".h",
+    ];
+    ends.iter().any(|end| path.ends_with(end))
+}
+
+/// Whether what follows and stands before a name makes it the head of a function in a language that
+/// names the type first: `public void removeFile(String path) {`, also without a body.
+fn is_a_typed_head(before: &str, after: &str) -> bool {
+    const RUNS: &[&str] = &[
+        "return", "new", "await", "throw", "else", "yield", "in", "case", "do", "assert", "is",
+        "as",
+    ];
+    let before = before
+        .rsplit([';', '{', '}'])
+        .next()
+        .unwrap_or(before)
+        .trim();
+    // `@Override public void`, `Map<String, File>`, `fun`
+    let is_type = |c: char| c.is_alphanumeric() || "_@<>[],.? ()\"".contains(c);
+    let mut words = super::super::source::words(before);
+    let is_typed = !before.is_empty()
+        && !before.ends_with(['.', '(', ','])
+        && before.chars().all(is_type)
+        && !words.any(|word| RUNS.contains(&word));
+    let Some(end) = after.find(')').filter(|_| after.starts_with('(')) else {
+        return false;
+    };
+    let params = super::super::source::parts(&after[1..end]);
+    let are_typed = params.iter().all(|part| {
+        let part = part.trim();
+        part.is_empty() || part.contains(':') || part.split_whitespace().count() > 1
+    });
+    is_typed && are_typed
+}
+
+/// Whether the name at `at` stands for the function itself and is no call: `{ wipe: removeFile }`,
+/// `register(removeFile)`.
+fn is_handed_on(source: &Source, at: usize, name: &str) -> bool {
+    let before = source.bare[..at].trim_end();
+    let after = source.bare[at + name.len()..].trim_start();
+    let statement = source.bare[source.statement(at)].trim_start();
+    // `export { removeFile }` gives it to files that use it by its name, and `{ wipe: removeFile }`
+    // does not.
+    let is_out = !before.ends_with(':')
+        && [
+            "module.exports",
+            "exports",
+            "export {",
+            "export default",
+            "import",
+        ]
+        .iter()
+        .any(|word| statement.starts_with(word))
+        || statement.contains("require(");
+    let is_value = before.ends_with(['(', ',', ':', '[', '{', '?', '|', '&'])
+        || before.ends_with("=>")
+        || before.ends_with("return");
+    let ends = after.is_empty() || after.starts_with([')', ',', ';', ']', '}', ':', '|', '?']);
+    // Its text in quotes is no value.
+    is_value && ends && !is_out && source.bare[at..].starts_with(name)
+}
+
 impl Repo<'_> {
     /// Whether the line has the head of a method in a class, with its parameters on lines of their
     /// own.
@@ -105,7 +196,15 @@ impl Repo<'_> {
             return false;
         };
         let is_head = own[..at].split_whitespace().all(|w| BEFORE.contains(&w));
-        let at = range.start + at;
+        let head = range.start + at;
+        if has_types_first(path) && is_a_typed_head(&own[..at], &source.bare[head + name.len()..]) {
+            return true;
+        }
+        // `abstract removeFile(path: string): void;`
+        if is_head && has_word(&own[..at], "abstract") {
+            return true;
+        }
+        let at = head;
         let is_function = source.functions.iter().any(|f| {
             f.name.as_deref() == Some(name)
                 && f.range.start >= at + name.len()
@@ -124,23 +223,38 @@ impl Repo<'_> {
     pub(super) fn calls(&self, name: &str, found: &mut BTreeSet<Place>) -> Result<(), NoSearch> {
         let escaped = regex::escape(name);
         let defines = Regex::new(&format!(
-            r"\b(?:function\*?|def|fn|func|class|interface|type)\s+(?:\w+\.)?{escaped}\b|\b(?:const|let|var)\s+{escaped}\s*[:=]|^\s*(?:(?:export|default|public|private|protected|static|async|override)\s+)*{escaped}\s*(?:<[^>]*>)?\([^)]*\)\s*(?::\s*[^{{]+)?\{{|^\s*{escaped}\s*[:=]\s*(?:async\s*)?(?:\(|function)"
+            r"\b(?:function\*?|def|fn|func|fun|class|interface|type)\s+(?:\w+\.)?{escaped}\b|\b(?:const|let|var)\s+{escaped}\s*[:=]|^\s*(?:(?:export|default|public|private|protected|static|async|override)\s+)*{escaped}\s*(?:<[^>]*>)?\([^)]*\)\s*(?::\s*[^{{]+)?\{{|^\s*{escaped}\s*[:=]\s*(?:async\s*)?(?:\(|function)"
         ));
         let calls = Regex::new(&format!(r"\b{escaped}\s*(?:<[^>()]*>)?\??\.?\("));
         let (Ok(defines), Ok(calls)) = (defines, calls) else {
             return Err(NoSearch("the name can't be searched for".to_string()));
         };
+        let mut last: Option<(String, Source)> = None;
         self.lines_with(
             name,
             &BTreeSet::new(),
             &BTreeSet::new(),
             |path, line, written| {
-                if !defines.is_match(written) && !self.is_a_method(path, line, name) {
-                    found.insert(Place {
-                        path: self.code.in_room(path),
-                        line,
-                        supplies: calls.is_match(written),
-                    });
+                if defines.is_match(written) || self.is_a_method(path, line, name) {
+                    return;
+                }
+                if last.as_ref().is_none_or(|(known, _)| known != path) {
+                    let text = self.code.text_of(path).unwrap_or_default();
+                    last = Some((path.to_string(), Source::of(path, text)));
+                }
+                let Some((_, source)) = &last else {
+                    return;
+                };
+                let range = source.line_range(line);
+                for at in words_at(&source.code[range.clone()], name) {
+                    let at = range.start + at;
+                    let mut place = Place::at(self.code.in_room(path), line);
+                    let is_call = calls
+                        .find(&source.code[at..])
+                        .is_some_and(|hit| hit.start() == 0);
+                    place.supplies = is_call;
+                    place.hands_on = !is_call && is_handed_on(source, at, name);
+                    place.put(found);
                 }
             },
         )?;
@@ -210,11 +324,10 @@ impl Repo<'_> {
         for at in words_at(text, word).filter(|at| !types::hold(&types, *at)) {
             let line = lines.line(at);
             if !imports.contains(&line) && !name_links::is_comment(lines.text(text, line)) {
-                found.insert(Place {
-                    path: self.code.in_room(path),
-                    line,
-                    supplies: false,
-                });
+                let new = Place::at(self.code.in_room(path), line);
+                if !found.iter().any(|p| p.path == new.path && p.line == line) {
+                    found.insert(new);
+                }
             }
         }
     }

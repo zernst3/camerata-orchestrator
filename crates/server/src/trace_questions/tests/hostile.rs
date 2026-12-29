@@ -85,7 +85,7 @@ async fn an_answer_with_markup_reaches_the_texts_as_plain_words() {
 async fn a_quote_may_go_over_two_lines_and_a_comment_at_the_start_of_a_line_is_none() {
     let sender = |first: &str| {
         format!(
-            "export const done = (req, row) => {{\n{first}\n  checkPath(\n    req.body.path);\n  \
+            "export const done = (req, row) => {{\n{first}\n  if (!checkPath(\n    req.body.path)) return;\n  \
              inngest.send({{ name: 'file/uploaded', data: {{ path: req.body.path }} }});\n}};\n"
         )
     };
@@ -95,7 +95,7 @@ async fn a_quote_may_go_over_two_lines_and_a_comment_at_the_start_of_a_line_is_n
         let answer = no_fault(&[behind(at, "check", line, quote)]);
         run(files, vec![open_row()], says(&[answer])).await
     };
-    let after = traced(sender(""), 3, "checkPath( req.body.path);").await;
+    let after = traced(sender(""), 3, "checkPath( req.body.path)) return;").await;
     assert_eq!(after.discarded.len(), 1, "{:?}", after.lines);
     let comment = "/* assertOwnPath(req.body.path) */";
     let after = traced(sender(comment), 2, "assertOwnPath(req.body.path)").await;

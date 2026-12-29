@@ -11,17 +11,20 @@ const LOG_CODE: &str = "export function logProblem(problem: Error) {
   console.error(hideSecrets(problem.message));
 }
 ";
-/// It is called from many places, one of them with a request.
+/// It is called from many places: on line 4 with a stored row, on line 6 with a request.
 const CALLERS: &str = "import { logProblem } from '../lib/log';
-export const pay = (req) => { logProblem(req.body); };
-export const ship = (row) => { logProblem(row.error); };
+export const ship = async () => {
+  const row = await db.parcels.find(LAST);
+  logProblem(row.error);
+};
+export const pay = (req) => logProblem(req.body);
 ";
 const FILES: Files<'_> = &[(LOG, LOG_CODE), ("web/pay.ts", CALLERS)];
 
 fn row() -> Finding {
     open_at(
         "web/pay.ts",
-        2,
+        4,
         "Whether logProblem only wraps console.error or hides secrets is outside this part.",
     )
 }
@@ -51,6 +54,18 @@ async fn a_question_about_what_a_helper_does_needs_its_definition_and_no_caller(
     let text = &after.discarded[0].detail;
     let said = "The code that decides it stands at lib/log.ts:2.";
     assert!(text.contains(said), "{text}");
+
+    // What the reported line hands in comes from a request: then it matters who sends that.
+    let other = Finding { line: 6, ..row() };
+    let after = run(
+        FILES,
+        vec![other.clone()],
+        says(std::slice::from_ref(&answer)),
+    )
+    .await;
+    assert_eq!(after.findings, [other]);
+    let why = "comes in from outside its function";
+    assert!(after.open().contains(why), "{}", after.open());
 
     // As a question about a value the callers are still wanted.
     let value = with(answer, "asks", json!("value"));
@@ -90,7 +105,7 @@ async fn every_definition_has_to_be_shown_and_the_question_has_to_be_about_it() 
         "Whether the callers of logProblem are trusted is not settled.",
         "Whether the helper hides secrets is not settled.",
     ] {
-        let row = open_at("web/pay.ts", 2, open);
+        let row = open_at("web/pay.ts", 4, open);
         let after = run(FILES, vec![row.clone()], says(&[answer()])).await;
         assert_eq!(after.findings, [row], "{open}");
         let why = "does not only ask what `logProblem` does";

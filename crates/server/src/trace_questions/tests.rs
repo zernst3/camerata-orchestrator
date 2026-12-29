@@ -2,6 +2,7 @@ mod applied;
 mod collected;
 mod defined;
 mod failed;
+mod good;
 mod hidden;
 mod hostile;
 mod judged;

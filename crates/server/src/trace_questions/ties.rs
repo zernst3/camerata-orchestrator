@@ -95,7 +95,7 @@ impl Judge<'_> {
                 "the code quoted from {path} does not have `{name}`"
             ));
         }
-        // Two files that share a name do not have to share a value, and a file of data shows none.
+        // Two files that share a name do not have to share a value.
         let given = answer.severity.as_deref().and_then(rank);
         let lowers = answer.answer == Verdict::NoFault
             || answer.answer == Verdict::Fault && given < rank(&row.severity);
@@ -103,7 +103,7 @@ impl Judge<'_> {
             "{path} only shares the name `{name}` with the code the answer is about, which clears \
              nothing; answer for this place alone"
         );
-        if lowers && is_data(&row.path) {
+        if lowers {
             return Err(only_shares);
         }
         // The answer followed the name, or quotes code that carries the value under it.
@@ -126,9 +126,6 @@ impl Judge<'_> {
             return Err(format!(
                 "`to` has to quote `{name}` from a file the answer is about, and it does not"
             ));
-        }
-        if lowers {
-            return Err(only_shares);
         }
         Ok(Some(tie.clone()))
     }

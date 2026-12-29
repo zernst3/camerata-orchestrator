@@ -11,7 +11,7 @@ use regex::Regex;
 use super::answers::{Answer, BarrierKind, By, Hop, Quoted, Supplier};
 use super::column_changes::changes;
 use super::judge::{Judge, Row};
-use super::origin::all_values;
+use super::made::{all_values, As};
 use super::others::plain;
 use super::source::{words, Source};
 use super::suppliers::singular;
@@ -138,26 +138,48 @@ fn check_limits(column: &Column) -> bool {
     !is_loose && hits.any(|hit| plain(&hit[1]) == column.name)
 }
 
+/// The type of a column, by the word that names it: `uuid` of `uuid not null`, of `type uuid using
+/// x` and of `uuid('order_number')`, `UUIDField` of `models.UUIDField(default=...)`. A default, a
+/// reference and a value made by the database say nothing about what else fits in.
+fn type_of(definition: &str) -> Option<String> {
+    static SETS: OnceLock<Option<Regex>> = OnceLock::new();
+    static WRAPS: OnceLock<Option<Regex>> = OnceLock::new();
+    static CHAIN: OnceLock<Option<Regex>> = OnceLock::new();
+    let sets = regex(&SETS, r"(?i)^(?:(?:set\s+data\s+)?type|mapped)\b\s*\[?\s*")?;
+    // What SQLAlchemy writes around a type. A name of its own may stand before it.
+    let wraps = regex(
+        &WRAPS,
+        r"^(?:\w+\.)*(?:Column|mapped_column)\s*\(\s*(?:\x22[^\x22]*\x22\s*,)?\s*,?\s*",
+    )?;
+    let chain = regex(&CHAIN, r"^\w+(?:\.\w+)*")?;
+    let own = definition.trim_start_matches(|c: char| c.is_whitespace() || "\"`:=]".contains(c));
+    let own = sets.replace(own, "");
+    let own = wraps.replace(&own, "");
+    let name = chain.find(&own)?.as_str();
+    // `Column(default=...)` names no type.
+    let is_a_setting = own[name.len()..].trim_start().starts_with('=');
+    (!is_a_setting).then(|| name.rsplit('.').next().unwrap_or(name).to_string())
+}
+
 /// Whether the type of the column refuses free text.
 fn type_limits(column: &Column) -> bool {
     static LIMITS: OnceLock<Option<Regex>> = OnceLock::new();
-    static NAMES: OnceLock<Option<Regex>> = OnceLock::new();
+    static NATIVE: OnceLock<Option<Regex>> = OnceLock::new();
     let limits = regex(
         &LIMITS,
-        r"(?i)\b(?:uuid|(?:small|big)?int(?:eger)?[248]?|(?:small|big)?serial|bool(?:ean)?|date(?:time)?|time|timestamp(?:tz)?|numeric|decimal|real|double|float[48]?|\w*enum|references)\b",
+        r"(?ix)^(?:uuid | (?:small|big|tiny|medium)?int(?:eger)?[248]? | (?:small|big)?serial | bool(?:ean)?
+          | date(?:time)? | time | timestamp(?:tz)? | numeric | decimal | real | double | float[48]?
+          | uniqueidentifier | \w*enum | (?:uuid|(?:small|big|positive|positivebig)*(?:integer|int)
+          |boolean|date|datetime|time|decimal|float)field)$",
     );
-    // `text('kind', { enum: [...] })` is for the types in the code; the database gets no limit.
-    let names = regex(&NAMES, r"\b\w+\s*:");
-    limits.zip(names).is_some_and(|(limits, names)| {
-        let definition = &column.definition;
-        let definition = match check_of(definition) {
-            Some(check) => definition.replace(check, ""),
-            None => definition.clone(),
-        };
-        // The key itself is off already, so what is left before a `:` is a setting.
-        let own = definition.trim_start().trim_start_matches(':');
-        limits.is_match(&names.replace_all(own, ""))
-    })
+    // `order_number String @db.Uuid`
+    let native = regex(
+        &NATIVE,
+        r"@db\.(?:Uuid|UniqueIdentifier|\w*Int|Date\w*|Decimal)\b",
+    );
+    let has_limit = |name: &str| limits.is_some_and(|limits| limits.is_match(name));
+    type_of(&column.definition).is_some_and(|name| has_limit(&name))
+        || native.is_some_and(|native| native.is_match(&column.definition))
 }
 
 /// Whether the quoted column has a type or a constraint that refuses free text.
@@ -250,7 +272,7 @@ fn class_around(source: &Source, at: usize) -> Option<(String, String)> {
 }
 
 /// Whether `text` has the table `name` in it, in any spelling.
-fn names_table(text: &str, name: &str) -> bool {
+pub(super) fn names_table(text: &str, name: &str) -> bool {
     let wanted = plain(name.trim().rsplit('.').next().unwrap_or(name));
     let one = singular(&wanted);
     words(text)
@@ -312,7 +334,11 @@ fn is_the_one(judge: &Judge<'_>, name: &str, supplier: &Supplier, rows: &[&Row])
             .source(&row.path)
             .map_or_else(BTreeSet::new, |source| {
                 let line = source.line_range(row.line);
-                names_in(all_values(&source, &source.statement(line.end.max(1) - 1)))
+                names_in(all_values(
+                    &source,
+                    &source.statement(line.end.max(1) - 1),
+                    As::Use,
+                ))
             });
         used.contains(name) || written.contains(name) && used.is_disjoint(&written)
     })

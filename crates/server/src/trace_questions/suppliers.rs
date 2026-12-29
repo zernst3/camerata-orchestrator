@@ -38,6 +38,10 @@ pub struct Place {
     /// The path in the agent's room.
     pub path: String,
     pub line: usize,
+    /// The number of the place in its line: two calls on one line are two places.
+    pub nth: usize,
+    /// It hands the function itself on, to a list or to a call. Who calls it from there is open.
+    pub hands_on: bool,
     /// Whether the code shows that it supplies the value: it sends the event or calls the
     /// function. Any other place may have the name for another reason.
     pub supplies: bool,
@@ -65,6 +69,29 @@ pub struct Unread {
     pub shown: String,
     /// What stands in it, when code could read it.
     pub text: Option<String>,
+}
+
+impl Place {
+    fn at(path: String, line: usize) -> Self {
+        Self {
+            path,
+            line,
+            nth: 0,
+            hands_on: false,
+            supplies: false,
+        }
+    }
+
+    /// Put it beside the places that are already found in its line.
+    fn put(mut self, found: &mut BTreeSet<Place>) {
+        while found
+            .iter()
+            .any(|p| p.path == self.path && p.line == self.line && p.nth == self.nth)
+        {
+            self.nth += 1;
+        }
+        found.insert(self);
+    }
 }
 
 impl<'a> Suppliers<'a> {
@@ -276,7 +303,6 @@ fn open_senders<'a>(code: &'a RepoCode, constants: &Constants) -> Vec<(&'a str, 
             found.push((path.as_str(), source.line(at)));
         }
     }
-    found.dedup();
     found
 }
 
@@ -433,21 +459,27 @@ impl Repo<'_> {
             }
             // A sender whose name is put together at run time may send this one.
             sent.insert((end.path.as_str(), end.line));
-            found.insert(Place {
-                path: self.code.in_room(&end.path),
-                line: end.line,
-                supplies: end.name.plain() == Some(name),
-            });
+            let mut place = Place::at(self.code.in_room(&end.path), end.line);
+            place.supplies = end.name.plain() == Some(name);
+            place.put(found);
+        }
+        let words = constants.words_of(name);
+        // Two messages in one call have the name twice, and only the first is an end of its own.
+        for (path, line) in &sent {
+            let text = self.code.text_of(path).unwrap_or_default();
+            let written = name_links::Lines::of(text).text(text, *line);
+            let constants = words.iter().flat_map(|word| uses_at(written, *word));
+            let count = words_at(written, name).count() + constants.count();
+            let path = self.code.in_room(path);
+            let known = found.iter().filter(|p| p.path == path && p.line == *line);
+            for _ in known.count()..count {
+                Place::at(path.clone(), *line).put(found);
+            }
         }
         // One of these may send this event.
         for (path, line) in &self.open {
-            found.insert(Place {
-                path: self.code.in_room(path),
-                line: *line,
-                supplies: false,
-            });
+            Place::at(self.code.in_room(path), *line).put(found);
         }
-        let words = constants.words_of(name);
         let skip = received.union(&sent).copied().collect();
         self.lines_with(name, &words, &skip, |path, line, written| {
             // The line that gives the constant its text, and does nothing else.
@@ -455,11 +487,7 @@ impl Repo<'_> {
                 && !written.contains('(')
                 && words.iter().any(|word| has_word(written, word.text));
             if !defines {
-                found.insert(Place {
-                    path: self.code.in_room(path),
-                    line,
-                    supplies: false,
-                });
+                found.insert(Place::at(self.code.in_room(path), line));
             }
         })
     }
@@ -493,11 +521,7 @@ impl Repo<'_> {
                 && end.side == Side::Sends
                 && name_links::addresses_meet(&end.name, &wanted)
             {
-                found.insert(Place {
-                    path: self.code.in_room(&end.path),
-                    line: end.line,
-                    supplies: false,
-                });
+                found.insert(Place::at(self.code.in_room(&end.path), end.line));
             }
         }
         let files = self.code.files.iter();
@@ -516,11 +540,7 @@ impl Repo<'_> {
                     || imports.contains(&line)
                     || name_links::is_comment(lines.text(text, line));
                 if !is_none {
-                    found.insert(Place {
-                        path: self.code.in_room(path),
-                        line,
-                        supplies: false,
-                    });
+                    found.insert(Place::at(self.code.in_room(path), line));
                 }
             }
         }

@@ -43,12 +43,12 @@ async fn an_answer_that_does_not_hold_changes_nothing() {
     stays_open(answer, "reached_by").await;
     let other = json!([{ "kind": "a pipe", "name": "file/uploaded" }]);
     let answer = with(no_fault(&[ours()]), "reached_by", other);
-    stays_open(answer, "no search").await;
+    stays_open(answer, "does not have the name the answer followed").await;
     // Another event, of which every sender is named, is not the one of this row.
     let other = json!([{ "kind": "function", "name": "find" }]);
     let find = supplier("1-shop/web/finish.ts", 2, "db.files.find(id)", "app");
     let answer = with(no_fault(&[find]), "reached_by", other);
-    stays_open(answer, "`reached_by` has none of them").await;
+    stays_open(answer, "does not have the name the answer followed").await;
     stays_open(fault(&[], "high"), "at least one place").await;
     stays_open(fault(&[ours()], "terrible"), "needs a `severity`").await;
 }
