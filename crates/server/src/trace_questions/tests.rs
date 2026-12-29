@@ -1,9 +1,11 @@
 mod applied;
 mod collected;
 mod failed;
+mod hidden;
 mod hostile;
 mod judged;
 mod places;
+mod rated;
 mod settled;
 mod stored;
 mod support;

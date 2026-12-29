@@ -216,12 +216,13 @@ async fn a_helper_that_trusts_its_caller_is_followed_to_every_call() {
     let by_name = json!([{ "kind": "function", "name": "removeFile" }]);
     let of = |s: &[_]| with(no_fault(s), "reached_by", by_name.clone());
     let safe_call = "import { removeFile } from './lib/paths';
-export const drop = (row) => removeFile(row.path);
+export const drop = async (id) => removeFile((await db.files.find(id)).path);
 ";
     let unsafe_call = "import { removeFile } from './lib/paths';
 export const drop = (req) => removeFile(req.query.path);
 ";
-    let first = supplier("1-shop/src/a.ts", 2, "removeFile(row.path)", "app");
+    let quote = "removeFile((await db.files.find(id)).path)";
+    let first = supplier("1-shop/src/a.ts", 2, quote, "app");
     let files: Files<'_> = &[(HELPER, HELPER_CODE), ("src/a.ts", safe_call)];
     gone(
         &run(
@@ -364,7 +365,9 @@ export const upload = (req) => announce(req.body.path);
     unchanged(&after);
     let complete = with(answer, "not_suppliers", hands_on.clone());
     let after = run(files, vec![open_row()], says(&[complete])).await;
-    assert_eq!(after.findings[0].severity, "low", "{:?}", after.lines);
+    // Then the fault is confirmed. Nothing disproves what its rating rests on, so that stays.
+    assert_eq!(after.findings[0].severity, "medium", "{:?}", after.lines);
+    assert!(after.traced().keeps_rating.is_some());
     // Without the second name the helper is a sender like any other.
     let short = with(no_fault(&[source]), "not_suppliers", hands_on);
     unchanged(&run(files, vec![open_row()], says(&[short])).await);

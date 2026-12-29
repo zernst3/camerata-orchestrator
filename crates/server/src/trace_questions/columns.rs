@@ -1,15 +1,21 @@
 //! A stored value: whether the type or a constraint of a column keeps a wrong one out. The
-//! migrations are code like any other, so a line of them is proof when it stands there and no later
-//! statement takes it back.
+//! migrations are code like any other, so a line of them is proof when it stands there, belongs to
+//! the column the value goes through, and no other statement takes it back
+//! ([`super::column_changes`]).
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::answers::{Answer, BarrierKind, By, Hop, Quoted};
-use super::quoted::without_comments;
-use super::suppliers::Suppliers;
-use crate::two_ends::{out_of_room, own_words, RepoCode};
+use super::answers::{Answer, BarrierKind, By, Hop, Quoted, Supplier};
+use super::column_changes::changes;
+use super::judge::{Judge, Row};
+use super::origin::all_values;
+use super::others::plain;
+use super::source::{words, Source};
+use super::suppliers::singular;
+use crate::two_ends::{own_words, RepoCode};
 
 fn regex(cell: &'static OnceLock<Option<Regex>>, text: &str) -> Option<&'static Regex> {
     cell.get_or_init(|| Regex::new(text).ok()).as_ref()
@@ -26,11 +32,20 @@ fn bare(quote: &str) -> String {
     out
 }
 
-/// The column a quote is about, without case and `_`, and its definition. Of several columns it is
-/// the last one: the type of a column beside it says nothing about it.
-fn column_of(quote: &str) -> Option<(String, String)> {
+/// A column as it is quoted.
+struct Column {
+    /// Without case and `_`.
+    name: String,
+    /// What stands behind the name.
+    definition: String,
+}
+
+/// The column a quote is about. Of several columns it is the last one: the type of a column beside
+/// it says nothing about it.
+fn column_of(quote: &str) -> Option<Column> {
     static TABLE: OnceLock<Option<Regex>> = OnceLock::new();
     static NAME: OnceLock<Option<Regex>> = OnceLock::new();
+    static CONSTRAINT: OnceLock<Option<Regex>> = OnceLock::new();
     let table = regex(
         &TABLE,
         r#"(?is)^\s*(?:create\s+table\s[^(]*\(|alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?[\w."`]+)"#,
@@ -38,6 +53,10 @@ fn column_of(quote: &str) -> Option<(String, String)> {
     let name = regex(
         &NAME,
         r#"(?i)^\W*(?:add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?|alter\s+(?:column\s+)?)?["`]?(\w+)"#,
+    )?;
+    let constraint = regex(
+        &CONSTRAINT,
+        r#"(?i)^\W*(?:add\s+)?(?:constraint\s+["`]?\w+["`]?\s+)?check\s*\(\W*(\w+)"#,
     )?;
     let quote = bare(quote);
     let columns = table.replace(&quote, "");
@@ -49,12 +68,10 @@ fn column_of(quote: &str) -> Option<(String, String)> {
             ')' => depth -= 1,
             _ => {}
         }
-        if c == '\n' || (c == ',' && depth <= 0) {
-            // A constraint may go on in the next line.
-            if depth <= 0 {
-                parts.push(String::new());
-                continue;
-            }
+        // A constraint may go on in the next line.
+        if (c == '\n' || c == ',') && depth <= 0 {
+            parts.push(String::new());
+            continue;
         }
         if let Some(part) = parts.last_mut() {
             part.push(c);
@@ -64,196 +81,310 @@ fn column_of(quote: &str) -> Option<(String, String)> {
         .into_iter()
         .rev()
         .find(|part| part.chars().any(char::is_alphanumeric))?;
-    let column = plain(name.captures(&last)?.get(1)?.as_str());
-    Some((column, last))
+    // A constraint of the table is about the column in it.
+    if let Some(of) = constraint.captures(&last).and_then(|hit| hit.get(1)) {
+        return Some(Column {
+            name: plain(of.as_str()),
+            definition: last.clone(),
+        });
+    }
+    let name = name.captures(&last)?.get(1)?;
+    Some(Column {
+        name: plain(name.as_str()),
+        definition: last[name.end()..].to_string(),
+    })
 }
 
-/// `orderNumber` in a schema file is the column `order_number`.
-fn plain(name: &str) -> String {
-    name.replace('_', "").to_lowercase()
+/// What stands in the brackets of the first `check (...)`.
+fn check_of(definition: &str) -> Option<&str> {
+    static CHECK: OnceLock<Option<Regex>> = OnceLock::new();
+    let start = regex(&CHECK, r"(?i)\bcheck\s*\(")?.find(definition)?.end();
+    let mut depth = 0i32;
+    let end = definition[start..].char_indices().find(|(_, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        depth < 0
+    });
+    end.map(|(end, _)| &definition[start..start + end])
+}
+
+/// Whether a constraint says which values the column may have: a list, a pattern or numbers. That
+/// it isn't empty or isn't too long says nothing about what stands in it.
+fn check_limits(column: &Column) -> bool {
+    static LOOKS: OnceLock<Option<Regex>> = OnceLock::new();
+    static LOOSE: OnceLock<Option<Regex>> = OnceLock::new();
+    static ALONE: OnceLock<Option<Regex>> = OnceLock::new();
+    let looks = regex(
+        &LOOKS,
+        r#"(?i)(\w+)["`\s]*(?:::\s*\w+\s*)?(?:\bin\s*\(|~|\bsimilar\s+to\b|(?:<=?|>=?|=)\s*-?\d|\bbetween\s+-?\d)"#,
+    );
+    let loose = regex(&LOOSE, r"(?i)\bor\b|\bnot\s+valid\b");
+    // `((order_number)::text ~ '...')`, as a database writes it down. The brackets of a call stay.
+    let alone = regex(
+        &ALONE,
+        r#"(?i)(^|[^\w\s]\s*|\band\s+)\(\s*["`]?(\w+)["`]?\s*\)"#,
+    );
+    let (Some(check), Some(alone)) = (check_of(&column.definition), alone) else {
+        return false;
+    };
+    let check = &*alone.replace_all(check, "$1$2");
+    let is_loose = loose.is_none_or(|l| l.is_match(check) || l.is_match(&column.definition));
+    let mut hits = looks
+        .into_iter()
+        .flat_map(|looks| looks.captures_iter(check));
+    !is_loose && hits.any(|hit| plain(&hit[1]) == column.name)
+}
+
+/// Whether the type of the column refuses free text.
+fn type_limits(column: &Column) -> bool {
+    static LIMITS: OnceLock<Option<Regex>> = OnceLock::new();
+    static NAMES: OnceLock<Option<Regex>> = OnceLock::new();
+    let limits = regex(
+        &LIMITS,
+        r"(?i)\b(?:uuid|(?:small|big)?int(?:eger)?[248]?|(?:small|big)?serial|bool(?:ean)?|date(?:time)?|time|timestamp(?:tz)?|numeric|decimal|real|double|float[48]?|\w*enum|references)\b",
+    );
+    // `text('kind', { enum: [...] })` is for the types in the code; the database gets no limit.
+    let names = regex(&NAMES, r"\b\w+\s*:");
+    limits.zip(names).is_some_and(|(limits, names)| {
+        let definition = &column.definition;
+        let definition = match check_of(definition) {
+            Some(check) => definition.replace(check, ""),
+            None => definition.clone(),
+        };
+        // The key itself is off already, so what is left before a `:` is a setting.
+        let own = definition.trim_start().trim_start_matches(':');
+        limits.is_match(&names.replace_all(own, ""))
+    })
 }
 
 /// Whether the quoted column has a type or a constraint that refuses free text.
+#[cfg(test)]
 fn limits(quote: &str) -> bool {
-    static LIMITS: OnceLock<Option<Regex>> = OnceLock::new();
-    let limits = regex(
-        &LIMITS,
-        r"(?i)\b(?:uuid|(?:small|big)?int(?:eger)?[248]?|(?:small|big)?serial|bool(?:ean)?|date(?:time)?|time|timestamp(?:tz)?|numeric|decimal|real|double|float[48]?|\w*enum|references)\b|\bcheck\s*\(",
+    column_of(quote).is_some_and(|column| type_limits(&column) || check_limits(&column))
+}
+
+/// SQLite takes any text in a column of any type, unless the table is strict.
+fn takes_any_type(repo: &RepoCode, statement: &str) -> bool {
+    let lower = statement.to_ascii_lowercase();
+    let is_strict = lower.trim_end_matches([';', ' ', '\n']).ends_with("strict");
+    let is_sqlite = |text: &str| {
+        ["sqlite", "libsql", "D1Database"]
+            .iter()
+            .any(|word| text.contains(word))
+    };
+    let mut files = repo.files.iter();
+    !is_strict && files.any(|(path, text)| super::suppliers::runs(path) && is_sqlite(text))
+}
+
+/// Whether the quoted column keeps wrong values out of the table it stands in.
+fn holds(judge: &Judge<'_>, at: &Quoted) -> bool {
+    let Some(column) = column_of(&at.quote) else {
+        return false;
+    };
+    check_limits(&column)
+        || type_limits(&column)
+            && crate::two_ends::out_of_room(judge.code, &at.path).is_some_and(|(repo, _)| {
+                let table = table_around(judge, at).map(|(_, whole)| whole);
+                !takes_any_type(repo, &table.unwrap_or_default())
+            })
+}
+
+/// The head and the whole of the table that the quoted lines stand in: a statement of SQL, or a
+/// model of another schema.
+fn table_around(judge: &Judge<'_>, at: &Quoted) -> Option<(String, String)> {
+    let (source, quote) = judge.stands(at)?;
+    let end = quote.end.max(1) - 1;
+    if at.path.ends_with(".sql") {
+        let from = source.bare[..end].rfind(';').map_or(0, |at| at + 1);
+        let to = source.bare[end..]
+            .find(';')
+            .map_or(source.bare.len(), |n| end + n);
+        let whole = source.code[from..to].to_string();
+        return Some((whole.clone(), whole));
+    }
+    if at.path.ends_with(".py") {
+        return class_around(&source, end);
+    }
+    let line = source.line_range(source.line(end)).start;
+    let around = source
+        .pairs
+        .iter()
+        .filter(|p| p.open < line && line < p.close && source.bare[p.open..].starts_with('{'));
+    let block = around.max_by_key(|p| p.open)?;
+    let before = &source.code[..block.open];
+    let start = before.rfind(['}', ';']).map_or(0, |at| at + 1);
+    let whole = &source.code[block.open..block.close];
+    // `@@map("orders")` gives a model the name of its table.
+    let map = whole
+        .lines()
+        .find(|line| line.trim_start().starts_with("@@map"));
+    let head = format!(
+        "{} {}",
+        &source.code[start..block.open],
+        map.unwrap_or_default()
     );
-    let column = column_of(quote);
-    limits
-        .zip(column)
-        .is_some_and(|(limits, (_, column))| limits.is_match(&column))
+    Some((head, whole.to_string()))
 }
 
-/// The statement for a table that the quoted lines of a `.sql` file stand in. `None` when there is
-/// none, or when it is another kind of file.
-fn statement_of<'t>(code: &'t [RepoCode], at: &Quoted) -> Option<&'t str> {
-    let (repo, path) = out_of_room(code, &at.path)?;
-    if !path.ends_with(".sql") {
-        return None;
-    }
-    let lines = without_comments(repo.text_of(path)?);
-    let column = column_of(&at.quote)?.0;
-    let has = |n: &usize| {
-        let words = lines[*n].split(|c: char| !c.is_alphanumeric() && c != '_');
-        words.map(plain).any(|word| word == column)
-    };
-    // An agent may count a few lines off.
-    let there = (0..lines.len()).filter(has);
-    let line = there.min_by_key(|n| (n + 1).abs_diff(*at.lines().end()))?;
-    let is_start = |line: &&str| {
-        let line = line.to_ascii_lowercase();
-        line.contains("create table") || line.contains("alter table")
-    };
-    lines[..=line].iter().rev().copied().find(is_start)
+/// The class of a Python model, with the line that gives its table a name.
+fn class_around(source: &Source, at: usize) -> Option<(String, String)> {
+    let line = source.line(at);
+    let text = |n: usize| &source.code[source.line_range(n)];
+    let is_class = |n: &usize| text(*n).trim_start().starts_with("class ");
+    let start = (1..line).rev().find(is_class)?;
+    let last = source.line(source.code.len());
+    let is_next = |n: &usize| !text(*n).trim().is_empty() && !text(*n).starts_with([' ', '\t']);
+    let end = (line + 1..=last).find(is_next).unwrap_or(last + 1);
+    let lines: Vec<&str> = (start..end).map(text).collect();
+    let mut names = lines.iter().map(|line| line.trim_start());
+    let name = names.find(|l| l.starts_with("__tablename__") || l.starts_with("db_table"));
+    let class = text(start).trim_start().trim_start_matches("class ");
+    let class = class.split(['(', ':']).next().unwrap_or(class);
+    Some((
+        format!("{class} {}", name.unwrap_or_default()),
+        lines.join("\n"),
+    ))
 }
 
-/// Whether the quoted column belongs to `table`. In a schema that is no SQL the name has to stand in
-/// the file.
-fn is_of(code: &[RepoCode], suppliers: &Suppliers<'_>, table: &Hop, at: &Quoted) -> bool {
+/// Whether `text` has the table `name` in it, in any spelling.
+fn names_table(text: &str, name: &str) -> bool {
+    let wanted = plain(name.trim().rsplit('.').next().unwrap_or(name));
+    let one = singular(&wanted);
+    words(text)
+        .map(plain)
+        .any(|word| word == wanted || word == one)
+}
+
+/// Whether the quoted column belongs to `table`.
+fn is_of(judge: &Judge<'_>, table: &Hop, at: &Quoted) -> bool {
+    static HEAD: OnceLock<Option<Regex>> = OnceLock::new();
+    let Some((head, _)) = table_around(judge, at) else {
+        return false;
+    };
     if !at.path.ends_with(".sql") {
-        return suppliers.has_name(&at.path, table);
+        return names_table(&head, &table.name);
     }
-    let name = table.name.trim().to_ascii_lowercase();
-    statement_of(code, at)
-        .is_some_and(|statement| super::suppliers::has_word(&statement.to_ascii_lowercase(), &name))
+    let of = regex(
+        &HEAD,
+        r#"(?i)\b(?:create|alter)\s+(?:\w+\s+){0,2}?table\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?([\w."`]+)"#,
+    );
+    let of = of.and_then(|of| of.captures(&head));
+    let name = |name: &str| {
+        let own = name.trim().rsplit('.').next().unwrap_or(name);
+        plain(own.trim_matches(['"', '`']))
+    };
+    of.is_some_and(|of| name(&of[1]) == name(&table.name))
 }
 
 /// The table on the way whose column `at` is quoted from.
-fn table_of<'h>(
-    code: &[RepoCode],
-    suppliers: &Suppliers<'_>,
-    hops: &'h [Hop],
-    at: &Quoted,
-) -> Option<&'h Hop> {
+fn table_of<'h>(judge: &Judge<'_>, hops: &'h [Hop], at: &Quoted) -> Option<&'h Hop> {
     hops.iter()
-        .find(|hop| hop.kind == By::Table && is_of(code, suppliers, hop, at))
+        .find(|hop| hop.kind == By::Table && is_of(judge, hop, at))
 }
 
-/// The places of an answer that are said to be such a column.
-fn quoted(answer: &Answer) -> impl Iterator<Item = &Quoted> {
-    let between = answer.suppliers.iter().flat_map(|s| &s.between);
-    between
-        .filter(|b| b.kind == BarrierKind::Column)
-        .map(|b| &b.at)
+/// The places of an answer that are said to be such a column, with whom each stands behind.
+fn quoted(answer: &Answer) -> impl Iterator<Item = (&Supplier, &Quoted)> {
+    answer.suppliers.iter().flat_map(|supplier| {
+        let columns = supplier.between.iter();
+        columns
+            .filter(|b| b.kind == BarrierKind::Column)
+            .map(move |b| (supplier, &b.at))
+    })
+}
+
+/// Every name in a value: `data` and `ordernumber` for `data.order_number`.
+fn names_in(values: BTreeSet<String>) -> BTreeSet<String> {
+    values
+        .iter()
+        .flat_map(|value| value.split('.').map(plain))
+        .collect()
+}
+
+/// Whether the value of the finding goes through the column `name`: the reported code uses a value
+/// of that name, or, when it has none of the names the supplier writes, the supplier writes it.
+fn is_the_one(judge: &Judge<'_>, name: &str, supplier: &Supplier, rows: &[&Row]) -> bool {
+    let written: BTreeSet<String> = words(&supplier.at.quote).map(plain).collect();
+    rows.iter().all(|row| {
+        let used = judge
+            .source(&row.path)
+            .map_or_else(BTreeSet::new, |source| {
+                let line = source.line_range(row.line);
+                names_in(all_values(&source, &source.statement(line.end.max(1) - 1)))
+            });
+        used.contains(name) || written.contains(name) && used.is_disjoint(&written)
+    })
 }
 
 /// Whether a column of the table `hop` keeps wrong values out for every supplier of the answer. Who
 /// writes to it doesn't matter then.
-pub(super) fn holds_for_all(
-    code: &[RepoCode],
-    suppliers: &Suppliers<'_>,
-    answer: &Answer,
-    hop: &Hop,
-) -> bool {
-    !answer.suppliers.is_empty()
+pub(super) fn holds_for_all(judge: &Judge<'_>, answer: &Answer, hop: &Hop) -> bool {
+    hop.kind == By::Table
+        && !answer.suppliers.is_empty()
         && answer.suppliers.iter().all(|s| {
             s.between.iter().any(|b| {
-                b.kind == BarrierKind::Column
-                    && limits(&b.at.quote)
-                    && table_of(code, suppliers, std::slice::from_ref(hop), &b.at).is_some()
+                b.kind == BarrierKind::Column && holds(judge, &b.at) && is_of(judge, hop, &b.at)
             })
         })
 }
 
 /// What the columns an answer names still lack.
-pub(super) fn lacking(
-    code: &[RepoCode],
-    suppliers: &Suppliers<'_>,
-    answer: &Answer,
-) -> Vec<String> {
+pub(super) fn lacking(judge: &Judge<'_>, answer: &Answer, rows: &[&Row]) -> Vec<String> {
     let mut lacks = Vec::new();
-    for at in quoted(answer) {
+    for (supplier, at) in quoted(answer) {
         let shown = format!("{} line {}", own_words(&at.path), at.line);
-        if !limits(&at.quote) {
+        let Some(column) = column_of(&at.quote).filter(|_| holds(judge, at)) else {
             lacks.push(format!(
                 "{shown} is said to be a column that keeps wrong values out, and the quoted code has \
-                 no type or constraint that does; a text column takes anything"
+                 no type or constraint that does; a text column takes anything, one that is only \
+                 not empty or not too long too, and SQLite in every type"
             ));
             continue;
-        }
-        let Some(table) = table_of(code, suppliers, &answer.reached_by, at) else {
+        };
+        let Some(table) = table_of(judge, &answer.reached_by, at) else {
             lacks.push(format!(
                 "{shown} is a column, and `reached_by` names no table it belongs to"
             ));
             continue;
         };
-        for change in changes(code, table.name.trim(), at) {
-            let is_named = answer.not_suppliers.iter().any(|n| {
-                n.path == change.path
-                    && n.line.abs_diff(change.line) <= 3
-                    && !n.why.trim().is_empty()
-            }) || quoted(answer)
-                .any(|q| q.path == change.path && q.lines().contains(&change.line));
-            if !is_named {
-                lacks.push(format!(
-                    "{} line {} changes the table `{}` and may take back what {shown} says; read it, \
-                     and quote it as the column when it counts, or name it in `not_suppliers` with \
-                     the reason when the limit stays",
-                    own_words(&change.path),
-                    change.line,
-                    own_words(&table.name)
-                ));
+        if !is_the_one(judge, &column.name, supplier, rows) {
+            lacks.push(format!(
+                "{shown} is another column than the one the value of the finding goes through"
+            ));
+            continue;
+        }
+        let mut passed: Vec<_> = answer
+            .not_suppliers
+            .iter()
+            .filter(|n| !n.why.trim().is_empty())
+            .collect();
+        for change in changes(judge, table.name.trim(), &column.name, at) {
+            // Each reason is for one statement.
+            let near = passed.iter().position(|n| {
+                n.path == change.path && n.line.abs_diff(change.line) <= super::judge::NEAR
+            });
+            if let Some(near) = near {
+                passed.remove(near);
+                continue;
             }
+            if quoted(answer)
+                .any(|(_, q)| q.path == change.path && q.lines().contains(&change.line))
+            {
+                continue;
+            }
+            lacks.push(format!(
+                "{} line {} changes the table `{}` and may take back what {shown} says; read it, \
+                 and quote it as the column when it counts, or name it in `not_suppliers` with the \
+                 reason when the limit stays",
+                own_words(&change.path),
+                change.line,
+                own_words(&table.name)
+            ));
         }
     }
     lacks
-}
-
-struct Change {
-    path: String,
-    line: usize,
-}
-
-/// The statements that may loosen the column quoted at `at`: another type for it, the column dropped
-/// or renamed, or a constraint of the table dropped.
-fn changes(code: &[RepoCode], table: &str, at: &Quoted) -> Vec<Change> {
-    static LOOSENS: OnceLock<Option<Regex>> = OnceLock::new();
-    let loosens = regex(
-        &LOOSENS,
-        r#"(?i)\b(?:alter\s+(?:column\s+)?["`]?(?P<typed>\w+)["`]?\s+(?:set\s+data\s+)?type|(?:drop|rename)\s+column\s+(?:if\s+exists\s+)?["`]?(?P<gone>\w+)|drop\s+(?P<constraint>constraint))\b"#,
-    );
-    let Some(loosens) = loosens else {
-        return Vec::new();
-    };
-    let column = column_of(&at.quote).map(|(column, _)| column);
-    let own = out_of_room(code, &at.path);
-    let mut found = Vec::new();
-    for repo in code {
-        for (path, text) in repo.files.iter().filter(|(path, _)| path.ends_with(".sql")) {
-            let is_own = own.is_some_and(|(of, own)| of.repo == repo.repo && own == path);
-            let lines: Vec<&str> = without_comments(text)
-                .into_iter()
-                .map(|line| line.split("--").next().unwrap_or_default())
-                .collect();
-            let mut in_table = false;
-            for (n, line) in lines.iter().enumerate() {
-                let lower = line.to_ascii_lowercase();
-                if lower.contains("alter table") {
-                    in_table = super::suppliers::has_word(&lower, &table.to_ascii_lowercase());
-                }
-                let hit = in_table.then(|| loosens.captures(line)).flatten();
-                if let Some(hit) = hit {
-                    let of = hit.name("typed").or_else(|| hit.name("gone"));
-                    let is_this = of.is_none_or(|of| {
-                        let of = plain(of.as_str());
-                        column.as_ref().is_none_or(|column| *column == of)
-                    });
-                    if is_this && !(is_own && at.lines().contains(&(n + 1))) {
-                        found.push(Change {
-                            path: repo.in_room(path),
-                            line: n + 1,
-                        });
-                    }
-                }
-                if line.contains(';') {
-                    in_table = false;
-                }
-            }
-        }
-    }
-    found
 }
 
 #[cfg(test)]
@@ -269,9 +400,13 @@ mod tests {
             "check (kind in ('a', 'b'))",
             "id String @id @db.Uuid",
             "status order_status_enum",
+            "status: statusEnum('status').notNull()",
             "create table orders (id text, kind uuid not null);",
             "alter table orders add column kind uuid",
             "kind text check (\n  kind in ('a', 'b')\n)",
+            "order_number text check (order_number ~ '^[0-9]+$')",
+            "constraint n check (n >= 0 and n < 10)",
+            "order_number text check (((order_number)::text ~ 'a'))",
         ] {
             assert!(limits(quote), "{quote}");
         }
@@ -284,6 +419,19 @@ mod tests {
             // The type of the column beside it.
             "id uuid primary key,\n  order_number text not null",
             "create table orders (id uuid primary key, order_number text);",
+            // Not empty, not too long, not one of a list, or something else as well.
+            "order_number text check (order_number <> '')",
+            "order_number text check (char_length(order_number) < 200)",
+            "order_number text check (length (order_number) in (4))",
+            "order_number text check (order_number not in ('a'))",
+            "order_number text check (order_number !~ 'a')",
+            "order_number text check (kind in ('a') or true)",
+            "order_number text check (kind in ('a'))",
+            "add constraint n check (n in ('a')) not valid",
+            // A name is no type.
+            "uuid text not null",
+            // Only the code knows the list.
+            "orderNumber: text('order_number', { enum: ['a', 'b'] })",
         ] {
             assert!(!limits(quote), "{quote}");
         }
@@ -297,8 +445,9 @@ mod tests {
             "alter table orders add column if not exists order_number uuid;",
             "alter table public.orders\n  alter column order_number type uuid;",
             "create table orders (\n  id bigint,\n  \"order_number\" uuid\n);",
+            "add constraint a_list check (order_number in ('a'))",
         ] {
-            let column = column_of(quote).map(|(column, _)| column);
+            let column = column_of(quote).map(|column| column.name);
             assert_eq!(column.as_deref(), Some("ordernumber"), "{quote}");
         }
     }

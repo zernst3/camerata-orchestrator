@@ -77,6 +77,19 @@ pub struct Disagrees {
     pub why: String,
 }
 
+/// Why a rating fell: the effect it rested on, and the code that shows it can't happen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lowered {
+    pub effect: String,
+    pub repo: String,
+    pub path: String,
+    pub line: usize,
+    pub quote: String,
+    pub left: String,
+    /// The sentence of the rule that rates what is left.
+    pub rule_says: String,
+}
+
 /// One traced question, on every row it settled.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Traced {
@@ -97,6 +110,14 @@ pub struct Traced {
     pub no_supplier_found: bool,
     /// The severity of the row before the question was settled.
     pub severity_before: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lowered: Option<Lowered>,
+    /// The answer gave a lower rating without the proof for it, and why the old one stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeps_rating: Option<String>,
+    /// The text of the row before, when a sentence of it is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_before: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

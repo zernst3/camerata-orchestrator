@@ -48,7 +48,7 @@ async fn an_answer_that_does_not_hold_changes_nothing() {
     let other = json!([{ "kind": "function", "name": "find" }]);
     let find = supplier("1-shop/web/finish.ts", 2, "db.files.find(id)", "app");
     let answer = with(no_fault(&[find]), "reached_by", other);
-    stays_open(answer, "does not have the name").await;
+    stays_open(answer, "`reached_by` has none of them").await;
     stays_open(fault(&[], "high"), "at least one place").await;
     stays_open(fault(&[ours()], "terrible"), "needs a `severity`").await;
 }

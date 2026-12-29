@@ -134,7 +134,10 @@ pub(crate) async fn trace(
     let all: Vec<usize> = (0..questions.len()).collect();
     for these in all.chunks(PER_SHEET) {
         let of = &*in_scan.findings;
-        let asking = sheet::sheet(these, &questions, of, &named, &code, &suppliers);
+        let asking = {
+            let corpus = in_scan.corpus;
+            sheet::sheet(these, &questions, of, &named, &code, &suppliers, corpus)
+        };
         let sheet = asking.sheet;
         let looked = {
             let lacking = |_: &_, runs: &[AgentRun]| lacking(&judge, &sheet, runs);

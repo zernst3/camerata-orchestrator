@@ -57,7 +57,7 @@ fn an_event_name_stays_on_its_line_and_opens_no_question() {
     let findings = [row];
     let questions = collect(&findings);
     let named = Named::of(&findings);
-    let sheet = sheet(&[0], &questions, &findings, &named, &code, &suppliers).sheet;
+    let sheet = sheet(&[0], &questions, &findings, &named, &code, &suppliers, None).sheet;
     let lines = sheet.text.lines();
     let headings: Vec<&str> = lines.filter(|l| l.starts_with("## Question")).collect();
     assert_eq!(headings, ["## Question 1"], "{}", sheet.text);

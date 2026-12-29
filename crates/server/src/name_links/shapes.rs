@@ -237,6 +237,31 @@ pub fn all() -> &'static [Shape] {
     })
 }
 
+/// The lines of the table that send a message, with anything in the place of its name (`next`).
+pub(super) fn open() -> &'static [Shape] {
+    static ALL: OnceLock<Vec<Shape>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let lines = TABLE.iter().filter(|(_, kind, side, look)| {
+            *side == Sends && *kind != Address && look.contains("{NAME}") && !look.contains("name:")
+        });
+        let shapes = lines.flat_map(|(_, kind, side, look)| {
+            let parts = look.split("}|").filter(|part| part.contains("{NAME"));
+            parts.map(|part| {
+                let part = part
+                    .replace("{NAME}", "{NAME")
+                    .replace("{NAME", r"(?P<next>\S)");
+                let find = Regex::new(&part.replace("{KEYS}", KEYS)).ok()?;
+                Some(Shape {
+                    kind: *kind,
+                    side: *side,
+                    find,
+                })
+            })
+        });
+        shapes.flatten().collect()
+    })
+}
+
 /// `look` with its placeholders filled in. A regex has each group name once, so a line with two
 /// places for a name is one shape for each.
 pub(super) fn compiled(kind: Kind, side: Side, look: &str) -> Vec<Shape> {

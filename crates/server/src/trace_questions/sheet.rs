@@ -57,6 +57,7 @@ pub fn sheet(
     named: &Named,
     code: &[RepoCode],
     suppliers: &Suppliers<'_>,
+    corpus: Option<&camerata_rules::RuleSet>,
 ) -> Asking {
     let mut asking = Asking::default();
     let sheet = &mut asking.sheet;
@@ -79,6 +80,8 @@ pub fn sheet(
         let first = asking.others.len() + 1;
         let beside = (first..).map(number).zip(beside).collect::<Vec<_>>();
         let mut paths = Vec::new();
+        let mut rules: Vec<(&str, String)> = Vec::new();
+        let mut said: Vec<String> = Vec::new();
         for (row_at, &row) in question.rows.iter().enumerate().take(MOST_ASKED) {
             let f = &findings[row];
             let Some(repo) = code.iter().find(|c| c.repo == f.repo) else {
@@ -97,8 +100,26 @@ pub fn sheet(
             ));
             if is_lead {
                 sheet.line("Nobody reported this place as a problem yet.");
-            } else if row_at == 0 {
-                sheet.line(&words(title_and_explanation(f).1));
+            } else {
+                // A place that says the same as one before it says it once.
+                let own = words(title_and_explanation(f).1);
+                if !own.is_empty() && !said.contains(&own) {
+                    sheet.line(&own);
+                    said.push(own);
+                }
+            }
+            // The lowest rating can't fall, so what its rule says about ratings changes nothing.
+            let rule = if is_lead || super::judge::rank(&f.severity) <= super::judge::rank("low") {
+                None
+            } else {
+                super::rating::text_of_rule(f, corpus)
+            };
+            if let Some(rule) = &rule {
+                let id = crate::rule_fit::grouping_rule_id(f);
+                sheet.line(&format!("Its rule: {}", own_words(id)));
+                if !rules.iter().any(|(known, _)| *known == id) {
+                    rules.push((id, rule.clone()));
+                }
             }
             if row_at < MOST_SHOWN && repo.text_of(&f.path).is_some() {
                 let line = number(f.line.max(1)) as usize;
@@ -117,11 +138,22 @@ pub fn sheet(
                 at: row_at,
                 row: Row {
                     path,
+                    line: f.line.max(1),
                     severity: f.severity.clone(),
                     is_lead,
                     others: beside.iter().map(|(n, _)| *n).collect(),
+                    said: super::wording::all_of(f),
+                    open: question.open.clone(),
+                    rule,
                 },
             });
+        }
+        for (id, rule) in &rules {
+            sheet.line("");
+            sheet.line(&format!("What the rule {} says:", own_words(id)));
+            for sentence in rule.lines() {
+                sheet.line(&format!("- {sentence}"));
+            }
         }
         found_already(sheet, &paths, suppliers);
         if !beside.is_empty() {

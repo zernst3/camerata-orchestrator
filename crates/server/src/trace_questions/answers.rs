@@ -120,21 +120,18 @@ pub struct Supplier {
     pub between: Vec<Barrier>,
 }
 
-impl Supplier {
-    /// Whether something in between makes sure that the value is a right one. A login doesn't: a
-    /// user who is logged in can still send anything.
-    pub fn is_checked(&self) -> bool {
-        self.between
-            .iter()
-            .any(|b| !matches!(b.kind, BarrierKind::Login | BarrierKind::Other))
-    }
-}
-
 /// A place that has the name and supplies nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PassedOver {
     pub path: String,
     pub line: usize,
+    #[serde(default)]
+    pub why: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct NotThrough {
+    pub name: String,
     #[serde(default)]
     pub why: String,
 }
@@ -176,6 +173,24 @@ pub struct ToCheck {
     pub answers: Vec<Possible>,
 }
 
+/// What a lower rating rests on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Rating {
+    /// What goes wrong by the finding's own words, copied from it.
+    pub effect: String,
+    /// The code that shows it can't happen.
+    pub disproved_by: Quoted,
+    /// What is still wrong without it.
+    #[serde(default)]
+    pub left: String,
+    /// The sentence of the finding's rule that rates what is left.
+    #[serde(default)]
+    pub rule_says: String,
+    /// A new headline, when the old one says the effect.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
 /// Another finding that says something else about the same value.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Disagrees {
@@ -200,6 +215,9 @@ pub struct Answer {
     pub suppliers: Vec<Supplier>,
     #[serde(default)]
     pub not_suppliers: Vec<PassedOver>,
+    /// Names the reported file receives something under, and why the value does not come that way.
+    #[serde(default)]
+    pub not_through: Vec<NotThrough>,
     #[serde(default)]
     pub others_can_send: YesNo,
     pub answer: Verdict,
@@ -207,6 +225,12 @@ pub struct Answer {
     pub why: String,
     #[serde(default)]
     pub severity: Option<String>,
+    /// Why the finding may be rated lower than it is.
+    #[serde(default)]
+    pub rating: Option<Rating>,
+    /// Sentences of the finding that are no longer right, copied from it.
+    #[serde(default)]
+    pub outdated: Vec<String>,
     #[serde(default)]
     pub to_check: Option<ToCheck>,
     /// The problem in one line, for a question that nobody reported as a problem yet.

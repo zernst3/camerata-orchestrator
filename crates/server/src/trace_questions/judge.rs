@@ -3,18 +3,17 @@
 //! needs more than a word for it.
 
 use std::collections::BTreeSet;
-use std::sync::OnceLock;
 
-use regex::Regex;
-
-use super::answers::{Answer, BarrierKind, By, From, Hop, Possible, Quoted, Verdict, YesNo};
+use super::answers::{
+    Answer, BarrierKind, By, From, Hop, Possible, Quoted, Supplier, Verdict, YesNo,
+};
 use super::columns;
-use super::quoted::{squeezed, without_comments};
-use super::suppliers::Suppliers;
+use super::source::{squeezed, Source};
+use super::suppliers::{last_name, Place, Suppliers};
 use crate::two_ends::{own_words, RepoCode};
 
 /// The lines a place may be off by: an agent counts from the call or from the value in it.
-const NEAR: usize = 3;
+pub(super) const NEAR: usize = 3;
 /// The most names a value may pass on its way.
 const MOST_HOPS: usize = 4;
 
@@ -24,6 +23,8 @@ pub struct Settled {
     pub answer: Answer,
     /// Whether every supplier is known and named. Without that a severity is never lowered.
     pub complete: bool,
+    /// Why the rating stays although the answer gives a lower one.
+    pub keeps_rating: Option<String>,
     /// Whether the code's own search found nobody that supplies the value.
     pub nobody: bool,
 }
@@ -58,11 +59,26 @@ pub struct Judge<'a> {
 pub struct Row {
     /// The path in the agent's room.
     pub path: String,
+    pub line: usize,
     pub severity: String,
     /// Nobody reported it as a problem yet: it is a place to look at.
     pub is_lead: bool,
     /// The numbers of the other findings the sheet shows beside it.
     pub others: Vec<u32>,
+    /// What the finding says about its problem, and what it left open.
+    pub said: String,
+    pub open: String,
+    /// The text of its rule, when the library has it.
+    pub rule: Option<String>,
+}
+
+impl Row {
+    /// Whether the headline of the finding has `words` in it.
+    pub(super) fn headline_says(&self, words: &str) -> bool {
+        let headline = self.said.split(crate::ai_audit::HEADLINE_SEP).next();
+        let words = super::normal(words);
+        !words.is_empty() && headline.is_some_and(|h| super::normal(h).contains(&words))
+    }
 }
 
 /// What is wrong with an answer. `fatal` keeps it from being used at all; the rest only keeps it
@@ -71,6 +87,10 @@ pub struct Row {
 struct Lacks {
     fatal: Vec<String>,
     incomplete: Vec<String>,
+    /// Why a lower rating doesn't count. The fault itself does.
+    rating: Vec<String>,
+    /// What is worth asking and keeps nothing from being used.
+    ask: Vec<String>,
 }
 
 impl Judge<'_> {
@@ -78,6 +98,7 @@ impl Judge<'_> {
     pub fn lacking(&self, answer: &Answer, rows: &[&Row]) -> Vec<String> {
         let lacks = self.look(answer, rows);
         let all = lacks.fatal.into_iter().chain(lacks.incomplete);
+        let all = all.chain(lacks.rating).chain(lacks.ask);
         all.map(|lack| format!("question {}: {lack}", answer.n))
             .collect()
     }
@@ -98,6 +119,7 @@ impl Judge<'_> {
             None => Ended::Settled(Box::new(Settled {
                 answer: answer.clone(),
                 complete,
+                keeps_rating: lacks.rating.first().cloned(),
                 nobody: self.finds_nobody(answer),
             })),
         }
@@ -128,7 +150,7 @@ impl Judge<'_> {
                 self.fault(answer, rows, &mut lacks);
                 as_a_finding(answer, rows, &mut lacks);
             }
-            Verdict::NoFault => self.no_fault(answer, &mut lacks),
+            Verdict::NoFault => self.no_fault(answer, rows, &mut lacks),
             Verdict::CannotTell => cannot_tell(answer, rows, self.code, &mut lacks),
         }
         lacks
@@ -145,38 +167,78 @@ impl Judge<'_> {
             ),
             Some(given) => {
                 let is_lower = |row: &&Row| rank(&row.severity).is_some_and(|had| given < had);
-                if rows.iter().any(is_lower) {
-                    self.left_out(answer, lacks);
+                let lower: Vec<&Row> = rows.iter().copied().filter(|row| is_lower(row)).collect();
+                if lower.is_empty() {
+                    self.ask_for_the_rating(answer, rows, lacks);
+                    return;
+                }
+                lacks.incomplete.extend(self.may_be_lower(answer, rows));
+                lacks
+                    .incomplete
+                    .extend(columns::lacking(self, answer, rows));
+                self.left_out(answer, rows, lacks);
+                // Nobody rated a lead by a rule.
+                for row in lower.iter().filter(|row| !row.is_lead) {
+                    let given = answer.severity.as_deref().unwrap_or_default().trim();
+                    lacks
+                        .rating
+                        .extend(self.keeps_its_rating(answer, row, given));
                 }
             }
         }
     }
 
-    fn no_fault(&self, answer: &Answer, lacks: &mut Lacks) {
+    /// Every supplier is safe and the rating stays: that may be right, and may be overlooked.
+    fn ask_for_the_rating(&self, answer: &Answer, rows: &[&Row], lacks: &mut Lacks) {
+        let is_high = |row: &&&Row| !row.is_lead && rank(&row.severity) >= rank("high");
+        let Some(row) = rows.iter().find(is_high) else {
+            return;
+        };
+        if answer.rating.is_none() && self.all_are_safe(answer, rows) {
+            lacks.ask.push(format!(
+                "every supplier builds the value or stands behind something that limits it, and the \
+                 finding stays {}. When that takes away the very effect the rating rests on, say so \
+                 in `rating` and give the lower `severity`; when it does not, send the same answer \
+                 again",
+                row.severity
+            ));
+        }
+    }
+
+    fn no_fault(&self, answer: &Answer, rows: &[&Row], lacks: &mut Lacks) {
         if answer.suppliers.is_empty() {
             let why =
                 "no fault needs every place that supplies the value in `suppliers`; when the \
                        code shows none, the answer is `cannot_tell`";
             lacks.fatal.push(why.to_string());
         }
-        for supplier in answer.suppliers.iter().filter(|s| !s.is_checked()) {
+        for supplier in &answer.suppliers {
+            let Err(why_not) = self.checked(answer, supplier, rows) else {
+                continue;
+            };
             let at = shown(&supplier.at);
+            lacks.fatal.extend(why_not);
             if supplier.from != From::App {
                 lacks.fatal.push(format!(
                     "{at} has the value {}, and nothing in `between` checks it or shows by a \
                      signature or a key who sent it; a login alone does not. Then it is no `no_fault`",
                     supplier.from.words()
                 ));
-            } else if let Some(line) = self.reads_a_request(&supplier.at) {
+            } else if let Some(why) = self.not_built(answer, supplier) {
+                lacks.fatal.push(why);
+            }
+        }
+        for hop in answer
+            .reached_by
+            .iter()
+            .filter(|hop| hop.kind == By::Address)
+        {
+            if !self.checks_at_the_address(answer, hop, rows) {
                 lacks.fatal.push(format!(
-                    "{at} is said to be from the app itself, but line {line} there takes it out of \
-                     a request or an event; name the check in `between`, or follow it further"
-                ));
-            } else if answer.reached_by.iter().any(|hop| hop.kind == By::Address) {
-                lacks.fatal.push(format!(
-                    "the value arrives at an address, which anybody may call and not only {at}; \
-                     name the check or the signature the address itself makes in `between`, or \
-                     answer `cannot_tell`"
+                    "the value arrives at the address `{}`, which anybody may call and not only \
+                     the pages of the app; name the check or the signature that the code of the \
+                     address itself makes in `between` of every supplier, or answer `cannot_tell`",
+                    own_words(&crate::name_links::cut(&hop.name, 100))
                 ));
             }
         }
@@ -195,24 +257,78 @@ impl Judge<'_> {
         }
         lacks
             .incomplete
-            .extend(columns::lacking(self.code, self.suppliers, answer));
-        self.left_out(answer, lacks);
+            .extend(columns::lacking(self, answer, rows));
+        self.left_out(answer, rows, lacks);
+        for row in rows {
+            lacks.incomplete.extend(self.not_followed(answer, row));
+        }
     }
 
     /// Whether the code that answers the address `hop` checks what arrives, for every supplier. Who
     /// calls it doesn't matter then.
-    fn checks_at_the_address(&self, answer: &Answer, hop: &Hop) -> bool {
+    fn checks_at_the_address(&self, answer: &Answer, hop: &Hop, rows: &[&Row]) -> bool {
         hop.kind == By::Address
+            && !answer.suppliers.is_empty()
             && answer.suppliers.iter().all(|s| {
                 s.between.iter().any(|b| {
                     matches!(b.kind, BarrierKind::Check | BarrierKind::Signature)
                         && self.suppliers.answers(&b.at.path, hop)
+                        && self.counts(answer, s, b, rows).is_ok()
                 })
             })
     }
 
+    /// Why a value said to be from the app is not one it builds.
+    pub(super) fn not_built(&self, answer: &Answer, supplier: &Supplier) -> Option<String> {
+        let (source, quote) = self.stands(&supplier.at)?;
+        let functions = answer
+            .reached_by
+            .iter()
+            .filter(|hop| hop.kind == By::Function);
+        let followed: Vec<&str> = functions.map(|hop| last_name(&hop.name)).collect();
+        let why = super::origin::not_built(&source, &quote, &followed)?;
+        Some(format!(
+            "{} is said to be from the app itself, but {why}; name the check in `between`, or \
+             follow it further",
+            shown(&supplier.at)
+        ))
+    }
+
+    /// The reported code receives something under a name the answer never looked at.
+    pub(super) fn not_followed(&self, answer: &Answer, row: &Row) -> Option<String> {
+        let received = self.suppliers.received_for(&row.path, row.line);
+        let is_followed = |hop: &Hop| {
+            answer
+                .reached_by
+                .iter()
+                .any(|by| self.suppliers.same(hop, by))
+        };
+        if received.is_empty() || received.iter().any(is_followed) {
+            return None;
+        }
+        let is_said = |hop: &&Hop| {
+            let mut said = answer.not_through.iter();
+            !said.any(|n| n.name.trim() == hop.name && !n.why.trim().is_empty())
+        };
+        let left: Vec<String> = received
+            .iter()
+            .filter(is_said)
+            .map(|hop| {
+                let name = own_words(&crate::name_links::cut(&hop.name, 100));
+                format!("the {} `{name}`", hop.kind.word())
+            })
+            .collect();
+        (!left.is_empty()).then(|| {
+            format!(
+                "the reported code receives {}, and `reached_by` has none of them; follow the value \
+                 through it, or say in `not_through` why it does not come that way",
+                left.join(" and ")
+            )
+        })
+    }
+
     /// Hold the suppliers against the code's own search, name by name.
-    fn left_out(&self, answer: &Answer, lacks: &mut Lacks) {
+    fn left_out(&self, answer: &Answer, rows: &[&Row], lacks: &mut Lacks) {
         let hops = &answer.reached_by;
         if hops.is_empty() {
             lacks.incomplete.push(
@@ -230,7 +346,7 @@ impl Judge<'_> {
         for (at, hop) in hops.iter().enumerate() {
             // A column that takes no wrong value holds for everybody who writes to it, and for
             // everything further back.
-            if columns::holds_for_all(self.code, self.suppliers, answer, hop) {
+            if columns::holds_for_all(self, answer, hop) {
                 break;
             }
             let name = own_words(&crate::name_links::cut(&hop.name, 100));
@@ -250,7 +366,7 @@ impl Judge<'_> {
                     continue;
                 }
             };
-            if places.is_empty() && self.checks_at_the_address(answer, hop) {
+            if places.is_empty() && self.checks_at_the_address(answer, hop, rows) {
                 continue;
             }
             if places.is_empty() {
@@ -260,36 +376,10 @@ impl Judge<'_> {
                 ));
                 continue;
             }
-            let next = hops.get(at + 1);
-            let missed: BTreeSet<String> = places
-                .iter()
-                .filter(|p| {
-                    // A place that sends the value supplies it, unless it only hands on what
-                    // arrives under the next name.
-                    let hands_on =
-                        || next.is_some_and(|next| self.suppliers.has_name(&p.path, next));
-                    let near = |line: usize| line.abs_diff(p.line) <= NEAR;
-                    let named = answer.suppliers.iter().any(|s| {
-                        let lines = s.at.lines();
-                        s.at.path == p.path
-                            && (lines.contains(&p.line)
-                                || near(*lines.start())
-                                || near(*lines.end()))
-                    });
-                    let passed = answer.not_suppliers.iter().any(|n| {
-                        (!p.supplies || hands_on())
-                            && n.path == p.path
-                            && near(n.line)
-                            && !n.why.trim().is_empty()
-                    });
-                    !named && !passed
-                })
-                .map(|p| format!("{} line {}", own_words(&p.path), p.line))
-                .collect();
+            let missed = self.missed(answer, &places, hops.get(at + 1));
             if !missed.is_empty() {
-                let missed: Vec<String> = missed.into_iter().collect();
                 lacks.incomplete.push(format!(
-                    "`{name}` also stands at {}; read each, and name it in `suppliers`, or in \
+                    "`{name}` also stands at {}; read each, and name each by itself in `suppliers`, or in \
                      `not_suppliers` with the reason when it supplies nothing or only hands on what \
                      arrives under a later name of `reached_by`",
                     missed.join(", ")
@@ -298,8 +388,67 @@ impl Judge<'_> {
         }
     }
 
+    /// The places of the search that the answer has neither as a supplier nor passed over. Each entry
+    /// of the answer stands for one place: a second sender beside the first is one of its own.
+    fn missed(&self, answer: &Answer, places: &BTreeSet<Place>, next: Option<&Hop>) -> Vec<String> {
+        let mut left: Vec<&Place> = places.iter().collect();
+        for supplier in &answer.suppliers {
+            let Some((source, quote)) = self.stands(&supplier.at) else {
+                continue;
+            };
+            let whole = source.statement(quote.start);
+            let lines = |range: &std::ops::Range<usize>| {
+                source.line(range.start)..=source.line(range.end.max(range.start + 1) - 1)
+            };
+            let (own, whole) = (lines(&quote), lines(&whole));
+            let near = left.iter().enumerate().filter(|(_, p)| {
+                p.path == supplier.at.path && (own.contains(&p.line) || whole.contains(&p.line))
+            });
+            let best =
+                near.min_by_key(|(_, p)| (!own.contains(&p.line), own.start().abs_diff(p.line)));
+            if let Some((at, _)) = best {
+                left.remove(at);
+            }
+        }
+        for passed in answer
+            .not_suppliers
+            .iter()
+            .filter(|n| !n.why.trim().is_empty())
+        {
+            // A place that sends the value supplies it, unless it only hands on what arrives under
+            // the next name.
+            let hands_on =
+                |p: &Place| next.is_some_and(|next| self.suppliers.has_name(&p.path, next));
+            let near = left.iter().enumerate().filter(|(_, p)| {
+                p.path == passed.path
+                    && passed.line.abs_diff(p.line) <= NEAR
+                    && (!p.supplies || hands_on(p))
+            });
+            if let Some((at, _)) = near.min_by_key(|(_, p)| passed.line.abs_diff(p.line)) {
+                left.remove(at);
+            }
+        }
+        let left = left.iter();
+        left.map(|p| format!("{} line {}", own_words(&p.path), p.line))
+            .collect()
+    }
+
+    /// A file of the room, ready to be read by the checks.
+    pub(super) fn source(&self, path: &str) -> Option<Source> {
+        let (repo, own) = crate::two_ends::out_of_room(self.code, path)?;
+        Some(Source::of(own, repo.text_of(own)?))
+    }
+
+    /// Where the code quoted from a place really stands.
+    pub(super) fn stands(&self, place: &Quoted) -> Option<(Source, std::ops::Range<usize>)> {
+        let source = self.source(&place.path)?;
+        let (from, to) = place.lines().into_inner();
+        let quote = source.find(&squeezed(&place.quote), from..to, NEAR + 1)?;
+        Some((source, quote))
+    }
+
     /// Whether the lines of a place hold what is quoted from them.
-    fn holds(&self, place: &Quoted) -> Result<(), String> {
+    pub(super) fn holds(&self, place: &Quoted) -> Result<(), String> {
         let at = shown(place);
         let found = crate::two_ends::out_of_room(self.code, &place.path)
             .and_then(|(repo, path)| repo.text_of(path));
@@ -310,15 +459,22 @@ impl Judge<'_> {
         if quote.chars().filter(|c| !c.is_whitespace()).count() < 4 {
             return Err(format!("{at}: `quote` is missing or too short to find"));
         }
+        if let Some((source, there)) = self.stands(place) {
+            let bare = &source.bare[there];
+            let is_text = !bare.chars().any(|c| c.is_alphanumeric());
+            return if is_text {
+                Err(format!(
+                    "{at}: `quote` is only a text, and a text proves nothing; quote the code"
+                ))
+            } else {
+                Ok(())
+            };
+        }
         let lines = place.lines();
         let from = lines.start().saturating_sub(NEAR + 1);
         let count = (lines.end() + NEAR).saturating_sub(from);
         let there: Vec<&str> = text.lines().skip(from).take(count).collect();
-        let code = without_comments(text);
-        let code: Vec<&str> = code.into_iter().skip(from).take(count).collect();
-        if squeezed(&code.join(" ")).contains(&quote) {
-            Ok(())
-        } else if squeezed(&there.join(" ")).contains(&quote) {
+        if squeezed(&there.join(" ")).contains(&quote) {
             Err(format!(
                 "{at}: `quote` is a comment or has one in it, and a comment proves nothing; quote \
                  the code"
@@ -326,30 +482,6 @@ impl Judge<'_> {
         } else {
             Err(format!("{at}: the quoted code does not stand there"))
         }
-    }
-
-    /// The line within a place that takes something out of a request, when one does.
-    fn reads_a_request(&self, place: &Quoted) -> Option<usize> {
-        static READS: OnceLock<Option<Regex>> = OnceLock::new();
-        let reads = READS
-            .get_or_init(|| {
-                Regex::new(
-                    r"(?i)\b(?:req|request|ctx|context|c\.req|event)\.(?:body|query|params|param\(|headers?\b|json\(|formData|form\b|args\b|get_json|data\b|files\b|nextUrl|url\b)|\bheaders\(\)|searchParams|\$_(?:GET|POST|REQUEST|COOKIE)\b|location\.(?:search|hash)",
-                )
-                .ok()
-            })
-            .as_ref()?;
-        let (repo, path) = crate::two_ends::out_of_room(self.code, &place.path)?;
-        let text = repo.text_of(path)?;
-        let lines = place.lines();
-        let there = text
-            .lines()
-            .enumerate()
-            .skip(lines.start().saturating_sub(1));
-        there
-            .take_while(|(at, _)| at < lines.end())
-            .find(|(_, line)| reads.is_match(line))
-            .map(|(at, _)| at + 1)
     }
 
     /// Whether the row at `path` is about the value the answer followed: its file has the first
@@ -443,7 +575,7 @@ fn cannot_tell(answer: &Answer, rows: &[&Row], code: &[RepoCode], lacks: &mut La
     }
 }
 
-fn shown(place: &Quoted) -> String {
+pub(super) fn shown(place: &Quoted) -> String {
     format!(
         "{} line {}",
         own_words(&crate::name_links::cut(&place.path, 200)),

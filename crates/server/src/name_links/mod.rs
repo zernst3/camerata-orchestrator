@@ -23,6 +23,7 @@ use camerata_checks::message_ends::{Pattern, Piece};
 use regex::Regex;
 
 mod address;
+pub(crate) mod open;
 pub mod shapes;
 #[cfg(test)]
 mod tests;

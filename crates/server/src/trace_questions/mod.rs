@@ -19,17 +19,22 @@
 
 pub mod answers;
 pub(crate) mod apply;
+mod column_changes;
 mod columns;
 pub(crate) mod in_scan;
 pub mod judge;
+mod origin;
 mod others;
-mod quoted;
+mod proof;
+mod rating;
 pub mod record;
 pub mod saved;
 pub mod sheet;
+mod source;
 pub mod suppliers;
 #[cfg(test)]
 mod tests;
+mod wording;
 
 use std::collections::HashMap;
 

@@ -13,7 +13,7 @@
 
 use super::answers::{BarrierKind, Verdict};
 use super::judge::{rank, Judge, Settled};
-use super::record::{Between, Check, CheckAnswer, Disagrees, Outcome, SuppliedAt, Traced};
+use super::record::{Between, Check, CheckAnswer, Disagrees, Lowered, Outcome, SuppliedAt, Traced};
 use crate::ai_audit::agent_finder::reply::{
     FINDER_SURE_CAPTURE, FINDER_SURE_TWIN_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
 };
@@ -53,7 +53,7 @@ pub(crate) fn apply(
             if f.captures.contains_key(FINDER_SURE_TWIN_CAPTURE) {
                 return Applied::Left("another source reported it without a doubt");
             }
-            f.detail = without_the_open_state(&f.detail);
+            traced.text_before = super::wording::settle(f, question, answer, false);
             add_to_text(
                 f,
                 &format!("{} {}", sentence(&traced.why), came_from(&traced, &f.repo)),
@@ -66,9 +66,28 @@ pub(crate) fn apply(
             if rank(&given) < rank(&before) && !settled.complete {
                 return Applied::Left("not every supplier is known, so the rating is not lowered");
             }
+            let is_lower = rank(&given) < rank(&before);
+            let keeps = is_lower && settled.keeps_rating.is_some();
+            let given = if keeps { before.clone() } else { given };
+            let is_proven = is_lower && !keeps && !is_lead;
+            traced.keeps_rating = settled.keeps_rating.clone().filter(|_| keeps);
+            traced.lowered = answer
+                .rating
+                .as_ref()
+                .filter(|_| is_proven)
+                .map(|rating| lowered_by(rating, judge.code));
+            if !is_lead {
+                traced.text_before = super::wording::settle(f, question, answer, is_proven);
+            }
             without_doubt(f, &given);
             rate(f, &given, corpus);
-            let said = format!("{} {}", came_from(&traced, &f.repo), sentence(&traced.why));
+            let left = traced.lowered.as_ref().map(|l| sentence(&l.left));
+            let left = left.map_or_else(String::new, |left| format!(" {left}"));
+            let said = format!(
+                "{} {}{left}",
+                came_from(&traced, &f.repo),
+                sentence(&traced.why)
+            );
             if is_lead {
                 // The words of a question are no words for a problem. No rule says how severe it
                 // may be, so a person still sees it first.
@@ -161,7 +180,7 @@ fn open_question_of(f: &Finding) -> bool {
 }
 
 /// A title as a headline: one line, no full stop.
-fn headline(title: &str) -> String {
+pub(super) fn headline(title: &str) -> String {
     let title = clean(&crate::name_links::cut(title, 160));
     title.trim().trim_end_matches('.').to_string()
 }
@@ -274,7 +293,27 @@ fn record_of(question: &str, settled: &Settled, before: &str, code: &[RepoCode])
                 })
                 .collect(),
         }),
+        lowered: None,
+        keeps_rating: None,
+        text_before: None,
         disagrees_with: Vec::new(),
+    }
+}
+
+fn lowered_by(rating: &super::answers::Rating, code: &[RepoCode]) -> Lowered {
+    let at = &rating.disproved_by;
+    let (repo, path) = match out_of_room(code, &at.path) {
+        Some((repo, own)) => (repo.repo.clone(), own.to_string()),
+        None => (String::new(), at.path.clone()),
+    };
+    Lowered {
+        effect: clean(&rating.effect),
+        repo,
+        path,
+        line: at.line,
+        quote: crate::two_ends::own_words(&crate::name_links::cut(&at.quote, 300)),
+        left: clean(&rating.left),
+        rule_says: crate::two_ends::own_words(&crate::name_links::cut(&rating.rule_says, 400)),
     }
 }
 

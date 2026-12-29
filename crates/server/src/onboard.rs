@@ -75,6 +75,7 @@ pub use report::{
     build_report, create_issue, create_tech_debt_ticket, tech_debt_csv, tech_debt_issue_body,
 };
 pub use selection::curated_rule_selection;
+pub(crate) use selection::library_default_directive;
 pub use self_ref::{
     corpus_texts_from_ruleset, is_governance_or_corpus_artifact, is_self_referential_snippet,
     suppress_self_referential,

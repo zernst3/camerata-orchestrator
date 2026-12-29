@@ -14,6 +14,8 @@ use camerata_checks::message_ends::Pattern;
 use regex::Regex;
 
 use super::answers::{By, Hop};
+use super::others::plain;
+use super::source::Source;
 use crate::name_links::{self, Constants, Kind, NameLinks, Side, Word};
 use crate::two_ends::RepoCode;
 
@@ -38,6 +40,8 @@ pub struct Place {
 struct Repo<'a> {
     code: &'a RepoCode,
     links: NameLinks,
+    /// Where a message is sent under a name the code doesn't show.
+    open: Vec<(&'a str, usize)>,
 }
 
 /// The code of all repositories, ready to search.
@@ -63,6 +67,7 @@ impl<'a> Suppliers<'a> {
         let repos = code.iter().map(|code| Repo {
             code,
             links: NameLinks::read_with(&code.files, &constants),
+            open: open_senders(code, &constants),
         });
         Self {
             repos: repos.collect(),
@@ -126,6 +131,76 @@ impl<'a> Suppliers<'a> {
         found
     }
 
+    /// The names that the code at `line` of a file receives something under: those of the handler
+    /// it stands in, or all of the file when it stands in none.
+    pub fn received_for(&self, path: &str, line: usize) -> Vec<Hop> {
+        let all = self.received_in(path);
+        let holds = |hop: &&Hop| {
+            let regions = self.regions(path, hop);
+            regions
+                .iter()
+                .any(|(from, to)| (*from..=*to).contains(&line))
+        };
+        let around: Vec<Hop> = all.iter().filter(holds).cloned().collect();
+        if around.is_empty() {
+            all
+        } else {
+            around
+        }
+    }
+
+    /// The lines of a file that answer to the name of `hop`, from and to. An address that the path
+    /// of the file gives is answered by all of it.
+    pub fn regions(&self, path: &str, hop: &Hop) -> Vec<(usize, usize)> {
+        let Ok(name) = searched_name(hop) else {
+            return Vec::new();
+        };
+        let wanted = Pattern::text(name);
+        let mut found = Vec::new();
+        for repo in &self.repos {
+            let Some(own) = repo.own_path(path) else {
+                continue;
+            };
+            let ends = repo.links.ends().filter(|end| {
+                end.path == own
+                    && end.side == Side::Receives
+                    && if hop.kind == By::Address {
+                        end.kind == Kind::Address && name_links::addresses_meet(&end.name, &wanted)
+                    } else {
+                        end.kind != Kind::Address && end.name.overlaps(&wanted)
+                    }
+            });
+            let Some(text) = repo.code.text_of(own) else {
+                continue;
+            };
+            let source = Source::of(own, text);
+            for end in ends {
+                let line = source.line_range(end.line);
+                let start = &source.code[line.clone()];
+                if end.kind == Kind::Address && end.line == 1 && !start.contains(['\'', '"', '`']) {
+                    found.push((1, text.lines().count()));
+                    continue;
+                }
+                let whole = source.statement(line.end.saturating_sub(1).max(line.start));
+                found.push((source.line(whole.start), source.line(whole.end)));
+            }
+        }
+        found
+    }
+
+    /// Whether two names are one.
+    pub fn same(&self, a: &Hop, b: &Hop) -> bool {
+        match (searched_name(a), searched_name(b)) {
+            (Ok(one), Ok(two)) if a.kind == By::Address && b.kind == By::Address => {
+                name_links::addresses_meet(&Pattern::text(one), &Pattern::text(two))
+            }
+            (Ok(one), Ok(two)) => {
+                one == two || self.constants.words_of(one).iter().any(|w| w.text == two)
+            }
+            _ => false,
+        }
+    }
+
     /// Every place that may supply what arrives under the name of `hop`.
     pub fn of(&self, hop: &Hop) -> Result<BTreeSet<Place>, NoSearch> {
         let name = searched_name(hop)?;
@@ -137,7 +212,7 @@ impl<'a> Suppliers<'a> {
                 }
                 By::Function => repo.calls(name, &mut found)?,
                 By::Address => repo.addresses(name, &mut found)?,
-                By::Table => repo.writes(name, &mut found)?,
+                By::Table => repo.writes(name, &self.constants, &mut found)?,
                 By::Other => {}
             }
         }
@@ -180,6 +255,28 @@ impl<'a> Suppliers<'a> {
             has_word(text, last_word(hop.kind, name)) || words.iter().any(|w| uses(text, *w))
         })
     }
+}
+
+/// The places of a repository that send a message under a name the code doesn't show.
+fn open_senders<'a>(code: &'a RepoCode, constants: &Constants) -> Vec<(&'a str, usize)> {
+    let mut found = Vec::new();
+    for (path, text) in code.files.iter().filter(|(path, _)| runs(path)) {
+        // Only a file that sends anything is read more closely.
+        if name_links::open::senders(text, constants).is_empty() {
+            continue;
+        }
+        let source = Source::of(path, text);
+        for at in name_links::open::senders(&source.code, constants) {
+            found.push((path.as_str(), source.line(at)));
+        }
+    }
+    found.dedup();
+    found
+}
+
+/// The word a name is written with in the code: `method` of `Class.method()`.
+pub(super) fn last_name(name: &str) -> &str {
+    last_word(By::Function, name.trim().trim_end_matches("()"))
 }
 
 /// The last word of `Class.method`; every other name as it is.
@@ -253,9 +350,14 @@ fn import_lines(text: &str, lines: &name_links::Lines) -> BTreeSet<usize> {
         .collect()
 }
 
-/// Files that run: no test and no document.
-fn runs(path: &str) -> bool {
-    !is_test_path(path) && !name_links::is_text(path)
+/// Files that run: no test and no document. A folder that is only called like one for tests may be
+/// a part of the app (`web/spec/`, `stories/`), so there the name of the file decides.
+pub(super) fn runs(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    let path = path
+        .replace("spec/", "spec-/")
+        .replace("stories/", "stories-/");
+    !is_test_path(&path) && !name_links::is_text(&path)
 }
 
 impl Repo<'_> {
@@ -329,6 +431,14 @@ impl Repo<'_> {
                 supplies: end.name.plain() == Some(name),
             });
         }
+        // One of these may send this event.
+        for (path, line) in &self.open {
+            found.insert(Place {
+                path: self.code.in_room(path),
+                line: *line,
+                supplies: false,
+            });
+        }
         let words = constants.words_of(name);
         let skip = received.union(&sent).copied().collect();
         self.lines_with(name, &words, &skip, |path, line, written| {
@@ -369,7 +479,79 @@ impl Repo<'_> {
                     });
                 }
             },
-        )
+        )?;
+        self.under_other_names(name, found);
+        Ok(())
+    }
+
+    /// The uses of a function that a file brings in, hands out or keeps under another name.
+    fn under_other_names(&self, name: &str, found: &mut BTreeSet<Place>) {
+        let escaped = regex::escape(name);
+        let renames = [
+            // `import { a as b }`, `export { a as b }`, `from x import a as b`
+            format!(r"\b{escaped}\s+as\s+([A-Za-z_$][\w$]*)"),
+            // `const { a: b } = require(...)`, `const b = a;`
+            format!(r"\b{escaped}\s*:\s*([A-Za-z_$][\w$]*)[^}}=;]*\}}\s*=[^=]"),
+            format!(
+                r"([A-Za-z_$][\w$]*)\s*(?::\s*[\w.<>]+\s*)?=\s*(?:[\w$]+\.)*{escaped}\s*(?:;|,|\n|$)"
+            ),
+        ];
+        let renames: Vec<Regex> = renames.iter().filter_map(|r| Regex::new(r).ok()).collect();
+        let default = Regex::new(&format!(
+            r"\bexport\s+default\s+(?:async\s+)?(?:function\s+)?{escaped}\b"
+        ))
+        .ok();
+        let brings =
+            Regex::new(r#"\bimport\s+([A-Za-z_$][\w$]*)[^'"\n]*?from\s+["']([^"'\n]+)["']"#).ok();
+        let files = || self.code.files.iter().filter(|(path, _)| runs(path));
+        let mut everywhere = BTreeSet::new();
+        let mut by_default = BTreeSet::new();
+        for (path, text) in files() {
+            if !has_word(text, name) {
+                continue;
+            }
+            if default.as_ref().is_some_and(|d| d.is_match(text)) {
+                by_default.insert(stem(path));
+            }
+            for hit in renames.iter().flat_map(|find| find.captures_iter(text)) {
+                let start = hit.get(0).map_or(0, |hit| hit.start());
+                let line = text[..start].rsplit('\n').next().unwrap_or_default();
+                let statement = text[..start].rsplit(';').next().unwrap_or_default();
+                let is_handed_out =
+                    line.contains("export") || statement.trim_start().starts_with("export");
+                if is_handed_out {
+                    everywhere.insert(hit[1].to_string());
+                } else {
+                    self.uses_of(path, text, &hit[1], found);
+                }
+            }
+        }
+        for (path, text) in files() {
+            for other in &everywhere {
+                self.uses_of(path, text, other, found);
+            }
+            for hit in brings.iter().flat_map(|find| find.captures_iter(text)) {
+                if &hit[1] != name && by_default.contains(stem(&hit[2])) {
+                    self.uses_of(path, text, &hit[1], found);
+                }
+            }
+        }
+    }
+
+    /// Every use of `word` in one file, without its imports and comments.
+    fn uses_of(&self, path: &str, text: &str, word: &str, found: &mut BTreeSet<Place>) {
+        let lines = name_links::Lines::of(text);
+        let imports = import_lines(text, &lines);
+        for at in words_at(text, word) {
+            let line = lines.line(at);
+            if !imports.contains(&line) && !name_links::is_comment(lines.text(text, line)) {
+                found.insert(Place {
+                    path: self.code.in_room(path),
+                    line,
+                    supplies: false,
+                });
+            }
+        }
     }
 
     /// Whether the file at `path` answers the address `name`.
@@ -432,43 +614,124 @@ impl Repo<'_> {
         Ok(())
     }
 
-    /// Who writes to the table `name`.
-    fn writes(&self, name: &str, found: &mut BTreeSet<Place>) -> Result<(), NoSearch> {
+    /// Who writes to the table `name`, in any spelling and through a constant.
+    fn writes(
+        &self,
+        name: &str,
+        constants: &Constants,
+        found: &mut BTreeSet<Place>,
+    ) -> Result<(), NoSearch> {
         static WRITES: OnceLock<Option<Regex>> = OnceLock::new();
         let writes = WRITES.get_or_init(|| {
-            Regex::new(r"(?i)\b(?:insert|update|upsert|create|save|merge|copy|into|set)\w*\b").ok()
+            Regex::new(
+                r"(?i)\b(?:insert|upsert|save|merge|copy|into|set)\w*\b|\b(?:create|update)(?:s|_?many|_?or|_?all|_?one|_?bulk)?\b|\bbulk_\w+",
+            )
+            .ok()
         });
         static SQL: OnceLock<Option<Regex>> = OnceLock::new();
         // In a file of SQL most statements are about the table and not about what is in it.
         let sql = SQL.get_or_init(|| {
             Regex::new(r"(?i)\b(?:insert\s+into|update|upsert|merge\s+into|copy|set)\b").ok()
         });
-        /// A query may stand on more lines than the one with the name.
-        const LINES: usize = 6;
-        let mut hits = Vec::new();
-        self.lines_with(name, &BTreeSet::new(), &BTreeSet::new(), |path, line, _| {
-            hits.push((path.to_string(), line));
-        })?;
-        for (path, line) in hits {
-            let text = self.code.text_of(&path).unwrap_or_default();
-            let around: Vec<&str> = text
-                .lines()
-                .skip(line.saturating_sub(3))
-                .take(LINES + 2)
-                .collect();
-            let around = around.join("\n");
-            let writes = if path.ends_with(".sql") { sql } else { writes };
-            if writes
-                .as_ref()
-                .is_none_or(|writes| writes.is_match(&around))
-            {
+        /// A statement may start some lines before the one with the name.
+        const BEFORE: usize = 2;
+        /// A statement longer than this is read no further.
+        const LINES: usize = 200;
+        let wanted = plain(name.rsplit('.').next().unwrap_or(name));
+        let one = singular(&wanted);
+        let words = constants.words_of(name);
+        let mut places = 0;
+        for (path, text) in self.code.files.iter().filter(|(path, _)| runs(path)) {
+            let of_constants = words.iter().flat_map(|word| uses_at(text, *word));
+            let mut hits: Vec<(usize, bool)> = of_constants.map(|at| (at, false)).collect();
+            for (at, word) in words_with_places(text) {
+                let word_is = plain(word);
+                if word_is == wanted {
+                    hits.push((at, false));
+                } else if word_is == one && text[at + word.len()..].trim_start().starts_with('.') {
+                    // `prisma.order.create(...)`, `Order.objects.create(...)`
+                    hits.push((at, true));
+                }
+            }
+            if hits.is_empty() {
+                continue;
+            }
+            let source = Source::of(path, text);
+            let imports = import_lines(text, &name_links::Lines::of(text));
+            let is_sql = path.ends_with(".sql");
+            for (at, is_one) in hits {
+                let line = source.line(at);
+                // What a comment says is nothing that runs.
+                let is_comment = source.code[at..].starts_with(' ');
+                if imports.contains(&line) || is_comment {
+                    continue;
+                }
+                let whole = source.statement(at);
+                let from = if is_one {
+                    at
+                } else {
+                    source
+                        .line_range(line.saturating_sub(BEFORE).max(1))
+                        .start
+                        .min(whole.start)
+                };
+                let to = whole.end.min(source.line_range(line + LINES).end);
+                let to = to.max(source.line_range(line).end);
+                let to = if is_sql {
+                    source.line_range(line + 5).end
+                } else {
+                    to
+                };
+                let around = &source.code[from..to.max(from)];
+                let writes = if is_sql { sql } else { writes };
+                if !writes.as_ref().is_none_or(|writes| writes.is_match(around)) {
+                    continue;
+                }
+                places += 1;
+                if places > 10 * MOST_PLACES {
+                    return Err(NoSearch(
+                        "the name stands at too many places to look at each".to_string(),
+                    ));
+                }
                 found.insert(Place {
-                    path: self.code.in_room(&path),
+                    path: self.code.in_room(path),
                     line,
                     supplies: false,
                 });
             }
         }
         Ok(())
+    }
+}
+
+/// The words of a text with where they stand.
+fn words_with_places(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let start = text.as_ptr() as usize;
+    text.split(|c| !in_word(c))
+        .filter(|word| !word.is_empty())
+        .map(move |word| (word.as_ptr() as usize - start, word))
+}
+
+/// `orders` is written `order` where one of them is meant.
+pub(super) fn singular(plural: &str) -> String {
+    if let Some(start) = plural.strip_suffix("ies") {
+        return format!("{start}y");
+    }
+    for end in ["ses", "xes", "ches", "shes"] {
+        if plural.ends_with(end) {
+            return plural[..plural.len() - 2].to_string();
+        }
+    }
+    plural.strip_suffix('s').unwrap_or(plural).to_string()
+}
+
+/// `paths` for `src/lib/paths.ts`, `./paths` and `src/paths/index.ts`.
+fn stem(path: &str) -> &str {
+    let mut parts = path.rsplit('/').filter(|part| !part.is_empty());
+    let own = |part: &'_ str| part.split('.').next().unwrap_or_default().len();
+    let file = parts.next().unwrap_or_default();
+    match &file[..own(file)] {
+        "index" | "" => parts.next().unwrap_or_default(),
+        name => name,
     }
 }
