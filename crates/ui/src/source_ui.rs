@@ -662,7 +662,7 @@ pub fn DeleteSourceModalView(
                         },
                         Some(plan) => rsx! {
                             p { class: "rule-modal-detail",
-                                "Camerata will remove the checkout and every other copy of this repository's code it holds on this machine. Findings, reports and exports stay."
+                                "Camerata will remove the checkout and every other copy of this repository's code it holds on this machine. Your chat conversations about its findings go too, because an answer can quote the code. Findings, reports and exports stay."
                             }
                             ul { class: "src-plan",
                                 for line in plan.item_view.iter() {
@@ -733,6 +733,7 @@ pub fn DeleteSourceModalView(
 pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>) -> Element {
     let folder = use_app_folder();
     let toasts = use_toasts();
+    let chats = crate::chat::use_row_chat_marks();
     let mut open = use_signal(|| false);
     let mut plan = use_signal(|| Option::<DeletePlanView>::None);
     let mut typed = use_signal(String::new);
@@ -782,6 +783,8 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
                             });
                         result_note.set(done.partial_message);
                         result.set(Some((done.record_id, record)));
+                        busy.set(false);
+                        chats.source_deleted(&pid, &rp).await;
                     }
                     Err(e) => refusal.set(Some(e.message)),
                 }
@@ -798,7 +801,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
         details { class: "ws-danger",
             summary { class: "ws-danger-summary", "Danger zone" }
             p { class: "ws-danger-text",
-                "Removes the checkout and every other copy Camerata holds. Findings and exports stay."
+                "Removes the checkout and every other copy Camerata holds, with your chat conversations about its findings. Findings and exports stay."
             }
             button { class: "btn-danger-outline", onclick: start_preview, "Delete source code from this machine" }
         }
@@ -1031,10 +1034,10 @@ pub fn RefetchFlow(
 // ── Finish deleting ───────────────────────────────────────────────────────────
 
 /// "Finish deleting" on the card of a repo whose source is gone but whose deletion left Claude
-/// Code session files, a session list or a saved run behind (#889): the first delete keeps those
-/// until every session they name is clear, and asking again finishes it. It asks for the repo's
-/// name, as the first delete did, and sends the same delete; the server then plans only what was
-/// left, never a checkout.
+/// Code session files, a session list or a saved run behind (#889), or the chat conversations: the
+/// first delete keeps the lists until every session they name is clear, and asking again finishes
+/// it. It asks for the repo's name, as the first delete did, and sends the same delete; the server
+/// then plans only what was left, never a checkout.
 #[component]
 pub fn FinishDeleting(
     project_id: String,
@@ -1048,6 +1051,7 @@ pub fn FinishDeleting(
     let mut typed = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut result = use_signal(|| Option::<Result<String, String>>::None);
+    let chats = crate::chat::use_row_chat_marks();
     let finished = matches!(result(), Some(Ok(_)));
 
     let confirm = {
@@ -1061,19 +1065,22 @@ pub fn FinishDeleting(
             }
             busy.set(true);
             spawn(async move {
-                let outcome = match delete_source(&folder, &pid, &rp, &text, false).await {
-                    Ok(done) => match done.partial_message {
-                        None => Ok("The remaining Claude Code session files were removed from this machine.".to_string()),
-                        Some(why) => Err(why),
-                    },
-                    Err(e) => Err(e.message),
-                };
+                let outcome =
+                    match delete_source(&folder, &pid, &rp, &text, false).await {
+                        Ok(done) => match done.partial_message {
+                            None => Ok("What the first delete left was removed from this machine."
+                                .to_string()),
+                            Some(why) => Err(why),
+                        },
+                        Err(e) => Err(e.message),
+                    };
                 if outcome.is_ok() {
                     confirming.set(false);
                 }
                 let line = outcome.clone();
                 result.set(Some(outcome));
                 busy.set(false);
+                chats.source_deleted(&pid, &rp).await;
                 if let Ok(line) = line {
                     on_done.call(line);
                 }
@@ -1100,7 +1107,7 @@ pub fn FinishDeleting(
             }
             if confirming() && !finished {
                 p { class: "onboard-gate-b finish-deleting-confirm",
-                    "The source code is already gone, but the first delete could not remove every Claude Code session file it left. Camerata will remove the rest. Their prompts hold the client's source. Type the repository name to confirm."
+                    "The source code is already gone, but the first delete could not remove every Claude Code session file or chat conversation. Camerata will remove the rest, because they can hold the client's source. Type the repository name to confirm."
                 }
                 input {
                     class: "addressee-input finish-deleting-input",
@@ -2313,9 +2320,7 @@ mod tests {
         assert_eq!(body["include_uncommitted"], false);
         let html = dioxus_ssr::render(&vdom);
         assert!(
-            html.contains(
-                "The remaining Claude Code session files were removed from this machine."
-            ),
+            html.contains("What the first delete left was removed from this machine."),
             "{html}"
         );
         assert!(

@@ -61,10 +61,10 @@ pub async fn delete_source(
         source_status(state, &project.id, &repo).await
     {
         if let Some(record) = state.source_records.deletion(&project.id, &record_id) {
-            // A deletion that could not remove a Claude Code session file, or the run folder or
-            // list that holds its ids, is finished by asking again (#889): those are kept until
+            // A deletion that could not remove a Claude Code session file, the run folder or
+            // list that holds its ids, or the chat conversations is finished by asking again (#889): those are kept until
             // every session they name is clear, and the checkout being gone does not end it.
-            if !left_session_items(&record) {
+            if !left_to_finish(&record) {
                 return Ok(DeleteOutcome::AlreadyDeleted(Box::new(record)));
             }
             standing = Some(record);
@@ -338,14 +338,17 @@ async fn full_delete(
     }
 }
 
-/// Whether the record has a Claude Code session file, session list or saved run that could not be
-/// removed (#889).
-pub(super) fn left_session_items(record: &DeletionRecord) -> bool {
+/// Whether the record has something "Finish deleting" can still remove: a Claude Code session file,
+/// a session list or a saved run (#889), or the chat conversations.
+pub(super) fn left_to_finish(record: &DeletionRecord) -> bool {
     record.items.iter().any(|i| {
         !i.outcome.is_clear()
             && matches!(
                 i.kind,
-                PurgedKind::ModelSessionFile | PurgedKind::ModelSessionList | PurgedKind::SavedRun
+                PurgedKind::ModelSessionFile
+                    | PurgedKind::ModelSessionList
+                    | PurgedKind::SavedRun
+                    | PurgedKind::RowChats
             )
     })
 }
@@ -438,7 +441,7 @@ fn residual_sentences(
         residuals.push(RESIDUAL_UNTRACKED_SESSIONS.to_string());
     }
     residuals.push(RESIDUAL_MOVED_CHECKOUT.to_string());
-    let others = other_projects_caching(state, target);
+    let others = other_projects_holding(state, target);
     if !others.is_empty() {
         residuals.push(residual_other_projects(&others));
     }
@@ -449,11 +452,14 @@ fn residual_sentences(
 }
 
 /// The names of the OTHER projects that use the target's repo and hold an incremental-scan
-/// cache slice for it (a deletion removes only its own project's slice).
-fn other_projects_caching(state: &AppState, target: &GuardedTarget) -> Vec<String> {
+/// cache slice or a chat conversation for it (a deletion removes only its own project's).
+fn other_projects_holding(state: &AppState, target: &GuardedTarget) -> Vec<String> {
     super::read::other_projects_using(state, &target.project_id, &target.repo)
         .into_iter()
-        .filter(|p| state.scan_cache.peek_repo(&p.id, &target.repo).had_entry)
+        .filter(|p| {
+            state.scan_cache.peek_repo(&p.id, &target.repo).had_entry
+                || state.row_chats.bytes_of_repo(&p.id, &target.repo) > 0
+        })
         .map(|p| p.name)
         .collect()
 }

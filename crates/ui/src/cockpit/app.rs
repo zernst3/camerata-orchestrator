@@ -396,6 +396,7 @@ pub fn CockpitApp() -> Element {
     let mut view = use_signal(|| CockpitView::Stories);
     // Shared so a child (e.g. ScanResults' "Complete onboarding") can switch the tab.
     use_context_provider(|| view);
+    crate::chat::use_chat_door_view(view);
     // On open, land on the right view: Onboard while onboarding is incomplete, Governed
     // Development once every repo is onboarded. Set ONCE (a guard) so it never overrides the
     // user's manual nav after the first load.

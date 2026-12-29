@@ -2378,6 +2378,28 @@ html, body {
 .chat-finding-label { color: var(--ink-faint); font-weight: 600; }
 .chat-finding-rule { font-weight: 700; color: var(--accent-ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .chat-finding-loc { color: var(--ink-soft); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
+/* The conversations about rows */
+.chat-talks { padding: 6px 12px; border-bottom: 1px solid var(--line-soft); background: var(--paper); }
+.chat-talk-list { list-style: none; margin: 4px 0; padding: 0; max-height: 130px; overflow-y: auto; }
+.chat-talk {
+  display: flex; flex-wrap: wrap; gap: 2px 8px; width: 100%; padding: 5px 6px; border: none;
+  border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 11.5px;
+  text-align: left; cursor: pointer; overflow-wrap: anywhere;
+}
+.chat-talk:hover, .chat-talk.on { background: var(--accent-wash); }
+.chat-talk-when { flex: 1 1 100%; color: var(--ink-faint); font-size: 11px; }
+.chat-exchange { display: flex; flex-direction: column; gap: 10px; }
+.chat-unanswered { display: flex; gap: 8px; align-items: center; justify-content: flex-end; font-size: 11.5px; color: var(--ink-soft); }
+.chat-talk-problem { margin: 0; font-size: 11.5px; color: var(--ink-soft); }
+.chat-earlier { margin: 0; padding: 6px 0; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-faint); }
+.chat-afresh { padding: 8px 12px; border-top: 1px solid var(--line); background: var(--paper); font-size: 12.5px; color: var(--ink); }
+.chat-afresh p { margin: 0 0 6px; }
+.chat-afresh-choices { display: flex; gap: 6px; }
+/* A row that has a conversation */
+.btn-ask-held::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px;
+  border-radius: 50%; background: var(--accent); vertical-align: middle;
+}
 /* "Ask about this finding" button in findings tables */
 .ask-finding-btn {
   border: 1px solid var(--line); background: var(--paper); color: var(--accent-ink);

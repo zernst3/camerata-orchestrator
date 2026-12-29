@@ -183,7 +183,7 @@ pub fn DeleteProjectModalView(
                     }
                 } else {
                     p { class: "rule-modal-detail",
-                        "This permanently deletes the project and everything Camerata holds for it on this machine: the checkouts, the scan caches, the saved runs, the inspections with their findings, the decisions and edits, the Engine Check, the Claude Code session files recorded for it and the project itself. This cannot be undone."
+                        "This permanently deletes the project and everything Camerata holds for it on this machine: the checkouts, the scan caches, the saved runs, the inspections with their findings, the decisions and edits, the Engine Check, the chat conversations about rows, the Claude Code session files recorded for it and the project itself. This cannot be undone."
                     }
                     p { class: "src-method",
                         "To remove only the code and keep the findings, use \u{201c}Delete source code from this machine\u{201d} instead."

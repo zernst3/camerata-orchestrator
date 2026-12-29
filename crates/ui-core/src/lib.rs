@@ -54,6 +54,7 @@ pub mod review_settings;
 pub mod review_stats;
 pub mod review_timer;
 pub mod rewrite_advisory;
+pub mod row_chat;
 pub mod rules;
 pub mod run;
 pub mod run_figures;

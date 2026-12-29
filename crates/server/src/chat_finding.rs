@@ -320,6 +320,9 @@ pub(crate) struct FocusedFinding {
     pub text: String,
     /// Whether the code window was read from the clone.
     pub code_read: bool,
+    /// The inspection the row was read from.
+    #[serde(default)]
+    pub inspection: String,
 }
 
 /// `GET /api/projects/:id/chat/finding?key=<site key>[&inspection=<id>]`: the focused context of
@@ -414,6 +417,7 @@ pub(crate) async fn finding_route(
         key: q.key,
         text,
         code_read: window.is_some(),
+        inspection: latest.id,
     })
     .into_response()
 }

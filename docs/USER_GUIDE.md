@@ -483,7 +483,8 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Remove from list** (asks **Confirm remove**): takes the project off the list. It does not delete the
   project's data on this machine.
 - **Delete project and all its data** (in the card's **Danger zone**): removes the project and every
-  copy of its data Camerata holds for it, findings included, and cannot be undone. On the Claude Code
+  copy of its data Camerata holds for it, findings and the chat's conversations about rows included,
+  and cannot be undone. On the Claude Code
   subscription that includes the session files of the project's development console steps and its
   chat, which Camerata lists before each call is made (a step whose list cannot be written is not
   sent). The dialog first
@@ -3722,7 +3723,8 @@ paused. A repo whose source was deleted (§5a) says so instead: "Source for owne
 
 When an inspection has been delivered, the client's code should not stay on the operator's machine. Each repo
 card in the **Workspace** tab has a collapsed **Danger zone** with **Delete source code from this
-machine**. Findings, the review screen and every export stay; only the code goes.
+machine**. Findings, the review screen and every export stay. The code goes, and with it your chat
+conversations about this repo's findings, because an answer can quote the code.
 
 **What the card tells the operator.** Next to the repo name the card says where the code stands:
 
@@ -3804,9 +3806,10 @@ machine**. Findings, the review screen and every export stay; only the code goes
 is a clone of this repo (the same `owner/repo` as GitHub says) and shows the list of everything it will
 remove: the checkout, any worktrees, its scan caches, the command-line cache, any scan mirrors (the
 private copies of the code a scan that was stopped part way left behind), the old copies a
-state folder move left behind (shown in the record as a count of untraceable working copies) and the Claude Code
+state folder move left behind (shown in the record as a count of untraceable working copies), your chat
+conversations about this repo's findings and the Claude Code
 session files that hold the code it sent to the model, including those of a scan that failed, was
-stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, the card then reads **Source deleted** with **Finish deleting**: type the repo name and press it to remove what was left; the deletion record stays one record and shows both attempts with their dates). If the operator has uncommitted changes, or commits
+stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, the card then reads **Source deleted** with **Finish deleting**: type the repo name and press it to remove what was left, chat conversations that could not be removed included; the deletion record stays one record and shows both attempts with their dates). If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
 Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it). It is also refused, with nothing removed, while a saved run of the checkout is being worked on, in the app or in a `camerata inspect` started from the command line: the message names the run ("A saved run of this repository is being worked on right now: run-... (process ...). Wait for it to finish or stop it, then delete again. Nothing was deleted."). Camerata locks each saved run before it deletes it, so a run that starts or resumes after the dialog opened is never deleted while it writes; **Finish deleting** works the same way. Nothing is removed from any folder that is not this repo's clone
@@ -4523,13 +4526,47 @@ The floating chat bubble is a single, context-rich assistant. There are no modes
 **Asking about one finding.** Every row of the review screens has an **Ask** button (hover: "Ask
 about this finding: open the chat focused on this row"): each row of the
 **Queue**'s table and each card of the stacked group
-view. A click opens the chat on a new conversation focused on that row and changes nothing about the
+view. A click opens the chat on that row's own conversation and changes nothing about the
 row (it does not move the cursor or tick the row). The chat first reads the row's focused context
 from the server by the row's key ("Reading everything the review holds about this row..."), and
 **Send** stays disabled until it has it, so a question never goes out without it. When it cannot be
 read, the chat says so ("The focused context of this row could not be read (<reason>), so nothing was
-sent about it. Click Ask on the row again to retry, or start a new chat to ask without it.") and
-sends nothing about the row. **New chat** drops the focus; the next **Ask** brings it back.
+sent about it. Click Ask on the row again to retry, or go to the general chat to ask without it.") and
+sends nothing about the row.
+
+**Each row keeps its own conversation.** What you ask about a row stays with that row. Click **Ask**
+on it later, also after closing the app, and all messages are back and the next question goes on from
+there. Going back asks no model and costs nothing. An answer that arrives while you are on another row
+goes to the row you asked it on. A line at the top of the chat names the row, with **Show the row**
+(the table goes to it) and **General chat** (the chat about no row, which is separate and is not kept).
+
+- **Which rows have one.** The row's **Ask** button has a dot, and its hover says how much was asked,
+  for example "3 questions, last one today at 10:14 PM". In the chat, **Conversations about rows**
+  lists all of the project's, the newest first; a click opens one and takes the table to its row.
+- **New chat** on a row first asks what becomes of the conversation so far: **Delete it**, **Keep it**
+  (it stays in the list, and the row starts a new one, which **Ask** opens from then on) or
+  **Cancel**.
+- **No answer.** A question whose answer never came, for instance because the app was closed, says
+  "This question has no answer." with **Ask again**.
+- **After another inspection** the conversation stays with its finding when the finding is still
+  there. A line shows up to where it was held on an earlier inspection, and the next question gets the
+  finding as it is now; the assistant is told that the answers so far were about an earlier
+  inspection. When the finding could not be found again, the conversation can still be read from the
+  list, and no further question can be asked. Findings on several lines of a file with the same code
+  are told apart by their order, so after another inspection a conversation can stand at another one of
+  them. When such a finding is in another line than before, the conversation says which line it was
+  asked about.
+- **Another project.** A question about a row is asked only while its project is open. When you opened
+  another one before it went out, the chat says "Another project was opened, so this question was not
+  asked." and keeps it with **Ask again**. A question that is on its way when you leave the project
+  goes on, and its answer is there when you come back. So is a text you typed and did not send, on a row
+  or in the general chat of the project, until the app closes.
+- **Where it is kept.** On this computer, in the project's data folder, with known secrets replaced
+  before writing. It is your own working material: it is in no client package, CSV file, ticket or
+  log, and a project export does not contain it. **Delete project and all its data** deletes it, and
+  **Delete source code from this machine** deletes the conversations about that repo's findings. When
+  it cannot be saved, the chat says so under the question; you still get the answer, and it is gone
+  when the app closes.
 
 When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). It also gets the sentence of each word on that row (see [Every word of the table](#every-word-of-the-table)) and the flags on the texts of the row's group, so you can ask what a word or a flag means. Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
 

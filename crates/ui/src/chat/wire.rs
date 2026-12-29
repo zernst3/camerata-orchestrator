@@ -35,6 +35,11 @@ impl SentPieces {
         }
     }
 
+    /// The pieces, to keep with a conversation that is about one row.
+    pub(super) fn into_ids(self) -> Vec<String> {
+        self.ids
+    }
+
     /// The pieces, when they went out with `row`.
     pub(super) fn with_row(&self, row: Option<&FindingContext>) -> Vec<String> {
         match row {
@@ -243,18 +248,22 @@ pub(super) async fn persist_chat_choice(
     }
 }
 
+/// Everything the review holds about one row, and the inspection it was read from.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+pub(crate) struct FocusedText {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub inspection: String,
+}
+
 /// Read the focused context of one row (#454): `GET /api/projects/:id/chat/finding?key=<site
 /// key>`. The server reads the project's latest inspection, the rule's full text and a redacted
 /// window of the project's own clone. `Err` carries the server's reason, or what went wrong.
 pub(super) async fn fetch_focused_finding(
     project_id: &str,
     site_key: &str,
-) -> Result<String, String> {
-    #[derive(serde::Deserialize)]
-    struct Focused {
-        #[serde(default)]
-        text: String,
-    }
+) -> Result<FocusedText, String> {
     let resp = reqwest::Client::new()
         .get(format!(
             "{}/api/projects/{project_id}/chat/finding",
@@ -274,8 +283,7 @@ pub(super) async fn fetch_focused_finding(
             .unwrap_or_else(|| format!("the server answered {status}"));
         return Err(message);
     }
-    serde_json::from_str::<Focused>(&body)
-        .map(|f| f.text)
+    serde_json::from_str::<FocusedText>(&body)
         .map_err(|_| "the server's answer could not be read".to_string())
 }
 
@@ -338,28 +346,56 @@ pub(super) fn turns_to_history(turns: &[Turn]) -> Vec<ChatHistoryTurn> {
         .collect()
 }
 
+/// What a question is sent with.
+pub(super) struct Question {
+    pub text: String,
+    pub project_open: bool,
+    pub catalog: String,
+    pub choice: ModelChoice,
+    pub finding: Option<FindingContext>,
+}
+
 /// One chat turn: build the context fresh (project layers only when a project is open), route the
 /// question through the directory and send only the picked pieces, naming the same project. Both
 /// send paths call this.
+///
+/// `of_project` is the project a question about a row belongs to. The context is the one of the
+/// project that is open when it is read, which can be another one by then. `Err` says why nothing
+/// was asked: no model gets a question together with another project's results.
 pub(super) async fn run_turn(
     folder: AppFolder,
-    project_open: bool,
-    catalog: String,
-    finding: Option<FindingContext>,
-    prompt: &str,
-    choice: ModelChoice,
+    question: Question,
+    of_project: Option<&str>,
     history: Vec<ChatHistoryTurn>,
-) -> TurnRun {
+) -> Result<TurnRun, String> {
+    let Question {
+        text,
+        project_open,
+        catalog,
+        choice,
+        finding,
+    } = question;
     let ctx = build_send_context(project_open, catalog, finding).await;
+    if let Some(project) = of_project {
+        match ctx.project_id() {
+            Some(open) if open == project => {}
+            Some(_) => {
+                return Err("Another project was opened, so this question was not asked.".into())
+            }
+            None => {
+                return Err("The project could not be read, so this question was not asked.".into())
+            }
+        }
+    }
     let settings = fetch_router_settings().await;
     let caller = HttpCaller(folder);
-    let reply = routed_turn(&caller, &ctx, &settings, &choice, prompt, history).await;
-    TurnRun {
+    let reply = routed_turn(&caller, &ctx, &settings, &choice, &text, history).await;
+    Ok(TurnRun {
         caller,
         reply,
         ctx,
         settings,
-    }
+    })
 }
 
 /// What one chat turn leaves behind: the reply, and the context and settings it ran with (the

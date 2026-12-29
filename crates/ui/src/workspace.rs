@@ -2614,7 +2614,7 @@ mod tests {
         assert!(html.contains("Danger zone"));
         assert!(html.contains("Delete source code from this machine"));
         assert!(html.contains(
-            "Removes the checkout and every other copy Camerata holds. Findings and exports stay."
+            "Removes the checkout and every other copy Camerata holds, with your chat conversations about its findings. Findings and exports stay."
         ));
         assert!(
             html.contains("Rescan changes"),

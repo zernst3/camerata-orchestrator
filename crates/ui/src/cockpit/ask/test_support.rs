@@ -12,11 +12,19 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use camerata_ui::review_io::ReviewProject;
 
+use super::chats_stub::ChatsStub;
 use super::AskTarget;
 use crate::chat::{ChatBubble, FindingContext, CHAT_INPUT_MARK, CHAT_SEND_MARK};
 
 /// The project the stub's review is about.
 pub(crate) const PROJECT_ID: &str = "proj-ask";
+
+/// Leaves the open project for the projects home, and opens it again.
+pub(crate) const PROJECT_MARK: &str = "harness-project";
+
+/// The source of [`REPO`] is deleted.
+pub(crate) const SOURCE_DELETED_MARK: &str = "harness-source-deleted";
+pub(crate) const REPO: &str = "acme/app";
 
 /// What the stub's focused-context route answers, ahead of the key it was asked for.
 pub(crate) const FOCUSED_MARK: &str = "FOCUSED-CONTEXT-FROM-THE-SERVER";
@@ -42,9 +50,27 @@ pub(crate) fn AskHarness(props: AskHarnessProps) -> Element {
     crate::provider_safety::provide_provider_policy_context();
     let ask = use_context_provider(|| Signal::new(Option::<FindingContext>::None));
     use_context_provider(|| ReviewProject(PROJECT_ID.to_string()));
+    crate::chat::provide_row_chats();
+    let mut project_open = use_signal(|| true);
     rsx! {
         {props.children}
-        ChatBubble { finding: ask(), project_open: true }
+        button { "data-test": PROJECT_MARK, onclick: move |_| project_open.toggle() }
+        SourceDeleted {}
+        ChatBubble { finding: ask(), project_open: project_open() }
+    }
+}
+
+/// Says what the deletion of a source says to the chat.
+#[component]
+fn SourceDeleted() -> Element {
+    let marks = crate::chat::use_row_chat_marks();
+    rsx! {
+        button {
+            "data-test": SOURCE_DELETED_MARK,
+            onclick: move |_| {
+                spawn(async move { marks.source_deleted(PROJECT_ID, REPO).await });
+            },
+        }
     }
 }
 
@@ -52,6 +78,8 @@ pub(crate) fn AskHarness(props: AskHarnessProps) -> Element {
 /// context, the focused-context route and the chat.
 pub(crate) struct AskStub {
     pub server: MockServer,
+    /// The conversations about rows it keeps.
+    pub chats: ChatsStub,
 }
 
 impl AskStub {
@@ -92,7 +120,7 @@ impl AskStub {
             .and(path(format!("/api/projects/{PROJECT_ID}/chat/finding")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "key": "", "text": format!("{FOCUSED_MARK}\nRule text and the wide code window.\n"),
-                "code_read": true
+                "code_read": true, "inspection": "insp-1"
             })))
             .mount(&server)
             .await;
@@ -101,7 +129,8 @@ impl AskStub {
             .respond_with(crate::chat::tests_router::RoutedResponder::new("ok"))
             .mount(&server)
             .await;
-        Self { server }
+        let chats = ChatsStub::mount(&server).await;
+        Self { server, chats }
     }
 
     /// The keys the focused-context route was asked for, in order.
@@ -225,6 +254,17 @@ impl AskPage {
 
     /// Type `text` in the chat's compose box and click Send.
     pub(crate) async fn ask_the_chat(&mut self, text: &str) {
+        self.send(text).await;
+        self.settle(500).await;
+    }
+
+    /// The same, without waiting for what comes of it.
+    pub(crate) async fn send(&mut self, text: &str) {
+        self.type_text(text).await;
+        self.click(CHAT_SEND_MARK).await;
+    }
+
+    pub(crate) async fn type_text(&mut self, text: &str) {
         let input = self.mark(CHAT_INPUT_MARK);
         self.fire(
             "input",
@@ -235,8 +275,6 @@ impl AskPage {
             )),
         );
         self.settle(200).await;
-        self.click(CHAT_SEND_MARK).await;
-        self.settle(500).await;
     }
 }
 

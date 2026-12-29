@@ -541,6 +541,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let mut review_open = use_signal(|| false);
     let door = use_signal(|| Option::<camerata_ui_core::tree::export::Door>::None);
     use_context_provider(|| crate::cockpit::tree::DoorRequest(door));
+    crate::chat::use_chat_door(door);
     // Bumped after every write in the tree, so the shell's counts and the export panel's gate
     // read again.
     let mut review_refresh = use_signal(|| 0u32);
