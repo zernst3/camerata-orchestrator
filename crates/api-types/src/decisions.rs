@@ -50,6 +50,12 @@ impl DecisionState {
         matches!(self, DecisionState::FalsePositive | DecisionState::Ignored)
     }
 
+    /// Whether a decision on a group needs a reason (D9). Confirm agrees with findings that state
+    /// their own case, so its reason is optional; every other one needs it, tech debt included.
+    pub fn group_needs_reason(&self) -> bool {
+        !matches!(self, DecisionState::Confirmed)
+    }
+
     /// The state in the words the screens and the server's refusals use.
     pub fn label(&self) -> &'static str {
         match self {

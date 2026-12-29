@@ -195,12 +195,13 @@ fn a_node_decision_without_a_reason_is_refused() {
     let members = tree.batch_members(&node);
     let store = DecisionStore::new();
 
-    // Confirm included (D9): a group decision always carries a reason.
+    // Every group decision but a Confirm carries a reason (D9).
     for state in [
-        DecisionState::Confirmed,
         DecisionState::Ignored,
         DecisionState::FalsePositive,
+        DecisionState::TechDebtNow,
         DecisionState::TechDebtLater,
+        DecisionState::EngineRestored,
     ] {
         for reason in ["", "   \n"] {
             let err = store
@@ -240,6 +241,31 @@ fn a_node_decision_without_a_reason_is_refused() {
         .unwrap_err();
     assert!(matches!(err, DecisionStoreError::ReasonRequired(_)));
     assert_eq!(store.list("p").len(), 1);
+}
+
+/// A Confirm of a group is stored with no reason, on the group and on each of its rows. A reason
+/// that was typed is kept.
+#[test]
+fn a_group_is_confirmed_without_a_reason() {
+    let (_rows, tree) = tree_of(three_rows());
+    let node = rule_node(&tree, "SEC-1");
+    let members = tree.batch_members(&node);
+    for (typed, kept) in [
+        ("", ""),
+        ("   \n", ""),
+        (" read them all ", "read them all"),
+    ] {
+        let store = DecisionStore::new();
+        let req = node_req(&node, DecisionState::Confirmed, typed);
+        let (record, written) = store
+            .record_node("p", &node, &members, &req, ctx("insp-1"))
+            .unwrap();
+        assert_eq!(written, members.len(), "nothing more and nothing less");
+        assert_eq!(record.reason, kept);
+        let all = store.list("p");
+        assert_eq!(all.len(), members.len() + 1);
+        assert!(all.iter().all(|d| d.reason == kept), "{all:?}");
+    }
 }
 
 #[test]
@@ -1241,7 +1267,7 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
         &uri,
         Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
-            DecisionState::Confirmed,
+            DecisionState::TechDebtLater,
             "",
         ))))),
     )
@@ -2218,7 +2244,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
     );
     assert_eq!(tree.places[0].carrier, carrier);
 
-    // A decision without a reason is refused: a place with carried rules is a batch.
+    // Tech debt without a reason is refused: a place with carried rules is a batch.
     let uri = format!("/api/projects/{pid}/decisions");
     let (status, _) = call(
         &app,
@@ -2227,7 +2253,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req_seen(
             super::wo8_tests::reviewed_seen_members(&state, &pid, &place),
             &place,
-            DecisionState::Confirmed,
+            DecisionState::TechDebtLater,
             "",
         ))))),
     )

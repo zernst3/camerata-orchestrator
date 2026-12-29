@@ -262,6 +262,8 @@ mod queue_store;
 /// take waits on the screen.
 #[path = "clickthrough/edited_text.rs"]
 mod edited_text;
+#[path = "clickthrough/group_confirm_reason.rs"]
+mod group_confirm_reason;
 #[path = "clickthrough/no_decision_lost.rs"]
 mod no_decision_lost;
 

@@ -181,6 +181,12 @@ impl TriageState {
         // A merge claims two rows are one problem, and the report has to say why.
         matches!(self, Self::Ignored | Self::FalsePositive | Self::MergedInto)
     }
+
+    /// Whether the same decision on a group needs one: every one but Confirm
+    /// ([`camerata_api_types::decisions::DecisionState::group_needs_reason`]).
+    pub fn group_requires_reason(self) -> bool {
+        !matches!(self, Self::Confirmed)
+    }
 }
 
 /// Which tech-debt bucket a finding is in: resolve LATER (file a tracked ticket) or NOW (pull

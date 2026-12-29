@@ -1058,3 +1058,25 @@ fn a_held_row_given_its_own_answer_again_is_told_how_to_be_decided() {
     assert!(held_same_answer_message(TriageState::FalsePositive, 3)
         .starts_with("3 of these findings were already False positive when they were held"));
 }
+
+/// A form asks for a reason on a group exactly where the server does, and says who reads it.
+#[test]
+fn a_group_needs_a_reason_for_everything_but_a_confirm_and_the_field_says_who_reads_it() {
+    for (state, own_record) in [
+        (TriageState::Confirmed, true),
+        (TriageState::TechDebt, true),
+        (TriageState::Ignored, false),
+        (TriageState::FalsePositive, false),
+    ] {
+        let sent = crate::tree::batch::decision_state_for(state).unwrap();
+        assert_eq!(state.group_requires_reason(), sent.group_needs_reason());
+        let words = reason_placeholder(state);
+        assert_eq!(words.contains("your own record"), own_record, "{words}");
+        assert_eq!(words.contains("the client reads this"), !own_record);
+        let optional = state == TriageState::Confirmed;
+        assert_eq!(words.contains("optional"), optional, "{words}");
+        let heading = group_reason_heading(state, "this place");
+        assert_eq!(heading.ends_with("(optional)"), optional, "{heading}");
+        assert_eq!(heading.ends_with("(required)"), !optional, "{heading}");
+    }
+}

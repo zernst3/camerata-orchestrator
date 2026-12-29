@@ -117,7 +117,7 @@ mod tests {
             camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE
         ));
         assert!(!read_again_after(
-            "a decision on a group always needs a reason"
+            "a decision on a group needs a reason, unless it confirms the group"
         ));
         assert!(!read_again_after(""));
     }

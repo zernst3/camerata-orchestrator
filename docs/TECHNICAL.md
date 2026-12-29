@@ -9893,8 +9893,17 @@ other, so a model judges each candidate.
 The store refuses a decision with no reason where it makes a claim beyond the finding
 (`crates/server/src/decisions.rs`): Ignore (accepted risk), False positive, Merge into another row
 and putting back a row the engine threw out each need one. Confirm and Tech debt need none. A
-decision on a **group** (a tree node) always needs a reason, Confirm included, because a batch is
-where a wrong call hides the most rows (D9). The forms ask for it and the palette command for
+decision on a **group** (a tree node, a Fix, a severity batch or a place with several rules) needs a
+reason too, Tech debt included, because a batch is where a wrong call hides the most rows (D9).
+Confirm is the exception since 2026-12-28: it hides no row, so its reason is optional and is stored
+empty. The rule is `DecisionState::group_needs_reason` (`crates/api-types/src/decisions.rs`), which
+the store and the forms share. What a Confirm may cover is unchanged, the plan still shows first, and
+a held Enter or the second click of a double click commits nothing. The package marks such a record
+`has_reason: false` ("Reason recorded" empty on the Reviewer decisions sheet) and the release gate
+passes it. The placeholder of a reason field says who reads the reason
+(`triage::reason_placeholder`): the package prints that of a False positive and that of an Ignore,
+the latter as the reviewer's proposed rationale until the client accepts the risk; of the others it
+says only whether one was recorded. The forms ask for it and the palette command for
 ruling a row out always opens the reason prompt, so a row carrying the flag is never ruled out with
 no reason typed, single or batch (pinned by tests in `decisions/tests.rs`, `ui-core/src/palette.rs`
 and `ui/src/cockpit/tree/tests.rs`). In the batch form ("False positive all N"), one reason prompt

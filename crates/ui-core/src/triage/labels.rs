@@ -163,6 +163,35 @@ pub fn bulk_reason_heading(state: TriageState, count: usize) -> String {
     )
 }
 
+/// The heading over the reason field of a decision on a group, a Fix or a place (`target`):
+/// `Reason for "Ignored" on this place (required)`, and for a Confirm a note that is optional.
+pub fn group_reason_heading(state: TriageState, target: &str) -> String {
+    let (what, must) = if state.group_requires_reason() {
+        ("Reason", "required")
+    } else {
+        ("Note", "optional")
+    };
+    format!(
+        "{what} for \u{201c}{}\u{201d} on {target} ({must})",
+        state.label()
+    )
+}
+
+/// What stands in the empty reason field of a decision: who will read what is typed there.
+///
+/// The client package prints the reason of a False positive, and that of an Ignored as the
+/// reviewer's proposal until the client accepts the risk and as the accepted risk after that. Of
+/// every other decision it says only whether a reason was recorded.
+pub fn reason_placeholder(state: TriageState) -> &'static str {
+    match state {
+        TriageState::Confirmed => "note for your own record (optional)",
+        TriageState::Ignored | TriageState::FalsePositive => "why (the client reads this)",
+        TriageState::TechDebt | TriageState::MergedInto | TriageState::Unresolved => {
+            "why (for your own record)"
+        }
+    }
+}
+
 /// Ordering rank of the row's KIND within one severity band (design §5 step 3).
 ///
 /// `Defect` before `Deviation`: an accusation of objective fault outranks an accusation of

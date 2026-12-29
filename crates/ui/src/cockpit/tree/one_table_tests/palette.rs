@@ -171,3 +171,52 @@ async fn the_table_offers_its_lines_only_while_it_is_on_the_page() {
     on.press_queue().await;
     assert!(on.link().is_some());
 }
+
+/// The prompt of `state` on the group, with nothing typed.
+async fn group_prompt(state: TriageState) -> Page {
+    let (data, node, _) = group_with_major_rows();
+    let mut on = Page::over(data, Some(Door::Node { id: node })).await;
+    for _ in 0..2 {
+        if !on.html().contains("batch-sentence") {
+            let open = PaletteAction::Table(TreeCommand::BatchPrompt(state));
+            on.run(open).await;
+            on.page.pump(400).await;
+        }
+    }
+    assert!(on.html().contains("batch-sentence"), "{}", on.toasts());
+    on
+}
+
+/// The owner's decision of 2026-12-28: Confirm on a group is committed with an empty field, and
+/// nothing else is.
+#[tokio::test(flavor = "current_thread")]
+async fn a_group_is_confirmed_with_an_empty_field_and_only_confirmed() {
+    let mut on = group_prompt(TriageState::Confirmed).await;
+    let html = on.html();
+    assert!(html.contains("This writes"), "the plan shows first");
+    assert!(html.contains("note for your own record (optional)"));
+    on.page.click(PROMPT_COMMIT);
+    on.page.pump(200).await;
+    let written = on.written();
+    let [Written::Decision(req)] = written.as_slice() else {
+        panic!("one decision: {written:?}");
+    };
+    assert_eq!(req.state, DecisionState::Confirmed);
+    assert_eq!(req.reason, "");
+    assert!(!on.html().contains("batch-sentence"), "the form is closed");
+
+    for (state, words) in [
+        (TriageState::Ignored, "why (the client reads this)"),
+        (TriageState::FalsePositive, "why (the client reads this)"),
+        (TriageState::TechDebt, "why (for your own record)"),
+    ] {
+        let mut on = group_prompt(state).await;
+        assert!(on.html().contains(words), "{state:?}");
+        on.page.click(PROMPT_COMMIT);
+        on.page.pump(200).await;
+        assert!(on.written().is_empty(), "{state:?}: {:?}", on.written());
+        let html = on.html();
+        assert!(html.contains("This decision needs a reason."), "{state:?}");
+        assert!(html.contains("batch-sentence"), "the form stays");
+    }
+}

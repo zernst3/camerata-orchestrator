@@ -968,7 +968,11 @@ mod tests {
             camerata_api_types::decisions::Scope::Node("place:abc".to_string())
         );
         assert_eq!(req.except, ["key2", "key3"]);
-        assert!(crate::tree::batch::decision_request(&plan, " ", "run").is_err());
+        // A place is a group: Confirm needs no reason there, every other decision does.
+        let bare = crate::tree::batch::decision_request(&plan, " ", "run").unwrap();
+        assert_eq!(bare.reason, "");
+        let debt = place_plan(&row, &DecisionState::TechDebtLater, &unticked);
+        assert!(crate::tree::batch::decision_request(&debt, " ", "run").is_err());
     }
 
     #[test]

@@ -238,7 +238,9 @@ fn confirmed_on_a_held_carrier_with_open_rules_also_rules_on_the_carrier_by_name
     assert_eq!(head.scope, Scope::Site);
     assert_eq!(head.key, "key0");
     assert_eq!(head.state, DecisionState::Confirmed);
-    assert!(head_by_name_request(&plan, "  ", "run-1").is_err());
+    // A Confirm needs no reason, by name either.
+    let bare = head_by_name_request(&plan, "  ", "run-1").unwrap();
+    assert_eq!(bare.expect("the head's own request").reason, "");
     let sentence = place_sentence(&plan);
     assert!(
         sentence.contains("also writes a ruling on SEC-0 (critical, defect) by name"),

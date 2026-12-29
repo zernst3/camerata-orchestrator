@@ -371,13 +371,13 @@ fn a_refusal_is_read_whatever_route_wrote_it() {
     let d = serde_json::to_vec(&DecisionError {
         ok: false,
         code: "reason_required".to_string(),
-        message: "a decision on a group always needs a reason".to_string(),
+        message: "a decision on a group needs a reason, unless it confirms the group".to_string(),
         rows: Vec::new(),
     })
     .unwrap();
     assert_eq!(
         refusal_message(422, &d),
-        "a decision on a group always needs a reason"
+        "a decision on a group needs a reason, unless it confirms the group"
     );
     let e = serde_json::to_vec(&EditError {
         ok: false,

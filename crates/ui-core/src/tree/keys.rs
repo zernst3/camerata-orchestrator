@@ -38,8 +38,8 @@ pub enum TreeCommand {
     CollapseAll,
     /// `Space` on an outlier: tick it into the batch.
     TickOutlier,
-    /// `C`, `I`, `F` or `T` on a node: open the batch prompt. All four prompt (design D9): a
-    /// group decision always carries a reason, Confirm included.
+    /// `C`, `I`, `F` or `T` on a node: open the batch prompt. All four prompt (design D9): the
+    /// plan is read before a group is decided, and all but Confirm need a reason.
     BatchPrompt(TriageState),
     /// `C`, `I`, `F` or `T` on a site: the Queue's own split (Confirm and Tech debt apply,
     /// Ignore and False positive prompt).

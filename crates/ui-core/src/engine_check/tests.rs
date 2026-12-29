@@ -933,6 +933,7 @@ fn confirming_the_throw_out_needs_a_reason_and_posts_a_false_positive() {
     assert_eq!(c.kind, CorrectionKind::ConfirmThrownOut);
     assert_eq!(c.error, EngineCheckError::ThrownOutRealProblem);
     assert!(c.needs_reason());
+    assert!(c.client_reads_reason(), "it is stored as a false positive");
     assert_eq!(c.title(), "Confirm it was rightly thrown out");
     let missing = correction_request(&c, &card, "insp-1").unwrap_err();
     assert!(missing.contains("A reason is required"), "{missing}");

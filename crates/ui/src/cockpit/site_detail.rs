@@ -1178,7 +1178,7 @@ fn MergeForm(
             label { class: "rule-modal-label", "Why these are one problem (required)" }
             ReasonInput {
                 value: draft.reason.clone(),
-                placeholder: "why (the export reads this)",
+                placeholder: camerata_ui_core::triage::reason_placeholder(TriageState::MergedInto),
                 focus: false,
                 on_text: move |t: String| on_event.call(DetailEvent::Form(DetailAction::Reason(t))),
                 on_commit: move |()| on_event.call(DetailEvent::Commit),

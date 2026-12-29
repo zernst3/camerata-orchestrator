@@ -460,3 +460,106 @@ async fn the_package_states_when_it_was_inspected_and_when_it_was_made() {
         "2026-11-02 10:05 UTC"
     );
 }
+
+// ── 8. what a client reads of a reason ────────────────────────────────────────────────────
+
+/// A group confirmed without a reason passes the gate, and its record says that none was recorded.
+/// Its undo and "Apply to them too" work without one.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_confirmed_without_a_reason_ships_and_its_record_says_so() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/one.rs", 4, "high"),
+        row(PLAIN_RULE, "src/two.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/own.rs", 4, "medium"),
+    ]);
+    let own = t.row_at("src/own.rs").await;
+    t.decide(json!("site"), &own.site_key, "tech_debt_later", "")
+        .await;
+    let group = own.group_path[2].clone();
+    let confirm = || t.decide(json!({ "node": group }), "", "confirmed", "");
+
+    let first = confirm().await;
+    let id = first["decision"]["id"].as_str().unwrap().to_string();
+    t.post(&format!("/decisions/{id}/revoke"), json!({})).await;
+    assert!(t.row_at("src/one.rs").await.decision.is_none());
+
+    let done = confirm().await;
+    let id = done["decision"]["id"].as_str().unwrap().to_string();
+    assert_eq!(done["kept"].as_array().unwrap().len(), 1, "{done}");
+    t.post(
+        &format!("/decisions/{id}/apply-to-kept"),
+        json!({ "seen": done["kept"] }),
+    )
+    .await;
+
+    let files = t.package().await.expect("the gate lets it through");
+    for path in ["src/one.rs", "src/two.rs", "src/own.rs"] {
+        let label = json_row(&files, path)["disposition_label"].to_string();
+        assert!(label.contains("Confirmed by the reviewer"), "{label}");
+    }
+    let file: Value = serde_json::from_slice(&files["json/decisions.json"]).unwrap();
+    let records = file["decisions"].as_array().unwrap();
+    let live = |d: &&Value| d["id"] == id.as_str() || d["inherited_from"] == id.as_str();
+    let of_the_group: Vec<&Value> = records.iter().filter(live).collect();
+    assert_eq!(of_the_group.len(), 4, "the group and its three rows");
+    for d in of_the_group {
+        assert_eq!(d["has_reason"], false, "{d}");
+        assert_eq!(d["reason"], "", "{d}");
+    }
+}
+
+/// What the reason field of each decision says about its reader (`triage::reason_placeholder`): the
+/// client reads the reason of a False positive and that of an Ignored, also before they accept the
+/// risk. Those of Confirm, Tech debt and Merge are in no file.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_client_reads_the_reasons_of_false_positive_and_ignored_and_no_other() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/b.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/c.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/d.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/e.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/f.rs", 4, "medium"),
+    ]);
+    let into = t.row_at("src/a.rs").await.site_key;
+    for (path, state, reason) in [
+        ("src/a.rs", json!("confirmed"), "Reason amber"),
+        ("src/b.rs", json!("tech_debt_later"), "Reason birch"),
+        ("src/c.rs", json!("tech_debt_now"), "Reason cedar"),
+        ("src/d.rs", json!({ "merged_into": into }), "Reason dune"),
+        ("src/e.rs", json!("ignored"), "Reason ember"),
+        ("src/f.rs", json!("false_positive"), "Reason fjord"),
+    ] {
+        let key = t.row_at(path).await.site_key;
+        t.post(
+            "/decisions",
+            json!({ "scope": "site", "key": key, "state": state, "reason": reason }),
+        )
+        .await;
+    }
+    let files = t.package().await.unwrap();
+    let read_in = |words: &str| -> Vec<&String> {
+        let names = files.keys();
+        names
+            .filter(|name| text_of(&files, name).contains(words))
+            .collect()
+    };
+    for own in [
+        "Reason amber",
+        "Reason birch",
+        "Reason cedar",
+        "Reason dune",
+    ] {
+        assert!(read_in(own).is_empty(), "{own}: {:?}", read_in(own));
+    }
+    for client in ["Reason ember", "Reason fjord"] {
+        assert!(!read_in(client).is_empty(), "{client} is in no file");
+    }
+    let ignored = json_row(&files, "src/e.rs")["disposition_label"].to_string();
+    assert!(
+        ignored.contains("Needs client confirmation") && ignored.contains("Reason ember"),
+        "{ignored}"
+    );
+}

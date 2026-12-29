@@ -108,7 +108,7 @@ async fn a_batch_without_a_reason_writes_nothing_and_says_so() {
     let plan = plan_batch(
         &reads,
         &node,
-        &DecisionState::Confirmed,
+        &DecisionState::TechDebtLater,
         &BTreeSet::new(),
         |_, _| {},
     )
@@ -117,7 +117,10 @@ async fn a_batch_without_a_reason_writes_nothing_and_says_so() {
     let err = commit_batch(&writes, &plan, "   ", "insp-1")
         .await
         .unwrap_err();
-    assert_eq!(err, "A group decision needs a reason.");
+    assert_eq!(
+        err,
+        camerata_ui_core::tree::batch::BatchError::ReasonRequired.message()
+    );
     assert!(writes.log.borrow().is_empty());
 }
 
@@ -162,7 +165,10 @@ async fn ruling_out_a_batch_with_a_flagged_row_needs_a_reason() {
         let err = commit_batch(&writes, &plan, blank, "insp-1")
             .await
             .unwrap_err();
-        assert_eq!(err, "A group decision needs a reason.");
+        assert_eq!(
+            err,
+            camerata_ui_core::tree::batch::BatchError::ReasonRequired.message()
+        );
     }
     assert!(writes.log.borrow().is_empty(), "nothing was posted");
     commit_batch(&writes, &plan, "it is test code", "insp-1")
@@ -823,7 +829,7 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
         "the pointer names the carrier"
     );
     assert!(
-        html.contains("Reason for \u{201c}Confirmed\u{201d} on this place (required)"),
+        html.contains("Note for \u{201c}Confirmed\u{201d} on this place (optional)"),
         "{html}"
     );
     assert!(

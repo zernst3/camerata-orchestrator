@@ -84,7 +84,7 @@ pub(crate) struct QueuePrompt {
     pub reason: String,
     pub error: Option<String>,
     /// A decision on a place that carries other rules (D2): what it writes and leaves out. The
-    /// reason is required and the sentence names every rule.
+    /// sentence names every rule, and every decision but Confirm needs a reason.
     pub plan: Option<camerata_ui_core::tree::batch::BatchPlan>,
     /// A closing ruling on a place that carries other rules asks what is being ruled out; `None`
     /// for every other prompt.
@@ -784,10 +784,7 @@ fn QueuePromptView(
     let ruling = p.ruling.clone();
     let reason_label = match &ruling {
         Some(r) if r.whole_place => r.question.whole_place_reason_label.clone(),
-        _ => format!(
-            "Reason for \u{201c}{}\u{201d} on {target} (required)",
-            p.state.label()
-        ),
+        _ => camerata_ui_core::triage::group_reason_heading(p.state, target),
     };
     rsx! {
         div { class: "queue-reason-prompt",
@@ -801,7 +798,7 @@ fn QueuePromptView(
             textarea {
                 class: "addressee-input queue-reason-input",
                 rows: "2",
-                placeholder: "why (the export reads this)",
+                placeholder: camerata_ui_core::triage::reason_placeholder(p.state),
                 value: "{p.reason}",
                 onmounted: move |e| {
                     spawn(async move {
@@ -815,6 +812,10 @@ fn QueuePromptView(
                         Key::Escape => on_cancel.call(()),
                         Key::Enter if !e.modifiers().contains(Modifiers::SHIFT) => {
                             e.prevent_default();
+                            // The Enter that opened the form, still held down, commits nothing.
+                            if super::decide_guard::is_held_to_decide(&e, true) {
+                                return;
+                            }
                             on_commit.call(());
                         }
                         _ => {}
@@ -825,7 +826,7 @@ fn QueuePromptView(
                 p { class: "batch-error", role: "alert", "{error}" }
             }
             div { class: "queue-prompt-actions",
-                button { class: "btn-run queue-prompt-commit", onclick: move |_| on_commit.call(()), "Commit \u{2192}" }
+                button { class: "btn-run queue-prompt-commit", "data-one-click": "true", onclick: move |_| on_commit.call(()), "Commit \u{2192}" }
                 button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(()), "Cancel" }
             }
         }
@@ -1096,7 +1097,7 @@ pub(crate) fn QueueHost(
             return;
         }
         // A row that carries other rules at its place is decided as the place: the plan names
-        // every rule it writes and leaves out, and the reason is required.
+        // every rule it writes and leaves out.
         let carrier = view.peek().as_ref().and_then(|v| {
             v.escalated
                 .iter()
@@ -1224,7 +1225,7 @@ pub(crate) fn QueueHost(
             let Some(p) = prompt.peek().clone() else {
                 return;
             };
-            if p.reason.trim().is_empty() {
+            if p.state.group_requires_reason() && p.reason.trim().is_empty() {
                 prompt.set(Some(QueuePrompt {
                     error: Some(format!(
                         "A reason is required to move {} to \u{201c}{}\u{201d}.",
