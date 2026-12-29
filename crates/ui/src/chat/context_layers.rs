@@ -500,6 +500,17 @@ pub struct FindingContext {
     pub serial: u64,
 }
 
+impl FindingContext {
+    /// Which row this is, whatever was read about it.
+    pub(super) fn row(&self) -> String {
+        let (project, repo, rule) = (&self.project_id, &self.repo, &self.rule_id);
+        match self.site_key.as_str() {
+            "" => format!("{project} {repo} {rule} {}:{}", self.path, self.line),
+            key => format!("{project} {key}"),
+        }
+    }
+}
+
 /// How the assistant answers about a focused finding (#454): the explanation modes the reviewer
 /// can ask for, honest uncertainty, and never a ruling.
 pub(crate) const FOCUSED_FINDING_GUIDE: &str = "\nThe reviewer is asking about this finding. \

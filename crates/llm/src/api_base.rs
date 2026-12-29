@@ -58,7 +58,9 @@ fn base(production: &'static str, _dead_prefix: &str) -> String {
 /// The production host, or the dead address with the provider's prefix while the rig is in force.
 #[cfg(any(test, feature = "test-support"))]
 fn base(production: &'static str, dead_prefix: &str) -> String {
-    if dead::in_force() {
+    if let Some(stub) = stub::address() {
+        format!("{stub}{dead_prefix}")
+    } else if dead::in_force() {
         format!("{}{dead_prefix}", dead::address())
     } else {
         production.to_string()
@@ -67,6 +69,54 @@ fn base(production: &'static str, dead_prefix: &str) -> String {
 
 #[cfg(any(test, feature = "test-support"))]
 pub use dead::{refused_calls, DeadApiGuard};
+#[cfg(any(test, feature = "test-support"))]
+pub use stub::StubApiGuard;
+
+/// A test's own stand-in for the model APIs: a local server that answers with scripted replies and
+/// keeps what it was sent, for a test that reads the exact request a whole route puts on the wire.
+#[cfg(any(test, feature = "test-support"))]
+mod stub {
+    static ADDRESS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    pub(super) fn address() -> Option<String> {
+        ADDRESS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn put(address: Option<String>) -> Option<String> {
+        std::mem::replace(
+            &mut *ADDRESS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            address,
+        )
+    }
+
+    /// While alive, every model API URL points at this address (it wins over the dead one). The
+    /// address is the process's, so a test that holds one runs alone (`serial(process_env)`).
+    #[must_use = "the stub address ends when the guard is dropped"]
+    pub struct StubApiGuard(Option<String>);
+
+    impl StubApiGuard {
+        /// Point every model API call in this process at `url` (`http://127.0.0.1:<port>`).
+        /// Refuses any address that is not this machine's own.
+        pub fn at(url: &str) -> Self {
+            assert!(
+                url.starts_with("http://127.0.0.1:"),
+                "a stub model API is a local address, not {url}"
+            );
+            Self(put(Some(url.to_string())))
+        }
+    }
+
+    impl Drop for StubApiGuard {
+        fn drop(&mut self) {
+            put(self.0.take());
+        }
+    }
+}
 
 #[cfg(any(test, feature = "test-support"))]
 mod dead {

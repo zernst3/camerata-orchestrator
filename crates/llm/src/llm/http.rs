@@ -566,14 +566,23 @@ pub(super) fn messages_request_body(
     // The model-input chokepoint: the prompt and the system prompt go out redacted.
     let req = crate::model_input::guarded(req);
     let req = &*req;
-    let user_content = cached_user_content(&req.prompt, &req.cache_breakpoints, true, cache_ttl);
+    let marks = req.prompt_cache != PromptCache::Off;
+    let user_content = cached_user_content(&req.prompt, &req.cache_breakpoints, marks, cache_ttl);
     let mut body = serde_json::json!({
         "model": model,
         "max_tokens": request_max_tokens(req, model),
         "messages": [{ "role": "user", "content": user_content }],
     });
     if let Some(system) = &req.system {
-        body["system"] = serde_json::json!(system);
+        body["system"] = match req.prompt_cache {
+            // A block of its own, so the next request with the same text reads it back.
+            PromptCache::Keep(ttl) if !system.is_empty() => serde_json::json!([{
+                "type": "text",
+                "text": system,
+                "cache_control": ttl.cache_control_json(),
+            }]),
+            _ => serde_json::json!(system),
+        };
     }
     apply_request_effort(req, model, &mut body);
     apply_response_schema(req, model, &mut body);
@@ -646,7 +655,10 @@ pub async fn exact_input_token_count(llm: &Llm, req: &LlmRequest, model: &str) -
 pub(super) fn realtime_body(req: &LlmRequest, model: &str) -> (serde_json::Value, CacheTtl) {
     match req.cache_ttl {
         None => {
-            let ttl = CacheTtl::from_env();
+            let ttl = match req.prompt_cache {
+                PromptCache::Keep(ttl) => ttl,
+                PromptCache::Transport | PromptCache::Off => CacheTtl::from_env(),
+            };
             (messages_request_body(req, model, ttl), ttl)
         }
         Some(ttl) => (batch_params_body(req, model, ttl), ttl),

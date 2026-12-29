@@ -88,6 +88,7 @@ async fn the_chat_assistants_context_reaches_the_transport_redacted() {
                 content: format!("It quotes {}", in_history.text),
             },
         ],
+        ..ChatReq::default()
     };
     let reply = chat(State(state), axum::Json(req)).await;
     assert!(reply.is_ok(), "the fake claude answers");
