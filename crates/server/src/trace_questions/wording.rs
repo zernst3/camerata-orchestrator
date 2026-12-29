@@ -83,14 +83,13 @@ fn says_no_more(sentence: &str, effect: &str) -> bool {
         "with", "when", "if", "because", "since", "as", "for", "so", "then",
     ];
     let effect = super::normal(effect);
-    parts_of(sentence).into_iter().all(|part| {
+    let mut parts = parts_of(sentence).into_iter().enumerate();
+    parts.all(|(n, part)| {
         let own = super::normal(part);
-        let is_of_it = own.contains(&effect) || effect.contains(&own);
-        is_of_it
-            || own
-                .split(' ')
-                .next()
-                .is_some_and(|word| WHEN.contains(&word))
+        let first = own.split(' ').next();
+        // Only at the beginning such a word says when: `..., then the invoices can be read` is more.
+        let is_when = || n == 0 && first.is_some_and(|word| WHEN.contains(&word));
+        own.contains(&effect) || effect.contains(&own) || is_when()
     })
 }
 
@@ -194,6 +193,8 @@ mod tests {
             ("Anybody can empty the folder of a customer, and nobody notices.", true),
             ("With two dots in it, anybody can empty the folder of a customer, and nobody notices.", true),
             ("Anybody can empty the folder of a customer, and nobody notices, and the names of all customers are listed.", false),
+            ("Anybody can empty the folder of a customer, and nobody notices, then the invoices of everybody can be read.", false),
+            ("Anybody can empty the folder of a customer, and nobody notices, with the names of all customers.", false),
             ("The names of all customers are listed and anybody can empty the folder of a customer, and nobody notices.", false),
         ] {
             assert_eq!(says_no_more(sentence, effect), goes, "{sentence}");

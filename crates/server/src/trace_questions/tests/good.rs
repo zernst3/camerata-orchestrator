@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use super::support::*;
 use crate::onboard::Finding;
 
+mod proofs;
+
 struct Good {
     what: &'static str,
     files: Vec<(String, String)>,
@@ -18,6 +20,8 @@ struct Good {
 const OPEN: &[&str] = &[
     // A text of Python with a value in it is not taken apart.
     "a text of Python",
+    // Nothing asks whether the setting is there, and nothing equals nothing.
+    "a shared key",
     // What a helper of the repositories gives back is not followed into its code.
     "a helper that makes it",
     // The check stands at the address and the value has another name behind it.
@@ -713,11 +717,13 @@ fn columns() -> Vec<Good> {
 
 #[tokio::test]
 async fn good_answers_settle_but_for_the_ones_that_are_listed() {
+    let more = [proofs::signatures(), proofs::checks()];
     let all: Vec<Good> = [values(), checks(), languages(), columns(), harder()]
         .into_iter()
+        .chain(more)
         .flatten()
         .collect();
-    assert_eq!(all.len(), 67);
+    assert_eq!(all.len(), 90);
     let mut open = Vec::new();
     for one in all {
         let files: Vec<(&str, &str)> = one

@@ -116,6 +116,27 @@ impl Suppliers<'_> {
         })
     }
 
+    /// Whether the code gives a setting such as `process.env.FILE_PATH` a value by itself.
+    pub fn is_filled(&self, value: &str) -> bool {
+        const ALL: &[&str] = &["process.env", "import.meta.env", "os.environ"];
+        let Some(env) = ALL.iter().find(|env| value.starts_with(*env)) else {
+            return false;
+        };
+        let name = regex::escape(value[env.len()..].trim_start_matches('.'));
+        let env = regex::escape(env);
+        let look = format!(
+            r#"\b{env}\s*(?:\.\s*{name}\b|\[\s*["'`]{name}["'`]\s*\]|\[\s*[^"'`\]\s][^\]]*\])?\s*(?:\|\||\?\?|\+)?=(?:[^=]|$)|\b(?:assign|merge|extend)\s*\(\s*{env}\b|\b{env}\.(?:update|setdefault)\s*\(|\bputenv\s*\("#
+        );
+        let Ok(look) = Regex::new(&look) else {
+            return true;
+        };
+        let mut files = self.repos.iter().flat_map(|repo| repo.code.files.iter());
+        files.any(|(path, text)| {
+            let own = text.contains("env") && runs(path) && !super::super::proof::is_data(path);
+            own && look.is_match(&Source::of(path, text).code)
+        })
+    }
+
     /// Whether the function `name` stands behind 'use server', at the top of its file or of its
     /// body: the browser calls it like an address.
     pub fn is_an_action(&self, name: &str) -> bool {

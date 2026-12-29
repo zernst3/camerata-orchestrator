@@ -14,6 +14,7 @@ mod more;
 mod more_checks;
 mod more_values;
 mod names;
+mod proofs;
 mod values;
 mod ways;
 mod writers;

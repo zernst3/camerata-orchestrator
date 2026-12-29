@@ -19,6 +19,8 @@ fn refused(code: &str) -> Result<Refusal, &'static str> {
     let kind = Kind {
         counts: &counts,
         throws: &throws,
+        is_list: &|_, _| true,
+        same: None,
     };
     of(&source, &at("/*check*/"), Some(&at("use(")), &kind)
 }

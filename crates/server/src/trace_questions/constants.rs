@@ -4,7 +4,7 @@
 use regex::Regex;
 
 use super::judge::Judge;
-use super::made::{given, root_of, values, As};
+use super::made::{calls_in, given, root_of, values, As};
 use super::origin::{follow, is_changed, is_loud, Ends};
 use super::source::{words, Source};
 use super::suppliers::runs;
@@ -64,14 +64,18 @@ impl Judge<'_> {
                 let is_text = right.trim_start().starts_with(['"', '\'', '`']);
                 let is_held = right.contains("as const") || right.contains("Object.freeze");
                 may_change |= !is_text && !is_held && !right.contains("process.env");
-                let open = follow(&source, &one.right, As::Value, &Ends::default()).open;
+                let held = calls_in(&source, &one.right).into_iter();
+                let held = held.filter(|call| call.chain == "Object.freeze");
+                let right = held.map(|call| call.open + 1..call.close).next();
+                let right = right.unwrap_or(one.right);
+                let open = follow(&source, &right, As::Value, &Ends::default()).open;
                 if let Some(open) = open.first() {
                     return Some(format!(
                         "`{name}` is not known to be a constant: {}",
                         open.why
                     ));
                 }
-                let others = values(&source, &one.right, As::Value).into_iter();
+                let others = values(&source, &right, As::Value).into_iter();
                 let mut others = others.map(|value| root_of(&value).to_string());
                 if let Some(why) = others
                     .by_ref()

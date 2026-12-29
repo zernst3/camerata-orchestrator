@@ -113,19 +113,6 @@ pub(super) fn is_a_message(value: &str) -> bool {
     )
 }
 
-/// Whether a pattern says how the whole of a good value looks.
-pub(super) fn is_tight(text: &str, is_whole: bool) -> bool {
-    let is_closed = ["$/", "$\"", "$'", "$`", "\\z", "\\Z"]
-        .iter()
-        .any(|end| text.contains(end));
-    let text = text.replace("\\.", "");
-    (is_whole || text.contains('^') && is_closed)
-        // `[^;]*` forbids one sign and takes every other.
-        && ![".*", ".+", "\\S*", "\\S+", "[^"]
-            .iter()
-            .any(|any| text.contains(any))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{is_a_check, is_a_signature};

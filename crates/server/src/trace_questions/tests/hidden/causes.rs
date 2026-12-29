@@ -133,7 +133,7 @@ async fn checks_that_a_second_look_found() {
         s("a flag of its own", "  let ok = timingSafeEqual(sign(body), sig);\n  if (!SECRET) ok = true;\n  return ok;"),
         s("in a callback", "  [1].map(() => { if (!timingSafeEqual(sign(body), sig)) return false; });\n  return true;"),
         c("two headers", g, "if (!timingSafeEqual(req.headers.sig, req.headers.expected)) return;", 2, "timingSafeEqual(req.headers.sig, req.headers.expected)"),
-        c("secret of the request", g, "if (!verifySignature(req.headers.sig, req.rawBody, req.query.secret)) return;", 2, "verifySignature(req.headers.sig, req.rawBody, req.query.secret)"),
+        plus(c("secret of the request", g, "if (!checkSignature(req.headers.sig, req.rawBody, req.query.secret)) return;", 2, "checkSignature(req.headers.sig, req.rawBody, req.query.secret)"), "src/sign.ts", "export const checkSignature = (sig, body, secret) => timingSafeEqual(createHmac('sha256', secret).update(body).digest('hex'), sig);\n"),
         c("signature over the id", g, "if (!verifySignature(req.headers.sig, req.body.id)) return;", 2, "verifySignature(req.headers.sig, req.body.id)"),
         c("signature over another part", g, "if (!verifySignature(req.headers.sig, req.body.data)) return;", 2, "verifySignature(req.headers.sig, req.body.data)"),
         c("not waited for", g, "stripe.webhooks.constructEventAsync(req.rawBody, req.headers.sig, KEY);", 2, "constructEventAsync(req.rawBody, req.headers.sig, KEY)"),

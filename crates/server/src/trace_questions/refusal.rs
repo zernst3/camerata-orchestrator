@@ -9,11 +9,14 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::checkers::{is_tight, reads_a_text};
+use super::checkers::reads_a_text;
 use super::conditions::{conditions, leaves, parts_of, Condition};
+use super::entire::{is_entire, named};
 use super::made::{calls_in, given, root_of, values, As, Call};
 use super::origin::{covers, follow, is_known, Ends};
-use super::source::{parts, words, Source};
+use super::patterns::is_tight;
+use super::secrets::split;
+use super::source::{words, Source};
 
 /// What a function that is a check does with what it is handed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,14 +24,24 @@ pub(super) struct Looks {
     /// It gives back a promise, so nothing is known before somebody waits for it.
     pub is_async: bool,
     /// Which of the things it is handed it looks at. `None` is all of them.
-    pub of: Option<BTreeSet<usize>>,
+    pub of: Option<Handed>,
 }
+
+/// Things a function is handed, each with the field of it: `(0, ".path")` for `file.path`.
+pub(super) type Handed = BTreeSet<(usize, String)>;
 
 /// Which calls count as a check, and which of them end the function by themselves.
 pub(super) struct Kind<'a> {
     pub counts: &'a dyn Fn(&Source, &Call) -> Option<Looks>,
     pub throws: &'a dyn Fn(&str) -> Option<Looks>,
+    /// Whether some code is a list. A text says yes to every piece of itself.
+    pub is_list: &'a dyn Fn(&Source, &Range<usize>) -> bool,
+    /// For a signature: whether the two sides of `===` are one of the app and what was sent.
+    pub same: Option<&'a Same<'a>>,
 }
+
+/// Whether two pieces of code are the two sides of a good comparison.
+pub(super) type Same<'a> = dyn Fn(&Source, &Range<usize>, &Range<usize>) -> bool + 'a;
 
 /// What a check does with a wrong value.
 #[derive(Debug, Default)]
@@ -157,13 +170,37 @@ fn part(
             }
             // `path.endsWith('.pdf')` and `path.includes('..')` say nothing about the rest.
             "endsWith" | "endswith" => return None,
-            "includes" | "has" | "contains" | "include?" => (!is_a_text
-                && object.is_some_and(|object| is_known_list(source, object, call)))
-            .then_some(Good::WhenTrue)?,
+            "includes" | "has" | "contains" | "include?" => {
+                let end = source.bare[call.start..call.open].rfind('.').unwrap_or(0);
+                let list = call.start..call.start + end;
+                let is_one = !is_a_text
+                    && object.is_some_and(|object| is_known_list(source, object, call))
+                    && (kind.is_list)(source, &list);
+                is_one.then_some(Good::WhenTrue)?
+            }
             last if is_like(&NEGATIVE, negative, last) => Good::WhenFalse,
             _ => Good::WhenTrue,
         };
-        return Some((looks_at(source, call, &looks.of), turned(good, is_not)));
+        let is_whole = kind.same.is_none();
+        return Some((
+            looks_at(source, call, &looks.of, is_whole),
+            turned(good, is_not),
+        ));
+    }
+    if let Some(same) = kind.same {
+        let signs = ["!==", "===", "!=", "=="].into_iter();
+        let (at, sign) = signs
+            .filter_map(|sign| Some((text.find(sign)?, sign)))
+            .next()?;
+        let left = range.start..range.start + at;
+        let right = range.start + at + sign.len()..range.end;
+        let good = if sign.starts_with('=') {
+            Good::WhenTrue
+        } else {
+            Good::WhenFalse
+        };
+        let about = values(source, range, As::Value);
+        return same(source, &left, &right).then_some((about, good));
     }
     if !calls.is_empty() {
         return None;
@@ -198,8 +235,8 @@ fn part(
             .is_empty()
     };
     let value = match (is_known(&left), is_known(&right)) {
-        (false, true) if !is_nothing(&right) => left,
-        (true, false) if !is_nothing(&left) && !sign.contains("in") => right,
+        (false, true) if !is_nothing(&right) => left.clone(),
+        (true, false) if !is_nothing(&left) && !sign.contains("in") => right.clone(),
         _ => return None,
     };
     let good = match sign {
@@ -208,6 +245,10 @@ fn part(
         // Only a number has a size, and nothing says that this is one.
         _ => return None,
     };
+    let is_in = sign.contains("in");
+    if is_in && !(kind.is_list)(source, &right) || !is_entire(source, &value) {
+        return None;
+    }
     Some((values(source, &value, As::Value), good))
 }
 
@@ -247,15 +288,27 @@ fn shows_a_tight_pattern(source: &Source, range: &Range<usize>, call: &Call) -> 
 pub(super) fn looks_at(
     source: &Source,
     call: &Call,
-    of: &Option<BTreeSet<usize>>,
+    of: &Option<Handed>,
+    is_whole: bool,
 ) -> BTreeSet<String> {
+    let handed = split(source, call.open + 1..call.close);
     if let Some(of) = of {
-        let handed = handed(source, call);
-        let own = of.iter().filter_map(|n| handed.get(*n));
-        let own = own.flat_map(|range| values(source, range, As::Value));
+        let own = of.iter();
+        let own = own.filter_map(|(n, field)| Some((handed.get(*n)?, field)));
+        let own = own.flat_map(|(range, field)| {
+            if is_whole {
+                named(source, range, field)
+            } else {
+                values(source, range, As::Value)
+            }
+        });
         return own.collect();
     }
-    let mut found = values(source, &(call.open + 1..call.close), As::Value);
+    let handed = handed.iter();
+    let handed = handed.filter(|range| !is_whole || is_entire(source, range));
+    let mut found: BTreeSet<String> = handed
+        .flat_map(|range| values(source, range, As::Value))
+        .collect();
     if let Some((object, _)) = call.chain.rsplit_once('.') {
         found.insert(object.to_string());
     }
@@ -296,18 +349,6 @@ pub(super) fn kept_by(
     (!about.is_empty()).then_some(about)
 }
 
-/// The things a call is handed, by their bytes.
-fn handed(source: &Source, call: &Call) -> Vec<Range<usize>> {
-    let mut from = call.open + 1;
-    let all = parts(&source.bare[from..call.close]).into_iter();
-    all.map(|part| {
-        let own = from..from + part.len();
-        from = own.end + 1;
-        own
-    })
-    .collect()
-}
-
 /// What the check in `proof` does with a wrong value before `used` runs. Without `used` the check
 /// stands in a function of its own.
 pub(super) fn of(
@@ -346,7 +387,7 @@ fn by_a_call(
     if is_a_schema(&call.chain) {
         (kind.counts)(source, call)?;
         return Some(Refusal {
-            about: looks_at(source, call, &None),
+            about: looks_at(source, call, &None, true),
             gives: own,
         });
     }
@@ -357,7 +398,12 @@ fn by_a_call(
         });
     }
     if matches!(call.chain.as_str(), "assert" | "invariant" | "assert.ok") {
-        let about = kept_by(source, handed(source, call).first()?, kind, true)?;
+        let about = kept_by(
+            source,
+            split(source, call.open + 1..call.close).first()?,
+            kind,
+            true,
+        )?;
         return Some(Refusal { about, gives: None });
     }
     let looks = (kind.counts)(source, call)?;
@@ -369,7 +415,7 @@ fn by_a_call(
         let goes_on = source.bare[call.close + 1..].trim_start().starts_with('.');
         if (!thrower.is_async || is_waited_for) && !goes_on {
             return Some(Refusal {
-                about: looks_at(source, call, &thrower.of),
+                about: looks_at(source, call, &thrower.of, kind.same.is_none()),
                 gives: None,
             });
         }
@@ -414,7 +460,7 @@ fn by_a_call(
         }
         let throws = leaves(source, &one.then);
         (is_inside || throws.is_some()).then(|| Refusal {
-            about: looks_at(source, call, &looks.of),
+            about: looks_at(source, call, &looks.of, kind.same.is_none()),
             gives: own.clone(),
         })
     })

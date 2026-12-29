@@ -13,6 +13,7 @@ use super::column_changes::changes;
 use super::judge::{Judge, Row};
 use super::made::{all_values, As};
 use super::others::plain;
+use super::patterns::is_tight;
 use super::source::{words, Source};
 use super::suppliers::singular;
 use crate::two_ends::{own_words, RepoCode};
@@ -113,7 +114,7 @@ fn check_of(definition: &str) -> Option<&str> {
 
 /// Whether a constraint says which values the column may have: a list, a pattern or numbers. That
 /// it isn't empty or isn't too long says nothing about what stands in it.
-fn check_limits(column: &Column) -> bool {
+fn check_limits(column: &Column, quote: &str) -> bool {
     static LOOKS: OnceLock<Option<Regex>> = OnceLock::new();
     static LOOSE: OnceLock<Option<Regex>> = OnceLock::new();
     static ALONE: OnceLock<Option<Regex>> = OnceLock::new();
@@ -121,7 +122,10 @@ fn check_limits(column: &Column) -> bool {
         &LOOKS,
         r#"(?i)(\w+)["`\s]*(?:::\s*\w+\s*)?(?:\bin\s*\(|~|\bsimilar\s+to\b|(?:<=?|>=?|=)\s*-?\d|\bbetween\s+-?\d)"#,
     );
-    let loose = regex(&LOOSE, r"(?i)\bor\b|\bnot\s+valid\b");
+    let loose = regex(
+        &LOOSE,
+        r"(?i)\bor\b|\bnot\s+valid\b|\d\s*::\s*(?:text|varchar|char)",
+    );
     // `((order_number)::text ~ '...')`, as a database writes it down. The brackets of a call stay.
     let alone = regex(
         &ALONE,
@@ -135,7 +139,24 @@ fn check_limits(column: &Column) -> bool {
     let mut hits = looks
         .into_iter()
         .flat_map(|looks| looks.captures_iter(check));
-    !is_loose && hits.any(|hit| plain(&hit[1]) == column.name)
+    !is_loose && holds_the_whole(quote) && hits.any(|hit| plain(&hit[1]) == column.name)
+}
+
+/// Whether every pattern in a line of SQL holds a whole value: `~ '.'` takes any text with a sign.
+fn holds_the_whole(quote: &str) -> bool {
+    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
+    let quote: String = quote
+        .lines()
+        .filter_map(|line| line.split("--").next())
+        .collect();
+    let look = r"(?i)(~\*?|\bsimilar\s+to\b)\s*(?:e\s*)?('[^']*')?";
+    let find = regex(&FIND, look).into_iter();
+    let mut all = find.flat_map(|find| find.captures_iter(&quote));
+    all.all(|hit| match hit.get(2) {
+        Some(text) if hit[1].starts_with('~') => is_tight(text.as_str(), false),
+        Some(text) => !text.as_str().contains(['%', '_']),
+        None => false,
+    })
 }
 
 /// The type of a column, by the word that names it: `uuid` of `uuid not null`, of `type uuid using
@@ -185,7 +206,7 @@ fn type_limits(column: &Column) -> bool {
 /// Whether the quoted column has a type or a constraint that refuses free text.
 #[cfg(test)]
 fn limits(quote: &str) -> bool {
-    column_of(quote).is_some_and(|column| type_limits(&column) || check_limits(&column))
+    column_of(quote).is_some_and(|column| type_limits(&column) || check_limits(&column, quote))
 }
 
 /// SQLite takes any text in a column of any type, unless the table is strict.
@@ -206,7 +227,7 @@ fn holds(judge: &Judge<'_>, at: &Quoted) -> bool {
     let Some(column) = column_of(&at.quote) else {
         return false;
     };
-    check_limits(&column)
+    check_limits(&column, &at.quote)
         || type_limits(&column)
             && crate::two_ends::out_of_room(judge.code, &at.path).is_some_and(|(repo, _)| {
                 let table = table_around(judge, at).map(|(_, whole)| whole);
@@ -432,7 +453,7 @@ mod tests {
             "kind text check (\n  kind in ('a', 'b')\n)",
             "order_number text check (order_number ~ '^[0-9]+$')",
             "constraint n check (n >= 0 and n < 10)",
-            "order_number text check (((order_number)::text ~ 'a'))",
+            "order_number text check (((order_number)::text ~ '^a$'))",
         ] {
             assert!(limits(quote), "{quote}");
         }
@@ -451,6 +472,10 @@ mod tests {
             "order_number text check (length (order_number) in (4))",
             "order_number text check (order_number not in ('a'))",
             "order_number text check (order_number !~ 'a')",
+            "order_number text check (order_number ~ '.')",
+            "order_number text check (order_number ~ '^a|b$')",
+            "order_number text check (order_number similar to '%')",
+            "order_number text check (order_number > 0::text)",
             "order_number text check (kind in ('a') or true)",
             "order_number text check (kind in ('a'))",
             "add constraint n check (n in ('a')) not valid",

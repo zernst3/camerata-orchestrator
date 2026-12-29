@@ -3,6 +3,7 @@
 //! before the value is used and leaves the function when it finds a wrong one
 //! ([`super::refusal`]). Everything else is no check: a login, a text, a test, a look at the type.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -15,7 +16,7 @@ use super::judge::{Judge, Row};
 use super::made::{all_values, calls_in, root_of, values, As};
 use super::origin::{covers, follow, Ends, Open};
 use super::refusal::{self, Kind, Refusal};
-use super::signatures::{constants, is_over_a_message, is_with_a_sent_secret, not_signed};
+use super::signatures::{constants, not_signed};
 use super::source::{words, Source};
 use super::suppliers::{last_name, runs};
 
@@ -139,7 +140,10 @@ impl Judge<'_> {
         let loud = all_values(&source, &quote, As::Supplier).into_iter();
         let moved = loud.filter_map(|value| {
             Some(Open {
-                why: self.is_no_constant(root_of(&value))?,
+                why: self.is_no_constant(root_of(&value)).or_else(|| {
+                    let is_filled = self.suppliers.is_filled(&value);
+                    is_filled.then(|| format!("the code fills `{value}` itself"))
+                })?,
                 value,
                 key: None,
                 at: quote.start,
@@ -260,21 +264,29 @@ impl Judge<'_> {
             judge: self,
             is_signature,
             fields,
+            uses: uses.clone(),
+            over: RefCell::default(),
+            trusts: false,
         };
         if uses.is_empty() {
             return self
                 .by_a_helper(&source, &proof, &checks, (supplier, rows))
                 .map_err(|why| said(&why));
         }
+        let same = |source: &Source, a: &Range<usize>, b: &Range<usize>| checks.same(source, a, b);
         let kind = Kind {
             counts: &|source, call| checks.looks_of(source, call, 0),
             throws: &|chain| checks.throws(chain),
+            is_list: &|source, range| checks.is_a_list(source, range),
+            same: is_signature.then_some(&same),
         };
         let mut found = None;
         for (used, is) in uses {
+            checks.over.borrow_mut().clear();
             let one = refuses(&source, &proof, &used, &kind).map_err(said)?;
             if is_signature {
-                is_signed(&source, &proof, &used, is).map_err(|why| said(&why))?;
+                let over = checks.over.borrow();
+                is_signed(&source, &proof, (&used, is), &over).map_err(|why| said(&why))?;
                 continue;
             }
             if is_here {
@@ -309,9 +321,21 @@ impl Judge<'_> {
         let around = source.around(proof.start);
         let helper = around.iter().rev().find(|f| f.name.is_some()).ok_or(AWAY)?;
         let name = helper.name.as_deref().ok_or(AWAY)?;
+        // The callers of the helper are looked at below.
+        let own = Checks {
+            judge: self,
+            is_signature: checks.is_signature,
+            fields: checks.fields.clone(),
+            uses: Vec::new(),
+            over: RefCell::default(),
+            trusts: true,
+        };
+        let same = |source: &Source, a: &Range<usize>, b: &Range<usize>| own.same(source, a, b);
         let kind = Kind {
-            counts: &|source, call| checks.looks_of(source, call, 0),
-            throws: &|chain| checks.throws(chain),
+            counts: &|source, call| own.looks_of(source, call, 0),
+            throws: &|chain| own.throws(chain),
+            is_list: &|source, range| own.is_a_list(source, range),
+            same: checks.is_signature.then_some(&same),
         };
         let own = refusal::of(source, proof, None, &kind);
         // `return path.startsWith(ROOT)` leaves it to whoever calls it.
@@ -327,6 +351,8 @@ impl Judge<'_> {
                 is_it(&call.chain).then(looks).flatten()
             },
             throws: &|chain| checks.throws(chain),
+            is_list: &|source, range| checks.is_a_list(source, range),
+            same: None,
         };
         let mut places: Vec<(&str, usize, As)> =
             vec![(&supplier.at.path, supplier.at.line, As::Supplier)];
@@ -349,12 +375,16 @@ impl Judge<'_> {
             let all = calls_in(&other, &(0..other.bare.len())).into_iter();
             for call in all.filter(|call| is_it(&call.chain)) {
                 let call = call.start..call.close + 1;
+                checks.over.borrow_mut().clear();
                 match refuses(&other, &call, &used, &kind) {
                     Err(not) => why = not.to_string(),
-                    Ok(_) if checks.is_signature => match is_signed(&other, &call, &used, is) {
-                        Ok(()) => return Ok(None),
-                        Err(not) => why = not,
-                    },
+                    Ok(_) if checks.is_signature => {
+                        let over = checks.over.borrow();
+                        match is_signed(&other, &call, (&used, is), &over) {
+                            Ok(()) => return Ok(None),
+                            Err(not) => why = not,
+                        }
+                    }
                     Ok(one) if is == As::Supplier => {
                         if one.gives.is_some()
                             || is_about(&one.about, &all_values(&other, &used, is))
@@ -378,16 +408,14 @@ const OTHER: &str = "looks at another value than the one that is handed on";
 fn is_signed(
     source: &Source,
     proof: &Range<usize>,
-    used: &Range<usize>,
-    is: As,
+    (used, is): (&Range<usize>, As),
+    over: &[BTreeSet<String>],
 ) -> Result<(), String> {
-    if !is_over_a_message(source, proof) {
+    // A shared key says who sends all of it.
+    if over.is_empty() {
         return Ok(());
     }
-    if is_with_a_sent_secret(source, proof) {
-        return Err("is made with a secret that comes with the request".to_string());
-    }
-    match not_signed(source, proof, used, is) {
+    match not_signed(source, proof, used, is, over) {
         None => Ok(()),
         Some(value) => Err(format!(
             "is made over the body, and `{}` does not come out of it",
