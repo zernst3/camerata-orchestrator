@@ -21,8 +21,14 @@ pub(super) fn read(reader: &mut Reader<'_, '_>) {
         if !reads {
             continue;
         }
-        let prefix = all.iter().find_map(|c| prefix(reader, *c));
+        let of = |key| all.iter().find_map(|c| config(reader, *c, key));
+        let prefix = of("env_prefix").and_then(|at| reader.program.text(at));
         let prefix = prefix.unwrap_or_default();
+        // An `.env` with a name that no field has is taken without its start when that is allowed.
+        // `"allow"` or `Extra.allow`.
+        let extra = of("extra").and_then(|at| Some(reader.program.tree(at.file)?.text(at.node)));
+        let is_open = extra.is_some_and(|e| e.contains("allow") || e.contains("ignore"));
+        let takes_more = is_open && of("env_file").is_some() && !prefix.is_empty();
         // A vault or a file of its own may hold what no file here names.
         let most = if all.iter().any(|c| has_other_source(reader, *c)) {
             Need::Needed
@@ -33,7 +39,7 @@ pub(super) fn read(reader: &mut Reader<'_, '_>) {
         };
         let mut seen = BTreeSet::new();
         for class in all {
-            fields(reader, class, (&prefix, most), &mut seen);
+            fields(reader, class, (&prefix, takes_more, most), &mut seen);
         }
     }
 }
@@ -87,8 +93,8 @@ fn body(reader: &Reader<'_, '_>, class: At) -> Vec<NodeId> {
         .collect()
 }
 
-/// `env_prefix` in `model_config` or in `class Config`.
-fn prefix(reader: &Reader<'_, '_>, class: At) -> Option<String> {
+/// What `model_config` or `class Config` gives for `key`, such as `env_prefix`.
+fn config(reader: &Reader<'_, '_>, class: At, key: &str) -> Option<At> {
     let tree = reader.program.tree(class.file)?;
     let here = |node| At { node, ..class };
     for node in body(reader, class) {
@@ -98,21 +104,21 @@ fn prefix(reader: &Reader<'_, '_>, class: At) -> Option<String> {
                 continue;
             };
             let given = reader.program.arguments(here(value));
-            if let Some(argument) = given.iter().find(|a| a.name == Some("env_prefix")) {
-                return reader.program.text(here(argument.value));
+            if let Some(argument) = given.iter().find(|a| a.name == Some(key)) {
+                return Some(here(argument.value));
             }
             for pair in tree.children(value).filter(|n| tree.is(*n, "pair")) {
-                let key = tree.child(pair, "key").map(here)?;
-                if reader.program.text(key).as_deref() == Some("env_prefix") {
-                    return reader.program.text(here(tree.child(pair, "value")?));
+                let name = tree.child(pair, "key").map(here)?;
+                if reader.program.text(name).as_deref() == Some(key) {
+                    return tree.child(pair, "value").map(here);
                 }
             }
         } else if tree.is(node, "class_definition")
             && tree.child(node, "name").map(|n| tree.text(n)) == Some("Config")
         {
             for inner in body(reader, here(node)) {
-                if tree.child(inner, "left").map(|n| tree.text(n)) == Some("env_prefix") {
-                    return reader.program.text(here(tree.child(inner, "right")?));
+                if tree.child(inner, "left").map(|n| tree.text(n)) == Some(key) {
+                    return tree.child(inner, "right").map(here);
                 }
             }
         }
@@ -159,7 +165,7 @@ fn has_other_source(reader: &Reader<'_, '_>, class: At) -> bool {
 fn fields(
     reader: &mut Reader<'_, '_>,
     class: At,
-    (prefix, most): (&str, Need),
+    (prefix, takes_more, most): (&str, bool, Need),
     seen: &mut BTreeSet<String>,
 ) {
     let program = reader.program;
@@ -192,6 +198,10 @@ fn fields(
                 };
                 let own = own_names(reader, field);
                 if !own.is_empty() {
+                    for name in own.iter().filter(|_| takes_more) {
+                        let longer = format!("{prefix}{name}").to_ascii_uppercase();
+                        reader.also(name, &longer);
+                    }
                     names = own;
                 }
                 of_field(reader, field)

@@ -241,6 +241,13 @@ impl<'s> Reader<'_, 's> {
         });
     }
 
+    /// The setting `name` may have the longer name in a file with settings.
+    fn also(&mut self, name: &str, longer: &str) {
+        if let (Some(name), Some(longer)) = (SettingName::read(name), SettingName::read(longer)) {
+            self.ends.also.insert(longer, name);
+        }
+    }
+
     fn set(&mut self, name: &str, at: At) {
         let place = self.program.place(at);
         if let Some(name) = SettingName::read(name) {

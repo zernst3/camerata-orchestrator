@@ -33,11 +33,7 @@ pub(super) fn is_listed(program: &Program<'_>, at: At, name: &str) -> bool {
     };
     let tree = &module.tree;
     let mut node = tree.parent(at.node);
-    let is_own_key = tree.is(node, "pair")
-        && tree
-            .child(node, "key")
-            .is_some_and(|k| plain_key(tree.text(k)) == name);
-    if !is_own_key {
+    if !tree.is(node, "pair") {
         return false;
     }
     // The pair, its object, `runtimeEnv` with its object, and the arguments of the call.
@@ -61,7 +57,48 @@ pub(super) fn of_create_env<'s>(program: &Program<'s>, call: At) -> Option<Vec<F
             _ => return None,
         }
     }
+    for list in ["runtimeEnv", "runtimeEnvStrict", "experimental__runtimeEnv"] {
+        if let Value::Code(object) = program.member_of(program.value(options), list) {
+            by_name_in_env(program, object, &mut found);
+        }
+    }
     Some(found)
+}
+
+/// Give each field the name its value has in the environment: `{ HOST: process.env.MAIL_SERVER }`
+/// asks for `MAIL_SERVER`. A field that gets another value asks for none; what the value reads is
+/// found where it stands.
+fn by_name_in_env<'s>(program: &Program<'s>, object: At, found: &mut Vec<Field<'s>>) {
+    let Some(module) = program.module(object.file) else {
+        return;
+    };
+    let tree = &module.tree;
+    if !tree.is(object.node, "object") {
+        return;
+    }
+    let members = tree.children(object.node);
+    for pair in members.into_iter().filter(|m| tree.is(*m, "pair")) {
+        let (Some(key), Some(value)) = (tree.child(pair, "key"), tree.child(pair, "value")) else {
+            continue;
+        };
+        let key = plain_key(tree.text(key));
+        let value = module.bare(value);
+        let name = ["property", "index"]
+            .iter()
+            .find_map(|part| tree.child(value, part))
+            .map(|name| plain_key(tree.text(name)));
+        let is_env = tree.child(value, "object").is_some_and(|of| {
+            let of = tree.text(of);
+            of == "env" || of.ends_with(".env")
+        });
+        match name.filter(|name| is_env || *name == key) {
+            Some(name) => found
+                .iter_mut()
+                .filter(|f| f.name == key)
+                .for_each(|f| f.name = name),
+            None => found.retain(|f| f.name != key),
+        }
+    }
 }
 
 /// The settings the schema `x` of `x.parse(...)` names, or `None` when they are not shown.
@@ -75,14 +112,15 @@ pub(super) fn of_parse<'s>(program: &Program<'s>, call: At) -> Option<Vec<Field<
         )
     });
     let schema = module.tree.child(callee, "object").filter(|_| is_parse)?;
-    fields(
-        program,
-        At {
-            file: call.file,
-            node: schema,
-        },
-        MAX_FOLLOW,
-    )
+    let schema = At {
+        file: call.file,
+        node: schema,
+    };
+    let mut found = fields(program, schema, MAX_FOLLOW)?;
+    if let Some(Value::Code(object)) = first_argument(program, call).map(|a| program.value(a)) {
+        by_name_in_env(program, object, &mut found);
+    }
+    Some(found)
 }
 
 fn fields<'s>(program: &Program<'s>, schema: At, left: usize) -> Option<Vec<Field<'s>>> {

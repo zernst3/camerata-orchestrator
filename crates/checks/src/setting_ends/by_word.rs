@@ -43,6 +43,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let is_part = |word: &str| {
         let mut all = unused.iter();
         word.ends_with('_')
+            || word.starts_with('_')
             || all.any(|n| {
                 n.strip_prefix(word).is_some_and(|n| n.starts_with('_'))
                     || n.strip_suffix(word).is_some_and(|n| n.ends_with('_'))

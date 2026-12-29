@@ -147,6 +147,8 @@ pub struct Ends {
     pub on_pages: BTreeSet<SettingName>,
     /// Names of an example file that something else than the code may read.
     pub may_read: BTreeMap<SettingName, Reader>,
+    /// Longer names that a file with settings may use for a setting, each with the setting.
+    pub also: BTreeMap<SettingName, SettingName>,
     /// Code whose names stand nowhere as a word may use any.
     pub any_name: bool,
     /// Files that are loaded only when somebody wants what is in them.

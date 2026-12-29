@@ -77,16 +77,23 @@ use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
 use crate::ends_files::{may_name_something, LONG_LINE, TOO_LARGE};
 
+/// Endings of files that hold data when they are too large, or when a line in them is too long.
+const DATA: [&str; 11] = [
+    ".json", ".jsonl", ".ndjson", ".geojson", ".html", ".htm", ".log", ".sql", ".xml", ".ipynb",
+    ".dat",
+];
+
 /// Whether a file that was not read, for the reason `why`, may use or set a setting. One that is too
-/// large holds data when it ends like data, or like a program that was built. The notes of a coding
-/// agent set nothing.
+/// large holds data when it ends like data. A script of that kind was built, by a tool or by somebody
+/// else, and names no setting that the code of the app doesn't name. The notes of a coding agent set
+/// nothing.
 pub fn may_hold_a_setting(path: &str, why: &str) -> bool {
     let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
-    let is_data = [".json", ".jsonl", ".ndjson", ".geojson", ".html", ".htm"]
-        .iter()
-        .any(|end| file.ends_with(end));
-    let is_large_data = is_data && [TOO_LARGE, LONG_LINE].contains(&why);
-    let is_built = why == TOO_LARGE && !file.contains('.');
+    let ends = |all: &[&str]| all.iter().any(|end| file.ends_with(end));
+    // A program in `bin` may be all there is of its code.
+    let is_script = ends(&[".js", ".mjs", ".cjs"]) && !format!("/{folder}/").contains("/bin/");
+    let is_large_data = (ends(&DATA) || is_script) && [TOO_LARGE, LONG_LINE].contains(&why);
+    let is_built = why == TOO_LARGE && (!file.contains('.') || ends(&[".yaml", ".yml"]));
     let is_note = format!("/{folder}/").contains("/.claude/skills/");
     may_name_something(path) && !is_large_data && !is_built && !is_note
 }
@@ -116,7 +123,21 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     started::read(repo, &packages, &mut ends);
     workflows::read(repo.files, &packages, &mut ends);
     mentions::read(repo.files, &packages, &mut ends);
+    longer_names(&mut ends);
     by_word::read(repo.files, &packages, &mut ends);
     may_read::read(repo.files, &packages, &mut ends);
     ends
+}
+
+/// A setting that a file names with the longer name it may have there is given.
+fn longer_names(ends: &mut Ends) {
+    let named = |name: &&form::SettingName| ends.sets.iter().any(|s| s.name == **name);
+    let longer: Vec<_> = ends.also.keys().filter(named).cloned().collect();
+    for longer in longer {
+        let name = ends.also.get(&longer);
+        for read in ends.reads.iter_mut().filter(|r| Some(&r.name) == name) {
+            read.need = read.need.min(Need::CanDoWithout);
+        }
+        ends.used.insert(longer);
+    }
 }
