@@ -123,6 +123,61 @@ fn the_line_of_an_earlier_inspection_stands_after_its_last_question() {
 }
 
 #[test]
+fn the_model_is_told_after_the_last_answer_about_an_earlier_inspection() {
+    let mut desk = Desk::default();
+    let mut opened = opened("a", &[("insp-0", Some("yes")), ("insp-1", Some("no"))]);
+    let chat = opened.chat.as_mut().expect("a chat");
+    for e in &mut chat.exchanges {
+        let answer = e.answer.as_mut().expect("answered");
+        answer.summary = Some("short".to_string());
+    }
+    let a = desk.take_in("p", "a", opened);
+    let history = desk.talk(a).expect("held").history();
+    let told = |i: usize| {
+        let summary = history[i].summary.as_deref().unwrap_or_default();
+        let told = |t: &str| t.ends_with(ABOUT_AN_EARLIER_ONE);
+        (told(&history[i].content), told(summary))
+    };
+    assert!(history[1].content.starts_with("yes"));
+    assert_eq!((told(1), told(3)), ((true, true), (false, false)));
+}
+
+#[test]
+fn what_is_only_here_is_still_held_after_the_project_was_left() {
+    let mut desk = Desk::default();
+    let has_one = || opened("a", &[("insp-1", Some("yes"))]);
+    let waits = desk.take_in("p", "a", has_one());
+    desk.asking(waits, "Is a reachable?", None).expect("asked");
+    let saved = desk.take_in("p", "b", opened("b", &[("insp-1", Some("yes"))]));
+    desk.show(Some(waits), String::new());
+    desk.leave_project();
+    assert_eq!(desk.shown(), None);
+    assert_eq!(desk.talk(saved), None, "it is read from disk again");
+    // Another project has a row with the same key, and its conversation the same number.
+    assert_ne!(desk.take_in("q", "a", has_one()), waits);
+    assert_eq!(desk.take_in("p", "a", has_one()), waits);
+}
+
+#[test]
+fn a_deleted_source_takes_the_conversations_held_about_its_rows() {
+    let mut desk = Desk::default();
+    let mut of = |repo: &str, project: &str, key: &str| {
+        let mut opened = opened(key, &[("insp-1", Some("yes"))]);
+        let row = opened.place.row.as_mut().expect("a row");
+        row.repo = repo.to_string();
+        desk.take_in(project, key, opened)
+    };
+    let gone = of("acme/app", "p", "a");
+    let other_repo = of("acme/api", "p", "b");
+    let other_project = of("acme/app", "q", "a");
+    desk.show(Some(gone), String::new());
+    assert!(desk.drop_repo("p", "Acme/App"), "it was on screen");
+    assert_eq!(desk.talk(gone), None);
+    assert!(desk.talk(other_repo).is_some() && desk.talk(other_project).is_some());
+    assert!(!desk.drop_repo("p", "acme/app"));
+}
+
+#[test]
 fn a_row_started_afresh_has_nothing_asked_and_the_old_conversation_is_whole() {
     let mut desk = Desk::default();
     let a = desk.take_in("p", "a", opened("a", &[("insp-1", Some("yes"))]));

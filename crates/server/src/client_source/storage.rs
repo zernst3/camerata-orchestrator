@@ -124,6 +124,9 @@ pub const DATA_DIR_ENTRIES: &[(&str, Treatment)] = &[
     ("recheck-holds", Treatment::Kept),
     // A copy of client excerpts the engine used to skip unchanged files. PURGED per repo.
     ("scan-cache.json", Treatment::Purged),
+    // The chat conversations about rows of the review: an answer can quote lines that stand in no
+    // finding. The reviewer's working material, not part of the report. PURGED per repo.
+    ("row-chats", Treatment::Purged),
     // Identity, paths, ids, descriptions and rule ids only.
     ("projects.json", Treatment::NoClientCode),
     ("settings.json", Treatment::NoClientCode),

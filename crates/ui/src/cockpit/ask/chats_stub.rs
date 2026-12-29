@@ -20,8 +20,15 @@ pub(crate) struct Chats {
     pub gone: Vec<String>,
     /// Rows that have another key in it: old and new.
     pub moved: Vec<(String, String)>,
+    /// The line a conversation was asked about, when the number of equal lines changed since.
+    pub other_place_than: Option<usize>,
     /// Nothing can be written.
     pub full: bool,
+    /// No answer can be written that comes with its summary.
+    pub no_summaries: bool,
+    /// How long keeping a question takes, and reading the list, in milliseconds.
+    pub ask_takes: u64,
+    pub list_takes: u64,
     next: usize,
 }
 
@@ -46,6 +53,7 @@ impl Chats {
                 .iter()
                 .any(before)
                 .then(|| "2026-11-02T10:00:00Z".to_string()),
+            other_place_than: self.other_place_than,
         }
     }
 
@@ -66,6 +74,12 @@ impl Chats {
 
 #[derive(Clone, Default)]
 pub(crate) struct ChatsStub(pub Arc<Mutex<Chats>>);
+
+const NOT_SAVED: &str = "The conversation could not be saved (the disk is full).";
+
+fn after(ms: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(ms)
+}
 
 fn refused(status: u16, code: &str, message: &str) -> ResponseTemplate {
     let body = serde_json::json!({ "ok": false, "code": code, "message": message });
@@ -95,8 +109,7 @@ impl Respond for ChatsStub {
         };
         let ok = |body: serde_json::Value| ResponseTemplate::new(200).set_body_json(body);
         if request.method.as_str() == "POST" && held.full {
-            let why = "The conversation could not be saved (the disk is full).";
-            return refused(500, "chat_not_saved", why);
+            return refused(500, "chat_not_saved", NOT_SAVED);
         }
         match rest.trim_start_matches('/').split('/').collect::<Vec<_>>()[..] {
             [""] => {
@@ -116,7 +129,7 @@ impl Respond for ChatsStub {
                     chats,
                     set_aside: false,
                 };
-                ok(serde_json::to_value(list).unwrap())
+                ok(serde_json::to_value(list).unwrap()).set_delay(after(held.list_takes))
             }
             ["open"] => {
                 let (id, key) = (asked("chat"), asked("key"));
@@ -174,10 +187,13 @@ impl Respond for ChatsStub {
                     row,
                     inspection: exchange.inspection,
                 };
-                ok(serde_json::to_value(answer).unwrap())
+                ok(serde_json::to_value(answer).unwrap()).set_delay(after(held.ask_takes))
             }
             [id, "answer"] => {
                 let to: AnswerRowChat = serde_json::from_slice(&request.body).expect("an answer");
+                if held.no_summaries && to.answer.summary.is_some() {
+                    return refused(500, "chat_not_saved", NOT_SAVED);
+                }
                 let chat = held.find(id);
                 let of = chat.and_then(|c| c.exchanges.iter_mut().find(|e| e.id == to.exchange));
                 match of {

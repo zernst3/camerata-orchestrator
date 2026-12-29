@@ -304,6 +304,30 @@ async fn purge_completeness_no_client_file_remains_in_any_known_location() {
     );
     std::fs::create_dir_all(stranger.parent().unwrap()).unwrap();
     std::fs::write(&stranger, b"someone else's conversation").unwrap();
+    // A conversation about a row, whose answer quotes a line that stands in no finding.
+    let leak = &entry.report.findings[0];
+    let asked = crate::row_chats::NewQuestion {
+        chat: None,
+        again: None,
+        row: camerata_api_types::row_chat::ChatRow {
+            key: leak.site_key.clone(),
+            repo: leak.repo.clone(),
+            ..camerata_api_types::row_chat::ChatRow::default()
+        },
+        question: "Is it reachable?",
+        inspection: &entry.id,
+        now: "2026-12-01T10:00:00Z",
+    };
+    let (chat, exchange) = fx.state.row_chats.ask(&fx.project_id, asked).unwrap();
+    let quoting = camerata_api_types::row_chat::RowAnswer {
+        text: format!("Through {SENTINEL_SILENT}, next to {SENTINEL_FINDING}."),
+        ..camerata_api_types::row_chat::RowAnswer::default()
+    };
+    let kept = fx
+        .state
+        .row_chats
+        .answer(&fx.project_id, &chat, &exchange, quoting);
+    kept.unwrap();
     // The operator's review draft: findings with their excerpts, kept.
     fx.state.draft.save(
         &fx.project_id,
@@ -340,6 +364,10 @@ async fn purge_completeness_no_client_file_remains_in_any_known_location() {
     );
     assert!(
         before_silent.iter().any(|p| p.contains(".claude/projects")),
+        "{before_silent:?}"
+    );
+    assert!(
+        before_silent.iter().any(|p| p.contains("data/row-chats/")),
         "{before_silent:?}"
     );
     let before_finding = files_containing(&fx.root, &fx.root, SENTINEL_FINDING, &skip);
@@ -390,6 +418,7 @@ async fn purge_completeness_no_client_file_remains_in_any_known_location() {
         PurgedKind::CliScanCache,
         PurgedKind::CliLedger,
         PurgedKind::ModelSessionFile,
+        PurgedKind::RowChats,
         PurgedKind::InMemory,
     ] {
         assert!(

@@ -22,9 +22,9 @@ pub(crate) mod mark {
 }
 
 pub(in crate::chat) const GENERAL_CHAT: &str = "General chat";
-const GONE: &str = "The latest inspection no longer has this finding, so no further question can \
-                    be asked about it. The conversation can still be read.";
-const GONE_SHORT: &str = "not in the latest inspection any more";
+const GONE: &str = "This finding could not be found again in the latest inspection, so no further \
+                    question can be asked about it. The conversation can still be read.";
+const GONE_SHORT: &str = "not found again in the latest inspection";
 
 /// Why no question can be sent on `talk`.
 pub(in crate::chat) fn gone_block(talk: &Talk) -> Option<String> {
@@ -170,6 +170,7 @@ pub(in crate::chat) fn TalkTurns(
     let started = talk.place.earlier.as_deref().and_then(when);
     let started = started.map_or(String::new(), |when| format!(", started {when}"));
     let gone = talk.row_is_gone();
+    let other_place_than = talk.place.other_place_than;
     let blocked = blocked || talk.waiting();
     rsx! {
         for (i, a) in talk.asked.into_iter().enumerate() {
@@ -209,6 +210,11 @@ pub(in crate::chat) fn TalkTurns(
         }
         if gone {
             p { class: "chat-earlier", "{GONE}" }
+        }
+        if let Some(line) = other_place_than {
+            p { class: "chat-earlier", "data-test": "chat-other-place",
+                "The number of places in this file with the same code has changed, so this can be another one of them. The last question was asked about line {line}."
+            }
         }
     }
 }

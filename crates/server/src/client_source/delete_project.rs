@@ -495,6 +495,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
                             | PurgedKind::SavedRun
                             | PurgedKind::ModelSessionFile
                             | PurgedKind::ModelSessionList
+                            | PurgedKind::RowChats
                             | PurgedKind::InMemory
                     ) && !is_set_file(&s.item.path)
                 });
@@ -1136,15 +1137,14 @@ fn failed(file: &Path, e: &std::io::Error) -> PurgeOutcome {
     }
 }
 
-/// Forget the in-memory copies of the decision, edit, Engine Check, re-check hold and row
-/// conversation stores, the kept review, the scan transcripts, finished jobs and last scans of the project. (Inspections
-/// wait for the end.)
+/// Forget the in-memory copies of the decision, edit, Engine Check, re-check hold
+/// stores, the kept review, the scan transcripts, finished jobs and last scans of the project. (Inspections
+/// wait for the end, and the row conversations are closed from the start.)
 fn forget_console_memory(state: &AppState, project: &Project, repos: &[String]) {
     state.decisions.forget_project(&project.id);
     state.edits.forget_project(&project.id);
     state.engine_check.forget_project(&project.id);
     state.recheck_holds.forget_project(&project.id);
-    state.row_chats.forget_project(&project.id);
     state.kept_reviews.forget_project(&project.id);
     state.transcripts.clear(crate::SCAN_AUDIT_KEY);
     state.jobs.remove_finished_for_project(&project.id);
@@ -1321,6 +1321,10 @@ pub async fn delete_all(
         .collect();
     let mut held = HeldRuns::take(run_dirs).map_err(|live| live_runs_refusal("project", &live))?;
 
+    // From here on no question and no answer is saved for the project. If it is kept, it takes them
+    // again.
+    let chats_closed = state.row_chats.close(&project.id);
+
     let mut items: Vec<ProjectDeletionItem> = Vec::new();
     for (target, p) in targets {
         for done in execute(state, &target, p, &mut held).await {
@@ -1466,6 +1470,9 @@ pub async fn delete_all(
             }
         };
         items.push(item);
+    }
+    if project_removed {
+        chats_closed.for_good();
     }
 
     let removed = items.iter().filter(|i| i.outcome == PurgeOutcome::Removed);

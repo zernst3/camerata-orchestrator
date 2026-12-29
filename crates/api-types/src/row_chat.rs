@@ -30,6 +30,10 @@ pub struct ChatRow {
     pub path: String,
     #[serde(default)]
     pub line: usize,
+    /// In how many places of that file the inspection had this same code, this one included. The
+    /// key counts them from the top. `None`: not known.
+    #[serde(default)]
+    pub places: Option<usize>,
 }
 
 /// One conversation about one row.
@@ -81,6 +85,10 @@ pub struct RowPlace {
     /// (RFC 3339), or blank when it is not kept any more.
     #[serde(default)]
     pub earlier: Option<String>,
+    /// The line the last question was about, when the number of places with that code has changed
+    /// since. The key no longer says which of them the conversation is about.
+    #[serde(default)]
+    pub other_place_than: Option<usize>,
 }
 
 /// One line of the project's list of conversations.

@@ -436,6 +436,20 @@ impl InspectionStore {
         Some(entry.started_at.clone())
     }
 
+    /// In how many places the inspection `entry_id` has the code of the row `key`, in its file.
+    /// `None` when the inspection is not kept any more.
+    pub(crate) fn places_of(&self, project_id: &str, entry_id: &str, key: &str) -> Option<usize> {
+        use camerata_api_types::site_key::without_ordinal;
+        let code = without_ordinal(key);
+        let guard = self.lock();
+        let entry = guard.get(project_id)?.iter().find(|e| e.id == entry_id)?;
+        let rows = entry.report.findings.iter();
+        Some(
+            rows.filter(|f| without_ordinal(&f.site_key) == code)
+                .count(),
+        )
+    }
+
     /// The entry of `project_id` with the id `entry_id`, or its latest without one, by name alone:
     /// no report is cloned, so a read that is already composed costs none
     /// ([`crate::kept_review`]).

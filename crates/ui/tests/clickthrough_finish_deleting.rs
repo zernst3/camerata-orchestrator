@@ -158,7 +158,7 @@ fn finish_deleting_removes_the_session_file_the_first_delete_left() {
     // The card reloads (the control is gone once nothing is left) and keeps the line.
     stack.wait_text(
         ".ws-repo-msg",
-        "The remaining Claude Code session files were removed from this machine.",
+        "What the first delete left was removed from this machine.",
     );
     assert!(
         !session_path(SECOND).exists(),

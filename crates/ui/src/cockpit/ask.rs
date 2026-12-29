@@ -133,6 +133,8 @@ pub(crate) fn AskButton(target: AskTarget) -> Element {
 #[cfg(test)]
 pub(crate) mod chats_stub;
 #[cfg(test)]
+mod row_chat_meanwhile_tests;
+#[cfg(test)]
 mod row_chat_tests;
 #[cfg(test)]
 pub(crate) mod test_support;

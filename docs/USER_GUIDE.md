@@ -3512,7 +3512,8 @@ paused. A repo whose source was deleted (§5a) says so instead: "Source for owne
 
 When an inspection has been delivered, the client's code should not stay on the operator's machine. Each repo
 card in the **Workspace** tab has a collapsed **Danger zone** with **Delete source code from this
-machine**. Findings, the review screen and every export stay; only the code goes.
+machine**. Findings, the review screen and every export stay. The code goes, and with it your chat
+conversations about this repo's findings, because an answer can quote the code.
 
 **What the card tells the operator.** Next to the repo name the card says where the code stands:
 
@@ -3583,9 +3584,10 @@ machine**. Findings, the review screen and every export stay; only the code goes
 is a clone of this repo (the same `owner/repo` as GitHub says) and shows the list of everything it will
 remove: the checkout, any worktrees, its scan caches, the command-line cache, any scan mirrors (the
 private copies of the code a scan that was stopped part way left behind), the old copies a
-state folder move left behind (shown in the record as a count of untraceable working copies) and the Claude Code
+state folder move left behind (shown in the record as a count of untraceable working copies), your chat
+conversations about this repo's findings and the Claude Code
 session files that hold the code it sent to the model, including those of a scan that failed, was
-stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, the card then reads **Source deleted** with **Finish deleting**: type the repo name and press it to remove what was left; the deletion record stays one record and shows both attempts with their dates). If the operator has uncommitted changes, or commits
+stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, the card then reads **Source deleted** with **Finish deleting**: type the repo name and press it to remove what was left, chat conversations that could not be removed included; the deletion record stays one record and shows both attempts with their dates). If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
 Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it). It is also refused, with nothing removed, while a saved run of the checkout is being worked on, in the app or in a `camerata inspect` started from the command line: the message names the run ("A saved run of this repository is being worked on right now: run-... (process ...). Wait for it to finish or stop it, then delete again. Nothing was deleted."). Camerata locks each saved run before it deletes it, so a run that starts or resumes after the dialog opened is never deleted while it writes; **Finish deleting** works the same way. Nothing is removed from any folder that is not this repo's clone
@@ -4326,11 +4328,19 @@ goes to the row you asked it on. A line at the top of the chat names the row, wi
   "This question has no answer." with **Ask again**.
 - **After another inspection** the conversation stays with its finding when the finding is still
   there. A line shows up to where it was held on an earlier inspection, and the next question gets the
-  finding as it is now. When the finding is gone, the conversation can still be read from the list,
-  and no further question can be asked.
+  finding as it is now; the assistant is told that the answers so far were about an earlier
+  inspection. When the finding could not be found again, the conversation can still be read from the
+  list, and no further question can be asked. Findings on several lines of a file with the same code
+  are told apart by their order. When their number has changed, the conversation says which line it
+  was asked about, because it can stand at another one of them now.
+- **Another project.** A question about a row is asked only while its project is open. When you opened
+  another one before it went out, the chat says "Another project was opened, so this question was not
+  asked." and keeps it with **Ask again**. A question that is on its way when you leave the project
+  goes on, and its answer is there when you come back.
 - **Where it is kept.** On this computer, in the project's data folder, with known secrets replaced
   before writing. It is your own working material: it is in no client package, CSV file, ticket or
-  log, and a project export does not contain it. **Delete project and all its data** deletes it. When
+  log, and a project export does not contain it. **Delete project and all its data** deletes it, and
+  **Delete source code from this machine** deletes the conversations about that repo's findings. When
   it cannot be saved, the chat says so under the question; you still get the answer, and it is gone
   when the app closes.
 

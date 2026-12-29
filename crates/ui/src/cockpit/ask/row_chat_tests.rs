@@ -11,12 +11,12 @@ use super::AskTarget;
 use crate::chat::tests_router::RoutedResponder;
 use crate::chat::{mark, CHAT_NEW_MARK, CHAT_OPEN_AGAIN_MARK};
 
-fn row(n: usize) -> AskTarget {
+pub(super) fn row(n: usize) -> AskTarget {
     AskTarget::of_finding(&flat_findings()[n])
 }
 
 /// The chat answers `text`, after `delay_ms`.
-async fn replies(stub: &AskStub, text: &str, delay_ms: u64) {
+pub(super) async fn replies(stub: &AskStub, text: &str, delay_ms: u64) {
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .respond_with(RoutedResponder {
@@ -29,7 +29,7 @@ async fn replies(stub: &AskStub, text: &str, delay_ms: u64) {
 }
 
 /// The stub keeps a conversation about `target` already, held on `inspection`.
-fn keeps(stub: &AskStub, target: &AskTarget, inspection: &str, answer: Option<&str>) {
+pub(super) fn keeps(stub: &AskStub, target: &AskTarget, inspection: &str, answer: Option<&str>) {
     let row = ChatRow {
         key: target.site_key.clone(),
         rule_id: target.rule_id.clone(),
@@ -53,7 +53,7 @@ fn keeps(stub: &AskStub, target: &AskTarget, inspection: &str, answer: Option<&s
     });
 }
 
-async fn ask_on(page: &mut AskPage, target: &AskTarget) {
+pub(super) async fn ask_on(page: &mut AskPage, target: &AskTarget) {
     page.click(&ask_mark(target)).await;
     page.settle_until("Project open: Acme review", 3000).await;
     page.settle(400).await;
@@ -259,6 +259,13 @@ async fn after_another_inspection_the_next_question_gets_the_finding_as_it_is_no
         .await;
     page.ask_the_chat("And now?").await;
     let posts = stub.chat_posts().await;
+    let told = posts[0]["history"][1]["content"].as_str();
+    let told = told.unwrap_or_default();
+    assert!(
+        told.starts_with("EARLIER-ANSWER")
+            && told.contains("The answers above were about an earlier inspection."),
+        "the model is told as well: {told}"
+    );
     let system = posts[0]["system"].as_str().unwrap_or_default();
     assert!(
         system.contains("THE-FINDING-AS-IT-IS-NOW") && !system.contains(FOCUSED_MARK),
@@ -291,12 +298,12 @@ async fn a_conversation_about_a_finding_that_is_gone_is_read_from_the_list() {
     page.click(mark::TALKS).await;
     assert!(page
         .html()
-        .contains("not in the latest inspection any more"));
+        .contains("not found again in the latest inspection"));
     page.click("chat-talk-chat-0").await;
     page.settle(400).await;
     let html = page.html();
     assert!(html.contains("EARLIER-ANSWER"), "{html}");
-    assert!(html.contains("no longer has this finding"), "{html}");
+    assert!(html.contains("could not be found again"), "{html}");
     page.ask_the_chat("And now?").await;
     assert!(
         stub.chat_posts().await.is_empty(),

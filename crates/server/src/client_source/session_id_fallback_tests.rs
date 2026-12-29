@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use camerata_llm::session_sink::ModelSession;
 
-use super::delete::{delete_source, left_session_items, DeleteOutcome};
+use super::delete::{delete_source, left_to_finish, DeleteOutcome};
 use super::records::{DeletionRecord, PurgedKind};
 use super::session_list_round2_tests::{delete_request, session_file, Locked, S3};
 use super::status::{source_status, RepoSourceStatus};
@@ -114,7 +114,7 @@ async fn a_new_file_of_a_recorded_id_that_the_retry_cannot_remove_keeps_the_reco
         "the first attempt's file reads removed: {:?}",
         record.items
     );
-    assert!(left_session_items(&record));
+    assert!(left_to_finish(&record));
     assert!(record.render_text().contains("NOT REMOVED"));
     assert!(
         sessions_left(&fx).await,
@@ -136,7 +136,7 @@ async fn a_recorded_file_removed_by_hand_settles_when_the_retry_clears_its_id_el
 
     assert!(!new_file.exists(), "the new file is removed");
     assert!(!partial, "nothing is left: {:?}", record.items);
-    assert!(!left_session_items(&record), "{:?}", record.items);
+    assert!(!left_to_finish(&record), "{:?}", record.items);
     assert!(!record.render_text().contains("NOT REMOVED"));
     let old_path = stuck.to_string_lossy().into_owned();
     assert!(
