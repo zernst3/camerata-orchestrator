@@ -1,0 +1,65 @@
+The fields an app reads from an answer, and the code that reads them. `+` says that it may read more. `const res = await fetch('/api/x');` stands before every row.
+
+a | const d = (await res.json()) as Order; return d.a;
+a | const d = (await res.json()) satisfies Order; return d.a;
+a | const d = await res.json(); return d['a'];
++ | const d = await res.json(); return d[key];
++ | const d = await res.json(); return list[d];
+a | const d = (await res.json()) ?? {}; return d.a;
+a | const d = res.ok && (await res.json()); return d.a;
+a | const d = res.ok ? await res.json() : null; return d.a;
+a | const d = await res.json(); return d === null ? 1 : d.a;
+nothing | const d = await res.json(); return d + 1;
+a | const d = await res.json(); d && show(d.a);
+a b | const { a = 1, b: { c } } = await res.json(); show(a, c);
+a | const { a: x = 1 } = await res.json(); show(x);
++ | const [d] = await res.json(); return d.a;
++ | const { ...rest } = await res.json(); return rest.a;
++ | const { [k]: x } = await res.json(); return x;
+a | let d; d = await res.json(); return d.a;
++ | const s = {}; s.d = await res.json(); return s.d.a;
+a | const d = await res.json().catch(() => null); return d.a;
+a | const d = await res.json().finally(done); return d.a;
+a | return res.json().then((d) => d.a);
+a | return res.json().then(function (d) { return d.a; });
++ | return res.json().then(function () { return arguments[0].a; });
++ | return res.json().then(show);
+nothing | return res.json().then(() => 1);
++ | return res.json().then(null, stop);
++ | const d = await res.text(); return d.a;
++ | const d = await res.clone().json(); return d.a;
+a + | const d = await res.json(); d.b = 1; return d.a + d.b;
++ | const d = await res.json(); d[k] = 1; return d.a;
+a | if (res.status !== 200) return; const d = await res.json(); return d.a;
+a + | const d = await res.json(); if (res.status !== 404) return d.a; return d.b;
+a | const d = await res.json(); if (res.ok !== true) return d.b; return d.a;
+a | const d = await res.json(); if (res.ok !== false) return d.a; return d.b;
+a | const d = await res.json(); if (res.ok === false) return d.b; return d.a;
+a | const d = await res.json(); if (res.ok == false) return d.b; return d.a;
+a | const d = await res.json(); if (res.status === 200) return d.a; return d.b;
+a | const d = await res.json(); if (res.status < 400) return d.a; return d.b;
+a b + | const d = await res.json(); if (400 <= res.status) return d.b; return d.a;
+a | const d = await res.json(); const bad = !res.ok; if (bad) return d.b; return d.a;
+a | const d = await res.json(); while (res.ok) { show(d.a); }
+a list | const d = await res.json(); for (const x of d.list) show(x); return d.a;
+a + | const d = await res.json(); for (const x of d) show(x); return d.a;
+a b + | const d = await res.json(); try { show(d.a); } catch (e) { show(d.b); }
+a | const d = await res.json(); function late() { return d.a; } if (!res.ok) return; late();
+a | const d = await res.json(); const late = () => d.b; if (!res.ok) late(); return d.a;
+a | const d = await res.json(); type T = string; interface I { a: 1 } class C {} if (!res.ok) return; return d.a;
+a | const d = await res.json(); if (!res.ok) { const f = () => { return 1; }; } return d.a;
+list + | const d = await res.json(); d.list.map((x) => x.id); return d.length;
++ | const d = await res.json(); return Object.keys(d);
+a b | const d = await res.json(); return <p title={d.a}>{d.b}</p>;
++ | const d = await res.json(); throw d;
+a | const d = await res.json(); if (typeof d === 'string') return 1; return d.a;
+a + | const d = await res.json(); d.message ||= 'x'; return d.a;
+a | const { ok, status } = res; const d = await res.json(); if (!ok) return d.b; return d.a;
+a + | const { ok } = res; const d = await res.json(); save(ok); return d.a;
+a + | const d = await res.json(); if (!res.ok && d.code === 1) return d.b; return d.a;
+a b error + | const d = await res.json(); if (!res.ok || d.error) return d.b; return d.a;
+a b + | const d = await res.json(); if (Boolean(res.ok)) return d.a; return d.b;
+a b + | const d = await res.json(); if (isGood(res.ok)) return d.a; return d.b;
+a b + | const d = await res.json(); switch (res.status) { case 200: return d.a; default: return d.b; }
+a b kind + | const d = await res.json(); switch (d.kind) { case 'x': return d.a; default: return d.b; }
+a b + | const d = await res.json(); switch (true) { case res.ok: return d.a; default: return d.b; }

@@ -1,0 +1,42 @@
+One line of code in front of the only route of a server with Hono, and what the map says then.
+`same` is the route as it stands alone: `POST /x needs[+] gives[b]`.
+
+# The route behind it stays as it is.
+same | app.use(async (c, next) => { await next(); });
+same | app.use('*', async (c, next) => { c.set('a', 1); await next(); });
+same | app.use(async (c, next) => { const t = c.req.header('a'); if (!t) return c.json({ e: 1 }, 401); await next(); });
+same | app.use(async (c, next) => { await next(); c.header('a', 'b'); });
+same | app.use(async (c, next) => { await next(); c.res.headers.set('a', 'b'); });
+same | app.use(async (c, next) => { log(c.req.raw.headers); await next(); });
+same | app.use(async (c, next) => { c.mine = 1; await next(); });
+same | app.use(async (c, next) => { c.env.DB.prepare('x'); await next(); });
+same | app.use(async (c, next) => { c.executionCtx.waitUntil(log()); await next(); });
+same | app.use(async (c, next) => { if (!c.get('user')) return c.redirect('/login'); await next(); });
+same | app.use(async (c, next) => { throw new HTTPException(401); });
+same | app.use(async (c, next) => { return next(); });
+same | app.use(async (c, next) => { const { req } = c; req.path; await next(); });
+same | app.use(logger()); import { logger } from 'hono/logger';
+same | app.use(jwt({ secret: 'x' })); import { jwt } from 'hono/jwt';
+same | app.use(serveStatic({ root: 'x' })); import { serveStatic } from 'hono/serve-static';
+same | app.notFound((c) => c.json({ e: 1 }, 404)); app.onError((e, c) => c.json({ e: 1 }, 500));
+
+# The route stays, and something stands beside it.
+ANY /{anything} gives[+]; same | app.use(async (c, next) => { return new Response('x'); });
+ANY /y/{anything}; same | app.use('/y/*', async (c, next) => c.json({}));
+ANY /{anything} needs[+] gives[+]; same | app.notFound((c) => c.json({ e: 1 }));
+same; open /: NotRead | app.notFound((c) => fetch(c.req.url));
+GET /z gives[+]; GET /y gives[+]; same | app.get('/y', (c) => c.html('x')).get('/z', (c) => c.newResponse('x'));
+
+# The route behind it may do something else.
+? /x needs[+] gives[b +]; open /: NotRead | app.use(async (c, next) => { if (c.req.path === '/y') return c.json({ e: 1 }); await next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use(async (c, next) => { await next(); c.res = new Response('x'); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use(async (c, next) => { log(c.req.raw); await next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use(async (c, next) => { log(c); await next(); });
+POST /x needs[+] gives[b +] | app.use(async (c, next) => { c.json = mine; await next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use(async (c, next) => { c.env.outgoing.end('x'); await next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use(async (c, next) => { c.event.respondWith(new Response('x')); });
+? /x needs[+] gives[b +]; open /: Rewrites | app.use(async (c, next) => { return c.redirect('/v2' + c.req.path); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use(async (c, next) => { return fetch('http://other/' + c.req.path); });
+? /x needs[+] gives[b +]; open /: Rewrites | app.use(async (c, next) => { c.req.raw = new Request('x'); await next(); });
+? /x needs[+] gives[b] | app.use(methodOverride({ app })); import { methodOverride } from 'hono/method-override';
+? /x needs[+] gives[b +]; open /: NotRead | app.use(other()); import { other } from 'unknown';

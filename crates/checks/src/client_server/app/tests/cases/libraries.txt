@@ -1,0 +1,185 @@
+The libraries an app asks its server with, and names that only look like them. Every app stands below a line with its name. Its last file, `expected`, is what the map must say.
+
+=== every way axios is called
+--- a.ts
+import axios, { axios as named } from 'axios';
+axios.postForm('/api/a', { file }, { params: { p: 1 } });
+axios.putForm('/api/a', { file });
+axios.patchForm('/api/a', { file });
+axios.head('/api/a');
+axios.options('/api/a', { params: { q: 1 } });
+axios({ url: '/api/b', baseURL: '/v1' });
+named.get('/api/c');
+axios('/api/d', { method: 'delete', data: { x: 1 } });
+axios(settings);
+--- expected
+a.ts:2 POST /api/a sends[file] asks[p]
+a.ts:3 PUT /api/a sends[file]
+a.ts:4 PATCH /api/a sends[file]
+a.ts:5 HEAD /api/a
+a.ts:6 OPTIONS /api/a asks[q]
+a.ts:7 GET /v1/api/b
+a.ts:8 GET /api/c
+a.ts:9 DELETE /api/d sends[x]
+a.ts:10 GET run time asks[+]
+written a.ts:7 /v1
+
+=== clients a page or a framework puts there without an import
+--- a.ts
+axios.get('/api/a');
+$fetch('/api/b', { method: 'POST', body: { a: 1 } });
+useFetch('/api/c');
+ky.get('/api/d');
+--- expected
+a.ts:1 GET /api/a
+a.ts:2 POST /api/b sends[a]
+written a.ts:3 /api/c
+written a.ts:4 /api/d
+
+=== ofetch and its other forms
+--- a.ts
+import { ofetch, $fetch as f2 } from 'ofetch';
+export async function a() { const r = await ofetch.raw('/api/a', { query: { q: 1 } }); r.data.b; r._data.x; }
+export async function b() { const r = await ofetch('/api/a', { method: 'PATCH', body: { z: 1 } }); r.c; }
+f2.native('/api/n');
+f2.create({ baseURL: '/v2' })('/api/x');
+--- expected
+a.ts:2 GET /api/a asks[q] reads[b x]
+a.ts:3 PATCH /api/a sends[z] reads[c]
+a.ts:4 GET /api/n
+a.ts:5 GET /v2/api/x
+
+=== names a library does not have
+--- a.ts
+import { got as g, $fetch as x, axios as y } from 'ofetch';
+import { ofetch } from 'got';
+import { ky } from 'axios';
+import { Request as R, request } from 'undici';
+g('/api/a'); y('/api/b'); ofetch('/api/c'); ky('/api/d'); request('/api/e');
+--- expected
+written a.ts:5 /api/a
+written a.ts:5 /api/b
+written a.ts:5 /api/c
+written a.ts:5 /api/d
+written a.ts:5 /api/e
+
+=== ky, its instances and their bases
+--- a.ts
+import ky from 'ky';
+const api = ky.create({ prefixUrl: '/v1' });
+const more = api.extend({ timeout: 1 });
+api.post('a', { json: { q: 1 }, searchParams: { p: 1 } });
+more.get('b');
+api.retry('c'); api.stop;
+const re = ky.create({ baseUrl: 'https://api.example.com/v1/' });
+re.get('/b'); re.get('b');
+ky.other('/d');
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[+]
+a.ts:5 ? changed sends[+] asks[+] reads[+]
+a.ts:8 ? changed sends[+] asks[+] reads[+]
+a.ts:8 ? changed sends[+] asks[+] reads[+]
+
+=== got and what it cannot do
+--- a.ts
+import got, { got as named } from 'got';
+const api = got.extend({ prefixUrl: 'https://api.example.com/v1' });
+api.post('orders', { json: { a: 1 } }); 
+named.put('https://api.example.com/x', { form: { b: 1 }, searchParams: { c: 1 } });
+got.stream('https://api.example.com/x');
+got.paginate('https://api.example.com/x');
+got.create({ prefixUrl: '/x' }).get('/y');
+--- expected
+a.ts:3 ? changed sends[+] asks[+] reads[+]
+a.ts:4 ? changed sends[+] asks[+] reads[+]
+
+=== packages that bring a fetch, and names in them that are none
+--- a.ts
+import a from 'cross-fetch'; import b from 'isomorphic-fetch'; import { fetch as c } from 'undici'; import { fetch as d } from 'expo/fetch'; import { fetch as e } from '@tauri-apps/plugin-http'; import { Agent } from 'undici'; import ky from 'ky-universal';
+a('/a'); b('/b'); c('/c'); d('/d'); e('/e'); Agent('/f'); ky('/g');
+--- expected
+a.ts:2 GET /a
+a.ts:2 GET /b
+a.ts:2 GET /c
+a.ts:2 GET /d
+a.ts:2 GET /e
+a.ts:2 GET /g
+
+=== a fetch of the page and one of the app
+--- a.ts
+window.fetch('/a'); globalThis.fetch('/b'); self.fetch('/c'); global.fetch('/d'); store.fetch('/e');
+--- expected
+a.ts:1 GET /a
+a.ts:1 GET /b
+a.ts:1 GET /c
+a.ts:1 GET /d
+
+=== functions of Supabase and what only looks like them
+--- a.ts
+const { data } = await supabase.functions.invoke('send', { body: { a: 1 }, method: 'PUT' });
+data.b;
+supabase.other.invoke('x'); supabase.functions.call('y'); invoke('z');
+supabase.functions.invoke(`one/${id}`);
+--- expected
+a.ts:1 PUT [function]/send sends[a] reads[b]
+a.ts:4 POST [function]/one/{value}
+
+=== arguments that are not shown
+--- a.ts
+import axios from 'axios';
+axios.post('/a', ...rest);
+axios.post('/b', { x: 1 }, ...rest);
+axios.get('/c', ...rest);
+axios.get(...rest);
+fetch('/d', ...rest);
+--- expected
+a.ts:2 POST run time sends[+] asks[+] reads[+]
+a.ts:3 POST run time sends[+] asks[+] reads[+]
+a.ts:4 GET run time sends[+] asks[+] reads[+]
+a.ts:5 GET run time sends[+] asks[+] reads[+]
+a.ts:6 ? /d sends[+]
+
+=== where the method comes from
+--- a.ts
+fetch('/a', { method: 'post' });
+fetch('/b', { method: verb.toUpperCase() });
+const send = (method) => fetch('/c', { method: method.toUpperCase() });
+send('put');
+const go = (m, body) => fetch('/d', { method: m, body: JSON.stringify(body) });
+go('patch', { z: 1 });
+go(undefined, { z: 1 });
+const m2 = 'delete'; fetch('/e', { method: m2 });
+--- expected
+a.ts:1 POST /a
+a.ts:2 ? /b
+a.ts:4 PUT /c through a.ts:3
+a.ts:6 PATCH /d sends[+] through a.ts:5
+a.ts:7 GET /d sends[+] through a.ts:5
+a.ts:8 DELETE /e
+
+=== a request that is made first
+--- a.ts
+const r = new Request('/a', { method: 'PUT', body: JSON.stringify({ a: 1 }) });
+fetch(r); fetch(r, { method: 'POST' });
+fetch(new Request(new Request('/b', { method: 'DELETE' })));
+fetch(new Other('/c', { method: 'PUT' }));
+fetch(Request('/c'));
+--- expected
+a.ts:2 PUT /a sends[a]
+a.ts:2 POST /a sends[a]
+a.ts:3 DELETE /b
+a.ts:4 GET run time asks[+]
+a.ts:5 GET run time asks[+]
+
+=== a base that a caller gives
+--- a.ts
+import axios from 'axios';
+const at = (baseURL) => axios.get('/orders', { baseURL });
+at('/v1'); at('https://shop.example.com');
+const none = (o) => axios.get('/orders', { baseURL: undefined });
+none();
+--- expected
+a.ts:3 GET /v1/orders through a.ts:2
+a.ts:3 GET [//shop.example.com]/orders through a.ts:2
+a.ts:4 GET /orders
+written a.ts:3 /v1

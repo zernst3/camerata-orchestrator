@@ -1,0 +1,294 @@
+What is set for a client before it is used. Every app stands below a line with its name. Its last file, `expected`, is what the map must say.
+
+=== what is asked of axios and is no request
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+const id = api.interceptors.request.use((c) => { c.headers.a = 1; return c; });
+api.interceptors.request.eject(id); api.interceptors.response.clear();
+api.post('/a', { x: 1 });
+axios.CancelToken.source(); axios.HttpStatusCode.Ok;
+--- expected
+a.ts:5 POST /v1/a sends[x]
+
+=== hooks for requests that are put there by hand
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.request.handlers = [];
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[b]
+
+=== the hooks for answers go to other code
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+setup(api.interceptors.response);
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[+]
+
+=== all hooks go to other code
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+setup(api.interceptors);
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[+]
+
+=== a hook for requests that gives nothing back
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.request.use((c) => { log(c.url); });
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[b]
+
+=== a hook for answers that gives nothing back
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.response.use((c) => { log(c); });
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[+]
+
+=== headers that are set for all requests say nothing about a field
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.defaults.headers.common['Authorization'] = 'x';
+api.defaults.headers.common = {};
+Object.assign(api.defaults.headers, { a: 1 });
+api.defaults.headers.hasOwnProperty('a');
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:7 POST /v1/a sends[x] reads[b]
+
+=== the defaults go to other code
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+setup(api.defaults);
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[+]
+
+=== one more function that changes what is sent
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.defaults.hasOwnProperty('x');
+api.defaults.transformRequest.push((d) => pack(d));
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:5 POST /v1/a sends[+] reads[b]
+
+=== defaults that are merged by a function
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.defaults.merge({ baseURL: '/v2' });
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[+]
+written a.ts:3 /v2
+
+=== the functions for answers go to other code
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+setup(api.defaults.transformResponse);
+setup(api.defaults.baseURL);
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:5 POST /v1/a sends[x] reads[+]
+
+=== the base is only read
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+setup(api.defaults.baseURL);
+export const f = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[b]
+
+=== a method that the code names while it runs
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api[method]('/a');
+api.get('/b');
+--- expected
+a.ts:4 GET /v1/b
+
+=== a part of a client that the code names while it runs
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api[part].request.use(x);
+api.get('/b');
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[+]
+
+=== a function of every client is replaced
+--- a.ts
+import axios from 'axios';
+axios.Axios.prototype.request = mine;
+axios.get('/b');
+--- expected
+a.ts:3 ? changed sends[+] asks[+] reads[+]
+
+=== a function of one client is replaced
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.get = mine;
+api.get('/b');
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[+]
+
+=== a client gets a part axios does not know
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.label = 'main';
+api.get('/b');
+--- expected
+a.ts:4 GET /v1/b
+
+=== a base for all, set in another file
+--- a.ts
+axios.defaults.baseURL = '/v1';
+--- b.ts
+axios.get('/a');
+--- expected
+b.ts:1 GET run time asks[+]
+
+=== a hook for all, set in another file
+--- a.ts
+axios.interceptors.request.use((c) => { c.url = '/x' + c.url; return c; });
+--- b.ts
+axios.get('/a');
+--- expected
+b.ts:1 GET changed asks[+]
+
+=== a base that is set after the client is made
+--- a.ts
+import axios from 'axios';
+const api = axios.create();
+api.defaults.baseURL = '/v1';
+api.get('/b');
+--- expected
+a.ts:4 GET /v1/b
+
+=== two bases, one of them holds
+--- a.ts
+import axios from 'axios';
+const api = axios.create();
+if (x) api.defaults.baseURL = '/v1'; else api.defaults.baseURL = '/v2';
+api.get('/b');
+--- expected
+a.ts:4 GET run time asks[+]
+
+=== a base that a function sets when it is called
+--- a.ts
+import axios from 'axios';
+const api = axios.create();
+export function start(url) { api.defaults.baseURL = url; }
+api.get('/b');
+--- expected
+a.ts:4 GET run time asks[+]
+
+=== a client takes the base that is set for all
+--- a.ts
+import axios from 'axios';
+axios.defaults.baseURL = '/v1';
+const api = axios.create({ timeout: 1 });
+api.get('/b');
+axios.get('/c');
+--- expected
+a.ts:4 GET run time asks[+]
+a.ts:5 GET /v1/c
+
+=== a client made from another keeps its base
+--- a.ts
+import ky from 'ky';
+const a = ky.create({ prefixUrl: '/v1' });
+const b = a.extend({ timeout: 2 });
+const c = b.extend({ timeout: 2 });
+a.get('x'); b.get('x'); c.get('x');
+--- expected
+a.ts:5 GET /v1/x
+a.ts:5 GET /v1/x
+
+=== the bases of ky, with and without a slash
+--- a.ts
+import ky from 'ky';
+const re = ky.create({ baseUrl: 'https://api.example.com/v1/' });
+re.get('/b'); re.get('b');
+const api = ky.create({ prefix: '/v1' }); api.post('a', { json: { q: 1 }, searchParams: { p: 1 } }); ky.isHTTPError(e); 
+const l = ky.create({ baseUrl: '/v1/' }); l.get('/b'); l.get('b');
+--- expected
+a.ts:3 GET [//api.example.com]/b
+a.ts:3 GET [//api.example.com]/v1/b
+a.ts:4 POST /v1/a sends[q] asks[p]
+a.ts:5 GET /b
+a.ts:5 GET /v1/b
+
+=== got with a base and with a whole address
+--- a.ts
+import got, { got as named } from 'got';
+const api = got.extend({ prefixUrl: 'https://api.example.com/v1' });
+api.post('orders', { json: { a: 1 } }); 
+named.put('https://api.example.com/x', { form: { b: 1 }, searchParams: { c: 1 } });
+got.stream('https://api.example.com/x');
+--- expected
+a.ts:3 POST [//api.example.com]/v1/orders sends[a]
+a.ts:4 PUT [//api.example.com]/x sends[b] asks[c]
+
+=== a method in the settings of a client
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1', method: 'POST' });
+api('/a'); api({ url: '/b' }); api.request({ url: '/c', method: 'PUT' }); api.get('/d');
+--- expected
+a.ts:3 POST /v1/a
+a.ts:3 POST /v1/b
+a.ts:3 PUT /v1/c
+a.ts:3 GET /v1/d
+
+=== a query in the settings of a client
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1', params: { key: 1 } });
+api.get('/a'); api.get('/b', { params: { x: 1 } });
+--- expected
+a.ts:3 GET /v1/a asks[key]
+a.ts:3 GET /v1/b asks[key x]
+
+=== settings that are spread before and after the base
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ ...shared, baseURL: '/v1' });
+api.get('/a');
+const two = axios.create({ baseURL: '/v1', ...shared });
+two.get('/a');
+--- expected
+a.ts:3 GET /v1/a sends[+] asks[+] reads[+]
+a.ts:5 GET run time sends[+] asks[+] reads[+]
+written a.ts:4 /v1
+
+=== a base that is a setting
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: process.env.NEXT_PUBLIC_API });
+api.get('/a'); api.get('a/b'); api.get(''); api.get('/');
+--- expected
+a.ts:3 GET [NEXT_PUBLIC_API]/a
+a.ts:3 GET [NEXT_PUBLIC_API]/a/b
+a.ts:3 GET run time asks[+]
+a.ts:3 GET run time asks[+]

@@ -1,0 +1,39 @@
+What the map says of one line of code, and the code. `asks[+]` says that the query may hold more than what is named.
+
+GET [local:3001]/v1/a asks[+] | const u = new URL('/v1/a', 'http://localhost:3001'); fetch(u);
+GET changed asks[+]; written /v1/a | const u = new URL('/v1/a', 'http://localhost:3001'); u.pathname = '/v1/b'; fetch(u);
+GET [local:3001]/v1/a asks[+] | const u = new URL('/v1/a', 'http://localhost:3001'); u.searchParams.set('q', 1); fetch(u);
+GET [local:3001]/v1/a asks[+] | const u = new URL('/v1/a', 'http://localhost:3001'); u.search = 'q=1'; fetch(u);
+GET changed asks[+]; written /v1/a | const u = new URL('/v1/a', 'http://localhost:3001'); u.port = '3'; fetch(u);
+GET changed asks[+]; written /v1/a | const u = new URL('/v1/a', 'http://localhost:3001'); change(u); fetch(u);
+GET run time asks[+]; GET [local:3001]/v1/a asks[+]; GET run time asks[+] | const u = new URL('/v1/a', 'http://localhost:3001'); fetch(u.href); fetch(u.toString()); fetch(u.pathname);
+GET /v1/a; GET /v1/a/1; GET run time asks[+]; GET run time asks[+] | const P = { list: '/v1/a', one: (id) => `/v1/a/${id}` }; fetch(P.list); fetch(P.one(1)); fetch(P['list']); fetch(P[k]);
+GET run time asks[+]; written /v1/a | const P = { list: '/v1/a' }; P.list = '/v1/b'; fetch(P.list);
+GET /v1/a | const P = { list: '/v1/a' }; P.other = '/v1/b'; fetch(P.list);
+GET run time asks[+]; written /v1/a | const P = { list: '/v1/a' }; change(P); fetch(P.list);
+GET /v1/a | const P = { list: '/v1/a' } as const; change(P); fetch(P.list);
+GET run time asks[+]; written /v1/a | const P = { a: { list: '/v1/a' } }; P.a.list = '/v1/b'; fetch(P.a.list);
+GET /v1/a | const P = { a: { list: '/v1/a' } }; P.b = 1; fetch(P.a.list);
+GET run time asks[+]; GET run time asks[+] reads[+]; GET run time asks[+]; written /v1/a; written /v1/b | const L = ['/v1/a', '/v1/b']; fetch(L[0]); L.forEach((x) => fetch(x)); for (const x of L) fetch(x);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; if (x) p = '/v1/b'; fetch(p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; if (x) p += '/b'; fetch(p);
+GET /v1/a; written /v1/b | enum P { A = '/v1/a', B = '/v1/b' } fetch(P.A);
+GET /v1/a; GET /v1/b | class P { static readonly A = '/v1/a'; b = '/v1/b'; go() { fetch(P.A); fetch(this.b); } }
+GET run time asks[+]; written /v1/b | class P { b = '/v1/b'; set() { this.b = x; } go() { fetch(this.b); } }
+GET /v1/a/{value}; GET /v1/a-b; GET /v1/a/b | fetch(['/v1', 'a', id].join('/')); fetch('/v1/' + ['a', 'b'].join('-')); fetch('/v1/a'.concat('/b'));
+GET /v1/a or /v1/b; GET run time or /v1/a asks[+]; GET run time or /v1/b asks[+]; GET /v1/c | fetch(x ? '/v1/a' : '/v1/b'); fetch(x || '/v1/a'); fetch(x ?? '/v1/b'); fetch(x && '/v1/c');
+GET /v1/a asks[x y]; GET /v1/a asks[q r]; GET /v1/a asks[+]; GET /v1/a asks[q r]; GET /v1/a asks[q] | fetch('/v1/a?x=1&y=2#z'); fetch(`/v1/a?${new URLSearchParams({ q, r: 1 })}`); fetch('/v1/a?' + new URLSearchParams(x)); fetch(`/v1/a?q=${q}&r=1`); fetch(`/v1/a${q ? `?q=${q}` : ''}`);
+GET /v1/{value}/x; GET /v1/{value}; GET /v1/a{value} asks[+]; GET /v1/a-{value}/b; GET /v1/{value}/c; GET /v1/{value}/{value} | fetch(`/v1/${encodeURIComponent(id)}/x`); fetch(`/v1/${String(id)}`); fetch(`/v1/a${id}`); fetch(`/v1/a-${id}/b`); fetch(`/v1/${a}${b}/c`); fetch(`/v1/${a}/${b}`);
+GET /v1/a; GET run time asks[+]; GET run time asks[+]; GET run time asks[+]; GET run time asks[+] | fetch(String('/v1/a')); fetch('/v1/A'.toLowerCase()); fetch('/v1/a/'.replace(/x$/, '')); fetch('/v1/:id'.replace(':id', id)); fetch('  /v1/a '.trim());
+GET /v1/a; GET /v1/{value}; GET /v1{value} asks[+] | const go = (p) => fetch('/v1' + p); go('/a'); go(`/${id}`); go(x);
+GET /v1/a; POST /v1/b; ? /v1/c | function go(p, m = 'GET') { return fetch(`/v1${p}`, { method: m }); } go('/a'); go('/b', 'POST'); go('/c', m);
+GET /v1/a sends[+]; PUT /v1/b sends[+]; ? /v1/c sends[+] | const go = (p, { method = 'GET', body } = {}) => fetch('/v1' + p, { method, body: JSON.stringify(body) }); go('/a'); go('/b', { method: 'PUT', body: { x: 1 } }); go('/c', o);
+GET /v1/a; PATCH /v1/b; PUT /v1/c sends[+] | const go = (p, o) => fetch('/v1' + p, { ...o, headers: h }); go('/a'); go('/b', { method: 'PATCH' }); go('/c', { ...o, method: 'PUT' });
+PUT /v1{value} asks[+] | const go = (p, o) => { if (o.x) p = p + '/x'; return fetch('/v1' + p, o); }; go('/a', { method: 'PUT' });
+GET run time asks[+] reads[+]; written /v1 | const one = (p) => two('/v1' + p); const two = (p) => three(p); const three = (p) => four(p); const four = (p) => five(p); const five = (p) => fetch(p); one('/a');
+GET /x{value} asks[+] reads[+]; GET /a | const go = (p) => go('/x' + p) || fetch(p); go('/a');
+GET /v1/a | export const get = (p) => fetch(p); get('/v1/a');
+GET /v1{value} asks[+] reads[+]; POST /v1{value} sends[+] asks[+] reads[+]; GET /v1/a | const api = { get: (p) => fetch('/v1' + p), post(p, b) { return this.send(p, b); }, send(p, b) { return fetch('/v1' + p, { method: 'POST', body: b }); } }; api.get('/a'); api.post('/b', { x: 1 });
+GET [a.ts:this.base]/a; GET [a.ts:this.base]/b; written /v1; written /v2 | class Api { constructor(private base) {} get(p) { return fetch(this.base + p); } } new Api('/v1').get('/a'); const b = new Api('/v2'); b.get('/b');
+GET /v1/a | class Base { get(p) { return fetch('/v1' + p); } } class Api extends Base { list() { return this.get('/a'); } } new Api().list();
+GET run time asks[+]; GET run time asks[+]; written /v1/a; written /v1/a | fetch(String.raw`/v1/a`); fetch(tag`/v1/a`);

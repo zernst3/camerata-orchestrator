@@ -2,6 +2,7 @@
 //! not be: the same words in code that makes no request, or a value the code does not show.
 
 mod bounds;
+pub(in crate::client_server) mod cases;
 mod clients;
 mod escapes;
 mod every_step;
