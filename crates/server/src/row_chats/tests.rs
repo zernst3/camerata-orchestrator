@@ -323,6 +323,59 @@ async fn after_another_inspection_a_conversation_stays_with_its_finding() {
     );
 }
 
+/// The key counts equal lines of a file from the top. When their number changed, the conversation
+/// is still shown at the row with its key, with the line it was asked about.
+#[tokio::test]
+async fn when_the_number_of_equal_lines_changed_the_line_asked_about_is_said() {
+    const TEN: Row = ("SEC-1", "src/a.rs", 10, "query(input);");
+    const FIFTY: Row = ("SEC-1", "src/a.rs", 50, "query(input);");
+    let rig = rig();
+    let place = |opened: &Value| {
+        let place = &opened["place"];
+        (
+            place["row"]["line"].clone(),
+            place["other_place_than"].clone(),
+        )
+    };
+    rig.inspect(2, &[TEN, FIFTY]);
+    let keys = |rig: &Rig| -> Vec<String> {
+        let latest = rig.state.inspections.latest(&rig.pid).expect("recorded");
+        let mut rows = latest.report.findings;
+        rows.sort_by_key(|f| f.line);
+        rows.into_iter().map(|f| f.site_key).collect()
+    };
+    let two = keys(&rig);
+    let on_ten = rig
+        .ask(&two[0], &Value::Null, "Is the one in 10 reachable?")
+        .await;
+    let on_fifty = rig.ask(&two[1], &Value::Null, "Is the one in 50?").await;
+    assert_eq!(place(&rig.open(&two[0]).await), (json!(10), Value::Null));
+
+    // The same number: they moved, and nothing is said.
+    let moved = |(rule, path, line, code): Row<'static>, by: usize| (rule, path, line + by, code);
+    rig.inspect(3, &[moved(TEN, 2), moved(FIFTY, 2)]);
+    assert_eq!(place(&rig.open(&two[1]).await), (json!(52), Value::Null));
+
+    // The first one is fixed. What is in line 40 now was in line 50.
+    rig.inspect(4, &[("SEC-1", "src/a.rs", 40, "query(input);")]);
+    let one = keys(&rig);
+    let opened = rig.open(&one[0]).await;
+    assert_eq!(opened["chat"]["id"], on_ten["chat"]);
+    assert_eq!(place(&opened), (json!(40), json!(10)));
+
+    // A third one stands above both.
+    let new = ("SEC-1", "src/a.rs", 5, "query(input);");
+    rig.inspect(5, &[new, moved(TEN, 5), moved(FIFTY, 5)]);
+    let three = keys(&rig);
+    let opened = rig.open(&three[1]).await;
+    assert_eq!(opened["chat"]["id"], on_fifty["chat"]);
+    assert_eq!(place(&opened), (json!(15), json!(50)));
+
+    // Asked again, the conversation is about the row it stands at.
+    rig.ask(&three[1], &on_fifty["chat"], "And this one?").await;
+    assert_eq!(place(&rig.open(&three[1]).await), (json!(15), Value::Null));
+}
+
 #[tokio::test]
 async fn a_row_started_afresh_opens_its_newest_conversation_and_one_can_be_deleted() {
     let rig = rig();
@@ -377,10 +430,8 @@ async fn a_project_being_deleted_takes_no_late_answer() {
     let rig = rig();
     let keys = rig.inspect(2, &[A]);
     let asked = rig.ask(&keys[0], &Value::Null, "Is A reachable?").await;
-    let deleting = rig.state.source_ops.begin_deleting(&rig.pid);
-    let _deleting = deleting.expect("not yet marked");
+    let _closed = rig.state.row_chats.close(&rig.pid);
     std::fs::remove_file(rig.file()).expect("the deletion removes it");
-    rig.state.row_chats.forget_project(&rig.pid);
     let (status, body) = rig.answer(&asked, "A is not.").await;
     assert_eq!(
         (status, &body["code"]),

@@ -2,7 +2,7 @@
 //! the model, on both backends. No model runs.
 
 use super::tests_token_use::finding_text_of;
-use super::tests_token_use::rig::*;
+use super::tests_token_use::rig_tests::*;
 use super::*;
 use camerata_api_types::chat_look_up::{LookUp, LookedUp, NamedPlace};
 use camerata_server::inspections::{InspectionEntry, InspectionKind};

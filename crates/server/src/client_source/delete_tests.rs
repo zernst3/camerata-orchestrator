@@ -1266,7 +1266,25 @@ async fn other_projects_scan_cache_slices_for_the_same_repo_are_disclosed_only_w
         .create("Other", vec![REPO.to_string()])
         .unwrap();
     fx.state.scan_cache.put(&other.id, manifest_for(&[REPO]));
-    // A third project lists the repo but holds no cache for it: not mentioned.
+    // One holds a chat conversation about a finding in it.
+    let talked = fx
+        .state
+        .projects
+        .create("Talked", vec![REPO.to_string()])
+        .unwrap();
+    let asked = crate::row_chats::NewQuestion {
+        chat: None,
+        again: None,
+        row: camerata_api_types::row_chat::ChatRow {
+            repo: REPO.to_string(),
+            ..camerata_api_types::row_chat::ChatRow::default()
+        },
+        question: "Is it reachable?",
+        inspection: "insp-1",
+        now: "2026-12-01T10:00:00Z",
+    };
+    fx.state.row_chats.ask(&talked.id, asked).unwrap();
+    // A third project lists the repo but holds nothing for it: not mentioned.
     let quiet = fx
         .state
         .projects
@@ -1281,7 +1299,7 @@ async fn other_projects_scan_cache_slices_for_the_same_repo_are_disclosed_only_w
         .iter()
         .find(|r| r.contains(OTHER_PROJECTS))
         .unwrap();
-    assert!(sentence.contains("Other"), "{sentence}");
+    assert!(sentence.contains("(Other, Talked)"), "{sentence}");
     assert!(!sentence.contains(&quiet.name), "{sentence}");
     // The other project's cache is indeed still there.
     assert!(fx.state.scan_cache.get(&other.id).is_some());

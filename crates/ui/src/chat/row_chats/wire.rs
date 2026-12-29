@@ -15,9 +15,10 @@ pub(crate) struct Refused {
 }
 
 impl Refused {
-    /// The conversation or the question was deleted meanwhile.
+    /// The conversation or the question was deleted meanwhile, or the project with all of them.
     pub(crate) fn is_gone(&self) -> bool {
-        self.code == "no_such_chat" || self.code == "no_such_question"
+        let gone = ["no_such_chat", "no_such_question", "no_such_project"];
+        gone.contains(&self.code.as_str())
     }
 
     /// The question cannot be kept, which is no reason not to ask it.

@@ -15,8 +15,8 @@ use super::places::{chat_row, finding_of, place, place_of, Latest};
 use super::{NewQuestion, RowChatError};
 use crate::AppState;
 
-const GONE_ROW: &str = "The latest inspection has no such row any more, so no further question \
-                        can be asked about it.";
+const GONE_ROW: &str = "This row could not be found again in the latest inspection, so no \
+                        further question can be asked about it.";
 
 fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     let body = serde_json::json!({ "ok": false, "code": code, "message": message });
@@ -28,6 +28,7 @@ impl IntoResponse for RowChatError {
         let (status, code) = match &self {
             Self::Unreadable(_) => (StatusCode::INTERNAL_SERVER_ERROR, "chats_not_read"),
             Self::NotSaved(_) => (StatusCode::INTERNAL_SERVER_ERROR, "chat_not_saved"),
+            Self::Closed => (StatusCode::CONFLICT, "being_deleted"),
             Self::NoSuchChat => (StatusCode::NOT_FOUND, "no_such_chat"),
             Self::NoSuchQuestion => (StatusCode::NOT_FOUND, "no_such_question"),
         };
@@ -44,16 +45,6 @@ fn known(state: &AppState, project: &str) -> Result<(), Response> {
             "no_such_project",
             "There is no such project.",
         )),
-    }
-}
-
-/// A project that is being deleted takes no more writes: one would bring its file back.
-#[allow(clippy::result_large_err)]
-fn writable(state: &AppState, project: &str) -> Result<(), Response> {
-    known(state, project)?;
-    match state.source_ops.deleting_refusal(project) {
-        Some(why) => Err(refusal(StatusCode::CONFLICT, "being_deleted", &why)),
-        None => Ok(()),
     }
 }
 
@@ -148,7 +139,7 @@ pub(crate) async fn ask_route(
     Path(id): Path<String>,
     Json(req): Json<AskRowChat>,
 ) -> Response {
-    if let Err(r) = writable(&state, &id) {
+    if let Err(r) = known(&state, &id) {
         return r;
     }
     if req.question.trim().is_empty() {
@@ -171,9 +162,10 @@ pub(crate) async fn ask_route(
             },
         },
     };
-    let Some(row) = on.map(chat_row) else {
+    let Some(mut row) = on.map(chat_row) else {
         return refusal(StatusCode::CONFLICT, "no_such_row", GONE_ROW);
     };
+    row.places = state.inspections.places_of(&id, &latest.id, &row.key);
     let kept = state.row_chats.ask(
         &id,
         NewQuestion {
@@ -203,7 +195,7 @@ pub(crate) async fn answer_route(
     Path((id, chat)): Path<(String, ChatId)>,
     Json(req): Json<AnswerRowChat>,
 ) -> Response {
-    if let Err(r) = writable(&state, &id) {
+    if let Err(r) = known(&state, &id) {
         return r;
     }
     done(
@@ -218,7 +210,7 @@ pub(crate) async fn delete_route(
     State(state): State<AppState>,
     Path((id, chat)): Path<(String, ChatId)>,
 ) -> Response {
-    if let Err(r) = writable(&state, &id) {
+    if let Err(r) = known(&state, &id) {
         return r;
     }
     done(state.row_chats.delete(&id, &chat))

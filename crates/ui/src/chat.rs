@@ -80,7 +80,7 @@ pub(crate) use row_chats::marks::{
     provide_row_chats, use_chat_door, use_chat_door_view, use_row_chat_marks, use_row_chats_of,
     words, ChatDoor, RowChatMarks,
 };
-use row_chats::send::{GeneralChat, Question, RowQuestion};
+use row_chats::send::{GeneralChat, RowQuestion};
 #[cfg(test)]
 pub(crate) use row_chats::view::mark;
 use row_chats::view::{
@@ -344,6 +344,15 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         let kept = desk.write().show_general(draft.peek().clone());
         draft.set(kept);
     };
+    let deleted = marks.deleted_source();
+    use_effect(move || {
+        let Some((project, repo)) = deleted.read().clone() else {
+            return;
+        };
+        if desk.write().drop_repo(&project, &repo) {
+            to_general();
+        }
+    });
     // A new ask ("Ask about this finding" on a row, #454) opens the panel on that row's own
     // conversation. The last one is kept by its row and which ask it is, so a re-render is none.
     let mut last_injected_finding = use_signal(|| Option::<String>::None);
@@ -472,7 +481,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             // The ask stays spent: coming back to the project does not re-open it. An answer on
             // its way about a row is still kept with the row.
             to_general();
-            desk.write().clear();
+            desk.write().leave_project();
             draft.set(String::new());
             marks.open("");
             if let Some(mut door) = row_door {
@@ -549,6 +558,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                     marks,
                     talk: talk.no,
                     again,
+                    toasts,
                 };
                 spawn(row.send(folder, question, read_on.clone()))
             }
@@ -902,6 +912,7 @@ fn strip_row(talk: Option<&Talk>, finding: Option<&FindingContext>) -> Option<Ch
         repo: f.repo.clone(),
         path: f.path.clone(),
         line: f.line,
+        places: None,
     })
 }
 

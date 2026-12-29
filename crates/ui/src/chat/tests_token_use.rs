@@ -6,9 +6,9 @@ use super::*;
 
 mod cost;
 mod guards;
-pub(super) mod rig;
+pub(super) mod rig_tests;
 use cost::*;
-use rig::*;
+use rig_tests::{self as rig, *};
 
 fn router_of(sent: &[Sent]) -> &Sent {
     sent.iter().find(|s| s.is_router()).expect("a router call")

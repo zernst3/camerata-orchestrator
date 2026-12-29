@@ -45,6 +45,8 @@ pub enum PurgedKind {
     /// The list of Claude Code sessions a call kept on disk as it was made (#889), removed once
     /// the sessions it names are.
     ModelSessionList,
+    /// The project's chat conversations about rows of this repository.
+    RowChats,
     InMemory,
 }
 
@@ -63,6 +65,7 @@ impl PurgedKind {
             PurgedKind::UntraceableCopy => "untraceable copies",
             PurgedKind::ModelSessionFile => "model session file",
             PurgedKind::ModelSessionList => "model session list",
+            PurgedKind::RowChats => "chat conversations about its findings",
             PurgedKind::InMemory => "in-memory copy",
         }
     }
@@ -226,12 +229,13 @@ hand (~/.claude/projects).";
 pub const RESIDUAL_MOVED_CHECKOUT: &str = "The CLI's scan cache and ledger are keyed by the \
 checkout's path and were removed for the path deleted here only; if this checkout was ever moved \
 or renamed, files left under its old path were not removed.";
-/// Residual sentence: present when another project lists the repo and holds a scan cache for it.
+/// Residual sentence: present when another project lists the repo and holds a scan cache for it or
+/// a chat conversation about one of its findings.
 /// `{}` is the comma-separated project names.
 pub fn residual_other_projects(names: &[String]) -> String {
     format!(
         "Other projects on this machine also list this repository ({}); their incremental-scan \
-         caches for it were not removed.",
+         caches and chat conversations for it were not removed.",
         names.join(", ")
     )
 }

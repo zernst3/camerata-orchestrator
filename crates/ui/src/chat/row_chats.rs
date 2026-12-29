@@ -20,6 +20,11 @@ pub(super) mod wire;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct TalkId(u64);
 
+/// What the model is told after the last answer from before the latest inspection. The person sees
+/// a line there.
+const ABOUT_AN_EARLIER_ONE: &str =
+    "\n\n(Note from the app: The answers above were about an earlier inspection.)";
+
 /// One question of a conversation, for as long as the chat is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct AskNo(u64);
@@ -89,23 +94,33 @@ impl Talk {
             sent: SentPieces::default(),
         };
         let row = FindingContext::of_row(&self.project, &self.row);
-        let answered = self
-            .asked
-            .iter()
-            .filter_map(|a| Some((a, a.answer.as_ref()?)));
-        answered
-            .flat_map(|(a, answer)| {
-                let reply = ChatHistoryTurn {
-                    summary: answer.summary.clone(),
-                    sent: SentPieces::new(Some(&row), answer.sent.clone()),
-                    ..turn("assistant", &answer.text)
-                };
-                [turn("user", &a.question), reply]
-            })
-            .collect()
+        let answered = |asked: &[Asked]| {
+            let answered = asked.iter().filter_map(|a| Some((a, a.answer.as_ref()?)));
+            answered
+                .flat_map(|(a, answer)| {
+                    let reply = ChatHistoryTurn {
+                        summary: answer.summary.clone(),
+                        sent: SentPieces::new(Some(&row), answer.sent.clone()),
+                        ..turn("assistant", &answer.text)
+                    };
+                    [turn("user", &a.question), reply]
+                })
+                .collect::<Vec<_>>()
+        };
+        let (earlier, now) = self.asked.split_at(self.held_earlier());
+        let mut history = answered(earlier);
+        if let Some(last) = history.last_mut() {
+            // In both, because an older turn goes along as its summary alone.
+            last.content.push_str(ABOUT_AN_EARLIER_ONE);
+            if let Some(summary) = &mut last.summary {
+                summary.push_str(ABOUT_AN_EARLIER_ONE);
+            }
+        }
+        history.extend(answered(now));
+        history
     }
 
-    /// Something of it is only here, not on disk.
+    /// Something of it is only here, not on disk or not yet.
     fn only_here(&self) -> bool {
         self.waiting() || self.asked.iter().any(|a| a.problem.is_some())
     }
@@ -197,8 +212,9 @@ impl Desk {
         }
         // Nothing was asked here yet, or it is read again: what stands in its compose box stays.
         let is_same = |t: &Talk| {
-            let empty = t.asked.is_empty() && t.project == project && t.row.key == key;
-            empty || (id.is_some() && t.id == id)
+            let empty = t.asked.is_empty() && t.row.key == key;
+            // Ids count from 1 in every project.
+            t.project == project && (empty || (id.is_some() && t.id == id))
         };
         let same = self.talks.iter().position(is_same);
         let draft = same.map(|i| self.talks.remove(i).draft);
@@ -245,6 +261,7 @@ impl Desk {
         talk.id = None;
         talk.asked.clear();
         talk.place.earlier = None;
+        talk.place.other_place_than = None;
         let fresh = talk.no;
         self.talks.push(talk);
         Some(fresh)
@@ -252,6 +269,18 @@ impl Desk {
 
     pub(super) fn drop_talk(&mut self, no: TalkId) {
         self.talks.retain(|t| t.no != no);
+    }
+
+    /// The source of `repo` was deleted: every conversation about its rows goes, a question on its
+    /// way included. The answer is whether one of them was on screen.
+    pub(super) fn drop_repo(&mut self, project: &str, repo: &str) -> bool {
+        let is_of = |t: &Talk| {
+            let unnamed = t.row.repo.is_empty();
+            t.project == project && (unnamed || t.row.repo.eq_ignore_ascii_case(repo))
+        };
+        let shown = self.shown().is_some_and(is_of);
+        self.talks.retain(|t| !is_of(t));
+        shown
     }
 
     /// A question is on its way. One asked again leaves its place.
@@ -285,19 +314,22 @@ impl Desk {
         talk.row = asked.row.clone();
         talk.place.row = Some(asked.row.clone());
         talk.place.inspection.clone_from(&asked.inspection);
+        // From here on the conversation is about this row.
+        talk.place.other_place_than = None;
         if let Some(a) = talk.asked.iter_mut().find(|a| a.no == ask) {
             a.kept = Some(asked.exchange.clone());
             a.inspection.clone_from(&asked.inspection);
         }
     }
 
-    /// Everything of the project that was open leaves the screen. Answers on their way are still
-    /// written to the questions they belong to.
-    pub(super) fn clear(&mut self) {
-        *self = Self {
-            next: self.next,
-            ..Self::default()
-        };
+    /// The project that was open is left: everything of it leaves the screen. What is only here
+    /// stays held, so a question that still waits for its answer is found again when the person
+    /// comes back, and so is what could not be saved.
+    pub(super) fn leave_project(&mut self) {
+        self.talks.retain(Talk::only_here);
+        self.shown = None;
+        self.general_draft.clear();
+        self.parked = false;
     }
 }
 

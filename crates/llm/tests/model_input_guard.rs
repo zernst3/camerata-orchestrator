@@ -247,7 +247,7 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "api."],
     ),
     (
-        "crates/ui/src/chat/tests_token_use/rig.rs",
+        "crates/ui/src/chat/tests_token_use/rig_tests.rs",
         "test module: points the chat at its own recording fake `claude` script and at a local \
          stand-in for the API; the requests go through the chat route and the transports, and the \
          file itself posts only settings to the test's own server",

@@ -735,11 +735,7 @@ async fn a_checkout_the_first_delete_could_not_remove_still_reads_failed_after_t
 
 /// The retry's outcome must never read clean while a session file is left.
 fn assert_clean(fx: &Fx, record: &super::records::DeletionRecord) {
-    assert!(
-        !super::delete::left_session_items(record),
-        "{:?}",
-        record.items
-    );
+    assert!(!super::delete::left_to_finish(record), "{:?}", record.items);
     assert!(!record.render_text().contains("NOT REMOVED"));
     let _ = fx;
 }
@@ -773,7 +769,7 @@ async fn a_session_the_retry_cannot_remove_and_the_record_never_listed_keeps_the
     assert!(!stuck.exists(), "the old stuck session is removed");
     assert!(new_file.exists(), "the new one could not be");
     assert!(partial, "{:?}", record.items);
-    assert!(super::delete::left_session_items(&record));
+    assert!(super::delete::left_to_finish(&record));
     assert!(record.render_text().contains("NOT REMOVED"));
 }
 

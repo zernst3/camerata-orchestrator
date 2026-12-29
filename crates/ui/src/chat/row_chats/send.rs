@@ -7,35 +7,21 @@ use dioxus::prelude::*;
 
 use super::super::{
     chat_reply_text, fetch_focused_finding, run_turn, store_summary, turns_to_history,
-    FindingContext, ModelChoice, SentPieces, Turn, TurnRun,
+    ChatHistoryTurn, FindingContext, Question, SentPieces, Turn, TurnRun,
 };
 use super::marks::RowChatMarks;
 use super::{wire, AskNo, Desk, TalkId};
+use crate::toast::{push_toast, Toast, ToastKind};
 
-/// What every question is sent with.
-pub(in crate::chat) struct Question {
-    pub text: String,
-    pub project_open: bool,
-    pub catalog: String,
-    pub choice: ModelChoice,
-    pub finding: Option<FindingContext>,
-}
-
-impl Question {
-    async fn run(self, folder: AppFolder, history: Vec<super::super::ChatHistoryTurn>) -> TurnRun {
-        // The Bombe is reserved for AI work: it runs while the assistant is thinking.
-        let _guard = crate::loading::LoadingGuard::new();
-        run_turn(
-            folder,
-            self.project_open,
-            self.catalog,
-            self.finding,
-            &self.text,
-            self.choice,
-            history,
-        )
-        .await
-    }
+async fn run(
+    folder: AppFolder,
+    question: Question,
+    of_project: Option<&str>,
+    history: Vec<ChatHistoryTurn>,
+) -> Result<TurnRun, String> {
+    // The Bombe is reserved for AI work: it runs while the assistant is thinking.
+    let _guard = crate::loading::LoadingGuard::new();
+    run_turn(folder, question, of_project, history).await
 }
 
 /// The general chat's transcript. `generation` counts how often it was cleared: a reply to a
@@ -69,11 +55,15 @@ impl GeneralChat {
         self.turns.write().push(turn("you", asked.clone()));
         self.sending.set(true);
         let sent_in = *self.generation.peek();
-        let run = question.run(folder, history).await;
+        let run = run(folder, question, None, history).await;
         if *self.generation.peek() != sent_in {
             return;
         }
         self.sending.set(false);
+        let run = match run {
+            Ok(run) => run,
+            Err(why) => return self.turns.write().push(turn("ai", why)),
+        };
         let reply = chat_reply_text(run.reply.clone());
         let at = self.turns.peek().len();
         self.turns.write().push(Turn {
@@ -98,6 +88,7 @@ pub(in crate::chat) struct RowQuestion {
     pub talk: TalkId,
     /// The unanswered question this one asks again.
     pub again: Option<AskNo>,
+    pub toasts: Signal<Vec<Toast>>,
 }
 
 impl RowQuestion {
@@ -107,10 +98,10 @@ impl RowQuestion {
     pub(in crate::chat) async fn send(
         mut self,
         folder: AppFolder,
-        mut question: Question,
+        question: Question,
         read_on: String,
     ) {
-        let (project, history, body) = {
+        let (project, body) = {
             let desk = self.desk.peek();
             let Some(talk) = desk.talk(self.talk) else {
                 return;
@@ -122,17 +113,18 @@ impl RowQuestion {
                 key: talk.row.key.clone(),
                 question: question.text.clone(),
             };
-            (talk.project.clone(), talk.history(), body)
+            (talk.project.clone(), body)
         };
-        let text = question.text.clone();
-        let asking = self.desk.write().asking(self.talk, &text, self.again);
+        let asking = self
+            .desk
+            .write()
+            .asking(self.talk, &question.text, self.again);
         let Some(ask) = asking else {
             return;
         };
         let kept = match wire::ask(&folder, &project, &body).await {
             Ok(kept) => {
                 self.desk.write().is_kept(self.talk, ask, &kept);
-                self.marks.read_again(&project).await;
                 Some(kept)
             }
             Err(e) if e.is_not_kept() => {
@@ -153,12 +145,48 @@ impl RowQuestion {
                 return;
             }
         };
-        if let Some(why) = refocus(&project, &mut question, &read_on, kept.as_ref()).await {
+        if self.desk.peek().talk(self.talk).is_none() {
+            // Deleted while the question was being saved, when it had no name to be deleted by.
+            if let Some(kept) = kept {
+                self.undo(&folder, &project, &kept).await;
+            }
+            return;
+        }
+        let list = async {
+            if kept.is_some() {
+                self.marks.read_again(&project).await;
+            }
+        };
+        let answer = self.ask(folder, &project, ask, kept.as_ref(), question, &read_on);
+        tokio::join!(list, answer);
+    }
+
+    /// Ask the question that stands under `ask` and keep its answer.
+    async fn ask(
+        mut self,
+        folder: AppFolder,
+        project: &str,
+        ask: AskNo,
+        kept: Option<&AskedRowChat>,
+        mut question: Question,
+        read_on: &str,
+    ) {
+        if let Some(why) = refocus(project, &mut question, read_on, kept).await {
             let why = format!("The finding could not be read ({why}), so nothing was asked.");
             self.stop(ask, why);
             return;
         }
-        let run = question.run(folder.clone(), history).await;
+        // Read only now: which answers are about an earlier inspection is known once the question
+        // is kept.
+        let history = self.desk.peek().talk(self.talk).map(|t| t.history());
+        let Some(history) = history else {
+            return;
+        };
+        let text = question.text.clone();
+        let run = match run(folder.clone(), question, Some(project), history).await {
+            Ok(run) => run,
+            Err(why) => return self.stop(ask, why),
+        };
         if run.reply.is_err() || run.reply.as_ref().is_ok_and(|r| r.text.trim().is_empty()) {
             self.stop(ask, chat_reply_text(run.reply));
             return;
@@ -169,12 +197,25 @@ impl RowQuestion {
             sent: run.sent().into_ids(),
             looked_at: run.looked_at(),
         };
-        self.keep(&folder, &project, ask, kept.as_ref(), &answer)
-            .await;
-        // Written once, and again with its summary.
+        if let Err(why) = self.keep(&folder, project, ask, kept, &answer).await {
+            self.say(ask, why);
+        }
+        // Written once, and again with its summary. What the first write said stands until the
+        // second one is done: when the summary alone cannot be saved, the answer is still on disk.
         answer.summary = Some(run.summary(&text, &answer.text).await);
-        self.keep(&folder, &project, ask, kept.as_ref(), &answer)
-            .await;
+        let _ = self.keep(&folder, project, ask, kept, &answer).await;
+    }
+
+    /// Delete a conversation the person has deleted before the server had named it.
+    async fn undo(self, folder: &AppFolder, project: &str, kept: &AskedRowChat) {
+        match wire::delete(folder, project, &kept.chat).await {
+            Err(e) if !e.is_gone() => {
+                let why = format!("The conversation was not deleted. {}", e.message);
+                push_toast(self.toasts, ToastKind::Error, why);
+            }
+            _ => {}
+        }
+        self.marks.read_again(project).await;
     }
 
     /// Say `problem` under the question.
@@ -192,6 +233,8 @@ impl RowQuestion {
         }
     }
 
+    /// Put the answer on the desk and on disk. `Err` is what the person is told when it could not
+    /// be saved.
     async fn keep(
         &mut self,
         folder: &AppFolder,
@@ -199,13 +242,13 @@ impl RowQuestion {
         ask: AskNo,
         kept: Option<&AskedRowChat>,
         answer: &RowAnswer,
-    ) {
+    ) -> Result<(), String> {
         if let Some(a) = self.desk.write().asked_mut(self.talk, ask) {
             a.answer = Some(answer.clone());
             a.waiting = false;
         }
         let Some(kept) = kept else {
-            return;
+            return Ok(());
         };
         let body = AnswerRowChat {
             exchange: kept.exchange.clone(),
@@ -216,18 +259,16 @@ impl RowQuestion {
                 if let Some(a) = self.desk.write().asked_mut(self.talk, ask) {
                     a.problem = None;
                 }
+                Ok(())
             }
             // Deleted while the answer was on its way: there is nothing to keep it for.
-            Err(e) if e.is_gone() => {}
+            Err(e) if e.is_gone() => Ok(()),
             Err(e) => {
                 let why = match e.is_not_kept() {
                     true => e.message,
                     false => format!("The answer could not be saved: {}", e.message),
                 };
-                self.say(
-                    ask,
-                    format!("{why} The answer is gone when the app closes."),
-                );
+                Err(format!("{why} The answer is gone when the app closes."))
             }
         }
     }

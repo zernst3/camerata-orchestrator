@@ -357,28 +357,56 @@ pub(super) fn turns_to_history(turns: &[Turn]) -> Vec<ChatHistoryTurn> {
         .collect()
 }
 
+/// What a question is sent with.
+pub(super) struct Question {
+    pub text: String,
+    pub project_open: bool,
+    pub catalog: String,
+    pub choice: ModelChoice,
+    pub finding: Option<FindingContext>,
+}
+
 /// One chat turn: build the context fresh (project layers only when a project is open), route the
 /// question through the directory and send only the picked pieces, naming the same project. Both
 /// send paths call this.
+///
+/// `of_project` is the project a question about a row belongs to. The context is the one of the
+/// project that is open when it is read, which can be another one by then. `Err` says why nothing
+/// was asked: no model gets a question together with another project's results.
 pub(super) async fn run_turn(
     folder: AppFolder,
-    project_open: bool,
-    catalog: String,
-    finding: Option<FindingContext>,
-    prompt: &str,
-    choice: ModelChoice,
+    question: Question,
+    of_project: Option<&str>,
     history: Vec<ChatHistoryTurn>,
-) -> TurnRun {
+) -> Result<TurnRun, String> {
+    let Question {
+        text,
+        project_open,
+        catalog,
+        choice,
+        finding,
+    } = question;
     let ctx = build_send_context(project_open, catalog, finding).await;
+    if let Some(project) = of_project {
+        match ctx.project_id() {
+            Some(open) if open == project => {}
+            Some(_) => {
+                return Err("Another project was opened, so this question was not asked.".into())
+            }
+            None => {
+                return Err("The project could not be read, so this question was not asked.".into())
+            }
+        }
+    }
     let settings = fetch_router_settings().await;
     let caller = HttpCaller(folder);
-    let reply = routed_turn(&caller, &ctx, &settings, &choice, prompt, history).await;
-    TurnRun {
+    let reply = routed_turn(&caller, &ctx, &settings, &choice, &text, history).await;
+    Ok(TurnRun {
         caller,
         reply,
         ctx,
         settings,
-    }
+    })
 }
 
 /// What one chat turn leaves behind: the reply, and the context and settings it ran with (the

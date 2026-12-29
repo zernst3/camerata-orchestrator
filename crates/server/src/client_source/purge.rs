@@ -15,6 +15,7 @@
 //! | scan mirrors (issue 717) | every `scan-mirrors/scan-*/` whose `source-path` names the checkout or a worktree (or names nothing: an earlier version's), in every state folder and in a `scan-mirrors` old copy waiting for removal | `remove_dir_all`; never through a link, never outside the state folder, never a mirror whose scan is alive |
 //! | old copies the state folder move was removing (issue 342) | every `.state-removing-*` in every state folder: each was verified in the new folder before it was renamed, and a part of one cannot be told apart by client, so all go; with the unnamed mirrors they are one count in the record | `remove_dir_all` / `remove_file` |
 //! | Claude Code session files (removed BEFORE the saved runs below, #889) | the ids recorded on the project's inspection entries, on the list in each saved run that covered the checkout and on the project's own list of calls with no run folder | `remove_file` / `remove_dir_all` on `<claude dir>/*/<id>.jsonl` and `<id>/` |
+//! | chat conversations about rows of this repo | `RowChatStore`, the project's `row-chats/<id>.json` with a copy put aside as damaged | `delete_repo` (after the checkout; the other repos' conversations stay) |
 //! | in-memory copies | scan transcripts, finished jobs of the project | cleared |
 //!
 //! Every removal first passes [`ensure_not_real_location_in_test`], and every path is derived
@@ -66,6 +67,8 @@ enum Action {
     SessionDir(PathBuf),
     /// A session id that was recorded but whose file is not there.
     SessionAbsent,
+    /// The project's chat conversations about rows of this repo.
+    RowChats,
     /// The scan transcripts held in memory.
     Transcripts,
     /// The finished scan jobs of the project held in memory.
@@ -259,6 +262,7 @@ pub async fn plan_leftovers(
                     }
                 }
             }
+            PurgedKind::RowChats => steps.push(row_chats_step(state, target)),
             _ => {}
         }
     }
@@ -515,6 +519,9 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
         }
     }
 
+    // After the checkout: a question asked from here on has no file to quote.
+    steps.push(row_chats_step(state, target));
+
     // In-memory copies.
     steps.push(PurgeStep {
         item: PurgedItem {
@@ -538,6 +545,23 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
     });
 
     PurgePlan { steps }
+}
+
+/// The chat conversations of the project about rows of the target's repo.
+fn row_chats_step(state: &AppState, target: &GuardedTarget) -> PurgeStep {
+    let file = crate::inspections::file_stem(&target.project_id);
+    PurgeStep {
+        item: PurgedItem {
+            kind: PurgedKind::RowChats,
+            path: format!("row-chats/{file}.json#{}", target.repo),
+            files: 0,
+            bytes: state
+                .row_chats
+                .bytes_of_repo(&target.project_id, &target.repo),
+            outcome: PurgeOutcome::Planned,
+        },
+        action: Action::RowChats,
+    }
 }
 
 /// A step that removes `path`, a path found inside the state folder `root`, once it is checked:
@@ -1137,6 +1161,11 @@ pub async fn execute(
                 error: format!("{}: {why}", item.path),
             },
             Action::Skipped(reason) => PurgeOutcome::Skipped { reason },
+            Action::RowChats => {
+                let store = state.row_chats.clone();
+                let (project, repo) = (target.project_id.clone(), target.repo.clone());
+                run_blocking(move || store.delete_repo(&project, &repo, remove_path)).await
+            }
             Action::Transcripts => {
                 state.transcripts.clear(crate::SCAN_AUDIT_KEY);
                 PurgeOutcome::Removed

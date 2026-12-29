@@ -10,8 +10,12 @@
 //! gave them. So an answer lands on the question it belongs to wherever the person is by then, a
 //! question whose answer never came stays there unanswered, and an answer to a conversation that
 //! was deleted meanwhile finds nothing to write to. Ids are never used twice in a project.
+//!
+//! The deletion of a project closes it here first ([`RowChatStore::close`]). Every write looks at
+//! that under the lock it writes with, so none can bring the file back after it was removed. The
+//! deletion of a repository's source takes the conversations about its rows ([`source`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -23,6 +27,7 @@ use crate::onboard::redact::redact_visible;
 mod looked_at;
 pub(crate) mod places;
 pub(crate) mod routes;
+pub(crate) mod source;
 
 const FILE_VERSION: u32 = 1;
 
@@ -33,6 +38,8 @@ pub enum RowChatError {
     Unreadable(std::io::Error),
     #[error("The conversation could not be saved ({0}).")]
     NotSaved(std::io::Error),
+    #[error("This project is being deleted, so nothing more is saved for it.")]
+    Closed,
     #[error("This conversation is not there any more.")]
     NoSuchChat,
     #[error("This question is not there any more.")]
@@ -82,12 +89,20 @@ pub struct NewQuestion<'a> {
     pub now: &'a str,
 }
 
+/// What is held in memory, all of it under one lock.
+#[derive(Debug, Default)]
+struct Held {
+    /// Read from disk at a project's first use.
+    projects: BTreeMap<String, ProjectChats>,
+    /// The projects that take no more writes.
+    closed: BTreeSet<String>,
+}
+
 /// See the module docs. `Clone` shares the same store.
 #[derive(Debug, Clone, Default)]
 pub struct RowChatStore {
     dir: Option<Arc<PathBuf>>,
-    /// Read from disk at a project's first use.
-    mem: Arc<Mutex<BTreeMap<String, ProjectChats>>>,
+    mem: Arc<Mutex<Held>>,
     links: Arc<Mutex<HashMap<String, places::Links>>>,
 }
 
@@ -114,10 +129,20 @@ impl RowChatStore {
         )))
     }
 
-    /// Drop what is held in memory for `project_id`; the caller removes the file.
-    pub fn forget_project(&self, project_id: &str) {
-        self.lock().remove(project_id);
+    /// Take no more writes for `project_id` and drop what is held of it in memory; the caller
+    /// then removes the file. A write that has begun is done before this returns. The project is
+    /// open again when the answer is dropped, unless it is gone for good ([`Closing::for_good`]).
+    #[must_use]
+    pub fn close(&self, project_id: &str) -> Closing {
+        let mut held = self.lock();
+        held.closed.insert(project_id.to_string());
+        held.projects.remove(project_id);
         locked(&self.links).remove(project_id);
+        Closing {
+            store: self.clone(),
+            project_id: project_id.to_string(),
+            for_good: false,
+        }
     }
 
     /// Every conversation of the project, and whether a damaged file was put aside for it.
@@ -195,7 +220,7 @@ impl RowChatStore {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, ProjectChats>> {
+    fn lock(&self) -> MutexGuard<'_, Held> {
         locked(&self.mem)
     }
 
@@ -204,8 +229,8 @@ impl RowChatStore {
         project_id: &str,
         look: impl FnOnce(&ProjectChats) -> R,
     ) -> Result<R, RowChatError> {
-        let mut mem = self.lock();
-        Ok(look(self.loaded(&mut mem, project_id)?))
+        let mut held = self.lock();
+        Ok(look(self.loaded(&mut held.projects, project_id)?))
     }
 
     /// Change a copy, write it, then hold it: a write that fails leaves everything as it was.
@@ -214,14 +239,17 @@ impl RowChatStore {
         project_id: &str,
         change: impl FnOnce(&mut ProjectChats) -> Result<R, RowChatError>,
     ) -> Result<R, RowChatError> {
-        let mut mem = self.lock();
-        let held = self.loaded(&mut mem, project_id)?;
-        let mut next = held.clone();
+        let mut held = self.lock();
+        if held.closed.contains(project_id) {
+            return Err(RowChatError::Closed);
+        }
+        let now = self.loaded(&mut held.projects, project_id)?;
+        let mut next = now.clone();
         let out = change(&mut next)?;
         if let Some(file) = self.file_for(project_id) {
             save(&file, &next).map_err(RowChatError::NotSaved)?;
         }
-        *held = next;
+        *now = next;
         Ok(out)
     }
 
@@ -246,6 +274,32 @@ impl RowChatStore {
             mem.insert(project_id.to_string(), found);
         }
         Ok(mem.entry(project_id.to_string()).or_default())
+    }
+}
+
+/// A project whose deletion is going on ([`RowChatStore::close`]).
+#[derive(Debug)]
+pub struct Closing {
+    store: RowChatStore,
+    project_id: String,
+    for_good: bool,
+}
+
+impl Closing {
+    /// The project is deleted: nothing is ever written for it again.
+    pub fn for_good(mut self) {
+        self.for_good = true;
+    }
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        let mut held = self.store.lock();
+        // Read again from what the deletion left on disk.
+        held.projects.remove(&self.project_id);
+        if !self.for_good {
+            held.closed.remove(&self.project_id);
+        }
     }
 }
 
@@ -285,5 +339,7 @@ fn save(file: &Path, chats: &ProjectChats) -> std::io::Result<()> {
     std::fs::rename(&tmp, file)
 }
 
+#[cfg(test)]
+mod deletion_tests;
 #[cfg(test)]
 mod tests;

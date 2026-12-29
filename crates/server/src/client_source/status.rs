@@ -232,7 +232,7 @@ pub async fn source_status(state: &AppState, project_id: &str, repo: &str) -> Re
                 group_thousands(deletion.total_files),
                 format_bytes(deletion.total_bytes)
             ),
-            sessions_left: super::delete::left_session_items(&deletion),
+            sessions_left: super::delete::left_to_finish(&deletion),
         };
     }
 

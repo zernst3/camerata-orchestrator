@@ -4,6 +4,10 @@
 //! inspection the last question was asked on ([`crate::review_tree::match_runs`], the one matching
 //! decisions go by too). The moved rows of an inspection are worked out once and only when a
 //! conversation's key is not there any more.
+//!
+//! A key counts the places of a file that have the same code from the top. When their number has
+//! changed, the same count can mean another one of them. The conversation is still shown there,
+//! and the place says which line it was asked about.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -56,6 +60,7 @@ pub(crate) fn chat_row(f: &Finding) -> ChatRow {
         repo: f.repo.clone(),
         path: f.path.clone(),
         line: f.line,
+        places: None,
     }
 }
 
@@ -91,8 +96,28 @@ pub(crate) fn place(
     });
     RowPlace {
         earlier,
+        other_place_than: found.and_then(|f| other_place_than(state, project, latest, chat, f)),
         ..place_of(latest, found)
     }
+}
+
+/// The line `chat` was last asked about, when `found` has its key and the number of places with
+/// that code is another one by now.
+fn other_place_than(
+    state: &AppState,
+    project: &str,
+    latest: &Latest,
+    chat: &RowChat,
+    found: &Finding,
+) -> Option<usize> {
+    let asked = &chat.row;
+    if found.site_key != asked.key {
+        return None;
+    }
+    let count = |inspection: &str| state.inspections.places_of(project, inspection, &asked.key);
+    let asked_on = &chat.exchanges.last()?.inspection;
+    let then = asked.places.or_else(|| count(asked_on))?;
+    (count(&latest.id)? != then).then_some(asked.line)
 }
 
 /// Where `found` stands, with nothing asked about it on an earlier inspection.
@@ -103,6 +128,7 @@ pub(crate) fn place_of(latest: &Latest, found: Option<&Finding>) -> RowPlace {
         node_id: group.unwrap_or_default(),
         inspection: latest.id.clone(),
         earlier: None,
+        other_place_than: None,
     }
 }
 

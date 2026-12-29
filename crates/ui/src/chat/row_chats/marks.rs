@@ -71,6 +71,8 @@ pub(crate) struct RowChatMarks {
     pub now: Signal<Marks>,
     /// Counts the reads, so an answer never takes the place of a newer one.
     reads: Signal<u64>,
+    /// The project and repository whose source was deleted last, for the chat.
+    deleted: Signal<Option<(String, String)>>,
 }
 
 impl RowChatMarks {
@@ -80,6 +82,17 @@ impl RowChatMarks {
             let none = Ok(RowChatList::default());
             self.now.set(Marks::new(project.to_string(), none));
         }
+    }
+
+    pub(crate) fn deleted_source(self) -> ReadSignal<Option<(String, String)>> {
+        self.deleted.into()
+    }
+
+    /// The source of `repo` was deleted, and with it the conversations about its rows.
+    pub(crate) async fn source_deleted(mut self, project: &str, repo: &str) {
+        self.deleted
+            .set(Some((project.to_string(), repo.to_string())));
+        self.read_again(project).await;
     }
 
     /// Read the conversations of `project` again, unless another one is open by now.
@@ -106,6 +119,7 @@ fn own_marks() -> RowChatMarks {
     RowChatMarks {
         now: use_signal(Marks::default),
         reads: use_signal(|| 0),
+        deleted: use_signal(|| None),
     }
 }
 

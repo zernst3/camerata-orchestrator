@@ -117,6 +117,11 @@ pub fn site_key(repo: &str, path: &str, rule_id: &str, snippet: &str, ordinal: u
     )
 }
 
+/// `key` without its ordinal: the same for every place of a file with the same code.
+pub fn without_ordinal(key: &str) -> &str {
+    key.rsplit_once('\u{0}').map_or(key, |(code, _)| code)
+}
+
 /// What the ordinal assignment needs to know about one row.
 #[derive(Debug, Clone, Copy)]
 pub struct SiteKeyRow<'a> {
