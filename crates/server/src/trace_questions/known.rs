@@ -127,7 +127,7 @@ fn asks_a_store(chain: &str, args: &str) -> bool {
         && (!is_raw || reads_a_table(args))
         && !rest.iter().any(|part| is_like(&WRITE, WRITES, part))
         && !is_like(&SQL, WRITES_IN_SQL, args)
-        && (asks(last) || rest.iter().any(|p| asks(&p)) && is_like(&MORE, GOES_ON, last))
+        && (asks(last) || rest.iter().any(asks) && is_like(&MORE, GOES_ON, last))
 }
 
 /// Whether a statement of SQL gives back what is stored: it names a table, and nothing is put into

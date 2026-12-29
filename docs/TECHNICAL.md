@@ -8681,15 +8681,24 @@ and `crates/server/src/name_links/`.
   open. The first name must be one the reported code receives something under. "No fault" also needs
   `others_can_send: "no"`, no supplier without a check or a signature on its way (`proof.rs`) unless the
   app builds the value itself (`origin.rs`), no file that has the name and was shown to nobody, and no
-  value that arrives at an open address. A stored column counts as a check when its quoted line in the
+  value that arrives at an open address or a server action. A stored column counts as a check when its quoted line in the
   migrations has a type or constraint that takes no wrong value (`columns.rs`) and no later statement
   changes it unread (`column_changes.rs`). A question about what a function does (`asks: "code"`,
   `definitions.rs`) needs every definition of it instead of its callers.
+* **Only a known good end clears a finding.** `origin.rs` follows a value back through its names
+  (`made.rs`) until every way ends at something `known.rs` lists: a text, a number, a made up id, a row of
+  a store. A check counts when it refuses (`conditions.rs`, `refusal.rs`): the branch always leaves, or
+  the call throws and nobody catches it. The code of the check is read: `helpers.rs` for a function of the
+  repositories, `schemas.rs` for the fields of a schema, `checkers.rs` for what packages have. What none
+  of them knows leaves the question open. A new form that is right goes into one of these lists together
+  with a line in `tests/good.rs`; one that is wrong gets a line in `tests/hidden/`.
 * **A lower rating** (`rating.rs`) needs every supplier, the effect the rating rests on in the finding's
   own words, code that shows it can't happen and the sentence of the rule that rates what is left. Else
   the fault keeps its rating (`Traced::keeps_rating`).
-* **Places in other files** (`ties.rs`). A place whose file doesn't have the first name needs an entry in
-  `ties`: a name that code finds in that file and in the code the answer rests on.
+* **Each place for itself** (`ties.rs`, `reported.rs`). The value at the reported line has to come in under a
+  name of the answer. A place whose file doesn't have the first name needs an entry in `ties`: a name
+  that code finds in that file and in the code the answer rests on. Such a tie carries a rating that goes
+  up and "can't tell", and never "no fault" or a lower rating.
 * **The second reader** (`second.rs`). Every "no fault" and every lower rating is given to another agent
   with the opposite task, without the first answer. Unless it finds no way and quotes the code that rules
   the finding out, the question stays open. One call for each sheet, checkpoint `finder_trace-again`, keys

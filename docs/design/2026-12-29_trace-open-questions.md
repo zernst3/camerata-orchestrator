@@ -1,6 +1,6 @@
 # Open questions are traced
 
-A finding that depends on code outside its reviewer's part is followed back to whatever supplies the value. **In short:** the step is built behind `CAMERATA_FEATURE_TRACE_OPEN_QUESTIONS`, off by default, with a command that measures it on a saved run. It is tested with scripted agents only. How often a real model gives a right answer is not measured. Six open choices with my recommendation are in section 8.
+A finding that depends on code outside its reviewer's part is followed back to whatever supplies the value. **In short:** the step is built behind `CAMERATA_FEATURE_TRACE_OPEN_QUESTIONS`, off by default, with a command that measures it on a saved run. It is tested with scripted agents only. How often a real model gives a right answer is not measured. Seven open choices with my recommendation are in section 8.
 
 ## 1. The cheap cause
 
@@ -26,39 +26,46 @@ It runs after the joints and the comparisons and before the group review, so the
 
 ## 3. What code checks
 
+**Only what the code can follow to a known good end clears a finding.** It keeps no list of bad forms. What it doesn't know leaves the question open: that costs a person a minute, and a wrong "no fault" costs the finding. A rating that goes up and "can't tell" need none of this strictness.
+
 | Check | When it fails |
 |---|---|
 | Every place exists and holds the quoted code. A comment, a docstring or a text proves nothing | The question stays open |
 | The answer starts from a name under which the reported code itself receives something, or says why the value doesn't come that way | "No fault" and a lower rating are refused |
-| The code's own search finds no supplier the answer leaves out, for every name on the way, also under another name (`import { a as b }`), through a constant and beside another call. A place that sends under a name the code doesn't show counts as a possible sender | One more round, then "no fault" and a lower rating are refused |
-| "No fault": each supplier builds the value, checks it or is known by a signature or key. A value that is read from a request, or is only the parameter of its function, is not built by the app | The question stays open |
-| A check looks at this value, may refuse it, runs before the use and stands on the way: in the same function, in the code of the address or in a function called there. A login, a test, a document and a check that nobody calls are none | The check doesn't count |
-| "No fault": the value doesn't arrive at an address anybody may call, unless the code of the address checks it | The question stays open |
+| The code's own search finds no supplier the answer leaves out, for every name on the way, also under another name (`import { a as b }`), through a constant and beside another call, two on one line each by itself. A sender or a writer that can't be read for certain is a possible one: a client under another name, a name the code doesn't show, a function handed on as a value, a row that is changed and saved, a function of the database | One more round, then "no fault" and a lower rating are refused |
+| "No fault": each supplier builds the value, checks it or is known by a signature or key. The app builds a value when every way back ends at a text, a number, a constant, a setting, an id made up on the spot or a row of a store, and nothing changes it on the way. A parameter, an import, `this`, a text with values in it outside JavaScript and what an unknown call gives back are open ends | The question stays open |
+| A check looks at this value, stands before the use, and a refusal leaves the function: with a `return` or an error that nobody catches. Its code has to be found, or it is one of a package that is known: a function has to say yes only to a right value, and a schema has to keep this very field to an id, a number, a list or a pattern for the whole of it. The type, the length, whether something is there and a search for something bad are no checks | The check doesn't count |
+| A signature is compared, over the body, and a wrong one is refused. A login or a token, and a key that every browser gets to see, are none | The check doesn't count |
+| "No fault": the value doesn't arrive at an address anybody may call, unless the code of the address checks it. A function behind `'use server'` is an address | The question stays open |
 | "No fault": nothing outside the repositories can send the value, and no file with the name was left unread | The question stays open |
-| Because of a stored column: its type or constraint gives a form, a list or a range, it belongs to a table on the way, and no later migration changes the column or its table, in SQL, Python or JavaScript | The question stays open |
+| Because of a stored column: its type or constraint gives a form, a list or a range, it belongs to a table on the way, and no later statement about this column or its table is left unread, in any language. A default, a cast and a reference say nothing about the type | The question stays open |
 | A lower rating: the answer copies the effect the rating rests on, quotes the code that shows it can't happen, says what is left and copies the sentence of the rule that rates it so. A doubt that is gone lowers nothing | The fault keeps its rating |
-| A place in a file without the name that was followed: the answer says which name ties the two, and code finds it at both ends. A name both files only share clears nothing | That place alone is asked again, then stays open |
-| A question about what a function does: every definition of the name is quoted, and the question speaks of no caller | The question stays open |
+| Each place of a question is followed by itself: the value at its line comes in under a name of this answer. A name that two places share ties them for a rating that goes up or "can't tell", and never clears one | That place alone is asked again, then stays open |
+| A question about what a function does: every definition of the name is quoted, the question speaks of no caller, and nothing on the reported line comes from a parameter, a request or an event | The question stays open |
 | "Can't tell": what to check, where, and two or three results. The most severe one is at least the rating of the finding | The question stays open |
 
 Types of TypeScript, the head of a function and statements that say something about a table are no suppliers. That is read from the code. The name of a file, or a line that says it is generated, decides nothing.
 
-**Good checks that are refused.** These questions stay open, because code can't see that the check is on the way:
+**Good answers that stay open.** `tests/good.rs` holds 52 right answers in the forms everyday code has. 46 settle. The other six are listed there with the reason:
 
-- a login or a check in front of all routes (middleware, a gateway, a decorator that is not named like a check);
-- a check whose name says nothing of what it does, such as `prepare(input)`;
-- a row looked up with a value from the request through a function that isn't named like a lookup, such as `loadRow(req.body.id)` (`find`, `select` and their like are known, and those that also write, such as `findOneAndUpdate`, don't count);
-- a column in SQLite, which takes any text whatever its type, unless the table is strict;
-- an event beside a sender whose name is only known while the code runs, unless the answer says why that one can't send it.
+- a value inside a text of Python, Ruby or another language that puts values into texts;
+- a value that a helper of the repositories makes, such as `folderOf(id)`: the code doesn't go into the helper;
+- the input of a procedure that is checked where the procedure is declared, under another name;
+- something out of a session, such as the id of who is signed in;
+- a hash;
+- a function of a package that throws and that isn't on the short list.
+
+These stay open too, because code can't see that the check is on the way: a login or a check in front of all routes (middleware, a gateway, a decorator), a check whose name says nothing of what it does, a schema or a constant list in a form that isn't read, a check in the `else` of an `if` or inside `a ? b : c`, a `size > 5` and a column in SQLite, which takes any text unless the table is strict.
+
+**Answers that must never settle** are in `tests/hidden/`, more than 400, one line for each: the forms two reviewers found or described, and about 250 more that were made up afterwards to find what they had missed.
 
 **What still gets through.** No check of code closes these. The second reader is there for them, and it is a model too:
 
-- *A check that is there and too weak.* Code sees that a value is looked at before it is used, not that the pattern in it is right.
+- *A check that is there and too weak.* Code sees that a pattern holds the whole value or that a path begins with a known folder, not that this is enough. `startsWith(ROOT)` lets `ROOT/../x` through.
 - *A stored value of somebody else.* A row read with an identifier from the request may belong to another user. Code only sees that the value comes from the table. The same is true of a `uuid` column: it can't be a path, but it can be the id of somebody else's row.
 - *A sender in a form that no line of the table knows.* A library that is missing in `shapes.rs` and a name that is put together from parts are found only by the agent.
 - *A name that means two things.* When two apps use one event name, the search shows both. When one value has two names and nothing in the code joins them, it shows neither.
 - *Folders named `spec` or `stories`.* The search reads them, because an app may have such a folder. Everything else that is named like a test is left out.
-- *A tie by a name in the quoted code.* It shows that a form and a column have one name, not that nothing changes the value in between.
 - *A neighbour that is none.* The links of section 1 are read by text, so a part may be shown a file that has nothing to do with it. That costs a little context and decides nothing.
 
 So the measure in section 7 has to look at every "no fault" and every lower rating.
@@ -117,7 +124,13 @@ It does not measure section 1, because the parts are not read again.
 3. **Six questions to a call.** Fewer cost more, more make it likelier that one is answered in haste. Recommended: decide after the first measure.
 4. **Reasons that name no code.** "Whether this is intended" goes to the person and is not asked. Recommended: leave it.
 5. **The rule of a noted place that is a problem.** It stays under `AI-OPEN-QUESTION`, and the person files it. The agent could name a rule, and the rule fit check could judge it. Recommended: wait until a measure shows how often this happens.
-
 6. **The second reader's model.** It is the finder's model, and two agents of one model can make the same mistake. Another model would be more independent and needs a setting of its own. Recommended: measure first how often the second reader disagrees.
+
+7. **A row that is found with an id of the request.** Its path counts as one the app built, whatever the row was looked up with. A stricter reading asks who owns the row. Recommended: leave it, because the question is where the path comes from, and whose row it is belongs to the rule about access. The second reader is asked for it.
+
+## 9. For the owner
+
+- **Fewer questions settle than in the first version.** The strict checks of section 3 leave more of them open. How many has to come from the next measure. When too many stay open, the first form to teach the code is a helper that makes the value, and then a check in front of all routes.
+- **A finding that only says "nothing checks the shape" and code that has a schema with `z.string()`.** The step leaves it open, because any text still gets through. Whether such a schema is enough for the rule is a question about the rule and not decided here.
 
 No rule text, rule limit or severity scale was changed, and I found none that has to be.
