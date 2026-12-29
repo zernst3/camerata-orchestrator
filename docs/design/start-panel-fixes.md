@@ -217,6 +217,15 @@ requests.
 | The other "Later" points | written down under point 1 |
 | One cost figure (point 3) | done, after the owner's word |
 
+## Checked with the one cost figure in
+
+- Server and command line: 12,595 tests. 44 of them failed at first for reasons of the machine: 31 can't run as
+  the root user and 13 need 10 GB of free disk. As an ordinary user with enough disk all 44 pass.
+- Screen: all 2,427 tests. Click tests of the estimate, the pre-flight and the spend limit: all 18.
+- The one-figure test fails when a price is changed in the pre-flight only, and when only the CLI backend
+  gets another price.
+- Not checked: the app's own window on a Mac, and a real run. No model was called.
+
 ## Open questions
 
 1. Point 4: is one of the three proposals wanted? Not for now: the owner's word covers point 3 only.
