@@ -18,6 +18,8 @@ mod rows;
 mod select;
 mod typed;
 
+pub(super) use other_places::bare;
+
 #[cfg(test)]
 mod tests;
 
@@ -245,6 +247,7 @@ impl<'s> Asking<'_, 's> {
                 }
             };
             found.queries.push(Query {
+                sql: None,
                 database: None,
                 place,
                 does: chain.does(method),
@@ -274,6 +277,7 @@ impl<'s> Asking<'_, 's> {
             let mut open = open.clone();
             open.extend(read.open.map(str::to_string));
             found.queries.push(Query {
+                sql: None,
                 database: database.clone(),
                 place: place.clone(),
                 does: chain.does(method),

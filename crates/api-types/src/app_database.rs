@@ -138,6 +138,19 @@ pub struct Query {
     /// Empty when the lists that say so ([`Fields::all`]) say it well enough.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open: Vec<String>,
+    /// Set when the code writes the query as SQL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sql: Option<SqlGoes>,
+}
+
+/// Where SQL in the code goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SqlGoes {
+    /// Through a package that asks the kind of database that migrations make.
+    ToTheDatabase,
+    /// The code does not show it, so a table that is missing may be one of another store.
+    NotShown,
 }
 
 /// What a query does with the rows of a table, or that it calls a function.

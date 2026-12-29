@@ -12,6 +12,7 @@ impl Reader for Lines {
             for (i, line) in text.lines().enumerate() {
                 let (table, columns) = line[4..].split_once(": ").expect("a table and its columns");
                 found.queries.push(Query {
+                    sql: None,
                     database: None,
                     place: Place {
                         path: path.clone(),

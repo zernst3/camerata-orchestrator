@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
     Argument, Asks, Comparison, Difference, Does, Fields, Function, InTypesOnly, Name, NotCompared,
-    Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, TablesUsed, Used, What,
-    Why, FORMAT,
+    Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, SqlGoes, TablesUsed,
+    Used, What, Why, FORMAT,
 };
 
 use self::look::{Database, Found, Look, Seen};
@@ -43,6 +43,8 @@ mod reasons {
         "the type of the new row does not name it, and the row may hold more than its type says";
     pub(super) const NO_KEY: &str =
         "no table has this name, and no key or key column with it was found in the files";
+    pub(super) const ANOTHER_STORE: &str =
+        "nothing shows which database this SQL goes to, and no file makes the table";
     pub(super) const TWO_WAYS: &str = "more than one key or table fits the name";
 }
 
@@ -62,6 +64,14 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
             done.repo = repo;
             // Models in code alone say too little about what the database holds.
             let has_files = found.schemas.iter().any(look::makes_something);
+            if !has_files && query.sql.is_some() {
+                // SQL in the code says it once: nothing of it can be compared.
+                let is_said = outside.iter().any(|n: &NotCompared| n.repo == *repo);
+                if !is_said {
+                    outside.push(done.open(&query.place, None, reasons::NO_SCHEMA));
+                }
+                continue;
+            }
             if !has_files {
                 outside.push(done.open(&query.place, None, reasons::NO_SCHEMA));
                 continue;
@@ -100,6 +110,8 @@ struct Pass<'a> {
     place: Option<&'a Place>,
     /// What the query at hand does, and the database it goes to.
     does: &'a [Does],
+    /// Set when the query at hand is SQL in the code.
+    sql: Option<SqlGoes>,
     database: Database<'a>,
     /// Whether every name of the query at hand was compared.
     whole: bool,
@@ -123,6 +135,7 @@ impl<'a> Pass<'a> {
             repo: "",
             place: None,
             does: &[],
+            sql: None,
             database: None,
             whole: true,
             is_said: false,
@@ -206,6 +219,7 @@ impl<'a> Pass<'a> {
     fn query(&mut self, query: &'a Query) {
         self.place = Some(&query.place);
         self.does = &query.does;
+        self.sql = query.sql;
         let database = (self.look).database_of(self.repo, query.database.as_deref());
         self.database = database;
         for why in &query.open {
@@ -246,6 +260,16 @@ impl<'a> Pass<'a> {
     /// Look the table up and say it when it is missing.
     fn table(&mut self, database: Database<'_>, table: &Name, used: Option<Used>) -> Seen<'a> {
         let seen = self.look.table(database, table);
+        if let (Some(goes), Seen::Never(_)) = (self.sql, &seen) {
+            let why = match goes {
+                SqlGoes::NotShown => Some(reasons::ANOTHER_STORE),
+                SqlGoes::ToTheDatabase => None,
+            };
+            if let Some(why) = why {
+                self.leave_open(Some(table.to_string()), why);
+                return seen;
+            }
+        }
         self.used.insert(table.clone());
         match &seen {
             Seen::Found { .. } => {

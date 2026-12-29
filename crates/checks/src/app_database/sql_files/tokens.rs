@@ -7,7 +7,7 @@ use camerata_api_types::app_database::Name;
 use crate::supabase::sql_quotes::quoted_end;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Token {
+pub(in crate::app_database) enum Token {
     /// A name or a word of the language without quotes, in lower case as PostgreSQL reads it. A
     /// number too.
     Word(String),
@@ -19,14 +19,14 @@ pub(super) enum Token {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Spanned {
-    pub(super) token: Token,
+pub(in crate::app_database) struct Spanned {
+    pub(in crate::app_database) token: Token,
     /// Where it stands in the statement.
-    pub(super) span: Range<usize>,
+    pub(in crate::app_database) span: Range<usize>,
 }
 
 /// The tokens of a statement without comments, as [`crate::supabase::splitter`] gives it.
-pub(super) fn tokens(text: &str) -> Vec<Spanned> {
+pub(in crate::app_database) fn tokens(text: &str) -> Vec<Spanned> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
@@ -78,21 +78,21 @@ fn in_backticks(text: &str) -> Option<&str> {
 
 /// A place in a list of tokens.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Cursor<'t> {
+pub(in crate::app_database) struct Cursor<'t> {
     all: &'t [Spanned],
     at: usize,
 }
 
 impl<'t> Cursor<'t> {
-    pub(super) fn new(all: &'t [Spanned]) -> Self {
+    pub(in crate::app_database) fn new(all: &'t [Spanned]) -> Self {
         Cursor { all, at: 0 }
     }
 
-    pub(super) fn rest(&self) -> &'t [Spanned] {
+    pub(in crate::app_database) fn rest(&self) -> &'t [Spanned] {
         &self.all[self.at.min(self.all.len())..]
     }
 
-    pub(super) fn is_done(&self) -> bool {
+    pub(in crate::app_database) fn is_done(&self) -> bool {
         self.rest().is_empty()
     }
 
@@ -101,7 +101,7 @@ impl<'t> Cursor<'t> {
     }
 
     /// Step over the words when they stand here, one after the other.
-    pub(super) fn take(&mut self, words: &[&str]) -> bool {
+    pub(in crate::app_database) fn take(&mut self, words: &[&str]) -> bool {
         let rest = self.rest();
         let here = rest.len() >= words.len()
             && words
@@ -114,11 +114,11 @@ impl<'t> Cursor<'t> {
         here
     }
 
-    pub(super) fn take_one_of(&mut self, words: &[&str]) -> bool {
+    pub(in crate::app_database) fn take_one_of(&mut self, words: &[&str]) -> bool {
         words.iter().any(|word| self.take(&[word]))
     }
 
-    pub(super) fn take_sign(&mut self, sign: char) -> bool {
+    pub(in crate::app_database) fn take_sign(&mut self, sign: char) -> bool {
         let here = self.peek() == Some(&Token::Sign(sign));
         if here {
             self.at += 1;
@@ -126,7 +126,7 @@ impl<'t> Cursor<'t> {
         here
     }
 
-    pub(super) fn name(&mut self) -> Option<String> {
+    pub(in crate::app_database) fn name(&mut self) -> Option<String> {
         let name = match self.peek()? {
             Token::Word(name) | Token::Quoted(name) => name.clone(),
             Token::Text | Token::Sign(_) => return None,
@@ -136,7 +136,7 @@ impl<'t> Cursor<'t> {
     }
 
     /// A name with or without its schema.
-    pub(super) fn qualified(&mut self, schema: &str) -> Option<Name> {
+    pub(in crate::app_database) fn qualified(&mut self, schema: &str) -> Option<Name> {
         let first = self.name()?;
         if self.take_sign('.') {
             return Some(Name::new(first, self.name()?));
@@ -145,7 +145,7 @@ impl<'t> Cursor<'t> {
     }
 
     /// What stands in the brackets that open here.
-    pub(super) fn group(&mut self) -> Option<&'t [Spanned]> {
+    pub(in crate::app_database) fn group(&mut self) -> Option<&'t [Spanned]> {
         if self.peek() != Some(&Token::Sign('(')) {
             return None;
         }
@@ -167,7 +167,7 @@ impl<'t> Cursor<'t> {
 }
 
 /// The parts between the commas that stand in no bracket.
-pub(super) fn listed(tokens: &[Spanned]) -> Vec<&[Spanned]> {
+pub(in crate::app_database) fn listed(tokens: &[Spanned]) -> Vec<&[Spanned]> {
     let mut depth = 0i32;
     let parts = tokens.split(|s| {
         match s.token {

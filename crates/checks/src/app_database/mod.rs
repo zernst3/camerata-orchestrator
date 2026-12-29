@@ -20,7 +20,9 @@ mod left_out;
 mod models;
 mod other_sources;
 mod sql_files;
+mod sql_in_code;
 mod supabase_js;
+mod tag_types;
 
 pub use left_out::{left_out, not_read_at_all, without_queries_of};
 
@@ -36,6 +38,7 @@ pub trait Reader {
 pub fn readers() -> Vec<Box<dyn Reader>> {
     vec![
         Box::new(supabase_js::SupabaseJs),
+        Box::new(sql_in_code::SqlInCode),
         Box::new(sql_files::SqlFiles),
         Box::new(generated_types::GeneratedTypes),
         Box::new(models::Prisma),

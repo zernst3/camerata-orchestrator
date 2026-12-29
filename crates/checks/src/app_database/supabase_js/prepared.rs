@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use camerata_api_types::app_database::RepoDatabase;
 
 use super::other_places::asks_in_text;
+use crate::app_database::tag_types::without_tag_types;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::{in_parallel, is_ecma};
 use crate::model_calls::skipped;
@@ -164,18 +165,22 @@ fn only_lines(text: &str) -> String {
     text.chars().filter(|c| *c == '\n').collect()
 }
 
-/// Whether the file asks for something and holds a lone `&` where JSX may stand.
+/// Whether the file asks for something and holds a lone `&` where JSX may stand, or a tag with a
+/// type.
 fn may_trip(path: &str, text: &str) -> bool {
     let has_jsx = [".tsx", ".jsx", ".js"].iter().any(|e| path.ends_with(e));
-    has_jsx && text.contains('&') && asks_in_text(text)
+    let has_type = is_ecma(path) && text.contains(">`");
+    (has_type || has_jsx && text.contains('&')) && asks_in_text(text)
 }
 
-/// The text with a blank for each lone `&` that the grammar takes for damage. `None` when that
-/// does not make the file whole.
+/// The text with a blank for each lone `&` that the grammar takes for damage, and for the types of
+/// tags. `None` when that does not make the file whole.
 fn without_signs(path: &str, text: &str) -> Option<String> {
-    let module = Module::read(path, text)?;
+    let typed = without_tag_types(text);
+    let mut whole = typed.unwrap_or_else(|| text.to_string());
+    let read = whole.clone();
+    let module = Module::read(path, &read)?;
     let tree = &module.tree;
-    let mut whole = text.to_string();
     for at in tree.damage() {
         let is_in_a_text = matches!(tree.kind(tree.parent(at)), "jsx_element" | "jsx_fragment");
         if is_in_a_text && tree.text(at).starts_with('&') {

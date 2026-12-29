@@ -256,7 +256,7 @@ pub(super) fn is_silent(package: &str) -> bool {
 
 /// The name of the package without its registry, its version and what it holds: `postgres` of
 /// `npm:postgres@3`, `pg` of `https://esm.sh/pg@8`, `drizzle-orm` of `drizzle-orm/node-postgres`.
-pub(super) fn bare(specifier: &str) -> &str {
+pub(in crate::app_database) fn bare(specifier: &str) -> &str {
     let inside = specifier.rsplit("://").next().unwrap_or(specifier);
     let inside = match inside.len() < specifier.len() {
         true => inside.split_once('/').map_or("", |(_, path)| path),

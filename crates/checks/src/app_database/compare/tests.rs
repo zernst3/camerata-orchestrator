@@ -13,6 +13,7 @@ mod new_rows;
 mod nothing_silent;
 mod own_project;
 mod rows;
+mod sql_in_code;
 mod triggers;
 mod typed_rows;
 
