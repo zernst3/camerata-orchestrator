@@ -339,6 +339,27 @@ pub struct LlmRequest {
     /// identity: the run store's request key does not read it. Ignored by the CLI backend, by
     /// non-Anthropic vendors and by a request with no cache mark.
     pub cache_ttl: Option<CacheTtl>,
+    /// What this request asks of the prompt cache as a whole (see [`PromptCache`]). Not part of
+    /// the request's identity, like [`Self::cache_ttl`].
+    pub prompt_cache: PromptCache,
+}
+
+/// What one request asks of the prompt cache. A caller that knows whether the same text will be
+/// sent again decides; everyone else leaves it to the transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PromptCache {
+    /// As the transport always did it: on the API only the caller's
+    /// [`LlmRequest::cache_breakpoints`] are marked; the command line marks what it marks.
+    #[default]
+    Transport,
+    /// Nothing reads this text again, so nothing is written: no mark on the API, and caching
+    /// turned off for the command line's call.
+    Off,
+    /// Keep the system prompt for this long, as a marked block of its own, and with it every
+    /// segment [`LlmRequest::cache_breakpoints`] names. The command line marks its own blocks:
+    /// the system prompt is one of them, and so is the prompt that changes each time, which it
+    /// writes to the cache whether or not anything reads it.
+    Keep(CacheTtl),
 }
 
 /// The one write a clean-room call may make: files under `<room_dir>/_camerata/out/`, nowhere
@@ -370,7 +391,15 @@ impl LlmRequest {
             response_schema: None,
             room_output: None,
             cache_ttl: None,
+            prompt_cache: PromptCache::Transport,
         }
+    }
+
+    /// Say what this request asks of the prompt cache.
+    #[must_use]
+    pub fn with_prompt_cache(mut self, cache: PromptCache) -> Self {
+        self.prompt_cache = cache;
+        self
     }
 
     /// Ask for `ttl` on this request's cache marks instead of the transport's own choice.
@@ -761,6 +790,11 @@ impl Llm {
         }
     }
 
+    /// Whether calls run through the vendor's command line program (and not over HTTP).
+    pub fn runs_on_cli(&self) -> bool {
+        self.backend == Backend::Cli
+    }
+
     /// A short label for the active provider, e.g. `anthropic/cli` — shown honestly in
     /// the UI so the user knows which vendor + transport is serving.
     pub fn backend_label(&self) -> String {
@@ -1132,6 +1166,8 @@ mod cli_stdin_tests;
 mod cli_system_prompt_tests;
 #[cfg(test)]
 mod model_input_tests;
+#[cfg(test)]
+mod prompt_cache_tests;
 #[cfg(test)]
 mod room_output_tests;
 
