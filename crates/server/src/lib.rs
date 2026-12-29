@@ -4144,6 +4144,7 @@ pub(crate) async fn start_audit_job(
                         // Units created from findings learn which of their findings are gone.
                         crate::remediation::record_retest_evidence(
                             &scan_state.uow,
+                            &scan_state.inspections,
                             id,
                             &entry,
                             &base_rules_fingerprint,

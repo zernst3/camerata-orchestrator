@@ -3207,6 +3207,18 @@ pub async fn audit_repos_with_llm_controlled(
                 names_left_out,
                 ends,
             )) => {
+                // A row of such a file is not gone (#1839).
+                let not_read: std::collections::HashSet<String> = [
+                    &skipped_oversize,
+                    &skipped_beyond_cap,
+                    &skipped_unreadable,
+                    &skipped_long_line,
+                    &skipped_too_deep,
+                ]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
                 let walk_skipped_for_map = skipped_oversize.len()
@@ -4132,9 +4144,12 @@ pub async fn audit_repos_with_llm_controlled(
                         carried.len(),
                         prior_commit.clone(),
                     );
-                    if !part.compared.is_empty() {
+                    if !(part.compared.is_empty() && part.compared_to_look_for.is_empty()) {
                         let mut rows = part.compared.clone();
-                        crate::scan_cache::mark_carried(&mut rows, prior_commit.as_deref());
+                        let mut to_look_for = part.compared_to_look_for.clone();
+                        for rows in [&mut rows, &mut to_look_for] {
+                            crate::scan_cache::mark_carried(rows, prior_commit.as_deref());
+                        }
                         earlier_differences.push(crate::app_server::earlier::Earlier {
                             repo: crate::two_ends::in_scan::Inspected {
                                 repo: spec.to_string(),
@@ -4142,6 +4157,9 @@ pub async fn audit_repos_with_llm_controlled(
                                 root: repo_root_for_history.clone(),
                             },
                             rows,
+                            to_look_for,
+                            changed: part.changed.iter().map(|(path, _)| path.clone()).collect(),
+                            not_read: not_read.clone(),
                         });
                     }
                     ai_for_repo = carried.clone();

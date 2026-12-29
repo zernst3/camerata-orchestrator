@@ -28,18 +28,18 @@ const SERVER: &str = "app.get(\"/api/orders\", list);\n";
 const SAYS: &str = "The app calls an address the server does not have";
 const ASKS: &str = "The app may call an address the server does not have";
 
-fn agent() -> Arc<StandIn> {
+pub(super) fn agent() -> Arc<StandIn> {
     Arc::new(StandIn::default().and_listing_both_ends())
 }
 
 /// The rows of the comparison.
-fn rows(report: &ScanReport) -> Vec<&Finding> {
+pub(super) fn rows(report: &ScanReport) -> Vec<&Finding> {
     let rows = report.findings.iter();
     rows.filter(|f| f.rule_id == RULE).collect()
 }
 
 /// The file, the line, the title and whether it waits for a person.
-fn told(report: &ScanReport) -> Vec<(&str, usize, &str, bool)> {
+pub(super) fn told(report: &ScanReport) -> Vec<(&str, usize, &str, bool)> {
     let rows = rows(report).into_iter();
     rows.map(|f| {
         let title = title_and_explanation(f).0;
@@ -121,7 +121,7 @@ async fn a_real_difference_is_not_dropped_when_the_file_of_its_call_changes() {
 
 /// Let the reviewer of the groups answer. When it doesn't, the review has a failed part, and a unit
 /// reads "not rechecked" for each finding that is not there.
-fn let_the_groups_be_read(rig: &Rig) {
+pub(super) fn let_the_groups_be_read(rig: &Rig) {
     rig.answer(
         "'Rule group node: '",
         &serde_json::json!({
@@ -173,6 +173,101 @@ async fn a_real_difference_is_not_dropped_when_both_files_change() {
 
     with_agent_override(agent(), inspect_in_full(&rig)).await;
     assert_eq!(told(&latest(&rig)), [("src/api.ts", 8, SAYS, false)]);
+}
+
+/// The address stands in another file. The call's line is written anew, and nothing in it says so. The
+/// list of the rescan has the call, so the question stands there. When the call is taken out, the list
+/// of the file says that too.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_real_difference_is_not_dropped_when_its_new_line_shows_no_address() {
+    let app = APP.replace("\"/api/orders/remind\"", "paths.remind");
+    let anew = format!("//\n{}", app.replace("paths.remind", "paths.remind, {}"));
+    let without = app.replace("api.post(paths.remind)", "undefined");
+    let rig = rig();
+    let dir = &rig.fx.checkout;
+    write_file(dir, "src/api.ts", &app);
+    let paths = "export const paths = { remind: \"/api/orders/remind\" };\n";
+    write_file(dir, "src/paths.ts", paths);
+    write_file(dir, "src/server.js", SERVER);
+    commit_all(dir, "an app and its server");
+    select_with_the_agent(&rig, &[RULE]);
+    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    assert_eq!(told(&latest(&rig)), [("src/api.ts", 7, SAYS, false)]);
+
+    let after = rescan_of(&rig, "src/api.ts", &anew).await;
+    assert_eq!(told(&after), [("src/api.ts", 8, ASKS, true)]);
+    assert_eq!(rows(&after)[0].snippet, anew.lines().nth(7).unwrap());
+    let after = rescan_of(&rig, "src/api.ts", &without).await;
+    assert_eq!(told(&after), []);
+}
+
+/// The page reads a name that the server doesn't send, and the call stands in another file or right
+/// above. The row stands where the name is read. Its line is written anew, and nothing is mended: the
+/// rescan asks at the new line, and the unit of the row doesn't say that it is gone. It is gone when
+/// the page reads the name no more.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_name_that_is_read_away_from_its_call_is_not_dropped_when_its_line_is_written_anew() {
+    const READS: &str = "The app reads what the server does not send";
+    const MAY_READ: &str = "The app may read what the server does not send";
+    const CALL: &str =
+        "export const late = () => api.get(\"/api/orders/late\").then(({ id, due }) => ({ id, due }));\n";
+    let server = "app.get(\"/api/orders/late\", (_, r) => r.json({ id }));\n";
+    let page = |show: &str| format!("export const page = (order) => {{\n{show}\n}};\n");
+    for (is_beside, before, now, line) in [
+        (
+            false,
+            "  show(order.due);",
+            "  show(order.due, \"EUR\");",
+            2,
+        ),
+        (
+            false,
+            "  show(order.due);",
+            "  show(\n    order.due,\n  );",
+            3,
+        ),
+        (false, "  show(order.due);", "  show(order.id);", 0),
+        // The line has an address, and it isn't the one of the call.
+        (
+            true,
+            "  link(\"/orders/1\", order.due);",
+            "  link(\"/orders/2\", order.due);",
+            3,
+        ),
+    ] {
+        let rig = rig();
+        let dir = &rig.fx.checkout;
+        let beside = if is_beside { CALL } else { "" };
+        if !is_beside {
+            write_file(dir, "src/api.ts", CALL);
+        }
+        write_file(dir, "src/page.ts", &format!("{beside}{}", page(before)));
+        write_file(dir, "src/server.js", server);
+        commit_all(dir, "a page, a call and a server");
+        select_with_the_agent(&rig, &[RULE]);
+        let_the_groups_be_read(&rig);
+        with_agent_override(agent(), inspect_in_full(&rig)).await;
+        let (state, project) = (&rig.fx.state, &rig.fx.project_id);
+        let base = state.inspections.latest(project).unwrap();
+        let at = 2 + usize::from(is_beside);
+        assert_eq!(told(&base.report), [("src/page.ts", at, READS, false)]);
+        let unit = a_unit_of(&rig, &base, rows(&base.report)[0]);
+
+        let after = rescan_of(&rig, "src/page.ts", &format!("{beside}{}", page(now))).await;
+        let result = state.uow.get(&unit).unwrap().retests.remove(0);
+        assert!(!result.ai_incomplete, "{result:?}");
+        let counts = (result.resolved.len(), result.not_rechecked.len());
+        if line == 0 {
+            assert_eq!((told(&after), counts), (vec![], (1, 0)), "{now}");
+            continue;
+        }
+        let asked = vec![("src/page.ts", line, MAY_READ, true)];
+        assert_eq!((told(&after), counts), (asked, (0, 1)), "{now}");
+        with_agent_override(agent(), inspect_in_full(&rig)).await;
+        assert_eq!(told(&latest(&rig)), [("src/page.ts", line, READS, false)]);
+    }
 }
 
 /// The file of the call gets another name. The question goes with the call.
