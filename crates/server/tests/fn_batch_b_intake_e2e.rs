@@ -187,6 +187,7 @@ fn controls() -> RunControls {
         compare_app_and_server: false,
         compare_app_and_database: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     }
 }

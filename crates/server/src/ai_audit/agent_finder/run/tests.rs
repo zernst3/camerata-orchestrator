@@ -278,6 +278,7 @@ mod setup;
 mod severity;
 mod start_day;
 mod switch;
+mod text_per_place;
 mod vocabulary;
 mod waiting_rules;
 pub(crate) mod whole_inspection;

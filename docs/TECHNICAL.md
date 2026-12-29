@@ -8778,7 +8778,7 @@ numbers and what is open: `docs/design/three-comparisons.md`.
   the field only when one of them is on.
 * **What they share** is in `ends_shared.rs`, `ends_notes.rs` and `ends_files.rs` of `crates/checks/src/`.
 
-`crates/cli/tests/both_comparisons_off.rs` holds inspections with all seven switches off to two records of
+`crates/cli/tests/both_comparisons_off.rs` holds inspections with these switches (and that of the text for each place) off to two records of
 earlier code: the report and the prompts, and what the run stores with its keys and its estimate.
 `crates/cli/tests/more_comparisons.rs` shows that all five switched on change neither the report nor a prompt.
 
@@ -9171,6 +9171,18 @@ problems never reads as one cause. Then:
 * **Every further place of a problem is its own row.** The problem's `places` become sibling rows
   (`places_as_rows`), each at its own path, line and snippet, in the same rule group so the places
   share one fix. A place that cannot be checked is a problem needing a decision.
+* **A text for each place** (`CAMERATA_FEATURE_TEXT_PER_PLACE`, off, design
+  `design/2026-12-29_a-text-per-place.md`). Off, a place has the title and the text of its problem. On,
+  the briefs, the checklist and the repair request ask for a `title` and a `what` in each entry of
+  `places`, and for `severity`, `sure` and `unsure_why` where they differ (`place_texts.rs`). The row of
+  the place gets them, followed by the `why` of the problem (`run/own_texts.rs`). An entry that says
+  nothing of its own gives the row of today, and with the switch off these fields are not read. A place
+  that names no severity ends no lower than it would with the text of its problem, whatever words its
+  own text has, and a higher rating at the citation replaces a lower one written at a place before. The
+  agent names the places it looked at and left out in `left_out`. They make no row: the operator's notes
+  list them with file, line and reason, and count how many places have a text of their own. The run
+  records the switch (`text_per_place`) and a resume keeps it. The estimate does not count the extra
+  text.
 * Lines are anchored. Rows the parser threw out are set aside. Same-rule same-place rows are
   deduplicated at the highest severity. Rows at one place are collapsed and merged.
 * **Severity.** The agent rates a problem before it has seen the rules. When it then cites a rule it

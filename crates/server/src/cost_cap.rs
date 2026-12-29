@@ -152,6 +152,10 @@ pub struct RunControls {
     /// Each is off unless the operator's environment switches it on; a resumed run keeps what it
     /// started with.
     pub more_ends: crate::more_ends::MoreEnds,
+    /// Whether the finding agent writes a text for each place of a problem
+    /// ([`crate::ai_audit::agent_finder::place_texts`]). Off unless the operator's environment
+    /// switches it on; a resumed run keeps what it started with.
+    pub text_per_place: bool,
     /// What those comparisons say. Whoever started the run takes the lines out at its end.
     pub operator_lines: crate::more_ends::OperatorLines,
 }
@@ -172,6 +176,12 @@ impl RunControls {
             && self.finder == crate::ai_audit::agent_finder::FinderChoice::Agent
     }
 
+    /// Whether each place of a problem gets a text of its own: switched on, and on the agent
+    /// finder, the only one that lists places.
+    pub fn writes_text_per_place(&self) -> bool {
+        self.text_per_place && self.finder == crate::ai_audit::agent_finder::FinderChoice::Agent
+    }
+
     /// What this run compares, for its estimate.
     pub fn compares(&self) -> crate::preflight::Compares {
         crate::preflight::Compares {
@@ -190,6 +200,7 @@ impl RunControls {
             compare_app_and_database: camerata_api_types::features::Feature::CompareAppAndDatabase
                 .on_in_environment(),
             more_ends: crate::more_ends::MoreEnds::from_env(),
+            text_per_place: camerata_api_types::features::Feature::TextPerPlace.on_in_environment(),
             ..Self::default()
         }
     }
@@ -737,6 +748,23 @@ mod tests {
         assert!(controls.compares_app_and_server());
         controls.finder = FinderChoice::Engine;
         assert!(!controls.compares_app_and_server());
+    }
+
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn a_text_for_each_place_is_written_only_when_switched_on() {
+        use crate::ai_audit::agent_finder::FinderChoice;
+        let name = camerata_api_types::features::Feature::TextPerPlace.env_var();
+        assert_eq!(name, "CAMERATA_FEATURE_TEXT_PER_PLACE");
+        let _clear = camerata_test_env::EnvGuard::remove(&name);
+        assert!(!RunControls::default().text_per_place);
+        assert!(!RunControls::from_env().text_per_place);
+        let _on = camerata_test_env::EnvGuard::set(&name, "true");
+        let mut controls = RunControls::from_env();
+        controls.finder = FinderChoice::Agent;
+        assert!(controls.writes_text_per_place());
+        controls.finder = FinderChoice::Engine;
+        assert!(!controls.writes_text_per_place());
     }
 
     /// #1776: each of the two comparisons has a variable of its own.

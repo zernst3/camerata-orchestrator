@@ -108,6 +108,7 @@ async fn run_with(
         compare_app_and_server: false,
         compare_app_and_database: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let plan = plan_routes(rules, files, true);
@@ -727,6 +728,7 @@ async fn run_batch(
         compare_app_and_server: false,
         compare_app_and_database: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let plan = plan_routes(rules, files, true);

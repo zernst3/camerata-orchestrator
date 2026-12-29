@@ -561,6 +561,7 @@ fn a_held_place_has_the_severity_its_problem_ends_with() {
             path: "src/b.rs".to_string(),
             line: 9999,
             end_line: None,
+            own: None,
         }];
         let mut problem_row = Finding {
             repo: "acme/app".to_string(),
@@ -579,6 +580,7 @@ fn a_held_place_has_the_severity_its_problem_ends_with() {
             &[p],
             &repo_files(),
             &set,
+            &mut Default::default(),
             &mut rows,
         );
         crate::severity_bounds::apply_corpus_severity_bounds(
@@ -605,6 +607,7 @@ fn a_held_place_named_by_two_problems_has_the_higher_severity() {
                     path: "src/b.rs".to_string(),
                     line: 9999,
                     end_line: None,
+                    own: None,
                 }];
                 p
             })
@@ -616,6 +619,7 @@ fn a_held_place_named_by_two_problems_has_the_higher_severity() {
             &problems,
             &repo_files(),
             &corpus(),
+            &mut Default::default(),
             &mut rows,
         );
         assert_eq!(rows.len(), 1, "{rows:?}");
@@ -718,10 +722,19 @@ fn a_held_place_row_holds_no_dash_from_the_problem_title() {
             path: "src/b.rs".into(),
             line: 0,
             end_line: None,
+            own: None,
         }],
     };
     let mut out = Vec::new();
-    super::super::places_as_rows(REPO, &[], &[problem], &repo_files(), &corpus(), &mut out);
+    super::super::places_as_rows(
+        REPO,
+        &[],
+        &[problem],
+        &repo_files(),
+        &corpus(),
+        &mut Default::default(),
+        &mut out,
+    );
     assert_eq!(out.len(), 1, "{out:?}");
     // The detail's own headline separator is a dash by design; the title is what is checked.
     let detail = out[0]
@@ -768,6 +781,7 @@ fn when_findings_and_problems_do_not_line_up_each_listed_place_is_a_held_row() {
         path: p.into(),
         line: l,
         end_line: None,
+        own: None,
     };
     let problem_with = |n: u32, places: Vec<ProblemPlace>| Problem {
         n,
@@ -795,7 +809,15 @@ fn when_findings_and_problems_do_not_line_up_each_listed_place_is_a_held_row() {
     ];
     let mut out = Vec::new();
     // No findings at all for two problems: the lengths differ.
-    super::super::places_as_rows(REPO, &[], &problems, &repo_files(), &corpus(), &mut out);
+    super::super::places_as_rows(
+        REPO,
+        &[],
+        &problems,
+        &repo_files(),
+        &corpus(),
+        &mut Default::default(),
+        &mut out,
+    );
     assert_eq!(out.len(), 3, "one held row for each listed place: {out:?}");
     assert!(out
         .iter()

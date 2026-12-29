@@ -1,6 +1,6 @@
 # Each place of a finding says what is wrong there
 
-Status 2026-12-29: design. **In short:** the finding agent writes a title and one or two sentences for every place it lists, in the same reply. The engine puts them on the row of that place. What all places share is said in the reason, which stays the same on every row. It is behind `CAMERATA_FEATURE_TEXT_PER_PLACE`, which is off.
+Status 2026-12-29: built, switched off and not measured yet. **In short:** the finding agent writes a title and one or two sentences for every place it lists, in the same reply. The engine puts them on the row of that place. What all places share is said in the reason, which stays the same on every row. It is behind `CAMERATA_FEATURE_TEXT_PER_PLACE`, which is off.
 
 ## 1. The problem
 
@@ -44,7 +44,7 @@ The two risks of A can be measured, so the engine counts and tells the operator:
 
 With the switch on, the sentence on `places` in both briefs is followed by these instructions:
 
-- Read the code of a place before listing it. Leave it out when the code shows that the problem doesn't hold there.
+- Read the code of a place before listing it. Leave it out when the code shows that the problem doesn't hold there, and name it in `left_out` with its line and the reason. When that isn't certain, list it as `unsure`.
 - Every entry gets a `title` and a `what` about that place alone, which name what stands there (fields, function, data).
 - `title` and `what` of the problem itself are about its main place in the same way.
 - What the places share goes into `why`.
@@ -70,7 +70,9 @@ Every new field is optional. A reply without them is read as before. An inspecti
 - Some limits read words, for example "without a login" raises a row to high. A place whose own text lacks the word would lose that. So a place that names no severity is never rated lower than it would be with the text of the problem.
 - The agent rates a problem before it reads the rules and again afterwards. When the second rating is higher, a lower one written earlier at a place no longer counts.
 
-**No place is lost.** The engine never removes a place because of its text. Whether a problem holds at a place is the agent's decision when it lists it, as it is today.
+A place raised for its words this way carries a note that its problem is rated higher. A rescan that keeps the row reads the note and leaves the severity alone.
+
+**No place is lost.** The engine never removes a place because of its text. Whether a problem holds at a place is the agent's decision when it lists it, as it is today. Asking it to leave places out can cost a real one, so the agent names each place it looked at and left out, and the operator's notes list them with file, line and reason. A place in both lists stays a row.
 
 The rule of the row, its group, its fix and everything else come from the problem as before.
 
@@ -82,7 +84,9 @@ It has no effect with the engine finder, which lists no further places.
 
 The estimate before a run doesn't count the extra text yet. The first measurements will say how much it is. The spend limit counts it as it is spent.
 
-**What to compare in the measurement:** the number of places, the severities, how many rows share a text, how many statements about a place are wrong, and the output tokens of the finder.
+**"Rescan changes"** keeps the rows of unchanged files as they were written, whatever the switch says. So measure with full inspections.
+
+**What to compare in the measurement:** the number of places, the places that were left out and whether each was left out rightly, the severities, how many rows share a text, how many statements about a place are wrong, and the output tokens of the finder.
 
 ## 7. Questions for the owner
 

@@ -96,6 +96,10 @@ fn two_runs_with_other_settings_are_no_baseline() {
         &second(|r| r.record["more_ends"] = more_ends.clone()),
         &["other comparisons (none and AI tools, messages)"],
     );
+    refused(
+        &second(|r| r.record["text_per_place"] = json!(true)),
+        &["a text for each place (off and on)"],
+    );
     for (key, named) in [
         ("clone_judge_model", "clone judge model"),
         ("rule_fit_model", "rule fit model"),

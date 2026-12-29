@@ -3515,6 +3515,10 @@ pub(crate) async fn start_audit_job(
                         if let Some(notice) = store.hold_more_ends(&mut run_controls) {
                             store.add_note(&notice);
                         }
+                        // And the text for each place of a finding.
+                        if let Some(notice) = store.hold_text_per_place(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
                         // The clone judge stays on the model the run started with, whatever the
                         // project's setting is now.
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {
@@ -3631,8 +3635,9 @@ pub(crate) async fn start_audit_job(
                 })
                 .and_then(|store| {
                     store.start_rescan(delta.as_ref())?;
+                    store.start_more_ends(run_controls.more_ends)?;
                     store
-                        .start_more_ends(run_controls.more_ends)
+                        .start_text_per_place(run_controls.writes_text_per_place())
                         .map(|()| store)
                 }) {
                     Ok(store) => {

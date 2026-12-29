@@ -118,6 +118,7 @@ fn meter(applies_to_routing: bool) -> UsageMeter {
         compare_app_and_server: false,
         compare_app_and_database: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     })
 }
@@ -704,6 +705,7 @@ async fn run_routed_batch_default_off(
         compare_app_and_server: false,
         compare_app_and_database: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let rules = three_group_rules();

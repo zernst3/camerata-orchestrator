@@ -58,6 +58,9 @@ pub struct Checklist {
     /// The rule index (#787): `checklist.md` lists the rules and each rule's text is its own file.
     /// Off by default, and then nothing about the checklist differs from before.
     pub rule_index: bool,
+    /// Whether the agent writes a text for each place of a problem ([`super::place_texts`]). The
+    /// list reminds it, and its output is read that way.
+    pub place_texts: bool,
 }
 
 /// A place the agent says it checked: a file and, when given, a line.
@@ -289,6 +292,7 @@ pub fn build(
     Checklist {
         rules: out,
         rule_index: false,
+        place_texts: false,
     }
 }
 
@@ -539,6 +543,13 @@ impl Checklist {
         self
     }
 
+    /// The same checklist for an agent that writes a text for each place, or not.
+    #[must_use]
+    pub fn with_place_texts(mut self, on: bool) -> Self {
+        self.place_texts = on;
+        self
+    }
+
     /// Each rule's file path under [`super::room::RULES_DIR`], in checklist order. Two ids whose
     /// names would be the same file on a disk that ignores letter case (the command line
     /// transport writes the room to disk) get `-2`, `-3` and so on, so no rule's file replaces
@@ -589,6 +600,7 @@ impl Checklist {
             checklist_example!(),
             "# Rules\n"
         ));
+        out = super::place_texts::reminded(out, "# Rules\n", self.place_texts);
         for rule in &self.rules {
             out.push_str(&rule_block(rule));
         }
@@ -614,6 +626,7 @@ impl Checklist {
             checklist_example!(),
             "# Rule index\n\n"
         ));
+        out = super::place_texts::reminded(out, "# Rule index\n", self.place_texts);
         for (rule, path) in self.rules.iter().zip(self.rule_file_paths()) {
             out.push_str(&index_line(rule, &path));
         }

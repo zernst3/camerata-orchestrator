@@ -242,6 +242,7 @@ fn the_assistant_is_told_which_parts_are_off() {
                 | Feature::CompareSchedules
                 | Feature::CompareAiTools
                 | Feature::CountStoredData
+                | Feature::TextPerPlace
                 | Feature::ParkedLanguages
         );
         assert_eq!(named, of_the_app, "{note}");

@@ -705,6 +705,10 @@ pub struct RunRecord {
     /// [`RunStore::start_more_ends`]). Written only when one is on.
     #[serde(default, skip_serializing_if = "crate::more_ends::MoreEnds::is_off")]
     pub more_ends: crate::more_ends::MoreEnds,
+    /// Whether the finding agent writes a text for each place of a problem
+    /// ([`RunStore::start_text_per_place`]). Written only when it is on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_per_place: bool,
     /// Whether any stage of the run ran with model redaction off, so a model read raw code and
     /// may have quoted a key in text it wrote. `Some(true)` is set on any start, resume or recheck
     /// with the switch off and never cleared (a refused attempt that restores `run.json` carries it
@@ -1601,6 +1605,7 @@ impl RunStore {
             export_held: false,
             reopened_from: None,
             more_ends: Default::default(),
+            text_per_place: false,
             raw_model_input: crate::onboard::redact::note_run_model_redaction(Some(false)),
         };
         let lock = RunLock::acquire(&dir)?;
@@ -2060,6 +2065,34 @@ impl RunStore {
     /// the run note when that differs from what the controls chose.
     pub fn hold_more_ends(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
         controls.more_ends.hold(self.record().more_ends)
+    }
+
+    /// Save that a new run asks the finding agent for a text for each place. Nothing is written
+    /// while it does not.
+    pub fn start_text_per_place(&self, on: bool) -> Result<(), RunStoreError> {
+        if !on {
+            return Ok(());
+        }
+        self.lock_state().record.text_per_place = true;
+        self.persist()
+    }
+
+    /// Hold a resumed run to asking for a text for each place, or not, as it started, and return
+    /// the run note when that differs from what the controls chose. The stored replies answer the
+    /// instructions they were asked with, so a resume never mixes the two.
+    pub fn hold_text_per_place(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.record().text_per_place;
+        let differs = controls.writes_text_per_place() != recorded;
+        controls.text_per_place = recorded;
+        differs.then(|| {
+            format!(
+                "A text for each place of a finding stays {}, as this run started.",
+                if recorded { "on" } else { "off" }
+            )
+        })
     }
 
     /// [`ModelsRecord::hold_finder_rule_index`] for this run.

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use super::checklist::{
     AnswerKind, Checklist, ChecklistFile, Citation, OptionCount, Place, RuleAnswer,
 };
+use super::place_texts::{self, LeftOutPlace, PlaceText};
 use crate::onboard::{Finding, ProposedRule};
 
 /// One problem as the agent wrote it.
@@ -51,6 +52,8 @@ pub struct ProblemPlace {
     pub path: String,
     pub line: usize,
     pub end_line: Option<usize>,
+    /// What the agent wrote about this place. `None` when it wrote nothing or was not asked to.
+    pub own: Option<PlaceText>,
 }
 
 /// The captures a finder problem carries for the operator. All of them are bookkeeping keys
@@ -124,13 +127,15 @@ pub struct PieceOutput {
     pub problems_files: usize,
     /// The text of `leads-answers.json` (the joints call), read by [`parse_leads_answers`].
     pub leads_answers: Option<String>,
+    /// The places the agent looked at and did not list. Only when it was asked for them.
+    pub left_out: Vec<LeftOutPlace>,
 }
 
 /// The most problems the brief asks for in one file. It keeps each write small; a file that
 /// holds more and is otherwise valid is read in full.
 pub const MAX_PROBLEMS_PER_FILE: usize = 40;
 
-const SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low"];
+pub(super) const SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low"];
 const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
 /// A path the way the room names it.
@@ -139,7 +144,7 @@ fn plain_path(path: &str) -> String {
 }
 
 /// Text of a lead the way problem text is treated: dashes rewritten, then redacted.
-fn lead_text(raw: &str) -> String {
+pub(super) fn lead_text(raw: &str) -> String {
     let mut text = crate::client_text::plain(raw.trim()).into_owned();
     crate::onboard::redact::redact_string(&mut text);
     text
@@ -197,7 +202,11 @@ fn number_field(v: &serde_json::Value, name: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("has a `{name}` that is not a whole number"))
 }
 
-fn one_of(v: &serde_json::Value, name: &str, allowed: &[&str]) -> Result<String, String> {
+pub(super) fn one_of(
+    v: &serde_json::Value,
+    name: &str,
+    allowed: &[&str],
+) -> Result<String, String> {
     let s = text_field(v, name, false)?.trim().to_ascii_lowercase();
     if allowed.contains(&s.as_str()) {
         Ok(s)
@@ -257,15 +266,7 @@ pub(super) fn parse_problem(v: &serde_json::Value) -> Result<Problem, String> {
                 .ok_or_else(|| "has an `end_line` that is not a whole number".to_string())?,
         ),
     };
-    let sure = match field(v, "sure")? {
-        serde_json::Value::Bool(b) => *b,
-        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "yes" | "true" | "high" | "sure" | "certain" => true,
-            "unsure" | "no" | "false" | "low" | "medium" | "unclear" => false,
-            other => return Err(format!("has sure `{other}`; use yes or unsure")),
-        },
-        _ => return Err("has a `sure` that is not yes or unsure".to_string()),
-    };
+    let sure = read_sure(field(v, "sure")?)?;
     Ok(Problem {
         n,
         path: plain_path(text_field(v, "path", false)?.trim()),
@@ -297,6 +298,19 @@ pub(super) fn parse_problem(v: &serde_json::Value) -> Result<Problem, String> {
     })
 }
 
+/// What a `sure` field says.
+pub(super) fn read_sure(v: &serde_json::Value) -> Result<bool, String> {
+    match v {
+        serde_json::Value::Bool(b) => Ok(*b),
+        serde_json::Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "yes" | "true" | "high" | "sure" | "certain" => Ok(true),
+            "unsure" | "no" | "false" | "low" | "medium" | "unclear" => Ok(false),
+            other => Err(format!("has sure `{other}`; use yes or unsure")),
+        },
+        _ => Err("has a `sure` that is not yes or unsure".to_string()),
+    }
+}
+
 fn is_plain_yes(v: Option<&serde_json::Value>) -> bool {
     match v {
         Some(serde_json::Value::Bool(b)) => *b,
@@ -308,10 +322,12 @@ fn is_plain_yes(v: Option<&serde_json::Value>) -> bool {
 }
 
 /// The further places of a problem, read tolerantly: a missing or non-list `places` is none, and
-/// an entry with no path is dropped with a remark, never failing the file.
+/// an entry with no path is dropped with a remark, never failing the file. `with_texts`: read what
+/// an entry says of its own place too.
 fn parse_problem_places(
     v: &serde_json::Value,
     n: u32,
+    with_texts: bool,
     notes: &mut Vec<String>,
 ) -> Vec<ProblemPlace> {
     let items = match v.get("places") {
@@ -326,32 +342,16 @@ fn parse_problem_places(
     };
     let mut out = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        let (path, line, end_line) = match item {
-            serde_json::Value::String(text) => split_place_text(text),
-            _ => {
-                let number = |key: &str| {
-                    item.get(key)
-                        .and_then(serde_json::Value::as_u64)
-                        .and_then(|n| usize::try_from(n).ok())
-                };
-                (
-                    item.get("path")
-                        .or_else(|| item.get("file"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(|s| plain_path(s.trim()))
-                        .filter(|s| !s.is_empty()),
-                    number("line"),
-                    number("end_line"),
-                )
-            }
-        };
-        match path {
-            // A path with no usable line is a place at line 0, which the runner holds as a
-            // problem needing a decision, so nothing the model listed vanishes.
-            Some(path) => out.push(ProblemPlace {
+        match entry_place(item) {
+            Some((path, line, end_line)) => out.push(ProblemPlace {
                 path,
-                line: line.unwrap_or(0),
+                line,
                 end_line,
+                own: if with_texts {
+                    PlaceText::read(item)
+                } else {
+                    None
+                },
             }),
             None => notes.push(format!(
                 "problem {n}: place {} has no path, so it was dropped",
@@ -360,6 +360,32 @@ fn parse_problem_places(
         }
     }
     out
+}
+
+/// Where an entry of a list of places is: its path, its line and its last line. `None` without a
+/// path. A path with no usable line is a place at line 0, which the runner holds as a problem
+/// needing a decision, so nothing the model listed vanishes.
+pub(super) fn entry_place(item: &serde_json::Value) -> Option<(String, usize, Option<usize>)> {
+    let (path, line, end_line) = match item {
+        serde_json::Value::String(text) => split_place_text(text),
+        _ => {
+            let number = |key: &str| {
+                item.get(key)
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok())
+            };
+            (
+                item.get("path")
+                    .or_else(|| item.get("file"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(|s| plain_path(s.trim()))
+                    .filter(|s| !s.is_empty()),
+                number("line"),
+                number("end_line"),
+            )
+        }
+    };
+    Some((path?, line.unwrap_or(0), end_line))
 }
 
 /// A place written as text: `path:line`, `path:line-end` or just `path`. The path is everything
@@ -607,6 +633,16 @@ pub fn parse_outputs_joined(
     piece_files: &[String],
     _joined: &HashSet<String>,
 ) -> PieceOutput {
+    parse_outputs_asked(outputs, piece_files, false)
+}
+
+/// [`parse_outputs`] of an agent that was asked for a text for each place (`with_texts`), see
+/// [`place_texts`]. When it was not, a reply that has one is read as if it had none.
+pub(super) fn parse_outputs_asked(
+    outputs: &BTreeMap<String, String>,
+    piece_files: &[String],
+    with_texts: bool,
+) -> PieceOutput {
     let mut out = PieceOutput::default();
     let in_piece: HashSet<String> = piece_files.iter().map(|p| plain_path(p)).collect();
     let mut named: Vec<(&String, &str)> = outputs.keys().map(|k| (k, file_name(k))).collect();
@@ -665,24 +701,44 @@ pub fn parse_outputs_joined(
             for (mut p, item) in parsed.into_iter().zip(items.iter()) {
                 seen_numbers.insert(p.n);
                 if in_piece.contains(&p.path) {
-                    let listed = parse_problem_places(item, p.n, &mut out.notes);
-                    for place in listed {
+                    let listed = parse_problem_places(item, p.n, with_texts, &mut out.notes);
+                    for mut place in listed {
                         if in_piece.contains(&place.path) {
-                            if !p.places.contains(&place) {
+                            let own = place.own.take();
+                            let at = p.places.iter().position(|q| {
+                                (&q.path, q.line, q.end_line)
+                                    == (&place.path, place.line, place.end_line)
+                            });
+                            let at = at.unwrap_or_else(|| {
                                 p.places.push(place);
+                                p.places.len() - 1
+                            });
+                            match (&mut p.places[at].own, own) {
+                                (Some(first), Some(own)) => first.join(own),
+                                (first @ None, own) => *first = own,
+                                (Some(_), None) => {}
                             }
                         } else {
                             // A place outside the part is a lead, as a problem whose own path is
                             // outside the part is.
+                            let own = place.own.as_ref().filter(|own| own.has_text());
+                            let what = match own {
+                                Some(own) => format!("{}. {}", own.title, own.what),
+                                None => format!("{}. {}", p.title, p.what),
+                            };
                             out.leads.push(Lead {
                                 n: 0,
                                 path: place.path,
                                 line: place.line,
-                                what: lead_text(&format!("{}. {}", p.title, p.what)),
+                                what: lead_text(&what),
                                 source_problem: Some(p.n),
                                 severity: Some(p.severity.clone()),
                             });
                         }
+                    }
+                    if with_texts {
+                        let left_out = place_texts::read_left_out(item, &p, &mut out.notes);
+                        out.left_out.extend(left_out);
                     }
                     out.problems.push(p);
                 } else {
@@ -940,7 +996,9 @@ pub fn rate_by_citation(
                     "problem {} from {} to {severity} ({rule})",
                     p.n, p.severity
                 ));
-                p.severity = severity.clone();
+                let severity = severity.clone();
+                let before = std::mem::replace(&mut p.severity, severity);
+                place_texts::drop_older_lower_ratings(p, &before);
             }
         }
     }
