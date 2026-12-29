@@ -37,6 +37,8 @@
 //! - [`governance`] — Phase H3: a pure-serde mirror of
 //!   `camerata_persistence::GovernanceEvent`'s wire shape, for `GET /api/runs/:id/events`
 //!   and `GET /api/governance/events` (added for `camerata-client`).
+//! - [`row_chat`]: the conversations the chat keeps per review row, and what the server answers
+//!   about them (`/api/projects/:id/chats`).
 //! - [`feedback`] — the Product-Owner feedback loop's ingest contract: `DefectReport`
 //!   (and its `DefectSource`/`DefectKind`/`DefectSeverity`/`DefectStatus`/`DefectContext`
 //!   sub-shapes), for `POST /api/feedback`, `GET /api/projects/:id/feedback`, and
@@ -124,6 +126,7 @@ pub mod review;
 pub mod review_timing;
 pub mod review_view;
 pub mod rewrite_advisory;
+pub mod row_chat;
 pub mod run;
 pub mod run_figures;
 pub mod scheduler_entry;
