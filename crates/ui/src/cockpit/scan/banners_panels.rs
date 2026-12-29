@@ -1,6 +1,7 @@
 //! The scan banners and the conventions, no-convention, not-assessed and patterns panels.
 
 use super::*;
+use crate::cockpit::long_text::{LongList, LongText};
 use crate::cockpit::settings_overlay::OpenTheSetting;
 
 /// The background-JOB failure banner: renders when an async audit job ends in the
@@ -39,7 +40,7 @@ pub(crate) fn ScanJobFailedBanner(
                         span { class: "onboard-gate-dot" }
                         div {
                             p { class: "onboard-gate-h", "{kind.heading()}" }
-                            p { class: "onboard-gate-b", "{msg}" }
+                            p { class: "onboard-gate-b", LongText { text: msg.clone() } }
                             if let Some(hint) = kind.hint() {
                                 p { class: "onboard-gate-hint", "{hint}" }
                             }
@@ -86,7 +87,7 @@ pub(crate) fn RuleLibraryRefusalNote(
     let show_id = format!("{id}-show-rule-file");
     rsx! {
         div { id: "{id}", class: "rule-library-refusal", role: "alert",
-            p { id: "{id}-text", class: "preflight-refusal-text", "{message}" }
+            p { id: "{id}-text", class: "preflight-refusal-text", LongText { text: message } }
             if let Some(file) = rule_file {
                 button {
                     id: "{show_id}",
@@ -357,7 +358,7 @@ pub(in crate::cockpit) fn refused_resume(run_id: &str, why: &str) -> Element {
     let line = format!("Cannot resume now: {why}");
     let said = format!("scan-resume-refusal-{run_id}");
     rsx! {
-        p { id: "{said}", class: "onboard-gate-b scan-resume-refusal", role: "alert", "{line}" }
+        p { id: "{said}", class: "onboard-gate-b scan-resume-refusal", role: "alert", LongText { text: line.clone() } }
         button {
             class: "scan-resume-start-refused",
             r#type: "button",
@@ -438,7 +439,7 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                                     "Class: {f.class}. Repo: {f.repo}. Part: {f.pass}. Files: {f.files.len()}."
                                 }
                                 if !f.files.is_empty() {
-                                    p { class: "scan-failure-files", "{f.files.join(\", \")}" }
+                                    p { class: "scan-failure-files", LongList { items: f.files.clone() } }
                                 }
                                 ol { class: "scan-failure-attempts",
                                     for (n , a) in f.attempts.iter().enumerate() {
@@ -447,7 +448,7 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                                             if !a.rejections.is_empty() {
                                                 ul { class: "scan-failure-rejections",
                                                     for (m , r) in a.rejections.iter().enumerate() {
-                                                        li { key: "{m}", "Turned down: {r}" }
+                                                        li { key: "{m}", "Turned down: " LongText { text: r.to_string() } }
                                                     }
                                                 }
                                             }
@@ -529,13 +530,13 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                                 "Diagnostic bundle saved on this computer at {made.json}. Nothing was sent anywhere. Read the preview before you pass it on."
                             }
                             for (i , note) in made.notes.iter().enumerate() {
-                                p { key: "{i}", class: "onboard-gate-hint", "{note}" }
+                                p { key: "{i}", class: "onboard-gate-hint", LongText { text: note.clone() } }
                             }
                             pre { class: "scan-diagnostic-preview", "{made.preview}" }
                         }
                     },
                     Some(Err(why)) => rsx! {
-                        p { class: "onboard-gate-b scan-resume-refusal", "The diagnostic bundle was not made: {why}" }
+                        p { class: "onboard-gate-b scan-resume-refusal", "The diagnostic bundle was not made: " LongText { text: why } }
                     },
                     None => rsx! {},
                 }
@@ -614,7 +615,7 @@ pub(in crate::cockpit) fn AiReviewBlockedBanner(
                 span { class: "onboard-gate-dot" }
                 div {
                     p { class: "onboard-gate-h", "AI review did not run" }
-                    p { class: "onboard-gate-b", "AI review did not run: {reason}" }
+                    p { class: "onboard-gate-b", "AI review did not run: " LongText { text: reason } }
                     p { class: "onboard-gate-hint",
                         "Add an Anthropic API key in Settings, or enable \u{201c}Allow Claude CLI (personal subscription)\u{201d} for this project, then re-run the audit for the AI review. The deterministic security floor still ran; its findings (if any) are shown below."
                     }
@@ -627,7 +628,7 @@ pub(in crate::cockpit) fn AiReviewBlockedBanner(
                 span { class: "onboard-gate-dot" }
                 div {
                     p { class: "onboard-gate-h", "AI review failed" }
-                    p { class: "onboard-gate-b", "AI review did not run: {err}" }
+                    p { class: "onboard-gate-b", "AI review did not run: " LongText { text: err } }
                     p { class: "onboard-gate-hint",
                         "Check the selected audit model id and your Anthropic API key or Claude CLI setup, then re-run the audit. The deterministic security floor still ran; its findings (if any) are shown below."
                     }
@@ -1297,7 +1298,7 @@ pub(in crate::cockpit) fn NoConventionPanel(
                                                         "{r.rule_id}"
                                                     }
                                                     if summary.is_empty() {
-                                                        span { class: "kind-panel-label", "{detail}" }
+                                                        span { class: "kind-panel-label", LongText { text: detail } }
                                                     } else {
                                                         span { class: "kind-panel-label", "{summary.join(\" \u{00b7} \")}" }
                                                     }
@@ -1365,7 +1366,7 @@ pub(in crate::cockpit) fn NoConventionPanel(
                                                         "{r.rule_id}"
                                                     }
                                                     if summary.is_empty() {
-                                                        span { class: "kind-panel-label", "{detail}" }
+                                                        span { class: "kind-panel-label", LongText { text: detail } }
                                                     } else {
                                                         span { class: "kind-panel-label", "{summary.join(\" \u{00b7} \")}" }
                                                     }
@@ -1453,7 +1454,7 @@ pub(in crate::cockpit) fn NotAssessedPanel(
                                                 }
                                             }
                                         }
-                                        span { class: "kind-panel-label", "{detail}" }
+                                        span { class: "kind-panel-label", LongText { text: detail } }
                                         span { class: "kind-panel-repo", "{f.repo}" }
                                     }
                                 }

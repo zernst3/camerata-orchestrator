@@ -509,7 +509,8 @@ async fn a_rule_index_refusal_is_shown_as_the_servers_own_refusal_with_no_backen
     let html = dioxus_ssr::render(&vdom);
     assert!(html.contains("Refused for a client engagement"), "{html}");
     assert!(
-        html.contains(&crate::delivery_notice::click_support::escaped(refusal)),
+        crate::cockpit::long_text::words_shown(&html)
+            .contains(&crate::delivery_notice::click_support::escaped(refusal)),
         "{html}"
     );
     assert!(!html.contains("Scan failed"), "{html}");

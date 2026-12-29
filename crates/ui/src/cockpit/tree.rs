@@ -27,6 +27,7 @@
 //! So sort and filter are not offered on these rows: the sites arrive in the server's fixed order
 //! (severity, path, line), which is the order the spec's Severity and File:line sorts give.
 
+use crate::cockpit::long_text::LongText;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -458,7 +459,7 @@ pub(crate) fn TreeScreen(
                 }
                 if let TreeStatus::Failed(message) = &status {
                     div { class: "review-banner", role: "alert",
-                        span { class: "review-banner-msg", "{message}" }
+                        span { class: "review-banner-msg", LongText { text: message.clone() } }
                         button { class: "btn-edit-sm", onclick: move |_| on_retry.call(()), "Retry" }
                     }
                 }
@@ -732,7 +733,7 @@ fn NodeSide(
             div { class: "node-crumb", "{crumb_text}" }
             h3 { class: "node-title", "{node.label}" }
             if let Some(cause) = node.cause.clone() {
-                p { class: "node-summary-none", "{cause}" }
+                p { class: "node-summary-none", LongText { text: cause } }
             }
             div { class: "node-summary-head",
                 span {
@@ -754,12 +755,12 @@ fn NodeSide(
                 }
             }
             if node.summary.is_some() {
-                p { class: "node-summary", "{summary_text(&node)}" }
+                p { class: "node-summary", LongText { text: summary_text(&node).to_string() } }
             } else {
                 p { class: "node-summary-none", "No summary for this node." }
             }
             if let Some(note) = stale_note {
-                p { class: "node-stale-note", "{note}" }
+                p { class: "node-stale-note", LongText { text: note } }
             }
             for field in [
                 camerata_api_types::edits::EditField::WhyBusiness,
@@ -780,7 +781,7 @@ fn NodeSide(
                     if why_text(&node, field).trim().is_empty() {
                         p { class: "node-summary-none", "None written for this node." }
                     } else {
-                        p { class: "node-summary", "{why_text(&node, field)}" }
+                        p { class: "node-summary", LongText { text: why_text(&node, field).to_string() } }
                     }
                 }
             }
@@ -853,7 +854,7 @@ fn NodeSide(
                 span { "Decided {thousands(c.decided)}" }
             }
             if let Some(note) = decision_note {
-                p { class: "node-decision", "{note}" }
+                p { class: "node-decision", LongText { text: note } }
             }
             if let Some(id) = group_decision {
                 p { class: "node-kept-own",
@@ -1101,7 +1102,7 @@ fn TreePromptView(
         TreePrompt::PlanFailed { message, .. } => rsx! {
             div { class: "queue-reason-prompt",
                 super::esc::EscLayer { kind: Layer::Prompt, on_close: esc }
-                p { class: "batch-error", role: "alert", "{message}" }
+                p { class: "batch-error", role: "alert", LongText { text: message } }
                 div { class: "queue-prompt-actions",
                     button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(Closed::ByCancel), "Close" }
                 }
@@ -1133,7 +1134,7 @@ fn TreePromptView(
                     }
                     ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
                     if let Some(error) = error {
-                        p { class: "batch-error", role: "alert", "{error}" }
+                        p { class: "batch-error", role: "alert", LongText { text: error } }
                     }
                     PromptButtons { commit_disabled: plan.is_empty(), on_commit, on_cancel }
                 }
@@ -1165,7 +1166,7 @@ fn TreePromptView(
                 label { class: "rule-modal-label", "Why the model's summary was wrong (required)" }
                 ReasonField { reason, placeholder: "why (recorded with the edit)", on_reason, on_commit, on_cancel }
                 if let Some(error) = error {
-                    p { class: "batch-error", role: "alert", "{error}" }
+                    p { class: "batch-error", role: "alert", LongText { text: error } }
                 }
                 PromptButtons { commit_disabled: false, on_commit, on_cancel }
             }
@@ -1196,7 +1197,7 @@ fn TreePromptView(
                 label { class: "rule-modal-label", "Why the text was wrong (required)" }
                 ReasonField { reason, placeholder: "why (recorded with the edit)", on_reason, on_commit, on_cancel }
                 if let Some(error) = error {
-                    p { class: "batch-error", role: "alert", "{error}" }
+                    p { class: "batch-error", role: "alert", LongText { text: error } }
                 }
                 PromptButtons { commit_disabled: false, on_commit, on_cancel }
             }
@@ -1212,7 +1213,7 @@ fn TreePromptView(
                 label { class: "rule-modal-label", "Reason for \u{201c}{state.label()}\u{201d} on 1 site (required)" }
                 ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
                 if let Some(error) = error {
-                    p { class: "batch-error", role: "alert", "{error}" }
+                    p { class: "batch-error", role: "alert", LongText { text: error } }
                 }
                 PromptButtons { commit_disabled: false, on_commit, on_cancel }
             }

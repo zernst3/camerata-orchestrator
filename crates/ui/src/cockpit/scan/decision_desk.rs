@@ -6,6 +6,7 @@
 //! away, leaves nothing behind: the task goes on and the next screen of the project finds the
 //! same desk.
 
+use crate::cockpit::long_text::LongText;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -38,7 +39,7 @@ pub(super) fn NotTakenLines(
     rsx! {
         for (at, NotTaken { text, request, take_back }) in lines().into_iter().enumerate() {
             div { class: "decisions-error", role: "alert", key: "{request:?}",
-                span { "{text} " }
+                span { LongText { text: text } " " }
                 if let Some(label) = take_back {
                     button {
                         class: "btn-edit-sm",

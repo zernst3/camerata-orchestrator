@@ -15,6 +15,7 @@
 //!
 //! No story or audit view is touched.
 
+use crate::cockpit::long_text::LongText;
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
@@ -849,7 +850,7 @@ pub fn VcsGateSettings(project_id: String) -> Element {
                                 pre { class: "vcs-settings-bypass-record", "{record}" }
                             },
                             Err(msg) => rsx! {
-                                p { class: "vcs-settings-bypass-err", "{msg}" }
+                                p { class: "vcs-settings-bypass-err", LongText { text: msg.clone() } }
                             },
                         }
                     }

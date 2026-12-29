@@ -18,6 +18,7 @@
 //! - `POST /api/projects/:id/repos/:repo/source/refetch`  body `{ target }`
 //! - `POST /api/projects/:id/repos/:repo/rescan-changes`
 
+use crate::cockpit::long_text::{FoldedBlock, LongList, LongText};
 use camerata_api_types::rescan::{RescanRules, CHANGED_RULES_WITH_FINDINGS, NOTHING_CHANGED};
 use camerata_ui::app_folder::{use_app_folder, use_app_folder_copy, AppFolder};
 use camerata_ui_core::readiness::{scan_block_text, ScanBlock};
@@ -707,7 +708,7 @@ pub fn DeleteSourceModalView(
                         },
                     }
                     if let Some(message) = refusal {
-                        p { class: "src-refusal", "{message}" }
+                        p { class: "src-refusal", LongText { text: message } }
                     }
                     div { class: "src-modal-foot",
                         button {
@@ -879,7 +880,7 @@ pub fn RefetchDialogView(
                         p { class: "rule-modal-detail", "Checking GitHub\u{2026}" }
                     },
                     ProbeState::Failed(e) => rsx! {
-                        p { class: "src-refusal", "{e.message}" }
+                        p { class: "src-refusal", LongText { text: e.message.clone() } }
                         div { class: "src-modal-foot",
                             if e.code == "no_token" {
                                 button { class: "btn-edit-sm", onclick: move |_| on_add_token.call(()), "Add a token" }
@@ -923,7 +924,7 @@ pub fn RefetchDialogView(
                 }
                 p { class: "src-destination", "Into {destination}" }
                 if let Some(message) = error {
-                    p { class: "src-refusal", "{message}" }
+                    p { class: "src-refusal", LongText { text: message } }
                 }
                 div { class: "src-modal-foot",
                     button {
@@ -1373,7 +1374,7 @@ pub fn ScanBlockNotice(block: ScanBlock) -> Element {
     };
     rsx! {
         p { class: "scan-block-hint",
-            span { "{text}" }
+            span { LongText { text } }
             button {
                 class: "btn-edit-sm scan-block-link",
                 onclick: move |_| go_to(nav, CockpitView::Workspace),
@@ -1386,6 +1387,31 @@ pub fn ScanBlockNotice(block: ScanBlock) -> Element {
 /// The id prefix of each not-read row's toggle in [`OverLimitNotice`] (`not-read-row-0`, ...), so a
 /// test drives the real control.
 pub const NOT_READ_ROW_ID_PREFIX: &str = "not-read-row-";
+
+/// The files that will not be read, by reason. Dozens of rows on a many-repo scan: it starts closed
+/// and the open list scrolls.
+#[component]
+pub(crate) fn NotReadGroups(
+    rows: Vec<camerata_ui_core::readiness::NotReadRow>,
+    /// Drawn open, for the gallery.
+    #[props(default)]
+    starts_open: bool,
+) -> Element {
+    rsx! {
+        FoldedBlock {
+            class: "not-read-groups",
+            title: "Files not read",
+            count: camerata_ui_core::readiness::not_read_file_count(&rows).to_string(),
+            starts_open,
+            p { class: "not-read-note", "{camerata_ui_core::readiness::NOT_READ_ROWS_NOTE}" }
+            div { class: "not-read-rows-body",
+                for (i , row) in rows.into_iter().enumerate() {
+                    NotReadRowView { key: "{row.line}", index: i, row }
+                }
+            }
+        }
+    }
+}
 
 /// One not-read row of the pre-start check (#855): its line as a toggle that expands to the
 /// files. Information only: it never holds Start.
@@ -1482,33 +1508,16 @@ pub fn OverLimitNotice(
                 p { class: "not-inspected-versions-paths", "{versions_paths}" }
             }
             if !block.not_read_rows.is_empty() {
-                // Dozens of rows on a many-repo scan: collapsed by default, the open body scrolls.
-                details { class: "not-read-groups",
-                    summary { class: "not-read-summary",
-                        span { class: "not-read-title", "Files not read" }
-                        span { class: "not-read-count",
-                            "{camerata_ui_core::readiness::not_read_file_count(&block.not_read_rows)}"
-                        }
-                    }
-                    p { class: "not-read-note", "{camerata_ui_core::readiness::NOT_READ_ROWS_NOTE}" }
-                    div { class: "not-read-rows-body",
-                        for (i , row) in block.not_read_rows.iter().enumerate() {
-                            NotReadRowView { key: "{row.line}", index: i, row: row.clone() }
-                        }
-                    }
-                }
+                NotReadGroups { rows: block.not_read_rows.clone() }
             }
             if !block.general_rules_only.is_empty() {
                 div { class: "general-rules-only",
                     p { class: "general-rules-only-heading",
                         "{camerata_ui_core::readiness::GENERAL_RULES_ONLY_HEADING}"
                     }
-                    ul { class: "over-limit-list",
-                        for line in block.general_rules_only.iter() {
-                            li { key: "{line}", class: "over-limit-row general-rules-only-row",
-                                "{line}"
-                            }
-                        }
+                    LongList {
+                        items: block.general_rules_only.clone(),
+                        item_class: "over-limit-row general-rules-only-row",
                     }
                 }
             }

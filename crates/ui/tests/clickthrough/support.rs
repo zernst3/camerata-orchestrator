@@ -2338,6 +2338,22 @@ impl Stack {
         self.wait_text(SETTINGS_SHOW, "Finder and models");
     }
 
+    /// Wait for the window that shows a rule to read: with the rule `id` in it, or closed.
+    #[allow(dead_code)]
+    pub fn wait_rule_text(&self, id: Option<&str>) {
+        const WINDOW: &str = "[data-overlay='rule-text']";
+        match id {
+            Some(id) => self.wait_for(
+                &format!("the text of {id}"),
+                &format!("T.count(\"{WINDOW} [data-rule='{id}']\") === 1"),
+            ),
+            None => self.wait_for(
+                "the text of a rule to close",
+                &format!("T.count(\"{WINDOW}\") === 0"),
+            ),
+        }
+    }
+
     /// **Back** in the settings, and wait for them to go.
     #[allow(dead_code)]
     pub fn close_settings(&self) {

@@ -3,6 +3,7 @@
 //! bills exactly the files the list does not name, so this field is where a quote's agreement
 //! about seed data or a vendored export is recorded.
 
+use crate::cockpit::long_text::{LongList, LongText};
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
@@ -281,19 +282,21 @@ pub(super) fn ScanExclusionsEditor(
             if !unmatched().is_empty() {
                 p { class: "review-settings-bad", role: "alert",
                     if unmatched().len() == 1 {
-                        "This pattern matches no file, so a start is refused until it is fixed or removed: {unmatched().join(\", \")}"
+                        "This pattern matches no file, so a start is refused until it is fixed or removed: "
                     } else {
-                        "These patterns match no file, so a start is refused until they are fixed or removed: {unmatched().join(\", \")}"
+                        "These patterns match no file, so a start is refused until they are fixed or removed: "
                     }
+                    LongList { items: unmatched() }
                 }
             }
             if !unchecked().is_empty() {
                 p { class: "review-settings-bad", role: "alert",
                     if unchecked().len() == 1 {
-                        "This pattern cannot be checked, so a start is refused until it can be: {unchecked().join(\", \")}"
+                        "This pattern cannot be checked, so a start is refused until it can be: "
                     } else {
-                        "These patterns cannot be checked, so a start is refused until they can be: {unchecked().join(\", \")}"
+                        "These patterns cannot be checked, so a start is refused until they can be: "
                     }
+                    LongList { items: unchecked() }
                 }
             }
             if let Some(list) = pending() {
@@ -313,7 +316,7 @@ pub(super) fn ScanExclusionsEditor(
                 }
             }
             if let Some(why) = error() {
-                p { class: "review-settings-bad", role: "alert", "{why}" }
+                p { class: "review-settings-bad", role: "alert", LongText { text: why } }
             }
         }
     }

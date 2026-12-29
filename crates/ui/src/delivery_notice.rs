@@ -7,6 +7,7 @@
 //! control that was clicked, with a link button to the Docs section on delivery. Nothing else is
 //! sent, and the local commit, branch and worktree are untouched.
 
+use crate::cockpit::long_text::LongText;
 use dioxus::prelude::*;
 
 use crate::cockpit::CockpitView;
@@ -148,7 +149,7 @@ pub(crate) fn DeliveryNotice(
             class: "delivery-notice",
             role: "status",
             "data-control": "delivery-notice:{control}",
-            p { class: "delivery-notice-text", "{notice}" }
+            p { class: "delivery-notice-text", LongText { text: notice } }
             button {
                 class: "btn-secondary delivery-notice-link",
                 "data-control": "delivery-docs-link:{control}",

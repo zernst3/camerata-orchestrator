@@ -1,6 +1,7 @@
 //! The scan results component.
 
 use super::*;
+use crate::cockpit::long_text::{FoldedBlock, LongList, LongText};
 use crate::cockpit::settings_overlay::OpenTheSetting;
 use crate::cockpit::viewer::focus_first_there;
 use crate::delivery_notice::Delivery;
@@ -1461,7 +1462,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             div { class: "decisions-banner", role: "alert", span { "{UNSENT_DECISIONS}" } }
         }
         for text in gave_way() {
-            div { class: "decisions-error", role: "alert", "{text}" }
+            div { class: "decisions-error", role: "alert", LongText { text: text } }
         }
         NotTakenLines { lines: sync_errors, desk }
         // Row-detail modal: hosted here, at the results-subtree root, so it is NOT a
@@ -1769,7 +1770,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             }
                             if let Some(d) = directive {
                                 p { class: "rule-modal-label", "Rule violated" }
-                                p { class: "rule-modal-detail", "{d}" }
+                                p { class: "rule-modal-detail", LongText { text: d } }
                             }
                             p { class: "rule-modal-label", "Finding" }
                             p { class: "rule-modal-title", "{f.snippet}" }
@@ -1798,7 +1799,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 let (body, nr) = split_needs_review(&f.detail);
                                 rsx! {
                                     p { class: "rule-modal-detail",
-                                        "{body}"
+                                        LongText { text: body }
                                         if let Some(reason) = nr {
                                             " "
                                             b { class: "nr-inline",
@@ -1839,12 +1840,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 span { class: "compliance-warning-icon", "\u{26a0}" }
                                 div {
                                     p { class: "compliance-warning-title", "Compliance warning" }
-                                    p { class: "compliance-warning-text", "{note}" }
+                                    p { class: "compliance-warning-text", LongText { text: note.clone() } }
                                 }
                             }
                         }
                         if let Some(rest) = other_notes {
-                            p { class: "scan-note", "{rest}" }
+                            p { class: "scan-note", LongList { items: camerata_ui_core::long_text::notes_of(&rest) } }
                         }
                     }
                 }
@@ -1900,7 +1901,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 }
                 if !report.excluded_mechanical_rules.is_empty() {
                     span { class: "scan-stat",
-                        title: "{report.excluded_mechanical_rules.join(\", \")}",
+                        title: "They are listed below.",
                         span { class: "scan-stat-n", "{report.excluded_mechanical_rules.len()}" }
                         " mechanical rule(s) enforced in CI, not scanned"
                     }
@@ -1964,11 +1965,20 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 }
             }
 
+            if !report.excluded_mechanical_rules.is_empty() {
+                FoldedBlock {
+                    class: "scan-coverage-notes",
+                    title: "Mechanical rules enforced in CI, not scanned",
+                    count: report.excluded_mechanical_rules.len().to_string(),
+                    LongList { items: report.excluded_mechanical_rules.clone() }
+                }
+            }
+
             // Onboarding status + lifecycle actions. The post-scan steps (audit, triage,
             // apply, wire-CI) are all optional, so "Complete onboarding" is available here.
             div { class: "onboard-actionbar",
                 if let Some(reason) = save_error() {
-                    span { class: "onboard-save-error", role: "alert", "Draft not saved: {reason}" }
+                    span { class: "onboard-save-error", role: "alert", "Draft not saved: " LongText { text: reason } }
                 } else if let Some(ts) = last_saved() {
                     span { class: "onboard-saved", "✓ Auto-saved at {ts}" }
                 }
@@ -2887,7 +2897,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                                 p { class: "deep-lens-disclaimer", "{lens.disclaimer}" }
                                             }
                                             if !lens.summary.is_empty() {
-                                                p { class: "deep-lens-summary", "{lens.summary}" }
+                                                p { class: "deep-lens-summary", LongText { text: lens.summary.clone() } }
                                             }
                                             // SOC-2 gap table (only rendered when soc2 flag is on,
                                             // which is guaranteed by the lens filter above — belt + suspenders).
@@ -2905,15 +2915,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                                             span { class: "soc2-col-ctrl", "{gap.control}" }
                                                             span { class: "soc2-col-title", "{gap.title}" }
                                                             span { class: "soc2-col-status soc2-badge-{gap.status}", "{gap.status}" }
-                                                            span { class: "soc2-col-obs", "{gap.observed}" }
-                                                            span { class: "soc2-col-gap", "{gap.gap}" }
+                                                            span { class: "soc2-col-obs", LongText { text: gap.observed.clone() } }
+                                                            span { class: "soc2-col-gap", LongText { text: gap.gap.clone() } }
                                                         }
                                                     }
                                                 }
                                             }
                                             // Free-text detail (deep-security + threat-model)
                                             if !lens.detail.is_empty() {
-                                                pre { class: "deep-lens-detail", "{lens.detail}" }
+                                                pre { class: "deep-lens-detail", LongText { text: lens.detail.clone() } }
                                             }
                                         }
                                     }

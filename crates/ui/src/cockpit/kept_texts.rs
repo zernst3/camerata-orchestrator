@@ -2,6 +2,7 @@
 //! table, the code viewer and the stacked view keep their text here, by project, place and kind of
 //! decision ([`camerata_ui_core::kept_text`]).
 
+use crate::cockpit::long_text::LongText;
 use camerata_ui_core::kept_text::{HalfTyped, KeptText, KeptTexts, TextOf};
 use dioxus::core::ScopeId;
 use dioxus::prelude::*;
@@ -119,7 +120,7 @@ fn HalfTypedLine(text: KeptText) -> Element {
     rsx! {
         li {
             span { "{what}: " }
-            q { "{shown}" }
+            q { LongText { text: shown } }
             " "
             button {
                 class: "btn-edit-sm",

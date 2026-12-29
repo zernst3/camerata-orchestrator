@@ -26,3 +26,7 @@ camerata-api-types = { path = "../api-types" }
 chrono = { version = "0.4", default-features = false }
 # One request to the decision store at a time (`decision_queue`). Only the async lock: no runtime.
 tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[dev-dependencies]
+# The fold of long texts (`long_text`) is tested with every text of the rule library.
+toml = "0.8"

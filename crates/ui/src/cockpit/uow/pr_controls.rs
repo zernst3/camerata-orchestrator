@@ -1,6 +1,7 @@
 //! The Update-branch and PR controls for a UoW.
 
 use super::*;
+use crate::cockpit::long_text::{LongList, LongText};
 use crate::delivery_notice::Delivery;
 
 /// "Update branch" control (the GitHub PR "Update branch" pattern, gated).
@@ -357,7 +358,7 @@ pub(in crate::cockpit) fn UowPrControl(
                     None => rsx! {},
                     Some(r) if r.pr.is_none() => rsx! {
                         p { class: "section-hint",
-                            if r.message.is_empty() { "No PR for this UoW yet." } else { "{r.message}" }
+                            if r.message.is_empty() { "No PR for this UoW yet." } else { LongText { text: r.message.clone() } }
                         }
                     },
                     Some(r) => {
@@ -372,7 +373,7 @@ pub(in crate::cockpit) fn UowPrControl(
                                     span { class: "uow-pr-check fail", "✗ {checks.failed} failed" }
                                     span { class: "uow-pr-check pending", "● {checks.pending} pending" }
                                     if !checks.failing.is_empty() {
-                                        span { class: "section-hint", "Failing: {checks.failing.join(\", \")}" }
+                                        span { class: "section-hint", "Failing: " LongList { items: checks.failing.clone() } }
                                     }
                                 }
                             }
@@ -387,7 +388,7 @@ pub(in crate::cockpit) fn UowPrControl(
                                                 if c.review { span { class: "section-hint", " · review" } }
                                             }
                                             span { class: "wi-comment-date", "{c.created_at}" }
-                                            p { class: "wi-comment-body", "{c.body}" }
+                                            p { class: "wi-comment-body", LongText { text: c.body.clone() } }
                                         }
                                     }
                                 }

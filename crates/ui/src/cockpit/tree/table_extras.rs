@@ -2,6 +2,7 @@
 //! link to the results screen that saves the order and knows each rule's standard, the cited
 //! standard and the code around a row in the side pane, and the Flat view lane's pointer.
 
+use crate::cockpit::long_text::LongText;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -77,7 +78,7 @@ pub(crate) fn SiteExtras(row: SiteRow, sha: Option<String>) -> Element {
         if let Some(d) = standard {
             p { class: "site-detail-line site-detail-standard", "data-control": "cited-standard",
                 span { class: "site-detail-label", "Cited standard" }
-                span { class: "site-detail-value", "{d}" }
+                span { class: "site-detail-value", LongText { text: d } }
             }
         }
     }

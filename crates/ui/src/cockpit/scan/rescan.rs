@@ -2,6 +2,7 @@
 //! draws them lives in `rule_options.rs`.
 
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 /// The exact prefix `audit_repos` (crates/server/src/onboard.rs) attaches to a
 /// `CliFallbackWarn` resolution's message before folding it into the report's joined-by-
@@ -305,7 +306,7 @@ pub(in crate::cockpit) fn RuleWhyModal(
                     if reasoning.is_empty() {
                         "No reasoning was recorded for this recommendation."
                     } else {
-                        "{reasoning}"
+                        LongText { text: reasoning }
                     }
                 }
                 if hallucinated {

@@ -135,12 +135,11 @@ fn the_not_read_files_are_a_closed_scrolling_container_with_a_count() {
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     assert!(
-        html.contains(r#"<details class="not-read-groups""#),
+        html.contains(r#"class="not-read-groups" data-open="false""#),
         "{html}"
     );
-    assert!(!html.contains("not-read-groups\" open"), "{html}");
     assert!(
-        html.contains(r#"<span class="not-read-count">80</span>"#),
+        html.contains(r#"<span class="long-block-count">80</span>"#),
         "forty rows of two files are eighty files: {html}"
     );
     assert!(html.contains(r#"class="not-read-rows-body""#), "{html}");

@@ -199,6 +199,10 @@ mod task_headline;
 #[path = "clickthrough/nine_areas.rs"]
 mod nine_areas;
 
+/// Long texts from data: closed, open, by keyboard, and the rules they name.
+#[path = "clickthrough/long_texts.rs"]
+mod long_texts;
+
 /// What a row says of itself: who found it, its code, its headline and its review flags.
 #[path = "clickthrough/result_texts.rs"]
 mod result_texts;

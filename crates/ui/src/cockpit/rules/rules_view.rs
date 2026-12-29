@@ -1,4 +1,5 @@
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 #[component]
 pub(in crate::cockpit) fn RulesView() -> Element {
@@ -378,7 +379,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                             p { class: "applied-rule-title", "{r.title}" }
                                         }
                                         if !r.summary.is_empty() {
-                                            p { class: "applied-rule-summary", "{r.summary}" }
+                                            p { class: "applied-rule-summary", LongText { text: r.summary.clone() } }
                                         }
                                         if !r.options.is_empty() {
                                             div { class: "applied-options",

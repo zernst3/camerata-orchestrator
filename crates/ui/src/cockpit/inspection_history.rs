@@ -20,6 +20,7 @@
 
 mod opened;
 
+use crate::cockpit::long_text::LongText;
 use camerata_ui_core::inspection_history::{
     HistoryPage, HistoryQuery, HistoryRow, HistoryState, HEADING, LEDE, SEARCH_PLACEHOLDER,
 };
@@ -98,7 +99,7 @@ pub(crate) fn SavedInspectionsScreen(project_id: String) -> Element {
                 None => rsx! { p { class: "history-loading", "Loading the saved inspections" } },
                 Some(Err(message)) => rsx! {
                     div { class: "history-error", role: "alert",
-                        span { class: "history-error-msg", "{message}" }
+                        span { class: "history-error-msg", LongText { text: message.clone() } }
                         button {
                             class: "btn-edit-sm history-retry",
                             onclick: move |_| epoch += 1,
@@ -239,9 +240,9 @@ fn history_row(row: HistoryRow, mut open: Signal<Option<HistoryRow>>) -> Element
             td { class: "history-date", "{row.date_text()}" }
             td { class: "{state_class}", "{row.state.label()}" }
             td { class: "history-repos",
-                "{row.repos_text()}"
+                LongText { text: row.repos_text() }
                 if let Some(why) = row.why_not_open.clone() {
-                    div { class: "history-why", "{why}" }
+                    div { class: "history-why", LongText { text: why } }
                 }
             }
             td { class: "history-majors", "{row.major_text()}" }

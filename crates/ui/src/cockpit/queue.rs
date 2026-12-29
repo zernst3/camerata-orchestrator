@@ -25,6 +25,7 @@
 //! "Show below the line" is then a flag on the view state: it sends no request and writes
 //! nothing. Only "Show 100 more candidates" reads another page.
 
+use crate::cockpit::long_text::LongText;
 use camerata_api_types::review::PossibleFalsePositive;
 use camerata_api_types::review_view::{EscalationBudgetOutcome, QueueRow, QueueView, SiteRow};
 use camerata_ui::review_io::ReviewApi;
@@ -797,7 +798,7 @@ fn QueuePromptView(
             crate::cockpit::esc::EscLayer { kind: camerata_ui_core::console_nav::Layer::Prompt, on_close: on_cancel }
             label { class: "rule-modal-label", "{reason_label}" }
             if let Some(sentence) = sentence {
-                p { class: "batch-sentence", "{sentence}" }
+                p { class: "batch-sentence", LongText { text: sentence } }
             }
             textarea {
                 class: "addressee-input queue-reason-input",
@@ -823,7 +824,7 @@ fn QueuePromptView(
                 },
             }
             if let Some(error) = p.error {
-                p { class: "batch-error", role: "alert", "{error}" }
+                p { class: "batch-error", role: "alert", LongText { text: error } }
             }
             div { class: "queue-prompt-actions",
                 button { class: "btn-run queue-prompt-commit", onclick: move |_| on_commit.call(()), "Commit \u{2192}" }

@@ -2106,6 +2106,12 @@ of whatever the cursor is on (a group or a place).
   rule, else the rule's title) and, once the cursor rests on the row, shows the code around it
   (three lines either side, the row's line marked) under the snippet, read at the commit the
   repository was inspected at. When the code cannot be read the detail shows the snippet alone.
+- **Long texts.** A long text, such as the text of a rule, a reason or an error, shows its first
+  sentence and a button **Show all** with the number of words. The button opens the rest in
+  paragraphs and is then called **Show less**; Enter and Space on it do the same. **Copy** beside it
+  copies the whole text. A long list shows its first lines and opens in the same way. The id of a rule
+  in a text opens that rule over the page, to read only, and Esc closes it. Severity, warnings and
+  why a row is held show without opening anything.
 - **Jumping to another finding.** These are links: "Possible duplicate of RULE at file:line", the
   other causes at the same place, "Go to carrier", a merged row's "Go to it" (and its Decision cell
   in the table) and each outlier listed in a group's detail. A jump opens the named finding's group,

@@ -6,6 +6,7 @@
 //! texts" opens the window, where each text is shown with its place and can be edited or accepted,
 //! alone or all at once; "Export anyway" exports as it is. Nothing here blocks an export.
 
+use crate::cockpit::long_text::LongText;
 use camerata_api_types::review_view::{ClientTextChoice, ClientTextsReq, WordToChange, WordsLeft};
 use camerata_ui_core::export_panel as words;
 use dioxus::prelude::*;
@@ -206,7 +207,7 @@ pub(crate) fn WordsWindow(
                     if none { {words::WORDS_NONE_LEFT} } else { {words::WORDS_HINT} }
                 }
                 if let Some(error) = error {
-                    p { class: "export-words-error", role: "alert", "{error}" }
+                    p { class: "export-words-error", role: "alert", LongText { text: error } }
                 }
                 ul { class: "export-words-list",
                     for w in waiting {

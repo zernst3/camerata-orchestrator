@@ -121,6 +121,7 @@ pub fn CockpitShell() -> Element {
     use_context_provider(|| super::top_bar::StepBelow(Signal::new(None)));
     use_context_provider(|| super::top_bar::NavDirection(Signal::new("forward")));
     super::esc::provide_esc_layers();
+    super::rule_reader::provide_rule_reader();
     use_context_provider(|| PickedRepos(Signal::new(PickedList::default())));
     // The exports go on too, and the texts typed for the next package stay.
     use_context_provider(crate::cockpit::scan::Exports::default);
@@ -133,6 +134,7 @@ pub fn CockpitShell() -> Element {
             CockpitScreen::Projects => rsx! { ProjectGate {} },
             CockpitScreen::InProject => rsx! { CockpitApp {} },
         }
+        super::rule_reader::RuleReaderWindow {}
         super::esc::EscListener {}
         crate::walkthrough::HelpMenuListener {}
         crate::walkthrough::WalkthroughHost {}

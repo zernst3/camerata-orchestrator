@@ -28,6 +28,7 @@
 | D1 (#1520) | One frame for everything that opens over a page, and all settings of an inspection in it | `overlay.rs`, `settings_overlay.rs`, `scan/this_run.rs` |
 | D8 (#1511) | Schedule is a screen below the Inspection, with its name in the bar. Nothing changes while that part is off | `schedule.rs`, `top_bar.rs` |
 | E2 (#1523) | A screen slides in from its side and an overlay appears. Nothing moves with reduced motion | `style.rs`, `top_bar.rs` |
+| Long texts | A long text shows its first sentence, and a button opens the rest. See "Long texts" below | `ui-core/long_text.rs`, `long_text.rs`, `rule_reader.rs` |
 
 ## Open
 
@@ -120,6 +121,49 @@ Made without asking, each the careful way.
 | Carried the marks of the walkthrough | The entries do | `the_tour_targets_sit_on_the_menu_items` |
 | Opened Inspection for a saved screen that is off | Same | `a_saved_screen_that_is_off_opens_inspection` |
 
+## Long texts
+
+Text that comes from data has no limit. The longest text of the rule library has 1604 words and stood in the side pane as one block. The places below were found by going through every screen. Only the display changes: no stored text, rule text or text for the client.
+
+**How it looks now.** Up to 60 words are shown whole. A longer text shows its first sentence and **Show all** with the number of words. Open, it stands in paragraphs. A list shows its first five lines. **Copy** takes the whole text. Nothing is cut away. The id of a rule in a text opens that rule over the page, to read only.
+
+| Place | Text | Longest | Now |
+|---|---|---|---|
+| Side pane, "Cited standard" | text of the chosen option of a rule | 1604 words (ARCH-SERVER-AUTHZ-1), half have under 40 | folds |
+| Rule window, alternatives of a rule | text, why | 1604 and 182 words | folds, the choice stays its own button |
+| Rule window, the question and why it matters | question, why | 68 and 387 words | folds |
+| Rule window, places of a rule | one line for each place | no limit | first five, then a button |
+| Side pane, finding | detail, fix, what it means for the business | no limit | folds |
+| Side pane, first and second check | reasons | no limit | folds |
+| Side pane, decision, thrown out, possible false positive, why it is in the queue | reasons | no limit | the first sentence always shows |
+| Group pane | summary, both reasons, decision | no limit | the first sentence always shows |
+| Table, hover of the two checks and the markers | the same reasons | no limit | the first sentence, the pane has the rest |
+| Results, notes of a run | every note on one line | no limit | one line for each note |
+| Results, rules checked in CI and not here | ids of rules, only on hover | no limit | a block that opens |
+| Banner "Incomplete" | reason and files of each failed pass | 400 characters for a provider's error, else no limit | folds, the count shows |
+| Files not read | paths, 100 for each group | no limit on groups | the same block as before, now from the shared component |
+| Exclusions | patterns that match nothing or can't be checked | no limit | folds |
+| Notices and errors of the server | the server's words | 600 characters from a tool, else no limit | folds, an opened notice waits until it is closed |
+| Engine Check | detail, fix, reasons, summary | no limit | folds |
+| Words for the client, kept texts, reviewer's findings | texts in full | no limit | folds |
+| Resume plan, diagnostic bundle, a plan as printed | a printed text | no limit | wraps and scrolls in its own box |
+| Investigation note, drafted story, design draft | Markdown | several pages | scrolls in its own box |
+| Agent questions, reasons, gate decisions (switched off in version one) | the agent's words | 500 characters for an option, else no limit | folds |
+
+**Always in sight without opening anything:** severity, why a row is held, warnings of the compliance check and what a deletion takes away.
+
+**Not folded, on purpose**
+
+- A stale edit and a stale decision show whole. They keep their room when they leave, so that no button moves under the pointer, and a text that opens would break that.
+- The windows that delete something show every warning and every loss. They scroll.
+- The lists of files and patterns that hold a start and have a button on each line.
+
+**Open**
+
+- The start panel and the plan before a start belong to another branch. In the plan the reasons for files left out, the warnings and the refusal are still whole. There the shared component can be used as it is.
+- "Not stored" in the table still says why only on hover. The banner above the table says it too.
+- Some hovers are still whole: the earlier wording of an edited text, the sources behind "verified" and "also in".
+
 ## Try by hand
 
 1. Open a project. The menu shows. Go through it with the arrow keys and Enter.
@@ -130,6 +174,7 @@ Made without asking, each the careful way.
 6. Open a project whose folder isn't linked. Read the results and export. Only starting an inspection is held, with the reason.
 7. On Projects, search by name.
 8. On the Inspection page press **Settings**, type a spend limit and press Esc. The line "This run" says it. Pick another finder and press **Back** at once: the line follows. Clear the client name, try to export and press **Change the client name**.
+9. Select a finding with a long "Cited standard". Press **Show all**, then the id of a rule in the text. Esc closes that rule, and the text is still open.
 
 ## Pictures
 
@@ -143,4 +188,5 @@ New states, to approve on a Mac with `scripts/visual-approve.sh`:
 - `nav/console-breadcrumb`, with a long project name and the run chip
 - `nav/chip-paused`, `nav/chip-failed`
 - `nav/settings-overlay`
+- `text/standard-closed`, `text/standard-open`, `text/files-closed`, `text/files-open`
 

@@ -14,6 +14,7 @@
 //! `camerata_ui_core::framework_refs`; this component chooses pixels. It holds no control: the
 //! block is never editable, and a reference links nowhere.
 
+use crate::cockpit::long_text::LongText;
 use camerata_api_types::review_view::{FrameworkReferencesView, SnapshotFrameworkReferences};
 use camerata_ui_core::framework_refs::block;
 use dioxus::prelude::*;
@@ -52,7 +53,7 @@ pub(crate) fn FrameworkRefs(shown: RefsShown, #[props(default)] modal: bool) -> 
         RefsShown::Unreadable(reason) => {
             let sentence = unreadable_sentence(&reason);
             rsx! {
-                p { class: "framework-refs-unreadable", role: "status", "{sentence}" }
+                p { class: "framework-refs-unreadable", role: "status", LongText { text: sentence } }
             }
         }
         RefsShown::Block(view) => {

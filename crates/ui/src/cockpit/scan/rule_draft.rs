@@ -2,6 +2,7 @@
 //! starts from, what an adoption or an accepted option changes, what a hidden proposal keeps, and
 //! the question **Complete onboarding** asks when a rule has different options per repository.
 
+use crate::cockpit::long_text::LongText;
 use std::collections::{HashMap, HashSet};
 
 use super::super::rules::{chosen_key, selection_key};
@@ -330,7 +331,7 @@ pub(super) fn OptionConflicts(
 ) -> Element {
     rsx! {
         div { class: "onboard-option-conflicts", role: "alert", "data-control": "option-conflicts",
-            p { "{refusal.message}" }
+            p { LongText { text: refusal.message.clone() } }
             for conflict in refusal.conflicts.iter().cloned() {
                 div { key: "{conflict.rule_id}", class: "onboard-option-conflict",
                     span { class: "rule-modal-id", "{conflict.rule_id}" }

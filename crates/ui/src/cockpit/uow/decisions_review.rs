@@ -1,6 +1,7 @@
 //! `DecisionsReviewPanel` and its pure helpers.
 
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 /// The decisions-review surface, shown at the Investigating stage. It makes the
 /// otherwise-invisible investigation output actionable:
@@ -97,7 +98,8 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                 div { class: "uow-investigation-empty",
                     p { class: "uow-investigation-empty-h",
                         if let Some(reason) = &last_run_failed_reason {
-                            "Investigation failed: {reason}"
+                            "Investigation failed: "
+                            LongText { text: reason.clone() }
                         } else {
                             "Investigation produced no output"
                         }
@@ -274,24 +276,24 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                 // outcome; the question and reasoning stay one click away.
                                 if let DecisionOutcomeView::Rejected { reason } = &d.outcome {
                                     if !reason.is_empty() {
-                                        p { class: "uow-decision-reject-reason", "Rejected: {reason}" }
+                                        p { class: "uow-decision-reject-reason", "Rejected: " LongText { text: reason.clone() } }
                                     }
                                 }
                                 if matches!(d.outcome, DecisionOutcomeView::Pending) {
                                     if !d.question.is_empty() {
-                                        p { class: "uow-decision-q", "Q: {d.question}" }
+                                        p { class: "uow-decision-q", "Q: " LongText { text: d.question.clone() } }
                                     }
                                     if !d.rationale.is_empty() {
-                                        p { class: "uow-decision-rationale", "{d.rationale}" }
+                                        p { class: "uow-decision-rationale", LongText { text: d.rationale.clone() } }
                                     }
                                 } else if !d.question.is_empty() || !d.rationale.is_empty() {
                                     details { class: "uow-decision-details",
                                         summary { "Details" }
                                         if !d.question.is_empty() {
-                                            p { class: "uow-decision-q", "Q: {d.question}" }
+                                            p { class: "uow-decision-q", "Q: " LongText { text: d.question.clone() } }
                                         }
                                         if !d.rationale.is_empty() {
-                                            p { class: "uow-decision-rationale", "{d.rationale}" }
+                                            p { class: "uow-decision-rationale", LongText { text: d.rationale.clone() } }
                                         }
                                     }
                                 }

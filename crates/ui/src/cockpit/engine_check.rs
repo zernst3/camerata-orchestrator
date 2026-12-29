@@ -14,6 +14,7 @@
 //! problems among thrown-out findings" (design A10 item 6). The word that claims the check sees
 //! what the engine missed appears nowhere in this file (a test scans for it).
 
+use crate::cockpit::long_text::LongText;
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review_view::{
     EngineCheckCard, EngineCheckError, EngineCheckLane, SampleStratum,
@@ -92,7 +93,7 @@ pub(crate) fn EngineScreen(
         div { class: "engine-lane",
             if let EngineStatus::Failed(message) = &status {
                 div { class: "review-banner", role: "alert",
-                    span { class: "review-banner-msg", "{message}" }
+                    span { class: "review-banner-msg", LongText { text: message.clone() } }
                     button { class: "btn-edit-sm", onclick: move |_| on_retry.call(()), "Retry" }
                 }
             }
@@ -376,7 +377,7 @@ fn EngineCardView(
             if corrected || confirmed {
                 div { class: "engine-fix-summary",
                     for line in summary_lines {
-                        span { key: "{line}", class: "engine-fix-line", "{line}" }
+                        span { key: "{line}", class: "engine-fix-line", LongText { text: line.clone() } }
                     }
                     for chip in edited_chips {
                         span { key: "{chip.class}", class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
@@ -384,7 +385,7 @@ fn EngineCardView(
                 }
             }
             if let Some(error) = state.error.clone() {
-                p { class: "batch-error", role: "alert", "{error}" }
+                p { class: "batch-error", role: "alert", LongText { text: error } }
             }
             div { class: "engine-panels",
                 div { class: "engine-panel engine-client",
@@ -399,10 +400,10 @@ fn EngineCardView(
                     p { class: "site-pane-code", "{file_line(site)}" }
                     p { class: "engine-headline", "{site.headline}" }
                     if !site.detail.is_empty() {
-                        p { class: "site-pane-line", span { class: "site-pane-label", "Detail" } "{site.detail}" }
+                        p { class: "site-pane-line", span { class: "site-pane-label", "Detail" } LongText { text: site.detail.clone() } }
                     }
                     if !site.fix.is_empty() {
-                        p { class: "site-pane-line", span { class: "site-pane-label", "Fix" } "{site.fix}" }
+                        p { class: "site-pane-line", span { class: "site-pane-label", "Fix" } LongText { text: site.fix.clone() } }
                     }
                     if !site.snippet.is_empty() {
                         pre { class: "pane-snippet", "{site.snippet}" }
@@ -415,32 +416,32 @@ fn EngineCardView(
                         dd {
                             "{stage1_text(&card)}"
                             if !card.stage1.reason.is_empty() {
-                                span { class: "engine-quote", " \u{201c}{card.stage1.reason}\u{201d}" }
+                                span { class: "engine-quote", " " LongText { text: format!("\u{201c}{}\u{201d}", card.stage1.reason) } }
                             }
                         }
                         dt { "Placed" }
                         dd {
                             "{placed_text(&card)}"
                             if let Some(summary) = card.placement.summary.clone() {
-                                span { class: "engine-quote", " \u{b7} group summary: \u{201c}{summary}\u{201d}" }
+                                span { class: "engine-quote", " \u{b7} group summary: " LongText { text: format!("\u{201c}{summary}\u{201d}") } }
                             }
                             if !card.placement.cause.is_empty() {
-                                span { class: "engine-quote", " \u{b7} cause: {card.placement.cause}" }
+                                span { class: "engine-quote", " \u{b7} cause: " LongText { text: card.placement.cause.clone() } }
                             }
                         }
                         dt { "Escalation" }
                         dd { "{escalation_text(&card.escalation)}" }
                         dt { "Collapsed from" }
-                        dd { "{collapsed_text(&card)}" }
+                        dd { LongText { text: collapsed_text(&card) } }
                         dt { "Duplicate link" }
                         dd { "{duplicate_text(&card)}" }
                         dt { "Outlier" }
-                        dd { "{outlier_text(&card)}" }
+                        dd { LongText { text: outlier_text(&card) } }
                         dt { "Review flags" }
-                        dd { "{flags_text(&card)}" }
+                        dd { LongText { text: flags_text(&card) } }
                         if let Some(why) = site.thrown_out_reason.clone() {
                             dt { "Thrown out" }
-                            dd { "{why}" }
+                            dd { LongText { text: why } }
                         }
                     }
                 }

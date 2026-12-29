@@ -4,6 +4,7 @@
 //! run-now, and a create form. Run-now executes a governed run (real gate verdicts)
 //! and records the summary. The auto-fire scheduler is the remaining wiring.
 
+use crate::cockpit::long_text::LongText;
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
@@ -862,7 +863,7 @@ pub fn RoutineDashboard() -> Element {
                                             }
                                         }
                                     }
-                                    span { class: "routine-prompt", "{r.intent}" }
+                                    span { class: "routine-prompt", LongText { text: r.intent.clone() } }
                                     // Blocked pill: clicking toggles the inline review panel.
                                     if is_blocked {
                                         {
@@ -1016,9 +1017,9 @@ pub fn RoutineDashboard() -> Element {
                                                 span { class: "escalation-panel-id", "{esc.id}" }
                                             }
                                             // Why the routine stopped.
-                                            p { class: "escalation-reason", "{esc.reason}" }
+                                            p { class: "escalation-reason", LongText { text: esc.reason.clone() } }
                                             // The specific decision needed: most prominent field.
-                                            div { class: "escalation-stopped-for", "{esc.stopped_for}" }
+                                            div { class: "escalation-stopped-for", LongText { text: esc.stopped_for.clone() } }
 
                                             // ── Conversation with the lead engineer ──────────────
                                             // A real back-and-forth: ask why, get clarification.
@@ -1157,7 +1158,7 @@ pub fn RoutineDashboard() -> Element {
                                                     }
                                                 }
                                                 if let Some(directive) = last_directive() {
-                                                    p { class: "escalation-directive", "Directive: {directive}" }
+                                                    p { class: "escalation-directive", "Directive: " LongText { text: directive } }
                                                 }
                                             }
                                         }

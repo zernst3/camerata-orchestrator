@@ -14,6 +14,7 @@
 //! signal; ingesting tracker events (a PO answering a comment) into toasts is the
 //! next build (see docs/UI_BACKLOG.md) and rides the same provider `poll()`.
 
+use crate::cockpit::long_text::LongText;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -181,6 +182,7 @@ fn ToastCard(toast: Toast) -> Element {
     let mut list = use_context::<Signal<Vec<Toast>>>();
     let id = toast.id;
     let life = toast.life;
+    let mut being_read = use_signal(|| false);
     // A variable, so the mark reaches the renderer's edits (a test finds the control by it).
     let dismiss_mark = "toast-dismiss";
     // A timed toast auto-dismisses after the configured timer (default 10s), so the
@@ -191,7 +193,9 @@ fn ToastCard(toast: Toast) -> Element {
             let secs = toast_secs();
             spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
-                list.write().retain(|t| t.id != id);
+                if !*being_read.peek() {
+                    list.write().retain(|t| t.id != id);
+                }
             });
         }
     });
@@ -204,7 +208,13 @@ fn ToastCard(toast: Toast) -> Element {
     rsx! {
         div { class: "{cls}",
             span { class: "toast-label", "{label}" }
-            span { class: "toast-msg", "{toast.message}" }
+            span { class: "toast-msg",
+                // Opened, it waits for a dismiss: nobody loses the text while reading it.
+                LongText {
+                    text: toast.message.clone(),
+                    on_open: move |()| being_read.set(true),
+                }
+            }
             // A real button: in the tab order, and Enter or Space presses it.
             button {
                 class: "toast-close",

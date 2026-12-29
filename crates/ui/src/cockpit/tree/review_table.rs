@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::cockpit::long_text::LongText;
 use camerata_api_types::review_view::{SiteRow, TreeNodeView};
 use camerata_ui_core::tree::facets::{facets, Facets};
 use camerata_ui_core::tree::loaded::Kept;
@@ -373,7 +374,8 @@ pub(crate) fn review_renderers() -> RowCellRenderers<ReviewRow> {
     });
     put(COL_HEADLINE, "col-headline", headline_cell);
     put(COL_S1, "col-s1", |r| {
-        rsx! { span { title: "{r.row.stage1.reason}", "{stage1_cell(&r.row)}" } }
+        let hover = camerata_ui_core::long_text::for_hover(&r.row.stage1.reason, IN_THE_PANE);
+        rsx! { span { title: "{hover}", "{stage1_cell(&r.row)}" } }
     });
     put(COL_S2, "col-s2", |r| {
         let why = r
@@ -382,7 +384,8 @@ pub(crate) fn review_renderers() -> RowCellRenderers<ReviewRow> {
             .as_ref()
             .map(|s| s.why.clone())
             .unwrap_or_default();
-        rsx! { span { title: "{why}", "{stage2_cell(&r.row)}" } }
+        let hover = camerata_ui_core::long_text::for_hover(&why, IN_THE_PANE);
+        rsx! { span { title: "{hover}", "{stage2_cell(&r.row)}" } }
     });
     put(COL_DECISION, "col-dec", decision_cell_view);
     put(COL_ASK, "col-ask", |r| {
@@ -408,6 +411,9 @@ fn tick_cell(r: &ReviewRow) -> Element {
         }
     }
 }
+
+/// Where the rest of a long hover text is.
+const IN_THE_PANE: &str = "The rest is in the side pane.";
 
 fn markers_cell(r: &ReviewRow) -> Element {
     let cell = marker_cell(&r.row);
@@ -631,8 +637,10 @@ fn GroupHeaderLine(
                 span { class: "sites-loading", "Loading sites" }
             }
             if let Some(message) = failed {
-                span { class: "sites-error", title: "{message}",
-                    "Could not read the sites "
+                span { class: "sites-error",
+                    "Could not read the sites: "
+                    LongText { text: message }
+                    " "
                     button {
                         class: "btn-edit-sm",
                         onclick: move |e| {

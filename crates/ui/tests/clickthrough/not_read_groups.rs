@@ -69,10 +69,22 @@ fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_ex
     stack.propose_rules();
 
     // The rows sit in a container that starts closed (#1583 layout): open it first.
-    stack.wait_text(".not-read-summary", "Files not read");
+    stack.wait_text(".not-read-groups .long-block-head", "Files not read");
     // The number beside the name counts the files, not the rows: two images share one row.
-    assert_eq!(stack.text(".not-read-count").trim(), "5");
-    stack.click(".not-read-summary", "Files not read");
+    assert_eq!(stack.text(".not-read-groups .long-block-count").trim(), "5");
+    let shown = "document.querySelector('.not-read-rows-body').getClientRects().length > 0";
+    assert!(!stack.js_bool(shown), "the list starts closed");
+    stack.click(".not-read-groups .long-block-head", "Files not read");
+    stack.wait_for("the list to open", shown);
+    // The keyboard closes and opens it too, in a narrow and a wide window.
+    for width in [700, 1600] {
+        stack.set_window(width, 900);
+        stack.js("document.querySelector('.not-read-groups .long-block-head').focus()");
+        stack.key("Enter");
+        stack.wait_for("the list to close", &format!("!({shown})"));
+        stack.key(" ");
+        stack.wait_for("the list to open again", shown);
+    }
 
     // Every group shows as rows, collapsed: no path is listed yet. The image and the font are
     // under their own group (#861), never under File type not recognized.

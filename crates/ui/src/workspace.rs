@@ -8,6 +8,7 @@
 //! Issue #37 adds a full git panel per repo: branch list (switch/create), commit log,
 //! commit-all, push, pull, and cherry-pick (both via drag-and-drop and per-commit button).
 
+use crate::cockpit::long_text::LongText;
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_ui_core::source::{
     badge_text, card_state, offers_delete, offers_rescan_changes, CardState, SourceView,
@@ -1059,7 +1060,7 @@ fn RepoCard(
                     }
                 }
                 if !msg().is_empty() {
-                    p { class: "ws-repo-msg", "{msg}" }
+                    p { class: "ws-repo-msg", LongText { text: msg() } }
                 }
             } else if cloned {
                 if rescan || unreachable {
@@ -1154,7 +1155,7 @@ fn RepoCard(
                     }
                 }
                 if !msg().is_empty() {
-                    p { class: "ws-repo-msg", "{msg}" }
+                    p { class: "ws-repo-msg", LongText { text: msg() } }
                 }
 
                 // ── Git panel (issue #37) ─────────────────────────────────
@@ -1216,7 +1217,7 @@ fn RepoCard(
                     }
                 }
                 if !link_err().is_empty() {
-                    p { class: "ws-repo-msg ws-repo-link-err", "{link_err}" }
+                    p { class: "ws-repo-msg ws-repo-link-err", LongText { text: link_err() } }
                 }
                 if let Some((folder, message)) = link_confirm() {
                     {

@@ -7,6 +7,7 @@
 
 use super::uow::rejection_message;
 use super::*;
+use crate::cockpit::long_text::LongText;
 use camerata_api_types::uow::ReviewFindingStatus;
 
 /// One recorded reviewer finding as the console reads it (the canonical wire shape).
@@ -122,8 +123,8 @@ pub(super) fn ReviewFindingsSection(
                             key: "{index}",
                             class: severity_row_class(&f.severity),
                             td { {f.severity.to_uppercase()} }
-                            td { "{f.title}" }
-                            td { "{f.scenario}" }
+                            td { LongText { text: f.title.clone() } }
+                            td { LongText { text: f.scenario.clone() } }
                             td { "{f.rule.clone().unwrap_or_default()}" }
                             td { "{f.location.clone().unwrap_or_default()}" }
                             td {

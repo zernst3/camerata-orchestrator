@@ -3,6 +3,7 @@
 //! all the same, so what it does and **Stop inspection** are always there.
 
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 /// The states a job does not leave again.
 const ENDED: [&str; 3] = ["done", "failed", "cancelled"];
@@ -143,7 +144,7 @@ pub(super) fn StopInspection(job: AuditJob, #[props(default)] stalled: bool) -> 
             "\u{25a0} Stop inspection"
         }
         if let Some(why) = failed() {
-            span { class: "batch-error", role: "alert", "The inspection was not stopped: {why}" }
+            span { class: "batch-error", role: "alert", "The inspection was not stopped: " LongText { text: why } }
         }
     }
 }

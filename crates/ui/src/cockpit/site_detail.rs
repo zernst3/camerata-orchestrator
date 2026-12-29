@@ -17,6 +17,7 @@
 //! (the lane owns the decision keys and the undo of a decision); the detail draws the buttons,
 //! reports a press as [`DetailEvent::Decide`] and draws the lane's prompt as its `children`.
 
+use crate::cockpit::long_text::LongText;
 use std::collections::BTreeSet;
 
 use camerata_api_types::decisions::Decision;
@@ -374,7 +375,7 @@ pub(crate) fn SiteDetailView(
             if let Some(reason) = row.thrown_out_reason.clone() {
                 p { class: "site-detail-line site-detail-thrown",
                     span { class: "site-detail-label", "Thrown out" }
-                    span { class: "site-detail-value", "{reason}" }
+                    span { class: "site-detail-value", LongText { text: reason } }
                 }
             }
 
@@ -432,19 +433,19 @@ pub(crate) fn SiteDetailView(
             if let Some(text) = stage1 {
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Stage 1" }
-                    span { class: "site-detail-value", "{text}" }
+                    span { class: "site-detail-value", LongText { text: text } }
                 }
             }
             if let Some(text) = stage2 {
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Stage 2" }
-                    span { class: "site-detail-value", "{text}" }
+                    span { class: "site-detail-value", LongText { text: text } }
                 }
             }
             if let Some(text) = flagged {
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Also flagged by" }
-                    span { class: "site-detail-value", "{text}" }
+                    span { class: "site-detail-value", LongText { text: text } }
                 }
             }
             if !duplicates.is_empty() {
@@ -522,7 +523,8 @@ pub(crate) fn SiteDetailView(
                             for (label, sentence) in fp_lines {
                                 li { key: "{label}",
                                     span { class: "site-detail-fp-label", "{label}." }
-                                    " {sentence}"
+                                    " "
+                                    LongText { text: sentence }
                                 }
                             }
                         }
@@ -532,7 +534,7 @@ pub(crate) fn SiteDetailView(
             if !row.review_flags.is_empty() {
                 p { class: "site-detail-line site-detail-flags",
                     span { class: "site-detail-label", "Wording flags" }
-                    span { class: "site-detail-value", "{row.review_flags.join(\"; \")}" }
+                    span { class: "site-detail-value", LongText { text: row.review_flags.join("; ") } }
                 }
             }
 
@@ -548,7 +550,13 @@ pub(crate) fn SiteDetailView(
                                 LineTone::Unresolved => "dec-unresolved",
                                 LineTone::Warning => "dec-stale",
                             },
-                            "{line.text}"
+                            // A stale one keeps its room when it leaves (#799), so its words
+                            // never change their height.
+                            if line.tone == LineTone::Warning {
+                                "{line.text}"
+                            } else {
+                                LongText { text: line.text.clone() }
+                            }
                         }
                         if line.inherited { span { class: "dec-inherited", "inherited from its group" } }
                         // A merged row names its target; the name is a jump to it (#1137).
@@ -586,7 +594,7 @@ pub(crate) fn SiteDetailView(
             if let Some(text) = ack {
                 p { class: "site-detail-line site-detail-client",
                     span { class: "site-detail-label", "Client" }
-                    span { class: "site-detail-value", "{text}" }
+                    span { class: "site-detail-value", LongText { text: text } }
                     if needs_ack {
                         button {
                             class: "btn-edit-sm",
@@ -700,11 +708,11 @@ pub(crate) fn SiteDetailView(
                 p {
                     class: if notice.warn { "site-detail-notice warn" } else { "site-detail-notice" },
                     role: if notice.warn { "alert" } else { "status" },
-                    "{notice.text}"
+                    LongText { text: notice.text }
                 }
             }
             if let Some(text) = replaces {
-                p { class: "site-detail-line site-detail-replaces", "{text}" }
+                p { class: "site-detail-line site-detail-replaces", LongText { text: text } }
             }
             if picking {
                 p { class: "site-detail-chord", role: "status", "{chord_hint()}" }
@@ -851,10 +859,10 @@ fn FieldRow(
                 if let Some(badge) = badge {
                     span { class: "tree-badge tree-badge-{severity_badge(&badge)}", "{severity_label(&badge)}" }
                 } else {
-                    "{shown}"
+                    LongText { text: shown }
                 }
                 if let Some(note) = note {
-                    span { class: "site-detail-note", " ({note})" }
+                    span { class: "site-detail-note", " " LongText { text: format!("({note})") } }
                 }
                 if let Some(bounds) = bounds {
                     span { class: "site-detail-note site-detail-bounds", " {bounds}" }
@@ -1096,7 +1104,7 @@ fn FormFooter(
 ) -> Element {
     rsx! {
         if let Some(error) = error {
-            p { class: "batch-error site-detail-error", role: "alert", "{error}" }
+            p { class: "batch-error site-detail-error", role: "alert", LongText { text: error } }
         }
         div { class: "queue-prompt-actions",
             button {
@@ -1338,7 +1346,7 @@ fn AddForm(draft: AddDraft, ctx: DetailContext, on_event: Callback<DetailEvent>)
             pre { class: "pane-snippet site-detail-snippet", "{code}" }
         },
         Snippet::Failed(why) => rsx! {
-            p { class: "site-detail-snippet-note warn", role: "alert", "{why}" }
+            p { class: "site-detail-snippet-note warn", role: "alert", LongText { text: why.clone() } }
         },
     };
     rsx! {

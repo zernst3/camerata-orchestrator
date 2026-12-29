@@ -3345,9 +3345,10 @@ html, body {
 .rule-modal-question { font-size: 13.5px; color: var(--ink); line-height: 1.55; margin: 0; }
 .rule-modal-why { font-size: 12.5px; color: var(--ink-soft); line-height: 1.55; margin: 0; }
 .rule-modal-mustchoose { font-size: 12px; font-weight: 600; color: #92400e; background: #fde68a; border-radius: 7px; padding: 6px 10px; margin: 0 0 10px; }
-.rule-opt { text-align: left; border: 1px solid var(--line); background: var(--paper); border-radius: 10px; padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: all .15s var(--ease); }
+.rule-opt { text-align: left; border: 1px solid var(--line); background: var(--paper); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; transition: all .15s var(--ease); }
 .rule-opt:hover { border-color: var(--accent); }
 .rule-opt.on { border-color: var(--accent); background: var(--accent-wash); box-shadow: 0 0 0 1px var(--accent); }
+.rule-opt-pick { background: none; border: 0; padding: 0; margin: -12px -14px 0; padding: 12px 14px 4px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .rule-opt-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rule-opt-label { font-size: 13.5px; font-weight: 600; color: var(--ink); }
 .rule-opt-default-badge { font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); background: var(--accent-wash); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
@@ -6919,11 +6920,48 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .scan-coverage-group-repos li { padding: 1px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
 /* The pre-start check's not-read files: a collapsed container whose open body scrolls. */
 .not-read-groups { margin: 8px 0; }
-.not-read-summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; font-size: 12px; }
-.not-read-count { font-size: 11px; font-weight: 600; border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; }
 .not-read-rows-body { max-height: 320px; overflow-y: auto; margin-top: 6px; border-top: 1px solid var(--line); text-align: left; }
 .not-read-row { border-bottom: 1px solid var(--line); }
 .not-read-row-toggle { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── A long text from data (long_text.rs): the first sentence, a button, and the rest in paragraphs.
+   `hidden` wins over a display of the class, so nothing here sets one without `:not([hidden])`. ── */
+.long-text, .long-list { display: block; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.long-par { display: block; white-space: pre-wrap; max-width: 78ch; }
+.long-par + .long-par, .long-items + .long-par, .long-rest:not([hidden]) { margin-top: 8px; }
+.long-rest:not([hidden]) { display: block; }
+.long-items { display: block; margin: 4px 0 0; }
+.long-item:not([hidden]) { display: block; position: relative; padding-left: 14px; margin-top: 3px; white-space: pre-wrap; max-width: 78ch; }
+.long-item::before { content: "\2022"; position: absolute; left: 2px; color: var(--ink-faint); }
+.long-controls { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 3px 0; }
+.long-toggle {
+  background: none; border: 0; padding: 2px 0; font: inherit; font-size: 12px; font-weight: 600;
+  font-style: normal; color: var(--accent-ink); cursor: pointer; text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.long-toggle:hover { text-decoration-thickness: 2px; }
+.long-block-head {
+  display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 2px 0;
+  font: inherit; font-weight: 700; font-size: 12px; color: inherit; text-align: left; cursor: pointer;
+}
+.long-block-count { font-size: 11px; font-weight: 600; border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; }
+.rule-ref {
+  background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent-ink);
+  cursor: pointer; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; text-align: left;
+}
+.long-toggle:focus-visible, .long-block-head:focus-visible, .rule-ref:focus-visible, .rule-opt-pick:focus-visible {
+  outline: 2px solid var(--accent-ink); outline-offset: 2px;
+}
+.rule-modal-overlay.nav-overlay[data-overlay="rule-text"] { z-index: 1300; }
+.rule-reader-title { margin: 0 0 14px; font-size: 15px; line-height: 1.45; }
+.rule-reader-option { display: flex; gap: 8px; align-items: center; margin: 0 0 6px; font-weight: 700; }
+.rule-reader { font-size: 13.5px; line-height: 1.55; }
+/* A printed plan, a bundle or a report: its own box, which wraps and scrolls. */
+.scan-diagnostic-preview, .scan-resume-plan-text, .preflight-text pre, .uow-investigation-note > .chat-md,
+.authoring-preview > .chat-md, .design-draft-body, .design-proposed-body {
+  max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.uow-investigation-note > .chat-md, .authoring-preview > .chat-md, .design-draft-body, .design-proposed-body { white-space: normal; }
 
 /* `.test-flag` was the "Test" chip the removed "Needs review" cell renderer drew for an
    `in_test` row (design §9.3). The Confidence column keeps that state — `confidence_tag`

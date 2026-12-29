@@ -13,6 +13,7 @@ use camerata_ui_core::triage::{FindingView, KindSurface, PaneFocus};
 use dioxus::prelude::*;
 
 use super::*;
+use crate::cockpit::long_text::words_shown;
 use crate::cockpit::scan::{DetailPaneRow, FindingDetailPane, FindingDetailSections, RuleHubModal};
 use crate::cockpit::site_detail::{DetailPanel, SiteDetailView};
 use crate::test_harness::render_fragment;
@@ -216,8 +217,9 @@ fn a_spend_findings_quality_sentence_is_shown_in_full() {
         ..mapped()
     };
     let html = detail(row);
+    // Its end is one press away when it is long, and never cut.
     assert!(
-        html.contains(quality),
+        words_shown(&html).contains(quality),
         "the whole sentence, never cut: {html}"
     );
 }

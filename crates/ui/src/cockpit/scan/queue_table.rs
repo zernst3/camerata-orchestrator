@@ -1,6 +1,7 @@
 //! The findings queue table: its columns, ordering, group headers, the progress strip and the rule hub.
 
 use super::*;
+use crate::cockpit::long_text::{FoldedItems, LongText};
 
 /// The "Ask about this finding" column (#454). Its cell is a button drawn by the table's row
 /// renderer; the value is empty, so it is neither sorted nor filtered.
@@ -1197,6 +1198,34 @@ pub(in crate::cockpit) struct RuleHubRequest {
     pub rule_id: String,
 }
 
+/// One place of a rule in the Rule Hub: the button that opens it, and its note.
+fn place_line(
+    place: &camerata_ui_core::convention_view::PlaceLine,
+    on_open: Option<Callback<PlaceOpen>>,
+) -> Element {
+    let open = PlaceOpen {
+        repo: place.repo.clone(),
+        path: place.path.clone(),
+        line: place.line,
+    };
+    let at = format!("{}:{}", place.path, place.line);
+    rsx! {
+        button {
+            class: "rule-hub-link rule-hub-place",
+            "data-place": "{at}",
+            onclick: move |_| {
+                if let Some(cb) = on_open {
+                    cb.call(open.clone());
+                }
+            },
+            "{at}"
+        }
+        if !place.note.is_empty() {
+            span { class: "rule-hub-place-note", " {place.note}" }
+        }
+    }
+}
+
 /// THE "THIS RULE IN THIS SCAN" STRIP (design §8) — the one join the workbench builds.
 ///
 /// > Rule -> everything about that rule. This is THE join, and it gets the investment.
@@ -1264,7 +1293,7 @@ pub(in crate::cockpit) fn RuleHubStrip(
                     span { class: "rule-modal-tag", "{hub.repo}" }
                 }
             }
-            p { class: "rule-hub-outcome", "{hub.outcome}" }
+            p { class: "rule-hub-outcome", LongText { text: hub.outcome.to_string() } }
             div { class: "rule-hub-meta",
                 span { class: "rule-modal-tag", "{hub.row_count} row(s)" }
                 // Sites, not rows. A merged finding touches several places and is still ONE
@@ -1315,13 +1344,13 @@ pub(in crate::cockpit) fn RuleHubStrip(
                         }
                     }
                     if let Some(ev) = alt.evidence.clone() {
-                        span { class: "rec-evidence", "Evidence: {ev}" }
+                        span { class: "rec-evidence", "Evidence: " LongText { text: ev } }
                     }
                     p { class: "rule-hub-alt-why",
                         if alt.reasoning.trim().is_empty() {
                             "No reasoning was recorded for this recommendation."
                         } else {
-                            "{alt.reasoning}"
+                            LongText { text: alt.reasoning.clone() }
                         }
                     }
                     if alt.hallucinated {
@@ -1357,33 +1386,12 @@ pub(in crate::cockpit) fn RuleHubStrip(
                     for g in m.groups.iter() {
                         div { class: "rule-hub-places",
                             p { class: "rule-hub-places-h", "{g.title}" }
-                            ul {
-                                for (at, pl) in g.places.iter().enumerate() {
-                                    {
-                                        let open = PlaceOpen {
-                                            repo: pl.repo.clone(),
-                                            path: pl.path.clone(),
-                                            line: pl.line,
-                                        };
-                                        rsx! {
-                                            li { key: "{at}:{pl.path}:{pl.line}",
-                                                button {
-                                                    class: "rule-hub-link rule-hub-place",
-                                                    "data-place": "{pl.path}:{pl.line}",
-                                                    onclick: move |_| {
-                                                        if let Some(cb) = on_open_place {
-                                                            cb.call(open.clone());
-                                                        }
-                                                    },
-                                                    "{pl.path}:{pl.line}"
-                                                }
-                                                if !pl.note.is_empty() {
-                                                    span { class: "rule-hub-place-note", " {pl.note}" }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            FoldedItems {
+                                items: g
+                                    .places
+                                    .iter()
+                                    .map(|pl| place_line(pl, on_open_place))
+                                    .collect::<Vec<Element>>(),
                             }
                         }
                     }

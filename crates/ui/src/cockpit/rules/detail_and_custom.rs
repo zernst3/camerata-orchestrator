@@ -1,4 +1,5 @@
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 /// The row-click detail modal: full rule context + alternative picker. Hosted by
 /// `ScanResults` so it renders OUTSIDE the chorale table's subtree — see the note in
@@ -61,7 +62,7 @@ pub(in crate::cockpit) fn RuleDetailModal() -> Element {
                         span { class: "rule-modal-label",
                             if r.default_option.is_some() { "Why the default" } else { "Why" }
                         }
-                        p { class: "rule-modal-why", "{w}" }
+                        p { class: "rule-modal-why", LongText { text: w.clone() } }
                     }
                 }
                 if r.options.is_empty() {
@@ -83,22 +84,27 @@ pub(in crate::cockpit) fn RuleDetailModal() -> Element {
                                     let cls = if picked { "rule-opt on" } else { "rule-opt" };
                                     let mut chosen = chosen;
                                     rsx! {
-                                        button {
+                                        div {
                                             key: "{o.id}",
                                             class: "{cls}",
-                                            onclick: move |_| { chosen.write().insert(key.clone(), oid.clone()); },
-                                            div { class: "rule-opt-head",
-                                                span { class: "rule-opt-label", "{o.label}" }
-                                                if is_default {
-                                                    span { class: "rule-opt-default-badge", "default" }
-                                                }
-                                                if picked {
-                                                    span { class: "rule-opt-picked-badge", "✓ adopted" }
+                                            button {
+                                                r#type: "button",
+                                                class: "rule-opt-pick",
+                                                "aria-pressed": "{picked}",
+                                                onclick: move |_| { chosen.write().insert(key.clone(), oid.clone()); },
+                                                div { class: "rule-opt-head",
+                                                    span { class: "rule-opt-label", "{o.label}" }
+                                                    if is_default {
+                                                        span { class: "rule-opt-default-badge", "default" }
+                                                    }
+                                                    if picked {
+                                                        span { class: "rule-opt-picked-badge", "✓ adopted" }
+                                                    }
                                                 }
                                             }
-                                            span { class: "rule-opt-directive", "{o.directive}" }
+                                            div { class: "rule-opt-directive", LongText { text: o.directive.clone() } }
                                             if !o.why.is_empty() {
-                                                span { class: "rule-opt-why", "Why: {o.why}" }
+                                                div { class: "rule-opt-why", "Why: " LongText { text: o.why.clone() } }
                                             }
                                         }
                                     }

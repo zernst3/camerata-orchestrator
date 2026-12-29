@@ -1,4 +1,5 @@
 use super::*;
+use crate::cockpit::long_text::{LongList, LongText};
 
 /// One selectable option on a structured clarification (mirrors the server's
 /// `ClarifyOption`): a label + a benefit/drawback description.
@@ -253,16 +254,16 @@ pub(super) fn UowReviewPanel(
         div { class: "uow-review-card",
             div { class: "uow-review-head",
                 span { class: "uow-review-badge", "NEEDS YOUR REVIEW" }
-                span { class: "uow-review-rule", "{e.reason}" }
+                span { class: "uow-review-rule", LongText { text: e.reason.clone() } }
             }
-            p { class: "uow-review-stopped", "{e.stopped_for}" }
+            p { class: "uow-review-stopped", LongText { text: e.stopped_for.clone() } }
             if !e.raw_context.is_empty() {
-                p { class: "uow-review-context", "{e.raw_context}" }
+                p { class: "uow-review-context", LongText { text: e.raw_context.clone() } }
             }
             if !e.suggestions.is_empty() {
                 ul { class: "uow-review-suggestions",
                     for s in e.suggestions.iter() {
-                        li { key: "{s}", "{s}" }
+                        li { key: "{s}", LongText { text: s.clone() } }
                     }
                 }
             }
@@ -649,7 +650,7 @@ pub(super) fn LiveRunPanel(run: RunView, uow_refresh: Signal<u32>) -> Element {
                 div { class: "run-terminal-failed",
                     span { class: "run-terminal-label", "Run failed" }
                     if !failure_reason.is_empty() {
-                        span { class: "run-terminal-reason", ": {failure_reason}" }
+                        span { class: "run-terminal-reason", ": " LongText { text: failure_reason.to_string() } }
                     }
                 }
             }
@@ -756,7 +757,7 @@ pub(super) fn GovernanceEventsPanel(run_id: String) -> Element {
                                 td { "{ev.kind}" }
                                 td { "{ev.severity}" }
                                 td { "{ev.rule_id.clone().unwrap_or_default()}" }
-                                td { "{ev.reason.clone().unwrap_or_default()}" }
+                                td { LongText { text: ev.reason.clone().unwrap_or_default() } }
                             }
                         }
                     }
@@ -850,11 +851,13 @@ pub(super) fn RunProvenancePanel(run_id: String, uow_refresh: Signal<u32>) -> El
                     }
                     if !p.rules_fired.is_empty() {
                         p { class: "provenance-fired",
-                            "Rules that bounced a write: {p.rules_fired.join(\", \")}"
+                            "Rules that bounced a write: "
+                            LongList { items: p.rules_fired.clone() }
                         }
                     }
                     p { class: "provenance-inforce",
-                        "Rules in force ({p.rules_in_force.len()}): {p.rules_in_force.join(\", \")}"
+                        "Rules in force ({p.rules_in_force.len()}): "
+                        LongList { items: p.rules_in_force.clone() }
                     }
                 },
                 None => rsx! {

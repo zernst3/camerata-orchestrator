@@ -13,6 +13,7 @@
 //!   operator's **Change for all** re-sends it with `confirm: true` (#788).
 //! - Clone reuses the EXISTING `POST /api/projects/:id/checkout` (see `workspace::clone_project`).
 
+use crate::cockpit::long_text::LongText;
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
@@ -428,7 +429,7 @@ pub fn ResolveModal(
                                     }
                                 }
                                 if let Some(msg) = err {
-                                    p { class: "readiness-repo-error", "{msg}" }
+                                    p { class: "readiness-repo-error", LongText { text: msg } }
                                 }
                                 // #788: the clone picked would change the folder other projects
                                 // use. **Change for all** links it; **Cancel** changes nothing.

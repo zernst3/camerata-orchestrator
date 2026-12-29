@@ -11,6 +11,7 @@
 //! - [`ReviewPage`]: what is above and beside the table of an inspection (its settings, the
 //!   Engine Check sample), between the review shell and the table.
 
+use crate::cockpit::long_text::LongText;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -384,7 +385,7 @@ pub(crate) fn EscalationWhy(row: QueueRow, on_needed_me: Callback<String>) -> El
                 "{reason_cell(&row)}"
             }
             if !row.candidate.why.is_empty() {
-                p { class: "site-pane-line", span { class: "site-pane-label", "Why" } "{row.candidate.why}" }
+                p { class: "site-pane-line", span { class: "site-pane-label", "Why" } LongText { text: row.candidate.why.clone() } }
             }
             if has_needed_me_box(&row) {
                 label { class: "site-pane-line", title: if enabled { "" } else { "{NEEDED_ME_HINT}" },

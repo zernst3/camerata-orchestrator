@@ -14428,6 +14428,20 @@ value than the text (the model bands without their blanks, a rule form that is e
 `stored_as` with what was sent. `NotSavedLine` beside each **Save** says "Not saved yet." while
 `Field::is_unsaved`: without it a kept limit looks like the one in use.
 
+*Long texts.* Text that comes from data has no limit, so it is drawn by one component
+(`cockpit/long_text.rs`): `LongText` for a text, `LongList` for a list of texts, `FoldedItems` for
+lines with controls of their own and `FoldedBlock` for a titled block that starts closed. What is
+long, where the first sentence ends and where a paragraph begins is pure (`ui_core::long_text`): at
+most 60 words, 480 characters and 6 lines are shown whole. Rule texts break at their own markers
+("The fault is", "These are correct and not a fault", the sentences on severity and the ones that
+name another rule), other texts after 80 words. Prose that was wrapped by hand is joined again;
+lists, logs and code keep their lines. This is for display only: every word of the text is in the
+page, the closed part with `hidden`, and `LongText` copies the text as it was stored. A test reads
+every text of the rule library through it and compares the words. `RuleRef` draws the id of a rule
+as a button when `provide_rule_reader` was called above it, and `RuleReaderWindow` shows that rule
+in the overlay frame (`cockpit/rule_reader.rs`). Give a new place that shows text from data one of
+these components.
+
 *The settings of an inspection.* They open in the one overlay frame (`cockpit/overlay.rs`), and nowhere
 else on the Inspection page (`cockpit/settings_overlay.rs`). `OnboardView` provides a `SettingsDoor`
 and draws the overlay; the gears, `S`, the line "This run" (`scan/this_run.rs`) and `OpenTheSetting`

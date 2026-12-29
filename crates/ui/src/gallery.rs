@@ -34,6 +34,7 @@ mod run_figures_states;
 mod scan_states;
 mod shell_states;
 mod stack_states;
+mod text_states;
 mod tree_states;
 
 /// How a state draws itself.
@@ -242,6 +243,16 @@ const SPEC: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "text",
+        "Long texts",
+        &[
+            "standard-closed",
+            "standard-open",
+            "files-closed",
+            "files-open",
+        ],
+    ),
+    (
         "rescan-rules",
         "#1635",
         &[
@@ -277,6 +288,7 @@ fn built_renderers() -> Vec<BuiltRenderer> {
     all.extend(stack_states::states());
     all.extend(app_states::states());
     all.extend(nav_states::states());
+    all.extend(text_states::states());
     all.extend(rescan_rules_states::states());
     all.extend(scan_states::states());
     all

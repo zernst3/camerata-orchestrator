@@ -1,6 +1,7 @@
 //! Repo health panel and the code context and recommended fix blocks of the finding modal.
 
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 /// One repo's local-path resolution status (issue #33), from `/api/projects/:id/repo-health`.
 #[derive(Clone, PartialEq, serde::Deserialize)]
@@ -601,7 +602,7 @@ pub(super) fn FindingRecommendedFix(repo: String, rule_id: String) -> Element {
         Some(Some(v)) if !v.fix.trim().is_empty() => rsx! {
             div { class: "finding-ctx",
                 p { class: "rule-modal-label", "Recommended fix" }
-                p { class: "rule-modal-detail", "{v.fix}" }
+                p { class: "rule-modal-detail", LongText { text: v.fix.clone() } }
             }
         },
         // No corpus directive for this rule — omit the block entirely, never an empty one.

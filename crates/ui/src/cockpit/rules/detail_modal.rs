@@ -1,4 +1,5 @@
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 /// Context payload for the modal's "Applies to repos" picker. `project_repos` is the
 /// project's full repo list (real `owner/repo` strings, never a sentinel); `applied` maps
@@ -154,7 +155,7 @@ pub(in crate::cockpit) fn RulesDetailModalHost(
                         span { class: "rule-modal-label",
                             if r.default_option.is_some() { "Why the default" } else { "Why" }
                         }
-                        p { class: "rule-modal-why", "{w}" }
+                        p { class: "rule-modal-why", LongText { text: w.clone() } }
                     }
                 }
                 if r.options.is_empty() {
@@ -184,25 +185,30 @@ pub(in crate::cockpit) fn RulesDetailModalHost(
                                     let cls = if picked { "rule-opt on" } else { "rule-opt" };
                                     let mut chosen = chosen;
                                     rsx! {
-                                        button {
+                                        div {
                                             key: "{o.id}",
                                             class: "{cls}",
-                                            onclick: move |_| {
-                                                chosen.write().insert(rid.clone(), oid.clone());
-                                                on_option_picked.call((rid.clone(), oid.clone()));
-                                            },
-                                            div { class: "rule-opt-head",
-                                                span { class: "rule-opt-label", "{o.label}" }
-                                                if is_default {
-                                                    span { class: "rule-opt-default-badge", "default" }
-                                                }
-                                                if picked {
-                                                    span { class: "rule-opt-picked-badge", "\u{2713} adopted" }
+                                            button {
+                                                r#type: "button",
+                                                class: "rule-opt-pick",
+                                                "aria-pressed": "{picked}",
+                                                onclick: move |_| {
+                                                    chosen.write().insert(rid.clone(), oid.clone());
+                                                    on_option_picked.call((rid.clone(), oid.clone()));
+                                                },
+                                                div { class: "rule-opt-head",
+                                                    span { class: "rule-opt-label", "{o.label}" }
+                                                    if is_default {
+                                                        span { class: "rule-opt-default-badge", "default" }
+                                                    }
+                                                    if picked {
+                                                        span { class: "rule-opt-picked-badge", "\u{2713} adopted" }
+                                                    }
                                                 }
                                             }
-                                            span { class: "rule-opt-directive", "{o.directive}" }
+                                            div { class: "rule-opt-directive", LongText { text: o.directive.clone() } }
                                             if !o.why.is_empty() {
-                                                span { class: "rule-opt-why", "Why: {o.why}" }
+                                                div { class: "rule-opt-why", "Why: " LongText { text: o.why.clone() } }
                                             }
                                         }
                                     }

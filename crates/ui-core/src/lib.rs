@@ -39,6 +39,7 @@ pub mod inspection_views;
 pub mod kept_text;
 pub mod latest_read;
 pub mod lenient;
+pub mod long_text;
 pub mod models;
 pub mod order_preset;
 pub mod outside_runs;

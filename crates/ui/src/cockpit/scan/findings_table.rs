@@ -1,6 +1,7 @@
 //! The finding detail pane and the findings table component.
 
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 /// The DOM id of the pane's reason field (the on-demand prompt `I` and `F` raise).
 pub(in crate::cockpit) const PANE_REASON_ID: &str = "camerata-pane-reason";
@@ -434,7 +435,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                 }
                 if let Some(d) = r.standard.clone() {
                     p { class: "rule-modal-label", "Cited standard" }
-                    p { class: "rule-modal-detail", "{d}" }
+                    p { class: "rule-modal-detail", LongText { text: d } }
                 }
                 // DECISION MEMORY (B.5). Information only: nothing here decides anything, and the
                 // chip is absent for a shape the draft has only confirmed or saved as tech debt.

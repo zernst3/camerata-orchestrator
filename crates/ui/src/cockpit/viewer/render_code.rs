@@ -1,4 +1,5 @@
 use super::*;
+use crate::cockpit::long_text::LongText;
 
 pub(super) fn key_mods(e: &KeyboardEvent) -> KeyMods {
     let m = e.modifiers();
@@ -377,7 +378,7 @@ pub(super) fn popover_card(
                 }
             }
             if let Some(r) = p.needs_review.clone() {
-                div { class: "cv-pop-line cv-pop-review", strong { "Needs review: {r}" } }
+                div { class: "cv-pop-line cv-pop-review", strong { "Needs review: " LongText { text: r } } }
             }
             div { class: "cv-pop-line",
                 span { "{p.disposition}" }
@@ -414,7 +415,8 @@ pub(super) fn popover_card(
             }
             if !p.also_matches.is_empty() {
                 div { class: "cv-pop-line",
-                    "Also violates here: {p.also_matches.join(\", \")}"
+                    "Also violates here: "
+                    LongText { text: p.also_matches.join(", ") }
                 }
             }
         }
