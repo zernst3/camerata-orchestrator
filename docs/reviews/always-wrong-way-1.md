@@ -47,16 +47,24 @@ That lines can be off by a few is known: the comment at `resolve_finding_lines` 
 
 **Test.** The input above, with the severity after `bounded_severity`. My own counter-check with about 1,500 answers over three kinds of rules found this in 8 of them and no other loss. (Must-fix 1 needs an answer in which no other way has a count, and the counter-check had none that fits.)
 
+## Can a real fault get lost by the statement?
+
+**Under a rule with the security mark: no.** Its listed places stay with a person, whatever the agent says. Both must-fixes don't touch these rules either, because nothing is taken out of their lists. The one thing that remains is what was possible before: the agent doesn't list the place at all.
+
+**Under the other rules (252): yes, by one sentence.** The place has to be listed, the line read, and no problem cited to the rule may cover it. After that any reason that isn't empty is enough. The engine can't tell if the reason is true: "Small." did it in my tests. What remains is a line in the operator's list.
+
+**The clearest danger from outside in this group** is ARCH-REQUEST-LIMITS-1, rated high when people who aren't signed in can send a request that takes the server down. It has no security mark, and none of its ways uses the word "attacker".
+
 ## For the owner
 
-**Rules about lasting damage.** A statement is enough to take a place away under all rules without a security mark, unless their text speaks of an attacker or their row would start at critical. That includes some where a wrong statement hides much:
-- SQL-FK-CASCADE-FINANCIAL-1: payments and invoices are deleted along with a user. The rule itself says that each of its faults is at least high.
-- ARCH-DESTRUCTIVE-MIGRATION-1: a migration deletes data.
-- ARCH-IDEMPOTENCY-KEYS-1 and ARCH-JOB-SAFE-RERUN-1: a customer pays twice.
+1. **Should some rules without the security mark keep their places for a person too?** Besides ARCH-REQUEST-LIMITS-1 I mean those about lasting damage:
+   - SQL-FK-CASCADE-FINANCIAL-1: payments and invoices are deleted along with a user. The rule itself says that each of its faults is at least high.
+   - ARCH-DESTRUCTIVE-MIGRATION-1: a migration deletes data.
+   - ARCH-IDEMPOTENCY-KEYS-1 and ARCH-JOB-SAFE-RERUN-1: a customer pays twice.
 
-Should their places stay for a person too, whatever the agent says? One way without a list of names: keep the places of every rule whose lowest severity is high. That covers only the first of them. For the others somebody would have to choose.
-
-My view: keep them. Few places are listed there, and each one is worth a look.
+   My view: yes, all five. Few places are listed there, and each one is worth a look. Keeping every rule whose lowest severity is high would cover only SQL-FK-CASCADE-FINANCIAL-1, so somebody has to choose the others.
+2. **From the author: a sentence more in ARCH-FILTER-IN-DATABASE-1?** The text of its wrong way would end with: "A list that stays small by nature, such as the shelves of one shop, and rows that are read in batches are not this way." My view: it is true and fits the text of the right way. It makes the rule catch less, so it is the owner's decision.
+3. **From the author: the security mark for ARCH-WEBHOOK-EVENT-DEDUP-1, RUBY-AVOID-EVAL-SEND-1 and RUBY-RAILS-STRONG-PARAMS-1?** This piece treats them as if they had it, other parts of the program don't. My view: yes for the two Ruby rules, which are about code that runs from outside text and about fields that a request may set. For the first one I have no clear view.
 
 ## What holds
 
