@@ -1,6 +1,6 @@
 # Eight fixes in the client package
 
-Status 2026-12-28: built, tested and reviewed. The owner approved the sentences of part 3 and on 2026-12-28 the seven sentences under "Changed after the review". No client sentence waits for a yes.
+Status 2026-12-29: built, tested, reviewed and joined with the rescan work (part 11). The owner approved the sentences of part 3 and on 2026-12-28 the seven sentences under "Changed after the review". No client sentence waits for a yes.
 
 **In short:** two independent reviewers read the package of a made-up test app as a founder would. The findings convinced them, the package read like a draft. This page says what changed, how it works, which sentences are new and what stays open. No rule, severity or prompt changed and no model call was added.
 
@@ -265,3 +265,7 @@ The branch `claude/package-on-rescan` holds this work and the rescan work (`fix/
 The random packages also hold rescans now: conventions counted in the earlier inspection, questions the earlier inspection asked and advisories moved to a name the review shows. They found one more package the gate refused wrongly, with a fix a reviewer began with "Flagged as".
 
 **Recorded outputs.** In `count_surfaces` the fingerprint of the workbook changes, and the PDF data holds one number more: how many critical tasks are marked First. No count changes. In `export_faults/900.txt` four places in the workbook move by two. The number of fix texts in the tests is 40.
+
+**What ran on the joined state.** Formatting, clippy for the whole workspace and for the app with its review feature, all library tests of the server (without the test of 30,000 places), all integration test files of the server and the CLI, the tests of the other crates and of the app, 1,000 random packages with none refused. The first pages of the PDF were looked at as pictures, with all critical tasks First.
+
+**What did not run.** What part 10 names, and the click-through tests of the app on the joined state. The small sentence "Start with the ones marked First." was read in the PDF data, not looked at in a picture.
