@@ -18,7 +18,7 @@
 //! - `POST /api/projects/:id/repos/:repo/source/refetch`  body `{ target }`
 //! - `POST /api/projects/:id/repos/:repo/rescan-changes`
 
-use crate::cockpit::long_text::{FoldedBlock, LongList, LongText};
+use crate::cockpit::long_text::{FoldedBlock, LongList, RuleWords};
 use camerata_api_types::rescan::{RescanRules, CHANGED_RULES_WITH_FINDINGS, NOTHING_CHANGED};
 use camerata_ui::app_folder::{use_app_folder, use_app_folder_copy, AppFolder};
 use camerata_ui_core::readiness::{scan_block_text, ScanBlock};
@@ -708,7 +708,7 @@ pub fn DeleteSourceModalView(
                         },
                     }
                     if let Some(message) = refusal {
-                        p { class: "src-refusal", LongText { text: message } }
+                        p { class: "src-refusal", RuleWords { text: message } }
                     }
                     div { class: "src-modal-foot",
                         button {
@@ -880,7 +880,7 @@ pub fn RefetchDialogView(
                         p { class: "rule-modal-detail", "Checking GitHub\u{2026}" }
                     },
                     ProbeState::Failed(e) => rsx! {
-                        p { class: "src-refusal", LongText { text: e.message.clone() } }
+                        p { class: "src-refusal", RuleWords { text: e.message.clone() } }
                         div { class: "src-modal-foot",
                             if e.code == "no_token" {
                                 button { class: "btn-edit-sm", onclick: move |_| on_add_token.call(()), "Add a token" }
@@ -924,7 +924,7 @@ pub fn RefetchDialogView(
                 }
                 p { class: "src-destination", "Into {destination}" }
                 if let Some(message) = error {
-                    p { class: "src-refusal", LongText { text: message } }
+                    p { class: "src-refusal", RuleWords { text: message } }
                 }
                 div { class: "src-modal-foot",
                     button {
@@ -1374,7 +1374,7 @@ pub fn ScanBlockNotice(block: ScanBlock) -> Element {
     };
     rsx! {
         p { class: "scan-block-hint",
-            span { LongText { text } }
+            span { RuleWords { text } }
             button {
                 class: "btn-edit-sm scan-block-link",
                 onclick: move |_| go_to(nav, CockpitView::Workspace),

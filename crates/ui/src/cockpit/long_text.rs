@@ -17,7 +17,9 @@ use super::rule_reader::RuleRef;
 pub(crate) const LONG_TOGGLE: &str = "long-text-toggle";
 pub(crate) const LONG_COPY: &str = "long-text-copy";
 
-/// `text` with its rule ids as links. No element of its own around it.
+/// `text` with its rule ids as links, all of it. No element of its own around it. This is for what
+/// the app itself says: a refusal, a warning, an error, an offer. It names what happened and what to
+/// do, so none of it is ever behind a press.
 #[component]
 pub(crate) fn RuleWords(text: String) -> Element {
     rsx! {
@@ -30,15 +32,13 @@ pub(crate) fn RuleWords(text: String) -> Element {
     }
 }
 
-/// A text from data. A short one shows as it is; a long one shows its first sentence, and the
+/// A text that a rule, a model, a tool or a person wrote; what the app says itself is
+/// [`RuleWords`]. A short one shows as it is; a long one shows its first sentence, and the
 /// button shows the rest in paragraphs. Phrasing elements only, so it may stand in a `p`; not in a
 /// `button`, because it has buttons itself.
 #[component]
 pub(crate) fn LongText(
     text: ReadSignal<String>,
-    /// Told when the text is opened.
-    #[props(default)]
-    on_open: Option<Callback<()>>,
     /// Drawn open, for the gallery.
     #[props(default)]
     starts_open: bool,
@@ -56,7 +56,7 @@ pub(crate) fn LongText(
     else {
         return rsx! { RuleWords { text: text() } };
     };
-    let goes_on = (joint != Joint::Sentence)
+    let goes_on = matches!(joint, Joint::Space | Joint::Nothing)
         .then(|| rest.first_mut().map(|p| std::mem::take(&mut p.text)))
         .flatten();
     let gap = if joint == Joint::Space { " " } else { "" };
@@ -68,9 +68,9 @@ pub(crate) fn LongText(
                     span { class: "long-more", hidden: !open,
                         RuleWords { text: "{gap}{more}" }
                     }
-                    if !open {
-                        span { aria_hidden: "true", "\u{2026}" }
-                    }
+                }
+                if joint != Joint::Sentence && !open {
+                    span { aria_hidden: "true", "\u{2026}" }
                 }
             }
             span { class: "long-controls",
@@ -81,11 +81,7 @@ pub(crate) fn LongText(
                     "aria-expanded": "{open}",
                     onclick: move |e| {
                         e.stop_propagation();
-                        let next = if open { None } else { Some(text.peek().clone()) };
-                        if let Some(told) = on_open.filter(|_| next.is_some()) {
-                            told.call(());
-                        }
-                        opened.set(next);
+                        opened.set((!open).then(|| text.peek().clone()));
                     },
                     if open {
                         {SHOW_LESS}
@@ -156,6 +152,18 @@ fn CopyWhole(text: ReadSignal<String>) -> Element {
                 }
             },
             span { role: "status", "{said}" }
+        }
+    }
+}
+
+/// Lines the app says itself, such as the notes of an inspection: all of them, one below the other.
+#[component]
+pub(crate) fn WholeList(items: Vec<String>) -> Element {
+    rsx! {
+        span { class: "long-list", role: "list",
+            for (i , item) in items.into_iter().enumerate() {
+                span { key: "{i}", class: "long-item", role: "listitem", RuleWords { text: item } }
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 //! The onboarding view and the greenfield form and result.
 
 use super::*;
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use crate::cockpit::settings_overlay::{SettingsDoor, SettingsOverlay, SETTINGS_GEAR};
 use crate::cockpit::top_bar::StepBelow;
 use camerata_ui_core::console_nav::InspectionScreen;
@@ -958,7 +958,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                     span { class: "onboard-gate-dot" }
                                     div {
                                         p { class: "onboard-gate-h", "Scan not run" }
-                                        p { class: "onboard-gate-b", LongText { text: report.message.clone().unwrap_or_default() } }
+                                        p { class: "onboard-gate-b", RuleWords { text: report.message.clone().unwrap_or_default() } }
                                     }
                                 }
                             } else {
@@ -1048,7 +1048,7 @@ pub(super) fn ScanReposButton(
 pub(super) fn ProposePartialNotice(said: String) -> Element {
     rsx! {
         div { class: "propose-partial", role: "status",
-            p { class: "propose-partial-text", LongText { text: said } }
+            p { class: "propose-partial-text", RuleWords { text: said } }
         }
     }
 }
@@ -1073,7 +1073,7 @@ pub(super) fn ProposeFailureNotice(
             class: "propose-failure",
             role: "alert",
             "data-cause": failure.cause(),
-            p { class: "propose-failure-text", LongText { text: failure.message().to_string() } }
+            p { class: "propose-failure-text", RuleWords { text: failure.message().to_string() } }
             button {
                 class: "btn-edit-sm propose-retry",
                 disabled: busy,

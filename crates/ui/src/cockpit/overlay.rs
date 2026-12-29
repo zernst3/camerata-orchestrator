@@ -32,12 +32,16 @@ pub(crate) fn Overlay(
     /// What the keyboard goes on to from the frame, as soon as it is there.
     #[props(default)]
     first: Option<String>,
+    /// The ids of the frame and of **Back**, for a frame that can stand over another one.
+    #[props(default = (OVERLAY_PANEL, OVERLAY_BACK))]
+    ids: (&'static str, &'static str),
     on_close: Callback<()>,
     children: Element,
 ) -> Element {
     let close = use_callback(move |()| on_close.call(()));
+    let (panel, back) = ids;
     use_effect(move || {
-        focus_element(OVERLAY_PANEL);
+        focus_element(panel);
         if let Some(first) = &first {
             focus_when_there(first);
         }
@@ -61,7 +65,7 @@ pub(crate) fn Overlay(
                 }
             },
             section {
-                id: OVERLAY_PANEL,
+                id: panel,
                 class: "nav-overlay-panel",
                 role: "dialog",
                 "aria-modal": "true",
@@ -77,13 +81,13 @@ pub(crate) fn Overlay(
                 span {
                     "data-control": BEFORE,
                     tabindex: "0",
-                    onfocus: move |_| focus_element(OVERLAY_BACK),
+                    onfocus: move |_| focus_element(back),
                 }
                 h2 { class: "nav-overlay-title", "{title}" }
                 div { class: "nav-overlay-body", {children} }
                 div { class: "nav-overlay-foot",
                     button {
-                        id: OVERLAY_BACK,
+                        id: back,
                         "data-control": OVERLAY_BACK,
                         class: "btn-secondary",
                         title: "Back (Esc)",
@@ -94,7 +98,7 @@ pub(crate) fn Overlay(
                 span {
                     "data-control": AFTER,
                     tabindex: "0",
-                    onfocus: move |_| focus_element(OVERLAY_PANEL),
+                    onfocus: move |_| focus_element(panel),
                 }
             }
         }

@@ -128,6 +128,10 @@ Text that comes from data has no limit. The longest text of the rule library has
 
 **How it looks now.** Up to 60 words are shown whole. A longer text shows its first sentence and **Show all** with the number of words. Open, it stands in paragraphs. A list shows its first five lines. **Copy** takes the whole text. Nothing is cut away. The id of a rule in a text opens that rule over the page, to read only.
 
+**What folds and what never does.** Only what a rule, a model, a tool or a person wrote folds. What the app itself says is always whole: a refusal, a warning, an error, an offer and a notice. It says what happened and what to do, and neither may stand behind a press. A test looks for a line of the app that folds again.
+
+**What counts as the first sentence.** "1.", "e.g.", "vs.", "U.S." and a full stop in code or in a link end no sentence. Fewer than four words take the next sentence along, and so does a sentence that the next one takes back ("Unless", "Except", "But", "However"). A block of code at the beginning shows as one. When a line ends inside a sentence, "…" says that it goes on.
+
 | Place | Text | Longest | Now |
 |---|---|---|---|
 | Side pane, "Cited standard" | text of the chosen option of a rule | 1604 words (ARCH-SERVER-AUTHZ-1), half have under 40 | folds |
@@ -139,19 +143,19 @@ Text that comes from data has no limit. The longest text of the rule library has
 | Side pane, decision, thrown out, possible false positive, why it is in the queue | reasons | no limit | the first sentence always shows |
 | Group pane | summary, both reasons, decision | no limit | the first sentence always shows |
 | Table, hover of the two checks and the markers | the same reasons | no limit | the first sentence, the pane has the rest |
-| Results, notes of a run | every note on one line | no limit | one line for each note |
+| Results, notes of a run | every note on one line | no limit | one line for each note, all of them |
 | Results, rules checked in CI and not here | ids of rules, only on hover | no limit | a block that opens |
 | Banner "Incomplete" | reason and files of each failed pass | 400 characters for a provider's error, else no limit | folds, the count shows |
 | Files not read | paths, 100 for each group | no limit on groups | the same block as before, now from the shared component |
 | Exclusions | patterns that match nothing or can't be checked | no limit | folds |
-| Notices and errors of the server | the server's words | 600 characters from a tool, else no limit | folds, an opened notice waits until it is closed |
+| Notices, warnings, refusals and errors | what the app says, with up to 600 characters from a tool | no limit | whole. A long notice waits until it is closed |
 | Engine Check | detail, fix, reasons, summary | no limit | folds |
 | Words for the client, kept texts, reviewer's findings | texts in full | no limit | folds |
 | Resume plan, diagnostic bundle, a plan as printed | a printed text | no limit | wraps and scrolls in its own box |
 | Investigation note, drafted story, design draft | Markdown | several pages | scrolls in its own box |
 | Agent questions, reasons, gate decisions (switched off in version one) | the agent's words | 500 characters for an option, else no limit | folds |
 
-**Always in sight without opening anything:** severity, why a row is held, warnings of the compliance check and what a deletion takes away.
+**Always in sight without opening anything:** severity, why a row is held, every refusal, warning, error and offer of the app, the notes of an inspection and what a deletion takes away.
 
 **Not folded, on purpose**
 
@@ -163,6 +167,9 @@ Text that comes from data has no limit. The longest text of the rule library has
 
 - The start panel and the plan before a start belong to another branch. In the plan the reasons for files left out, the warnings and the refusal are still whole. There the shared component can be used as it is.
 - "Not stored" in the table still says why only on hover. The banner above the table says it too.
+- The search of the page and marking with the mouse don't find the closed part of a text. **Copy** takes all of it.
+- For an id that this version doesn't know, the rule window says "Reading the rule…" for a moment before it says so.
+- Half a reason in the list of kept texts folds like any other text. **Copy** has all of it.
 - Some hovers are still whole: the earlier wording of an edited text, the sources behind "verified" and "also in".
 
 ## Try by hand
@@ -196,3 +203,5 @@ Old states whose picture changes, to approve as well:
 - `settings/*`: the hint says "Enter saves." and no longer "Esc reverts". A formula that is typed and not applied says "Not saved yet."
 - `inspection-settings/*`: the last line names the new place of the escalation budget
 - `tree/node-prompt`, `tree/place`: the hint under the table says "Esc closes"
+
+The landing branch of December 29 changes one more line: the status line over the table counts the ignored rows that stay open until the client confirms. So every state with that line changes: `detail/*`, `engine/*`, `export/blocked`, `export/blocked-many`, `export/clear`, `export/one-line-two-reasons`, `queue/*`, `shell/held-count` and `tree/*`.

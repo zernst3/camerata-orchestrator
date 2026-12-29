@@ -47,7 +47,7 @@
 //! when none of the four layers cover the question. It is tested: changing the
 //! wording requires updating both the prompt builder and the tests.
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use dioxus::prelude::*;
 
 use crate::md::md_to_html;
@@ -476,7 +476,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                         }
                     }
                     if let Some(why) = send_block.as_deref() {
-                        div { class: "chat-context-blocked", LongText { text: why.to_string() } }
+                        div { class: "chat-context-blocked", RuleWords { text: why.to_string() } }
                     }
                 }
 
@@ -485,7 +485,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                     class: "chat-log",
                     if let Some(why) = focus_failed {
                         div { class: "chat-turn ai chat-focus-failed",
-                            div { class: "chat-turn-text", LongText { text: why } }
+                            div { class: "chat-turn-text", RuleWords { text: why } }
                         }
                     }
                     if focus == FocusRead::Reading {

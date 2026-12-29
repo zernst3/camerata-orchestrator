@@ -14,7 +14,7 @@
 //! problems among thrown-out findings" (design A10 item 6). The word that claims the check sees
 //! what the engine missed appears nowhere in this file (a test scans for it).
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::{LongText, RuleWords};
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review_view::{
     EngineCheckCard, EngineCheckError, EngineCheckLane, SampleStratum,
@@ -93,7 +93,7 @@ pub(crate) fn EngineScreen(
         div { class: "engine-lane",
             if let EngineStatus::Failed(message) = &status {
                 div { class: "review-banner", role: "alert",
-                    span { class: "review-banner-msg", LongText { text: message.clone() } }
+                    span { class: "review-banner-msg", RuleWords { text: message.clone() } }
                     button { class: "btn-edit-sm", onclick: move |_| on_retry.call(()), "Retry" }
                 }
             }
@@ -385,7 +385,7 @@ fn EngineCardView(
                 }
             }
             if let Some(error) = state.error.clone() {
-                p { class: "batch-error", role: "alert", LongText { text: error } }
+                p { class: "batch-error", role: "alert", RuleWords { text: error } }
             }
             div { class: "engine-panels",
                 div { class: "engine-panel engine-client",

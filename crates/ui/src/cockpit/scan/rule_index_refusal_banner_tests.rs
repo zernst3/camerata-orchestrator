@@ -6,7 +6,6 @@
 use dioxus::prelude::*;
 
 use super::*;
-use crate::cockpit::long_text::words_shown;
 use crate::delivery_notice::click_support::{escaped, Mounted};
 
 /// What a cockpit resume refused for the rule index says (`RunModelsRefusal::worded`).
@@ -46,8 +45,8 @@ async fn a_resume_refused_for_the_rule_index_shows_its_fix_and_no_backend_hint()
     let html = page.html();
     assert!(html.contains("Refused for a client engagement"), "{html}");
     assert!(
-        words_shown(&html).contains(&escaped(&resume_refusal())),
-        "{html}"
+        html.contains(&escaped(&resume_refusal())),
+        "all of it, also what to do: {html}"
     );
     assert!(!html.contains("onboard-gate-hint"), "{html}");
 }
@@ -59,8 +58,8 @@ async fn a_fresh_start_refused_for_the_rule_index_shows_its_fix_and_no_backend_h
     let html = page.html();
     assert!(html.contains("Refused for a client engagement"), "{html}");
     assert!(
-        words_shown(&html).contains(&escaped(camerata_server::client_lock::RULE_INDEX_REFUSAL)),
-        "{html}"
+        html.contains(&escaped(camerata_server::client_lock::RULE_INDEX_REFUSAL)),
+        "all of it, also what to do: {html}"
     );
     assert!(!html.contains("onboard-gate-hint"), "{html}");
 }

@@ -1,7 +1,7 @@
 //! The Update-branch and PR controls for a UoW.
 
 use super::*;
-use crate::cockpit::long_text::{LongList, LongText};
+use crate::cockpit::long_text::{LongList, LongText, RuleWords};
 use crate::delivery_notice::Delivery;
 
 /// "Update branch" control (the GitHub PR "Update branch" pattern, gated).
@@ -358,7 +358,7 @@ pub(in crate::cockpit) fn UowPrControl(
                     None => rsx! {},
                     Some(r) if r.pr.is_none() => rsx! {
                         p { class: "section-hint",
-                            if r.message.is_empty() { "No PR for this UoW yet." } else { LongText { text: r.message.clone() } }
+                            if r.message.is_empty() { "No PR for this UoW yet." } else { RuleWords { text: r.message.clone() } }
                         }
                     },
                     Some(r) => {

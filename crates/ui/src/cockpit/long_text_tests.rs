@@ -154,6 +154,43 @@ fn page_with_a_rule_id() -> Element {
     }
 }
 
+fn settings_with_a_rule_id() -> Element {
+    crate::cockpit::esc::provide_esc_layers();
+    provide_rule_reader();
+    rsx! {
+        crate::cockpit::overlay::Overlay {
+            slug: "inspection-settings",
+            title: "Settings",
+            opened_by: "",
+            on_close: move |()| {},
+            p { LongText { text: "It belongs to ARCH-NO-PAN-STORAGE-1 alone." } }
+        }
+        RuleReaderWindow {}
+    }
+}
+
+/// Review 1: a rule opened from a text in the settings stood over them, and the keyboard went to the
+/// settings underneath, because both frames had the same id.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_rule_over_the_settings_gets_the_keyboard() {
+    let server = MockServer::start().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(settings_with_a_rule_id);
+    page.pump(30).await;
+    let went_to =
+        || crate::cockpit::viewer::FOCUS_LOG.with(|l| std::mem::take(&mut *l.borrow_mut()));
+    went_to();
+    page.click(RULE_REF);
+    page.pump(50).await;
+    assert_eq!(went_to(), [crate::cockpit::rule_reader::RULE_PANEL]);
+    let html = page.html();
+    for id in ["id=\"overlay-panel\"", "id=\"overlay-back\""] {
+        assert_eq!(html.matches(id).count(), 1, "{id}: {html}");
+    }
+    assert!(html.contains("id=\"rule-text-panel\""), "{html}");
+}
+
 /// An id opens its rule, a link in that rule opens the next one, and Back goes back one at a time.
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -219,4 +256,101 @@ fn the_words_of_a_page_are_read_as_if_every_text_were_open() {
         words_shown(&dioxus_ssr::render(&vdom)),
         format!("Title Why: {}", long("one"))
     );
+}
+
+/// Review 1: a refusal of the app was folded, and the way out stood behind the press. What the app
+/// says itself is drawn whole ([`RuleWords`]); this finds a line of it that folds again.
+#[test]
+fn no_refusal_warning_or_error_of_the_app_is_folded() {
+    const SAID_BY_THE_APP: [&str; 9] = [
+        "role: \"alert\"",
+        "refusal",
+        "warning",
+        "error",
+        "notice",
+        "gate-b",
+        "banner",
+        "blocked",
+        "failure-text",
+    ];
+    let mut open = vec![std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src"
+    ))];
+    let mut folds = 0;
+    while let Some(dir) = open.pop() {
+        for entry in std::fs::read_dir(&dir).expect("the sources") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                open.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            for (at, line) in std::fs::read_to_string(&path)
+                .expect("a source")
+                .lines()
+                .enumerate()
+            {
+                if !line.contains("LongText {") || line.trim_start().starts_with("//") {
+                    continue;
+                }
+                folds += 1;
+                let said = SAID_BY_THE_APP.iter().find(|mark| line.contains(**mark));
+                assert_eq!(said, None, "{}:{}: {line}", path.display(), at + 1);
+            }
+        }
+    }
+    assert!(folds > 40, "{folds} folds were looked at");
+}
+
+fn items_with_buttons() -> Element {
+    let items: Vec<Element> = (0..9).map(|i| rsx! { button { "place {i}" } }).collect();
+    rsx! { FoldedItems { items } }
+}
+
+/// The places of a rule: the first five, and a button that shows the others.
+#[tokio::test]
+async fn lines_with_controls_show_a_few_and_then_all() {
+    let mut page = Mounted::mount_app(items_with_buttons);
+    let hidden = |html: &str| html.matches("<li hidden").count();
+    assert_eq!(hidden(&page.html()), 4, "{}", page.html());
+    assert!(page.html().contains("Show all 9"), "{}", page.html());
+    page.click(LONG_TOGGLE);
+    page.pump(20).await;
+    assert_eq!(hidden(&page.html()), 0, "{}", page.html());
+}
+
+fn a_broken_line() -> Element {
+    let more = "And here it goes on for a while. ".repeat(30);
+    rsx! { LongText { text: "The signature is checked before\nthe body is read. {more}" } }
+}
+
+#[tokio::test]
+async fn a_lead_that_ends_inside_a_sentence_says_so_while_it_is_closed() {
+    let mut page = Mounted::mount_app(a_broken_line);
+    assert!(
+        page.html()
+            .contains("checked before<span aria-hidden=\"true\">\u{2026}"),
+        "{}",
+        page.html()
+    );
+    page.click(LONG_TOGGLE);
+    page.pump(20).await;
+    assert!(!page.html().contains('\u{2026}'), "{}", page.html());
+}
+
+fn notes() -> Element {
+    let items = (0..12)
+        .map(|i| format!("Note {i} of the inspection."))
+        .collect::<Vec<_>>();
+    rsx! { WholeList { items } }
+}
+
+#[test]
+fn the_notes_of_an_inspection_are_lines_and_all_there() {
+    let html = Mounted::mount_app(notes).html();
+    assert_eq!(html.matches("role=\"listitem\"").count(), 12, "{html}");
+    assert!(!html.contains("hidden"), "{html}");
 }

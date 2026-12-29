@@ -12,6 +12,8 @@ use super::viewer::focus_element;
 
 /// The `data-control` mark of an id that opens its rule.
 pub(crate) const RULE_REF: &str = "rule-ref";
+/// The id of the window's frame: it can stand over the settings, which have a frame too.
+pub(crate) const RULE_PANEL: &str = "rule-text-panel";
 /// What the window says for an id the library does not have, and when it can't be read.
 pub(crate) const NOT_IN_LIBRARY: &str = "This rule isn't in the rule library.";
 pub(crate) const LIBRARY_UNREAD: &str =
@@ -58,7 +60,7 @@ pub(crate) fn RuleRef(rule_id: String) -> Element {
                         now.opened_by = id.clone();
                     } else {
                         // The link goes with the rule it is in; the window keeps the keyboard.
-                        focus_element(super::overlay::OVERLAY_PANEL);
+                        focus_element(RULE_PANEL);
                     }
                     now.rules.push(rule_id.clone());
                 }
@@ -82,10 +84,11 @@ pub(crate) fn RuleReaderWindow() -> Element {
             slug: "rule-text",
             title: rule_id.clone(),
             opened_by: reading.peek().opened_by.clone(),
+            ids: (RULE_PANEL, "rule-text-back"),
             on_close: move |()| {
                 reading.write().rules.pop();
                 if !reading.peek().rules.is_empty() {
-                    focus_element(super::overlay::OVERLAY_PANEL);
+                    focus_element(RULE_PANEL);
                 }
             },
             RuleWordsOf { rule_id }
