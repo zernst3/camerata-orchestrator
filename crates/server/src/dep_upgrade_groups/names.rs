@@ -55,10 +55,10 @@ fn belongs_to(f: &Finding, action: &Action) -> bool {
 }
 
 /// The advisory rows of each group of the engine, by its id.
-fn rows_by_group<'a>(
-    findings: &'a [Finding],
+fn rows_by_group(
+    findings: &[Finding],
     wanted: impl Fn(&Finding) -> bool,
-) -> BTreeMap<&'a str, Vec<&'a Finding>> {
+) -> BTreeMap<&str, Vec<&Finding>> {
     let mut rows: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for f in findings.iter().filter(|f| f.rule_id == DEP_AUDIT_RULE_ID) {
         let group = f.group_path.get(2).filter(|id| !is_named_by_a_split(id));
