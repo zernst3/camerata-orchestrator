@@ -65,7 +65,7 @@ impl PageTurns {
 
 /// A mounted component and what it drew: its click listeners and its `data-control` and `data-test`
 /// marks, and `tab:<name>`, `chip:<name>` and `area:<name>` for its `data-tab`, `data-chip` and
-/// `data-area`.
+/// `data-area`. An element without any of these goes by its `id`.
 pub(crate) struct Mounted {
     pub(crate) vdom: VirtualDom,
     listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
@@ -105,6 +105,16 @@ impl Mounted {
                     ..
                 } => {
                     self.marks.borrow_mut().insert(*id, text.clone());
+                }
+                // An element without a mark goes by its id.
+                Mutation::SetAttribute {
+                    name: "id",
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } => {
+                    let mut marks = self.marks.borrow_mut();
+                    marks.entry(*id).or_insert_with(|| text.clone());
                 }
                 // A status and a filter can have one name: `tab:<name>` and `chip:<name>`. A
                 // group's head is `node:<token>`.

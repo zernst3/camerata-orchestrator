@@ -6,7 +6,7 @@ use super::*;
 
 /// The window: what it keeps of each project, and the results of `p1` or, once they are left,
 /// another screen of the project.
-fn window() -> Element {
+pub(super) fn window() -> Element {
     use_context_provider(RunSessions::default);
     use_context_provider(ReviewSessions::default);
     use_context_provider(Exports::default);

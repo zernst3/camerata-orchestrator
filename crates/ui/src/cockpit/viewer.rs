@@ -62,6 +62,9 @@ use super::scan::{kind_chip_parts, undo_banner_of, RuleHubRequest};
 
 /// The DOM id of the viewer's focusable root. The keydown handler lives here.
 pub(super) const VIEWER_ID: &str = "camerata-code-viewer";
+/// The marks of the reason prompt over the code: its field and its button.
+pub(super) const PROMPT_REASON: &str = "camerata-viewer-reason";
+pub(super) const PROMPT_COMMIT: &str = "camerata-viewer-commit";
 /// The DOM id of the viewer's Undo button (the pane has its own Undo beside it).
 pub(super) const VIEWER_UNDO_ID: &str = "camerata-viewer-undo";
 /// The DOM id of the scroll container.

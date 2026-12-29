@@ -301,6 +301,7 @@ pub(in crate::cockpit) fn CodeViewer(
                             "Reason for \u{201c}{state.label()}\u{201d} (required)"
                         }
                         textarea {
+                            "data-control": PROMPT_REASON,
                             class: "addressee-input pane-reason-input",
                             rows: "2",
                             placeholder: "why (the export reads this)",
@@ -327,6 +328,7 @@ pub(in crate::cockpit) fn CodeViewer(
                         }
                         div { class: "pane-prompt-actions",
                             button {
+                                "data-control": PROMPT_COMMIT,
                                 class: "btn-run",
                                 onclick: move |_| on_prompt_commit.call(()),
                                 "Commit \u{2192}"

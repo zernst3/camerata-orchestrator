@@ -1503,12 +1503,10 @@ pub(in crate::cockpit) fn CodeViewerHost(
                 }
             }),
             on_prompt_commit: Callback::new(move |()| {
-                if let Some(state) = *prompt.peek() {
-                    dispose.call((
-                        MayDecide::by_its_form(),
-                        state,
-                        prompt_reason.peek().clone(),
-                    ));
+                // Let go of both first: a decision that lands closes the prompt and empties it.
+                let (state, reason) = (*prompt.peek(), prompt_reason.peek().clone());
+                if let Some(state) = state {
+                    dispose.call((MayDecide::by_its_form(), state, reason));
                 }
             }),
             on_prompt_cancel: move |()| close_prompt.call(Closed::ByCancel),

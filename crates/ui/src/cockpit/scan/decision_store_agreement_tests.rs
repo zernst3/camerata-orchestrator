@@ -25,6 +25,7 @@ use tokio::sync::watch;
 mod after_another_screen;
 mod esc_from_the_table;
 mod off_screen;
+mod viewer_prompt;
 mod whole;
 
 use super::*;

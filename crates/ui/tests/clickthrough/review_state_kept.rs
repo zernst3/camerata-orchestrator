@@ -199,3 +199,46 @@ fn esc_goes_up_and_enter_comes_back_to_the_row() {
     assert_eq!(stack.screen_name(), INSPECTION.tab);
     stack.assert_no_model_calls();
 }
+
+/// Over the code: `I` opens the reason, Esc keeps what was typed, and `store` stores the decision
+/// once and closes the prompt. It ended the app and the reason was lost.
+fn a_reason_over_the_code_is_stored(store: impl Fn(&Stack)) {
+    const OVER_THE_CODE: &str = ".cv-prompt textarea";
+    let stack = open(SAVED);
+    go_to_the_row(&stack);
+    stack.key("o");
+    stack.wait_text(".cv-panel", FILE);
+    let prompt_closed = |how: &str| {
+        stack.wait_for(how, &format!("T.count('{OVER_THE_CODE}') === 0"));
+    };
+    stack.key("i");
+    stack.wait_text(OVER_THE_CODE, "");
+    stack.type_into(OVER_THE_CODE, "", HALF);
+    stack.key("Escape");
+    prompt_closed("Esc to close the prompt");
+    stack.key("i");
+    stack.wait_reads(
+        "half the reason",
+        &format!("document.querySelector('{OVER_THE_CODE}')?.value"),
+        HALF,
+    );
+    stack.type_into(OVER_THE_CODE, "", WHOLE);
+    store(&stack);
+    prompt_closed("the prompt to close with the decision");
+    stack.wait_for_store("the decision", "decisions", |held| {
+        let all = held["decisions"].as_array().into_iter().flatten();
+        let with_it: Vec<_> = all.filter(|d| d["reason"] == WHOLE).collect();
+        with_it.len() == 1 && with_it[0]["state"] == "ignored"
+    });
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn a_reason_typed_over_the_code_is_stored_with_enter() {
+    a_reason_over_the_code_is_stored(|stack| stack.key("Enter"));
+}
+
+#[test]
+fn a_reason_typed_over_the_code_is_stored_with_commit() {
+    a_reason_over_the_code_is_stored(|stack| stack.click(".cv-prompt .btn-run", "Commit"));
+}
