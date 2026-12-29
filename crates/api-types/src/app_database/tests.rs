@@ -32,11 +32,13 @@ fn a_repository_comes_back_as_it_was_saved() {
                 may_be_filled: None,
                 may_be_required: false,
                 unique: true,
+                unique_may_be_gone: false,
             }],
             foreign_keys: vec![ForeignKey {
                 name: None,
                 columns: vec![id()],
                 to: Name::public("customers"),
+                may_be_gone: false,
             }],
             keys_removed: Vec::new(),
             not_whole: None,

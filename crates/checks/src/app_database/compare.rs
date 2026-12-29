@@ -60,6 +60,11 @@ pub(in crate::app_database) mod reasons {
     pub(super) const MAY_BE_REQUIRED: &str =
         "a statement that may not have run makes the column required, and nothing shows whether \
          it did";
+    pub(super) const UNIQUE_MAY_BE_GONE: &str =
+        "a statement that may not have run takes away the rule that keeps the values apart, and \
+         nothing shows whether it did";
+    pub(super) const KEY_MAY_BE_GONE: &str =
+        "a statement that may not have run takes this key away, and nothing shows whether it did";
     pub(super) const NOT_ALL_NAMES: &str = "the code does not show all of its names";
     pub(super) const MAY_HOLD_MORE: &str =
         "the type of the new row does not name it, and the row may hold more than its type says";

@@ -250,7 +250,12 @@ impl State {
                     table.keys_removed.extend(gone);
                     self.unique.drop_rule(name, &rule);
                 }
-                Part::DropRule(_) => {}
+                Part::DropRule(rule) => {
+                    let keys = self.table(name, place).foreign_keys.iter_mut();
+                    keys.filter(|k| k.name.as_deref() == Some(&*rule))
+                        .for_each(|k| k.may_be_gone = true);
+                    self.unique.may_drop_rule(name, &rule);
+                }
                 Part::RenameRule { from, to } => {
                     let keys = &mut self.table(name, place).foreign_keys;
                     let old = keys.iter().filter(|k| k.name.as_deref() == Some(&*from));
@@ -354,6 +359,7 @@ impl State {
                 may_be_filled: None,
                 may_be_required: false,
                 unique: false,
+                unique_may_be_gone: false,
             });
         }
     }
@@ -369,6 +375,7 @@ impl State {
             name,
             columns: key.columns,
             to: key.to,
+            may_be_gone: false,
         });
     }
 
@@ -426,6 +433,7 @@ impl State {
             may_be_filled: None,
             may_be_required: false,
             unique: false,
+            unique_may_be_gone: false,
         });
         new.name.clone_from(&to);
         new.place = at.clone();
@@ -495,6 +503,7 @@ impl State {
             may_be_filled: None,
             may_be_required: false,
             unique: false,
+            unique_may_be_gone: false,
         };
         let mut rows = columns.map(|columns| Table {
             name: name.clone(),

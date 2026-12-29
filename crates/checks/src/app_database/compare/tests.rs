@@ -13,6 +13,7 @@ mod letters;
 mod listeners;
 mod little_hidden;
 mod loaded_later;
+mod may_be_gone;
 mod models;
 mod models_in_part;
 mod new_rows;

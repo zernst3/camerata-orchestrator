@@ -352,7 +352,9 @@ impl One<'_> {
             Change::DropIndexes(names) if is_sure => {
                 names.iter().for_each(|name| state.unique.drop_index(name));
             }
-            Change::DropIndexes(_) => {}
+            Change::DropIndexes(names) => {
+                (names.iter()).for_each(|name| state.unique.may_drop_index(name));
+            }
             Change::RenameIndex { from, to } => state.unique.rename(&from, &to),
             Change::TypeWithDefault(name) => state.type_with_default(name),
             Change::Runs(names) => self.runs(state, &names),

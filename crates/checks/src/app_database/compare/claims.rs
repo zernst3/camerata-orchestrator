@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
-    Claim, Claimed, Column, Comparison, Name, NotCompared, RepoDatabase, Rule, Schema, Table, What,
-    Why,
+    Claim, Claimed, Column, Comparison, ForeignKey, Name, NotCompared, RepoDatabase, Rule, Schema,
+    Table, What, Why,
 };
 
 use crate::app_database::models::NAMED_BY_A_MODEL;
@@ -191,7 +191,6 @@ fn of_a_model(why: &str) -> String {
 }
 
 /// Compare one claim. `Some` reason: it is not clear whether the database keeps it.
-/// Compare one claim. `Some` reason: it is not clear whether the database keeps it.
 fn column<'a>(
     pass: &mut Pass<'a>,
     database: Database<'a>,
@@ -220,7 +219,7 @@ fn column<'a>(
     let table = table?;
     let there = table.columns.iter().find(|c| c.name == claim.column)?;
     if has(table, there, &rule) {
-        return None;
+        return may_be_gone(table, there, &rule).map(str::to_string);
     }
     if rule == Rule::Required && there.may_be_required {
         return Some(reasons::MAY_BE_REQUIRED.to_string());
@@ -246,14 +245,35 @@ fn column<'a>(
     None
 }
 
+/// Why a rule that the files make may not be there any more.
+fn may_be_gone(table: &Table, column: &Column, rule: &Rule) -> Option<&'static str> {
+    match rule {
+        Rule::Required => None,
+        Rule::Unique => column
+            .unique_may_be_gone
+            .then_some(reasons::UNIQUE_MAY_BE_GONE),
+        Rule::ForeignKey(to) => {
+            let mut keys = keys_of(table, column, to);
+            keys.all(|k| k.may_be_gone)
+                .then_some(reasons::KEY_MAY_BE_GONE)
+        }
+    }
+}
+
+fn keys_of<'a>(
+    table: &'a Table,
+    column: &'a Column,
+    to: &'a Name,
+) -> impl Iterator<Item = &'a ForeignKey> {
+    let keys = table.foreign_keys.iter();
+    keys.filter(|key| key.to.name == to.name && key.columns.contains(&column.name))
+}
+
 fn has(table: &Table, column: &Column, rule: &Rule) -> bool {
     match rule {
         Rule::Required => column.required,
         Rule::Unique => column.unique,
-        Rule::ForeignKey(to) => {
-            let mut keys = table.foreign_keys.iter();
-            keys.any(|key| key.to.name == to.name && key.columns.contains(&column.name))
-        }
+        Rule::ForeignKey(to) => keys_of(table, column, to).next().is_some(),
     }
 }
 

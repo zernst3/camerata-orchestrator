@@ -173,6 +173,8 @@ Now that is 27 open points on 15 apps, 1.8 for an app, and 12 of them stand in t
 
 **Time:** 0.3 to 0.4 seconds for 100,000 lines. The largest app has 5.1 million lines and takes 18 seconds.
 
+**After the marker for review 1:** a statement that may not have run (in a `DO` block with a condition, or in a script that nothing is known to run) and that drops a unique rule, a unique index or a foreign key went by without a word. Now what the model claims about that column, and a query that joins by that key, are "can't tell" with this reason. A rule that is made again later, or a second one on the same column, leaves nothing open. Results on all 26 apps and all planted faults are the same as before.
+
 **Assumptions, so that a reviewer can attack them:**
 
 - The columns of the platform's own tables come from its documentation. A column that is not in that list is open and no fault.

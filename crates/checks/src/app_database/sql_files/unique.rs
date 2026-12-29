@@ -11,6 +11,8 @@ struct Rule {
     table: Name,
     /// No two rows have the same values in all of these.
     columns: Vec<String>,
+    /// A statement takes it away that may not have run.
+    may_be_gone: bool,
 }
 
 #[derive(Default)]
@@ -26,6 +28,7 @@ impl Unique {
                 name,
                 table,
                 columns,
+                may_be_gone: false,
             });
         }
     }
@@ -38,6 +41,7 @@ impl Unique {
                 name: Some(format!("{}_{}_key", table.name, rule.columns.join("_"))),
                 table: table.clone(),
                 columns: rule.columns.clone(),
+                may_be_gone: rule.may_be_gone,
             })
             .collect();
         self.rules.extend(copies);
@@ -51,6 +55,21 @@ impl Unique {
 
     pub(super) fn drop_index(&mut self, name: &str) {
         self.rules.retain(|r| r.name.as_deref() != Some(name));
+    }
+
+    /// The same by a statement that may not have run.
+    pub(super) fn may_drop_rule(&mut self, table: &Name, name: &str) {
+        let rules = self.rules.iter_mut().filter(|r| r.table == *table);
+        rules
+            .filter(|r| r.name.as_deref() == Some(name))
+            .for_each(|r| r.may_be_gone = true);
+    }
+
+    pub(super) fn may_drop_index(&mut self, name: &str) {
+        let rules = self.rules.iter_mut();
+        rules
+            .filter(|r| r.name.as_deref() == Some(name))
+            .for_each(|r| r.may_be_gone = true);
     }
 
     pub(super) fn rename(&mut self, from: &str, to: &str) {
@@ -93,6 +112,10 @@ impl Unique {
             let columns = tables.get_mut(&rule.table).map(|t| &mut t.columns);
             let mut columns = columns.into_iter().flatten();
             if let Some(column) = columns.find(|c| c.name == *only) {
+                // One rule that surely stays is enough.
+                let is_first = !column.unique;
+                column.unique_may_be_gone =
+                    rule.may_be_gone && (is_first || column.unique_may_be_gone);
                 column.unique = true;
             }
         }

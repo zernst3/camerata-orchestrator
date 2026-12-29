@@ -145,6 +145,7 @@ impl Model {
                     name: None,
                     columns: vec![c.name.clone()],
                     to: c.to.clone()?,
+                    may_be_gone: false,
                 })
             });
             Table {
@@ -161,6 +162,7 @@ impl Model {
                         may_be_filled: None,
                         may_be_required: false,
                         unique: c.unique,
+                        unique_may_be_gone: false,
                     })
                     .collect(),
                 name: t.name,

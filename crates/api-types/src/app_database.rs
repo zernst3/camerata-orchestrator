@@ -299,6 +299,9 @@ pub struct Column {
     pub may_be_required: bool,
     /// Alone, not together with others.
     pub unique: bool,
+    /// A statement takes away each rule that makes it unique, and nothing shows whether it ran.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unique_may_be_gone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +310,9 @@ pub struct ForeignKey {
     pub name: Option<String>,
     pub columns: Vec<String>,
     pub to: Name,
+    /// A statement takes it away, and nothing shows whether it ran.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_be_gone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
