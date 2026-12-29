@@ -314,8 +314,9 @@ The rescan can also find the difference itself on a line that was written anew. 
 no other place of the earlier inspection accounts for, says "still open", and "moved" when it is in another file.
 When there is none in the same words, a row about what is left of the difference says so too: the same call, the
 same server and at least one of the names (`earlier::can_be_left_of`). One commit can mend one name of two, or take
-the server's address to another file, and then the rescan finds the rest in other words. A method that only one of
-the two rows knows says nothing, so an address that is still missing is known without it. Such a row can have the
+the server's address to another file, and then the rescan finds the rest in other words. The code can show the
+method of a call in only one of the two rows. They can be about one call then, so an address that is still missing
+is known without it. But such a row is never taken for the place of another call. Such a rest can also have the
 words of another earlier finding that was mended in the same commit. Only the place tells them apart, and when it
 doesn't, the unit says "still open" (choice made: rather one too many). Two findings can stand on one line of code.
 A unit about that line is about both.
@@ -447,6 +448,9 @@ group, so no decision moves.
       Nobody can tell that from a call that moved. It takes one of these: the file of the other call gets
       another name in the same commit, the other call stands in the same file and its line is written anew in
       the same commit, or a later commit brings a new call with the fault.
+    - A unit can also say "still open" after a real repair when two calls of one address share a part of the
+      fault, the one with the fault stays in its file, and the code shows its method in only one of the two
+      inspections.
     - A unit can say "still open, moved" and name a call that nobody touched. The unit is about `due`, a call in
       another file reads `due` and `total`, and one commit mends the first call in full and gives `total` to the
       second one. That one has the words of the first now. The line shows that it stood there before, but a

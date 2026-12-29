@@ -163,6 +163,8 @@ fn a_name_that_its_file_takes_out_of_an_object_is_read_there() {
         "import { due } from \"./due\";\n",
         "const same = { due } == order;\n",
         "const all = [{ due }];\n",
+        "const { late = send({ due }, 1) } = order;\n",
+        "const { late = { due } } = order;\n",
         "const order = isLate ? { due } : (late = load());\n",
         "const day: { due } = load();\n",
         "send([{ due }]);\nlate = 1;\n",

@@ -999,7 +999,7 @@ pub(crate) fn retest_verdict(
     covered_repos: &[String],
 ) -> Verdict {
     use crate::app_server::earlier::{
-        asks_about, can_be_left_of, is_of_the_comparison, stands_at_a_guess,
+        asks_about, can_be_left_of, is_of_the_comparison, show_one_method, stands_at_a_guess,
     };
     let mut verdict = Verdict {
         ai_incomplete: ai_review_incomplete(report),
@@ -1077,10 +1077,12 @@ pub(crate) fn retest_verdict(
     let found_anew = |sf: &SourceFinding| {
         type Like = fn(&Finding, &Finding) -> bool;
         let own: Vec<&Finding> = made_from.iter().filter(|o| is_own(o, sf)).collect();
-        // One on a line that the earlier inspection had such a row on is that one's.
+        // One on a line that the earlier inspection had such a row on is that one's. A method that only one
+        // of the two shows can join a row with its own earlier one, but it makes no other call's place of it.
         let is_of_another = |f: &Finding, like: Like| {
             let here = |o: &&Finding| o.path == f.path && like(o, f);
-            let had: Vec<&Finding> = made_from.iter().filter(here).collect();
+            let had = made_from.iter().filter(here);
+            let had: Vec<&Finding> = had.filter(|o| show_one_method(o, f)).collect();
             let has = rows.iter().copied().filter(here).count();
             let is_a_twins = |o: &&Finding| f.path != sf.path || o.snippet == f.snippet;
             has <= had.len() && had.iter().any(is_a_twins)
@@ -1842,9 +1844,43 @@ mod tests {
         // A new file has one, and nobody can tell whose it is.
         let elsewhere = due("src/late.ts", "anew");
         assert_eq!(said_of_first(&before, &[elsewhere]), "moved");
+        // The other call stays as it is, and a new one beside it has a name that the first never had.
+        let mine = reads(API, 1, "get(a)", LATE, &["due", "id"]);
+        let theirs = || reads(MORE, 5, "get(b)", LATE, &["due", "total"]);
+        let new = reads(MORE, 9, "get(c)", LATE, &["total"]);
+        assert_eq!(said_of_first(&[mine, theirs()], &[theirs(), new]), "gone");
         // The other call has more names and loses one too.
         let before = [both, reads(MORE, 5, "get(b)", LATE, &["due", "id"])];
         assert_eq!(said_of_first(&before, &[due(MORE, "anew")]), "gone");
+    }
+
+    /// Two calls of one address, and the code shows the method of only one. The other one is mended in full,
+    /// and the first one goes to its file with a part of its fault. The row there is not the one of the other.
+    #[test]
+    fn retest_verdict_counts_no_call_without_a_method_as_the_place_of_another() {
+        let row = |path: &str, code: &str, called: &str, names: &[&str]| {
+            reads(path, 1, code, called, names)
+        };
+        for (called, other) in [("GET /late", "/late"), ("/late", "GET /late")] {
+            let mine = row("src/api.ts", "get(a)", called, &["due", "total"]);
+            let before = [mine, row("src/more.ts", "get(b)", other, &["due"])];
+            let left = || row("src/more.ts", "anew", called, &["due"]);
+            assert_eq!(said_of_first(&before, &[left()]), "moved", "{called}");
+            // The other one is still there too.
+            let now = [left(), row("src/more.ts", "anew too", other, &["due"])];
+            assert_eq!(said_of_first(&before, &now), "moved", "{called}");
+        }
+        // The other one's method isn't shown any more, and the first one goes to its file.
+        let mine = row("src/api.ts", "get(a)", "GET /late", &["due", "total"]);
+        let before = [
+            mine,
+            row("src/more.ts", "get(b)", "GET /late", &["due", "id"]),
+        ];
+        let now = [
+            row("src/more.ts", "anew", "GET /late", &["due"]),
+            row("src/more.ts", "anew too", "/late", &["id", "due"]),
+        ];
+        assert_eq!(said_of_first(&before, &now), "moved");
     }
 
     /// A row about the address or the method has no names, and its text says what else the server has. When
