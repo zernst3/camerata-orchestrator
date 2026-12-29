@@ -23,6 +23,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | The open questions of an inspection are traced to the code that supplies the value | Trace open questions 4, switched off | `37bb72536` | Five, see below |
 | The new test of the review room names its file itself | Written for this batch | not reviewed by another session yet | none |
 | Missing tests of the other comparisons, with their repairs | Missing tests comparisons 2 | `18fd175e5` | The files of Missing tests client_server were there in an older version, so the newer one of this piece stands. The crate `camerata-checks` is now exactly the one of the piece, but for the Firebase check, which came with the batch before |
+| A text of its own for every place, and a place that the finder calls correct | Always wrong way 2 and Text per place 3. They stand on one branch and change the same lines, so they are one commit. The text per place is switched off | `f4cf8254b` and `247405ee7` | Eight, see below |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -30,12 +31,16 @@ the old test fails with "An inspection of this project is already running" and t
 in the commit. Only the case that ran out of credit has this gap: a stopped inspection counts as over at once, so the
 other tests of the file stay as they are.
 
-**The conflicts of "Trace open questions":** four are lists and their comments. There are 22 switches now, and 59
+**The conflicts of "Trace open questions":** four are lists and their comments. With them there were 22 switches and 59
 bookkeeping marks of a row. The fifth is code: the room that a part of the repository is reviewed in. The landing train
 lets it serve every file (an inspection of chosen files, switched off), and this piece adds the files that are linked by
 a name (switched off too). The room takes both now. When both are on, the linked files are named in the list of where to
 look first, and nothing of them is quoted, because the room has them whole. The author didn't have this case, so I wrote
 a test for it. Please look at it in a review: `crates/server/src/ai_audit/agent_finder/room.rs`.
+
+**The conflicts of "Text per place":** six are lists and their comments. There are 23 switches now, and 60 bookkeeping
+marks of a row. The other two are in the finder (`run/joints.rs` and `run/piece.rs`): the train made the briefs know the
+chosen files of a run, and this piece makes them ask for a text for each place. Both stay, one after the other.
 
 **The review logs:** the main line has no folder `docs/reviews` so far. This batch brings one, with the author's page of
 the missing tests and this page. A test of the chat fails for every document that is neither given to the chat nor left
@@ -52,19 +57,19 @@ At `1ca6bebd1`, after the first three commits of the table:
 | All tests of `camerata-checks` | 4,935 pass |
 | 516 server tests: tools first, rescan, units, the app and server comparison, Firebase | pass |
 
-Not run: the complete server suite, the UI tests and the click-throughs. None of the first three commits touches the UI.
-The tests with the later commits are running. The
+At `7d5302836`, with every piece of the table: format and clippy as above are clean. The tests are running, and their
+results will stand here. The complete server suite isn't part of them. The
 commits on this branch carry `[skip ci]` at their head, so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 29, 19:20 UTC.
+Looked at on December 29, 19:45 UTC.
 
 | Piece | State |
 |---|---|
-| Always wrong way 2 | **approved** (`f4cf8254b`), but it can't come in alone: its commits stand on "Text per place", whose second review was CHANGES (`d1817b385`). Both come when Text per place is approved |
-| Text per place | 2 was CHANGES |
 | Next rules drafts | 4 was CHANGES |
 | Depends on a check 2 | CHANGES (`44c29087d`) |
+| Look up in the code | 1 was CHANGES |
+| App against database | 1 was CHANGES (`94d423f24`) |
 
 Navigation stays out: the owner tries it first.
