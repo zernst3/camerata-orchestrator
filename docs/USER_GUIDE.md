@@ -1587,7 +1587,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    The palette adds no action of its own. Each line runs exactly what its button or key runs. First
    come the lines for the row the table's cursor is on: the decisions (on a group they say "this
-   group" and all ask for a reason), the merge, **Next row** and **Previous row**, the code viewer,
+   group": Confirm offers a note, the others ask for a reason), the merge, **Next row** and **Previous row**, the code viewer,
    the stacked view, the Rule Hub and **Undo the last decision** while its bar is up. A line that
    would do nothing there is not listed. Then a line for each button over the table, the first
    escalated row that needs a decision, the review settings, the **Order** choices (the one the
@@ -1967,7 +1967,8 @@ of whatever the cursor is on (a group or a place).
   dragged wider by the border of its header. The widths are kept for this table across reloads,
   and **Reset widths** above the table puts every column back to its default (it is off while
   nothing has been dragged). A cell that is longer than its column shows its full text when you
-  hover it, and words are never broken in the middle. **File:line** is cut from the left when it
+  hover it, and words are never broken in the middle. The heads **Kind**, **Stage 1** and **Stage 2**
+  and the cells under them also say what their words mean. **File:line** is cut from the left when it
   does not fit, so the end of the path and the line always show; hover it for the full path and the
   repository. The file name shows whole from a window about 1440 pixels wide (for example
   `api/src/users13.ts:341`), and more of the path shows the wider the window is. A badge is always
@@ -2093,15 +2094,16 @@ of whatever the cursor is on (a group or a place).
   sub-group made by a split has its own summary, edited the same way, and editing a summary again
   replaces your earlier text.
 
-**Markers (the chips on a row).** Each one has a hover text. In the order the screen draws them:
+**Markers (the chips on a row).** Each one has a hover text that says what to do. Every word is in
+[Every word of the table](#every-word-of-the-table). In the order the screen draws them:
 
 | Marker | What it means |
 |---|---|
 | `held` (lock) | The release gate refuses this row until it is decided. The hover text names why (see "Held rows" below). |
 | `ESC` or `ESC over` | In the escalation queue. `ESC over` is past the budget, for a reason that may exceed it. The detail shows the reason and the rank, for example `ESC unauthenticated reach #12`. |
 | `over` | Past the escalation budget for a reason that may exceed it (shown when there is no ESC chip). |
-| `candidate` | The group reviewer wanted it escalated, but it is below the line. |
-| `outlier` (with its reason) | The group reviewer says it does not share its group's cause. The reason words are: severity raise held, different object, different construct, only site in file, outlier in group, precondition added, unverified name, fix not grounded, contradiction, evidence unverified, in test code, could be intentional, wording flag. |
+| `candidate` | The group reviewer or the engine wanted it escalated, but it is below the line. |
+| `outlier` (with its reason) | The group reviewer or the engine says it does not share its group's cause, or that its text or evidence is in doubt. An outlier of the engine shows no reason here. The reason words are: severity raise held, different object, different construct, only site in file, outlier in group, precondition added, unverified name, fix not grounded, contradiction, evidence unverified, in test code, could be intentional, wording flag. |
 | `new since MM-DD` | A member the group decision did not cover. It stays Unresolved. |
 | `stale: was X` or `stale edit` | An earlier decision or edit no longer applies, because the code under it changed. It is shown beside the row and nothing was applied. **Reapply** or **Discard** it, or decide the row afresh: a fresh decision replaces the stale one and says so (see "A fresh decision on a row with a stale decision" below). |
 | `moved, was line N` | The code moved; the row has a new key. |
@@ -2117,9 +2119,17 @@ are disabled when the group has no sites or holds rows the engine threw out (the
 put such a row back from the Engine Check instead). A group is decided only with its critical, high
 and unsure rows on the screen. If one is not, the first press decides nothing: it opens the group and says so. **Flat** and
 **Critical first** show no groups, so a group is decided in the order **Area first** only. Pressing one first reads the sites ("Reading the
-sites to plan the batch: N of M."), then shows the plan ("This writes N site records.", then the clauses that apply) and asks for a
-**reason**. A group decision always needs a reason, Confirm included ("A group decision needs a
-reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
+sites to plan the batch: N of M."), then shows the plan ("This writes N site records.", then the clauses that apply) with a field for
+the **reason**. For **Confirm all** the reason is optional: read the plan and press Enter, or type a
+note first. **Ignore all**, **False positive all** and **Tech debt all** need one, and an empty field
+is refused ("This decision needs a reason. Only Confirm can be left without one."). The same holds for a
+Fix and for a place with several rules. The grey words in the empty field say who reads
+the reason: your client reads that of a False positive and that of an Ignore ("why (the client reads
+this)"). That of a Confirm, a Tech debt or a merge stays with you ("note for your own record
+(optional)", "why (for your own record)"): the package says only whether a reason was recorded. The
+Enter that opened the form commits nothing while you hold it down, and nothing is committed in the
+first third of a second after the plan came up ("The plan has only just come up. Read what it
+writes, then press again."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
 
 - **Outliers** are left out unless the operator ticks them first (the checkbox on the row, or Space
   on an outlier row). The note reads "N outliers are excluded unless you tick them".
@@ -2191,7 +2201,7 @@ seconds, then stays, greyed.
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
 Ignore and False positive ask for a reason first ("Reason for “False positive” on 1 site (required)"
-with the placeholder "why (the export reads this)"). **A blank reason is refused**
+with the placeholder "why (the client reads this)"). **A blank reason is refused**
 ("A reason is required to move 1 site to “False positive”."). **Ruling out a row the engine flagged as a
 possible false positive needs a reason just like any other ruling out, one place or a batch**: the
 server refuses a blank reason either way.
@@ -2247,7 +2257,12 @@ server refuses a blank reason either way.
    the linter named; its message is in **Detail**. A row of an inspection saved before that line was
    kept shows no snippet.
 7. **Stage 1** (`high · real yes · effort low · "reason"`) and **Stage 2** (`escalated, unauthenticated
-   reach, rank 12 · why "..." · outlier: different object "..."`) lines.
+   reach, rank 12 · why "..." · outlier: different object "..."`) lines. Beside each of them, and beside
+   **Finder unsure** under **Possible false positive**, stands the button **Use in Detail** when the
+   reviewer gave a reason. It opens the **Detail** for editing with the reviewer's words below the
+   present text and the reason "Taken from a reviewer's note". The words were written for you and not
+   for the client, so read them first. Nothing is saved until you press **Commit**, and **Cancel**
+   leaves the Detail as it was. No note reaches the client's package by itself.
 8. **Also flagged by**, **Possible duplicate of** (see below), **Also matches at this place**
    (the other rules that fire at the same place; each has a checkbox "Include this rule in the place
    decision", its own severity, kind and hold; a **Decide alone** button opens that rule's
@@ -2278,9 +2293,53 @@ server refuses a blank reason either way.
     The package prints a reason with a comma or a colon where you typed a long dash. Your own record
     keeps what you typed. The same holds for the name of a rule group, the project title, the client's
     name and the other texts of the export.
-12. **Buttons**: the four decisions, **Merge into** (key M), **Add finding** (key A) and, on a row the
+12. **Buttons**: the four decisions, **Depends on a check** (key D, see below), **Merge into** (key M), **Add finding** (key A) and, on a row the
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."
+
+**Depends on a check.** Some findings can't be rated from the code you are shown. A job logs a whole
+payload, and only another file shows what the payload can hold. Or an endpoint is open to everyone,
+and only the owner of the product knows if that is intended. Press **D** or the button **Depends on a
+check**. A form opens, already filled in and marked "Proposed, please read":
+
+- **What to check.** One of three ready questions, picked by the kind of the finding: "What can this
+  value hold?", "Is this meant to be open to everyone?" or "Is this already prevented somewhere else?".
+  One press picks another. When it takes the place of a text you typed, an **Undo** beside it brings
+  yours back. If the finder said what it could not settle, its sentence follows. If not,
+  the second reviewer's sentence follows when that reviewer asked for more code. A sharper question of
+  your own is better for the client than the ready one.
+- **How to check it.**
+- **What each answer means.** Two or three answers, each with a severity or "No problem". The form
+  starts with the row's severity and the second reviewer's. If they agree, it starts with the row's
+  and the one below it. It never starts with "No problem": say that yourself when it is true. What you
+  write after the first sentence of an answer is printed after its severity ("Yes. The unchecked
+  input is still a fault.").
+- **Counts until somebody has checked.** The highest severity of the answers, unless you pick another.
+
+**Save** (Ctrl or Cmd with Enter) does three things in one step. It writes the check below the Detail
+("Check this first: ..."), it sets the severity that counts and it marks this row **Confirmed**. One
+**Undo** takes back all three. If a part can't be saved, the parts before it are taken back and the
+form says why. The form refuses an empty part, fewer than two answers, answers that all lead to the
+same result and a word such as "certified", which the client's files never say. Other rules at the same
+place keep their own decisions. Press **D** again to change the check: the form opens with the one the
+row has, and what you save takes its place. If you changed that paragraph by hand in the Detail, the
+form may open with a proposal instead.
+
+If the review service stops answering during a Save, the app reads the row's edits again and takes
+back what this Save had stored. If that isn't possible either, the form says that a part may be saved
+and asks you to look at the edits of the row.
+
+You can go on to the next row while a Save runs. What you have open there stays as it is when the Save
+ends. If the Save is refused, an error message over the page names the place and says why. It stays until
+you close it. This holds for every form of the detail.
+
+The button is off on a row that is merged or thrown out. It is also off on a row that is held for more
+than being critical, high or unsure, for example when the quoted code was not found. Its hover text
+says which. Such a row needs that settled first.
+
+The client reads the check in the finding's text: in the workbook's **More detail** and in the file
+for tools. The tickets print the text of the whole Fix, so the check is not on them yet. **Why the
+severity changed** says "The severity depends on a check." when Save changed the severity.
 
 **The undo bar.** After an edit, a merge or a **Reapply**, a bar at the very top of the pane, above
 the site's header line, says what was done, with an undo button for five seconds. When the five
@@ -2453,7 +2512,7 @@ more.
 
 - **The line.** A budget decides how many rows are above the line. A row past it for a reason that
   may exceed the budget is marked `ESC over`. The rows below the line are **candidates**: the group
-  reviewer wanted them but the budget did not reach them. The **Below the line** filter shows them.
+  reviewer or the engine wanted them but the budget did not reach them. The **Below the line** filter shows them.
 - **Danger before doubt.** The places escalated for a security reason (unauthenticated reach,
   authorization bypass, injection, secret exposure, cross-tenant access or data loss) take the
   budget first. The places escalated only for a doubt about the finding (conflicting verdicts,
@@ -2554,6 +2613,119 @@ banner with the server's reason and the field keeps what was typed.
   shows "Not saved yet. Press Enter to save."
 
 ---
+
+### Every word of the table
+
+Point at a word in the table and it says what it means and what to do about it. This goes for the
+heads **Kind**, **Stage 1** and **Stage 2**, for each cell under them, for each marker and for the
+flags of a group. The sentence comes first. Under it you read what the AI reviewer wrote about this
+row. With the keyboard, press Tab to reach the heads and the cells of the row you are on: the same
+text shows in a small box. Esc closes the box.
+
+A Stage 1 cell has two parts. `? low` means that the first AI reviewer is not sure the problem is real
+and that the fix is little work. It does not mean a low severity. The severity has its own column.
+
+An empty Stage 2 cell is no clean result. The second AI reviewer may have left no remark there or may
+never have read the row. When it only gave the row another severity, the hover says so and the detail
+shows both ratings. The engine puts rows on the list of rows to look at too, for example when the quoted
+code was not found, so `ESC` does not always come from a reviewer.
+
+The table has no **Confidence** column. When the confidence says more than the Stage 1 answer does,
+you read it when you point at Stage 1.
+
+The words `outlier in group`, `different object` and `a need for more code` ask for different things.
+An **outlier in group** does not belong with its group for a reason not on the list, so you read the
+remark. A **different object** is about another thing, such as another table or page, so you decide it
+on its own. **A need for more code** means the answer lies in code the AI reviewers did not see, so you
+open that code.
+
+The words in this table are the ones the screen uses. The in-app assistant explains them with the
+same sentences.
+
+| Where | Word | What it means and what to do |
+|---|---|---|
+| Column head | `Kind` | What sort of row this is, for example a fault (Defect) or a place that departs from the standard used for its rule (Deviation). |
+| Column head | `Stage 1` | What the first AI reviewer said about this place alone: if the problem is real (Y yes, N no, ? not sure) and then how much work the fix is. |
+| Column head | `Stage 2` | Why a person should look at this row or how it differs from its group, as the second AI reviewer or the engine saw it. |
+| Column head | `Confidence` | How sure the first AI reviewer or the engine is that the problem is real, which you see when you point at Stage 1. |
+| Stage 1, first part | `Y` | The first AI reviewer says the problem is real, so decide what to do about it. |
+| Stage 1, first part | `N` | The first AI reviewer says this is not a real problem, so read its reason and rule the row out if you agree. |
+| Stage 1, first part | `?` | The first AI reviewer is not sure the problem is real, so read the code before you decide. |
+| Stage 1, first part | `unread` | The first AI reviewer did not read this row, so judge it from the code yourself. |
+| Stage 1, second part | `low` | Low is the work and not the severity, so expect a small fix. |
+| Stage 1, second part | `medium` | Medium is the work and not the severity, so plan some time for the fix. |
+| Stage 1, second part | `high` | High is the work and not the severity, so plan the fix as a task of its own. |
+| Confidence | `high` | The review found no doubt that the problem is real, so start from that. |
+| Confidence | `needs-review` | Something about this row is uncertain, for example because it is test code, so look at the code yourself. |
+| Confidence | `disputed` | The row was reported but the first AI reviewer does not believe it, so check it before you confirm it. |
+| Kind | `Defect` | This row reports a fault and not a matter of style, so decide if and when it is fixed. |
+| Kind | `Deviation` | This place departs from the standard this inspection used for the rule, so decide if it should follow. |
+| Kind | `Convention observed` | This tells what the codebase does and reports no fault, so there is nothing to fix here. |
+| Kind | `No convention` | No single standard is set for this rule here, so choose one if it matters. |
+| Kind | `Not assessed` | This check gave no answer, so do not read it as a clean result. |
+| Kind | `Unspecified` | The engine did not say what sort of row this is, so judge it by its text. |
+| Stage 2, why to look at it | `Unauthenticated reach` | Someone who is not signed in can reach this, so decide it first. |
+| Stage 2, why to look at it | `Secret exposure` | A password, a key or another secret is exposed, so decide it early and have the secret replaced. |
+| Stage 2, why to look at it | `Data loss` | This can delete or damage data, so decide it before the smaller problems. |
+| Stage 2, why to look at it | `Cross-tenant access` | One customer can reach the data of another, so decide it before the smaller problems. |
+| Stage 2, why to look at it | `Authorization bypass` | Someone can do more than their role allows, so look for the permission check that is missing. |
+| Stage 2, why to look at it | `Injection` | Text from outside can run as a command or a query, so check where that text comes from. |
+| Stage 2, why to look at it | `Conflicting verdicts` | Two judgments of this row do not agree, for example on its severity, so read the reason and decide which one is right. |
+| Stage 2, why to look at it | `A likely false alarm at high severity` | It sounds serious but may be a false alarm, so check that it is real before you confirm it. |
+| Stage 2, why to look at it | `An outlier in its group` | It differs from its group in a way a person should judge, so decide this row on its own. |
+| Stage 2, why to look at it | `A rule misfit` | The rule does not suit what was found here, so rule this row out unless it shows a problem that no other row has. |
+| Stage 2, why to look at it | `Unverified evidence` | The quoted code was not found in the file, so open the file before you decide. |
+| Stage 2, why to look at it | `A need for more code` | The answer lies in code the AI reviewers did not see, so open that code before you decide. |
+| Stage 2, differs from its group | `Severity raise held` | The first AI reviewer wanted a higher severity but the old one was kept, so check which one is right. |
+| Stage 2, differs from its group | `Different object` | It is about another thing than the rest of its group, for example another table or page, so decide it on its own. |
+| Stage 2, differs from its group | `Different construct` | The code is written another way than in the rest of its group, so check that the same fix works here. |
+| Stage 2, differs from its group | `Only site in file` | It is the only row of its group in this file, so look at the file before you decide it with the group. |
+| Stage 2, differs from its group | `Outlier in group` | It does not belong with its group for a reason not on this list, so read the reviewer's own words and decide it alone. |
+| Stage 2, differs from its group | `Precondition added` | The explanation adds a condition that the code does not show, so check if that condition is true. |
+| Stage 2, differs from its group | `Unverified name` | The names in the explanation and in the code do not match, so check them before you trust the text. |
+| Stage 2, differs from its group | `Fix not grounded` | The fix names something that is not in the code, so correct the fix before a client reads it. |
+| Stage 2, differs from its group | `Contradiction` | The fix asks for something the explanation says is already done, so correct one of the two. |
+| Stage 2, differs from its group | `Evidence unverified` | The quoted code was not found in the file, so check this row before you decide its group. |
+| Stage 2, differs from its group | `In test code` | It is in test code and not in the app itself, so decide if it matters at all. |
+| Stage 2, differs from its group | `Could be intentional` | Someone may have written it this way on purpose, so find out before you confirm it. |
+| Stage 2, differs from its group | `Wording flag` | The text tells how the problem was found and not what is wrong, so reword it before a client reads it. |
+| Stage 2, empty cell | `(empty)` | The second AI reviewer left no remark in this column or did not read the row, so judge it by the rest of the row and the code. |
+| Stage 2, empty cell | `(empty, another severity in the detail)` | The second AI reviewer gave another severity than the first AI reviewer, so open the row and compare the two ratings. |
+| Marker | `held` | This row stops the export, so decide it before you make the package. |
+| Marker | `Possible false positive` | There is a reason to doubt this row, so check that it is real before you confirm it. |
+| Marker | `ESC` | This row is on the list of rows a person should look at, so decide the rows with this mark first. |
+| Marker | `candidate` | This row is worth a look but the list of rows to look at was full without it, so take it after those. |
+| Marker | `over` | The list of rows to look at was full but this place may not be left out, so decide it with the others on the list. |
+| Marker | `outlier` | Something sets this row apart from its group and a group decision can leave it out, so decide it on its own. |
+| Marker | `new since` | This row came after you decided its group, so it needs a decision of its own. |
+| Marker | `stale` | An earlier decision or edit no longer fits this row, so apply it again, discard it or decide anew. |
+| Marker | `moved` | The code of this row changed place since the earlier inspection, so check that it still shows the problem. |
+| Marker | `Possible duplicate` | It may be the same problem as another row, so compare the two before you decide both. |
+| Marker | `carried` | Another row at this place covers this rule, so decide it there unless you want to decide this rule alone. |
+| Marker | `edited` | Someone changed a text or a value of this row by hand, so open it to see what changed. |
+| Marker | `also match` | Other rules found something at this place too, so a decision here can cover them as well. |
+| Marker | `added` | Someone added this row by hand because the engine did not report it, so decide it like any other row. |
+| Why a row is held | `junk text` | The text of this row is broken or empty, so correct it or rule the row out. |
+| Why a row is held | `evidence unverified` | The quoted code was not found near this line, so open the file and decide if the problem is there. |
+| Why a row is held | `put back after the engine threw it out, no decision` | You put this row back after the engine threw it out, so now decide it. |
+| Why a row is held | `split out of a ruled-out problem, no decision` | This row was split from a problem you ruled out, so it needs a decision of its own. |
+| Why a row is held | `merged with no decision record` | This row is merged into another but nobody gave a reason, so confirm the merge or undo it. |
+| Why a row is held | `Engine Check said No, no correction yet` | You said No to this row in the Engine Check, so correct it or decide it. |
+| Why a row is held | `critical, no decision` | This row is critical and has no decision yet, so decide it before you export. |
+| Why a row is held | `high, no decision` | This row is rated high and has no decision yet, so decide it before you export. |
+| Why a row is held | `the finder was unsure, no decision` | Something about this row is uncertain, for example because it is test code, so read the code and decide. |
+| Flag on a text | `The summary does not name a place that differs` | The place named here differs from its group and the summary does not say so, so open that row and decide it on its own. |
+| Flag on a text | `The summary gives a count that the inspection does not have` | The number in the summary is not the number of rows, so trust the rows and correct the summary. |
+| Flag on a text | `The group review of this rule could be read only in part: some of what it said is missing` | Part of the second AI reviewer's answer was lost, so read the rows of this rule yourself. |
+| Flag on a text | `The explanation adds a condition that the finding does not state` | The explanation adds a condition that the finding does not have, so check the code and correct the explanation. |
+| Flag on a text | `The explanation leaves out a name that the finding states` | The finding names something that the explanation leaves out, so check that both are about the same code. |
+| Flag on a text | `The fix names something that was not found in the code` | The fix names something that is not in the code, so correct the fix before a client reads it. |
+| Flag on a text | `The fix asks for something that the explanation says is already done` | The fix asks for something the explanation says is already done, so correct one of the two. |
+| Flag on a text | `The fix says how the problem was found and not what to change` | The fix tells how the problem was found, so write what to change in its place. |
+| Flag on a text | `The text starts with a stand-in word` | The text looks unfinished, so read it and rewrite it if something is missing. |
+| Flag on a text | `The explanation calls the finding a stand-in` | The explanation calls this row a stand-in, so check that there is a real problem. |
+| Flag on a text | `The summary (or another text) says how the problem was found` | This text tells how the problem was found, so reword it or the client package leaves it out. |
+| Flag on a text | `The summary (or another text) cannot be shown to a client` | This text is broken or empty, so write it anew or the client package leaves it out. |
 
 ## 3b. The finder: agent or engine, and the stage models
 
@@ -4359,13 +4531,13 @@ read, the chat says so ("The focused context of this row could not be read (<rea
 sent about it. Click Ask on the row again to retry, or start a new chat to ask without it.") and
 sends nothing about the row. **New chat** drops the focus; the next **Ask** brings it back.
 
-When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
+When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). It also gets the sentence of each word on that row (see [Every word of the table](#every-word-of-the-table)) and the flags on the texts of the row's group, so you can ask what a word or a flag means. Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
 
 **Conversation context is retained** across messages; the operator can ask follow-up questions in the same session and the assistant remembers what was said earlier in the thread. The assistant is also **grounded on the operator's active project** (its repos, ruleset, onboarded state) and on **any issues the operator has pulled in** via the Issue Management panel.
 
 ### What the assistant can see
 
-A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded. The strip is bounded inside the panel (at most 45% of its height): **see more** opens the full list inside the strip, where it scrolls, and the **see less** control beside it and the input box stay on screen at any window size. The assistant does not send whole documents with every question. It keeps a short **directory** of what it can read (each source split into pieces, each piece with a one-line description and its size), and a small, cheap **router model** reads your question and the directory and picks the few pieces to fetch. Only those pieces go to the answering model with your question. The strip and the directory come from one registry, so they always list the same sources. The sources are:
+A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded. The strip is bounded inside the panel (at most 45% of its height): **see more** opens the full list inside the strip, where it scrolls, and the **see less** control beside it and the input box stay on screen at any window size. The assistant does not send whole documents with every question. It keeps a short **directory** of what it can read (each source split into pieces, each piece with a one-line description and its size), and a small, cheap **router model** reads your question and the directory and picks the few pieces to fetch. Only those pieces go to the answering model with your question, with the names of the other sources so it can ask for one more look. The strip and the directory come from one registry, so they always list the same sources. The sources are:
 
 1. **The operator docs** (the technical reference, the user guide, the client package guide and the other documents under `docs/` that describe the product), baked in at compile time and split by heading.
 2. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session), split by domain: every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
@@ -4373,17 +4545,19 @@ A **"What this assistant can see"** strip at the top of the panel lists its cont
 
 More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft), **Project ruleset (committed)** and **Project learnings** (the approved entries of the project's memory; proposed and archived ones are not shared, and the row is absent when there are none). Learnings follow the same client-material rule as the other project rows. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
 
-**The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names more pieces from the directory and the app fetches them for one more try. The model picker in the chat header always decides the answering model once you have picked one (or one is saved); while it shows **Router** the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
+**The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names a source or a group and the app fetches the pieces of it that match your question best, for one more try. The model picker in the chat header always decides the answering model once you have picked one (or one is saved); while it shows **Router** the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
 
 **Earlier turns.** The assistant does not resend the whole conversation with each question. When a turn finishes, the app makes one small extra model call to write a short summary of it (about 60 words), on the **Chat router model**, so it is counted in usage like any model call and adds no setting. The summary is kept with the turn and is not written again. A new question carries the last two turns whole and the earlier ones as their summaries; when a question needs an earlier turn in full, the assistant fetches it by its id (`turn:1`, `turn:2` and so on). If the summary call fails, the turn's first 60 words are used and marked "summary unavailable, first lines shown", so the chat never fails because of it. On a client engagement whose Backend may not carry client material, no summary call is made and the first words are used.
 
-**Chat context budget.** A setting (Settings, **Chat context budget**, default 60,000 tokens, accepted from 16,000 to 400,000) caps what the app adds to one question: the fixed instructions, the directory and the fetched pieces together. A number outside that range is refused with a sentence that names the range; leave the field blank for the default. A piece that does not fit is left out and the answer says so. The directory itself is held to half of the budget by a test, so growing documents or a large inspection cannot break the chat. If the server still refuses a question as too large, the chat says whose doing it is: when the question alone is over the budget it shows the server's text; when the earlier turns of the chat are the bulk it says the chat is too long and to start a new one; otherwise it says "This is a Camerata bug: the assistant's context grew past its limit. Please report it." and names this setting.
+**Chat context budget.** A setting (Settings, **Chat context budget**, default 60,000 tokens, accepted from 16,000 to 400,000) caps what the app adds to one question: the fixed instructions, the list of sources and the fetched pieces together. A number outside that range is refused with a sentence that names the range; leave the field blank for the default. A piece that does not fit is left out and the answer says so. The directory itself is held to half of the budget by a test, so growing documents or a large inspection cannot break the chat. If the server still refuses a question as too large, the chat says whose doing it is: when the question alone is over the budget it shows the server's text; when the earlier turns of the chat are the bulk it says the chat is too long and to start a new one; otherwise it says "This is a Camerata bug: the assistant's context grew past its limit. Please report it." and names this setting.
 
 **The panel's controls.** A model select at the top of the panel and a badge naming the backend in use. A new chat starts on **Router (picks a model per question)**, the first entry of the select: the router chooses the answering model by the question's difficulty, and when it names none the app answers on Claude Sonnet 5.5, never on the first model the registry lists. Picking a model in the select makes that model answer every question and saves it. To get back to the router, pick **Router** in the select: on the projects home that clears the saved model, and inside a project it is kept as that project's choice, so a model saved on the projects home does not take over there. While a project is open the select shows that project's **Chat model** (the row of the Settings lane) and a pick saves it there; on the projects home it shows and saves the global **Chat assistant model** of Settings. With nothing saved the select shows the router. The input box takes **Enter to send** and **Shift+Enter for a new line**. **Send** sends, **New chat** clears the conversation. A reply shows **+ Add to learnings**, which adds that reply to the active project's memory as an approved decision entry (the line "Added to project memory." confirms it; "No active project, or the add failed." says why not). When the chosen model is an OpenRouter model, a provider sub-selector appears under the header. While the model works the panel shows "thinking...". A failed call shows a line starting with a warning sign and the reason. On the projects home the chat's backend is the global **Chat backend** setting. While a project is open the chat follows that project's own **Backend**, the same rule its inspection follows: a client engagement whose Backend is CLI cannot send, and the panel says so before the operator types ("This project is a client engagement: the chat runs only on the API, like the project's inspection. Set this project's Backend to API in its Settings, or turn off Client engagement there.").
 
-**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the instructions, the directory, the fetched pieces, the row asked about and the earlier turns together. The built-in default is 500,000. The chat context budget above keeps a normal question far below it. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
+**Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the instructions, the list of sources, the fetched pieces, the row asked about and the earlier turns together. The built-in default is 500,000. The chat context budget above keeps a normal question far below it. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
 
-Each question's prompt leads with the fixed instructions and the directory, then the fetched pieces; the development snapshot and the project's other sections are read fresh each turn. With no project open the chat sends only the guides and the rules catalog and the server checks that. On a client engagement whose Backend is CLI the project's name is withheld as well.
+**What a question costs.** Each question's prompt leads with the text that stays the same: the fixed instructions and the list of sources, then the row you ask about with its pieces. The model's provider keeps that text for a few minutes, so a second question soon after the first costs much less than the first, most of all on the same row. The app works out from the model's prices whether keeping the text pays, and for how long. A new inspection, another project or another row is a new text.
+
+The development snapshot and the project's other sections are read fresh each turn. With no project open the chat sends only the guides and the rules catalog and the server checks that. On a client engagement whose Backend is CLI the project's name is withheld as well.
 
 ### Honesty guardrail
 
@@ -6363,13 +6537,14 @@ Rules that hold everywhere:
 | Table | `Right` / `Left` | Open or step into a node / close or go up one level |
 | Table | `Shift+Left` | Close everything |
 | Table | `Enter` | On a node: open it and step into its sites |
-| Table, node | `C` `I` `F` `T` | Batch decision: always asks for a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
+| Table, node | `C` `I` `F` `T` | Batch decision: shows the plan first. `C` offers a note, the others need a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
 | Table, node | `E` | Edit the node's summary (reason required) |
 | Table, outlier row | `Space` | Tick or untick the outlier for the next batch. A major or unsure outlier is always left out, and a ticked one stays out |
 | Table, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision, after a list that names the critical, high and unsure ones; **Keep their own** dismisses the offer |
 | Table, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
 | Table, place | `O` / `B` | Code viewer / stacked view (`B` also opens the stack on a node) |
 | Table, place | `E` then a letter | Edit a field: `H` headline, `D` detail, `X` fix, `T` fix type, `S` severity, `R` rule, `K` kind, `G` category, `U` rule group, `B` why it matters to the business (this place). `Esc` cancels ("Edit which field? ... Esc cancels") |
+| Table, place | `D` | Depends on a check: open the form, filled in (after `E` the letter is the Detail's) |
 | Table, place | `M` | Merge into another site |
 | Table, place | `A` | Add a finding the engine missed |
 | Table, place | `U` | Move to a rule group |
@@ -6436,16 +6611,17 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   some places, clean, no single way, not applicable, not fully checked or not reviewed. It groups nothing, has no severity and is in no
   count. It is not the group reviewer, which is the model step that makes rule groups.
 - **Kind**: what a row says. **Defect** (an objective fault), **Deviation** (a place that departs from
-  a convention the codebase mostly follows; it caps at medium by default), **Convention observed** (the
-  codebase follows it and nothing departs from it; the row says when some places do it another way), **No convention** (the codebase is split with no
-  clear majority; one row per rule), **Not assessed** (the rule was armed but could not be evaluated;
+  the standard used for its rule: what the codebase mostly does, your own ruling, the rule's default or
+  an earlier choice of the project; it caps at medium by default), **Convention observed** (what the
+  codebase does; the row says when some places do it another way), **No convention** (no single
+  standard is set: the codebase is split or you left the rule to the client; one row per rule), **Not assessed** (the rule was armed but could not be evaluated;
   an honesty row), and **Unspecified** (a row that reached the screen with no kind: a gap in Camerata,
-  shown in the Queue with an alarm chip).
+  shown in the Queue with an alarm chip). What to do about each: [Every word of the table](#every-word-of-the-table).
 - **Severity**: Critical, High, Medium or Low (Info for an observation that is not a defect).
 - **Severity bounds**: the floor and ceiling a rule declares. The severity line says which one moved a
   row (§3a).
-- **Confidence** (a column of the Queue): **High**, **Needs review** (calibration was unsure), **Test**
-  (the finding is in test code) or **Unrated**.
+- **Confidence**: how sure the review is that the problem is real. The table has no column for it: you
+  see it when you point at **Stage 1**. The values are in [Every word of the table](#every-word-of-the-table).
 - **Authority**: who produced a row and how much it counts. **Rule · enforced** (deterministic floor),
   **Preview · not enforced until wired** (a linter run at scan time), **AI · advisory** (model-found).
 - **Enforcement**: **Enforced**, **Preview**, **Baseline debt**, **Waived**, **Self-referential**.
@@ -6470,16 +6646,20 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Needs a decision** (also **Needs review**): a reviewer must rule on the row before the client acts.
 - **Held**: the release gate refuses the row until it is decided (§3a lists the reasons). A decision on a Fix or a rule group covers the rows held only for being major (critical or high) or unsure; every other hold needs its own decision. The export panel lists held rows under **Held work by Fix**, one tree by Area, Fix, Rule group and place.
 - **Thrown out** (**Thrown out by the engine**): the engine dropped the row; it is in no package.
-- **Stage 1** (calibration): the per-place review. **Stage 2** (group review): the group reviewer.
+- **Stage 1** (calibration): the per-place review, called the first AI reviewer in the hover texts.
+  **Stage 2** (group review): the group reviewer, called the second AI reviewer there. Every word of the
+  two columns: [Every word of the table](#every-word-of-the-table).
 - **Disagreement**: stage 2 disagreeing with stage 1; stored beside stage 1's answer.
-- **Escalation** (**escalated**, **ESC**): a place the group reviewer picked for a person to read.
+- **Escalation** (**escalated**, **ESC**): a place the group reviewer picked for a person to read, or
+  the engine did by itself (its quoted code was not found, or its severity was raised after the review).
+  Each reason: [Every word of the table](#every-word-of-the-table).
 - **Escalation queue**, **the line**, **budget**: the queue holds the escalated places in rank order;
   the line is where the budget ends; the budget is the larger of the floor and the rate times the
   counted lines per 1,000.
 - **Over budget** (**over**): escalated past the budget for a reason that may exceed it.
-- **Candidate** (**below the line**): wanted by the group reviewer but not reached by the budget.
+- **Candidate** (**below the line**): wanted by the group reviewer or the engine but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
-- **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out.
+- **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out. Each reason: [Every word of the table](#every-word-of-the-table).
 - **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity, with a decision record of their own. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record. A row decided only by a severity edit has no record to replace, so it is left as it is and no apply is offered for it.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
@@ -6489,6 +6669,8 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   place, which now heads it and carries the rest. **Ruling on the whole place**: a False positive or
   Ignored that says nothing is wrong at the place for any rule; never over a rule rated High or
   Critical, and never at a place whose heading row is so rated.
+- **Flag** (on a group or a row): a check found something odd in a text, for example a summary that does
+  not name a place that differs. Each flag and what to do: [Every word of the table](#every-word-of-the-table).
 - **Possible false positive** and **Possible duplicate**: the two review-aid flags (§3a).
 - **Engine Check**: the internal quality control sample. **Second look**: its check on rows the
   operator ruled out while they were flagged. **Verdict**: one Yes or No.
@@ -6655,7 +6837,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This finding was already ... when it was held, so the same answer records nothing and the hold stands..." | You gave a held row in the Queue table the answer it already had. | Press **Move to Unresolved**, then decide it again. |
 | "the export was refused because the evidence in the findings could not be re-checked against the inspected code: ..." | A repository's code could not be read at the inspected commit; the message names each one and why. | Check out that commit in the repository's folder, or inspect again, then export. For an earlier inspection ("does not hold the commit ... that the inspection read") the folder only has to hold that commit: fetch it, then export. |
 | "the re-check at export held this finding: ... It cannot be released: an earlier inspection cannot be decided any more. Export the latest inspection instead" | A row of the earlier inspection cites a file or quotes code that is not in the code at its commit. Nothing was written, and the latest inspection's holds are unchanged. | Export the latest inspection. |
-| "A reason is required to move 1 site to “X”." / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
+| "A reason is required to move 1 site to “X”." / "This decision needs a reason. Only Confirm can be left without one." / "A reason is required to ..." | Ignore, False positive, every batch decision but Confirm and most corrections need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |

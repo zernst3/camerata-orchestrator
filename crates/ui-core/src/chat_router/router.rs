@@ -2,7 +2,7 @@
 //! fallback, the model choice and the capped follow-up fetch.
 
 use super::estimate_tokens;
-use super::registry::{FetchedPiece, Registry, Source};
+use super::registry::{FetchedPiece, PieceSpec, Registry, Source};
 
 /// What the router picked.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,7 +19,7 @@ pub enum RouterFailure {
 }
 
 /// The router's system prompt: pick pieces, optionally a model, reply as JSON only.
-pub fn router_system_prompt(allowed_models: &[String]) -> String {
+fn router_system_prompt(allowed_models: &[String]) -> String {
     let models = if allowed_models.is_empty() {
         "none (omit \"model\")".to_string()
     } else {
@@ -35,18 +35,19 @@ pub fn router_system_prompt(allowed_models: &[String]) -> String {
     )
 }
 
-/// The router's user prompt: the directory, a line per earlier turn, then the question.
-pub fn router_prompt(directory: &str, turn_summaries: &[String], question: &str) -> String {
-    let mut p = String::from(directory);
-    if !turn_summaries.is_empty() {
-        p.push_str("\nEARLIER TURNS (one line each):\n");
-        for (i, s) in turn_summaries.iter().enumerate() {
-            p.push_str(&format!("- turn {}: {}\n", i + 1, s));
-        }
-    }
-    p.push_str("\nQUESTION:\n");
-    p.push_str(question);
-    p
+/// The router's request in two parts. The first is the same for every question: the instructions
+/// and the directory. The second is this question's own: what the directory lists for it alone
+/// (`question_directory`), then the question.
+pub fn router_request(
+    allowed_models: &[String],
+    directory: &str,
+    question_directory: &str,
+    question: &str,
+) -> (String, String) {
+    (
+        format!("{}\n\n{directory}", router_system_prompt(allowed_models)),
+        format!("{question_directory}\nQUESTION:\n{question}"),
+    )
 }
 
 /// Read the router's reply. The first `{` to the last `}` is the JSON (a fenced block or a line
@@ -125,9 +126,18 @@ fn weight(term: &str) -> u64 {
 /// Best keyword matches inside one source: score = 3 per question word in the id or description,
 /// plus 1 per question word in the body; ties go to the earlier piece. Deterministic.
 pub fn keyword_in(source: &Source, question: &str, max: usize) -> Vec<String> {
+    keyword_among(source.pieces().iter(), question, max)
+}
+
+/// [`keyword_in`] over any run of pieces (a group, or a source without what was already sent).
+pub(super) fn keyword_among<'a>(
+    pieces: impl Iterator<Item = &'a PieceSpec>,
+    question: &str,
+    max: usize,
+) -> Vec<String> {
     let q = words(question);
     let mut scored: Vec<(u64, usize, &str)> = Vec::new();
-    for (i, p) in source.pieces().iter().enumerate() {
+    for (i, p) in pieces.enumerate() {
         let head = format!("{} {}", p.id(), p.description()).to_ascii_lowercase();
         let body = p.body().to_ascii_lowercase();
         let mut seen: Vec<&str> = Vec::new();
@@ -297,12 +307,39 @@ pub fn strip_followup(answer: &str) -> String {
 /// Tokens kept free for the "not included" note and the cut marker.
 const NOTE_RESERVE_TOKENS: u64 = 120;
 
-/// The result of assembling the system prompt.
+/// The assembled context of one answer: one text in three parts, stable first.
+///
+/// 1. `system[..stable_end]`: the instructions and the list of names, the same for every question.
+/// 2. `system[stable_end..shared_end]`: what a further question on the same row repeats (the
+///    focused finding and the pieces sent with it). Empty when no row is asked about.
+/// 3. the rest: this question's own (the earlier turns, further pieces, the note on what was
+///    dropped).
+///
+/// The two ends are what the server marks for the prompt cache.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assembled {
     pub system: String,
+    pub stable_end: usize,
+    pub shared_end: usize,
     pub included: Vec<String>,
+    /// The ids of the pieces in the shared part, in order.
+    pub shared: Vec<String>,
+    /// The pieces of which only the start fitted.
+    pub cut: Vec<String>,
     pub dropped: Vec<String>,
+}
+
+/// What [`assemble`] puts together.
+#[derive(Clone, Copy, Debug)]
+pub struct PromptParts<'a> {
+    /// The instructions and the list of names.
+    pub stable: &'a str,
+    /// The pieces a further question on the same row repeats.
+    pub shared: &'a [FetchedPiece],
+    /// This question's own text that is no piece (the summaries of the earlier turns).
+    pub notes: &'a str,
+    /// The pieces for this question alone.
+    pub fresh: &'a [FetchedPiece],
 }
 
 /// The note naming the dropped pieces, never longer than `room` tokens (#1538). It names ids in
@@ -344,51 +381,67 @@ fn dropped_note(dropped: &[String], room: u64) -> String {
     note_for(fits)
 }
 
-/// Build the system prompt from the fixed instructions, the directory and fetched pieces, never
-/// over `budget` estimated tokens. A piece that does not fit is dropped and named; a first piece
-/// that alone is too large is cut to fit.
-pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u64) -> Assembled {
-    let mut system = format!("{fixed}\n\n{directory}\n");
-    let mut included = Vec::new();
-    let mut dropped = Vec::new();
-    for p in pieces {
+/// Put the parts together, never over `budget` estimated tokens. A piece that does not fit is
+/// dropped and named; a first piece that alone is too large is cut to fit.
+pub fn assemble(parts: PromptParts<'_>, budget: u64) -> Assembled {
+    // The notes are written after the shared pieces, so their room is kept free before them.
+    let room_for_pieces = budget.saturating_sub(NOTE_RESERVE_TOKENS);
+    let system = format!("{}\n", parts.stable);
+    let mut a = Assembled {
+        stable_end: system.len(),
+        shared_end: system.len(),
+        system,
+        included: Vec::new(),
+        shared: Vec::new(),
+        cut: Vec::new(),
+        dropped: Vec::new(),
+    };
+    let notes = estimate_tokens(parts.notes);
+    for p in parts.shared {
+        a.push_piece(p, room_for_pieces.saturating_sub(notes));
+    }
+    a.shared_end = a.system.len();
+    a.shared.clone_from(&a.included);
+    a.system.push_str(parts.notes);
+    for p in parts.fresh {
+        a.push_piece(p, room_for_pieces);
+    }
+    if !a.dropped.is_empty() {
+        let note = dropped_note(
+            &a.dropped,
+            budget.saturating_sub(estimate_tokens(&a.system)),
+        );
+        a.system.push_str(&note);
+    }
+    a
+}
+
+impl Assembled {
+    fn push_piece(&mut self, p: &FetchedPiece, budget: u64) {
         let head = format!("=== {} ({}) ===\n", p.id(), p.description());
         let whole = format!("{head}{}\n", p.text());
-        let used = estimate_tokens(&system);
-        if used + estimate_tokens(&whole) <= budget.saturating_sub(NOTE_RESERVE_TOKENS) {
-            system.push_str(&whole);
-            included.push(p.id().to_string());
-            continue;
+        let used = estimate_tokens(&self.system);
+        if used + estimate_tokens(&whole) <= budget {
+            self.system.push_str(&whole);
+            self.included.push(p.id().to_string());
+            return;
         }
-        let room = budget
-            .saturating_sub(NOTE_RESERVE_TOKENS)
-            .saturating_sub(used + estimate_tokens(&head));
-        if included.is_empty() && room > 200 {
-            let max_bytes = usize::try_from(room * 4)
-                .unwrap_or(usize::MAX)
-                .min(p.text().len());
-            let mut cut = max_bytes;
-            while !p.text().is_char_boundary(cut) {
-                cut -= 1;
-            }
-            system.push_str(&format!(
-                "{head}{}\n[cut here: too long for the budget]\n",
-                &p.text()[..cut]
-            ));
-            included.push(p.id().to_string());
-        } else {
-            dropped.push(p.id().to_string());
+        let room = budget.saturating_sub(used + estimate_tokens(&head));
+        if !self.included.is_empty() || room <= 200 {
+            self.dropped.push(p.id().to_string());
+            return;
         }
-    }
-    if !dropped.is_empty() {
-        system.push_str(&dropped_note(
-            &dropped,
-            budget.saturating_sub(estimate_tokens(&system)),
+        let mut cut = usize::try_from(room * 4)
+            .unwrap_or(usize::MAX)
+            .min(p.text().len());
+        while !p.text().is_char_boundary(cut) {
+            cut -= 1;
+        }
+        self.system.push_str(&format!(
+            "{head}{}\n[cut here: too long for the budget]\n",
+            &p.text()[..cut]
         ));
-    }
-    Assembled {
-        system,
-        included,
-        dropped,
+        self.included.push(p.id().to_string());
+        self.cut.push(p.id().to_string());
     }
 }

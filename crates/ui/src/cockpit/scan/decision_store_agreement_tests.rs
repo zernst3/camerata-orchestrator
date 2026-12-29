@@ -1542,7 +1542,7 @@ async fn group_prompt(screen: &mut Mounted, line: usize) {
         .until("the prompt", |html| html.contains("batch-sentence"))
         .await;
     screen.type_text(PROMPT_REASON, "one plan for all of them");
-    screen.pump(50).await;
+    screen.pump(HANDED_OVER_MS + 50).await;
 }
 
 fn exports(server: &Server) -> Vec<usize> {

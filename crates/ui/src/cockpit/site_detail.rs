@@ -21,20 +21,22 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::decisions::Decision;
 use camerata_api_types::edits::{Edit, EditField, FindingAdded};
-use camerata_api_types::review::PossibleFalsePositive;
+use camerata_api_types::review::{FpReason, PossibleFalsePositive};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui_core::edits::anchor::{Leaving, PaneMemory};
 use camerata_ui_core::edits::{
     ack_detail, ack_line, ack_state, added_message, added_outcome, chord_hint, chord_letter,
     commit, control_for, decision_line, duplicate_entries, edit_tip, field_label, field_state,
-    flagged_by_line, head_chips, held_line, is_thrown_out, merge_candidate_total, merge_candidates,
-    merge_shown_line, possible_false_positive_lines, reapply_decision_request,
+    finder_note, flagged_by_line, head_chips, held_line, is_thrown_out, merge_candidate_total,
+    merge_candidates, merge_shown_line, possible_false_positive_lines, reapply_decision_request,
     reapply_done_message, reduce, review_level_text, severity_bounds_note, severity_note,
-    snippet_at_line, split_choice_from_value, split_option_value, stage1_line, stage2_line,
-    stale_edit_line, stale_edit_tip, AckState, AddDraft, AddField, AddedOutcome, Control,
-    DetailAction, DetailContext, DetailMode, DetailUndo, DetailWrite, FieldState, LineAction,
-    LineTone, Snippet, SplitChoice, ThrowOutChoice, UndoAction, SPLIT_NEW_VALUE,
+    snippet_at_line, split_choice_from_value, split_option_value, stage1_line, stage1_note,
+    stage2_line, stage2_note, stale_edit_line, stale_edit_tip, AckState, AddDraft, AddField,
+    AddedOutcome, Control, DetailAction, DetailContext, DetailMode, DetailUndo, DetailWrite,
+    FieldState, LineAction, LineTone, Snippet, SplitChoice, ThrowOutChoice, UndoAction,
+    SPLIT_NEW_VALUE,
 };
+use camerata_ui_core::tree::word_help::{flags_hover, stage1_hover, stage2_hover};
 use camerata_ui_core::tree::{file_line, is_outlier, kind_tag_of, severity_badge, severity_label};
 use camerata_ui_core::triage::TriageState;
 use dioxus::prelude::*;
@@ -432,13 +434,19 @@ pub(crate) fn SiteDetailView(
             if let Some(text) = stage1 {
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Stage 1" }
-                    span { class: "site-detail-value", "{text}" }
+                    span { class: "site-detail-value", title: "{stage1_hover(&row)}", "{text}" }
+                    if let Some(note) = stage1_note(&row).filter(|_| !thrown_out) {
+                        check_form::UseNoteButton { note, on_event }
+                    }
                 }
             }
             if let Some(text) = stage2 {
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Stage 2" }
-                    span { class: "site-detail-value", "{text}" }
+                    span { class: "site-detail-value", title: "{stage2_hover(&row)}", "{text}" }
+                    if let Some(note) = stage2_note(&row).filter(|_| !thrown_out) {
+                        check_form::UseNoteButton { note, on_event }
+                    }
                 }
             }
             if let Some(text) = flagged {
@@ -523,6 +531,12 @@ pub(crate) fn SiteDetailView(
                                 li { key: "{label}",
                                     span { class: "site-detail-fp-label", "{label}." }
                                     " {sentence}"
+                                    if label == FpReason::FinderUnsure.label() && !thrown_out {
+                                        if let Some(note) = finder_note(&row) {
+                                            " "
+                                            check_form::UseNoteButton { note, on_event }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -532,7 +546,9 @@ pub(crate) fn SiteDetailView(
             if !row.review_flags.is_empty() {
                 p { class: "site-detail-line site-detail-flags",
                     span { class: "site-detail-label", "Wording flags" }
-                    span { class: "site-detail-value", "{row.review_flags.join(\"; \")}" }
+                    span { class: "site-detail-value", title: "{flags_hover(&row.review_flags)}",
+                        "{row.review_flags.join(\"; \")}"
+                    }
                 }
             }
 
@@ -622,6 +638,10 @@ pub(crate) fn SiteDetailView(
                 ThrowOutForm { draft, on_event }
             }
 
+            if let DetailMode::Check(draft) = mode.clone() {
+                check_form::CheckForm { draft: *draft, on_event }
+            }
+
             {children}
 
             if thrown_out {
@@ -660,6 +680,7 @@ pub(crate) fn SiteDetailView(
                             "{state.label()}"
                         }
                     }
+                    check_form::CheckButton { row: row.clone(), on_event }
                     if let Some(now) = debt_now {
                         button {
                             class: "btn-edit-sm",
@@ -1178,7 +1199,7 @@ fn MergeForm(
             label { class: "rule-modal-label", "Why these are one problem (required)" }
             ReasonInput {
                 value: draft.reason.clone(),
-                placeholder: "why (the export reads this)",
+                placeholder: camerata_ui_core::triage::reason_placeholder(TriageState::MergedInto),
                 focus: false,
                 on_text: move |t: String| on_event.call(DetailEvent::Form(DetailAction::Reason(t))),
                 on_commit: move |()| on_event.call(DetailEvent::Commit),
@@ -1449,14 +1470,16 @@ pub(crate) struct DetailCtl {
     /// The rows, by site key, with a form or a stale line that is being saved: a second press
     /// sends nothing.
     sending: Signal<BTreeSet<String>>,
+    /// Counts the changes of site, so a form is told from one that looks the same on another row.
+    site_no: Signal<u64>,
 }
 
 /// What a write the detail posted tells the review timer: the row, when the write is a decision
 /// the timer records (`timing::times_decision`); nothing for an edit, an added finding, an
 /// acknowledgement or a put-back.
 pub(crate) fn timed_decision(posted: &Posted, row: &SiteRow) -> Option<DetailTimed> {
-    match posted {
-        Posted::Decision(d) if camerata_ui_core::tree::timing::times_decision(&d.state) => {
+    match posted.decision() {
+        Some(d) if camerata_ui_core::tree::timing::times_decision(&d.state) => {
             Some(DetailTimed::Decided(Box::new(row.clone())))
         }
         _ => None,
@@ -1494,6 +1517,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let room = use_hook(PaneRoom::new);
     let timed_undo = use_signal(|| Option::<(u64, String)>::None);
     let sending = use_signal(BTreeSet::new);
+    let site_no = use_signal(|| 0u64);
     let mut now_ms = use_signal(|| 0u64);
     // The undo clock: four ticks a second, only while an undo's window is open (the last tick
     // lands after it closes and draws the bar spent).
@@ -1524,6 +1548,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         on_timed: None,
         timed_undo,
         sending,
+        site_no,
     }
 }
 
@@ -1560,6 +1585,8 @@ impl DetailCtl {
     pub(crate) fn reset(&self) {
         let mut mode = self.mode;
         let mut notice = self.notice;
+        let mut site_no = self.site_no;
+        site_no += 1;
         if *mode.peek() != DetailMode::Viewing {
             mode.set(DetailMode::Viewing);
         }
@@ -1577,7 +1604,7 @@ impl DetailCtl {
         }
     }
 
-    /// `E`, `M`, `A` or `U` on a focused site.
+    /// `E`, `M`, `A`, `U` or `D` on a focused site.
     pub(crate) fn open(
         &self,
         key: camerata_ui_core::edits::DetailKey,
@@ -1590,6 +1617,7 @@ impl DetailCtl {
             DetailKey::Merge => DetailAction::BeginMerge,
             DetailKey::Add => DetailAction::BeginAdd,
             DetailKey::Split => DetailAction::BeginSplit,
+            DetailKey::Check => DetailAction::BeginCheck,
         };
         self.form(action, row, ctx);
     }
@@ -1614,6 +1642,14 @@ impl DetailCtl {
 
     fn form(&self, action: DetailAction, row: &SiteRow, ctx: &DetailContext) {
         let mut mode = self.mode;
+        // `D` on a row a check cannot settle: the words of the button that is off there.
+        if action == DetailAction::BeginCheck {
+            if let Some(text) = camerata_ui_core::depends_on_check::refused(row) {
+                let mut notice = self.notice;
+                notice.set(Some(DetailNotice { warn: true, text }));
+                return;
+            }
+        }
         let next = reduce(mode.peek().clone(), &action, row, ctx);
         let opened_snippet = matches!(&next, DetailMode::Add(_));
         mode.set(next);
@@ -1625,6 +1661,8 @@ impl DetailCtl {
                 | DetailAction::BeginMerge
                 | DetailAction::BeginSplit
                 | DetailAction::BeginEdit(_)
+                | DetailAction::BeginCheck
+                | DetailAction::UseNote(_)
         ) {
             notice.set(None);
         }
@@ -1686,14 +1724,16 @@ impl DetailCtl {
         let place = format!("{}:{}", row.path, row.line);
         let writes = self.api.peek().writes.clone();
         let sent = write.clone();
+        let saved = (*this.site_no.peek(), current.clone());
+        let about = place.clone();
         let here = move |answer: Result<Posted, String>| {
             this.ended(&before.site_key);
             match answer {
                 Ok(posted) => {
                     let mut outcome = after_write(&write, &posted);
                     // A merge over a stale decision replaces it (#798): the bar says so.
-                    if let (Posted::Decision(d), Some((_, message))) =
-                        (&posted, outcome.undo.as_mut())
+                    if let (Some(d), Some((_, message))) =
+                        (posted.decision(), outcome.undo.as_mut())
                     {
                         if let Some(note) =
                             camerata_ui_core::edits::replaces::recorded_note(Some(&before), d)
@@ -1704,28 +1744,47 @@ impl DetailCtl {
                     let mut mode = this.mode;
                     let mut undo = this.undo;
                     let mut notice = this.notice;
-                    mode.set(DetailMode::Viewing);
+                    if this.still_open(&saved) {
+                        mode.set(DetailMode::Viewing);
+                    }
                     let stamped = outcome.stamp(this.now());
                     this.time_decision(&posted, &before, stamped.as_ref());
                     undo.set(stamped);
                     notice.set(outcome.notice);
                     this.on_changed.call(());
-                    this.on_closed.call(());
+                    // The keyboard stays in a form that was opened meanwhile.
+                    if !this.is_writing() {
+                        this.on_closed.call(());
+                    }
                 }
                 Err(message) => {
                     // The row's stale decision changed since it was read (a merge over it): the
                     // lane reads the row again so the next try sends what it is now (#798).
-                    if camerata_ui_core::edits::replaces::read_again_after(&message) {
+                    // A check writes several records, and any of them may have gone through.
+                    if camerata_ui_core::edits::replaces::read_again_after(&message)
+                        || matches!(write, DetailWrite::Check(_))
+                    {
                         this.on_changed.call(());
                     }
-                    let mut mode = this.mode;
-                    let shown = mode.peek().clone();
-                    mode.set(shown.with_error(message));
+                    if this.still_open(&saved) {
+                        let mut mode = this.mode;
+                        mode.set(saved.1.clone().with_error(message));
+                    } else {
+                        // Another row, or another form: a line in this pane can be out of sight
+                        // and goes with the row, so it is said over the whole page.
+                        this.left.hear(&about, Err(message));
+                    }
                 }
             }
         };
         let gone = move |answer: Result<Posted, String>| this.left.hear(&place, answer.map(|_| ()));
         run_to_the_end(async move { run_write(&*writes, sent).await }, here, gone);
+    }
+
+    /// Whether the form that was saved is still the open one: the same site and the same texts.
+    /// What was typed since is not lost, and neither is the form of another row.
+    fn still_open(&self, saved: &(u64, DetailMode)) -> bool {
+        *self.site_no.peek() == saved.0 && *self.mode.peek() == saved.1
     }
 
     /// `false` while the last form or stale line of the row is still being saved.
@@ -1841,6 +1900,9 @@ impl DetailCtl {
                         true => e.message,
                         false => camerata_ui_core::decisions::undo_refused(&e.message),
                     })
+                }
+                UndoAction::TakeBack { decision, edits } => {
+                    check_form::take_back(&*writes, &decision, &edits).await
                 }
             }
         };
@@ -2041,8 +2103,20 @@ pub(crate) async fn post_rulings(
 pub(crate) enum Posted {
     Edit(Edit),
     Decision(Decision),
+    Check(Box<CheckPosted>),
     Added(FindingAdded),
     Acked,
+}
+
+impl Posted {
+    /// The decision it wrote on the row, if it wrote one.
+    fn decision(&self) -> Option<&Decision> {
+        match self {
+            Self::Decision(d) => Some(d),
+            Self::Check(c) => Some(&c.decision),
+            Self::Edit(_) | Self::Added(_) | Self::Acked => None,
+        }
+    }
 }
 
 /// Post `write`. A refusal comes back in the server's words.
@@ -2061,6 +2135,9 @@ pub(crate) async fn run_write(
             .await
             .map(|r| Posted::Decision(r.decision))
             .map_err(|e| e.message),
+        DetailWrite::Check(check) => check_form::write_check(writes, *check)
+            .await
+            .map(|done| Posted::Check(Box::new(done))),
         DetailWrite::Add(req) => writes
             .add_finding(req)
             .await
@@ -2098,6 +2175,16 @@ pub(crate) fn after_write(write: &DetailWrite, posted: &Posted) -> Outcome {
         },
         (DetailWrite::Decision { done, .. }, Posted::Decision(d)) => Outcome {
             undo: Some((UndoAction::RevokeDecision(d.id.clone()), done.clone())),
+            notice: None,
+        },
+        (DetailWrite::Check(check), Posted::Check(posted)) => Outcome {
+            undo: Some((
+                UndoAction::TakeBack {
+                    decision: posted.decision.id.clone(),
+                    edits: posted.edits.clone(),
+                },
+                check.done.clone(),
+            )),
             notice: None,
         },
         (DetailWrite::Add(_), Posted::Added(done)) => {
@@ -2197,7 +2284,9 @@ pub(crate) async fn discard_stale_decision(
     })
 }
 
+pub(crate) mod check_form;
 pub(crate) mod code_bridge;
+use check_form::CheckPosted;
 
 #[cfg(test)]
 mod tests;

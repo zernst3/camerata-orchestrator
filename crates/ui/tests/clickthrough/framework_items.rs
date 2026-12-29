@@ -201,6 +201,7 @@ fn the_framework_items_sheet_counts_open_problems_and_a_ruled_out_one_drops_out(
     stack.wait_for("the reason prompt", "T.count('.queue-reason-input') === 1");
     let reason = "the table name comes from the deployment, not from a request";
     stack.type_into(".queue-reason-input", "", reason);
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_for("the undo bar", "T.has('.tree-undo-dock', 'Undo')");
     let decisions = stack.store("decisions");

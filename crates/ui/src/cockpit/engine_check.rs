@@ -535,8 +535,10 @@ fn CorrectionForm(
     let title = correction.title();
     let needs_reason = correction.needs_reason();
     let wrong = error_label(correction.error);
-    let reason_label = if needs_reason {
-        "Why (required, the export reads this)"
+    let reason_label = if needs_reason && correction.client_reads_reason() {
+        "Why (required, the client reads this)"
+    } else if needs_reason {
+        "Why (required, for your own record)"
     } else {
         "Why (optional)"
     };

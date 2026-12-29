@@ -9942,8 +9942,20 @@ other, so a model judges each candidate.
 The store refuses a decision with no reason where it makes a claim beyond the finding
 (`crates/server/src/decisions.rs`): Ignore (accepted risk), False positive, Merge into another row
 and putting back a row the engine threw out each need one. Confirm and Tech debt need none. A
-decision on a **group** (a tree node) always needs a reason, Confirm included, because a batch is
-where a wrong call hides the most rows (D9). The forms ask for it and the palette command for
+decision on a **group** (a tree node, a Fix or a place with several rules) needs a
+reason too, Tech debt included, because a batch is where a wrong call hides the most rows (D9).
+Confirm is the exception since 2026-12-28: it hides no row, so its reason is optional and is stored
+empty. The rule is `DecisionState::group_needs_reason` (`crates/api-types/src/decisions.rs`), which
+the store and the forms share. What a Confirm may cover is unchanged, the plan still shows first, and
+a held Enter or the second click of a double click commits nothing. Nor does any press within
+`HANDED_OVER_MS` after the plan was drawn, or drawn again with other rows
+(`decide_guard::use_commit_once_seen`, for the table's form and the Queue's): it was meant for what
+opened the form. The package marks such a record
+`has_reason: false` ("Reason recorded" empty on the Reviewer decisions sheet) and the release gate
+passes it. The placeholder of a reason field says who reads the reason
+(`triage::reason_placeholder`): the package prints that of a False positive and that of an Ignore,
+the latter as the reviewer's proposed rationale until the client accepts the risk; of the others it
+says only whether one was recorded. The forms ask for it and the palette command for
 ruling a row out always opens the reason prompt, so a row carrying the flag is never ruled out with
 no reason typed, single or batch (pinned by tests in `decisions/tests.rs`, `ui-core/src/palette.rs`
 and `ui/src/cockpit/tree/tests.rs`). In the batch form ("False positive all N"), one reason prompt
@@ -10099,6 +10111,44 @@ the secret detector before it reaches a file. A why the model left out raises a 
 node.
 
 ---
+
+### Depends on a check
+
+Design: `docs/design/2026-12-29_depends-on-a-check.md`. The words and the rules of a check are in
+`crates/api-types/src/checks.rs`: the question, its two or three answers, what is refused
+(`CheckQuestion::problem`) and the sentences a client reads. The owner approved those sentences, so
+they stand there once and the form and the exports share them. The form itself is
+`crates/ui-core/src/depends_on_check.rs`: the ready question for a row (`ReadyQuestion::for_row`), the
+first text from what the inspection stored (no AI call), what a press does to it and what Save sends
+(`check_write`). `refused` says why a row takes no check: thrown out, merged or held for a reason that
+`HoldReason::needs_own_decision` does not cover.
+
+The words that would make a file sound like a certificate are refused while they are typed
+(`crates/api-types/src/certificate_words.rs`). The screens don't link the rules crate, so this is a copy of
+the forms in `FRAMEWORK_CLAIM_WORDS`, and a test in the rules crate holds the two together.
+
+Save writes ordinary records that every version reads: an edit of the Detail, an edit of the severity
+when another one counts now and a Confirmed on this row only. `write_check` in
+`crates/ui/src/cockpit/site_detail/check_form.rs` posts them one after the other, the Confirmed last. A
+refusal discards the earlier edits, the newest first. When an edit gets no answer
+(`ReviewSourceError::outcome_unknown`), nobody knows whether it was stored: `ReviewWrites::edits_on`
+reads the edits in force on the row, and those with this request's field, text and reason that the row
+did not have before the Save (`CheckWrite::edits_before`) are discarded too. The words say that a part
+may be saved only when that read or a discard fails. The undo (`UndoAction::TakeBack`) revokes the
+Confirmed first. If somebody decided the row since, that is refused and the texts stay too.
+
+`CheckDraft::for_row` opens with the check the row has: `depends_on_check/standing.rs` reads the
+paragraph of the Detail back and takes it only if it gives the same paragraph again. A ready question
+that takes the place of the reviewer's own texts keeps them in `CheckDraft::replaced` for its Undo.
+
+*A Save that ends late* (every form of the detail). `DetailCtl::commit` remembers the form it saved
+and the number of the site change it was open at. Only if both are still the same does the answer close
+the form or put the refusal in it (`still_open`). Otherwise the open form and the keyboard are left
+alone, and a refusal is a notice that names its place.
+
+**Use in Detail** opens the ordinary edit form of the Detail with the note below the text
+(`DetailAction::UseNote`). The notes are the reviewers' words without their grades (`stage1_note`,
+`stage2_note` and `finder_note` in `crates/ui-core/src/edits.rs`).
 
 ### The detail's undo bar and Reapply (#779)
 
@@ -10367,7 +10417,7 @@ locked write (`crates/server/src/decisions/seen.rs`), so the order of two reques
 | Request | What it names |
 |---|---|
 | a row, a merge, a restore, an Engine Check correction | `seen_decision`: the id of the decision on the row, blank for none |
-| a group, a Fix, a severity batch, a place | `seen_members`: each row with its hold, its decision and the stale decision that waits on it |
+| a group, a Fix, a place | `seen_members`: each row with its hold, its decision and the stale decision that waits on it |
 | an undo | the ids it takes back. What was decided on their rows since stays, and the answer lists it (`decided_since`) |
 | Move to Unresolved | the decision the row showed, with `whole_row` |
 | Apply to them too | `seen`: each kept row with its decision and the severity the screen showed |
@@ -17193,8 +17243,8 @@ beside "(not set)".
 **The chat router (#1136).** The chat no longer sends whole docs. `camerata_ui_core::chat_router` is the
 headless core: `Registry` (sources registered once, each with pieces: an id, a one-line description,
 the body and a client-material flag), `split_markdown` (cuts a doc at `##` and `###` headings, never
-inside a code fence, parts of at most `MAX_PIECE_TOKENS`), `Registry::directory_for_budget` (every
-piece with its description and size; when that passes half of the budget the largest source is listed
+inside a code fence, parts of at most `MAX_PIECE_TOKENS`), `Registry::directory_for_budget` (for the
+router: every piece with its description and size; when that passes half of the budget the largest source is listed
 by group, then by one line, and naming a source id gets the best keyword matches inside it),
 `Registry::fetch` (the only maker of `FetchedPiece`, which `assemble` is the only consumer of, so
 content cannot reach the prompt from anywhere else; a client-material piece is refused when the chat
@@ -17231,6 +17281,40 @@ outside the range (an older settings file) reads as the default (`effective_chat
 Not yet in the registry:
 per-finding server lookups for a very large inspection (the inspection section is split into
 pieces of the section the server already caps).
+
+**What a chat request repeats, and what the prompt cache keeps.** Every request leads with the text
+the next one repeats; the figures are in `docs/design/2026-12-28_chat-token-use.md`. The router's
+system prompt is `router_request`'s first half (its instructions and `directory_for_budget`, which
+lists only the sources that are the same for every question); the second half, the user message, has
+the pieces that belong to the question (`Source::per_question`: the focused finding and the earlier
+turns) and the question. The answer's context is built by `assemble` from `PromptParts` into one text
+with two marks, `Assembled::stable_end` (the fixed instructions and `Registry::names_directory`, the
+names of the sources and groups within `ANSWER_DIRECTORY_TOKENS` = 3,000, never the directory) and
+`shared_end` (the focused finding and the pieces sent with it). What follows is this question's own:
+the earlier turns, further pieces and the note on dropped pieces. A name the answering model fetches
+is expanded by `Registry::expand_more` into the best matching pieces it does not have yet.
+`send_chat` posts the text as `system` with the marks as `ends`. For a further question on the same
+row it also posts `continued`: the same question on the pieces the last answer was given
+(`Turn::sent`, a `SentPieces`, held in memory only), with the new pieces after them. `SentPieces` names
+the row the pieces went out with, and gives none for another row. `continued` is posted only when every
+piece fits whole. The pieces' room is `answer_budget`: what the budget leaves after the directory as it
+is listed for that budget, and never less than the finding needs. A turn's summary posts
+`once: true`. Callers that post none of these (the phase chats) are sent as before.
+On the server `chat_lock` reads both texts. `crate::chat_cache::plan` then decides what to send and
+what to ask of the cache from the registry's prices (`rates_for`): it prices no cache, five minutes
+and one hour for this call and the further ones it expects (as many as were already sent with the
+same text, at least one, none for `once`; an entry counts as read only when the time between the last
+two was within its life), and takes the cheapest; `continued` is sent only when the
+cache holds the text it starts with and this call is then cheaper. An entry that is still there keeps its own time. `ChatCacheMemory` on `AppState` holds
+digests, times and counts, no text. `LlmRequest::prompt_cache` (`PromptCache`) carries the choice: on
+the API the stable part is the marked `system` block and the row's part the marked start of the user
+message; on the command line both are the system prompt file (the program marks it, and always writes
+the prompt after it as well, which `plan` counts) and the choice is made with the program's own
+variables (`apply_prompt_cache`). OpenRouter models and models with no price get no mark; their context has the same order, with the row and
+the pieces in the user message.
+Tests: `chat_cache_tests.rs`, `routes/chat_layout_tests.rs`, `llm/prompt_cache_tests.rs`,
+`crates/ui/src/chat/tests_token_use.rs` (the whole path to the request a model would get) and the
+click-through `a_second_question_about_a_row_starts_with_the_text_of_the_first`.
 
 **Turn summaries (#1136, `crates/ui/src/chat/turn_summary.rs`).** The conversation's earlier turns
 no longer ride whole. When a turn finishes, `TurnRun::summary` makes one small call through

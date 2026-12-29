@@ -19,11 +19,11 @@ const FILE: &str = "src/orders/export.rs";
 const LINE: u64 = 31;
 const GROUP_REASON: &str = "one fix for every one of them";
 /// A row of the same group that a decision on the group covers (`FILE` is an outlier in it).
-const COVERED: &str = "src/reports/weekly.rs";
+pub(super) const COVERED: &str = "src/reports/weekly.rs";
 
 const SAVED: Seed = Seed::Base.then(save_the_inspection);
 /// Every row that holds an export is decided, and the row in `COVERED` is not.
-const ALMOST_DECIDED: Seed = Seed::Clean.then(save_with_one_row_undecided);
+pub(super) const ALMOST_DECIDED: Seed = Seed::Clean.then(save_with_one_row_undecided);
 const MERGED: Seed = Seed::Base.then(save_with_the_row_merged);
 
 fn save_the_inspection(project: &SeededProject) {
@@ -71,19 +71,19 @@ fn save_with_the_row_merged(project: &SeededProject) {
     );
 }
 
-fn open(seed: Seed) -> Stack {
+pub(super) fn open(seed: Seed) -> Stack {
     let stack = Stack::open_app(seed);
     reach(&stack);
     stack
 }
 
 /// A row of the group: its key, and its place as the screen writes it.
-struct Row {
-    key: String,
-    place: String,
+pub(super) struct Row {
+    pub(super) key: String,
+    pub(super) place: String,
 }
 
-fn row_in(stack: &Stack, file: &str) -> Row {
+pub(super) fn row_in(stack: &Stack, file: &str) -> Row {
     let (_, _, sub, _) = node_path_of(stack, RULE, FILE, LINE);
     let page = get_json(&format!("{}/review/sites?node={sub}&limit=500", stack.api));
     let rows = page["rows"].as_array().expect("rows");
@@ -95,7 +95,7 @@ fn row_in(stack: &Stack, file: &str) -> Row {
 }
 
 /// The live records on the row, oldest first.
-fn on(held: &Value, row: &Row) -> Vec<Value> {
+pub(super) fn on(held: &Value, row: &Row) -> Vec<Value> {
     let all = held["decisions"].as_array().into_iter().flatten();
     let live = |d: &&Value| {
         d["scope"] == "site" && d["revoked_at"].is_null() && d["key"] == row.key.as_str()
@@ -129,7 +129,7 @@ fn go_to_the_row(stack: &Stack) {
     stack.wait_text(".site-detail .site-detail-where", FILE);
 }
 
-fn go_to_the_group(stack: &Stack) {
+pub(super) fn go_to_the_group(stack: &Stack) {
     let (category, rule, sub, rows) = node_path_of(stack, RULE, FILE, LINE);
     open_subgroup(stack, &category, &rule, &sub, rows);
     let label = format!(".tree-node[data-node=\"{}\"] .tree-label", token(&sub));
@@ -143,13 +143,14 @@ fn confirm_the_group(stack: &Stack) {
 }
 
 /// Opens the prompt, which reads the rows and their decisions and says what it will write.
-fn plan_the_group(stack: &Stack) {
+pub(super) fn plan_the_group(stack: &Stack) {
     stack.click(".node-actions .pane-dispose", "Confirm all");
     stack.wait_for("the plan", "T.has('.batch-sentence', 'This writes')");
 }
 
 fn commit(stack: &Stack) {
     stack.type_into(".queue-reason-input", "", GROUP_REASON);
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
 }
 

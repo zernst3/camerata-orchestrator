@@ -1,8 +1,11 @@
 //! The signals around [`camerata_ui_core::decide_now`]: what came into hand by itself, the clock,
 //! and the way every key and button of the review asks whether it may decide.
 
-use camerata_ui_core::decide_now::{held_key_decides, HandedOver, MayDecide, NotNow};
+use camerata_ui_core::decide_now::{
+    held_key_decides, only_just_came_up, HandedOver, MayDecide, NotNow, PLAN_JUST_CAME,
+};
 use dioxus::prelude::*;
+use std::{cell::RefCell, rc::Rc};
 
 use super::undo_clock::now_ms;
 use crate::toast::{push_toast, Toast, ToastKind};
@@ -94,4 +97,101 @@ impl<T: PartialEq + 'static> DecideGuard<T> {
 /// Whether `e` is a key held down that would decide again. The caller has nothing more to do then.
 pub(in crate::cockpit) fn is_held_to_decide(e: &KeyboardEvent, decides: bool) -> bool {
     held_key_decides(e.is_auto_repeating(), decides)
+}
+
+/// The commit of a form that shows `plan`, for its Enter and its button. In the first moment after
+/// the plan came up, or came up again with other rows, it commits nothing and says so: a Confirm
+/// needs no reason, so the second of two quick presses would decide a group nobody has read about.
+/// The time runs from the drawing of the plan, not from the press that asked for it.
+pub(in crate::cockpit) fn use_commit_once_seen<P: Clone + PartialEq + 'static>(
+    plan: Option<&P>,
+    on_commit: Callback<()>,
+) -> Callback<()> {
+    let epoch = use_hook(std::time::Instant::now);
+    let toasts = try_use_context::<Signal<Vec<Toast>>>();
+    let shown = use_hook(|| Rc::new(RefCell::new((None::<P>, 0))));
+    if shown.borrow().0.as_ref() != plan {
+        *shown.borrow_mut() = (plan.cloned(), now_ms(epoch));
+    }
+    use_callback(move |()| {
+        let too_soon = {
+            let (plan, at_ms) = &*shown.borrow();
+            plan.is_some() && only_just_came_up(*at_ms, now_ms(epoch))
+        };
+        if !too_soon {
+            on_commit.call(());
+        } else if let Some(toasts) = toasts {
+            push_toast(toasts, ToastKind::Info, PLAN_JUST_CAME);
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::click_harness::Mounted;
+    use camerata_ui_core::decide_now::HANDED_OVER_MS;
+
+    // The page's marks: only a value that is no literal in the element reaches the test's page.
+    const COMMIT: &str = "commit";
+    const AGAIN: &str = "again";
+    const OTHER: &str = "other";
+    const NO_PLAN: &str = "no-plan";
+
+    thread_local! {
+        static COMMITTED: RefCell<u32> = const { RefCell::new(0) };
+    }
+
+    fn form() -> Element {
+        let toasts = use_context_provider(|| Signal::new(Vec::<Toast>::new()));
+        let mut shown = use_signal(|| Some(vec!["a"]));
+        let mut drawn = use_signal(|| 0);
+        let commit = use_commit_once_seen(
+            shown.read().as_ref(),
+            Callback::new(|()| COMMITTED.with_borrow_mut(|n| *n += 1)),
+        );
+        rsx! {
+            button { "data-control": COMMIT, onclick: move |_| commit.call(()) }
+            button { "data-control": AGAIN, onclick: move |_| drawn += 1 }
+            button { "data-control": OTHER, onclick: move |_| shown.set(Some(vec!["a", "b"])) }
+            button { "data-control": NO_PLAN, onclick: move |_| shown.set(None) }
+            p { "drawn {drawn}, said {toasts.read().len()}" }
+        }
+    }
+
+    /// Nothing is committed in the first moment of a plan, nor of one drawn again with other rows.
+    /// The same plan drawn again keeps its time, and a form without a plan has none to wait for.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_plan_commits_nothing_in_its_first_moment() {
+        let committed = || COMMITTED.with_borrow(|n| *n);
+        let mut page = Mounted::mount_app(form);
+        page.click(COMMIT);
+        page.pump(10).await;
+        assert_eq!(committed(), 0);
+        let html = dioxus_ssr::render(&page.vdom);
+        assert!(html.contains("said 1"), "it says so: {html}");
+
+        page.pump(HANDED_OVER_MS + 50).await;
+        page.click(AGAIN);
+        page.pump(10).await;
+        page.click(COMMIT);
+        page.pump(10).await;
+        assert_eq!(committed(), 1, "the same rows, read already");
+
+        page.click(OTHER);
+        page.pump(10).await;
+        page.click(COMMIT);
+        page.pump(10).await;
+        assert_eq!(committed(), 1, "other rows");
+        page.pump(HANDED_OVER_MS + 50).await;
+        page.click(COMMIT);
+        page.pump(10).await;
+        assert_eq!(committed(), 2);
+
+        page.click(NO_PLAN);
+        page.pump(10).await;
+        page.click(COMMIT);
+        page.pump(10).await;
+        assert_eq!(committed(), 3);
+    }
 }

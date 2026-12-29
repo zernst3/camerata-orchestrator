@@ -443,10 +443,10 @@ pub struct TableContext {
     pub can_undo: bool,
 }
 
-/// The line for a decision on the group under the cursor. Each asks for a reason.
+/// The line for a decision on the group under the cursor. Each opens the form with the plan.
 fn group_decision_label(state: TriageState) -> Option<&'static str> {
     Some(match state {
-        TriageState::Confirmed => "Confirm this group (asks for a reason)",
+        TriageState::Confirmed => "Confirm this group (a note is optional)",
         TriageState::Ignored => "Ignore this group (asks for a reason)",
         TriageState::TechDebt => "Save this group as tech debt (asks for a reason)",
         TriageState::FalsePositive => "Mark this group a false positive (asks for a reason)",
@@ -849,11 +849,16 @@ mod shell_tests {
     }
 
     #[test]
-    fn a_group_line_says_group_and_asks_for_a_reason() {
+    fn a_group_line_says_group_and_whether_it_needs_a_reason() {
         for e in table_row_entries(&table(CursorKind::Node)) {
-            if let PaletteAction::Table(TreeCommand::BatchPrompt(_)) = e.action {
+            if let PaletteAction::Table(TreeCommand::BatchPrompt(st)) = e.action {
                 assert!(e.label.contains("this group"), "{}", e.label);
-                assert!(e.label.ends_with("(asks for a reason)"), "{}", e.label);
+                let end = if st.group_requires_reason() {
+                    "(asks for a reason)"
+                } else {
+                    "(a note is optional)"
+                };
+                assert!(e.label.ends_with(end), "{}", e.label);
             }
         }
     }

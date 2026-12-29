@@ -27,6 +27,7 @@ use camerata_ui_core::tree::order::ReviewOrder;
 use camerata_ui_core::tree::state::{Load, LoadedSites, TreeIndex, TreeRef, TreeState};
 use camerata_ui_core::tree::table::{group_path, open_sync, ordered_sites};
 use camerata_ui_core::tree::views::{area_choices, AreaChoice, Chip, StateTab, ViewState};
+use camerata_ui_core::tree::word_help::{flags_hover, kind_hover, stage1_hover, stage2_hover};
 use camerata_ui_core::tree::{
     count_terms, decision_cell, dom_token, file_line, is_fully_decided, is_outlier, kind_tag_of,
     marker_cell, severity_badge, severity_label, stage1_cell, stage2_cell, thousands, CountTone,
@@ -309,24 +310,18 @@ fn cell_title(r: &ReviewRow, class: &str) -> String {
         "col-loc" => format!("{} ({})", file_line(&r.row), r.row.repo),
         "col-headline" => r.row.headline.clone(),
         "col-rule" => r.row.rule_id.clone(),
-        "col-kind" => kind_chip_parts(kind_tag_of(&r.row)).2.to_string(),
-        "col-s1" => format!("{} ({})", stage1_cell(&r.row), r.row.stage1.reason),
-        "col-s2" => r
-            .row
-            .stage2
-            .as_ref()
-            .map(|s| format!("{} ({})", stage2_cell(&r.row), s.why))
-            .unwrap_or_default(),
+        "col-kind" => kind_hover(kind_tag_of(&r.row)),
+        "col-s1" => stage1_hover(&r.row),
+        "col-s2" => stage2_hover(&r.row),
         "col-sev" => severity_label(&r.row.severity).to_string(),
-        "col-markers" => r
-            .row
-            .markers
-            .iter()
-            .map(|m| format!("{m:?}"))
-            .collect::<Vec<_>>()
-            .join(", "),
+        // Each marker has a hover of its own.
         _ => String::new(),
     }
+}
+
+/// Whether a column's cells hold a word that explains itself (`word_help.rs`).
+fn has_word_help(class: &str) -> bool {
+    matches!(class, "col-kind" | "col-s1" | "col-s2")
 }
 
 /// The cells that draw more than text.
@@ -339,7 +334,18 @@ pub(crate) fn review_renderers() -> RowCellRenderers<ReviewRow> {
             id,
             Arc::new(move |r: &ReviewRow, _v: &CellValue| {
                 let tip = cell_title(r, class);
-                rsx! { span { class: "{class}", title: "{tip}", {f(r)} } }
+                // A tab stop on the row in hand only: one on every row would make the way out of
+                // the table as long as the table.
+                let help = has_word_help(class);
+                rsx! {
+                    span {
+                        class: "{class}",
+                        title: "{tip}",
+                        "data-word-help": help.then_some("true"),
+                        tabindex: (help && r.focused).then_some("0"),
+                        {f(r)}
+                    }
+                }
             }) as RowCellRenderer<ReviewRow>,
         );
     };
@@ -353,8 +359,9 @@ pub(crate) fn review_renderers() -> RowCellRenderers<ReviewRow> {
         }
     });
     put(COL_KIND, "col-kind", |r| {
-        let (class, label, tip) = kind_chip_parts(kind_tag_of(&r.row));
-        rsx! { span { class: "{class}", title: "{label}: {tip}", "{label}" } }
+        let tag = kind_tag_of(&r.row);
+        let (class, label, _) = kind_chip_parts(tag);
+        rsx! { span { class: "{class}", title: "{kind_hover(tag)}", "{label}" } }
     });
     put(COL_RULE_ID, "col-rule", |r| rsx! { "{r.row.rule_id}" });
     put(COL_LOC, "col-loc", |r| {
@@ -373,16 +380,10 @@ pub(crate) fn review_renderers() -> RowCellRenderers<ReviewRow> {
     });
     put(COL_HEADLINE, "col-headline", headline_cell);
     put(COL_S1, "col-s1", |r| {
-        rsx! { span { title: "{r.row.stage1.reason}", "{stage1_cell(&r.row)}" } }
+        rsx! { span { "{stage1_cell(&r.row)}" } }
     });
     put(COL_S2, "col-s2", |r| {
-        let why = r
-            .row
-            .stage2
-            .as_ref()
-            .map(|s| s.why.clone())
-            .unwrap_or_default();
-        rsx! { span { title: "{why}", "{stage2_cell(&r.row)}" } }
+        rsx! { span { "{stage2_cell(&r.row)}" } }
     });
     put(COL_DECISION, "col-dec", decision_cell_view);
     put(COL_ASK, "col-ask", |r| {
@@ -580,7 +581,7 @@ fn GroupHeaderLine(
         (false, true) => "tree-node thrown-out",
         (false, false) => "tree-node",
     };
-    let flags = node.flags.join("\n");
+    let flags = flags_hover(&node.flags);
     let n_flags = node.flags.len();
     let id = node.id.clone();
     let more_label = loaded.as_ref().and_then(|l| l.more_label.clone());
@@ -765,6 +766,7 @@ pub(crate) fn ReviewTable(
             }
         });
     });
+    use_effect(super::word_help::start_word_help);
     // The table's minimum follows the widths in use (a dragged column counts at its dragged width).
     // A memo: the body re-runs only when the minimum itself changes, not on every state write (a
     // scroll tick, a cursor move).

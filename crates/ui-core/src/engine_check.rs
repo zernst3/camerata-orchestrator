@@ -772,6 +772,17 @@ impl Correction {
         }
     }
 
+    /// Whether the client package prints the reason: that of a false positive (a throw-out the
+    /// reviewer confirms is stored as one) and that of a changed severity.
+    pub fn client_reads_reason(&self) -> bool {
+        matches!(
+            self.kind,
+            CorrectionKind::FalsePositive
+                | CorrectionKind::ConfirmThrownOut
+                | CorrectionKind::Severity
+        )
+    }
+
     /// Whether the correction needs a reason before it is committed. Escalating and
     /// de-escalating are rulings that need none.
     pub fn needs_reason(&self) -> bool {

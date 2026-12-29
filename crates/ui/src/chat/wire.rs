@@ -4,11 +4,44 @@ use camerata_ui::app_folder::AppFolder;
 
 // ── wire types ────────────────────────────────────────────────────────────────
 
-#[derive(Clone, PartialEq, Debug, serde::Deserialize)]
+#[derive(Clone, PartialEq, Debug, Default, serde::Deserialize)]
 pub(super) struct ChatResp {
     pub(super) text: String,
     #[serde(default)]
     pub(super) backend: String,
+    /// The server sent the version built on what the last answer was given
+    /// ([`super::routed_turn::ChatAsk::continued`]).
+    #[serde(default)]
+    pub(super) continued: bool,
+    /// The pieces a further question about the same row can build on. Filled in by the turn,
+    /// never by the server.
+    #[serde(skip)]
+    pub(super) sent: SentPieces,
+}
+
+/// The pieces an answer was given together with the row it is about. They say which row that is,
+/// so what was picked for one row never goes out beside another.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct SentPieces {
+    row: String,
+    ids: Vec<String>,
+}
+
+impl SentPieces {
+    pub(super) fn new(row: Option<&FindingContext>, ids: Vec<String>) -> Self {
+        Self {
+            row: row.map(FindingContext::row).unwrap_or_default(),
+            ids,
+        }
+    }
+
+    /// The pieces, when they went out with `row`.
+    pub(super) fn with_row(&self, row: Option<&FindingContext>) -> Vec<String> {
+        match row {
+            Some(row) if row.row() == self.row => self.ids.clone(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// One turn in the local transcript.
@@ -22,6 +55,9 @@ pub(super) struct Turn {
     /// The project this turn ran under (`None` when it named none), so it never rides a request
     /// that names another project (#1136).
     pub(super) project: Option<String>,
+    /// The pieces this answer was given together with the row it is about, so the next question
+    /// about the row can build on them.
+    pub(super) sent: SentPieces,
 }
 
 // ── network helpers ───────────────────────────────────────────────────────────
@@ -270,7 +306,7 @@ pub(super) async fn add_chat_learning(text: &str) -> bool {
 
 /// A prior chat turn sent to the server so the model has conversation context.
 /// Mirrors `ChatTurn` in `crates/server/src/lib.rs`; role is "user" or "assistant".
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(super) struct ChatHistoryTurn {
     pub(super) role: &'static str,
     pub(super) content: String,
@@ -280,6 +316,9 @@ pub(super) struct ChatHistoryTurn {
     /// The project the exchange ran under; kept local, never sent to the server.
     #[serde(skip)]
     pub(super) project: Option<String>,
+    /// The pieces the answer was given with its row; kept local, never sent to the server.
+    #[serde(skip)]
+    pub(super) sent: SentPieces,
 }
 
 /// Build the history payload from the current turns signal.
@@ -294,6 +333,7 @@ pub(super) fn turns_to_history(turns: &[Turn]) -> Vec<ChatHistoryTurn> {
             content: t.text.clone(),
             summary: t.summary.clone(),
             project: t.project.clone(),
+            sent: t.sent.clone(),
         })
         .collect()
 }
@@ -332,6 +372,14 @@ pub(super) struct TurnRun {
 }
 
 impl TurnRun {
+    /// The pieces a further question about the same row can build on (none after a failure).
+    pub(super) fn sent(&self) -> SentPieces {
+        self.reply
+            .as_ref()
+            .map(|r| r.sent.clone())
+            .unwrap_or_default()
+    }
+
     /// The project this turn ran under (the one its request named), or `None`.
     pub(super) fn project(&self) -> Option<String> {
         self.ctx.project_id().map(str::to_string)
@@ -353,23 +401,28 @@ impl TurnRun {
     }
 }
 
-pub(super) async fn send_chat(
-    folder: &AppFolder,
-    prompt: &str,
-    model: &str,
-    system: &str,
-    project_id: Option<&str>,
-    history: Vec<ChatHistoryTurn>,
-) -> Result<ChatResp, String> {
+pub(super) async fn send_chat(folder: &AppFolder, ask: ChatAsk<'_>) -> Result<ChatResp, String> {
     // `project_id` names the project whose data the system prompt carries (null on the home
     // screen); the server applies THAT project's client-engagement lock.
-    let body = serde_json::json!({
-        "prompt": prompt,
-        "model": model,
-        "system": system,
-        "project_id": project_id,
-        "history": history,
+    let mut body = serde_json::json!({
+        "prompt": ask.prompt,
+        "model": ask.model,
+        "system": ask.system,
+        "project_id": ask.project_id,
+        "history": ask.history,
     });
+    if ask.once {
+        body["once"] = serde_json::json!(true);
+    }
+    if let Some((stable_end, shared_end)) = ask.ends {
+        body["ends"] = serde_json::json!({ "stable": stable_end, "shared": shared_end });
+    }
+    if let Some(c) = ask.continued {
+        body["continued"] = serde_json::json!({
+            "system": c.system,
+            "ends": { "stable": c.stable_end, "shared": c.shared_end },
+        });
+    }
     let resp = crate::server_line::sent(
         folder,
         reqwest::Client::new()

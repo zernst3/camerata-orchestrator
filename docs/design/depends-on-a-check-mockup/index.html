@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Depends on a check: mockups</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#1d2330;--soft:#5a6475;--line:#d5dae2;--mark:#0b63b5;--markbg:#e6f0fa;--high:#a3340f;--highbg:#fbe9e2;--med:#7a5600;--medbg:#fbf1d5;--ok:#1f6b3b;--code:#f0f2f5;--sheet:#e9eef4}
+@media (prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d222b;--ink:#e6e9ef;--soft:#a3adbd;--line:#39414f;--mark:#7db8f5;--markbg:#1d3247;--high:#f5a688;--highbg:#46251a;--med:#eccb74;--medbg:#40351a;--ok:#86d1a1;--code:#262c37;--sheet:#2a313d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1060px;margin:0 auto;padding:28px 16px 60px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:19px;margin:40px 0 4px}
+h3{font-size:15px;margin:0 0 8px}
+p{margin:6px 0}
+.soft{color:var(--soft)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-top:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sev{padding:1px 8px;border-radius:4px;font-weight:600;font-size:13px;white-space:nowrap}
+.high{color:var(--high);background:var(--highbg)}
+.med{color:var(--med);background:var(--medbg)}
+.chip{border:1px solid var(--mark);color:var(--mark);border-radius:4px;padding:1px 8px;font-size:13px;white-space:nowrap}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:5px 11px;font:inherit;font-size:14px}
+.btn.new{border-color:var(--mark);background:var(--markbg);color:var(--mark);font-weight:600}
+.btn.main{background:var(--mark);border-color:var(--mark);color:var(--card);font-weight:600}
+.btn.small{padding:1px 8px;font-size:13px}
+kbd{font:12px ui-monospace,monospace;border:1px solid currentColor;border-radius:3px;padding:0 4px;opacity:.8}
+pre,code{font:13px/1.5 ui-monospace,Menlo,monospace}
+pre{background:var(--code);border-radius:6px;padding:10px;overflow-x:auto;margin:10px 0}
+.line{display:grid;grid-template-columns:150px 1fr auto;gap:10px;padding:6px 0;border-top:1px solid var(--line);align-items:start}
+.line>span:first-child{color:var(--soft)}
+label{display:block;font-weight:600;margin:14px 0 4px}
+.field{border:1px solid var(--line);border-radius:6px;padding:7px 10px;background:var(--card)}
+.answers{display:grid;grid-template-columns:1fr 130px;gap:6px}
+.from{color:var(--soft);font-size:13px;margin:3px 0 0}
+.bar{background:var(--markbg);border-radius:6px;padding:8px 12px;margin-top:12px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:14px;min-width:900px;width:100%}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:var(--sheet)}
+th.new,td.new{background:var(--markbg)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.bad{color:var(--high)}
+a{color:var(--mark)}
+ul{margin:6px 0;padding-left:20px}
+@media (max-width:760px){.two{grid-template-columns:1fr}.line{grid-template-columns:1fr;justify-items:start}}
+</style>
+</head>
+<body>
+<main>
+<h1>Depends on a check: mockups</h1>
+<p class="soft">These pictures go with the design. Nothing here works or saves. All names, files and lines of code are invented. What is new is blue. The client sentences are proposed and wait for the owner's yes.</p>
+
+<h2>1. The row, before the decision</h2>
+<p class="soft">The new button stands with the other decisions. Each stored note has a button that takes it over into Detail.</p>
+<section class="card">
+  <div class="row"><span class="sev high">High</span><b>The job writes an email address and its whole payload to the log</b></div>
+  <p class="soft"><code>jobs/reminder.ts</code>, line 41</p>
+<pre>40  export async function runReminder(payload: Record&lt;string, unknown&gt;) {
+41    log.info("reminder", { to: payload.email, payload });</pre>
+  <div class="line"><span>Finder unsure</span><span>The file does not show what the payload can hold when the job is queued.</span><button class="btn new small">Use in Detail</button></div>
+  <div class="line"><span>Second reviewer</span><span>Medium. The answer is in code I was not shown. If the payload holds a sign-in link, high is right.</span><button class="btn new small">Use in Detail</button></div>
+  <div class="row" style="margin-top:12px">
+    <button class="btn">Confirmed <kbd>C</kbd></button>
+    <button class="btn new">Depends on a check <kbd>D</kbd></button>
+    <button class="btn">False positive <kbd>F</kbd></button>
+    <button class="btn">Ignored <kbd>I</kbd></button>
+    <button class="btn">Tech debt <kbd>T</kbd></button>
+  </div>
+</section>
+
+<h2>2. The form, already filled in</h2>
+<p class="soft">This is what the app can fill in by itself. One press opens it and one press saves it. No AI call is made. The small line under a field says where the text comes from.</p>
+<section class="card">
+  <div class="row"><h3 style="margin:0">Depends on a check</h3><span class="chip">Proposed, please read</span></div>
+  <label>What to check</label>
+  <div class="row" style="margin-bottom:6px"><span class="btn new small">What can this value hold?</span><span class="btn small">Is this meant to be open to everyone?</span><span class="btn small">Is this already prevented somewhere else?</span></div>
+  <div class="field">What can this value hold? The file does not show what the payload can hold when the job is queued.</div>
+  <p class="from">Ready question for exposed data, then the finder's own sentence. The pictures below use a question the person made sharper: "Can the payload that is logged here hold a working link?"</p>
+  <label>How to check it</label>
+  <div class="field">Look at every place that sets this value and list what it can hold.</div>
+  <p class="from">Ready sentence for this question</p>
+  <label>What each answer means</label>
+  <div class="answers">
+    <div class="field">Something others must not see</div><div class="field"><span class="sev high">High</span></div>
+    <div class="field">Only harmless values today</div><div class="field"><span class="sev med">Medium</span></div>
+  </div>
+  <p class="from">High is the row's severity and medium is the second reviewer's. <button class="btn small">Add an answer</button></p>
+  <label>Counts until somebody has checked</label>
+  <div class="row"><span class="btn new">High</span><span class="btn">Medium</span><span class="from">The highest answer is picked for you.</span></div>
+  <div class="row" style="margin-top:16px"><button class="btn main">Save</button><button class="btn">Cancel</button></div>
+</section>
+
+<h2>3. After saving</h2>
+<section class="card">
+  <div class="row"><span class="sev high">High</span><b>The job writes an email address and its whole payload to the log</b><span>Confirmed</span><span class="chip">Check open</span></div>
+  <div class="bar"><span>Confirmed at high until it is checked.</span><button class="btn">Undo</button></div>
+  <p class="from">Undo takes back the check, the severity and the decision together.</p>
+</section>
+
+<h2>4. The same on a group</h2>
+<p class="soft">Case two of the design. One question for all rows of the group.</p>
+<section class="card">
+  <h3>Depends on a check: 6 places</h3>
+  <p>2 more stay out: 1 is an outlier and 1 has a decision of its own. <a href="#g">Show them</a></p>
+  <label id="g">What to check</label>
+  <div class="field">Are these endpoints meant to be open to everyone?</div>
+  <label>How to check it</label>
+  <div class="field">Ask the person who decides what the product offers without a login.</div>
+  <label>What each answer means</label>
+  <div class="answers">
+    <div class="field">No. They need a login and the input must be checked.</div><div class="field"><span class="sev high">High</span></div>
+    <div class="field">Yes. The unchecked input is still a fault.</div><div class="field"><span class="sev med">Medium</span></div>
+  </div>
+  <label>Counts until somebody has checked</label>
+  <div class="row"><span class="btn new">Keep each row's own (4 high, 2 medium)</span><span class="btn">High for all</span><span class="btn">Medium for all</span></div>
+  <div class="row" style="margin-top:16px"><button class="btn main">Save for 6 places</button><button class="btn">Cancel</button></div>
+</section>
+
+<h2>5. When the answer comes in</h2>
+<section class="card">
+  <h3>Record the answer</h3>
+  <p>Can the payload that is logged here hold a working link?</p>
+  <div class="row">
+    <button class="btn">Yes: high</button>
+    <button class="btn new">No, only harmless values today: medium</button>
+    <button class="btn">Something else</button>
+  </div>
+  <label>Who said it</label>
+  <div class="field">The client's lead developer</div>
+  <p class="from">Stays in the app and is not in the package.</p>
+  <div class="bar"><span>High becomes medium. In the order of fixes the problem moves from First to Later.</span><button class="btn main">Save the answer</button></div>
+</section>
+
+<h2>6. The assistant looks it up</h2>
+<section class="card">
+  <p><b>You:</b> Can this payload hold a working link?</p>
+  <p><b>Assistant:</b> Yes. One of the two places that queue the job puts a sign-in link into it.</p>
+  <ul>
+    <li>The sign-up flow adds <code>loginUrl</code> to the payload: <a href="#s">account/signup.ts, line 88</a></li>
+    <li>The nightly run adds only an email address and a date: <a href="#s">jobs/schedule.ts, line 23</a></li>
+    <li>The link works for 24 hours: <span class="bad">account/links.ts, line 12 (not among the places it was shown)</span></li>
+  </ul>
+  <p><b>Not shown by the code:</b> who can read the logs. <b>This would settle it:</b> ask who has access to them.</p>
+  <div class="card" id="s">
+    <h3>Looked at <span class="soft">(listed by the app, inspected commit 3f9a1c2)</span></h3>
+    <ul>
+      <li>Searched <code>runReminder</code>: 3 lines in 3 files</li>
+      <li>Opened <a href="#s">account/signup.ts, lines 70 to 110</a></li>
+      <li>Opened <a href="#s">jobs/schedule.ts, lines 1 to 60</a></li>
+    </ul>
+    <p class="from">3 of 4 look-ups used. This question cost about 0.21 US dollars.</p>
+  </div>
+</section>
+
+<h2>7. What the client sees in the workbook</h2>
+<p class="soft">Sheet All problems, shortened. The two blue columns appear only when a problem has a check. The wide table scrolls sideways on a small screen.</p>
+<div class="card scroll">
+<table>
+<tr><th>Fix order</th><th>Severity</th><th>Problem</th><th>File</th><th>Line</th><th class="new">Check first</th><th class="new">What the answer changes</th><th>Decision so far</th></tr>
+<tr>
+<td>First</td><td>High</td><td>The job writes an email address and its whole payload to the log</td><td>jobs/reminder.ts</td><td>41</td>
+<td class="new">Can the payload that is logged here hold a working link?<br><br>Look at every place that queues this job and list what it puts into the payload.</td>
+<td class="new">If yes, it can hold a working link: high.<br><br>If no, only harmless values today: medium. Anything added later is logged too.</td>
+<td class="new">Confirmed, depends on a check</td></tr>
+<tr><td>Later</td><td>Medium</td><td>The upload has no size limit</td><td>files/upload.ts</td><td>17</td><td class="new"></td><td class="new"></td><td>Confirmed</td></tr>
+</table>
+</div>
+
+<h2>8. The ticket and the PDF</h2>
+<div class="two">
+<section class="card">
+  <h3>Ticket</h3>
+  <p><b>The job writes an email address and its whole payload to the log</b></p>
+  <p class="soft">Priority: High</p>
+  <p><b>Check this first:</b> Can the payload that is logged here hold a working link? Look at every place that queues this job and list what it puts into the payload.</p>
+  <ul><li>If yes, it can hold a working link: high.</li><li>If no, only harmless values today: medium.</li></ul>
+  <p>Until this is checked, we rate it high.</p>
+  <p><b>What to do:</b> Log the job's name and an id. Leave the address and the payload out.</p>
+</section>
+<section class="card">
+  <h3>PDF, Next steps</h3>
+  <p><b>Checks that can change a severity</b></p>
+  <ol style="padding-left:20px">
+    <li>jobs/reminder.ts, line 41: Can the payload that is logged here hold a working link? If yes: high. If no: medium.</li>
+    <li>Are these endpoints meant to be open to everyone? 6 places. If no: high. If yes: medium.</li>
+  </ol>
+  <p class="soft">The sheet All problems says how to check each one.</p>
+</section>
+</div>
+</main>
+</body>
+</html>

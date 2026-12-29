@@ -247,6 +247,13 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "api."],
     ),
     (
+        "crates/ui/src/chat/tests_token_use/rig.rs",
+        "test module: points the chat at its own recording fake `claude` script and at a local \
+         stand-in for the API; the requests go through the chat route and the transports, and the \
+         file itself posts only settings to the test's own server",
+        &["Command::new", ".spawn(", ".output(", "x-api-key", "anthropic.com"],
+    ),
+    (
         "crates/llm/src/api_base.rs",
         "builds the Anthropic, OpenRouter and OpenAI URLs from the production hosts, and in test \
          builds runs the test rig's local listener that refuses every request (#887, #914); it \

@@ -108,7 +108,7 @@ async fn a_batch_without_a_reason_writes_nothing_and_says_so() {
     let plan = plan_batch(
         &reads,
         &node,
-        &DecisionState::Confirmed,
+        &DecisionState::TechDebtLater,
         &BTreeSet::new(),
         |_, _| {},
     )
@@ -117,7 +117,10 @@ async fn a_batch_without_a_reason_writes_nothing_and_says_so() {
     let err = commit_batch(&writes, &plan, "   ", "insp-1")
         .await
         .unwrap_err();
-    assert_eq!(err, "A group decision needs a reason.");
+    assert_eq!(
+        err,
+        camerata_ui_core::tree::batch::BatchError::ReasonRequired.message()
+    );
     assert!(writes.log.borrow().is_empty());
 }
 
@@ -162,7 +165,10 @@ async fn ruling_out_a_batch_with_a_flagged_row_needs_a_reason() {
         let err = commit_batch(&writes, &plan, blank, "insp-1")
             .await
             .unwrap_err();
-        assert_eq!(err, "A group decision needs a reason.");
+        assert_eq!(
+            err,
+            camerata_ui_core::tree::batch::BatchError::ReasonRequired.message()
+        );
     }
     assert!(writes.log.borrow().is_empty(), "nothing was posted");
     commit_batch(&writes, &plan, "it is test code", "insp-1")
@@ -502,6 +508,20 @@ fn screen(state: TreeState, prompt: Option<TreePrompt>, focus: PaneFocus) -> Str
     .replace(GLOBAL_CSS, "")
 }
 
+/// The screen of a tree the test changed, with the table in focus.
+pub(super) fn screen_of(index: Rc<TreeIndex>, state: TreeState) -> String {
+    test_harness::render_props(
+        ScreenHarness,
+        ScreenProps {
+            index,
+            state,
+            prompt: None,
+            focus: PaneFocus::Cursor,
+        },
+    )
+    .replace(GLOBAL_CSS, "")
+}
+
 fn focused_on_a_node(with_edit: bool) -> (TreeState, String) {
     let ds = dataset_base();
     let node = ds
@@ -522,7 +542,10 @@ fn focused_on_a_node(with_edit: bool) -> (TreeState, String) {
 
 /// The table with every row of the group `node` read, its parents open, and the group in hand: a
 /// group with no row on the table is not on it either.
-fn on_the_group(tree: &camerata_api_types::review_view::TreeView, node: &str) -> TreeState {
+pub(super) fn on_the_group(
+    tree: &camerata_api_types::review_view::TreeView,
+    node: &str,
+) -> TreeState {
     let ds = dataset_base();
     let index = TreeIndex::new(tree);
     let mut state = TreeState::default();
@@ -823,7 +846,7 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
         "the pointer names the carrier"
     );
     assert!(
-        html.contains("Reason for \u{201c}Confirmed\u{201d} on this place (required)"),
+        html.contains("Note for \u{201c}Confirmed\u{201d} on this place (optional)"),
         "{html}"
     );
     assert!(

@@ -2,6 +2,7 @@
 
 mod auth_only;
 mod checker;
+mod claims;
 mod edges;
 mod functions;
 mod hostile_limits;

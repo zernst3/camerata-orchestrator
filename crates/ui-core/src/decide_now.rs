@@ -6,7 +6,9 @@
 //!
 //! - a key held down decides nothing more ([`held_key_decides`]);
 //! - nothing is decided while an answer is being saved, nor in the moment after the next one has
-//!   come up by itself ([`HandedOver::may_decide`]).
+//!   come up by itself ([`HandedOver::may_decide`]);
+//! - a plan commits nothing in the moment after it came up ([`only_just_came_up`]): the second of
+//!   two quick presses of Enter was meant for what opened it.
 //!
 //! What writes a decision takes the [`MayDecide`] that this gives out, so a new button cannot
 //! forget to ask.
@@ -26,6 +28,15 @@ pub const NEXT_CARD_JUST_CAME: &str =
 /// The same for a finding in the code viewer.
 pub const NEXT_FINDING_JUST_CAME: &str =
     "The next finding has only just come up. Look at it, then press again.";
+
+/// The same for the plan of a group, a Fix or a place.
+pub const PLAN_JUST_CAME: &str =
+    "The plan has only just come up. Read what it writes, then press again.";
+
+/// Whether what came up at `at_ms` has been there for less than it takes to look at it.
+pub fn only_just_came_up(at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(at_ms) < HANDED_OVER_MS
+}
 
 /// The yes to a press. Only [`HandedOver::may_decide`] and [`MayDecide::by_its_form`] give one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,9 +83,7 @@ impl<T: PartialEq> HandedOver<T> {
     }
 
     fn just_came(&self, in_hand: Option<&T>, now_ms: u64) -> bool {
-        self.to.is_some()
-            && self.to.as_ref() == in_hand
-            && now_ms.saturating_sub(self.at_ms) < HANDED_OVER_MS
+        self.to.is_some() && self.to.as_ref() == in_hand && only_just_came_up(self.at_ms, now_ms)
     }
 
     /// A press at `now_ms` that decides `in_hand`, opens the form for it or ticks it for a
@@ -113,6 +122,15 @@ pub fn held_key_decides(repeats: bool, decides: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plan is there from the moment it was drawn: what is pressed in its first moment was meant
+    /// for what opened it.
+    #[test]
+    fn a_plan_only_just_came_up_until_there_was_time_to_look() {
+        assert!(only_just_came_up(1_000, 1_000));
+        assert!(only_just_came_up(1_000, 1_349));
+        assert!(!only_just_came_up(1_000, 1_350));
+    }
 
     /// A second press, and the Down that used to be needed after a decision, belong to the row
     /// that just left. A press a moment later, or after a step of one's own, is for the one marked.

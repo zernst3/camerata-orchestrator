@@ -32,6 +32,7 @@
 
 pub mod admin_sdk_checker;
 mod caller_limits;
+mod claims;
 pub mod config;
 pub mod edge_rules;
 pub mod functions;

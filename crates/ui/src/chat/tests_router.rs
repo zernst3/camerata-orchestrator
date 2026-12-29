@@ -119,14 +119,8 @@ impl Stub {
 }
 
 impl ChatCaller for Stub {
-    async fn call(
-        &self,
-        model: &str,
-        system: &str,
-        _prompt: &str,
-        _project_id: Option<&str>,
-        _history: Vec<ChatHistoryTurn>,
-    ) -> Result<ChatResp, String> {
+    async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String> {
+        let ChatAsk { model, system, .. } = ask;
         self.calls
             .lock()
             .unwrap()
@@ -143,6 +137,7 @@ impl ChatCaller for Stub {
         Ok(ChatResp {
             text,
             backend: String::new(),
+            ..ChatResp::default()
         })
     }
 }

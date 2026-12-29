@@ -120,7 +120,8 @@ fn the_assembler_stays_under_the_budget_and_names_what_it_dropped() {
         .flat_map(|s| s.pieces().iter().map(|p| p.id().to_string()))
         .collect();
     let got = r.fetch(&ids, true);
-    let out = assemble(&r.directory(true), "fixed", got.pieces(), 400);
+    let stable = format!("fixed\n\n{}", r.directory(true));
+    let out = assemble(fresh(&stable, got.pieces()), 400);
     assert!(
         estimate_tokens(&out.system) <= 400,
         "{}",
@@ -128,6 +129,16 @@ fn the_assembler_stays_under_the_budget_and_names_what_it_dropped() {
     );
     assert!(!out.dropped.is_empty());
     assert!(out.system.contains("not included"));
+}
+
+/// The parts of a question about no row: every piece is this question's own.
+fn fresh<'a>(stable: &'a str, pieces: &'a [FetchedPiece]) -> PromptParts<'a> {
+    PromptParts {
+        stable,
+        shared: &[],
+        notes: "",
+        fresh: pieces,
+    }
 }
 
 #[test]
@@ -155,7 +166,7 @@ fn many_dropped_pieces_cannot_push_the_note_past_the_budget() {
     );
     let got = r.fetch(&ids, true);
     for budget in [1_000_u64, 2_000, 5_000] {
-        let out = assemble("directory", "fixed", got.pieces(), budget);
+        let out = assemble(fresh("fixed", got.pieces()), budget);
         assert!(
             estimate_tokens(&out.system) <= budget,
             "budget {budget}: {}",
@@ -368,4 +379,127 @@ fn the_router_saved_for_a_project_beats_an_app_level_model() {
         initial_picker_value(Some(""), Some("claude-opus-5")),
         "claude-opus-5"
     );
+}
+
+// ── the parts a prompt cache can reuse ──────────────────────────────────────
+
+/// The registry of one question: `turns` earlier turns and a row asked about.
+fn asked(turns: usize) -> Registry {
+    let mut r = registry_with(true);
+    r.add_source(
+        Source::new(
+            "turn",
+            "Earlier turns",
+            true,
+            true,
+            (1..=turns)
+                .map(|n| PieceSpec::new(&format!("turn:{n}"), "Earlier turn", "what was said"))
+                .collect(),
+        )
+        .per_question(),
+    )
+    .unwrap();
+    r
+}
+
+#[test]
+fn the_directory_is_the_same_text_whatever_belongs_to_one_question() {
+    let (a, b) = (asked(1), asked(9));
+    assert_eq!(a.directory(true), b.directory(true));
+    assert_eq!(a.names_directory(true), b.names_directory(true));
+    assert!(!b.directory(true).contains("turn:"));
+    let own = b.question_directory(true, DEFAULT_CHAT_CONTEXT_BUDGET);
+    assert!(own.contains("- turn:9 | "), "{own}");
+    // Client text is left out of all three when the chat may not send it.
+    assert_eq!(
+        b.question_directory(false, DEFAULT_CHAT_CONTEXT_BUDGET),
+        "",
+        "an earlier turn of a client project"
+    );
+    assert!(!b.names_directory(false).contains("scan"));
+}
+
+#[test]
+fn the_router_request_starts_with_the_same_text_for_every_question() {
+    let models = vec!["m".to_string()];
+    let (a, b) = (asked(1), asked(9));
+    let request = |r: &Registry, q: &str| {
+        router_request(
+            &models,
+            &r.directory(true),
+            &r.question_directory(true, DEFAULT_CHAT_CONTEXT_BUDGET),
+            q,
+        )
+    };
+    let (first, second) = (request(&a, "why?"), request(&b, "is it a false alarm?"));
+    assert_eq!(first.0, second.0);
+    assert!(!second.0.contains("false alarm"));
+    assert!(second.1.ends_with("\nQUESTION:\nis it a false alarm?"));
+}
+
+#[test]
+fn every_name_the_answering_model_reads_can_be_fetched() {
+    let r = registry_with(false);
+    let names = r.names_directory(true);
+    let ids: Vec<&str> = names
+        .lines()
+        .filter_map(|l| l.strip_prefix("- ")?.split(" | ").next())
+        .collect();
+    assert!(!ids.is_empty());
+    for id in ids {
+        let asked = parse_followup(&format!("[[fetch: {id}]]"), &r).expect(id);
+        assert!(!r.expand(&asked.piece_ids, "widgets", 3).is_empty(), "{id}");
+    }
+    assert!(estimate_tokens(&names) <= ANSWER_DIRECTORY_TOKENS);
+}
+
+#[test]
+fn an_assembled_context_is_stable_text_then_the_rows_then_this_questions() {
+    let r = registry_with(false);
+    let ids: Vec<String> = r.sources()[0]
+        .pieces()
+        .iter()
+        .take(3)
+        .map(|p| p.id().to_string())
+        .collect();
+    let got = r.fetch(&ids, true);
+    let build = |notes: &str, fresh: &[FetchedPiece]| {
+        assemble(
+            PromptParts {
+                stable: "fixed",
+                shared: &got.pieces()[..2],
+                notes,
+                fresh,
+            },
+            60_000,
+        )
+    };
+    let (a, b) = (build("", &[]), build("earlier", &got.pieces()[2..]));
+    assert_eq!(a.system[..a.shared_end], b.system[..b.shared_end]);
+    assert_eq!(&a.system[..a.stable_end], "fixed\n");
+    assert_eq!(b.shared, ids[..2]);
+    assert_eq!(b.included, ids);
+    assert!(b.system[b.shared_end..].starts_with("earlier"));
+}
+
+#[test]
+fn a_follow_up_that_names_a_group_or_a_source_brings_only_what_was_not_sent() {
+    let r = registry_with(false);
+    let of = |id: &str, have: &[String]| r.expand_more(&[id.to_string()], "sub body 1", have, 2);
+    let first = of("technical", &[]);
+    assert_eq!(first.len(), 2);
+    let second = of("technical", &first);
+    assert_eq!(second.len(), 2);
+    assert!(second.iter().all(|id| !first.contains(id)), "{second:?}");
+    // A piece already sent is not sent again, and nothing is invented for an unknown id.
+    assert!(of(&first[0], &first).is_empty());
+    assert!(of("ghost", &[]).is_empty());
+    let group = r.names_directory(true);
+    let group = group
+        .lines()
+        .find(|l| l.starts_with("- technical:1 "))
+        .and_then(|l| l.strip_prefix("- ")?.split(" | ").next())
+        .expect("a group")
+        .to_string();
+    assert_eq!(of(&group, &[]).len(), 2, "{group}");
 }

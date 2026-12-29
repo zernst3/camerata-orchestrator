@@ -7453,6 +7453,15 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   white-space: nowrap; overflow: visible; text-overflow: clip;
 }
 .table-widths-bar { margin: 0 0 4px; }
+/* What a word of the table means, shown while the word has the keyboard focus (`word_help.rs`). It
+   lies over the page, so nothing moves. The pointer gets the same text as the browser's own hover. */
+.review-table [data-word-help] { cursor: help; }
+.word-help-bubble {
+  position: fixed; z-index: 1000; max-width: min(360px, calc(100vw - 16px)); padding: 6px 8px;
+  background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); font-size: 12px; line-height: 1.35;
+  white-space: pre-line; pointer-events: none;
+}
 .review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 6px; }
 .review-tabs, .review-chips, .review-areas { display: flex; flex-wrap: wrap; gap: 4px; }
 .review-areas { flex: 1 1 100%; }
@@ -7845,6 +7854,18 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-actions { margin-top: 6px; }
 .site-detail-form { margin: 6px 0; }
 .site-detail-input { width: 100%; box-sizing: border-box; font-family: inherit; }
+/* The form "Depends on a check": a row of ready questions, the texts, one line for each answer. */
+.site-detail-check-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.site-detail-check-proposed { color: var(--warning-color); font-size: 12px; }
+.site-detail-check-ready, .site-detail-check-until { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.site-detail-check-form [aria-pressed="true"] { border-color: var(--accent); font-weight: 600; }
+.site-detail-check-from, .site-detail-check-so-far { margin: 2px 0 6px; color: var(--ink-faint); font-size: 12px; }
+.site-detail-check-so-far { color: var(--warning-color); }
+.site-detail-check-answer { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.site-detail-check-answer > input { flex: 1 1 160px; min-width: 0; }
+.site-detail-check-answer > select { flex: 0 0 auto; }
+.site-detail-check-add { margin: 0 0 6px; align-self: flex-start; }
+.site-detail-use-note { flex: 0 0 auto; }
 .site-detail-error { margin: 4px 0; }
 .site-detail-grid {
   display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 8px; align-items: center; margin: 4px 0;

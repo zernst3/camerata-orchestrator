@@ -188,6 +188,10 @@ mod rule_index;
 #[path = "clickthrough/scheduler_entry.rs"]
 mod scheduler_entry;
 
+// "Depends on a check": the form, its one undo and its text in the package.
+#[path = "clickthrough/depends_on_check.rs"]
+mod depends_on_check;
+
 // #703: the review strip's headline counts Tasks.
 #[path = "clickthrough/task_headline.rs"]
 mod task_headline;
@@ -267,12 +271,18 @@ mod queue_store;
 /// take waits on the screen.
 #[path = "clickthrough/edited_text.rs"]
 mod edited_text;
+#[path = "clickthrough/group_confirm_reason.rs"]
+mod group_confirm_reason;
 #[path = "clickthrough/no_decision_lost.rs"]
 mod no_decision_lost;
 
 /// #559 with #1730: a client export is refused while a decision waits to be stored.
 #[path = "clickthrough/recheck_unsent.rs"]
 mod recheck_unsent;
+
+/// The words of the review table explain themselves, to the pointer and to the keyboard.
+#[path = "clickthrough/triage_words.rs"]
+mod triage_words;
 
 /// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
 /// a toolbar button, and the Tree at 10,000 more sites.
@@ -713,6 +723,7 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     // The reason, and commit.
     let reason = "every query here concatenates a request value into the SQL text";
     stack.type_into(".queue-reason-input", "", reason);
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_for("the undo bar", "T.has('.tree-undo-dock', 'Undo')");
 
@@ -2730,6 +2741,7 @@ fn a_place_with_two_rules_is_decided_once_a_rule_decided_alone_wins_and_the_gate
     );
     let reason = "one request field is trusted and a fixed seed rides along with it";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", reason);
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     expected.shift(None, "confirmed");
     expected.shift(None, "confirmed");

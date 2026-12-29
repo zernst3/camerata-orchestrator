@@ -481,6 +481,7 @@ fn a_group_button_shows_its_critical_and_high_rows_before_it_decides_anything() 
         "T.count('[data-control=\"batch-major\"] li') > 0",
     );
     stack.type_into(".queue-reason-input", "", "one fix for every one of them");
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_on_state(
         "the group decision to be stored",

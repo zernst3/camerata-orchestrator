@@ -50,7 +50,9 @@ use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState}
 use camerata_ui_core::tree::thousands;
 use camerata_ui_core::tree::timing;
 use camerata_ui_core::tree::unshown;
-use camerata_ui_core::triage::{FocusMove, KeyMods, PaneCommand, PaneFocus, TriageState};
+use camerata_ui_core::triage::{
+    reason_placeholder, FocusMove, KeyMods, PaneCommand, PaneFocus, TriageState,
+};
 use dioxus::prelude::*;
 
 use super::decide_guard::{is_held_to_decide, use_decide_guard};
@@ -146,6 +148,14 @@ impl TreePrompt {
             | Self::Summary { node, .. }
             | Self::Why { node, .. }
             | Self::Site { node, .. } => node,
+        }
+    }
+
+    /// What it would write, once that is worked out.
+    fn plan(&self) -> Option<&BatchPlan> {
+        match self {
+            Self::Batch { plan, .. } => Some(plan),
+            _ => None,
         }
     }
 
@@ -660,16 +670,8 @@ fn NodeSide(
     let stale_note = stale_summary_note(&node);
     let prompt_here = prompt.filter(|p| p.node() == node.id);
     let editing_summary = matches!(prompt_here, Some(TreePrompt::Summary { .. }));
-    let decision_note = node.decision.as_ref().map(|d| {
-        format!(
-            "{} on {}: {} sites covered, {} left out. \u{201c}{}\u{201d}",
-            camerata_ui_core::tree::decision_label(&d.state),
-            camerata_ui_core::tree::short_date(&d.decided_at),
-            thousands(d.covered),
-            thousands(d.left_out),
-            d.reason
-        )
-    });
+    let decision_note = node.decision.as_ref();
+    let decision_note = decision_note.map(camerata_ui_core::tree::batch::group_decision_note);
     let group_decision = node.decision.as_ref().map(|d| d.id.clone());
     let kept_here = node
         .decision
@@ -753,7 +755,7 @@ fn NodeSide(
             if !node.flags.is_empty() {
                 div { class: "node-flags",
                     for (i, flag) in node.flags.iter().enumerate() {
-                        span { key: "{i}", class: "review-flag-chip", "{flag}" }
+                        span { key: "{i}", class: "review-flag-chip", title: "{camerata_api_types::triage_words::flag_hover(flag)}", "{flag}" }
                     }
                 }
             }
@@ -763,7 +765,7 @@ fn NodeSide(
                         key: "{label}",
                         class: "btn-edit-sm pane-dispose",
                         disabled: !allowed,
-                        title: if allowed { "Decide every site here that the batch covers. It needs a reason." } else { "{blocked}" },
+                        title: if !allowed { "{blocked}" } else if state.group_requires_reason() { "Decide every site here that the batch covers. It needs a reason." } else { "Confirm every site here that the batch covers. You see what it writes first. A note is optional." },
                         onclick: move |_| on_batch.call(state),
                         "{label}"
                     }
@@ -1033,6 +1035,7 @@ fn TreePromptView(
     #[props(default)]
     on_scope: Callback<bool>,
 ) -> Element {
+    let on_commit = super::decide_guard::use_commit_once_seen(prompt.plan(), on_commit);
     match prompt {
         TreePrompt::Planning { read, total, .. } => rsx! {
             div { class: "queue-reason-prompt",
@@ -1075,7 +1078,7 @@ fn TreePromptView(
                     if !plan.major.is_empty() {
                         MajorRows { rows: plan.major.clone() }
                     }
-                    ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
+                    ReasonField { reason, placeholder: reason_placeholder(state), on_reason, on_commit, on_cancel }
                     if let Some(error) = error {
                         p { class: "batch-error", role: "alert", "{error}" }
                     }
@@ -1151,7 +1154,7 @@ fn TreePromptView(
         } => rsx! {
             div { class: "queue-reason-prompt",
                 label { class: "rule-modal-label", "Reason for \u{201c}{state.label()}\u{201d} on 1 site (required)" }
-                ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
+                ReasonField { reason, placeholder: reason_placeholder(state), on_reason, on_commit, on_cancel }
                 if let Some(error) = error {
                     p { class: "batch-error", role: "alert", "{error}" }
                 }
@@ -1213,6 +1216,10 @@ fn ReasonField(
                     Key::Escape => on_cancel.call(()),
                     Key::Enter if !e.modifiers().contains(Modifiers::SHIFT) => {
                         e.prevent_default();
+                        // The Enter that opened the form, still held down, commits nothing.
+                        if is_held_to_decide(&e, true) {
+                            return;
+                        }
                         on_commit.call(());
                     }
                     _ => {}
@@ -1233,6 +1240,7 @@ fn PromptButtons(
             button {
                 class: "btn-run queue-prompt-commit",
                 "data-control": PROMPT_COMMIT,
+                "data-one-click": "true",
                 disabled: commit_disabled,
                 onclick: move |_| on_commit.call(()),
                 "Commit \u{2192}"
@@ -3896,6 +3904,7 @@ pub(crate) use review_table::{go_to_row, press_arrow, NOT_STORED};
 mod table_extras;
 mod table_scroll;
 pub(crate) use table_scroll::OPEN_AT_TABLE;
+mod word_help;
 mod writes;
 pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableLink};
 pub(in crate::cockpit) use writes::{run_to_the_end, run_to_the_end_of, LeftBehind, WritesOut};

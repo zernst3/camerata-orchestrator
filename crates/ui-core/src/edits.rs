@@ -29,6 +29,7 @@ use camerata_api_types::edits::{
 use camerata_api_types::review::{DisagreementField, EscalationState, ReviewLevel};
 use camerata_api_types::review_view::{AppliedBound, DecisionView, EditView, SiteRow, TreeLevel};
 
+use crate::depends_on_check::{check_write, with_note, CheckAction, CheckDraft, CheckWrite};
 use crate::tree::state::{TreeIndex, TreeState};
 use crate::tree::{decision_label, kind_tag_of, marker_chips, outlier_phrase, short_date, Chip};
 use crate::triage::TriageState;
@@ -1326,7 +1327,7 @@ pub fn head_chips(row: &SiteRow) -> Vec<Chip> {
         chips.push(Chip {
             class: "mark-edited",
             label: "\u{270e} added".to_string(),
-            tip: "The reviewer added this finding; the engine did not report it.".to_string(),
+            tip: camerata_api_types::triage_words::ADDED.to_string(),
         });
     }
     chips
@@ -1477,6 +1478,37 @@ pub fn stage2_line(row: &SiteRow) -> Option<String> {
         parts.push(text);
     }
     (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
+}
+
+/// The words a reviewer's stage said about the row, for "Use in Detail": the line on the screen
+/// without its grades, which mean something in the app only. `None` when it gave no words.
+pub fn stage1_note(row: &SiteRow) -> Option<String> {
+    let said = row.stage1.reason.trim();
+    (!said.is_empty()).then(|| said.to_string())
+}
+
+/// [`stage1_note`] of the second reviewer: why it asked for a person, why the row is an outlier and
+/// why it rates it differently.
+pub fn stage2_note(row: &SiteRow) -> Option<String> {
+    let s2 = row.stage2.as_ref()?;
+    let mut said: Vec<&str> = Vec::new();
+    let differs = s2.disagreements.iter().map(|d| d.why.trim());
+    for text in [s2.why.trim(), s2.outlier_why.trim()]
+        .into_iter()
+        .chain(differs)
+    {
+        if !text.is_empty() && !said.contains(&text) {
+            said.push(text);
+        }
+    }
+    (!said.is_empty()).then(|| said.join("\n\n"))
+}
+
+/// [`stage1_note`] of the finder: what it could not settle.
+pub fn finder_note(row: &SiteRow) -> Option<String> {
+    let unsure = camerata_api_types::review::FpReason::FinderUnsure;
+    let p = row.possible_false_positive.as_ref()?;
+    p.specifics.get(&unsure).cloned()
 }
 
 /// The "Also flagged by" line: `eslint/no-secret (web/env.ts:3) · semgrep/hardcoded-key (...)`;
@@ -1648,6 +1680,8 @@ pub enum DetailMode {
     Add(Box<AddDraft>),
     Ack(AckDraft),
     ThrowOut(ThrowOutDraft),
+    /// "Depends on a check".
+    Check(Box<CheckDraft>),
 }
 
 impl DetailMode {
@@ -1665,6 +1699,7 @@ impl DetailMode {
             Self::Add(d) => d.error.as_deref(),
             Self::Ack(d) => d.error.as_deref(),
             Self::ThrowOut(d) => d.error.as_deref(),
+            Self::Check(d) => d.error.as_deref(),
             Self::Viewing | Self::PickField => None,
         }
     }
@@ -1678,6 +1713,7 @@ impl DetailMode {
             Self::Add(d) => d.error = Some(message),
             Self::Ack(d) => d.error = Some(message),
             Self::ThrowOut(d) => d.error = Some(message),
+            Self::Check(d) => d.error = Some(message),
             Self::Viewing | Self::PickField => {}
         }
         self
@@ -1697,6 +1733,12 @@ pub enum DetailAction {
     BeginAck,
     /// Put back or confirm a thrown-out row.
     BeginThrowOut(ThrowOutChoice),
+    /// "Use in Detail": open the Detail for editing with this stored note below its text.
+    UseNote(String),
+    /// "Depends on a check": open its form, filled in.
+    BeginCheck,
+    /// A change in that form.
+    Check(CheckAction),
     /// The main value of the open form: the field's text, the merge search, the new sub-group's
     /// label or who acknowledged.
     Text(String),
@@ -1722,7 +1764,10 @@ pub fn reduce(
     if is_thrown_out(row)
         && matches!(
             action,
-            DetailAction::PickField | DetailAction::BeginEdit(_) | DetailAction::BeginSplit
+            DetailAction::PickField
+                | DetailAction::BeginEdit(_)
+                | DetailAction::BeginSplit
+                | DetailAction::UseNote(_)
         )
     {
         return mode;
@@ -1746,6 +1791,18 @@ pub fn reduce(
                 error: None,
             })
         }
+        DetailAction::UseNote(note) => DetailMode::Edit(EditDraft {
+            field: EditField::Detail,
+            value: with_note(&row.detail, note),
+            reason: crate::depends_on_check::NOTE_REASON.to_string(),
+            error: None,
+        }),
+        DetailAction::BeginCheck if crate::depends_on_check::refused(row).is_some() => mode,
+        DetailAction::BeginCheck => DetailMode::Check(Box::new(CheckDraft::for_row(row))),
+        DetailAction::Check(change) => match mode {
+            DetailMode::Check(d) => DetailMode::Check(Box::new(d.apply(change))),
+            other => other,
+        },
         // A merge is a ruling the server refuses on a thrown-out row: the form does not open.
         DetailAction::BeginMerge if is_thrown_out(row) => mode,
         DetailAction::BeginMerge => DetailMode::Merge(MergeDraft {
@@ -1880,6 +1937,9 @@ pub enum DetailWrite {
         req: NewDecisionReq,
         done: String,
     },
+    /// The check of "Depends on a check", its severity and its Confirmed: one step for the
+    /// reviewer.
+    Check(Box<CheckWrite>),
     Add(AddFindingReq),
     Ack {
         decision_id: String,
@@ -1945,6 +2005,9 @@ pub fn commit(
                 req,
             })
         }
+        DetailMode::Check(d) => {
+            check_write(d, row, run_id).map(|w| DetailWrite::Check(Box::new(w)))
+        }
         DetailMode::Add(d) => add_request(d).map(DetailWrite::Add),
         DetailMode::Ack(d) => {
             let (decision_id, req) =
@@ -1991,6 +2054,11 @@ pub enum UndoAction {
     DiscardEdit(String),
     /// Revoke the decision with this id (a merge, a reapplied decision).
     RevokeDecision(String),
+    /// Take back everything one step wrote: the decision, then its edits, the newest first.
+    TakeBack {
+        decision: String,
+        edits: Vec<String>,
+    },
 }
 
 /// The words of an undo bar once its undo was pressed (one short line, so the bar keeps its height).
@@ -2036,7 +2104,7 @@ impl DetailUndo {
     pub fn button(&self) -> &'static str {
         match self.action {
             UndoAction::DiscardEdit(_) => "Undo edit",
-            UndoAction::RevokeDecision(_) => "Undo",
+            UndoAction::RevokeDecision(_) | UndoAction::TakeBack { .. } => "Undo",
         }
     }
 
@@ -2063,6 +2131,8 @@ pub enum DetailKey {
     Add,
     /// `U`: split to a sub-group.
     Split,
+    /// `D`: depends on a check. After `E` the letter is the Detail's.
+    Check,
 }
 
 /// The detail key a press is, in either case.
@@ -2072,6 +2142,7 @@ pub fn detail_key(key: &str) -> Option<DetailKey> {
         "m" => Some(DetailKey::Merge),
         "a" => Some(DetailKey::Add),
         "u" => Some(DetailKey::Split),
+        "d" => Some(DetailKey::Check),
         _ => None,
     }
 }

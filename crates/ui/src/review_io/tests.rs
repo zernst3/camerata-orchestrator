@@ -132,6 +132,21 @@ async fn a_text_and_apply_to_them_too_do_not_wait_for_ever() {
     assert!(applied.expect_err("no answer").outcome_unknown());
 }
 
+/// A Save whose answer was lost waits for this read, so it gives up in time too.
+#[tokio::test]
+async fn the_read_of_a_rows_edits_does_not_wait_for_ever() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/edits"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(120)))
+        .mount(&server)
+        .await;
+    let api = http(&server);
+    let read = tokio::time::timeout(std::time::Duration::from_secs(30), api.edits_on("k1"));
+    let read = read.await.expect("it gives up by itself");
+    assert!(read.expect_err("no answer").outcome_unknown());
+}
+
 #[tokio::test]
 async fn a_decision_is_posted_as_json_and_the_record_comes_back() {
     let server = MockServer::start().await;
@@ -371,13 +386,13 @@ fn a_refusal_is_read_whatever_route_wrote_it() {
     let d = serde_json::to_vec(&DecisionError {
         ok: false,
         code: "reason_required".to_string(),
-        message: "a decision on a group always needs a reason".to_string(),
+        message: "a decision on a group needs a reason, unless it confirms the group".to_string(),
         rows: Vec::new(),
     })
     .unwrap();
     assert_eq!(
         refusal_message(422, &d),
-        "a decision on a group always needs a reason"
+        "a decision on a group needs a reason, unless it confirms the group"
     );
     let e = serde_json::to_vec(&EditError {
         ok: false,
