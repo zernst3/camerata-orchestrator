@@ -8,9 +8,9 @@
 
 use super::functions::{
     auth_policy, auth_wrapper, calls_auth_helper, discover, handles_webhooks,
-    invoker_is_restricted, name_is_exempt, references_auth, uses_caller_supplied_id,
-    verifies_app_check, verifies_caller, writes_with_admin_sdk, AuthPolicy, Discovery, Handler,
-    HandlerKind,
+    invoker_is_restricted, name_is_exempt, references_auth, routes_give_rights,
+    uses_caller_supplied_id, verifies_app_check, verifies_caller, writes_with_admin_sdk,
+    AuthPolicy, Discovery, Handler, HandlerKind,
 };
 use super::{RULE_APP_CHECK, RULE_FUNCTIONS_AUTH};
 use crate::arch_checker::{
@@ -119,6 +119,10 @@ fn python_rows(discovery: &Discovery) -> Vec<ArchViolation> {
         .collect()
 }
 
+/// What a function does that calls `setCustomUserClaims` for a person of the request.
+const GIVES_RIGHTS: &str =
+    "sets the rights of a person whom the caller's input names (`setCustomUserClaims`)";
+
 /// The finding for one handler, or `None` when a guard says it is not a candidate.
 fn function_row(
     handler: &Handler,
@@ -147,21 +151,27 @@ fn function_row(
             } else {
                 writes_with_admin_sdk(&handler.body)
             };
-            if !writes {
-                return None;
-            }
+            let gives_rights = match handler.express_app {
+                true => package.files.iter().any(|(p, c)| routes_give_rights(p, c)),
+                false => handler.gives_rights,
+            };
+            let does = match (writes, gives_rights) {
+                (true, _) => "writes with the Admin SDK, which bypasses security rules",
+                (false, true) => GIVES_RIGHTS,
+                (false, false) => return None,
+            };
             if verifies_app_check(package_text) {
                 (
                     "HTTP function",
                     format!(
-                        "writes with the Admin SDK, which bypasses security rules, and nothing in {dir_label} verifies a Firebase ID token (`verifyIdToken`). The App Check token checked there shows that a request comes from your app and does not say which user sent it. If any user of the app may do this, no change is needed; otherwise read the `Authorization: Bearer` ID token, verify it and refuse with 403 before acting."
+                        "{does}, and nothing in {dir_label} verifies a Firebase ID token (`verifyIdToken`). The App Check token checked there shows that a request comes from your app and does not say which user sent it. If any user of the app may do this, no change is needed; otherwise read the `Authorization: Bearer` ID token, verify it and refuse with 403 before acting."
                     ),
                 )
             } else {
                 (
                 "HTTP function",
                 format!(
-                    "is reachable by anyone who knows its URL. Nothing in {dir_label} verifies a Firebase ID token (`verifyIdToken`) or an App Check token, and the handler writes with the Admin SDK, which bypasses security rules. If the function is meant to be public, no change is needed; otherwise read the `Authorization: Bearer` ID token, verify it and refuse with 403 before acting."
+                    "is reachable by anyone who knows its URL. Nothing in {dir_label} verifies a Firebase ID token (`verifyIdToken`) or an App Check token, and the handler {does}. If the function is meant to be public, no change is needed; otherwise read the `Authorization: Bearer` ID token, verify it and refuse with 403 before acting."
                 ),
             )
             }
@@ -177,12 +187,22 @@ fn function_row(
             }
             let writes = writes_with_admin_sdk(&handler.body);
             let by_caller_id = uses_caller_supplied_id(&handler.body);
+            // A callable that verifies a token by itself knows its caller.
+            let gives_rights = handler.gives_rights && !verifies_caller(&handler.body);
+            if policy == AuthPolicy::SignedIn && gives_rights && !by_caller_id {
+                return Some(row(
+                    handler,
+                    "callable function",
+                    &format!("lets any signed in user call it through its `authPolicy`, and it {GIVES_RIGHTS}. Every signed in user can give rights this way, also to themselves. Check that the caller may do that, for example by a claim in `request.auth.token`, and refuse with an `HttpsError` before acting."),
+                ));
+            }
             let action = match (writes, by_caller_id) {
                 (true, true) => {
                     "it writes with the Admin SDK to a path built from the caller's input"
                 }
                 (true, false) => "it writes with the Admin SDK",
                 (false, true) => "it builds a document path from the caller's input",
+                (false, false) if gives_rights => &format!("it {GIVES_RIGHTS}"),
                 (false, false) => return None,
             };
             if policy == AuthPolicy::SignedIn {

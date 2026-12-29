@@ -16,7 +16,7 @@ use crate::extract::ecma::{self, EcmaDialect};
 use crate::extract::paths::is_test_path;
 use crate::extract::{imports, lang_for_path, SourceLang};
 
-use super::policy_use;
+use super::{claims, policy_use};
 
 /// HTTP request handler or callable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +45,9 @@ pub(crate) struct Handler {
     pub wrapper: Option<String>,
     /// `onRequest(app)` with `app` bound to an Express or Hono application.
     pub express_app: bool,
+    /// It gives rights to a person whom the request names, and asks nobody before ([`claims`]). For an
+    /// app its routes say it, and they can stand in every file ([`routes_give_rights`]).
+    pub gives_rights: bool,
 }
 
 /// A directory holding a `package.json` that depends on `firebase-functions`.
@@ -181,7 +184,7 @@ fn dialect_for(path: &str) -> Option<EcmaDialect> {
     }
 }
 
-fn text<'s>(node: Node<'_>, source: &'s str) -> &'s str {
+pub(super) fn text<'s>(node: Node<'_>, source: &'s str) -> &'s str {
     source.get(node.byte_range()).unwrap_or_default()
 }
 
@@ -257,7 +260,7 @@ fn declarations<'t>(root: Node<'t>, source: &str) -> HashMap<String, Node<'t>> {
     map
 }
 
-fn is_function_node(node: Node<'_>) -> bool {
+pub(super) fn is_function_node(node: Node<'_>) -> bool {
     matches!(
         node.kind(),
         "arrow_function" | "function_expression" | "function" | "function_declaration"
@@ -344,6 +347,8 @@ fn handler_at(
         (None, true) => (String::new(), String::new()),
         (None, false) => (text(handler_arg, source).to_string(), String::new()),
     };
+    let gives_rights = function_node
+        .is_some_and(|f| claims::handler_gives_rights(kind, f, wrapper.as_deref(), decls, source));
     let body = with_helpers(&body, decls, source);
     Some(Handler {
         kind,
@@ -355,6 +360,16 @@ fn handler_at(
         options,
         wrapper,
         express_app,
+        gives_rights,
+    })
+}
+
+/// Whether a route of an app in this file gives rights to a person whom the request names.
+pub(crate) fn routes_give_rights(path: &str, source: &str) -> bool {
+    let tree = dialect_for(path).and_then(|dialect| ecma::parse(dialect, source));
+    tree.is_some_and(|tree| {
+        let root = tree.root_node();
+        claims::routes_give_rights(root, &declarations(root, source), source)
     })
 }
 
