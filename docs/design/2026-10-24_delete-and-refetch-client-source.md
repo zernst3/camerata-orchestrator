@@ -607,7 +607,9 @@ Rendered from `RepoSourceStatus` by one pure mapping in `camerata_ui_core::sourc
 
 Inside the card for states 1 and 2, a collapsed `details` element titled "Danger zone" (muted),
 containing one button `.btn-danger-outline` "Delete source code from this machine" and the
-sentence "Removes the checkout and every other copy Camerata holds. Findings and exports stay."
+sentence "Removes the checkout and every other copy Camerata holds, with your chat conversations about
+its findings. Findings and exports stay." (The conversations came later, see
+`2026-12-29_chat-per-row.md`.)
 
 Clicking it calls `delete-preview` and opens a modal (`crates/ui/src/source_danger.rs`,
 props-only like `FindingDetailPane`):
