@@ -544,8 +544,13 @@ impl ReviewWrites for HttpReviewSource {
 
     fn edits_on<'a>(&'a self, key: &'a str) -> SourceFuture<'a, Vec<Edit>> {
         Box::pin(async move {
-            let all: camerata_api_types::edits::EditsResp =
-                self.get_json("edits", self.inspection_query()).await?;
+            // A Save waits for this one, so it gives up in time like a write.
+            let request = self
+                .client
+                .get(self.url("edits"))
+                .timeout(waiting::ANSWER_LIMIT)
+                .query(&self.inspection_query());
+            let all: camerata_api_types::edits::EditsResp = self.ask(request).await?;
             let mut edits = all.edits;
             edits.retain(|e| e.key == key && e.is_active());
             Ok(edits)
@@ -920,7 +925,7 @@ impl ReviewWrites for RecordingWrites {
             Written::Edit(req) if req.key == key => Some(Edit {
                 key: req.key.clone(),
                 field: req.field,
-                new: req.new.clone(),
+                new: req.new.trim().to_string(),
                 reason: req.reason.clone(),
                 ..a_made_up_edit(&format!("edit-{:06}", at + 1))
             }),

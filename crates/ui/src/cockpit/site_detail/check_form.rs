@@ -305,7 +305,7 @@ const MAY_BE_SAVED: &str =
 const DECISION_MAY_STAND: &str = "The texts of the check are taken back, but the decision may be \
      saved. Look at this row before you go on.";
 
-/// The edits on the row that `req` made: its words, in force, and not among `before`, the ones the
+/// The edits on the row that `req` made: its words as the server keeps them, in force, and not among `before`, the ones the
 /// row had when the form was saved.
 async fn stored_edits(
     writes: &dyn ReviewWrites,
@@ -313,9 +313,10 @@ async fn stored_edits(
     before: &[String],
 ) -> Result<Vec<String>, ReviewSourceError> {
     let on_the_row = writes.edits_on(&req.key).await?;
+    let new = req.new.trim();
     Ok(on_the_row
         .into_iter()
-        .filter(|e| e.field == req.field && e.new == req.new && e.reason == req.reason)
+        .filter(|e| e.field == req.field && e.new == new && e.reason == req.reason)
         .filter(|e| !before.contains(&e.id))
         .map(|e| e.id)
         .collect())

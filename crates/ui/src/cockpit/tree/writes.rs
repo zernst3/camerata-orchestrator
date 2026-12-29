@@ -23,7 +23,7 @@ use super::super::one_table::{KeptTable, Waiting};
 use super::super::review::ReviewHandle;
 use super::super::scan::DECISION_RETRY;
 use super::{ShellRefresh, TreePrompt};
-use crate::toast::{push_toast, Toast, ToastKind};
+use crate::toast::{push_toast, push_toast_with, Toast, ToastKind, ToastLife};
 
 /// The writes of a page's table that are not over, by project. The app holds one, so a write goes on
 /// counting when its page has gone. An export waits for them: it reads what the server holds.
@@ -97,11 +97,13 @@ impl LeftBehind {
     }
 
     /// The answer to a write about `place`: the page reads again, or says what was not written.
+    /// That stays until the person closes it: they are at something else by then.
     pub fn hear(self, place: &str, answer: Result<(), String>) {
         match (answer, self.refresh, self.toasts) {
             (Ok(()), Some(mut refresh), _) if refresh.0.try_peek().is_ok() => refresh.0 += 1,
             (Err(why), _, Some(toasts)) => {
-                push_toast(toasts, ToastKind::Error, format!("{place}: {why}"));
+                let message = format!("{place}: {why}");
+                push_toast_with(toasts, ToastKind::Error, message, ToastLife::UntilDismissed);
             }
             _ => {}
         }

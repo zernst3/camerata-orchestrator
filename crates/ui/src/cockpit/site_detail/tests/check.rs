@@ -220,6 +220,21 @@ async fn an_edit_whose_answer_is_lost_is_taken_back() {
     }
 }
 
+/// The server keeps a text without the blanks around it: the edit is found all the same.
+#[tokio::test]
+async fn an_edit_of_a_detail_that_begins_with_a_blank_line_is_taken_back() {
+    let mut row = doubtful();
+    row.detail = format!("\n {}", row.detail);
+    let writes = RecordingWrites::default();
+    writes.lose_answer_after.set(Some(0));
+    run_write(&writes, write_of(&row)).await.unwrap_err();
+    let Written::Edit(sent) = writes.log.borrow()[0].clone() else {
+        panic!("an edit");
+    };
+    assert!(sent.new.starts_with('\n'), "{:?}", sent.new);
+    assert_eq!(kinds(&writes)[1..], ["discard edit-000001"]);
+}
+
 /// When nobody answers after that either, the words say it.
 #[tokio::test]
 async fn an_edit_that_may_be_saved_is_said_when_the_server_stays_away() {

@@ -2293,8 +2293,8 @@ back what this Save had stored. If that isn't possible either, the form says tha
 and asks you to look at the edits of the row.
 
 You can go on to the next row while a Save runs. What you have open there stays as it is when the Save
-ends. If the Save is refused, a line above the detail names the place it is about. This holds for every
-form of the detail.
+ends. If the Save is refused, an error message over the page names the place and says why. It stays until
+you close it. This holds for every form of the detail.
 
 The button is off on a row that is merged or thrown out. It is also off on a row that is held for more
 than being critical, high or unsure, for example when the quoted code was not found. Its hover text

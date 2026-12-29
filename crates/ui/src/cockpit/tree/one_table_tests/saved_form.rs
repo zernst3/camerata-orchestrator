@@ -6,18 +6,24 @@ use crate::cockpit::site_detail::check_form::{CHECK_ADD, CHECK_BUTTON, CHECK_WHA
 use crate::cockpit::site_detail::{EDIT_COMMIT, EDIT_REASON, EDIT_TEXT};
 use crate::cockpit::tree::TREE_REGION_ID;
 use crate::cockpit::viewer::FOCUS_LOG;
+use crate::toast::{ToastKind, ToastLife};
 
 const TYPED: &str = "Can the second row be reached?";
 
-/// Two open rows a check can be written on.
-fn two_rows(ds: &ReviewDataSet) -> [SiteRow; 2] {
-    let mut rows = ds.rows.iter().filter(|r| {
+/// Open rows a check can be written on.
+fn open_rows(ds: &ReviewDataSet) -> Vec<SiteRow> {
+    let open = |r: &&SiteRow| {
         r.decision.is_none()
             && r.place_id.is_empty()
             && r.held.is_none()
             && camerata_ui_core::depends_on_check::refused(r).is_none()
-    });
-    [(); 2].map(|()| rows.next().expect("an open row").clone())
+    };
+    ds.rows.iter().filter(open).cloned().collect()
+}
+
+fn two_rows(ds: &ReviewDataSet) -> [SiteRow; 2] {
+    let rows = open_rows(ds);
+    [rows[0].clone(), rows[1].clone()]
 }
 
 impl Page {
@@ -73,14 +79,23 @@ async fn a_save_that_ends_late_leaves_the_form_of_the_next_row_alone() {
     assert!(focused.is_empty(), "the keyboard stays: {focused:?}");
 }
 
+/// Review 2: the refusal is a message over the whole page. A line in the pane was below the edge of
+/// the window and went with the next row.
 #[tokio::test(flavor = "current_thread")]
-async fn a_refusal_that_comes_late_names_its_place_and_not_the_form_of_the_next_row() {
-    let (on, first) = a_save_that_ends_on_the_next_row(true).await;
-    let html = on.html();
-    assert!(html.contains(TYPED), "what was typed is there");
+async fn a_refusal_that_comes_late_is_said_over_the_page_and_stays_on_a_third_row() {
+    let (mut on, first) = a_save_that_ends_on_the_next_row(true).await;
     let said = format!("{}:{}: The project is locked.", first.path, first.line);
-    assert_eq!(html.matches("The project is locked.").count(), 1, "{html}");
-    assert!(html.contains(&said), "{html}");
+    assert!(on.html().contains(TYPED), "what was typed is there");
+    assert_eq!(on.toasts(), said);
+    let (_, _, toasts, _) = PAGE.with(|p| p.borrow().expect("the page"));
+    let stays = on.page.vdom.in_scope(ScopeId::APP, || {
+        let toast = &toasts.peek()[0];
+        toast.kind == ToastKind::Error && toast.life == ToastLife::UntilDismissed
+    });
+    assert!(stays);
+    let third = open_rows(&dataset_base())[2].clone();
+    on.go_to(&third).await;
+    assert_eq!(on.toasts(), said);
 }
 
 /// A single write has the same way: the reason of an edit on the next row stays.

@@ -1767,12 +1767,9 @@ impl DetailCtl {
                         let mut mode = this.mode;
                         mode.set(saved.1.clone().with_error(message));
                     } else {
-                        // Another form, or none: the words name the place they are about.
-                        let mut notice = this.notice;
-                        notice.set(Some(DetailNotice {
-                            warn: true,
-                            text: format!("{about}: {message}"),
-                        }));
+                        // Another row, or another form: a line in this pane can be out of sight
+                        // and goes with the row, so it is said over the whole page.
+                        this.left.hear(&about, Err(message));
                     }
                 }
             }
