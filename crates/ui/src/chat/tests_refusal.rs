@@ -17,19 +17,14 @@ struct Refusing {
 }
 
 impl ChatCaller for Refusing {
-    async fn call(
-        &self,
-        _model: &str,
-        system: &str,
-        _prompt: &str,
-        _project_id: Option<&str>,
-        _history: Vec<ChatHistoryTurn>,
-    ) -> Result<ChatResp, String> {
+    async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String> {
+        let ChatAsk { system, .. } = ask;
         *self.calls.lock().unwrap() += 1;
         if system.starts_with("You route questions") {
             return Ok(ChatResp {
                 text: "{\"pieces\":[]}".into(),
                 backend: String::new(),
+                ..ChatResp::default()
             });
         }
         Err(self.answer_error.clone())
@@ -103,6 +98,7 @@ fn long_chat() -> Vec<ChatHistoryTurn> {
             content: "x".repeat((BUDGET as usize) * 2),
             summary: None,
             project: None,
+            sent: SentPieces::default(),
         })
         .collect()
 }

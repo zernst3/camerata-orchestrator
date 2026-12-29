@@ -154,6 +154,7 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     route("POST", "/api/projects/:id/checks/use-again", Access::Write),
     route("GET", "/api/projects/:id/reviewed-report", Access::Read),
     route("GET", "/api/projects/:id/chat/finding", Access::Read),
+    route("POST", "/api/projects/:id/chat/look-up", Access::Read),
     // The operator's rewrite advisory, computed from one inspection's report
     // (`routes/rewrite_advisory_route.rs`).
     route("GET", "/api/projects/:id/rewrite-advisory", Access::Read),

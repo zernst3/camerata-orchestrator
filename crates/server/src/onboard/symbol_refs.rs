@@ -127,9 +127,9 @@ pub struct Hit {
 /// [`SearchTooSlow`](FindingContextOutcome::SearchTooSlow);
 /// [`Busy`](FindingContextOutcome::Busy): no slot for another read of client code freed in time).
 /// Whether a hit in a path may be shown: the project's Excluded by agreement list.
-type Admit = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub(crate) type Admit = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
-type Searched = Result<(Vec<Hit>, bool), FindingContextOutcome>;
+pub(crate) type Searched = Result<(Vec<Hit>, bool), FindingContextOutcome>;
 
 /// The limits one search runs under. Tests shrink them to reach the timeout and the output cap
 /// without a huge repository.
@@ -284,6 +284,19 @@ async fn git_grep(at: Where<'_>, symbol: &str, limits: SearchLimits, admit: Admi
     tokio::time::timeout(limits.timeout, run)
         .await
         .unwrap_or(Err(FindingContextOutcome::SearchTooSlow))
+}
+
+/// The lines `symbol` stands on at the commit `sha` of the clone in `dir`, by the same search, the
+/// same filters and the same redaction as the route. The caller has checked the symbol
+/// ([`is_valid_symbol`]) and where the code may be read from.
+pub(crate) async fn find_at_commit(dir: &Path, sha: &str, symbol: &str, admit: Admit) -> Searched {
+    git_grep(
+        Where::Git { dir, sha },
+        symbol,
+        SearchLimits::default(),
+        admit,
+    )
+    .await
 }
 
 /// [`parse_hits`] on the blocking pool (it redacts up to [`MAX_HITS`] lines).

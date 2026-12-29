@@ -1,4 +1,5 @@
 use super::*;
+use camerata_ui_core::chat_router::{Assembled, FetchedPiece, PromptParts};
 
 // ── system prompt assembly ────────────────────────────────────────────────────
 
@@ -42,6 +43,8 @@ pub(crate) struct ChatContext {
     pub learnings: Vec<Learning>,
     /// The finished turns of this chat, each with its summary (#1136); empty outside a send.
     pub turns: Vec<super::turn_summary::TurnRecord>,
+    /// What this question looked up in the code; empty outside a send.
+    pub look_ups: LookUps,
 }
 
 impl ChatContext {
@@ -80,6 +83,7 @@ impl ChatContext {
             ruleset: f.ruleset,
             learnings: f.learnings,
             turns: Vec::new(),
+            look_ups: LookUps::default(),
         }
     }
 
@@ -95,32 +99,105 @@ impl ChatContext {
         self.project.as_ref().map(|p| p.id.as_str())
     }
 
-    /// The system prompt for the next message: the fixed instructions, the directory and only the
-    /// pieces picked (plus the focused finding when one is asked about), never over `budget`.
+    /// The context of the next message: the fixed instructions, the names of the sources and only
+    /// the pieces picked (plus the focused finding when one is asked about), never over `budget`.
     /// Content enters ONLY as registry pieces.
+    ///
+    /// Stable text comes first ([`Assembled`]): what every question repeats, then the row and the
+    /// pieces sent with it, which a further question about the row repeats, then this question's
+    /// own.
     pub(crate) fn routed_prompt(
         &self,
         picked: &[String],
         question: &str,
         budget: u64,
-    ) -> camerata_ui_core::chat_router::Assembled {
+    ) -> Assembled {
+        let ids = self.registry().expand(picked, question, 3);
+        if self.finding.is_some() {
+            self.context_text(&ids, &[], budget)
+        } else {
+            self.context_text(&[], &ids, budget)
+        }
+    }
+
+    /// The same context for a further question about the row, built on what an earlier answer was
+    /// given: the row and the `sent` pieces as they stood, then only the pieces that are new. The
+    /// start is then the text the cache already holds. `None` when there is nothing to build on
+    /// or a piece would not fit whole.
+    pub(crate) fn continued_prompt(
+        &self,
+        sent: &[String],
+        picked: &[String],
+        question: &str,
+        budget: u64,
+    ) -> Option<Assembled> {
+        if self.finding.is_none() || sent.is_empty() {
+            return None;
+        }
+        let sent: Vec<String> = sent
+            .iter()
+            .filter(|id| *id != FOCUSED_FINDING_PIECE)
+            .cloned()
+            .collect();
+        let mut new = self.registry().expand(picked, question, 3);
+        // The row leads the text whether or not the router names it, so it is never new.
+        new.retain(|id| id != FOCUSED_FINDING_PIECE && !sent.contains(id));
+        let a = self.context_text(&sent, &new, budget);
+        let whole =
+            a.dropped.is_empty() && a.cut.is_empty() && sent.iter().all(|id| a.shared.contains(id));
+        whole.then_some(a)
+    }
+
+    fn context_text(&self, shared: &[String], fresh: &[String], budget: u64) -> Assembled {
+        use camerata_ui_core::chat_router::{answer_budget, estimate_tokens};
         let registry = self.registry();
         let allowed = self.client_allowed();
+        let names = registry.names_directory(allowed);
+        let stable = format!(
+            "{}\n\n{names}",
+            fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
+        );
+        // The router was shown both parts.
+        let directory = estimate_tokens(&registry.directory_for_budget(allowed, budget))
+            + estimate_tokens(&registry.question_directory(allowed, budget));
+        let mut notes = self.earlier_turns_block(budget);
+        notes.push_str(&self.look_ups.note());
         let mut ids: Vec<String> = Vec::new();
         if self.finding.is_some() {
             ids.push(FOCUSED_FINDING_PIECE.to_string());
         }
-        ids.extend(registry.expand(picked, question, 3));
-        let fetched = registry.fetch(&ids, allowed);
+        // The row asked about is sent whole: it may use what the pieces may not.
+        let row: u64 = registry
+            .fetch(&ids, allowed)
+            .pieces()
+            .iter()
+            .map(|p| estimate_tokens(p.text()))
+            .sum();
+        ids.extend(shared.iter().cloned());
+        let shared = registry.fetch(&ids, allowed);
+        // What was looked up comes first, so the budget drops another piece before one of these.
+        let looked_up: Vec<FetchedPiece> = if allowed {
+            let done = self.look_ups.done.iter().enumerate();
+            done.map(|(at, l)| FetchedPiece::looked_up(at, l)).collect()
+        } else {
+            Vec::new()
+        };
+        let row = row
+            + looked_up
+                .iter()
+                .map(|p| estimate_tokens(p.text()))
+                .sum::<u64>();
+        let mut own = looked_up;
+        own.extend_from_slice(registry.fetch(fresh, allowed).pieces());
+        let fixed = estimate_tokens(&stable) + estimate_tokens(&notes);
         camerata_ui_core::chat_router::assemble(
-            &registry.directory_for_budget(allowed, budget),
-            &format!(
-                "{}{}",
-                fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
-                self.earlier_turns_block(budget)
-            ),
-            fetched.pieces(),
-            budget,
+            PromptParts {
+                stable: &stable,
+                shared: shared.pieces(),
+                notes: &notes,
+                fresh: &own,
+            },
+            answer_budget(budget, directory, estimate_tokens(&names), fixed + row),
         )
     }
 
@@ -225,7 +302,7 @@ pub(crate) fn injection_key(f: &FindingContext) -> String {
 pub(crate) struct FocusFetch {
     pub site_key: String,
     pub serial: u64,
-    pub result: Result<String, String>,
+    pub result: Result<FocusedText, String>,
 }
 
 /// Where the focused context of the asked-about row stands.
@@ -236,7 +313,7 @@ pub(crate) enum FocusRead {
     /// The read has not answered yet.
     Reading,
     /// The server's focused context of the row.
-    Ready(String),
+    Ready(FocusedText),
     /// The read failed, with the reason.
     Failed(String),
 }
@@ -254,7 +331,7 @@ pub(crate) fn focus_read(
     };
     match fetched {
         Some(r) if r.site_key == f.site_key && r.serial == f.serial => match &r.result {
-            Ok(text) if !text.trim().is_empty() => FocusRead::Ready(text.clone()),
+            Ok(read) if !read.text.trim().is_empty() => FocusRead::Ready(read.clone()),
             Ok(_) => FocusRead::Failed("the server sent an empty context".to_string()),
             Err(e) => FocusRead::Failed(e.clone()),
         },
@@ -270,8 +347,9 @@ pub(crate) fn with_focus(
     read: &FocusRead,
 ) -> Option<FindingContext> {
     let mut f = asked?;
-    if let FocusRead::Ready(text) = read {
-        f.focused.clone_from(text);
+    if let FocusRead::Ready(focused) = read {
+        f.focused.clone_from(&focused.text);
+        f.code.clone_from(&focused.code);
     }
     Some(f)
 }
@@ -293,7 +371,7 @@ pub(crate) fn focus_failure(read: &FocusRead) -> Option<String> {
     match read {
         FocusRead::Failed(why) => Some(format!(
             "The focused context of this row could not be read ({why}), so nothing was sent about \
-             it. Click Ask on the row again to retry, or start a new chat to ask without it."
+             it. Click Ask on the row again to retry, or go to the general chat to ask without it."
         )),
         _ => None,
     }

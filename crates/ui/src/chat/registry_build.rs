@@ -347,12 +347,16 @@ fn finding_text(f: &FindingContext) -> String {
         "Rule: {}\nSeverity: {}\nRepo: {}\n",
         f.rule_id, f.severity, f.repo
     ));
-    p.push_str(&format!("File: {} (line {})\n", f.path, f.line));
-    if !f.snippet.is_empty() {
-        p.push_str(&format!("Snippet: {}\n", f.snippet));
-    }
-    if !f.detail.is_empty() {
-        p.push_str(&format!("Gate detail: {}\n", f.detail));
+    // Between marks, the text below holds the place and the code too. Nothing from the repository
+    // is then said outside them.
+    if f.code.mark.is_empty() {
+        p.push_str(&format!("File: {} (line {})\n", f.path, f.line));
+        if !f.snippet.is_empty() {
+            p.push_str(&format!("Snippet: {}\n", f.snippet));
+        }
+        if !f.detail.is_empty() {
+            p.push_str(&format!("Gate detail: {}\n", f.detail));
+        }
     }
     if !f.focused.trim().is_empty() {
         p.push_str("\nEverything the review holds about this row:\n");
@@ -360,6 +364,7 @@ fn finding_text(f: &FindingContext) -> String {
         p.push('\n');
     }
     p.push_str(FOCUSED_FINDING_GUIDE);
+    p.push_str(&camerata_ui_core::chat_router::look_up_guide(&f.code));
     p
 }
 
@@ -501,7 +506,8 @@ impl ChatContext {
                     &format!("The focused finding {} at {}:{}", f.rule_id, f.path, f.line),
                     &finding_text(f),
                 )],
-            ));
+            )
+            .per_question());
         }
         r
     }
@@ -545,7 +551,7 @@ pub(crate) fn fixed_instructions_for(project_name: Option<&str>, withheld: bool)
             .to_string(),
     };
     format!(
-        "You are Camerata's in-app AI assistant. {scope} You answer ONLY from the pieces below \
+        "You are Camerata's in-app AI assistant. {scope} You answer ONLY from the pieces given \
          (each starts with a line '=== <id> (<description>) ===') and the directory. CRITICAL: \
          if the pieces cannot answer the question, respond with exactly \"{not_covered}\" \
          followed by a brief statement of what IS in the directory. Never fabricate facts about \
@@ -554,7 +560,9 @@ pub(crate) fn fixed_instructions_for(project_name: Option<&str>, withheld: bool)
          The rules catalog lists rules that EXIST, not rules the user selected. Pieces are read \
          fresh each question: a value that differs from an earlier turn is a normal live update, \
          not a mistake. Cite the piece ids you used, in parentheses, at the end of the answer. \
-         If the pieces given are not enough but the directory lists one that would be, reply with \
-         ONLY a line '[[fetch: id, id]]' (at most 3 ids, used once). Be concise and concrete."
+         The directory lists each source, some by their groups; naming a group or a source \
+         fetches the pieces in it that match the question best. If the pieces given are not \
+         enough but the directory lists something that would be, reply with ONLY a line \
+         '[[fetch: id, id]]' (at most 3 ids, used once). Be concise and concrete."
     )
 }

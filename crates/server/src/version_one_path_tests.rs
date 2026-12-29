@@ -29,6 +29,9 @@ const ADOPTED: (&str, &str) = (
     "list-endpoints-paginate-by-offset-page-n-page-size-k",
 );
 
+/// What the reviewer asked the chat about a finding.
+const ASKED: &str = "PRIVATE-WORDS-OF-THE-REVIEWER";
+
 /// Option `option` of library rule `rule`, which must not be the rule's default.
 async fn library_option(rule: &str, option: &str) -> camerata_rules::RuleOption {
     let (library, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
@@ -337,6 +340,14 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
     );
     get(&state, &format!("/api/projects/{id}/review/export-gate")).await;
 
+    // Ask about it in the chat: the conversation is kept, and no package has any of it.
+    let asked = json!({ "key": key, "question": ASKED });
+    let asked = post(&state, &format!("/api/projects/{id}/chats/ask"), asked).await;
+    let chat = asked["chat"].as_str().expect("a conversation");
+    let answer = json!({ "exchange": asked["exchange"], "answer": { "text": ASKED } });
+    let uri = format!("/api/projects/{id}/chats/{chat}/answer");
+    post(&state, &uri, answer).await;
+
     // Export what the client gets.
     export(&state, &id, &picked).await;
 
@@ -365,6 +376,28 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
     export(&state, &id, &picked).await;
 }
 
+/// Every file of a zip as text: a workbook by its parts, a PDF by the words on its pages.
+fn members(bytes: &[u8]) -> Vec<(String, String)> {
+    use crate::release_gate::text_style::{pdf_text, PdfText};
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip");
+    let mut out = Vec::new();
+    for i in 0..zip.len() {
+        let mut file = zip.by_index(i).expect("a member");
+        let name = file.name().expect("a name").into_owned();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes).expect("it reads");
+        match name.rsplit('.').next() {
+            Some("xlsx") => out.extend(members(&bytes)),
+            Some("pdf") => match pdf_text(&bytes) {
+                PdfText::Pages(pages) => out.push((name, pages.join("\n"))),
+                _ => panic!("{name} cannot be read"),
+            },
+            _ => out.push((name, String::from_utf8_lossy(&bytes).into_owned())),
+        }
+    }
+    out
+}
+
 /// The client package, when the machine has the program that makes its PDF. Its fix for the
 /// findings of [`PICKED`] is the picked option's.
 async fn export(state: &AppState, id: &str, picked: &camerata_rules::RuleOption) {
@@ -378,6 +411,12 @@ async fn export(state: &AppState, id: &str, picked: &camerata_rules::RuleOption)
         json!({}),
     )
     .await;
+    let asked: Vec<_> = members(&package)
+        .into_iter()
+        .filter(|(_, text)| text.contains(ASKED))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(asked.is_empty(), "{asked:?} have the reviewer's chat");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(package)).expect("a zip");
     let mut text = String::new();
     let mut report = zip.by_name("json/inspection.json").expect("the report");

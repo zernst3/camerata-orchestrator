@@ -84,21 +84,26 @@ async fn send_chat_posts_prompt_model_system_and_history() {
             content: "hi".to_string(),
             summary: None,
             project: None,
+            sent: SentPieces::default(),
         },
         super::ChatHistoryTurn {
             role: "assistant",
             content: "hello".to_string(),
             summary: None,
             project: None,
+            sent: SentPieces::default(),
         },
     ];
     let res = super::send_chat(
         &AppFolder::default(),
-        "What is CAM-1 blocked on?",
-        "claude-opus-5",
-        "SYS PROMPT",
-        Some("p-1"),
-        history,
+        ChatAsk {
+            prompt: "What is CAM-1 blocked on?",
+            model: "claude-opus-5",
+            system: "SYS PROMPT",
+            project_id: Some("p-1"),
+            history,
+            ..ChatAsk::default()
+        },
     )
     .await;
 
@@ -126,7 +131,16 @@ async fn send_chat_surfaces_backend_error_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::send_chat(&AppFolder::default(), "hi", "m", "s", None, Vec::new()).await;
+    let res = super::send_chat(
+        &AppFolder::default(),
+        ChatAsk {
+            prompt: "hi",
+            model: "m",
+            system: "s",
+            ..ChatAsk::default()
+        },
+    )
+    .await;
 
     let err = res.expect_err("a 500 must be an Err");
     assert!(
@@ -942,6 +956,7 @@ fn chat_reply_text_returns_model_text_on_success() {
     let out = chat_reply_text(Ok(ChatResp {
         text: "hello".into(),
         backend: "cli".into(),
+        ..ChatResp::default()
     }));
     assert_eq!(out, "hello");
 }
@@ -951,6 +966,7 @@ fn chat_reply_text_flags_empty_success() {
     let out = chat_reply_text(Ok(ChatResp {
         text: "   ".into(),
         backend: "cli".into(),
+        ..ChatResp::default()
     }));
     assert!(out.contains("empty response"), "got: {out}");
 }

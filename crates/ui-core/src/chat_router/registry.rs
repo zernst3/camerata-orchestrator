@@ -56,6 +56,9 @@ pub struct Source {
     label: String,
     lit: bool,
     client_material: bool,
+    /// Changes from one question to the next (the chat's earlier turns, the row asked about), so
+    /// it stays out of the directory every question shares.
+    per_question: bool,
     pieces: Vec<PieceSpec>,
 }
 
@@ -72,8 +75,16 @@ impl Source {
             label: label.to_string(),
             lit,
             client_material,
+            per_question: false,
             pieces,
         }
+    }
+    /// Mark a source whose content belongs to this question alone. It is listed by
+    /// [`Registry::question_directory`], after everything the next question repeats.
+    #[must_use]
+    pub fn per_question(mut self) -> Self {
+        self.per_question = true;
+        self
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -106,8 +117,9 @@ pub enum RegistryError {
     DuplicatePiece(String),
 }
 
-/// Content that came out of the registry. There is no other constructor, so the assembler cannot
-/// be handed text from anywhere else.
+/// Content that came out of the registry, or that this question looked up in the code
+/// ([`FetchedPiece::looked_up`]). There is no other constructor, so the assembler cannot be handed
+/// text from anywhere else.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FetchedPiece {
     id: String,
@@ -115,7 +127,22 @@ pub struct FetchedPiece {
     text: String,
 }
 
+/// The id of the piece with the result of this question's look-up number `at`, from 0.
+pub fn look_up_piece_id(at: usize) -> String {
+    format!("look-up:{}", at + 1)
+}
+
 impl FetchedPiece {
+    /// The result of look-up number `at`. It is no source of the registry: the names the model
+    /// reads there are the same for every question. Its header says nothing from the repository.
+    pub fn looked_up(at: usize, l: &camerata_api_types::chat_look_up::LookedUp) -> Self {
+        Self {
+            id: look_up_piece_id(at),
+            description: "What a look-up in the code brought back".to_string(),
+            text: l.text.clone(),
+        }
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -210,37 +237,47 @@ impl Registry {
     /// The directory sized to fit its share of `budget`: every piece with its description and
     /// size; when that is too long the biggest source is listed by group, then by a single line.
     /// Client material is left out when the chat may not send it.
+    ///
+    /// It is the same text, byte for byte, for every question until a source changes (a new
+    /// inspection, another project): the sources that belong to one question are listed by
+    /// [`Self::question_directory`]. The router's request leads with it, so the prompt cache can
+    /// answer for it.
     pub fn directory_for_budget(&self, client_allowed: bool, budget: u64) -> String {
         let cap = budget * super::DIRECTORY_BUDGET_SHARE_PERCENT / 100;
-        let visible: Vec<&Source> = self
-            .sources
-            .iter()
-            .filter(|s| client_allowed || !s.client_material)
-            .collect();
-        let mut tiers = vec![Tier::Full; visible.len()];
-        loop {
-            let text = render_directory(&visible, &tiers);
-            if estimate_tokens(&text) <= cap {
-                return text;
-            }
-            // Coarsen the source whose listing is longest and not yet a single line.
-            let widest = visible
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| tiers[*i] != Tier::Summary)
-                .max_by_key(|(i, s)| render_source(s, tiers[*i]).len())
-                .map(|(i, _)| i);
-            match widest {
-                Some(i) => {
-                    tiers[i] = if tiers[i] == Tier::Full {
-                        Tier::Groups
-                    } else {
-                        Tier::Summary
-                    };
-                }
-                None => return text,
-            }
+        let visible = self.visible(client_allowed, false);
+        render_fitting(DIRECTORY_HEAD, &visible, Tier::Full, cap)
+    }
+
+    /// The names the answering model gets: the groups of each source, or the source alone where
+    /// its groups would take too long, in at most [`super::ANSWER_DIRECTORY_TOKENS`]. Every line
+    /// is an id a follow-up fetch accepts. The same text for every question, like the directory.
+    pub fn names_directory(&self, client_allowed: bool) -> String {
+        let visible = self.visible(client_allowed, false);
+        render_fitting(
+            DIRECTORY_HEAD,
+            &visible,
+            Tier::Groups,
+            super::ANSWER_DIRECTORY_TOKENS,
+        )
+    }
+
+    /// What the directory lists for this question alone: the chat's earlier turns and the row
+    /// asked about. Empty when there is neither.
+    pub fn question_directory(&self, client_allowed: bool, budget: u64) -> String {
+        let visible = self.visible(client_allowed, true);
+        if visible.is_empty() {
+            return String::new();
         }
+        let cap = budget * super::QUESTION_DIRECTORY_SHARE_PERCENT / 100;
+        render_fitting(QUESTION_DIRECTORY_HEAD, &visible, Tier::Full, cap)
+    }
+
+    fn visible(&self, client_allowed: bool, per_question: bool) -> Vec<&Source> {
+        self.sources
+            .iter()
+            .filter(|s| s.per_question == per_question)
+            .filter(|s| client_allowed || !s.client_material)
+            .collect()
     }
 
     /// True when `id` names a piece, a group of pieces or a source.
@@ -291,6 +328,54 @@ impl Registry {
                 }
             }
         }
+        out
+    }
+
+    /// The pieces a follow-up fetch adds: what the answering model named, without what it was
+    /// already given (`have`), at most `max` in all. A piece stands for itself; a source for the
+    /// pieces in it that match the question best, or its first ones when none match; a group for
+    /// its pieces, the best matches first. So naming one always brings something new while there
+    /// is something new to bring.
+    pub fn expand_more(
+        &self,
+        ids: &[String],
+        question: &str,
+        have: &[String],
+        max: usize,
+    ) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for id in ids {
+            let whole_source = self.sources.iter().any(|s| &s.id == id);
+            let named: Vec<&PieceSpec> = match self.piece(id) {
+                Some((_, p)) => vec![p],
+                None => self
+                    .sources
+                    .iter()
+                    .filter(|s| !whole_source || &s.id == id)
+                    .flat_map(|s| s.pieces.iter())
+                    .filter(|p| {
+                        whole_source || p.group.as_ref().is_some_and(|(group, _)| group == id)
+                    })
+                    .collect(),
+            };
+            let new = || {
+                named
+                    .iter()
+                    .copied()
+                    .filter(|p| !have.contains(&p.id) && !out.contains(&p.id))
+            };
+            let mut found = super::router::keyword_among(new(), question, max);
+            if found.is_empty() || !whole_source {
+                let rest: Vec<String> = new()
+                    .map(|p| p.id.clone())
+                    .filter(|p| !found.contains(p))
+                    .collect();
+                found.extend(rest);
+                found.truncate(max);
+            }
+            out.extend(found);
+        }
+        out.truncate(max);
         out
     }
 
@@ -369,8 +454,40 @@ fn render_source(s: &Source, tier: Tier) -> String {
     out
 }
 
-fn render_directory(visible: &[&Source], tiers: &[Tier]) -> String {
-    let mut out = String::from("DIRECTORY (id | description | size):\n");
+const DIRECTORY_HEAD: &str = "DIRECTORY (id | description | size):\n";
+const QUESTION_DIRECTORY_HEAD: &str =
+    "ALSO IN THE DIRECTORY, FOR THIS QUESTION (id | description | size):\n";
+
+/// List `visible` from `start` on, coarser where needed, until it fits `cap` tokens.
+fn render_fitting(head: &str, visible: &[&Source], start: Tier, cap: u64) -> String {
+    let mut tiers = vec![start; visible.len()];
+    loop {
+        let text = render_directory(head, visible, &tiers);
+        if estimate_tokens(&text) <= cap {
+            return text;
+        }
+        // Coarsen the source whose listing is longest and not yet a single line.
+        let widest = visible
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| tiers[*i] != Tier::Summary)
+            .max_by_key(|(i, s)| render_source(s, tiers[*i]).len())
+            .map(|(i, _)| i);
+        match widest {
+            Some(i) => {
+                tiers[i] = if tiers[i] == Tier::Full {
+                    Tier::Groups
+                } else {
+                    Tier::Summary
+                };
+            }
+            None => return text,
+        }
+    }
+}
+
+fn render_directory(head: &str, visible: &[&Source], tiers: &[Tier]) -> String {
+    let mut out = String::from(head);
     for (i, s) in visible.iter().enumerate() {
         out.push_str(&format!("## {}\n", s.label));
         out.push_str(&render_source(s, tiers[i]));

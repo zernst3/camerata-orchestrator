@@ -87,6 +87,7 @@ pub(super) fn build_cli_command(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     harden_completion(&mut cmd, req);
+    apply_prompt_cache(cmd.as_std_mut(), req.prompt_cache);
     // The system prompt REPLACES the Claude Code scaffolding (`--system-prompt-file`, the file
     // form of `--system-prompt`, listed in `claude --help`). `req` is already the redacted copy.
     let system_file = match &req.system {
@@ -107,6 +108,30 @@ pub(super) fn build_cli_command(
         prompt: nul_safe(&req.prompt),
         system_file,
     })
+}
+
+/// Tell the `claude` program what this call asks of the prompt cache. The program places its own
+/// marks: on the system prompt, and after the prompt that changes each time. All a caller can
+/// choose is whether it marks at all and how long the entries live; these are its documented
+/// settings for that (<https://code.claude.com/docs/en/prompt-caching>). An older version that
+/// does not know one ignores it.
+fn apply_prompt_cache(cmd: &mut std::process::Command, cache: PromptCache) {
+    match cache {
+        PromptCache::Transport => {}
+        PromptCache::Off => {
+            cmd.env("DISABLE_PROMPT_CACHING", "1");
+        }
+        PromptCache::Keep(CacheTtl::FiveMinutes) => {
+            cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m")
+                .env("FORCE_PROMPT_CACHING_5M", "1")
+                .env_remove("ENABLE_PROMPT_CACHING_1H");
+        }
+        PromptCache::Keep(CacheTtl::OneHour) => {
+            cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")
+                .env("ENABLE_PROMPT_CACHING_1H", "1")
+                .env_remove("FORCE_PROMPT_CACHING_5M");
+        }
+    }
 }
 
 /// Start a call built by [`build_cli_command`] and feed it the prompt on stdin. The write runs

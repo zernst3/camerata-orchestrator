@@ -4,9 +4,9 @@
 //!
 //! It reuses the per-repo purge (worktrees, checkout, the CLI cache and ledger of the checkout)
 //! and adds the project-wide stores: inspections, the onboarding draft entry, decisions, edits,
-//! the Engine Check, every scan-cache slice, Claude Code session files recorded for the project,
-//! then saved runs (with their finder rooms and traces) and session lists, finder run files,
-//! in-memory copies, the stray `.tmp` and `.corrupt` files of those stores, and finally the
+//! the Engine Check, the chat conversations about rows, every scan-cache slice, Claude Code
+//! session files recorded for the project, then saved runs (with their finder rooms and traces)
+//! and session lists, finder run files, in-memory copies, the stray `.tmp` and `.corrupt` files of those stores, and finally the
 //! project record itself.
 //!
 //! The order is the point (#889): the session files go FIRST, and a saved run folder or a session
@@ -842,7 +842,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
     // The per-project stores (and their stray temp and corrupt files). Decisions, edits, checks, the
     // Engine Check and the re-check holds go with the memory step; the inspection files wait for
     // everything else.
-    let stores: [(&str, Option<PathBuf>, bool); 6] = [
+    let stores: [(&str, Option<PathBuf>, bool); 7] = [
         (
             "inspection store",
             state.inspections.file_for(&project.id),
@@ -863,6 +863,11 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         (
             "re-check hold store",
             state.recheck_holds.file_for(&project.id),
+            false,
+        ),
+        (
+            "chat conversations",
+            state.row_chats.file_for(&project.id),
             false,
         ),
     ];
@@ -1132,8 +1137,9 @@ fn failed(file: &Path, e: &std::io::Error) -> PurgeOutcome {
     }
 }
 
-/// Forget the in-memory copies of the decision, edit, check, Engine Check and re-check hold stores, the
-/// kept review, the scan transcripts, finished jobs and last scans of the project. (Inspections
+/// Forget the in-memory copies of the decision, edit, check, Engine Check, re-check hold and row
+/// conversation stores, the kept review, the scan transcripts, finished jobs and last scans of the
+/// project. (Inspections
 /// wait for the end.)
 fn forget_console_memory(state: &AppState, project: &Project, repos: &[String]) {
     state.decisions.forget_project(&project.id);
@@ -1141,6 +1147,7 @@ fn forget_console_memory(state: &AppState, project: &Project, repos: &[String]) 
     state.checks.forget_project(&project.id);
     state.engine_check.forget_project(&project.id);
     state.recheck_holds.forget_project(&project.id);
+    state.row_chats.forget_project(&project.id);
     state.kept_reviews.forget_project(&project.id);
     state.transcripts.clear(crate::SCAN_AUDIT_KEY);
     state.jobs.remove_finished_for_project(&project.id);

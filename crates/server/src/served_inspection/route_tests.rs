@@ -378,6 +378,11 @@ impl Fixture {
                 replaces: None,
                 decided_at: String::new(),
             }),
+            "/api/projects/:id/chat/look-up" => json!({
+                "key": self.earlier_key(),
+                "mark": "0123456789abcdef0123456789abcdef",
+                "look_ups": [{ "kind": "find", "name": "secret_a" }],
+            }),
             "/api/projects/:id/audit-report" | "/api/projects/:id/product-export" => json!({}),
             other => panic!("no body written for {} {other}", route.method),
         };
@@ -606,6 +611,7 @@ per_route! {
     check_use_again: "POST" "/api/projects/:id/checks/use-again";
     reviewed_report: "GET" "/api/projects/:id/reviewed-report";
     chat_finding: "GET" "/api/projects/:id/chat/finding";
+    chat_look_up: "POST" "/api/projects/:id/chat/look-up";
     rewrite_advisory: "GET" "/api/projects/:id/rewrite-advisory";
     audit_report: "POST" "/api/projects/:id/audit-report";
     product_export: "POST" "/api/projects/:id/product-export";

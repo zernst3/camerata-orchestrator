@@ -51,7 +51,9 @@ pub mod app_server;
 pub mod arm;
 pub mod auto_fire;
 pub mod body_limit;
+mod chat_cache;
 mod chat_finding;
+mod chat_lookup;
 mod chat_review_context;
 pub mod checkpoint;
 pub mod checks;
@@ -295,6 +297,7 @@ pub mod workitems;
 pub mod workspace;
 
 mod routes;
+pub mod row_chats;
 pub use routes::*;
 
 use camerata_api_types::package_paths::{
@@ -364,6 +367,9 @@ pub struct AppState {
     /// The reviewer's edits, added findings, merges and splits, one file per project beside the
     /// decisions. An overlay on the sealed report; see [`crate::edits`].
     edits: crate::edits::EditStore,
+    /// The person's own chat conversations about rows, one file per project; see
+    /// [`crate::row_chats`].
+    row_chats: crate::row_chats::RowChatStore,
     /// The checks findings depend on ([`crate::checks`]), beside the decisions and edits.
     checks: crate::checks::CheckStore,
     /// The Engine Check's verdicts, one file per project beside the edits. Internal quality
@@ -431,6 +437,9 @@ pub struct AppState {
     /// folds into this; the `/api/usage` endpoint snapshots it for the cockpit's persistent
     /// usage meter. Provider-agnostic: keys off the vendor-neutral `LlmResponse` usage fields.
     pub usage_ledger: Arc<crate::usage_ledger::UsageLedger>,
+    /// What the chat sent lately, by digest, so its next request knows what the prompt cache
+    /// still holds ([`crate::chat_cache`]). In memory only.
+    pub(crate) chat_cache: crate::chat_cache::ChatCacheMemory,
     /// Optional append-only enforcement-catch ledger (SQLite). Captures every Layer-1
     /// gate deny, Layer-2 bounce, and floor audit catch for external SQL analytics
     /// (prevented-merges dataset). Write-only in app code; fail-soft: if it can't be
@@ -523,6 +532,7 @@ impl AppState {
             inspections: inspections.clone(),
             decisions: crate::decisions::DecisionStore::new(),
             edits: crate::edits::EditStore::new(),
+            row_chats: crate::row_chats::RowChatStore::new(),
             checks: crate::checks::CheckStore::new(),
             engine_check: crate::engine_check::EngineCheckStore::new()
                 .with_inspections(inspections),
@@ -546,6 +556,7 @@ impl AppState {
                 crate::feature_flags::FeatureFlags::default()
             },
             usage_ledger,
+            chat_cache: crate::chat_cache::ChatCacheMemory::default(),
             // Tests and in-process runs start without a ledger (no-op; fail-soft).
             enforcement_ledger: crate::enforcement_ledger::EnforcementLedger::none(),
             // Tests and in-process runs start without a governance log (no-op; fail-soft).
@@ -1566,6 +1577,7 @@ impl AppState {
         self.recheck_holds = crate::export_recheck::RecheckHoldStore::at(dir.join("recheck-holds"));
         // The reviewer's edits, beside the decisions. Not disposable either.
         self.edits = crate::edits::EditStore::at(dir.join("edits"));
+        self.row_chats = crate::row_chats::RowChatStore::at(dir.join("row-chats"));
         // The checks findings depend on, beside them. An older version that deletes a project
         // leaves its file here, so those go first.
         crate::checks::orphans::remove(dir);
@@ -2423,6 +2435,32 @@ fn router_listening_on(
         .route(
             "/api/projects/:id/chat/finding",
             get(chat_finding::finding_route),
+        )
+        // Find a name or open a piece of a file for the chat, at the commit the finding was seen in.
+        .route(
+            "/api/projects/:id/chat/look-up",
+            post(chat_lookup::look_up_route),
+        )
+        // The conversations about rows, kept on disk; no model call.
+        .route(
+            "/api/projects/:id/chats",
+            get(row_chats::routes::list_route),
+        )
+        .route(
+            "/api/projects/:id/chats/open",
+            get(row_chats::routes::open_route),
+        )
+        .route(
+            "/api/projects/:id/chats/ask",
+            post(row_chats::routes::ask_route),
+        )
+        .route(
+            "/api/projects/:id/chats/:chat_id/answer",
+            post(row_chats::routes::answer_route),
+        )
+        .route(
+            "/api/projects/:id/chats/:chat_id/delete",
+            post(row_chats::routes::delete_route),
         )
         // ── Feature flags ─────────────────────────────────────────────────────
         .route("/api/feature-flags", get(get_feature_flags))

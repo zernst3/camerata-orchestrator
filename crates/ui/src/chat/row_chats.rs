@@ -1,0 +1,305 @@
+//! The conversations about rows, as the chat holds them while it is open. Each row has its own;
+//! the general chat is apart from them ([`super::ChatBubble`]).
+//!
+//! The server keeps them on disk (`GET` and `POST /api/projects/:id/chats…`). What is held here
+//! is what is on the way: a question is addressed by its conversation and its own number, so an
+//! answer lands on the question it belongs to, whichever row is on screen when it comes.
+
+use camerata_api_types::row_chat::{
+    AskedRowChat, ChatId, ChatRow, ExchangeId, OpenedRowChat, RowAnswer, RowChat, RowPlace,
+};
+
+use super::{ChatHistoryTurn, FindingContext, SentPieces};
+
+pub(super) mod marks;
+pub(super) mod send;
+pub(super) mod view;
+pub(super) mod wire;
+
+/// One conversation of the open chat, for as long as it is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct TalkId(u64);
+
+/// One question of a conversation, for as long as the chat is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AskNo(u64);
+
+/// A question, its answer once it came, and what went wrong when it did not.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Asked {
+    pub no: AskNo,
+    /// `None` when the question could not be kept on disk.
+    pub kept: Option<ExchangeId>,
+    pub question: String,
+    /// The inspection the row was read from; blank until the server has said.
+    pub inspection: String,
+    pub answer: Option<RowAnswer>,
+    /// The answer is on its way.
+    pub waiting: bool,
+    /// What the person is told under it: why it has no answer, or that it could not be saved.
+    pub problem: Option<String>,
+}
+
+impl Asked {
+    /// Its answer never came, so it can be asked again.
+    pub(super) fn unanswered(&self) -> bool {
+        self.answer.is_none() && !self.waiting
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Talk {
+    pub no: TalkId,
+    pub project: String,
+    /// `None` until its first question is kept.
+    pub id: Option<ChatId>,
+    pub row: ChatRow,
+    pub place: RowPlace,
+    pub asked: Vec<Asked>,
+    /// What stands in the compose box while another conversation is on screen.
+    draft: String,
+}
+
+impl Talk {
+    pub(super) fn waiting(&self) -> bool {
+        self.asked.iter().any(|a| a.waiting)
+    }
+
+    /// The latest inspection has no such row: the conversation can be read and not gone on with.
+    pub(super) fn row_is_gone(&self) -> bool {
+        !self.asked.is_empty() && self.place.row.is_none()
+    }
+
+    /// The place after which the questions are about the row as it is now: the number of
+    /// questions that were asked on an earlier inspection.
+    pub(super) fn held_earlier(&self) -> usize {
+        let now = self.place.inspection.as_str();
+        let earlier = |a: &Asked| !a.inspection.is_empty() && a.inspection != now;
+        let last = self.asked.iter().rposition(earlier);
+        last.filter(|_| !now.is_empty()).map_or(0, |i| i + 1)
+    }
+
+    /// What goes with the next question: the answered ones.
+    pub(super) fn history(&self) -> Vec<ChatHistoryTurn> {
+        let turn = |role, content: &str| ChatHistoryTurn {
+            role,
+            content: content.to_string(),
+            summary: None,
+            project: Some(self.project.clone()),
+            sent: SentPieces::default(),
+        };
+        let row = FindingContext::of_row(&self.project, &self.row);
+        let answered = self
+            .asked
+            .iter()
+            .filter_map(|a| Some((a, a.answer.as_ref()?)));
+        answered
+            .flat_map(|(a, answer)| {
+                let reply = ChatHistoryTurn {
+                    summary: answer.summary.clone(),
+                    sent: SentPieces::new(Some(&row), answer.sent.clone()),
+                    ..turn("assistant", &answer.text)
+                };
+                [turn("user", &a.question), reply]
+            })
+            .collect()
+    }
+
+    /// Something of it is only here, not on disk.
+    fn only_here(&self) -> bool {
+        self.waiting() || self.asked.iter().any(|a| a.problem.is_some())
+    }
+}
+
+/// Every conversation held, and the one on screen (`None`: the general chat).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Desk {
+    next: u64,
+    talks: Vec<Talk>,
+    shown: Option<TalkId>,
+    general_draft: String,
+    /// What was on screen has been put by, and what comes next is not there yet.
+    parked: bool,
+}
+
+impl Desk {
+    fn number(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    pub(super) fn shown(&self) -> Option<&Talk> {
+        self.shown.and_then(|no| self.talk(no))
+    }
+
+    pub(super) fn talk(&self, no: TalkId) -> Option<&Talk> {
+        self.talks.iter().find(|t| t.no == no)
+    }
+
+    pub(super) fn talk_mut(&mut self, no: TalkId) -> Option<&mut Talk> {
+        self.talks.iter_mut().find(|t| t.no == no)
+    }
+
+    pub(super) fn asked_mut(&mut self, no: TalkId, ask: AskNo) -> Option<&mut Asked> {
+        let talk = self.talk_mut(no)?;
+        talk.asked.iter_mut().find(|a| a.no == ask)
+    }
+
+    /// Put by what is on screen with `draft`, what stands in its compose box. The answer is what
+    /// stands there until the next conversation is shown.
+    pub(super) fn park(&mut self, draft: String) -> String {
+        if self.parked {
+            return draft;
+        }
+        self.parked = true;
+        match self.shown.take().and_then(|no| self.talk_mut(no)) {
+            Some(leaving) => leaving.draft = draft,
+            None => self.general_draft = draft,
+        }
+        String::new()
+    }
+
+    /// Put `no` on screen (`None`: the general chat). `typed` is what was typed meanwhile; the
+    /// answer is what belongs in the compose box now.
+    pub(super) fn show(&mut self, no: Option<TalkId>, typed: String) -> String {
+        self.parked = false;
+        self.shown = no;
+        let kept = match no.and_then(|no| self.talk_mut(no)) {
+            Some(talk) => std::mem::take(&mut talk.draft),
+            None => std::mem::take(&mut self.general_draft),
+        };
+        if typed.is_empty() {
+            kept
+        } else {
+            typed
+        }
+    }
+
+    /// Put the general chat on screen. `draft` stays with the conversation left.
+    pub(super) fn show_general(&mut self, draft: String) -> String {
+        let typed = self.park(draft);
+        self.show(None, typed)
+    }
+
+    /// Hold what the server has for a row, on the conversation held for it already when something
+    /// of that one is only here.
+    pub(super) fn take_in(&mut self, project: &str, key: &str, opened: OpenedRowChat) -> TalkId {
+        let OpenedRowChat { chat, place } = opened;
+        let id = chat.as_ref().map(|c| c.id.clone());
+        let is_it = |t: &&mut Talk| {
+            let unnamed = t.id.is_none() && !t.asked.is_empty() && t.row.key == key;
+            t.project == project && ((id.is_some() && t.id == id) || unnamed)
+        };
+        let held = self.talks.iter_mut().filter(|t| t.only_here()).find(is_it);
+        if let Some(talk) = held {
+            talk.place = place;
+            return talk.no;
+        }
+        // Nothing was asked here yet, or it is read again: what stands in its compose box stays.
+        let is_same = |t: &Talk| {
+            let empty = t.asked.is_empty() && t.project == project && t.row.key == key;
+            empty || (id.is_some() && t.id == id)
+        };
+        let same = self.talks.iter().position(is_same);
+        let draft = same.map(|i| self.talks.remove(i).draft);
+        let no = TalkId(self.number());
+        let row = place.row.clone().or(chat.as_ref().map(|c| c.row.clone()));
+        let row = row.unwrap_or_else(|| ChatRow {
+            key: key.to_string(),
+            ..ChatRow::default()
+        });
+        let asked = chat.map(|c| self.read(c)).unwrap_or_default();
+        self.talks.push(Talk {
+            no,
+            project: project.to_string(),
+            id,
+            row,
+            place,
+            asked,
+            draft: draft.unwrap_or_default(),
+        });
+        no
+    }
+
+    fn read(&mut self, chat: RowChat) -> Vec<Asked> {
+        let mut asked = Vec::with_capacity(chat.exchanges.len());
+        for e in chat.exchanges {
+            asked.push(Asked {
+                no: AskNo(self.number()),
+                kept: Some(e.id),
+                question: e.question,
+                inspection: e.inspection,
+                answer: e.answer,
+                waiting: false,
+                problem: None,
+            });
+        }
+        asked
+    }
+
+    /// The same row with nothing asked yet. The one before it stays held while something of it is
+    /// only here.
+    pub(super) fn afresh(&mut self, no: TalkId) -> Option<TalkId> {
+        let mut talk = self.talk(no)?.clone();
+        talk.no = TalkId(self.number());
+        talk.id = None;
+        talk.asked.clear();
+        talk.place.earlier = None;
+        let fresh = talk.no;
+        self.talks.push(talk);
+        Some(fresh)
+    }
+
+    pub(super) fn drop_talk(&mut self, no: TalkId) {
+        self.talks.retain(|t| t.no != no);
+    }
+
+    /// A question is on its way. One asked again leaves its place.
+    pub(super) fn asking(
+        &mut self,
+        no: TalkId,
+        question: &str,
+        again: Option<AskNo>,
+    ) -> Option<AskNo> {
+        let ask = AskNo(self.number());
+        let talk = self.talk_mut(no)?;
+        talk.asked.retain(|a| Some(a.no) != again);
+        talk.asked.push(Asked {
+            no: ask,
+            kept: None,
+            question: question.to_string(),
+            inspection: String::new(),
+            answer: None,
+            waiting: true,
+            problem: None,
+        });
+        Some(ask)
+    }
+
+    /// The question is on disk, about the row as the latest inspection has it.
+    pub(super) fn is_kept(&mut self, no: TalkId, ask: AskNo, asked: &AskedRowChat) {
+        let Some(talk) = self.talk_mut(no) else {
+            return;
+        };
+        talk.id = Some(asked.chat.clone());
+        talk.row = asked.row.clone();
+        talk.place.row = Some(asked.row.clone());
+        talk.place.inspection.clone_from(&asked.inspection);
+        if let Some(a) = talk.asked.iter_mut().find(|a| a.no == ask) {
+            a.kept = Some(asked.exchange.clone());
+            a.inspection.clone_from(&asked.inspection);
+        }
+    }
+
+    /// Everything of the project that was open leaves the screen. Answers on their way are still
+    /// written to the questions they belong to.
+    pub(super) fn clear(&mut self) {
+        *self = Self {
+            next: self.next,
+            ..Self::default()
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests;

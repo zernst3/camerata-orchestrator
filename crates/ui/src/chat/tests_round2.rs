@@ -36,14 +36,13 @@ impl Rec {
 }
 
 impl ChatCaller for Rec {
-    async fn call(
-        &self,
-        model: &str,
-        system: &str,
-        prompt: &str,
-        _project_id: Option<&str>,
-        _history: Vec<ChatHistoryTurn>,
-    ) -> Result<ChatResp, String> {
+    async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String> {
+        let ChatAsk {
+            model,
+            system,
+            prompt,
+            ..
+        } = ask;
         self.calls.lock().unwrap().push((
             model.to_string(),
             system.to_string(),
@@ -64,6 +63,7 @@ impl ChatCaller for Rec {
         Ok(ChatResp {
             text,
             backend: String::new(),
+            ..ChatResp::default()
         })
     }
 }

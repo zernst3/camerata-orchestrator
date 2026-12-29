@@ -13,18 +13,18 @@ struct Measuring {
 }
 
 impl ChatCaller for Measuring {
-    async fn call(
-        &self,
-        _model: &str,
-        system: &str,
-        prompt: &str,
-        _project_id: Option<&str>,
-        history: Vec<ChatHistoryTurn>,
-    ) -> Result<ChatResp, String> {
+    async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String> {
+        let ChatAsk {
+            system,
+            prompt,
+            history,
+            ..
+        } = ask;
         if system.starts_with("You route questions") {
             return Ok(ChatResp {
                 text: "{\"pieces\":[]}".into(),
                 backend: String::new(),
+                ..ChatResp::default()
             });
         }
         let total = estimate_tokens(system)
@@ -37,6 +37,7 @@ impl ChatCaller for Measuring {
         Ok(ChatResp {
             text: "ok".into(),
             backend: String::new(),
+            ..ChatResp::default()
         })
     }
 }
@@ -54,6 +55,7 @@ async fn a_fifty_turn_chat_keeps_the_next_request_under_the_default_budget() {
             content: turn_text.clone(),
             summary: None,
             project: None,
+            sent: SentPieces::default(),
         })
         .collect();
     let caller = Measuring {

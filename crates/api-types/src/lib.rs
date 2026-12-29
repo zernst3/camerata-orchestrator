@@ -37,6 +37,8 @@
 //! - [`governance`] — Phase H3: a pure-serde mirror of
 //!   `camerata_persistence::GovernanceEvent`'s wire shape, for `GET /api/runs/:id/events`
 //!   and `GET /api/governance/events` (added for `camerata-client`).
+//! - [`row_chat`]: the conversations the chat keeps per review row, and what the server answers
+//!   about them (`/api/projects/:id/chats`).
 //! - [`feedback`] — the Product-Owner feedback loop's ingest contract: `DefectReport`
 //!   (and its `DefectSource`/`DefectKind`/`DefectSeverity`/`DefectStatus`/`DefectContext`
 //!   sub-shapes), for `POST /api/feedback`, `GET /api/projects/:id/feedback`, and
@@ -66,6 +68,9 @@
 //!   the code does not show) and the review of the app's main paths over it (#1674). A saved
 //!   format shared by the checks, the finder, the report and the review screen.
 //!
+//! - [`chat_look_up`]: what the chat may look up in the code of a finding, its limits for one
+//!   question and the request and response of the route.
+//!
 //! Every relocated module's origin re-exports everything below so existing call sites
 //! (`camerata_app_core::uow::X`, `crate::llm::LlmResponse`, etc.) resolve unchanged.
 
@@ -93,6 +98,7 @@ pub mod app_server;
 pub mod areas;
 pub mod audit;
 pub mod certificate_words;
+pub mod chat_look_up;
 pub mod checks;
 pub mod claude_cli;
 pub mod cost_checkpoint;
@@ -126,6 +132,7 @@ pub mod review;
 pub mod review_timing;
 pub mod review_view;
 pub mod rewrite_advisory;
+pub mod row_chat;
 pub mod run;
 pub mod run_figures;
 pub mod scheduler_entry;

@@ -3,10 +3,11 @@
 //! stub them.
 
 use super::*;
+use camerata_api_types::chat_look_up::{LookUpReq, LookedUp};
 use camerata_ui::app_folder::AppFolder;
 use camerata_ui_core::chat_router::{
-    choose_model, keyword_pick, parse_followup, parse_router_reply, router_prompt,
-    router_system_prompt, strip_followup, validate_chat_context_budget, FOLLOWUP_FETCH_CAP,
+    choose_model, keyword_pick, parse_followup, parse_router_reply, router_request, strip_followup,
+    strip_look_ups, validate_chat_context_budget, Assembled, FOLLOWUP_FETCH_CAP,
     FOLLOWUP_MAX_PIECES, ROUTER_TIMEOUT_SECS,
 };
 
@@ -67,31 +68,45 @@ pub(super) async fn fetch_router_settings() -> RouterSettings {
     }
 }
 
+/// What one model call sends.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ChatAsk<'a> {
+    pub model: &'a str,
+    /// The instructions and the context, stable text first.
+    pub system: &'a str,
+    /// Where the text every question repeats ends, and where the text a further question on the
+    /// same row repeats ends. `None` when the whole of `system` is the same each time.
+    pub ends: Option<(usize, usize)>,
+    /// The same question built on what the last answer was given (`continued_prompt`). The server
+    /// sends whichever costs less.
+    pub continued: Option<&'a Assembled>,
+    /// Nothing will ask with this text again, so it is not worth a cache write.
+    pub once: bool,
+    pub prompt: &'a str,
+    pub project_id: Option<&'a str>,
+    pub history: Vec<ChatHistoryTurn>,
+}
+
 /// One model call. The real one posts to `/api/chat`; tests stub it.
 pub(super) trait ChatCaller {
-    async fn call(
-        &self,
-        model: &str,
-        system: &str,
-        prompt: &str,
-        project_id: Option<&str>,
-        history: Vec<ChatHistoryTurn>,
-    ) -> Result<ChatResp, String>;
+    async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String>;
+
+    /// Look things up in the code of the row asked about. No model is called.
+    async fn look_up(&self, _project_id: &str, _req: &LookUpReq) -> Result<Vec<LookedUp>, String> {
+        Err("Nothing can be looked up here.".to_string())
+    }
 }
 
 /// The real caller: `POST /api/chat`.
 pub(super) struct HttpCaller(pub AppFolder);
 
 impl ChatCaller for HttpCaller {
-    async fn call(
-        &self,
-        model: &str,
-        system: &str,
-        prompt: &str,
-        project_id: Option<&str>,
-        history: Vec<ChatHistoryTurn>,
-    ) -> Result<ChatResp, String> {
-        send_chat(&self.0, prompt, model, system, project_id, history).await
+    async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String> {
+        send_chat(&self.0, ask).await
+    }
+
+    async fn look_up(&self, project_id: &str, req: &LookUpReq) -> Result<Vec<LookedUp>, String> {
+        super::look_up::send_look_up(&self.0, project_id, req).await
     }
 }
 
@@ -100,6 +115,8 @@ struct Routed {
     ids: Vec<String>,
     model: Option<String>,
     fell_back: bool,
+    /// What the call cost, when it said so.
+    cost_usd: Option<f64>,
 }
 
 /// Ask the router, or fall back to the keyword match when the call fails or the reply is unusable.
@@ -113,24 +130,34 @@ async fn route<C: ChatCaller>(
     let registry = ctx.registry();
     let client_allowed = ctx.client_allowed();
     let directory = registry.directory_for_budget(client_allowed, settings.budget);
+    let (system, prompt) = router_request(
+        allowed_models,
+        &directory,
+        &registry.question_directory(client_allowed, settings.budget),
+        question,
+    );
     // A router call that does not answer in time counts as a failed call.
     let reply = tokio::time::timeout(
         ROUTER_TIMEOUT,
-        caller.call(
-            &settings.router_model,
-            &router_system_prompt(allowed_models),
-            &router_prompt(&directory, &[], question),
-            ctx.project_id(),
-            Vec::new(),
-        ),
+        caller.call(ChatAsk {
+            model: &settings.router_model,
+            system: &system,
+            prompt: &prompt,
+            project_id: ctx.project_id(),
+            ..ChatAsk::default()
+        }),
     )
     .await;
+    // A reply that cannot be used was paid for all the same.
+    let mut cost_usd = None;
     if let Ok(Ok(r)) = reply {
+        cost_usd = r.cost_usd;
         if let Ok(pick) = parse_router_reply(&r.text, &registry) {
             return Routed {
                 ids: pick.piece_ids,
                 model: pick.model,
                 fell_back: false,
+                cost_usd,
             };
         }
     }
@@ -138,6 +165,7 @@ async fn route<C: ChatCaller>(
         ids: keyword_pick(&registry, question, client_allowed, 4),
         model: None,
         fell_back: true,
+        cost_usd,
     }
 }
 
@@ -196,9 +224,15 @@ pub(crate) struct ModelChoice {
     pub allowed_models: Vec<String>,
 }
 
-/// Run one chat turn: route, fetch only the picked pieces, answer, and fetch once more if the
-/// answering model asks. `header_override` is the model the operator picked in the chat header
-/// (always wins over the router's choice); `header_model` is the model used otherwise.
+/// Shown when the model asked for more than one question has and wrote nothing else.
+pub(crate) const ONLY_LOOK_UPS: &str =
+    "The assistant asked for more look-ups than one question has and gave no answer. Ask again \
+     about a smaller part.";
+
+/// Run one chat turn: route, fetch only the picked pieces, answer, fetch once more if the
+/// answering model asks and look up in the code of the row asked about, in a few rounds.
+/// `header_override` is the model the operator picked in the chat header (always wins over the
+/// router's choice); `header_model` is the model used otherwise.
 pub(super) async fn routed_turn<C: ChatCaller>(
     caller: &C,
     ctx: &ChatContext,
@@ -213,8 +247,8 @@ pub(super) async fn routed_turn<C: ChatCaller>(
     let records = super::turn_summary::history_to_records(&history);
     let whole_from = 2 * super::turn_summary::earlier_count(records.len());
     let history: Vec<ChatHistoryTurn> = history.into_iter().skip(whole_from).collect();
-    let ctx = &ctx.clone().with_turns(records);
-    let routed = route(caller, ctx, settings, &choice.allowed_models, question).await;
+    let mut ctx = ctx.clone().with_turns(records);
+    let routed = route(caller, &ctx, settings, &choice.allowed_models, question).await;
     let model = choose_model(
         choice
             .header_override
@@ -224,45 +258,105 @@ pub(super) async fn routed_turn<C: ChatCaller>(
         &choice.header_model,
     );
     let mut picked = routed.ids.clone();
-    let mut resp = {
-        let a = ctx.routed_prompt(&picked, question, settings.budget);
-        caller
-            .call(
-                &model,
-                &a.system,
-                question,
-                ctx.project_id(),
-                history.clone(),
-            )
-            .await
-            .map_err(|e| blame_for_refusal(e, question, &history, settings.budget))?
+    // What the last answer about this row was given, so a further question can build on it.
+    let sent = history
+        .last()
+        .map(|t| t.sent.with_row(ctx.finding.as_ref()))
+        .unwrap_or_default();
+    let answer = Answer {
+        caller,
+        budget: settings.budget,
+        model: &model,
+        question,
+        history: &history,
     };
-    for _ in 0..FOLLOWUP_FETCH_CAP {
-        let Some(more) = parse_followup(&resp.text, &ctx.registry()) else {
-            break;
+    let (mut resp, mut given) = answer.ask(&ctx, &picked, sent).await?;
+    let mut cost = routed.cost_usd.zip(resp.cost_usd).map(|(a, b)| a + b);
+    let mut fetches = FOLLOWUP_FETCH_CAP;
+    let mut rounds = super::look_up::Rounds::of(&ctx);
+    loop {
+        let registry = ctx.registry();
+        let more = if fetches > 0 {
+            parse_followup(&resp.text, &registry)
+        } else {
+            None
         };
-        // The cap counts pieces after a group or a source id expands, never ids.
-        let mut pieces = ctx
-            .registry()
-            .expand(&more.piece_ids, question, FOLLOWUP_MAX_PIECES);
-        pieces.truncate(FOLLOWUP_MAX_PIECES);
-        picked.extend(pieces);
-        let a = ctx.routed_prompt(&picked, question, settings.budget);
-        resp = caller
-            .call(
-                &model,
-                &a.system,
+        let looked_up = rounds.run(caller, &mut ctx, &model, &resp.text).await;
+        if more.is_none() && !looked_up {
+            break;
+        }
+        if let Some(more) = more {
+            fetches -= 1;
+            // The cap counts pieces after a group or a source id expands, never ids. What the
+            // model already has is not fetched again.
+            picked = registry.expand(&picked, question, 3);
+            picked.extend(registry.expand_more(
+                &more.piece_ids,
                 question,
-                ctx.project_id(),
-                history.clone(),
-            )
-            .await
-            .map_err(|e| blame_for_refusal(e, question, &history, settings.budget))?;
+                &given.included,
+                FOLLOWUP_MAX_PIECES,
+            ));
+        }
+        let sent = resp.sent.with_row(ctx.finding.as_ref());
+        (resp, given) = answer.ask(&ctx, &picked, sent).await?;
+        cost = cost.zip(resp.cost_usd).map(|(a, b)| a + b);
     }
-    // A second marker is not honored (the cap): it is removed from what the operator reads.
+    // A marker over the limits is not honored: it is removed from what the operator reads.
     resp.text = strip_followup(&resp.text);
+    if ctx.finding.as_ref().is_some_and(|f| f.code.is_open()) {
+        let text = strip_look_ups(&resp.text);
+        if text != resp.text && text.trim().is_empty() {
+            resp.text = ONLY_LOOK_UPS.to_string();
+        } else {
+            resp.text = text;
+        }
+    }
+    resp.looked_at = super::look_up::looked_at_for(&ctx, &resp.text, &given, cost);
     if routed.fell_back {
         resp.text = format!("{FALLBACK_NOTE}{}", resp.text);
     }
     Ok(resp)
+}
+
+/// One question's answering call, asked once and again after each fetch or round of look-ups.
+struct Answer<'a, C> {
+    caller: &'a C,
+    budget: u64,
+    model: &'a str,
+    question: &'a str,
+    history: &'a [ChatHistoryTurn],
+}
+
+impl<C: ChatCaller> Answer<'_, C> {
+    /// Ask with the `picked` pieces, offering to build on the pieces already `sent`. Returns the
+    /// reply, which names what a further question can build on, and what the model was given.
+    async fn ask(
+        &self,
+        ctx: &ChatContext,
+        picked: &[String],
+        sent: Vec<String>,
+    ) -> Result<(ChatResp, Assembled), String> {
+        let a = ctx.routed_prompt(picked, self.question, self.budget);
+        let continued = ctx.continued_prompt(&sent, picked, self.question, self.budget);
+        let mut resp = self
+            .caller
+            .call(ChatAsk {
+                model: self.model,
+                system: &a.system,
+                ends: Some((a.stable_end, a.shared_end)),
+                continued: continued.as_ref(),
+                once: false,
+                prompt: self.question,
+                project_id: ctx.project_id(),
+                history: self.history.to_vec(),
+            })
+            .await
+            .map_err(|e| blame_for_refusal(e, self.question, self.history, self.budget))?;
+        let given = match continued {
+            Some(c) if resp.continued => c,
+            _ => a,
+        };
+        resp.sent = SentPieces::new(ctx.finding.as_ref(), given.shared.clone());
+        Ok((resp, given))
+    }
 }

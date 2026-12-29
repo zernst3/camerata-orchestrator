@@ -157,6 +157,12 @@ impl FrameNonce {
         );
     }
 
+    /// The token of marks drawn before, handed back by the app. The caller has checked its form
+    /// ([`camerata_api_types::chat_look_up::is_mark`]) and checks the framed text for it.
+    pub(crate) fn from_mark(mark: &str) -> Self {
+        Self(mark.to_string())
+    }
+
     /// A fixed token, for tests that compare framed text byte for byte.
     #[cfg(test)]
     pub fn fixed(token: &str) -> Self {
