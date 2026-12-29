@@ -1162,22 +1162,45 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
 }
 
 /// Taking over an account is worse than being sent on, so a finding that names it beside a redirect
-/// keeps its severity, and a mild rating is still lifted to that of the redirect.
+/// keeps its severity. It is at least high, because the redirect then hands over what a sign-in gives.
 #[test]
 fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
-    for effect in [
-        "Anybody can set a new password for any member.",
-        "A stranger takes over the account of any user.",
-        "The same request sets a new password without the old one.",
-        "With the code a stranger can take over the account.",
-        "Taking over another user's account needs one more click.",
+    for (effect, at_least) in [
+        ("A stranger takes over the account of any user.", "high"),
+        (
+            "With the code a stranger can take over the account.",
+            "high",
+        ),
+        (
+            "Taking over another user's account needs one more click.",
+            "high",
+        ),
+        (
+            "Phishing is easy. The reset page also takes over the account of a member.",
+            "high",
+        ),
+        ("Phishing isn't needed to take over the account.", "high"),
+        (
+            "A phishing link sends the reset token to a stranger, who takes over the account.",
+            "high",
+        ),
+        (
+            "It helps phishing, and the reset route takes over the account.",
+            "high",
+        ),
+        // A new password is named beside many redirects, so this one only keeps the rating.
+        ("Anybody can set a new password for any member.", "medium"),
+        (
+            "The same request sets a new password without the old one.",
+            "medium",
+        ),
     ] {
         let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
         for (rated, expect) in [
             ("critical", "critical"),
             ("high", "high"),
-            ("medium", "medium"),
-            ("low", "medium"),
+            ("medium", at_least),
+            ("low", at_least),
         ] {
             let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-1", rated, &text);
             let out = apply_severity_ceiling_rule(f);
@@ -1195,6 +1218,45 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
     let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-3", "critical", &text);
     let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
     assert_eq!(out.severity, "medium");
+}
+
+/// A plain redirect helps phishing, and a finding often says where that can end. The visitor has to type
+/// the password first, so it stays a plain redirect.
+#[test]
+fn severity_ceiling_open_redirect_that_only_helps_phishing_stays_medium() {
+    for effect in [
+        "Attackers can use it for phishing to take over an account.",
+        "It helps a phishing page to take over the account.",
+        "An attacker can take over an account by phishing.",
+        "A fake sign-in page behind it can take over another user's account.",
+    ] {
+        let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
+        for rated in ["critical", "high", "medium", "low"] {
+            let f = finding_with_detail("AI-REDIRECT-AND-PHISHING-1", rated, &text);
+            let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+            assert_eq!(out.severity, "medium", "{rated}: {effect}");
+        }
+    }
+}
+
+/// A secret that goes along keeps a redirect's high rating, also without a verb for stealing it.
+#[test]
+fn severity_ceiling_open_redirect_keeps_high_for_a_secret() {
+    for (more, high) in [
+        ("It appends the sign-in code.", "high"),
+        ("The login ticket stands in the address.", "high"),
+        ("The one-time password goes along.", "high"),
+        ("It goes to `${next}?code=${code}`.", "high"),
+        ("It is used after the password page.", "medium"),
+        ("`return redirect(next, code=302)`", "medium"),
+    ] {
+        let text = format!("{OPEN_REDIRECT_TEXT} {more}");
+        for (rated, expect) in [("critical", high), ("high", high), ("medium", "medium")] {
+            let f = finding_with_detail("AI-REDIRECT-AND-SECRET-1", rated, &text);
+            let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+            assert_eq!(out.severity, expect, "{rated}: {more}");
+        }
+    }
 }
 
 /// OVER-RATING GUARD: a privileged/role check enforced only client-side (the observed
@@ -1536,6 +1598,72 @@ fn severity_floor_reads_a_full_compromise_in_every_form_of_its_verb() {
     let f = finding_with_detail("AI-RESET-2", "medium", one);
     let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
     assert_eq!(out.severity, "medium");
+}
+
+/// A sentence that denies a full compromise, or that only says where phishing can end, raises nothing.
+/// In doubt the words count.
+#[test]
+fn severity_floor_counts_a_full_compromise_only_where_it_is_claimed() {
+    let rated = |text: &str| {
+        let f = finding_with_detail("AI-RESET-4", "medium", text);
+        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
+    };
+    let raised: Vec<&str> = [
+        "PKCE prevents the recipient from taking over any account.",
+        "The page shows the name without taking over any account.",
+        "It does not allow an attacker to take over any account.",
+        "The sender cannot impersonate any user.",
+        "The code expires, so there is no account takeover.",
+        "The owner check stops a stranger from taking over any account.",
+        "It is an open redirect. A visitor can be phished, which leads to account takeover.",
+        "It is an open redirect. A fake sign-in page behind it can take over any account.",
+    ]
+    .into_iter()
+    .filter(|text| rated(text) != "medium")
+    .collect();
+    assert!(raised.is_empty(), "raised without a claim: {raised:#?}");
+    let lost: Vec<&str> = [
+        "Nothing prevents a stranger from taking over any account.",
+        "The check should prevent strangers from taking over any account.",
+        "The check doesn't stop anyone from taking over any account.",
+        "Without a check anyone can take over any account.",
+        "Without it an attacker takes over any account.",
+        "The request not only reads the list, it takes over any account.",
+        "It lacks the check that prevents strangers from taking over any account.",
+        "Only the browser prevents a member from taking over any account.",
+        "The page stops only members from taking over any account.",
+        "PKCE prevents the recipient from taking over any account unless the verifier leaks.",
+        "It can be chained with the open reset route to take over any account.",
+        "Without any phishing the sender can take over any account.",
+        "The sender does not read mail. The sender takes over any account.",
+        "There is no account takeover protection on the reset route.",
+        // Only a redirect leaves it at phishing.
+        "The victim opens a phishing mail and the reset route takes over any account.",
+    ]
+    .into_iter()
+    .filter(|text| !["high", "critical"].contains(&rated(text).as_str()))
+    .collect();
+    assert!(lost.is_empty(), "claimed and not raised: {lost:#?}");
+}
+
+/// The floor can make a finding critical above its rule's maximum. The bounds of the rule run after it
+/// and bring it back.
+#[tokio::test]
+async fn a_rules_maximum_holds_for_what_the_wording_floor_made_critical() {
+    let text = "Whoever sends the request takes over any account.";
+    for (rule, expect) in [
+        ("SEC-NO-OPEN-REDIRECT-1", "high"),
+        ("AI-RESET-5", "critical"),
+    ] {
+        let f = finding_with_detail(rule, "medium", text);
+        let mut rows = vec![apply_severity_ceiling_rule(
+            apply_severity_calibration_rule(f),
+        )];
+        assert_eq!(rows[0].severity, "critical", "{rule}");
+        let (corpus, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+        crate::severity_bounds::apply_scan_severity_bounds(&mut rows, Some(&corpus));
+        assert_eq!(rows[0].severity, expect, "{rule}");
+    }
 }
 
 /// Every row of a non-security corpus rule is left alone, whatever its message says.

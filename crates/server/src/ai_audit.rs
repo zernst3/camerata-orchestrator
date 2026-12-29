@@ -286,6 +286,7 @@ mod usage_meter;
 pub use usage_meter::*;
 mod digest_parse;
 pub use digest_parse::*;
+mod asserted_words;
 mod document_placeholder;
 mod severity_rules;
 pub use severity_rules::*;

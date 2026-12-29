@@ -88,7 +88,7 @@ pub(super) const FINDER_WRITE_OR_PERSONAL_DATA_PHRASES: &[&str] = &[
 
 /// The phrases in [`UNAUTHENTICATED_OR_FULL_COMPROMISE_PHRASES`] that assert a full compromise,
 /// not only a missing check.
-const FULL_COMPROMISE_PHRASES: &[&str] = &[
+pub(super) const FULL_COMPROMISE_PHRASES: &[&str] = &[
     "full account compromise",
     "full account takeover",
     "complete account takeover",
@@ -118,7 +118,7 @@ fn finder_unauthenticated_is_only_high(f: &Finding, text: &str) -> bool {
         && !FULL_COMPROMISE_PHRASES
             .iter()
             .chain(FINDER_WRITE_OR_PERSONAL_DATA_PHRASES)
-            .any(|p| contains_phrase_as_word(text, p))
+            .any(|p| counts_for_the_floor(text, p))
 }
 
 pub(super) const READ_VERBS: &[&str] = &[
@@ -249,52 +249,59 @@ pub(super) fn is_phrase_word_char(c: char) -> bool {
 ///
 /// Every phrase table is matched through here; none of them changed.
 pub(super) fn contains_phrase_as_word(text: &str, phrase: &str) -> bool {
-    if phrase.is_empty() {
+    !phrase.is_empty()
+        && text
+            .match_indices(phrase)
+            .any(|(start, _)| phrase_stands_at(text, start, phrase))
+}
+
+/// Whether the `phrase` found at `start` in `text` stands there as a word.
+pub(super) fn phrase_stands_at(text: &str, start: usize, phrase: &str) -> bool {
+    // Leading boundary: the character immediately before the match must not be a word
+    // character. This alone kills al`read`y / re`view` / allow`list` / `each` transfer /
+    // signed-u`rls`.
+    if text[..start]
+        .chars()
+        .next_back()
+        .is_some_and(is_phrase_word_char)
+    {
         return false;
     }
-    for (start, _) in text.match_indices(phrase) {
-        // Leading boundary: the character immediately before the match must not be a word
-        // character. This alone kills al`read`y / re`view` / allow`list` / `each` transfer /
-        // signed-u`rls`.
-        if text[..start]
-            .chars()
-            .next_back()
-            .is_some_and(is_phrase_word_char)
-        {
-            continue;
-        }
-        let rest = &text[start + phrase.len()..];
-        match rest.chars().next() {
-            // End of text, or a non-word character: an exact word match.
-            None => return true,
-            Some(c) if !is_phrase_word_char(c) => return true,
-            // Otherwise the match runs into more word characters. It still counts, but only
-            // when what follows is exactly one admitted inflection AND that inflection itself
-            // ends at a boundary — so `access` matches `accessed` but `password` does not
-            // match `passwordless`.
-            Some(_) => {
-                let admitted = PHRASE_INFLECTION_SUFFIXES
-                    .iter()
-                    .copied()
-                    .chain(phrase_admits_bare_d_suffix(phrase).then_some("d"))
-                    .any(|suffix| {
-                        rest.strip_prefix(suffix).is_some_and(|after| {
-                            after.chars().next().is_none_or(|c| !is_phrase_word_char(c))
-                        })
-                    });
-                if admitted {
-                    return true;
-                }
-            }
-        }
+    let rest = &text[start + phrase.len()..];
+    match rest.chars().next() {
+        // End of text, or a non-word character: an exact word match.
+        None => true,
+        Some(c) if !is_phrase_word_char(c) => true,
+        // Otherwise the match runs into more word characters. It still counts, but only
+        // when what follows is exactly one admitted inflection AND that inflection itself
+        // ends at a boundary — so `access` matches `accessed` but `password` does not
+        // match `passwordless`.
+        Some(_) => PHRASE_INFLECTION_SUFFIXES
+            .iter()
+            .copied()
+            .chain(phrase_admits_bare_d_suffix(phrase).then_some("d"))
+            .any(|suffix| {
+                rest.strip_prefix(suffix).is_some_and(|after| {
+                    after.chars().next().is_none_or(|c| !is_phrase_word_char(c))
+                })
+            }),
     }
-    false
+}
+
+/// Whether `phrase` in `text` counts for the severity floor. One on a full compromise has to be claimed,
+/// so a sentence that denies it raises nothing.
+fn counts_for_the_floor(text: &str, phrase: &str) -> bool {
+    if FULL_COMPROMISE_PHRASES.contains(&phrase) {
+        asserted_words::claims(text, phrase)
+    } else {
+        contains_phrase_as_word(text, phrase)
+    }
 }
 
 pub(super) fn mentions_unauthenticated_or_full_compromise(text: &str) -> bool {
     UNAUTHENTICATED_OR_FULL_COMPROMISE_PHRASES
         .iter()
-        .any(|p| contains_phrase_as_word(text, p))
+        .any(|p| counts_for_the_floor(text, p))
 }
 
 pub(super) fn mentions_authenticated_cross_tenant_read(text: &str) -> bool {
@@ -786,18 +793,7 @@ const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
     "authentication bypass",
     "bypasses authentication",
     "bypass authentication",
-    // Taking over an account. "Account takeover" counts for the severity floor already, so the
-    // ceiling never reaches a finding that says so.
-    "takes over the account",
-    "take over the account",
-    "taking over the account",
-    "taken over the account",
-    "takes over an account",
-    "take over an account",
-    "taking over an account",
-    "takes over another user's account",
-    "take over another user's account",
-    "taking over another user's account",
+    // Taking over an account is in `takes_over_an_account`.
     "sets a new password",
     "set a new password",
     "setting a new password",
@@ -805,6 +801,11 @@ const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
 
 /// Whether `text` names an effect beside an open redirect that is worse than the redirect.
 pub(super) fn mentions_worse_effect_than_a_redirect(text: &str) -> bool {
+    names_an_effect_worse_than_a_redirect(text) || asserted_words::takes_over_an_account(text)
+}
+
+/// The same without the words for a taken over account, which have to be claimed.
+pub(super) fn names_an_effect_worse_than_a_redirect(text: &str) -> bool {
     // Code follows the colon with no space, so this one is no word of its own.
     text.contains("javascript:")
         || WORSE_THAN_A_REDIRECT_PHRASES
@@ -1059,35 +1060,9 @@ fn severities_of_the_customers_rule(f: &Finding, rules: &[(String, String)]) -> 
         .collect()
 }
 
-/// Words that speak for more than a plain redirect: a sign-in code, a token or another secret goes
-/// along, the target runs as script, or the fault is none and only names a redirect. A space stands
-/// for a hyphen too. They count inside other words (`id_token`): one word too many leaves the
-/// severity too high and not too low.
+/// Words that speak for more than a plain redirect, beside those for a secret: the target runs as
+/// script, or the fault is none and only names a redirect. A space stands for a hyphen too.
 const MORE_THAN_A_PLAIN_REDIRECT: &[&str] = &[
-    "token",
-    "jwt",
-    "cookie",
-    "secret",
-    "ticket",
-    "credential",
-    "session id",
-    "`code`",
-    "code parameter",
-    "sign in code",
-    "signin code",
-    "login code",
-    "log in code",
-    "authorization code",
-    "authorisation code",
-    "auth code",
-    "one time code",
-    "verification code",
-    "passcode",
-    "magic link",
-    "sign in link",
-    "login link",
-    "reset link",
-    "invitation link",
     "window.location",
     "window.open",
     "document.location",
@@ -1107,43 +1082,20 @@ const MORE_THAN_A_PLAIN_REDIRECT: &[&str] = &[
     "redirect to the login",
 ];
 
-/// The short ones of these words count only where a word starts, because they stand inside others too
-/// ("footpath").
-const MORE_THAN_A_PLAIN_REDIRECT_SHORT: &[&str] = &["otp", "saml", "nonce"];
-
-/// Whether `text` says more than that a visitor is sent on: one of the words above, a credential or
+/// Whether `text` says more than that a visitor is sent on: one of the words above, a secret or
 /// personal data, a write, a full compromise or an effect of its own such as script.
 fn speaks_for_more_than_a_redirect(text: &str) -> bool {
     let spaced = text.replace('-', " ");
-    let starts_a_word = |w: &str| {
-        spaced
-            .match_indices(w)
-            .any(|(i, _)| !spaced[..i].ends_with(char::is_alphabetic))
-    };
     MORE_THAN_A_PLAIN_REDIRECT
         .iter()
         .any(|w| spaced.contains(w))
-        || MORE_THAN_A_PLAIN_REDIRECT_SHORT
-            .iter()
-            .any(|w| starts_a_word(w))
-        || sets_a_code(text)
+        || asserted_words::names_a_secret(text)
         || mentions_escalating_data_class(text)
-        || mentions_worse_effect_than_a_redirect(text)
-        || FULL_COMPROMISE_PHRASES
+        || names_an_effect_worse_than_a_redirect(text)
+        || asserted_words::takes_over_an_account(text)
+        || FINDER_WRITE_OR_PERSONAL_DATA_PHRASES
             .iter()
-            .chain(FINDER_WRITE_OR_PERSONAL_DATA_PHRASES)
             .any(|p| contains_phrase_as_word(text, p))
-}
-
-/// Whether `text` holds `code=` as a parameter. The status of the answer is none
-/// (`status_code=302`, `redirect(to, code=302)`).
-fn sets_a_code(text: &str) -> bool {
-    text.match_indices("code=").any(|(i, found)| {
-        let value = &text[i + found.len()..];
-        let digits = value.chars().take_while(char::is_ascii_digit).count();
-        let is_a_status = value.starts_with('3') && digits == 3;
-        !is_a_status && !text[..i].ends_with("status_")
-    })
 }
 
 /// Whether `text` rates something low ("a redirect is low", "low: help pages", "low severity") and
@@ -1326,7 +1278,12 @@ pub(super) fn apply_severity_ceiling_rule_inner(
     // R3 is for a finding with no rule of the library behind it (owner's decision of December 27,
     // 2026): such a rule's text rates the fault itself. Where R3 holds, it takes nothing away from a
     // finding that names a second, worse effect beside the redirect.
-    let redirect_target = if mentions_redirect_chained_to_credential_capture(&text) {
+    // A redirect that itself takes over an account hands over what a sign-in gives, so it is at least
+    // high. One that names a secret keeps a high rating.
+    let hands_a_secret_over = mentions_redirect_chained_to_credential_capture(&text)
+        || (asserted_words::names_a_secret(&text)
+            && severity_rank(&f.severity) > severity_rank("medium"));
+    let redirect_target = if hands_a_secret_over || asserted_words::takes_over_an_account(&text) {
         "high"
     } else {
         "medium"
