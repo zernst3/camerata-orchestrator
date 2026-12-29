@@ -36,6 +36,8 @@ pub(crate) struct Syntax<'s> {
     nodes: Vec<Raw>,
     line_starts: Vec<u32>,
     damaged: bool,
+    /// The parts the grammar could not read and where something may be missing for it.
+    breaks: Vec<(u32, u32)>,
 }
 
 impl<'s> Syntax<'s> {
@@ -101,6 +103,7 @@ impl<'s> Syntax<'s> {
             nodes,
             line_starts,
             damaged: tree.root_node().has_error(),
+            breaks: breaks(tree),
         }
     }
 
@@ -115,6 +118,14 @@ impl<'s> Syntax<'s> {
     /// Whether the grammar could not read some part of the file.
     pub(crate) fn damaged(&self) -> bool {
         self.damaged
+    }
+
+    /// Whether code around or inside the node may be missing, because the grammar could not read
+    /// a part of it.
+    pub(crate) fn is_broken(&self, id: NodeId) -> bool {
+        let raw = self.raw(id);
+        let mut breaks = self.breaks.iter();
+        breaks.any(|(start, end)| *start <= raw.end && raw.start <= *end)
     }
 
     fn raw(&self, id: NodeId) -> &Raw {
@@ -235,4 +246,30 @@ impl<'s> Syntax<'s> {
             })
         })
     }
+}
+
+/// What the grammar could not read, but for two things that take nothing away: a sign such as `&`
+/// in the text of a page, and the `!` it wants after the types of a tagged template.
+fn breaks(tree: &Tree) -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    let mut open = vec![tree.root_node()];
+    while let Some(node) = open.pop() {
+        if !node.has_error() && !node.is_missing() {
+            continue;
+        }
+        let is_text = node.is_error()
+            && node
+                .parent()
+                .is_some_and(|up| matches!(up.kind(), "jsx_element" | "jsx_fragment"));
+        if node.is_error() || node.is_missing() {
+            if !is_text && node.kind() != "!" {
+                let place = |byte| u32::try_from(byte).unwrap_or(u32::MAX);
+                found.push((place(node.start_byte()), place(node.end_byte())));
+            }
+            continue;
+        }
+        let mut cursor = node.walk();
+        open.extend(node.children(&mut cursor));
+    }
+    found
 }

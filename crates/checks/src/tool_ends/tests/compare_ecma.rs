@@ -68,6 +68,9 @@ pub(super) fn lines(found: &Compared) -> Vec<String> {
         .chain(held)
         .map(|(d, spelling)| {
             let what = match &d.kind {
+                Kind::NoSuchTool { instead } => {
+                    format!("no tool {} [{}]", d.tool, instead.as_deref().unwrap_or("-"))
+                }
                 Kind::NothingRuns { run_instead, .. } => {
                     format!(
                         "nothing runs {} [{}]",

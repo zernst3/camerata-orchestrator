@@ -19,13 +19,18 @@
 //! - [`dispatch`]: the code that picks what to run by the name.
 //! - [`reads`]: the fields the code for one tool reads.
 //! - [`needs`]: whether the code can do without a field, from what is done with the value.
+//! - [`makers`]: tools a library makes and runs, with both ends side by side.
+//! - [`sets`]: the names a model gets such tools under.
+//! - [`asked`]: names the code asks for that no tool has, and who answers a tool without code.
 //! - [`missing`]: the fields that are read only where another one is missing.
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
+mod asked;
 mod described;
 mod dispatch;
 mod flow;
 mod libraries;
+mod makers;
 mod missing;
 mod needs;
 mod objects;
@@ -33,12 +38,14 @@ mod parts;
 mod reads;
 mod roles;
 mod schema;
+mod sets;
 mod types;
 mod uses;
 
 use std::collections::HashSet;
 
 use self::roles::Roles;
+use self::sets::Sets;
 use super::form::{NotRead, ToolEnds};
 use crate::client_server::syntax::{is_ecma, Program};
 use crate::client_server::Place;
@@ -52,10 +59,21 @@ pub(super) fn reads(path: &str) -> bool {
 pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     let roles = Roles::new(&program);
-    let (mut ends, own) = described::read(&program);
-    let damaged: HashSet<_> = unread.keys().filter_map(|p| program.file_at(p)).collect();
+    let sets = Sets::new(&program);
+    let (mut ends, own) = described::read(&program, &sets);
+    // What takes nothing away from the code is no gap.
+    let gaps = unread.into_iter().filter(|(path, _)| {
+        let module = program.file_at(path).and_then(|file| program.module(file));
+        module.is_none_or(|m| m.tree.is_broken(m.tree.root()))
+    });
+    let unread: Vec<_> = gaps.collect();
+    let damaged: HashSet<_> = unread
+        .iter()
+        .filter_map(|(p, _)| program.file_at(p))
+        .collect();
     dispatch::read(&program, &roles, &own, &damaged, &mut ends);
-    libraries::read(&program, &mut ends);
+    libraries::read(&program, &sets, &mut ends);
+    asked::read(&program, &sets, &mut ends);
     ends.unread
         .extend(unread.into_iter().map(|(file, reason)| NotRead {
             place: Place::top(&file),

@@ -287,5 +287,33 @@ A name that gets several values counts with the fields of each value that can re
 **Open**
 
 - Fields inside a field are not compared: `filter.status` described and `args.filter.state` read stays silent.
-- "Can't tell" although the code shows it: `const { order_id, ...rest } = args`, and a tool of the provider (`web_search_preview`) beside a function in one list.
-- The `ai` package with `tool({ execute })` holds both ends in one object and is still named as not read. `@ai-sdk/openai` gets a second line, though it holds no tools.
+- "Can't tell" although the code shows it: a tool of the provider (`web_search_preview`) beside a function in one list.
+
+## 13. Until it is usable (from 2026-12-29)
+
+Measured on nine real open source apps of nine builders, called app 1 to app 9 here. In copies of eight of them 24 faults were planted: names, fields, required against optional, types, allowed values and tools nobody answers. Beside each one stands a correct place that looks like it.
+
+| | Before | After cause 1 |
+|---|---|---|
+| Tools described, all apps | 36 | 244 |
+| Tools whose two ends agree | 3 | 186 |
+| False reports on the unchanged apps | 0 | 0 |
+| "Can't tell" on the unchanged apps | 21 | 33 |
+| Planted faults reported for certain | 0 | 6 |
+| Planted faults with "can't tell" | 2 | 4 |
+| Planted faults without a word | 22 | 14 |
+
+**Cause 1: tools a library makes from both ends.** The makers are a table in `ecma/makers.rs`: the package `ai`, the agents package of OpenAI, the agent SDK of Anthropic, and what a server for the tool protocol registers. The library hands the arguments to the code first, so only fields and names can differ.
+
+- A tool has the name it stands under where the model gets it (`ecma/sets.rs`), through variables, files, spreads and functions that make it.
+- A name asked for beside the tools (`activeTools`, `toolChoice`, `hasToolCall`, `toolName === "x"`) must be one of them. This is certain only when the code shows all of them (`ecma/asked.rs`).
+- A tool without code is answered by its name in a page. Code that takes every call without asking for the name is "can't tell".
+- `schema.shape`, `{ ...rest }` of a schema, a union and a function that gives back one of several schemas are read.
+- A function that two tools share, each with another field, no longer gives the field of one to the other.
+- A spot the grammar can't read leaves only the tool open whose code holds it. A sign such as `&` in the text of a page is no such spot.
+
+**A field the model must give and no code reads** is understood on both ends, so it is no "can't tell". It has its own line now: "Worth knowing", or "Likely a fault" when the code reads other fields.
+
+**For the owner**
+
+- The two new kinds of line above go to the operator only. No sentence for clients changed.

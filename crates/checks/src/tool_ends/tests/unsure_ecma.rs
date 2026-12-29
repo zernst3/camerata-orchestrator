@@ -29,7 +29,11 @@ fn missing_is_certain(run: &str) {
 fn first_is_open(found: &Compared, part: &str) {
     assert!(found.differences.is_empty(), "{part}: {:#?}", found.lines());
     let said = found.lines();
-    let is_said = |l: &String| is_open(l) && l.contains("`get_order`") && l.contains(part);
+    let is_said = |l: &String| {
+        (is_open(l) || l.starts_with("Worth knowing"))
+            && l.contains("`get_order`")
+            && l.contains(part)
+    };
     assert!(said.iter().any(is_said), "{part}: {said:#?}");
 }
 
@@ -109,7 +113,6 @@ fn keys_the_app_adds_and_does_not_show_leave_the_fields_open() {
         "for (const key of KEYS) args[key] ??= 1; const full = args;",
         "let full = args; if (session.old) full = upgrade(session);",
         "const full = enrich(args, session);",
-        "const { orderId, ...full } = args;",
         "sign(args, session); const full = args;",
     ] {
         let run = format!(
@@ -344,11 +347,10 @@ fn a_service_is_held_against_its_own_code() {
 #[test]
 fn a_list_or_a_library_that_is_not_read_is_named() {
     for (source, part) in [
-        ("import { generateText } from \"ai\";\nexport const a = (p) => generateText({ prompt: p, tools: { now: make() } });", "`ai`"),
-        ("import { useChat } from \"@ai-sdk/react\";\nuseChat({ onToolCall });", "`@ai-sdk/react`"),
+        ("import { generateText } from \"ai\";\nexport const a = (p) => generateText({ prompt: p, tools: { now: make() } });", "a tool that the code does not show"),
         ("import { tool } from \"@langchain/core/tools\";\ntool(f, {});", "`@langchain/core`"),
-        ("import { Server } from \"@modelcontextprotocol/sdk/server/index.js\";\nnew Server({});", "`@modelcontextprotocol/sdk`"),
-        ("import { GoogleGenAI } from \"@google/genai\";\nnew GoogleGenAI({});", "`@google/genai`"),
+        ("import { Server } from \"@modelcontextprotocol/sdk/server/index.js\";\nnew Server({}).setRequestHandler(CallToolRequestSchema, run);", "`@modelcontextprotocol/sdk`"),
+        ("import { GoogleGenAI } from \"@google/genai\";\nnew GoogleGenAI({}).models.generateContent({ config: { tools: [now] } });", "`@google/genai`"),
         ("import { runAgent } from \"brand-new-agents\";\nrunAgent({ tools: [now] });", "`brand-new-agents`"),
         ("import Anthropic from \"@anthropic-ai/sdk\";\nimport list from \"./tools.json\";\nnew Anthropic().messages.create({ tools: list.map(convert) });", "list of tools"),
     ] {

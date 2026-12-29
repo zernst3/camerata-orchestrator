@@ -5,10 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use super::form::{Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure};
+use super::form::{Answer, Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure};
 use super::reasons::{
-    DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_HAVE_MORE, MAY_HOLD_CODE, NOTHING_SEEN,
-    SET_AT_TIMES, TWO_DESCRIPTIONS,
+    ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_HAVE_MORE, MAY_HOLD_CODE,
+    NOTHING_SEEN, NO_ANSWER, SET_AT_TIMES, TOOLS_NOT_SHOWN, TWO_DESCRIPTIONS,
 };
 use super::services::Services;
 use crate::client_server::Place;
@@ -32,6 +32,11 @@ pub enum Kind {
         has_default: bool,
         /// A described field the code does not read, when one is close.
         described_instead: Option<String>,
+    },
+    /// The code picks among the tools of a model by a name that none of them has.
+    NoSuchTool {
+        /// A tool of a close name, when there is one.
+        instead: Option<String>,
     },
 }
 
@@ -70,6 +75,9 @@ pub struct Compared {
     pub held: Vec<Difference>,
     /// "Can't tell".
     pub not_compared: Vec<NotCompared>,
+    /// Fields the model must give that the code never reads. Both ends were understood: what the
+    /// model writes there is lost, and nothing fails.
+    pub unread: Vec<NotCompared>,
     /// Parts of the repository that may hold tools and were not read.
     pub not_read: Vec<NotRead>,
     /// Leftovers that are no fault: a tool that is run and that no model is told about, a field
@@ -102,6 +110,7 @@ pub fn compare(ends: &ToolEnds) -> Compared {
             comparison.tool(tool);
         }
     }
+    comparison.asked();
     let mut found = comparison.found;
     let mut noted: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
     for run in ends.confirmed().flat_map(|d| &d.runs) {
@@ -125,6 +134,38 @@ pub fn compare(ends: &ToolEnds) -> Compared {
 }
 
 impl<'a> Comparison<'a> {
+    /// The names the code asks for that no tool beside them has.
+    fn asked(&mut self) {
+        for asked in &self.ends.asked {
+            let close = closest(&asked.name, asked.names.iter().map(String::as_str));
+            if asked.whole {
+                self.found.differences.push(Difference {
+                    tool: asked.name.clone(),
+                    kind: Kind::NoSuchTool {
+                        instead: close.map(str::to_string),
+                    },
+                    described: asked.tools.clone(),
+                    run: asked.place.clone(),
+                });
+                continue;
+            }
+            let reason = format!(
+                "the code asks for this name, and the tools the model gets are not all shown in {}",
+                spot(&asked.tools)
+            );
+            self.found.not_compared.push(NotCompared {
+                tool: asked.name.clone(),
+                place: asked.place.clone(),
+                reason,
+                is_likely: false,
+                stuck: Some(Unsure {
+                    place: asked.tools.clone(),
+                    reason: TOOLS_NOT_SHOWN.to_string(),
+                }),
+            });
+        }
+    }
+
     fn serves_both(&self, one: &Place, other: &Place) -> bool {
         self.services.may_serve(&one.file, &other.file)
             || self.services.may_serve(&other.file, &one.file)
@@ -164,6 +205,20 @@ impl<'a> Comparison<'a> {
             RunBy::Itself(Some(run)) => self.fields(tool, &[run]),
             RunBy::NotShown => {
                 self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
+            }
+            RunBy::Page(Answer::ByName(_)) => self.found.agree += 1,
+            RunBy::Page(answer) => {
+                let (reason, stuck) = match answer {
+                    Answer::ForAll(place) => (
+                        format!("{ANSWERS_ALL} in {}", spot(place)),
+                        Unsure {
+                            place: place.clone(),
+                            reason: ANSWERS_ALL.to_string(),
+                        },
+                    ),
+                    _ => (NO_ANSWER.to_string(), stuck(tool, NO_ANSWER)),
+                };
+                self.open(tool, reason, stuck);
             }
             RunBy::Itself(None) | RunBy::Elsewhere => {}
         }
@@ -350,6 +405,7 @@ impl<'a> Comparison<'a> {
         );
         let more = change.map_or_else(|| MAY_HAVE_MORE.to_string(), |c| said(&c.unsure));
         let mut is_silent = true;
+        let mut hidden: Vec<String> = Vec::new();
         let mut told = BTreeSet::new();
         let mut taken = BTreeSet::new();
         for run in runs {
@@ -389,8 +445,8 @@ impl<'a> Comparison<'a> {
                     let reason = format!("two descriptions with this name have different fields, and only one has `{field}`, which the code reads in {place}");
                     Some((reason, here(TWO_DESCRIPTIONS)))
                 } else if !same_name.iter().all(is_whole) {
-                    let reason = format!("{more}, and the code reads `{field}` in {place}");
-                    Some((reason, more_at.clone()))
+                    hidden.push(format!("`{field}` in {place}"));
+                    continue;
                 } else if read.need == Need::HandedOn && described_instead.is_none() {
                     let reason = format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}");
                     Some((reason, here(HANDED_ON)))
@@ -418,6 +474,10 @@ impl<'a> Comparison<'a> {
                 self.difference(difference, is_spelling);
             }
         }
+        if !hidden.is_empty() {
+            let reason = format!("{more}, and the code reads {}", hidden.join(", "));
+            self.open(tool, reason, more_at.clone());
+        }
         // The model must give it, so somebody wanted it. One description that asks for it is enough.
         let needed: BTreeSet<&String> = same_name
             .iter()
@@ -426,6 +486,7 @@ impl<'a> Comparison<'a> {
             .collect();
         // Code that reads nothing at all may only stand in for what runs the tool.
         let reads_any = runs.iter().any(|run| !run.reads.is_empty());
+        let mut lost: Vec<String> = Vec::new();
         for field in needed {
             let is_read = runs.iter().any(|run| run.reads.contains_key(field));
             let is_told = same_name
@@ -433,9 +494,22 @@ impl<'a> Comparison<'a> {
                 .all(|d| d.fields.needed.get(field) == Some(&true));
             if !is_read && (is_told || is_silent) && !taken.contains(field.as_str()) {
                 is_silent = false;
-                let run = spot(&runs[0].place);
-                self.leave(tool, format!("the model must give `{field}`, and the code that runs the tool in {run} never reads it"), reads_any, None);
+                lost.push(format!("`{field}`"));
             }
+        }
+        if !lost.is_empty() {
+            let run = spot(&runs[0].place);
+            self.found.unread.push(NotCompared {
+                tool: tool.name.clone(),
+                place: tool.place.clone(),
+                reason: format!(
+                    "the model must give {}, and the code that runs the tool in {run} never reads {}",
+                    lost.join(", "),
+                    if lost.len() == 1 { "it" } else { "them" }
+                ),
+                is_likely: reads_any,
+                stuck: None,
+            });
         }
         if is_silent && same_name.iter().all(is_whole) {
             self.found.agree += 1;
@@ -548,6 +622,12 @@ fn sentence(difference: &Difference) -> String {
             });
             format!("`{tool}` {needs} `{field}` in {run}. Its description in {described} has no such field{instead}.")
         }
+        Kind::NoSuchTool { instead } => {
+            let instead = instead
+                .as_ref()
+                .map_or(String::new(), |name| format!(", but `{name}`"));
+            format!("The code asks for a tool `{tool}` in {run}. The model gets no tool of that name in {described}{instead}.")
+        }
     }
 }
 
@@ -561,8 +641,9 @@ impl Compared {
                 sentence(d)
             )
         });
-        let (likely, open): (Vec<_>, Vec<_>) = self.not_compared.iter().partition(|n| n.is_likely);
-        let likely = likely.into_iter().map(|n| {
+        let doubts = self.not_compared.iter().chain(&self.unread);
+        let likely = doubts.filter(|n| n.is_likely);
+        let likely = likely.map(|n| {
             format!(
                 "Likely a fault, for a person to check: `{}` ({}): {}.",
                 n.tool,
@@ -570,7 +651,15 @@ impl Compared {
                 n.reason
             )
         });
-        let open = open.into_iter().map(|n| {
+        let unread = self.unread.iter().filter(|n| !n.is_likely).map(|n| {
+            format!(
+                "Worth knowing about `{}` ({}): {}.",
+                n.tool,
+                spot(&n.place),
+                n.reason
+            )
+        });
+        let open = self.not_compared.iter().filter(|n| !n.is_likely).map(|n| {
             format!(
                 "Can't tell whether both ends of `{}` ({}) say the same: {}.",
                 n.tool,
@@ -587,6 +676,7 @@ impl Compared {
             .map(sentence)
             .chain(held)
             .chain(likely)
+            .chain(unread)
             .chain(open)
             .chain(not_read)
             .collect()

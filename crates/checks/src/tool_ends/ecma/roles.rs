@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::objects::{members, object};
+use super::objects::{members, object, pattern_of_rest};
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
@@ -363,7 +363,7 @@ impl<'p, 's> Roles<'p, 's> {
             Binding::Other if tree.is(key.0, "for_in_statement") => {
                 self.loop_variable(module, here(key.0), name)
             }
-            _ => None,
+            _ => self.rest(module, at),
         };
         // `let args; try { args = JSON.parse(...) } catch { ... }`.
         let given: Vec<(NodeId, NodeId)> = module
@@ -415,6 +415,51 @@ impl<'p, 's> Roles<'p, 's> {
         let writes: Vec<_> = writes.iter().map(|w| (w.node, &w.keys)).collect();
         added.settle(&reached, &renewed, &writes);
         Some(Role::Args(added))
+    }
+
+    /// `rest` in `const { id, ...rest } = args` and in `({ id, ...rest }) => ...`: the arguments.
+    fn rest(&self, module: &Module<'s>, name: At) -> Option<Role<'s>> {
+        let tree = &module.tree;
+        let here = |node| At { node, ..name };
+        let pattern = pattern_of_rest(module, name.node)?;
+        let up = tree.parent(pattern);
+        let role = if tree.is(up, "variable_declarator") {
+            self.of(here(tree.child(up, "value")?))?
+        } else {
+            let function = module.function_of(pattern)?;
+            let index = (0..MAX_DEPTH).find(|index| {
+                parameter_name(module, function, *index).is_some_and(|(_, own)| own == pattern)
+            })?;
+            let whole = Param {
+                function,
+                index,
+                path: Vec::new(),
+                default: None,
+            };
+            self.param(module, name, &whole, "")?
+        };
+        match role {
+            Role::Args(added) => Some(Role::Args(added)),
+            Role::Checked(_) => Some(Role::Args(Added::default())),
+            _ => None,
+        }
+    }
+
+    /// Whether a pattern takes the arguments apart without hiding what is left over.
+    pub(super) fn shows_rest(&self, module: &Module<'s>, pattern: At) -> bool {
+        let tree = &module.tree;
+        tree.subtree(pattern.node)
+            .all(|node| match tree.kind(node) {
+                "computed_property_name" => false,
+                "rest_pattern" => tree.children(node).next().is_some_and(|name| {
+                    self.of(At {
+                        node: name,
+                        ..pattern
+                    })
+                    .is_some()
+                }),
+                _ => true,
+            })
     }
 
     /// Where code writes to the object `name` holds: `args.userId = ...`,
@@ -600,7 +645,8 @@ impl<'p, 's> Roles<'p, 's> {
     }
 
     /// What the code that calls the function gives this parameter. Keys that any of the callers
-    /// adds to the arguments count as added.
+    /// adds to the arguments count as added. When one gives a field and another gives something
+    /// else, what the function reads belongs to neither of them.
     fn given_by_callers(&self, function: At, param: &Param<'s>) -> Option<Role<'s>> {
         let mut found: Option<Role<'s>> = None;
         for call in self.callers_of(function) {
@@ -637,6 +683,12 @@ impl<'p, 's> Roles<'p, 's> {
                     Some(Role::Args(all))
                 }
                 (None, role) => role,
+                (Some(one), Some(other))
+                    if one != other
+                        && [&one, &other].iter().any(|r| matches!(r, Role::Field(..))) =>
+                {
+                    return None;
+                }
                 (found, _) => found,
             };
         }

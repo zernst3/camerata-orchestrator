@@ -153,8 +153,6 @@ pub(super) fn of_provider(kind: &str) -> Option<OfProvider> {
 /// Packages that describe or run tools in a way no reader takes. One that is not listed is named
 /// once a call gives it `tools`.
 const NOT_READ: &[&str] = &[
-    "ai",
-    "@ai-sdk",
     "@langchain",
     "langchain",
     "langchain_core",
@@ -168,7 +166,6 @@ const NOT_READ: &[&str] = &[
     "google.genai",
     "google.generativeai",
     "@aws-sdk/client-bedrock-runtime",
-    "@openai/agents",
     "agents",
     "pydantic_ai",
     "llama_index",
@@ -199,12 +196,33 @@ pub(super) fn package(path: &str, from: usize) -> &str {
     &path[..end.unwrap_or(path.len())]
 }
 
+/// Whether a file that uses a package no reader takes may describe or run tools with it. Such
+/// packages do much else, and what a server registers by its name is read.
+pub(super) fn may_hold_tools(library: &str, text: &str) -> bool {
+    if library.starts_with("@modelcontextprotocol") {
+        let ways = [
+            "setRequestHandler",
+            "callTool",
+            "listTools",
+            "registerAppTool",
+        ];
+        return ways.iter().any(|way| text.contains(way));
+    }
+    text.contains("tool") || text.contains("Tool")
+}
+
 /// Whether a package is one of the SDKs that are read, by the path of a module.
 pub(super) fn is_sdk(path: &str) -> bool {
-    matches!(
-        package(path, 0),
-        "openai" | "anthropic" | "@anthropic-ai/sdk"
-    )
+    let package = package(path, 0);
+    matches!(package, "openai" | "anthropic" | "@anthropic-ai/sdk")
+        || package.starts_with("@openai/agents")
+        || gives_by_name(package)
+}
+
+/// Whether a package takes the tools of a model as an object, each under its name.
+pub(super) fn gives_by_name(path: &str) -> bool {
+    let package = package(path, 0);
+    package == "ai" || package.starts_with("@ai-sdk/")
 }
 
 #[cfg(test)]
@@ -214,8 +232,8 @@ mod tests {
     #[test]
     fn a_package_is_named_without_its_modules() {
         for (path, name) in [
-            ("ai", Some("ai")),
-            ("ai/react", Some("ai")),
+            ("mcp", Some("mcp")),
+            ("ai", None),
             ("airtable", None),
             ("@langchain/core/tools", Some("@langchain/core")),
             ("langchain_core.tools", Some("langchain_core")),
@@ -228,7 +246,10 @@ mod tests {
         assert!(
             is_sdk("openai/helpers/zod")
                 && is_sdk("@anthropic-ai/sdk")
-                && !is_sdk("@openai/agents")
+                && is_sdk("@openai/agents/realtime")
+                && is_sdk("ai")
+                && !gives_by_name("openai")
+                && !is_sdk("airtable")
         );
     }
 

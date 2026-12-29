@@ -11,6 +11,7 @@ mod described_ecma;
 mod described_python;
 mod given;
 mod joins;
+mod library_ecma;
 mod many;
 mod order;
 mod run_ecma;
@@ -78,6 +79,7 @@ pub(super) fn described(ends: &ToolEnds) -> Vec<String> {
                 RunBy::Itself(Some(run)) => format!("itself({})", reads(run)),
                 RunBy::NotShown => "?".to_string(),
                 RunBy::Elsewhere => "elsewhere".to_string(),
+                RunBy::Page(_) => "a page".to_string(),
             };
             format!("{}({}) by {by}", tool.name, fields.join(", "))
         })

@@ -156,12 +156,13 @@ impl<'s> Runner<'_, '_, '_, 's> {
         if !found.seen.insert(owner) {
             return;
         }
-        if self.damaged.contains(&owner.file) {
-            self.lose(found, owner, DAMAGED);
-        }
         let Some(module) = self.program().module(owner.file) else {
+            self.lose(found, owner, DAMAGED);
             return;
         };
+        if self.damaged.contains(&owner.file) && module.tree.is_broken(owner.node) {
+            self.lose(found, owner, DAMAGED);
+        }
         let nodes = self.nodes_of(owner.file);
         for at in nodes.get(&owner).into_iter().flatten() {
             let names = self.flow.names(*at);

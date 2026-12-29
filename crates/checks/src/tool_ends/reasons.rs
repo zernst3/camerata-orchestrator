@@ -82,4 +82,10 @@ pub(super) fn tools_of(library: &str) -> String {
     format!("tools given to a model through `{library}`")
 }
 
+/// A tool without code of its own.
+pub(super) const ANSWERS_ALL: &str =
+    "it holds no code, and the code takes the calls of every tool without asking for its name";
+pub(super) const NO_ANSWER: &str = "it holds no code, and no code is seen that answers its call";
+
 pub(super) const TOOLS_NOT_SHOWN: &str = "a list of tools that the code does not show";
+pub(super) const TOOL_NOT_SHOWN: &str = "a tool that the code does not show";

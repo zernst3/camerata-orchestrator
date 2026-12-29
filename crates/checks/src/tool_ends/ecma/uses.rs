@@ -68,13 +68,18 @@ pub(super) struct Uses<'f, 'a, 'p, 's> {
 }
 
 /// The files that handle tool calls: those with a word of a library, and those with a function
-/// that gets a part of one.
-pub(super) fn files(program: &Program<'_>, roles: &Roles<'_, '_>) -> BTreeSet<FileId> {
+/// that gets a part of one. `own`: those with the code of a tool that a library runs.
+pub(super) fn files(
+    program: &Program<'_>,
+    roles: &Roles<'_, '_>,
+    own: &[FileId],
+) -> BTreeSet<FileId> {
     let has_words = |module: &Module<'_>| may_handle_calls(module.tree.text(module.tree.root()));
     let mut open: Vec<FileId> = program
         .files()
         .filter(|(_, module)| has_words(module))
         .map(|(file, _)| file)
+        .chain(own.iter().copied())
         .collect();
     let mut found = BTreeSet::new();
     while let Some(file) = open.pop() {
@@ -503,11 +508,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
     fn named(&self, module: &Module<'s>, name: At, what: What, held: bool, left: usize) -> Fate {
         let tree = &module.tree;
         if tree.is(name.node, "object_pattern") {
-            let hides = tree
-                .subtree(name.node)
-                .any(|n| matches!(tree.kind(n), "rest_pattern" | "computed_property_name"));
             return match what {
-                What::Whole if hides => Loose(KEYS_READ.to_string()),
+                What::Whole if !self.flow.roles.shows_rest(module, name) => {
+                    Loose(KEYS_READ.to_string())
+                }
                 What::Calls => Loose(what.is_used()),
                 _ => Understood,
             };

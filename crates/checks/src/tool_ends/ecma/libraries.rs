@@ -3,18 +3,20 @@
 
 use std::collections::BTreeSet;
 
+use super::needs::is_log;
 use super::objects::{constant, members, object};
+use super::sets::Sets;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::form::{NotRead, ToolEnds};
-use crate::tool_ends::reasons::{tools_of, TOOLS_NOT_SHOWN};
-use crate::tool_ends::words::{is_sdk, not_read, package};
+use crate::tool_ends::reasons::{tools_of, TOOLS_NOT_SHOWN, TOOL_NOT_SHOWN};
+use crate::tool_ends::words::{gives_by_name, is_sdk, may_hold_tools, not_read, package};
 
 /// Calls inside one another that are looked through for the list they work on.
-const MAX_INNER: usize = 6;
+pub(super) const MAX_INNER: usize = 6;
 
-pub(super) fn read(program: &Program<'_>, ends: &mut ToolEnds) {
+pub(super) fn read(program: &Program<'_>, sets: &Sets<'_, '_>, ends: &mut ToolEnds) {
     let mut named = BTreeSet::new();
     let mut unread = Vec::new();
     for (file, module) in program.files() {
@@ -38,7 +40,8 @@ pub(super) fn read(program: &Program<'_>, ends: &mut ToolEnds) {
             if program.import(file, specifier).is_some() {
                 continue;
             }
-            if let Some(library) = not_read(specifier) {
+            let library = not_read(specifier);
+            if let Some(library) = library.filter(|l| may_hold_tools(l, tree.text(tree.root()))) {
                 if named.insert(library.to_string()) {
                     unread.push((At { file, node }, tools_of(library)));
                 }
@@ -47,7 +50,7 @@ pub(super) fn read(program: &Program<'_>, ends: &mut ToolEnds) {
         for call in tree.subtree(tree.root()) {
             if matches!(tree.kind(call), "call_expression" | "new_expression") {
                 let call = At { file, node: call };
-                given(program, call, &mut named, &mut unread, ends);
+                given(program, sets, call, &mut named, &mut unread, ends);
             }
         }
     }
@@ -62,6 +65,7 @@ pub(super) fn read(program: &Program<'_>, ends: &mut ToolEnds) {
 /// A call that is given `tools`.
 fn given(
     program: &Program<'_>,
+    sets: &Sets<'_, '_>,
     call: At,
     named: &mut BTreeSet<String>,
     unread: &mut Vec<(At, String)>,
@@ -70,7 +74,6 @@ fn given(
     let Some(module) = program.module(call.file) else {
         return;
     };
-    let tree = &module.tree;
     let here = |node| At { node, ..call };
     let options = module.arguments(call.node).into_iter().find_map(|node| {
         let options = object(program, here(node))?;
@@ -80,10 +83,12 @@ fn given(
     let Some(tools) = options else {
         return;
     };
-    let callee = tree
-        .child(call.node, "function")
-        .or_else(|| tree.child(call.node, "constructor"));
-    let library = callee.and_then(|callee| library_of(program, here(callee), MAX_INNER));
+    let callee = callee_of(program, call);
+    if callee.is_some_and(|c| keeps_only(module.tree.text(c.node))) {
+        return;
+    }
+    let library = callee.and_then(|c| library_of(program, c, MAX_INNER));
+    let is_by_name = library.as_ref().is_some_and(|l| gives_by_name(l));
     if let Some(library) = library.filter(|l| !is_sdk(l)) {
         if named.insert(library.clone()) {
             unread.push((call, tools_of(&library)));
@@ -95,13 +100,43 @@ fn given(
         return;
     }
     ends.asks.insert(program.path(call.file).to_string());
-    if !is_shown(program, tools, ends) {
+    let is_shown = if is_by_name {
+        let set = sets.of(tools);
+        for tool in set.tools {
+            if !is_known(program, tool, MAX_INNER, ends) {
+                unread.push((tool, TOOL_NOT_SHOWN.to_string()));
+            }
+        }
+        set.whole
+    } else {
+        is_shown(program, tools, ends)
+    };
+    if !is_shown {
         unread.push((tools, TOOLS_NOT_SHOWN.to_string()));
     }
 }
 
+/// Whether a callee, as written, only writes something down or keeps it: `logger.info(...)`,
+/// `byUser.set(...)`.
+fn keeps_only(callee: &str) -> bool {
+    let is_kept = callee.contains('.') && matches!(callee.rsplit('.').next(), Some("set" | "push"));
+    is_kept || is_log(callee)
+}
+
+/// What a call or a `new` calls.
+pub(super) fn callee_of(program: &Program<'_>, call: At) -> Option<At> {
+    let tree = &program.module(call.file)?.tree;
+    let callee = tree
+        .child(call.node, "function")
+        .or_else(|| tree.child(call.node, "constructor"))?;
+    Some(At {
+        node: callee,
+        ..call
+    })
+}
+
 /// The package behind what is called: `client.chat.create` where `client` is `new X()`.
-fn library_of(program: &Program<'_>, callee: At, left: usize) -> Option<String> {
+pub(super) fn library_of(program: &Program<'_>, callee: At, left: usize) -> Option<String> {
     let left = left.checked_sub(1)?;
     match program.value(callee) {
         // A path that leads to no file is no package.
@@ -151,6 +186,40 @@ fn is_shown(program: &Program<'_>, tools: At, ends: &ToolEnds) -> bool {
         // The lists the callers write are read where they stand.
         Value::Param(..) => true,
         Value::Absent => true,
+        _ => false,
+    }
+}
+
+/// Whether what stands under a name is a tool that is described here, or one a package brings with
+/// both its ends.
+fn is_known(program: &Program<'_>, tool: At, left: usize, ends: &ToolEnds) -> bool {
+    let Some(left) = left.checked_sub(1) else {
+        return false;
+    };
+    match program.value(tool) {
+        Value::Code(code) => {
+            if holds_tools(program, code, MAX_INNER, ends) {
+                return true;
+            }
+            if let Some(function) = program.callee(code) {
+                let returns = program.returns(function);
+                return returns
+                    .iter()
+                    .any(|one| is_known(program, *one, left, ends));
+            }
+            let tree = program.module(code.file).map(|m| &m.tree);
+            let sides = tree.filter(|t| t.is(code.node, "ternary_expression"));
+            if let Some(tree) = sides {
+                return ["consequence", "alternative"].iter().all(|field| {
+                    tree.child(code.node, field)
+                        .is_some_and(|node| is_known(program, At { node, ..code }, left, ends))
+                });
+            }
+            callee_of(program, code).is_some_and(|c| library_of(program, c, MAX_INNER).is_some())
+        }
+        Value::Outside(outside) => !outside.specifier.starts_with(['.', '~', '#', '/']),
+        Value::Param(..) | Value::Absent => true,
+        Value::Global(path) => path == ["undefined"],
         _ => false,
     }
 }

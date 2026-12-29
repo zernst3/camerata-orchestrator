@@ -249,6 +249,7 @@ fn tools(view: &RepoView<'_>, folder: &Folder) -> Counts {
         certain: found.differences.len(),
         held: found.held.len(),
         no_other_end,
+        extra: BTreeMap::from([("tools with fields nobody reads", found.unread.len())]),
         ..Counts::default()
     };
     for open in &found.not_compared {

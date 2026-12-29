@@ -44,6 +44,30 @@ pub enum RunBy {
     CodeForProvider,
     /// Not the product: the provider.
     Elsewhere,
+    /// It holds no code, so whoever gets the call answers it: a page, as a rule.
+    Page(Answer),
+}
+
+/// Who answers the call of a tool that no code runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// The code asks for its name there.
+    ByName(Place),
+    /// The code there takes every call, whatever its name.
+    ForAll(Place),
+    NotSeen,
+}
+
+/// A name the code asks for among the tools it gives a model beside it, which none of them has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub name: String,
+    pub place: Place,
+    /// Where the tools are given to the model, and what they are called.
+    pub tools: Place,
+    pub names: BTreeSet<String>,
+    /// False when the code does not show all of them.
+    pub whole: bool,
 }
 
 /// One tool as the model is told about it.
@@ -170,6 +194,7 @@ pub struct ToolEnds {
     /// Files that give tools to a model.
     pub asks: BTreeSet<String>,
     pub unread: Vec<NotRead>,
+    pub asked: Vec<Asked>,
 }
 
 impl ToolEnds {
@@ -189,6 +214,7 @@ impl ToolEnds {
         self.links.extend(other.links);
         self.asks.extend(other.asks);
         self.unread.extend(other.unread);
+        self.asked.extend(other.asked);
     }
 
     /// The code that picks by name and does something with the arguments, so it runs tools.

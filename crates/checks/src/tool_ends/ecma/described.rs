@@ -2,12 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::makers::{self, Code, Made, Schema};
 use super::objects::{code_of, constant, members, object, Members};
 use super::parts;
 use super::schema::{fields, is_schema};
+use super::sets::Sets;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::client_server::Place;
-use crate::tool_ends::form::{Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList};
+use crate::tool_ends::form::{
+    Answer, Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList,
+};
 use crate::tool_ends::words::{of_provider, OfProvider};
 
 /// Lists followed into one another.
@@ -30,24 +34,32 @@ pub(super) struct Own<'s> {
     /// The key it stands under.
     pub(super) key: &'s str,
     pub(super) at: At,
+    /// A library runs it and hands it the arguments first. Otherwise a call in the code says what
+    /// it gets.
+    pub(super) by_library: bool,
 }
 
 struct Reader<'p, 's> {
     program: &'p Program<'s>,
+    sets: &'p Sets<'p, 's>,
     ends: ToolEnds,
     own: Vec<Own<'s>>,
     /// The tool written at each place, so one in two lists is one tool.
     known: HashMap<At, usize>,
+    /// Those a library runs. It gets them as they are.
+    made: HashSet<At>,
     not_shown: HashSet<At>,
 }
 
 /// The tools and the lists. What the code beside a description reads is filled in later.
-pub(super) fn read<'s>(program: &Program<'s>) -> (ToolEnds, Vec<Own<'s>>) {
+pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> (ToolEnds, Vec<Own<'s>>) {
     let mut reader = Reader {
         program,
+        sets,
         ends: ToolEnds::default(),
         own: Vec::new(),
         known: HashMap::new(),
+        made: HashSet::new(),
         not_shown: HashSet::new(),
     };
     for (file, module) in program.files() {
@@ -57,16 +69,25 @@ pub(super) fn read<'s>(program: &Program<'s>) -> (ToolEnds, Vec<Own<'s>>) {
                 "array" => reader.list(at),
                 // A tool that stands in no list the code writes out.
                 "object" if !is_given_to_a_package(program, at) => {
-                    reader.element(at);
+                    if matches!(reader.element(at), Element::Other) {
+                        reader.plain(at);
+                    }
                 }
                 "call_expression" if helper(program, at).is_some() => {
                     reader.element(at);
+                }
+                "call_expression" => {
+                    if let Some(made) = makers::made(program, at) {
+                        reader.made(at, made);
+                    }
                 }
                 _ => {}
             }
         }
     }
-    parts::read(program, &reader.known, &mut reader.ends.described);
+    let mut written = reader.known.clone();
+    written.retain(|at, _| !reader.made.contains(at));
+    parts::read(program, &written, &mut reader.ends.described);
     (reader.ends, reader.own)
 }
 
@@ -218,6 +239,7 @@ impl<'s> Reader<'_, 's> {
                     tool: self.ends.described.len(),
                     key,
                     at,
+                    by_library: false,
                 });
                 RunBy::Itself(None)
             }
@@ -286,6 +308,62 @@ impl<'s> Reader<'_, 's> {
             RunBy::NotShown
         };
         self.add(code, name, fields, by)
+    }
+
+    /// `{ description, inputSchema, execute }` as it stands among the tools of a model.
+    fn plain(&mut self, code: At) {
+        let parts = members(self.program, code);
+        let is_tool = parts.get("description").is_some()
+            && ["execute", "inputSchema"]
+                .iter()
+                .any(|key| parts.get(key).is_some())
+            && ["inputSchema", "parameters"]
+                .iter()
+                .any(|key| parts.get(key).is_some_and(|at| is_schema(self.program, at)));
+        let is_among_tools = is_tool && {
+            let tree = self.program.module(code.file).map(|m| &m.tree);
+            tree.is_some_and(|tree| tree.is(tree.parent(code.node), "pair"))
+        };
+        if !is_among_tools || parts.get("name").is_some() {
+            return;
+        }
+        if let Some(made) = makers::of_options(self.program, code) {
+            self.made(code, made);
+        }
+    }
+
+    /// A tool a library makes from its two ends.
+    fn made(&mut self, code: At, made: Made<'s>) {
+        let own = made.name.map(|name| self.name(code, name));
+        let name = match own {
+            Some(Some(name)) => name,
+            // A name made while the app runs is named as such already.
+            Some(None) => return,
+            None => match self.sets.names(code).into_iter().next() {
+                Some(name) => name,
+                None => "a tool without a name".to_string(),
+            },
+        };
+        let fields = match made.schema {
+            Schema::At(at) => fields(self.program, at),
+            Schema::Without => DescribedFields::none(),
+            Schema::NotShown => DescribedFields::not_shown(),
+        };
+        let by = match made.code {
+            Code::At(key, at) => {
+                self.own.push(Own {
+                    tool: self.ends.described.len(),
+                    key,
+                    at,
+                    by_library: true,
+                });
+                RunBy::Itself(None)
+            }
+            Code::Without => RunBy::Page(Answer::NotSeen),
+            Code::NotShown => RunBy::NotShown,
+        };
+        self.made.insert(code);
+        self.add(code, name, fields, by);
     }
 
     fn name(&mut self, code: At, name: At) -> Option<String> {

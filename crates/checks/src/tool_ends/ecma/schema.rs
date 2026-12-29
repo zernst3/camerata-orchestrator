@@ -1,9 +1,10 @@
 //! The fields a schema names: a JSON schema written as an object, or a zod object.
 
-use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::tool_ends::form::DescribedFields;
+use crate::tool_ends::words::gives_by_name;
 
-use super::objects::{constant, members, object};
+use super::objects::{constant, members, object, pattern_of_rest};
 
 /// Calls followed along one zod chain, and schemas inside one another.
 const MAX_CHAIN: usize = 16;
@@ -27,18 +28,133 @@ const PLAIN_KEYS: &[&str] = &[
 
 /// The fields of what a tool's description holds as its schema.
 pub(super) fn fields(program: &Program<'_>, at: At) -> DescribedFields {
-    match program.value(at) {
-        Value::Code(code) => match program.kind(code) {
-            "object" => json(program, code),
-            "call_expression" => converted(program, code).map_or_else(
-                || zod(program, code).unwrap_or_else(DescribedFields::not_shown),
-                |schema| zod(program, schema).unwrap_or_else(DescribedFields::not_shown),
-            ),
-            "null" => DescribedFields::none(),
-            _ => DescribedFields::not_shown(),
-        },
-        _ => DescribedFields::not_shown(),
+    fields_in(program, at, MAX_CHAIN).unwrap_or_else(DescribedFields::not_shown)
+}
+
+fn fields_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFields> {
+    let left = left.checked_sub(1)?;
+    let Value::Code(code) = program.value(at) else {
+        return shape_in(program, at, left);
+    };
+    let tree = &program.module(code.file)?.tree;
+    let here = |node| At { node, ..code };
+    match tree.kind(code.node) {
+        "object" if is_shape(program, code) => {
+            let mut fields = DescribedFields::none();
+            shape(program, Some(code), &mut fields);
+            Some(fields)
+        }
+        "object" => Some(json(program, code)),
+        "null" => Some(DescribedFields::none()),
+        "ternary_expression" => {
+            let sides = ["consequence", "alternative"].map(|f| tree.child(code.node, f));
+            let sides = sides.into_iter().flatten().map(here);
+            one_of(sides.map(|side| fields_in(program, side, left)))
+        }
+        "call_expression" => {
+            if let Some(schema) = converted(program, code) {
+                return fields_in(program, schema, left);
+            }
+            if let Some(fields) = zod_in(program, code, left) {
+                return Some(fields);
+            }
+            // `schemaFor(model)`: one of those it gives back.
+            let returns = program.returns(program.callee(code)?);
+            one_of(returns.into_iter().map(|at| fields_in(program, at, left)))
+        }
+        _ => None,
     }
+}
+
+/// The fields when the code takes one of several schemas. A field that one of them lacks may be
+/// missing. `None` when one is not shown.
+fn one_of(schemas: impl Iterator<Item = Option<DescribedFields>>) -> Option<DescribedFields> {
+    let mut all: Option<DescribedFields> = None;
+    for one in schemas {
+        let one = one?;
+        all = Some(match all {
+            None => one,
+            Some(mut known) => {
+                known.whole &= one.whole;
+                for (key, needed) in &mut known.needed {
+                    *needed &= one.needed.get(key) == Some(&true);
+                }
+                for key in one.needed.into_keys() {
+                    known.needed.entry(key).or_insert(false);
+                }
+                known
+            }
+        });
+    }
+    all
+}
+
+/// The zod object in `schema.shape`.
+fn shape_of(program: &Program<'_>, at: At) -> Option<At> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let node = module.bare(at.node);
+    let is_shape = tree.is(node, "member_expression")
+        && tree
+            .child(node, "property")
+            .is_some_and(|p| tree.text(p) == "shape");
+    let on = tree.child(node, "object").filter(|_| is_shape)?;
+    Some(At { node: on, ..at })
+}
+
+/// Whether an object holds a zod value for each field: `{ id: z.string() }`.
+fn is_shape(program: &Program<'_>, object: At) -> bool {
+    let parts = members(program, object);
+    let is_json = |key: &str| parts.get(key).is_some_and(|at| !is_zod_value(program, at));
+    !is_json("properties")
+        && !is_json("type")
+        && !is_json("$ref")
+        && (parts.list.iter().any(|(_, at)| is_zod_value(program, *at)) || parts.list.is_empty())
+}
+
+/// The zod object and the key in `schema.shape.id`.
+fn field_of<'s>(program: &Program<'s>, at: At) -> Option<(At, &'s str)> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let node = module.bare(at.node);
+    if !tree.is(node, "member_expression") {
+        return None;
+    }
+    let on = tree.child(node, "object")?;
+    let key = tree.child(node, "property")?;
+    let on = shape_of(program, At { node: on, ..at })?;
+    Some((on, tree.text(key)))
+}
+
+/// Whether an expression is a chain that starts at zod: `z.string().min(1)`.
+fn is_zod_value(program: &Program<'_>, value: At) -> bool {
+    let mut at = value;
+    for _ in 0..MAX_CHAIN {
+        match program.value(at) {
+            Value::Outside(outside) => return is_zod(outside.specifier),
+            Value::Code(call) => match method(program, call) {
+                Some((on, _)) => at = on,
+                None => return false,
+            },
+            // `schema.shape.id`.
+            _ => match field_of(program, at) {
+                Some((on, _)) => at = on,
+                None => return false,
+            },
+        }
+    }
+    false
+}
+
+/// Whether an object tells a page about a tool and names no field: `{ readOnlyHint: true }`.
+pub(super) fn is_notes(program: &Program<'_>, at: At) -> bool {
+    object(program, at).is_some_and(|object| {
+        let parts = members(program, object).list;
+        !parts.is_empty()
+            && parts
+                .iter()
+                .all(|(key, _)| *key == "title" || key.ends_with("Hint"))
+    })
 }
 
 /// Whether an expression is a schema of the fields of an object, not any other value a key of the
@@ -106,7 +222,7 @@ fn texts(program: &Program<'_>, at: At) -> Vec<String> {
     items.filter_map(|item| constant(program, item)).collect()
 }
 
-/// The zod schema in `z.toJSONSchema(schema)` or `zodToJsonSchema(schema)`.
+/// The schema in `z.toJSONSchema(schema)`, `zodToJsonSchema(schema)` or `jsonSchema(schema)`.
 fn converted(program: &Program<'_>, call: At) -> Option<At> {
     let module = program.module(call.file)?;
     let callee = module.tree.child(call.node, "function")?;
@@ -119,6 +235,7 @@ fn converted(program: &Program<'_>, call: At) -> Option<At> {
     let converts = match outside.path.last() {
         Some(&"toJSONSchema") => is_zod(outside.specifier),
         Some(&"zodToJsonSchema" | &"default") => outside.specifier == "zod-to-json-schema",
+        Some(&"jsonSchema" | &"zodSchema" | &"asSchema") => gives_by_name(outside.specifier),
         _ => false,
     };
     let first = module.arguments(call.node).first().copied()?;
@@ -129,7 +246,7 @@ fn converted(program: &Program<'_>, call: At) -> Option<At> {
 }
 
 fn is_zod(specifier: &str) -> bool {
-    specifier == "zod" || specifier.starts_with("zod/")
+    matches!(specifier, "zod" | "@hono/zod-openapi" | "astro/zod") || specifier.starts_with("zod/")
 }
 
 /// The object and the method of `object.method(...)`.
@@ -176,6 +293,9 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
         }
         let mut fields = DescribedFields::none();
         match name {
+            "union" | "discriminatedUnion" | "intersection" => {
+                return several(program, call, name, left);
+            }
             "object" | "strictObject" => {}
             "looseObject" => fields.whole = false,
             _ => return None,
@@ -186,7 +306,7 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
     let mut fields = zod_in(program, on, left)?;
     match name {
         "extend" | "safeExtend" => shape(program, first, &mut fields),
-        "merge" => match first.and_then(|other| zod_in(program, other, left)) {
+        "merge" | "and" => match first.and_then(|other| zod_in(program, other, left)) {
             Some(other) => {
                 fields.whole &= other.whole;
                 fields.needed.extend(other.needed);
@@ -212,7 +332,7 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
             None => return Some(DescribedFields::not_shown()),
         },
         "strict" | "strip" | "describe" | "refine" | "superRefine" | "readonly" | "brand"
-        | "check" | "meta" | "register" => {}
+        | "check" | "meta" | "register" | "openapi" => {}
         "passthrough" | "loose" | "catchall" => fields.whole = false,
         // The chain does something else to the object (`or`), so its fields say nothing.
         _ => return Some(DescribedFields::not_shown()),
@@ -220,25 +340,113 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
     Some(fields)
 }
 
+/// `z.union([a, b])`, `z.discriminatedUnion("kind", [a, b])` and `z.intersection(a, b)`.
+fn several(program: &Program<'_>, call: At, name: &str, left: usize) -> Option<DescribedFields> {
+    let module = program.module(call.file)?;
+    let arguments = module.arguments(call.node).into_iter();
+    let mut arguments = arguments.map(|node| At { node, ..call });
+    if name == "intersection" {
+        let mut all = DescribedFields::none();
+        for one in arguments {
+            let one = zod_in(program, one, left)?;
+            all.whole &= one.whole;
+            all.needed.extend(one.needed);
+        }
+        return Some(all);
+    }
+    let Value::Code(list) = program.value(arguments.next_back()?) else {
+        return None;
+    };
+    let tree = &program.module(list.file)?.tree;
+    let items = tree.children(list.node).map(|node| At { node, ..list });
+    one_of(items.map(|item| zod_in(program, item, left)))
+}
+
 /// Add the keys of a zod shape.
 fn shape(program: &Program<'_>, shape: Option<At>, fields: &mut DescribedFields) {
-    let Some(shape) = shape.and_then(|at| object(program, at)) else {
+    let added = shape.and_then(|at| shape_in(program, at, MAX_CHAIN));
+    let Some(added) = added else {
         fields.whole = false;
         return;
     };
+    fields.whole &= added.whole;
+    fields.needed.extend(added.needed);
+}
+
+fn shape_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFields> {
+    let left = left.checked_sub(1)?;
+    let mut fields = DescribedFields::none();
+    let Some(shape) = object(program, at) else {
+        if let Some(schema) = shape_of(program, at) {
+            return zod_in(program, schema, left);
+        }
+        // `const { sort, ...rest } = schema.shape`.
+        let (from, taken) = rest_of(program, at)?;
+        fields = shape_in(program, from, left)?;
+        fields.needed.retain(|key, _| !taken.contains(key));
+        return Some(fields);
+    };
+    let tree = &program.module(shape.file)?.tree;
+    let spreads = tree.children(shape.node);
+    let spreads: Vec<At> = spreads
+        .filter(|node| tree.is(*node, "spread_element"))
+        .filter_map(|node| tree.children(node).next())
+        .map(|node| At { node, ..shape })
+        .filter(|at| object(program, *at).is_none())
+        .collect();
     let named = members(program, shape);
-    fields.whole &= named.whole;
-    for (key, value) in named.list {
-        fields
-            .needed
-            .insert(key.to_string(), !may_be_left_out(program, value));
+    // A spread that is no object literal is looked at here, and hides nothing when it is shown.
+    let is_only_spreads = !spreads.is_empty()
+        && tree.children(shape.node).all(|node| match tree.kind(node) {
+            "pair" => !tree
+                .child(node, "key")
+                .is_some_and(|key| tree.is(key, "computed_property_name")),
+            _ => true,
+        });
+    fields.whole = named.whole || is_only_spreads;
+    for spread in spreads {
+        match shape_in(program, spread, left) {
+            Some(added) => {
+                fields.whole &= added.whole;
+                fields.needed.extend(added.needed);
+            }
+            None => fields.whole = false,
+        }
     }
+    for (key, value) in named.list {
+        let needed = !may_be_left_out(program, value);
+        fields.needed.insert(key.to_string(), needed);
+    }
+    Some(fields)
+}
+
+/// What `rest` in `const { a, b, ...rest } = from` is taken from, and the keys it lacks.
+fn rest_of(program: &Program<'_>, at: At) -> Option<(At, Vec<String>)> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let pattern = pattern_of_rest(module, at.node)?;
+    let from = tree.child(tree.parent(pattern), "value")?;
+    let mut taken = Vec::new();
+    for part in tree.children(pattern) {
+        let key = match tree.kind(part) {
+            "shorthand_property_identifier_pattern" => part,
+            "pair_pattern" => tree.child(part, "key")?,
+            "object_assignment_pattern" => tree.child(part, "left")?,
+            _ => continue,
+        };
+        taken.push(plain_key(tree.text(key)).to_string());
+    }
+    Some((At { node: from, ..at }, taken))
 }
 
 /// Whether a zod value takes a key that is missing.
 fn may_be_left_out(program: &Program<'_>, value: At) -> bool {
     let mut at = value;
     for _ in 0..MAX_CHAIN {
+        if let Some((on, key)) = field_of(program, at) {
+            let fields = zod(program, on);
+            return fields.is_some_and(|f| f.needed.get(key) == Some(&false));
+        }
         let Value::Code(call) = program.value(at) else {
             return false;
         };

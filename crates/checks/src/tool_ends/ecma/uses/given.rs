@@ -240,6 +240,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }
         // Where it arrives it has a role, or nothing is known about what is done with it.
         let place = |node| At { node, ..function };
+        let roles = self.flow.roles;
         let arrives = |names: &mut dyn Iterator<Item = NodeId>| {
             let mut is_used = false;
             for declared in names {
@@ -260,7 +261,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
         };
         let is_understood = match tree.kind(parameter) {
             "object_pattern" => {
-                if tree.subtree(parameter).any(|n| tree.is(n, "rest_pattern")) {
+                let has_rest = tree.subtree(parameter).any(|n| tree.is(n, "rest_pattern"));
+                if has_rest && !(what == What::Whole && roles.shows_rest(module, place(parameter)))
+                {
                     return if what == What::Whole {
                         Loose(KEYS_READ.to_string())
                     } else {

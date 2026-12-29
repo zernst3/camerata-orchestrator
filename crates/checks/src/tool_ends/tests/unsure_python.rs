@@ -33,7 +33,11 @@ fn missing_is_certain(run: &str) {
 fn first_is_open(found: &Compared, part: &str) {
     assert!(found.differences.is_empty(), "{part}: {:#?}", found.lines());
     let said = found.lines();
-    let is_said = |l: &String| is_open(l) && l.contains("`get_order`") && l.contains(part);
+    let is_said = |l: &String| {
+        (is_open(l) || l.starts_with("Worth knowing"))
+            && l.contains("`get_order`")
+            && l.contains(part)
+    };
     assert!(said.iter().any(is_said), "{part}: {said:#?}");
 }
 

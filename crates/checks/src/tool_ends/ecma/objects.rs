@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 
-use crate::client_server::syntax::module::is_function;
+use crate::client_server::syntax::module::{is_function, Module};
+use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::client_server::text::{plain, Reader};
 
@@ -115,6 +116,17 @@ fn add<'s>(
     }
     own.reverse();
     found.list.extend(own);
+}
+
+/// The pattern `{ a, b, ...rest }` that gives the name at `name` what is left over.
+pub(super) fn pattern_of_rest(module: &Module<'_>, name: NodeId) -> Option<NodeId> {
+    let tree = &module.tree;
+    let key = module.key_of(tree.text(name), name)?;
+    module.places_of(key).iter().find_map(|place| {
+        let rest = tree.parent(*place);
+        let pattern = tree.parent(rest);
+        (tree.is(rest, "rest_pattern") && tree.is(pattern, "object_pattern")).then_some(pattern)
+    })
 }
 
 /// The text an expression always is.

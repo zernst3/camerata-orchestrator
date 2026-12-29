@@ -7,14 +7,16 @@ use std::rc::Rc;
 
 use super::described::Own;
 use super::flow::Flow;
+use super::makers::code_behind;
 use super::objects::{code_of, constant, function, may_be_function, members, object};
 use super::reads::{calls_of_own, Runner, Start};
-use super::roles::Roles;
+use super::roles::{Role, Roles};
 use super::uses::{self, Known, Use, Uses};
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::Place;
+use crate::tool_ends::added::Added;
 use crate::tool_ends::form::{Dispatch, Loose, RunBy, ToolEnds, Unsure};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CODE_NOT_SHOWN, EVERY_OTHER, NO_CALL, PICKED, TESTED};
@@ -59,6 +61,13 @@ pub(super) fn read<'s>(
     let flow = Flow::new(program, roles);
     let mut own_calls: HashMap<&str, Vec<At>> = HashMap::new();
     for one in own {
+        if one.by_library {
+            if let Some(code) = code_behind(program, one.at) {
+                flow.hand(code, &Names::only([ends.described[one.tool].name.clone()]));
+                roles.hand(code, 0, Role::Args(Added::default()));
+            }
+            continue;
+        }
         let given = calls_of_own(program, roles, one.key);
         if let Some(code) = function(program, one.at) {
             flow.hand(code, &Names::only([ends.described[one.tool].name.clone()]));
@@ -69,7 +78,12 @@ pub(super) fn read<'s>(
         let calls = given.into_iter().map(|(call, ..)| call);
         own_calls.entry(one.key).or_default().extend(calls);
     }
-    let files = uses::files(program, roles);
+    let own_files: Vec<FileId> = own
+        .iter()
+        .filter(|one| one.by_library)
+        .filter_map(|one| Some(code_behind(program, one.at)?.file))
+        .collect();
+    let files = uses::files(program, roles, &own_files);
     let mut picked = Picked::default();
     for _ in 0..MAX_ROUNDS {
         picked = find(&flow, &files);
@@ -90,7 +104,7 @@ pub(super) fn read<'s>(
             break;
         }
     }
-    let files = uses::files(program, roles);
+    let files = uses::files(program, roles, &own_files);
     let table_calls: HashSet<At> = picked.table_calls.iter().map(|(call, _)| *call).collect();
     let places: HashSet<(At, At)> = picked
         .picks
@@ -145,11 +159,16 @@ pub(super) fn read<'s>(
     ends.dispatches.extend(build(&runner, picked.picks));
     for one in own {
         let calls = own_calls.get(one.key).map_or(&[][..], Vec::as_slice);
-        let code = function(program, one.at);
+        let calls = if one.by_library { &[][..] } else { calls };
+        let code = if one.by_library {
+            code_behind(program, one.at)
+        } else {
+            function(program, one.at)
+        };
         let hidden = match code {
             None => Some((one.at, CODE_NOT_SHOWN)),
             // One that takes nothing reads nothing.
-            Some(code) if calls.is_empty() && takes_something(program, code) => {
+            Some(code) if !one.by_library && calls.is_empty() && takes_something(program, code) => {
                 Some((one.at, NO_CALL))
             }
             Some(_) => None,

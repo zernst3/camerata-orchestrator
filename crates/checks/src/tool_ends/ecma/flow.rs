@@ -73,13 +73,15 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
     }
 
     /// Whether the code of a function counts as code of the one around it: it is written as an
-    /// argument, or no call and no table is known that runs it.
+    /// argument, or no call is known that runs it. A table or a library that runs it makes it a
+    /// function of its own.
     fn runs_where_it_stands(&self, module: &Module<'s>, function: At) -> bool {
+        if self.tables.borrow().contains_key(&function) {
+            return false;
+        }
         let up = module.tree.parent(function.node);
         is_inline(&module.tree, function.node)
-            || (module.function_of(up).is_some()
-                && self.roles.callers_of(function).is_empty()
-                && !self.tables.borrow().contains_key(&function))
+            || (module.function_of(up).is_some() && self.roles.callers_of(function).is_empty())
     }
 
     /// The names the code at `at` can run for.
