@@ -185,3 +185,129 @@ fn a_setting_that_a_page_tells_to_set_is_not_missing_for_certain() {
         assert_eq!(of(path, text), (0, 1), "{path}");
     }
 }
+
+#[test]
+fn a_setting_of_settings_is_named_by_its_parts() {
+    let of = |example: &str| {
+        let code = "from pydantic_settings import BaseSettings\nclass App(BaseSettings):\n    \
+                    db: Database\n    class Config:\n        env_nested_delimiter = '__'\napp = App()\n";
+        faults(&[(".env.example", example), ("app/a.py", code)])
+    };
+    assert_eq!(of("DB__HOST=\nDB__PORT=\n"), NONE);
+    assert_eq!(of("MAIL__HOST=\n"), ["missing: DB @ app/a.py:3, to start"]);
+}
+
+#[test]
+fn a_file_that_sets_up_a_host_reads_no_setting() {
+    let of = |path: &str| {
+        let text =
+            "param a string\nvar all = [\n  {\n    name: 'SHOP_QUEUE_HOST'\n    value: a\n  }\n]\n";
+        faults(&[("deploy/dev.env", "QUEUE_HOST=a\n"), (path, text)])
+    };
+    assert_eq!(of("infra/app.bicep"), NONE);
+    assert_eq!(of("infra/app.tf"), NONE);
+    assert_eq!(of("infra/app.rs").len(), 1);
+}
+
+#[test]
+fn a_name_that_another_setting_is_made_of_is_used() {
+    let code = "import os\nos.environ['SHOP_QUEUE_HOST']\nos.environ['QUEUE_URL']\n";
+    let of = |path: &str, url: &str| {
+        let mut found = faults(&[
+            (path, &format!("QUEUE_HOST=a\nQUEUE_URL={url}\n")),
+            ("app/a.py", code),
+        ]);
+        // Without the pair the setting is missing.
+        found.retain(|line| line.starts_with("other"));
+        found
+    };
+    for path in [".env.example", "deploy/dev.env"] {
+        assert_eq!(of(path, "queue://${QUEUE_HOST}:1").len(), 0, "{path}");
+        assert_eq!(of(path, "queue://$QUEUE_HOST").len(), 0, "{path}");
+        assert_eq!(of(path, "queue://a").len(), 1, "{path}");
+    }
+}
+
+#[test]
+fn what_only_a_tool_beside_the_app_reads_is_no_other_name() {
+    let of = |path: &str| {
+        let code = "import os\nos.environ['TRIAL_LOG_LEVEL']\n";
+        faults(&[(".env.example", "LOG_LEVEL=a\n"), (path, code)])
+    };
+    assert_eq!(of("app/config.py").len(), 1);
+    assert_eq!(of("testing/config.py"), NONE);
+    assert_eq!(of("scripts/config.py"), NONE);
+}
+
+#[test]
+fn a_value_in_capitals_is_no_name_in_capitals() {
+    let of = |line: &str| {
+        let code = format!("import os\n{line}\nos.environ.get('SHOP_CUSTOMER_SLUG')\n");
+        let mut found = faults(&[(".env.example", "SHOP_SLUG=a\n"), ("app/a.py", &code)]);
+        found.retain(|line| line.starts_with("other"));
+        found
+    };
+    for value in [
+        "a = os.getenv('SHOP_LEVEL', 'info').upper()",
+        "a = os.environ['SHOP_LEVEL'].upper()",
+        "a = os.environ.get(\"SHOP_LEVEL\", b.upper())",
+        "a = os.getenv(f'STORE_{b.upper()}')",
+    ] {
+        assert_eq!(of(value).len(), 1, "{value}");
+    }
+    for name in [
+        "a = os.getenv(b.upper())",
+        "a = os.environ[f'{b}_{c.upper()}']",
+        "a = os.getenv(b) or os.environ.get(b.upper())",
+        "a = [n.upper() for n in os.environ]",
+        "a = os.getenv('SHOP_LEVEL').upper() or os.getenv(b.upper())",
+    ] {
+        assert_eq!(of(name), NONE, "{name}");
+    }
+}
+
+#[test]
+fn a_wrong_letter_counts_though_another_example_has_the_name() {
+    let of = |name: &str| {
+        let code = "from .secrets import get_secret\na = get_secret('SHOP_API_TOKEN')\n";
+        faults(&[
+            (".env.example", &format!("{name}=a\n")),
+            ("deploy/.env.example", "SHOP_API_TOKEN=a\n"),
+            ("app/a.py", code),
+        ])
+    };
+    assert_eq!(of("SHOP_APITOKEN").len(), 1);
+    assert_eq!(of("SHOP_API_TOKEN"), NONE);
+    assert_eq!(of("MAIL_API_TOKEN"), NONE);
+}
+
+#[test]
+fn data_that_was_too_large_hides_no_setting() {
+    use super::super::may_hold_a_setting as may;
+    use crate::ends_files::{LONG_LINE, TOO_LARGE};
+    for path in [
+        "data/catalog.json",
+        "docs/a.html",
+        "data/a.jsonl",
+        "bin/server",
+    ] {
+        assert!(!may(path, TOO_LARGE), "{path}");
+        assert!(may(path, "over the limit on the number of files"), "{path}");
+    }
+    assert!(!may("docs/a.html", LONG_LINE));
+    assert!(!may(".claude/skills/write", "links are not followed"));
+    assert!(!may("docs/a.md", LONG_LINE));
+    for path in [
+        "app/a.py",
+        "web/a.ts",
+        "deploy/a.yaml",
+        "Makefile",
+        ".env",
+        "shared",
+    ] {
+        assert!(may(path, LONG_LINE), "{path}");
+        assert!(may(path, "links are not followed"), "{path}");
+    }
+    assert!(may("app/a.py", TOO_LARGE));
+    assert!(may(".claude/settings.json", "links are not followed"));
+}

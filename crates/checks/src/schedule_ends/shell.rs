@@ -84,7 +84,13 @@ pub(super) fn without_how<'w>(words: &'w [&'w str]) -> &'w [&'w str] {
                 let i = rest.iter().position(program).unwrap_or(rest.len());
                 return &rest[i..];
             }
-            ["npx" | "bunx" | "pnpx", rest @ ..] => rest,
+            ["npx" | "bunx" | "pnpx" | "vx", rest @ ..] => rest,
+            ["doppler" | "op" | "infisical" | "mise", "run" | "exec" | "x", rest @ ..]
+                if rest.contains(&"--") =>
+            {
+                let i = rest.iter().position(|w| *w == "--").unwrap_or(0);
+                &rest[i + 1..]
+            }
             _ => return words,
         };
     }

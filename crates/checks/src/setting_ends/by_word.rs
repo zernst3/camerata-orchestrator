@@ -53,11 +53,12 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                 continue;
             }
             for word in names(line) {
-                if named.contains(word)
-                    || read.contains(word)
-                    || looked_at.contains(word)
-                    || is_part(word)
-                {
+                let is_named = || {
+                    // Another example has the name right, and one has it with a wrong letter.
+                    let is_slip = |name: &&str| near(word, name) == Some(Near::Slip);
+                    named.contains(word) && !unused.iter().any(is_slip)
+                };
+                if is_named() || read.contains(word) || looked_at.contains(word) || is_part(word) {
                     continue;
                 }
                 looked_at.insert(word);
@@ -82,7 +83,11 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
 
 /// Whether the file is code that runs with the app, and no example or tool beside it.
 fn is_of_the_app(path: &str) -> bool {
-    may_hold_code(path) && !super::compare::is_folder_beside(directory_of(path))
+    // A file that sets up a host gives settings and reads none.
+    let sets_up = [".bicep", ".tf", ".hcl", ".tfvars", ".nix"];
+    may_hold_code(path)
+        && !sets_up.iter().any(|end| path.ends_with(end))
+        && !super::compare::is_folder_beside(directory_of(path))
 }
 
 /// The words of a line in capitals with a `_` in them that it writes as the name of a setting: in

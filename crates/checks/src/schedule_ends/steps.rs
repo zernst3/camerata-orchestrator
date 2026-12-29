@@ -85,11 +85,21 @@ fn below<'p>(path: &'p str, folder: &str) -> Option<&'p str> {
     rest.strip_prefix('/').or(rest.is_empty().then_some(rest))
 }
 
-/// Whether `state` is the one that a schedule runs with.
+/// Whether `state` is the one that a schedule runs with: that of the main branch. A schedule has no
+/// inputs and no pull request, so what they give is empty.
 fn is_of_the_clock(state: &str) -> bool {
     let inner = state.strip_prefix("${{").and_then(|s| s.strip_suffix("}}"));
+    let Some(inner) = inner else {
+        return matches!(state, "" | "main" | "master");
+    };
+    let is_empty = |part: &str| {
+        let part = part.trim();
+        part.starts_with("inputs.")
+            || (part.starts_with("github.event.") && !part.starts_with("github.event.repository."))
+    };
+    let mut parts = inner.split("||").skip_while(|part| is_empty(part));
     matches!(
-        inner.unwrap_or(state).trim(),
+        parts.next().unwrap_or_default().trim(),
         "" | "github.sha"
             | "github.ref"
             | "github.ref_name"
@@ -110,6 +120,13 @@ pub(super) struct Step<'t> {
     pub(super) files: Vec<(usize, &'t str)>,
     /// The lines of `run:`.
     pub(super) script: Vec<(usize, &'t str)>,
+}
+
+impl Step<'_> {
+    fn builds_an_image(&self) -> bool {
+        self.uses
+            .is_some_and(|(_, used)| used.starts_with("docker/build-push-action"))
+    }
 }
 
 /// Read by how deep the lines stand. What this doesn't know, it leaves out.
@@ -180,6 +197,9 @@ pub(super) fn jobs(text: &str) -> Vec<Job<'_>> {
             ("repository", Some(step)) => step.is_other = true,
             ("ref", Some(step)) => step.is_other |= !is_of_the_clock(written),
             ("path", Some(step)) => step.into = Some(written),
+            ("file", Some(step)) if !written.contains('$') && step.builds_an_image() => {
+                step.files.push((i, written));
+            }
             // `acme/tools/scan.yml@main` lies in another repository.
             ("config-file", Some(step)) if !written.contains(['@', '$']) => {
                 step.files.push((i, written));

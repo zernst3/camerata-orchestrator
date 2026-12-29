@@ -16,12 +16,12 @@ pub(super) struct Parts<'t> {
 
 impl<'t> Parts<'t> {
     pub(super) fn read(&mut self, text: &'t str) {
-        let capitals = [".toUpperCase(", ".upper()", ".upcase", "ToUpper("];
         self.any |= text.lines().any(|line| {
-            capitals.iter().any(|sign| line.contains(sign))
-                && ["env[", "environ", "getenv", "ENV[", "env.get("]
+            CAPITALS.iter().any(|sign| line.contains(sign))
+                && READS
                     .iter()
-                    .any(|e| line.contains(e))
+                    .flat_map(|sign| line.match_indices(sign).map(|(i, s)| &line[i + s.len()..]))
+                    .any(|after| !shows_a_part(after))
         });
         // Spring puts the parts of a name together out of a class.
         self.of_words |=
@@ -55,6 +55,38 @@ impl<'t> Parts<'t> {
         let whole = self.any.then_some(name);
         starts.chain(ends).chain(whole).map(plain).collect()
     }
+}
+
+/// What writes a word in capitals.
+const CAPITALS: [&str; 4] = [".toUpperCase(", ".upper()", ".upcase", "ToUpper("];
+/// What reads a setting.
+const READS: [&str; 5] = ["env[", "environ", "getenv", "ENV[", "env.get("];
+
+/// Whether a read shows the name it asks for, or a part that [`Parts::read`] finds. `after` is what
+/// stands behind `getenv`: only the value is in capitals in `os.getenv("LEVEL").upper()`.
+fn shows_a_part(after: &str) -> bool {
+    let calls = [".get(", ".pop(", ".setdefault(", "(", "["];
+    let argument = calls.iter().find_map(|call| after.strip_prefix(call));
+    let argument = argument.unwrap_or(after).trim_start();
+    let is_put_together = argument.starts_with(['f', '`']);
+    let argument = argument.strip_prefix('f').unwrap_or(argument);
+    let Some(quote) = argument.chars().next().filter(|c| "\"'`".contains(*c)) else {
+        return false;
+    };
+    let Some((name, rest)) = argument[1..].split_once(quote) else {
+        return false;
+    };
+    if !is_put_together {
+        return !rest.trim_start().starts_with(['+', '%', '.']);
+    }
+    // `f"SHOP_{key.upper()}"` and `f"{key.upper()}_KEY"` show a part.
+    let is_long = |part: &str| {
+        let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+        part.len() >= 4 && part.chars().all(is_part)
+    };
+    let start = name.split(['{', '$']).next().unwrap_or_default();
+    let end = name.rsplit('}').next().unwrap_or_default();
+    (is_long(start) && start.ends_with('_')) || (is_long(end) && end.starts_with('_'))
 }
 
 /// `db_port`, `db-port`, `dbPort` and `DB_PORT` are one.

@@ -186,8 +186,8 @@ all uses the setting, so the app has no fault. In the workflows ten more changes
 
 ### Apps that nobody had looked at
 
-After that step the check met two more groups of 204 published packages each. The first look at a group is
-the honest number, and what was repaired afterwards is counted on its own.
+After that step the check met four more groups of published packages, one after the other. The first look at
+a group is the honest number, and what was repaired afterwards is counted on its own.
 
 | Group | When | Certain rows on unchanged apps | Of them false | "Can't tell" for each app |
 |---|---|---|---|---|
@@ -195,6 +195,13 @@ the honest number, and what was repaired afterwards is counted on its own.
 | First 204 | after the repairs | 9 | 0 | 0.56 |
 | Second 204 | first look | 3 | 1 | 0.26 |
 | Second 204 | after the repairs | 2 | 0 | 0.26 |
+| Third, 230 | first look | 8 | 4, in 3 apps | 0.50 |
+| Third, 230 | after the repairs | 4 | 0 | 0.50 |
+| Fourth, 249 | first look | 1 | 0 | 0.36 |
+| Fourth, 249 | after the repairs | 2 | 0 | 0.35 |
+
+Schedules gave no certain row on any of the 1,057 unchanged apps, those of the first 170 included. "False" is the
+judgement of the author, who read the code behind each row.
 
 One of the 9 depends on how a page is read: it lists a longer name than the one the code reads.
 
@@ -206,6 +213,11 @@ The false rows came from these causes, each repaired with a test that failed bef
 - The start of a word with small letters on a page (`SHOP_TableId`) was taken for a setting.
 - A folder of first steps for a reader was taken for a part of the app.
 - A name that the README tells people to set was called missing, because the example file leaves it out.
+- A setting that is a class of its own (`DB`) was called missing, though the example names its parts
+  (`DB__HOST`).
+- A file that sets up a host (`.bicep`, `.tf`) gives settings, and was taken for code that reads them.
+- A name that another setting in the same file is made of (`${QUEUE_HOST}`) was called unused.
+- A tool in a folder `testing` was taken for a part of the app.
 
 Random changes, as above, two draws for each group:
 
@@ -215,11 +227,27 @@ Random changes, as above, two draws for each group:
 | Second 204, first look | 466 | 349 | 10 | 87 | 20 |
 | First 204, now | 369 | 300 | 12 | 43 | 14 |
 | Second 204, now | 466 | 369 | 13 | 64 | 20 |
+| Third, 230, first look | 518 | 435 | 7 | 64 | 12 |
+| Third, 230, now | 518 | 444 | 9 | 53 | 12 |
+| Fourth, 249, first look | 586 | 442 | 17 | 93 | 32, and 2 silent |
+| Fourth, 249, now | 586 | 467 | 17 | 70 | 32 |
 
-So **75 of 100** was the number for settings in apps that nobody had looked at, and 80 of 100 is what the two
-groups give after the repairs made from them. Schedules gave 53 certain of 81 changes in the second group.
-Of the other 28, 25 hit a word that is no command, such as `install` in a comment. The rest are in one
-app that fetches its files with `git clone`, so what lies there is "can't tell".
+So on the first look at the last two groups **877 of 1,104 changes to settings were certain, 79 of 100**: 84 in the third
+group and 75 in the fourth. After the repairs made from all four it is 81 of 100. A first look at apps that
+differ this much gives 75 to 85, so the bar of 80 is met on average and not in every group.
+
+Schedules, one draw for each group, now:
+
+| Group | Changes | Certain | Can't tell or a note | No word |
+|---|---|---|---|---|
+| First 204 | 106 | 82 | 3 | 21 |
+| Second 204 | 81 | 53 | 2 | 26 |
+| Third, 230 | 136 | 106 (first look 92) | 3 | 27 |
+| Fourth, 249 | 120 | 88 (first look 86) | 2 | 30 |
+
+The changes without a word were looked through by hand. They hit a word that is no command (`install` in the
+name of a step), a comment, a flag, the text of a message, or a workflow that has no schedule. One was a real
+mistake (a flag `-e` behind the name of the script) and is repaired.
 
 What was repaired for the changes that were not certain:
 
@@ -234,6 +262,14 @@ What was repaired for the changes that were not certain:
   the own one hides only its own folder. A `config-file:` that an action is given has to be there.
 - **A script with one wrong letter beside the right one** is certain, also when the job loads files or when some file
   of the repository was not read.
+
+- **Only the value stands in capitals** in `os.getenv("LEVEL").upper()`. Such a line was taken for code that puts
+  names together, and hid other names in 88 of the 127 apps that have one.
+- **Data that was too large to read** (a catalog in `.json`, a page) uses no setting. It is still named as not read.
+- **A wrong letter counts although a second example has the right name.**
+- **A workflow** that writes a text between two marks, builds from a `Dockerfile` by name, or runs a script in an
+  image with the repository in it (`docker run -v "$PWD:/src"`) is read. `ref: main`, and a `ref:` that asks for
+  the inputs of a run first, are the state that a schedule runs with.
 
 The program that counts (`ends_count`) left out files of tests, and with them every workflow called `tests.yml`. The
 inspection hands them over. The program does so too now, and all rows marked "now" are counted that way.
@@ -291,14 +327,14 @@ What changed:
 - Outside the two folders: `ends_files.rs` counts `.po` and `.pot` as files that hold no name, and the
   counting in `more_ends.rs` and `ends_count` knows the new ends of schedules.
 
-Time on the largest practice app (511,000 lines): settings 2.5 seconds, before 1.6; schedules 0.5 seconds,
+Time on the largest practice app (511,000 lines): settings 2.4 to 2.6 seconds, before 1.6; schedules 0.5 seconds,
 before none, because it had no schedule that was read. For 100,000 lines that is about half a second and
 a tenth of one.
 
 ### For the owner
 
-1. Settings reach 75 to 80 of 100 on random changes. What is left are mostly names where two real settings are
-   possible. **A:** leave them as "can't tell" (as now: no false row left on 578 unchanged apps). **B:** say a
+1. Settings reach 75 to 85 of 100 on random changes, by group. What is left are mostly names where two real settings are
+   possible. **A:** leave them as "can't tell" (as now: no false row left on 1,057 unchanged apps). **B:** say a
    missing word for certain also when another file gives the right name a value: about 3 more
    of 100, but then a correct app that sets the right name itself and still has an old
    name in its example gets a false row. The first review had such an app. The author chose A.

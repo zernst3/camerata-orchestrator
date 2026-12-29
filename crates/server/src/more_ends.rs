@@ -17,7 +17,7 @@ use std::time::Duration;
 use camerata_api_types::features::Feature;
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
-use camerata_checks::ends_files::{may_hold_code, may_name_something};
+use camerata_checks::ends_files::{may_hold_code, may_name_something, LONG_LINE, TOO_LARGE};
 use camerata_checks::ends_stop::Stop;
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::{message_ends, schedule_ends, setting_ends, stored_ends, tool_ends};
@@ -167,13 +167,13 @@ impl Repo {
         let mut files = [found.files.as_slice(), &found.reference_files].concat();
         let mut missing: Vec<(String, String)> = Vec::new();
         let left_out: [(&str, &[String]); 9] = [
-            ("it is too large to read", &found.skipped_oversize),
+            (TOO_LARGE, &found.skipped_oversize),
             (
                 "over the limit on the number of files",
                 &found.skipped_beyond_cap,
             ),
             ("it could not be read as text", &found.skipped_unreadable),
-            ("a line in it is too long", &found.skipped_long_line),
+            (LONG_LINE, &found.skipped_long_line),
             ("it is too deeply nested to read", &found.skipped_too_deep),
             ("it is too deeply nested to read", &found.too_deep_on_disk),
             ("excluded by agreement", &found.excluded_by_agreement),
@@ -264,7 +264,7 @@ fn read_text(full: &Path, root: &Path, left: usize) -> Result<String, &'static s
     }
     let size = std::fs::metadata(full).map_or(u64::MAX, |m| m.len());
     if size > MAX_FILE_BYTES.min(left) as u64 {
-        return Err("it is too large to read");
+        return Err(TOO_LARGE);
     }
     let text = std::fs::read(full).ok().map(String::from_utf8);
     match text {
@@ -354,7 +354,9 @@ impl Drop for StopAtTheEnd {
 }
 
 fn settings(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
-    let found = setting_ends::in_repo(view, repo.missing.is_empty(), true);
+    let mut missing = repo.missing.iter();
+    let all_read = !missing.any(|(path, why)| setting_ends::may_hold_a_setting(path, why));
+    let found = setting_ends::in_repo(view, all_read, true);
     found.map_or_else(Vec::new, |found| found.lines())
 }
 

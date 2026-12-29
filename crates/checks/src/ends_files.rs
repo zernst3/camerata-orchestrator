@@ -3,6 +3,11 @@
 
 use crate::model_calls::skipped;
 
+/// Why a file was not read: it is larger than a file of code is.
+pub const TOO_LARGE: &str = "it is too large to read";
+/// Why a file was not read: a line in it is longer than one of code is.
+pub const LONG_LINE: &str = "a line in it is too long";
+
 /// Files that only hold data, settings or text. No code that sends, runs or stores stands there.
 const NO_CODE: &[&str] = &[
     ".json",

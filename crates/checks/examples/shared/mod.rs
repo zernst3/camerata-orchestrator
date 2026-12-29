@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use camerata_checks::ends_files::may_name_something;
+use camerata_checks::ends_files::{may_name_something, LONG_LINE, TOO_LARGE};
 use camerata_checks::extract::paths::is_test_path;
 
 #[derive(Default)]
@@ -103,7 +103,7 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
     let too_large = entry.metadata().is_ok_and(|m| m.len() > limit);
     let why = if too_large {
         if inspection {
-            "it is too large to read"
+            TOO_LARGE
         } else {
             "the file is too large"
         }
@@ -112,9 +112,7 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
     } else {
         match fs::read_to_string(entry.path()) {
             Ok(text) if inspection && text.contains('\0') => "it could not be read as text",
-            Ok(text) if inspection && text.lines().any(|line| line.len() > 99_984) => {
-                "a line in it is too long"
-            }
+            Ok(text) if inspection && text.lines().any(|line| line.len() > 99_984) => LONG_LINE,
             Ok(text) => {
                 folder.files.push((path, text));
                 return;

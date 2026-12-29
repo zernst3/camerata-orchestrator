@@ -153,8 +153,8 @@ pub(super) fn in_folder(check: Check, folder: &Folder) -> Counts {
 fn settings(view: &RepoView<'_>, folder: &Folder) -> Counts {
     let ends = setting_ends::read(view);
     // An image or a translation that was not read may name no setting.
-    let mut missing = folder.not_given.iter().map(|(path, _)| path);
-    let whole = !missing.any(|path| may_name_something(path));
+    let mut missing = folder.not_given.iter();
+    let whole = !missing.any(|(path, why)| setting_ends::may_hold_a_setting(path, why));
     let found = setting_ends::compare::compare(&ends, whole);
     let mut counts = Counts {
         sides: BTreeMap::from([("reads", ends.reads.len()), ("sets", ends.sets.len())]),

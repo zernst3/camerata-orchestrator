@@ -35,6 +35,7 @@ mod beat;
 pub mod compare;
 pub mod form;
 mod frameworks;
+mod image;
 mod in_front;
 mod lines;
 mod next_settings;

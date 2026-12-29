@@ -40,7 +40,7 @@ fn may_set(path: &str) -> bool {
         || matches!(file, "Procfile" | "Makefile")
         || matches!(
             ending,
-            "env" | "hcl" | "json" | "jsonc" | "sh" | "tf" | "toml" | "yaml" | "yml"
+            "bicep" | "env" | "hcl" | "json" | "jsonc" | "sh" | "tf" | "toml" | "yaml" | "yml"
         )
 }
 
@@ -197,6 +197,14 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     for (path, text) in files {
         crate::ends_stop::look_now();
         let is_installed = directory_of(path).split('/').any(|f| f == "node_modules");
+        if is_example(path) || is_env_file(path) {
+            // `QUEUE_URL=queue://${QUEUE_HOST}` uses the other setting.
+            let all = text.lines().filter(|l| !l.trim_start().starts_with('#'));
+            let made_of = all.flat_map(words).filter(|(word, before, _)| {
+                wanted.contains(word) && (before.ends_with('$') || before.ends_with("${"))
+            });
+            used.extend(made_of.map(|(word, _, _)| word));
+        }
         if is_page(path) || is_installed || is_example(path) {
             continue;
         }

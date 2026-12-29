@@ -139,7 +139,7 @@ fn sets_more(place: &NotRead) -> bool {
 }
 
 /// Folders of what a person or a build starts by hand: no part of the app that is set up.
-const BESIDE_THE_APP: [&str; 18] = [
+const BESIDE_THE_APP: [&str; 19] = [
     "bench",
     "benchmarks",
     "ci",
@@ -155,6 +155,7 @@ const BESIDE_THE_APP: [&str; 18] = [
     "samples",
     "script",
     "scripts",
+    "testing",
     "tools",
     "tutorial",
     "tutorials",
@@ -265,6 +266,9 @@ impl<'e> Look<'e> {
         if is_given(reads) {
             return Outcome::Given;
         }
+        if self.is_named_in_parts(unit, name) {
+            return Outcome::Agree;
+        }
         let is_deployed = self.deployed.contains(&(unit, name));
         let by_code = self.set_by_code.contains(name);
         let need = reads.iter().map(|r| r.need).max();
@@ -287,7 +291,9 @@ impl<'e> Look<'e> {
                 self.without_partner(unit, name, reads)
             };
         };
-        let doubt = if !is_only {
+        // `MAIL_HOST` of the app is another one than `TRIAL_MAIL_HOST` of a tool beside it.
+        let is_of_a_tool = near == Near::Similar && reads.iter().all(|r| is_beside(&r.place));
+        let doubt = if !is_only || is_of_a_tool {
             Some(Why::SimilarName)
         } else if near == Near::Slip {
             // Whatever else sets the right name, the example has a mistake in it, and no part that is
@@ -328,6 +334,15 @@ impl<'e> Look<'e> {
         let is_only = fits.all(|(_, other)| other.name == set.name)
             && !self.ends.reads.iter().any(|r| is_other(&r.name));
         is_only.then_some((first, set))
+    }
+
+    /// Whether the example names parts of the setting: `DB__HOST` for `DB`.
+    fn is_named_in_parts(&self, unit: &str, name: &SettingName) -> bool {
+        let is_part = |n: &SettingName| {
+            let rest = n.as_str().strip_prefix(name.as_str());
+            rest.is_some_and(|rest| rest.starts_with("__"))
+        };
+        self.examples.iter().any(|(u, n)| *u == unit && is_part(n))
     }
 
     /// Whether code of the app sets the name, or a file gives it a value.

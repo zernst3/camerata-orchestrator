@@ -71,6 +71,21 @@ mod tests;
 use self::form::{Comparison, Ends};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
+use crate::ends_files::{may_name_something, LONG_LINE, TOO_LARGE};
+
+/// Whether a file that was not read, for the reason `why`, may use or set a setting. One that is too
+/// large holds data when it ends like data, or like a program that was built. The notes of a coding
+/// agent set nothing.
+pub fn may_hold_a_setting(path: &str, why: &str) -> bool {
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let is_data = [".json", ".jsonl", ".ndjson", ".geojson", ".html", ".htm"]
+        .iter()
+        .any(|end| file.ends_with(end));
+    let is_large_data = is_data && [TOO_LARGE, LONG_LINE].contains(&why);
+    let is_built = why == TOO_LARGE && !file.contains('.');
+    let is_note = format!("/{folder}/").contains("/.claude/skills/");
+    may_name_something(path) && !is_large_data && !is_built && !is_note
+}
 
 /// Compare the settings of a repository, or do nothing while the switch is off. `files_whole` is
 /// false when the list of files was cut off: then nothing is called a fault.

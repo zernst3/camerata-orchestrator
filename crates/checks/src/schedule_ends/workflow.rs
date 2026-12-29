@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::form::{Address, Call, Ends, NotRead, Target, Why};
+use super::image::in_image;
 use super::shell::{commands, inside, without_how, CODE};
 use super::starts::{at, is_near, shown, End, Start, Thing};
 use super::steps::{clock, jobs, join, Job, Step};
@@ -75,8 +76,9 @@ impl<'f> Tree<'f> {
         };
         let same_name = self.paths.iter().find(|p| name_of(p) == name);
         let near = || {
-            let mut all = self.paths.iter();
-            all.find(|p| folder_of(p) == folder && is_near(&name_of(p), name))
+            let beside = || self.paths.iter().filter(|p| folder_of(p) == folder);
+            let slip = beside().find(|p| is_slip(name, p));
+            slip.or_else(|| beside().find(|p| is_near(&name_of(p), name)))
         };
         same_name.or_else(near).map(|p| at(p, 1))
     }
@@ -173,7 +175,12 @@ impl Reader<'_, '_> {
                 continue;
             }
             // What stands between two marks is the text of a file.
-            if whole.contains("<<") {
+            if let Some(mark) = mark_of_text(&whole) {
+                let is_end = |(_, line): &&(usize, &str)| line.trim() == mark;
+                if lines.clone().any(|line| is_end(&line)) {
+                    lines.by_ref().find(is_end);
+                    continue;
+                }
                 return;
             }
             let is_tolerated = whole.contains("||") || whole.contains("[ ");
@@ -205,6 +212,11 @@ impl Reader<'_, '_> {
 
     fn command(&mut self, words: &[&str], folder: Option<&str>, is_tolerated: bool, line: usize) {
         let words = without_how(words);
+        if let Some((words, inside)) = in_image(words) {
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let folder = folder.and_then(|f| join(f, &inside));
+            return self.command(&words, folder.as_deref(), is_tolerated, line);
+        }
         let Some((&program, rest)) = words.split_first() else {
             return;
         };
@@ -276,7 +288,9 @@ impl Reader<'_, '_> {
         } else {
             return None;
         };
-        if rest.contains(&"-c") || rest.contains(&"-e") {
+        // The program stands on the line itself. Behind the file such a flag is one of the file.
+        let mut flags = rest.iter().take_while(|w| **w != file);
+        if is_interpreter && flags.any(|w| matches!(*w, "-c" | "-e")) {
             return None;
         }
         let Some(path) = join(folder, file) else {
@@ -549,6 +563,25 @@ impl Reader<'_, '_> {
             place: at(self.path, line),
         });
     }
+}
+
+/// The mark that ends the text which starts on `line`: `EOF` of `cat > a.txt <<'EOF'`.
+fn mark_of_text(line: &str) -> Option<&str> {
+    let mut starts = line.match_indices("<<").map(|(i, _)| i);
+    let start = starts.next()?;
+    // `echo 'text<<END'` writes an output with more than one line.
+    let is_in = |quote: char| line[..start].matches(quote).count() % 2 == 1;
+    if is_in('"') || is_in('\'') {
+        return None;
+    }
+    // `<<< "$A"` is one word on the same line.
+    let rest = &line[start + 2..];
+    if rest.starts_with('<') {
+        return None;
+    }
+    let rest = rest.trim_start_matches(['-', ' ']);
+    let end = rest.find([' ', ')', ';', '|', '>']).unwrap_or(rest.len());
+    Some(rest[..end].trim_matches(['"', '\'', '\\']))
 }
 
 /// What is sure of a start without its other end. A step that may fail is no fault, unless the right
