@@ -10,7 +10,8 @@
 //! It is silent when an earlier call asks whether the caller is an admin. That is told by the name of
 //! the call (`requireAdmin(request)`), and only when it gets the request itself, stands under no
 //! condition of its own and has no body in this file: the body of one in the file says for itself
-//! whether it looks at the caller.
+//! whether it looks at the caller. A name for one from another file (`require("./requireAdmin")`) is no
+//! body.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -32,6 +33,12 @@ const PASSES_ON: &[&str] = &[
     "String",
     "parse",
     "parseAsync",
+    // A schema that says whether the input fits: Zod, then Joi and Yup.
+    "safeParse",
+    "safeParseAsync",
+    "validate",
+    "validateAsync",
+    "validateSync",
     "trim",
     "toString",
     "toLowerCase",
@@ -219,7 +226,7 @@ impl<'t> Reader<'_, 't> {
             let block = around(*check, "statement_block");
             check.end_byte() <= call.start_byte()
                 && asks_for_an_admin(name)
-                && !self.decls.contains_key(name)
+                && !self.decls.get(name).is_some_and(|d| is_function_node(*d))
                 && arguments(*check).iter().any(|a| self.is_request(*a, names))
                 && block.is_none_or(|b| b.end_byte() >= call.end_byte())
         })

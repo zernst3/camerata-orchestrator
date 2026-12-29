@@ -989,10 +989,32 @@ emitted per function, `max_severity = "high"` with `min_severity = "medium"`:
   id, a new account and code outside a function that a request starts. With an `authPolicy` that asks only
   for a sign in the row stays, because every user could give rights then.
   - An earlier call named like a check for an admin (`requireAdmin(request)`) makes it silent. It must get the
-    request itself, stand under no condition of its own and have no body in the same file.
+    request itself, stand under no condition of its own and have no function body in the same file. A name
+    for a check that the file loads or makes (`require("./requireAdmin")`, `guards.role("admin")`) is no body.
   - **A callable that reads `request.auth` gives no row**, also when it asks only for a sign in. That holds for
     every other write of this check too (choice made: the same measure for both). The AI review judges it.
   - Not followed: an id that a helper in another file gives back, and the context of Hono (`c.req.json()`).
+  - **What stays open** (review of 160 small packages, `custom-claims-1`):
+    1. *A check whose answer nobody uses makes the function silent.* `await isAdmin(request);` as a statement of
+       its own is the plainest form: for a name that starts with `is` or `has` that is no check. Rarer are an
+       answer that is only logged, inverted (`if (await isAdmin(request)) return`) or caught
+       (`requireAdmin(request).catch(() => null)`), and a check after `&&`, in an `if` without braces or in
+       another `case` of a `switch`.
+    2. *More checks for an admin that give a row*: `requireRole(request, "admin")`, also around the handler,
+       `app.use(requireAdmin)`, a list of guards on the route, a shared secret in a header, `caller.role` after
+       `getCaller(request)`, and a helper in the file whose parameter isn't called `request`, `req`, `context`
+       or `ctx`. A Firestore write has the same rows, so this is one step for all writes of the rule.
+    3. *More ways of the id that give no row*, the likely ones first: `split` and `slice`, `asyncHandler(...)`
+       around a route, a handler from another file, a function of the first generation with
+       `({ uid, role }) =>`, an own validator in the file, `Object.entries`, `getUsers`, a method of a class,
+       and `setCustomUserClaims` under another name.
+    4. *Names have no scope.* A method or a function of the same name in the file counts as Firebase's, and
+       `rows.map(({ uid }) => ...)` beside an outer `uid` from the request gives a row. Both are rare.
+    5. *Older than this check:* the exempt names (`name_is_exempt`) contain `og` as a part of a word, so
+       `toggleAdmin`, `log...` and `catalog...` never get a row, for no kind of write.
+    6. *A file that is made to be slow.* Helpers that all call each other are read again on every way: 20 of them
+       take 6 seconds, 40 more than a minute. No ordinary file did this. Keeping what was read of a helper with
+       the same names would end it.
 
 **Why review-graded.** Public HTTP endpoints and public callables are legitimate (webhooks, health
 checks, public counters). The guards below remove the known legitimate shapes; what remains is a

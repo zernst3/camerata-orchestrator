@@ -111,6 +111,35 @@ export const give = functions.https.onCall(async (data, context) => {
     assert_eq!(rows(&destructured).len(), 1);
 }
 
+/// The input goes through a schema that says whether it fits and doesn't throw, as in a function that wants
+/// to answer with 400.
+#[test]
+fn the_person_is_followed_through_a_schema() {
+    let zod = |read: &str, input: &str| {
+        format!("const parsed = {read}({input}); if (!parsed.success) {{ return; }} await getAuth().setCustomUserClaims(parsed.data.uid, {{ admin: true }});")
+    };
+    let taken = |read: &str| {
+        format!("const {{ value, error }} = {read}(request.data); const {{ uid }} = value; {SET}")
+    };
+    for body in [
+        zod("Schema.safeParse", "request.data"),
+        zod("await Schema.safeParseAsync", "request.data"),
+        format!("const {{ data }} = Schema.safeParse(request.data); const {{ uid }} = data; {SET}"),
+        // Joi and Yup.
+        taken("schema.validate"),
+        format!("const {{ uid }} = await schema.validate(request.data); {SET}"),
+        format!("const {{ uid }} = await schema.validateAsync(request.data); {SET}"),
+        format!("const {{ uid }} = schema.validateSync(request.data); {SET}"),
+    ] {
+        assert_eq!(rows(&callable(&body)).len(), 1, "{body}");
+    }
+    let body = zod("Schema.safeParse", "req.body");
+    assert_eq!(rows(&http(&body)).len(), 1);
+    // What the schema reads was not sent by the caller.
+    let body = zod("Schema.safeParse", "process.env");
+    assert!(rows(&callable(&body)).is_empty());
+}
+
 #[test]
 fn the_routes_of_an_app_are_read_too() {
     let app = |route: &str| {
@@ -178,6 +207,45 @@ fn a_caller_who_was_checked_as_an_admin_before_is_silent() {
     let helper = "async function grant(uid) { await getAuth().setCustomUserClaims(uid, { admin: true }); }\n";
     let body = callable("requireAdmin(request); await grant(request.data.uid);");
     assert!(rows(&format!("{helper}{body}")).is_empty());
+}
+
+/// The check stands in another file or is made by one, and this file only gives it a name. What it asks
+/// nobody can read here.
+#[test]
+fn an_admin_check_that_the_file_loads_or_makes_is_silent() {
+    let give = |loads: &str, check: &str| {
+        let source = format!(
+            "const functions = require(\"firebase-functions\");
+const admin = require(\"firebase-admin\");
+{loads}
+exports.give = functions.https.onCall(async (data, context) => {{
+  {check}
+  await admin.auth().setCustomUserClaims(data.uid, {{ admin: true }});
+}});
+"
+        );
+        rows_of(&[("functions/index.js", &source)])
+    };
+    assert_eq!(give("", "").len(), 1);
+    let check = "await requireAdmin(context);";
+    for loads in [
+        "const requireAdmin = require(\"./requireAdmin\");",
+        "const requireAdmin = require(\"./guards\").requireAdmin;",
+        "const { requireAdmin } = require(\"./guards\");",
+        "const requireAdmin = guards.role(\"admin\");",
+    ] {
+        assert!(give(loads, check).is_empty(), "{loads}");
+    }
+    let asks = "if (!(await isAdmin(context))) { throw new Error(\"x\"); }";
+    assert!(give("const isAdmin = require(\"./isAdmin\");", asks).is_empty());
+    // A body in this file that asks nothing about the caller, in each way to write a function.
+    for own in [
+        "const requireAdmin = async (context) => { console.log(\"asked\"); };",
+        "const requireAdmin = function (context) { console.log(\"asked\"); };",
+        "function requireAdmin(context) { console.log(\"asked\"); }",
+    ] {
+        assert_eq!(give(own, check).len(), 1, "{own}");
+    }
 }
 
 /// These look like the check of an admin and are none: the row stays.
