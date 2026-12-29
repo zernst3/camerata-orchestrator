@@ -230,7 +230,7 @@ impl Judge<'_> {
         for (at, hop) in hops.iter().enumerate() {
             // A column that takes no wrong value holds for everybody who writes to it, and for
             // everything further back.
-            if columns::holds_for_all(self.suppliers, answer, hop) {
+            if columns::holds_for_all(self.code, self.suppliers, answer, hop) {
                 break;
             }
             let name = own_words(&crate::name_links::cut(&hop.name, 100));

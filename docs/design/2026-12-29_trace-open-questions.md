@@ -29,7 +29,7 @@ It runs after the joints and the comparisons and before the group review, so the
 | "No fault": nothing outside the repositories can send the value | The question stays open |
 | "No fault": the value doesn't arrive at an address anybody may call, unless the address checks it | The question stays open |
 | "No fault": no file with the name was left unread | The question stays open |
-| "No fault" because of a stored column: the quoted line has a type or constraint that takes no text of any kind, the table is on the way, and no later migration changes it unread | The question stays open |
+| "No fault" because of a stored column: the quoted column has a type or constraint that refuses free text, it belongs to a table on the way, and no later migration changes it unread | The question stays open |
 | "Can't tell": what to check, where, and two or three results. The most severe one is at least the rating of the finding | The question stays open |
 
 **What code can't check.** Whether a check that stands there is a good one. Whether `row.path` really comes from the app's own row. Whether a column's type answers the question: a `uuid` can't be a path, but it can be the id of somebody else's row. The brief says so. Whether a name that is put together while the code runs is the one searched for. A supplier that is said to build the value and only passes on its own function's parameter is not refused by code: the brief tells the agent to follow it further. This rests on the model, so the measure in section 7 has to look at every "no fault".
@@ -48,7 +48,7 @@ The others fit less well:
 
 A row that another source reported without a doubt is never set aside.
 
-**A noted place that turns out to be a problem.** When another finding already reports it, that finding takes over the places and the reason, and its rating may rise and never falls. The noted place goes to "Thrown out" with its own reason (`TRACED_REPORTED`), so there is no second row. When no finding reports it, the row gets a title and a severity. It still waits for a person, because no rule says how severe it may be.
+**A noted place that turns out to be a problem.** When another finding already reports it, that finding takes over the places and the reason, and its rating may rise and never falls. The noted place goes to "Thrown out" with its own reason (`TRACED_REPORTED`), so there is no second row. A finding that is itself an open question, or depends on a check, reports nothing yet, and the noted place stays open. When no finding reports it, the row gets a title and a severity. It still waits for a person, because no rule says how severe it may be.
 
 **Findings that contradict each other.** When the agent finds that another finding says something wrong about the value, the notes of the run and the record name both places. That finding itself isn't changed.
 

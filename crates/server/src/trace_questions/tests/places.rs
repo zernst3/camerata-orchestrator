@@ -200,6 +200,37 @@ async fn a_finding_that_was_itself_no_problem_takes_nothing_over() {
 }
 
 #[tokio::test]
+async fn a_row_that_is_only_a_question_reports_nothing() {
+    let senders = [safe("1-shop/web/finish.ts"), hook("")];
+    let same = with(fault(&senders, "high"), "same_as", json!(1));
+    // The other row is a question of its own, and nobody settles it.
+    let other = || lead(JOB, 6, "Check whether the job may remove a folder.");
+    let own = with(fault(&[], "high"), "n", json!(2));
+    let rows = vec![asks_for_the_path(), other()];
+    let after = run(FILES, rows, says(&[same.clone(), own])).await;
+    assert_eq!(after.findings, [asks_for_the_path(), other()]);
+    assert!(
+        after.open().contains("an open question itself"),
+        "{}",
+        after.open()
+    );
+    // The other row is a problem only under a condition.
+    let own = with(cannot_tell(&senders, "high"), "n", json!(2));
+    let after = run(
+        FILES,
+        vec![asks_for_the_path(), open_row()],
+        says(&[same, own]),
+    )
+    .await;
+    assert_eq!(after.findings[0], asks_for_the_path(), "{:?}", after.lines);
+    assert!(
+        after.open().contains("depends on a check itself"),
+        "{}",
+        after.open()
+    );
+}
+
+#[tokio::test]
 async fn a_problem_without_a_row_gets_a_title_and_waits_for_a_person() {
     let senders = [safe("1-shop/web/finish.ts"), hook("")];
     let bare = fault(&senders, "high");

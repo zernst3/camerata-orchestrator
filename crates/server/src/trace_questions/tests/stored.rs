@@ -112,3 +112,29 @@ async fn a_later_migration_that_loosens_the_column_has_to_be_read() {
     .await;
     assert_eq!(after.discarded.len(), 1, "{:?}", after.lines);
 }
+
+#[tokio::test]
+async fn the_column_of_another_table_or_beside_it_is_no_proof() {
+    // The same name in another table of the same file.
+    let two = "create table orders (\n  order_number text\n);\n\
+               create table parcels (\n  order_number uuid not null\n);\n";
+    let mut answer = through("order_number uuid not null");
+    answer["suppliers"][0]["between"][0]["line"] = json!(5);
+    let after = traced(&[(START, two)], answer).await;
+    assert_eq!(after.findings, [row()], "{:?}", after.lines);
+    assert!(
+        after.open().contains("names no table it belongs to"),
+        "{}",
+        after.open()
+    );
+    // The type of the column above it.
+    let beside = table("order_number text not null");
+    let quote = "id bigint primary key, order_number text not null";
+    let after = traced(&[(START, &beside)], through(quote)).await;
+    assert_eq!(after.findings, [row()], "{:?}", after.lines);
+    assert!(
+        after.open().contains("a text column takes anything"),
+        "{}",
+        after.open()
+    );
+}

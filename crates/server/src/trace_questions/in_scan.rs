@@ -112,7 +112,10 @@ pub(crate) async fn trace(
         let folder = repo.folder.clone();
         for (path, text) in &mut repo.files {
             if let Some(shown) = room.piece_file_text(&format!("{folder}/{path}")) {
-                *text = shown;
+                // The room numbers its lines. A quote and a comment are read without the number.
+                let own =
+                    |line: &'_ str| line.split_once('\t').map_or("", |(_, own)| own).to_string();
+                *text = shown.lines().map(own).collect::<Vec<_>>().join("\n");
             }
         }
     }
@@ -303,8 +306,8 @@ fn settle_rows(
         else {
             continue;
         };
-        if crate::engine_discard::is_discarded(&to) {
-            line.left = Some("the finding it names turned out to be no problem".to_string());
+        if let Some(why) = reports_nothing(&to) {
+            line.left = Some(why.to_string());
             continue;
         }
         apply::already_reported(&mut f, &mut to, &open, settled, judge.code, in_scan.corpus);
@@ -314,6 +317,20 @@ fn settle_rows(
         findings[other] = to;
     }
     lines
+}
+
+/// Why the finding an answer names in `same_as` is no report of a problem, when it is none.
+fn reports_nothing(f: &Finding) -> Option<&'static str> {
+    let outcome = Traced::of(f).map(|t| t.outcome);
+    if crate::engine_discard::is_discarded(f) {
+        Some("the finding it names turned out to be no problem")
+    } else if outcome == Some(Outcome::CannotTell) {
+        Some("the finding it names depends on a check itself")
+    } else if f.rule_id == crate::ai_audit::OPEN_QUESTION_RULE && outcome != Some(Outcome::Fault) {
+        Some("the finding it names is an open question itself")
+    } else {
+        None
+    }
 }
 
 /// What a line says once its row has its answer.
