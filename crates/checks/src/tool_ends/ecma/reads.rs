@@ -17,7 +17,7 @@ use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::{At, FileId, Program};
 use crate::client_server::Place;
 use crate::tool_ends::added::By;
-use crate::tool_ends::form::{FieldUse, Need, Read, Run, Unsure};
+use crate::tool_ends::form::{FieldUse, FieldsOf, Need, Read, Run, Unsure};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, TOO_DEEP};
 
@@ -48,6 +48,7 @@ pub(super) struct Runner<'f, 'a, 'p, 's> {
     pub(super) uses: &'f [Use],
     /// Files with a part that could not be read.
     pub(super) damaged: &'f HashSet<FileId>,
+    pub(super) described: &'f FieldsOf,
     /// The places of each function that say something about a tool call.
     pub(super) nodes: RefCell<HashMap<FileId, Rc<Nodes>>>,
 }
@@ -96,13 +97,35 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let name = found.start.name;
         let is_own = found.start.holds_its_code;
         let by_library = found.start.by_library;
+        let described = self.described.get(name).filter(|all| !all.is_empty());
+        // The other end of a field with a wrong name is one that no code is seen to take. When
+        // each has its place, what goes on out of sight hides nothing of that kind.
+        let is_explained = |one: &Use| {
+            described.is_some_and(|fields| {
+                let mut fields = fields.iter();
+                fields.all(|key| found.reads.contains_key(key) || one.takes.contains(key))
+            })
+        };
         let lost = self.uses.iter().find(|one| {
             one.hides_fields
+                && !is_explained(one)
                 && found.seen.contains(&one.owner)
                 && one.names.has(name)
                 && !(is_own && one.spares_own)
                 && !(by_library && one.of_call)
         });
+        // The columns of a table and the keys of a type are where these fields go.
+        let of_tool = |one: &&Use| found.seen.contains(&one.owner) && one.names.has(name);
+        let taken = self.uses.iter().filter(of_tool).flat_map(|one| {
+            let keys = one.takes.iter();
+            let keys = keys.filter(|key| described.is_some_and(|all| all.contains(*key)));
+            keys.map(|key| (key.clone(), one.at))
+        });
+        let taken: Vec<(String, At)> = taken.collect();
+        for (key, at) in taken {
+            let read = || Read::new(Need::Copes, Place::of(self.program(), at));
+            found.reads.entry(key).or_insert_with(read);
+        }
         let run = Run {
             name: name.to_string(),
             reads: found.reads,

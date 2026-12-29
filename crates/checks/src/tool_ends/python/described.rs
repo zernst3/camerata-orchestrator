@@ -1,13 +1,16 @@
 //! The tools a list gives a model, as the code writes them out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use super::about;
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
+use super::makers::{self, filled_by_the_model, Takes};
 use super::parts;
 use super::reads;
+use super::roles::Roles;
 use super::schema::{fields, is_schema};
 use crate::client_server::syntax::At;
-use crate::extract::python_program::{PythonProgram, Value};
+use crate::extract::python_program::{PythonProgram, Star, Value};
 use crate::tool_ends::form::{Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList};
 use crate::tool_ends::words::{of_provider, OfProvider};
 
@@ -22,9 +25,14 @@ const FROM_FUNCTION: &[&str] = &["beta_tool", "beta_async_tool"];
 /// The code a tool holds beside its description.
 pub(super) struct Own {
     pub(super) tool: usize,
-    /// The key it stands under.
-    pub(super) key: String,
+    pub(super) takes: Takes,
     pub(super) at: At,
+}
+
+/// A place that gives a model its tools, and the name of the only one it gives there.
+pub(super) struct Given {
+    pub(super) at: At,
+    pub(super) only: Option<String>,
 }
 
 struct Reader<'p, 's> {
@@ -34,15 +42,22 @@ struct Reader<'p, 's> {
     /// The tool written at each place, so one in two lists is one tool. `None`: its name is not
     /// shown.
     known: HashMap<At, Option<usize>>,
+    /// The names of what gets the arguments of a tool call: `tool.execute(**call.input)`.
+    run_by: HashSet<String>,
 }
 
-/// The tools and the lists. What the code beside a description reads is filled in later.
-pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
+/// The tools and the lists, and what is given to a model where. What the code beside a
+/// description reads is filled in later.
+pub(super) fn read(
+    program: &PythonProgram<'_>,
+    roles: &Roles<'_, '_>,
+) -> (ToolEnds, Vec<Own>, Vec<Given>) {
     let mut reader = Reader {
         program,
         ends: ToolEnds::default(),
         own: Vec::new(),
         known: HashMap::new(),
+        run_by: reads::run_by(program, roles),
     };
     for (file, tree) in program.files() {
         for node in tree.subtree(tree.root()) {
@@ -53,7 +68,7 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
                 "dictionary" | "call" if !is_given_to_a_package(program, at) => {
                     reader.element(at);
                 }
-                "function_definition" => {
+                "function_definition" | "class_definition" => {
                     reader.element(at);
                 }
                 _ => {}
@@ -61,7 +76,8 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
         }
     }
     parts::read(program, &reader.known, &mut reader.ends.described);
-    (reader.ends, reader.own)
+    let given = reader.given();
+    (reader.ends, reader.own, given)
 }
 
 impl Reader<'_, '_> {
@@ -74,6 +90,38 @@ impl Reader<'_, '_> {
                 place: self.program.place(list),
             });
         }
+    }
+
+    /// Every `tools=[..]` and `{"tools": [..]}`.
+    fn given(&self) -> Vec<Given> {
+        let program = self.program;
+        let entries = ["pair", "keyword_argument"].map(|kind| program.all(kind));
+        let given = entries.into_iter().flatten().filter_map(|entry| {
+            let key = program
+                .child(entry, "key")
+                .or_else(|| program.child(entry, "name"))?;
+            let key = program.source(key).trim_matches(['"', '\'']);
+            let at = program.child(entry, "value").filter(|_| key == "tools")?;
+            Some(Given {
+                at,
+                only: self.only(at),
+            })
+        });
+        given.collect()
+    }
+
+    fn only(&self, tools: At) -> Option<String> {
+        let Value::Code(list) = self.program.value(tools) else {
+            return None;
+        };
+        let tree = self.program.tree(list.file)?;
+        let mut items = tree.children(list.node);
+        let one = items.next().filter(|_| tree.is(list.node, "list"))?;
+        let Value::Code(one) = self.program.value(At { node: one, ..list }) else {
+            return None;
+        };
+        let tool = (*self.known.get(&one)?).filter(|_| items.next().is_none())?;
+        Some(self.ends.described[tool].name.clone())
     }
 
     fn items(&mut self, list: At, left: usize, tools: &mut Vec<usize>) {
@@ -93,7 +141,17 @@ impl Reader<'_, '_> {
                 continue;
             }
             if let Value::Code(code) = program.value(At { node, ..list }) {
-                tools.extend(self.element(code));
+                let tool = self.element(code).or_else(|| {
+                    // `Search()` of a class that is a tool.
+                    let class = program.child(code, "function")?;
+                    match program.value(class) {
+                        Value::Code(class) if program.kind(class) == "class_definition" => {
+                            self.element(class)
+                        }
+                        _ => None,
+                    }
+                });
+                tools.extend(tool);
             }
         }
     }
@@ -107,8 +165,12 @@ impl Reader<'_, '_> {
             return self.dict(code);
         }
         match self.program.kind(code) {
-            "call" => self.of_a_model(code),
-            "function_definition" => self.of_a_function(code),
+            "call" => self.of_a_model(code).or_else(|| self.of_an_object(code)),
+            "function_definition" => {
+                let tool = self.of_a_function(code);
+                tool.or_else(|| self.of_a_library(code))
+            }
+            "class_definition" => self.of_a_class(code),
             _ => None,
         }
     }
@@ -181,15 +243,33 @@ impl Reader<'_, '_> {
             Some((key, at)) => {
                 self.own.push(Own {
                     tool: self.ends.described.len(),
-                    key,
+                    takes: Takes::ByCall(key),
                     at,
                 });
                 RunBy::Itself(None)
             }
             None if self.may_hold_code(parts, outer) => RunBy::NotShown,
-            None => RunBy::Code,
+            None => {
+                return Some(match self.beside(code, &fields) {
+                    Some((runs, takes)) => self.add_own(code, code, name, fields, runs, takes),
+                    None => self.add(code, name, fields, RunBy::Code),
+                });
+            }
         };
         Some(self.add(code, name, fields, by))
+    }
+
+    /// The code of a tool that stands in the class whose method describes it. A method that takes
+    /// none of its fields does something else.
+    fn beside(&self, code: At, fields: &DescribedFields) -> Option<(At, Takes)> {
+        let (runs, takes) = makers::beside(self.program, &self.run_by, code)?;
+        let parameters = filled_by_the_model(self.program, runs);
+        let fits = takes != Takes::Each
+            || fields.needed.is_empty()
+            || parameters
+                .iter()
+                .any(|(_, p)| p.star == Star::Two || fields.needed.contains_key(p.name));
+        fits.then_some((runs, takes))
     }
 
     /// A function under a key that is not known to hold the tool's code, or a key not shown.
@@ -209,7 +289,11 @@ impl Reader<'_, '_> {
         let name = parts.get("name").and_then(|name| self.program.text(name));
         match (name, by) {
             (Some(name), OfProvider::Here) => {
-                Some(self.add(code, name, DescribedFields::none(), RunBy::CodeForProvider))
+                let by = match makers::beside(self.program, &self.run_by, code) {
+                    Some(_) => RunBy::CodeBeside,
+                    None => RunBy::CodeForProvider,
+                };
+                Some(self.add(code, name, DescribedFields::none(), by))
             }
             (Some(name), OfProvider::There) => {
                 Some(self.add(code, name, DescribedFields::none(), RunBy::Elsewhere))
@@ -267,14 +351,73 @@ impl Reader<'_, '_> {
             Some(name) => self.name(code, name)?,
             None => program.source(program.child(code, "name")?).to_string(),
         };
-        let (fields, by) = match self.argument(decorator, "input_schema") {
-            None => (DescribedFields::not_shown(), RunBy::Itself(None)),
-            Some(schema) => {
-                let run = reads::of_parameters(program, code, &name);
-                (fields(program, schema), RunBy::Itself(Some(run)))
-            }
+        let fields = match self.argument(decorator, "input_schema") {
+            None => about::of_signature(program, code),
+            Some(schema) => fields(program, schema),
         };
-        Some(self.add(code, name, fields, by))
+        let at = program.child(code, "name")?;
+        Some(self.add_own(code, at, name, fields, code, Takes::Each))
+    }
+
+    /// `@function_tool` and the like above a function.
+    fn of_a_library(&mut self, code: At) -> Option<usize> {
+        let program = self.program;
+        let made = makers::decorated(program, code)?;
+        let own = program.child(code, "name").map(|n| program.source(n));
+        let name = match made.name {
+            Some(name) => self.name(code, name)?,
+            None => own?.to_string(),
+        };
+        let fields = match made.schema {
+            Some(schema) => fields(program, schema),
+            None if made.takes == Takes::Each => about::of_signature(program, code),
+            None => DescribedFields::not_shown(),
+        };
+        let at = program.child(code, "name")?;
+        Some(self.add_own(code, at, name, fields, code, made.takes))
+    }
+
+    /// `class Search(Tool)` with a name, a schema and a method that runs it.
+    fn of_a_class(&mut self, code: At) -> Option<usize> {
+        let program = self.program;
+        let class = makers::class(program, &self.run_by, code)?;
+        let name = program.text(class.name)?;
+        let fields = fields(program, class.schema);
+        let at = class.name;
+        Some(self.add_own(code, at, name, fields, class.code, class.takes))
+    }
+
+    /// `Tool(name="..", input_schema={..}, handler=run)` with a class of the repository.
+    fn of_an_object(&mut self, code: At) -> Option<usize> {
+        let program = self.program;
+        let given = makers::object(program, code)?;
+        let schema = given.get(makers::schema_key(&given)?)?;
+        let name = program.text(given.get("name")?)?;
+        let fields = fields(program, schema);
+        match makers::held(program, &given) {
+            Some((key, at)) => Some(self.add_own(code, code, name, fields, at, Takes::ByCall(key))),
+            None => Some(self.add(code, name, fields, RunBy::Code)),
+        }
+    }
+
+    /// A tool with its own code. `at`: where its description stands.
+    fn add_own(
+        &mut self,
+        code: At,
+        at: At,
+        name: String,
+        fields: DescribedFields,
+        runs: At,
+        takes: Takes,
+    ) -> usize {
+        let tool = self.add(code, name, fields, RunBy::Itself(None));
+        self.ends.described[tool].place = self.program.place(at);
+        self.own.push(Own {
+            tool,
+            takes,
+            at: runs,
+        });
+        tool
     }
 
     /// The argument `name=..` of a call.

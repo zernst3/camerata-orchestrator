@@ -7,20 +7,22 @@
 
 mod given;
 mod quiet;
+mod takes;
 
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 use super::dispatch::called;
 use super::flow::{is_inline, Flow};
-use super::objects::{constant, members};
+use super::objects::{constant, members, says_nothing};
 use super::roles::{Role, Roles};
 use crate::client_server::syntax::module::{Binding, Module};
-use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, FileId, Program, Value};
+use crate::client_server::syntax::plain_key;
+use crate::client_server::syntax::tree::{NodeId, Syntax};
+use crate::client_server::syntax::{At, FileId, Program};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{
-    What, COMPARED, EVERY_OTHER, KEYS_ADDED, KEYS_READ, LOOKED_UP, TESTED,
+    is_record, What, COMPARED, EVERY_OTHER, KEYS_READ, LOOKED_UP, TESTED,
 };
 use crate::tool_ends::words::may_handle_calls;
 
@@ -42,6 +44,8 @@ pub(super) struct Use {
     pub(super) spares_own: bool,
     /// It is a use of a tool call or its name. Code that a library runs gets the arguments alone.
     pub(super) of_call: bool,
+    /// The fields that are known to have their place where the value goes.
+    pub(super) takes: BTreeSet<String>,
 }
 
 /// What becomes of a value at one place.
@@ -50,9 +54,27 @@ enum Fate {
     Loose(String),
     /// It goes to the code a tool holds beside its description.
     OwnCode(String),
+    /// A callback is told of it and gives nothing back. It may run a tool that nothing else runs.
+    Told(String),
 }
 
 use Fate::{Loose, Understood};
+
+impl Fate {
+    /// What becomes of a value that goes several ways: the first that is not understood, and one
+    /// that is only told of it when there is none.
+    fn of_all(ways: impl Iterator<Item = Fate>) -> Fate {
+        let mut all = Understood;
+        for way in ways {
+            match way {
+                Understood => {}
+                Fate::Told(_) => all = way,
+                _ => return way,
+            }
+        }
+        all
+    }
+}
 
 /// What the reader knows about the tables and the tools when it looks at the uses.
 pub(super) struct Known<'k> {
@@ -134,6 +156,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 Role::Field(..) => What::Field,
                 _ => What::Whole,
             };
+            let mut is_told = false;
             let (reason, spares_own) = match self.fate(module, at, what, false, MAX_STEPS) {
                 Understood => continue,
                 // Code for one tool may do what it likes with a field of it.
@@ -143,6 +166,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     (reason, looks_up)
                 }
                 Fate::OwnCode(reason) => (reason, true),
+                Fate::Told(reason) => {
+                    is_told = true;
+                    (reason, false)
+                }
             };
             let names = self.flow.names(at);
             if names.listed().is_some_and(BTreeSet::is_empty) {
@@ -154,9 +181,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 names,
                 owner: self.flow.owner(at),
                 // The name alone says nothing about the fields.
-                hides_fields: matches!(what, What::Whole | What::Calls),
+                hides_fields: !is_told && matches!(what, What::Whole | What::Calls),
                 spares_own,
                 of_call: is_call,
+                takes: match what {
+                    What::Whole => self.takes(module, at),
+                    _ => BTreeSet::new(),
+                },
             });
         }
     }
@@ -189,6 +220,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 hides_fields: false,
                 spares_own: false,
                 of_call: true,
+                takes: BTreeSet::new(),
             });
         }
     }
@@ -216,7 +248,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 "ternary_expression" => {
                     let other = ["consequence", "alternative"].into_iter().find(|f| *f != field);
                     let other = other.and_then(|field| tree.child(up, field));
-                    if self.is_mixed(what, other.map(here)) {
+                    if !self.is_kept(here(up)) && self.is_mixed(what, other.map(here)) {
                         return Loose(what.is_used());
                     }
                 }
@@ -241,7 +273,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
                         "&&" => {}
                         "??" | "||" => {
                             let other = if field == "left" { "right" } else { "left" };
-                            if self.is_mixed(what, tree.child(up, other).map(here)) {
+                            let other = tree.child(up, other).map(here);
+                            if !self.is_kept(here(up)) && self.is_mixed(what, other) {
                                 return Loose(what.is_used());
                             }
                         }
@@ -283,7 +316,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     What::Whole => return self.key(module, up),
                     What::Calls => return Understood,
                     What::Name | What::OfName => what = What::OfName,
-                    What::Field => {}
+                    What::Field | What::Said => {}
                 },
                 "subscript_expression" => match what {
                     What::Name | What::OfName => return self.index(module, here(up), what),
@@ -304,14 +337,24 @@ impl<'s> Uses<'_, '_, '_, 's> {
                         Some(name) if tree.is(name, "identifier") => {
                             self.named(module, here(name), what, held, left)
                         }
+                        // `args.rows = args.rows.map(..)`.
+                        Some(part) if what == What::Field && self.is_field(module, here(part)) => {
+                            Understood
+                        }
+                        // `shown.arguments = args`, on something of this function.
+                        Some(part) if what == What::Whole => match tree.child(part, "object") {
+                            Some(on) if self.is_made_here(module, here(on)) => {
+                                self.everywhere(module, here(on), what, true, left)
+                            }
+                            _ => Loose(what.is_used()),
+                        },
                         _ => Loose(what.is_used()),
                     };
                 }
                 "spread_element" => {
                     let around = tree.parent(up);
                     if self.flow.roles.of(here(around)).is_some() {
-                        let parts = tree.children(around).filter(|n| *n != up);
-                        return self.with_keys_of(parts.map(here));
+                        return Understood;
                     }
                     if tree.is(around, "arguments") {
                         return self.argument(module, here(up), what, true);
@@ -324,6 +367,14 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     Ok(next) => (node, what) = next,
                     Err(fate) => return fate,
                 },
+                "pair"
+                    if what == What::Whole
+                        && tree
+                            .child(up, "key")
+                            .is_some_and(|key| is_record(plain_key(tree.text(key)))) =>
+                {
+                    return Fate::Told(what.is_used());
+                }
                 "pair" => {
                     held = true;
                     node = up;
@@ -338,6 +389,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 }
                 "array" => held = true,
                 "template_substitution" if of_name => what = What::OfName,
+                "template_substitution"
+                    if what == What::Whole && says_more(tree, tree.parent(up)) =>
+                {
+                    (what, held) = (What::Said, false);
+                }
+                "template_substitution" if what == What::Said => {}
                 "template_substitution" => held = true,
                 "template_string" => {}
                 "return_statement" => return self.returned(module, at, what, held, left),
@@ -445,7 +502,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let method = tree.child(member, "property").map_or("", |p| tree.text(p));
         match what {
             What::Name | What::OfName => Ok((if is_called { call } else { member }, What::OfName)),
-            What::Field => Ok((if is_called { call } else { member }, What::Field)),
+            What::Field | What::Said => Ok((if is_called { call } else { member }, what)),
             What::Whole if held => {
                 // `job.args` is known by itself. `[args].map(run)` may do anything.
                 let next = if is_called { call } else { member };
@@ -493,9 +550,20 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if index.is_some_and(|i| matches!(tree.kind(i), "string" | "number")) {
             return Understood;
         }
+        // `args[key] = value`: any key may be the code's own from then on.
         let up = tree.parent(subscript);
+        // `args[key] !== undefined` asks which are there.
+        let is_asked = tree.is(up, "binary_expression")
+            && ["left", "right"].iter().any(|side| {
+                let side = tree.child(up, side).map(|side| tree.text(side));
+                matches!(side, Some("undefined" | "null"))
+            });
         let is_written = tree.field(subscript) == "left" && tree.kind(up).contains("assignment");
-        Loose(if is_written { KEYS_ADDED } else { KEYS_READ }.to_string())
+        if is_asked || is_written {
+            Understood
+        } else {
+            Loose(KEYS_READ.to_string())
+        }
     }
 
     /// `handlers[name]`. A table that is shown speaks for itself, and one whose value is not
@@ -524,17 +592,41 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if !tree.is(name.node, "identifier") {
             return Loose(what.is_used());
         }
-        if what != What::OfName && !held && self.flow.roles.of(name).is_some() {
+        let is_text = matches!(what, What::OfName | What::Said);
+        if !is_text && !held && self.flow.roles.of(name).is_some() {
             return if self.gets_more(module, name, what) {
                 Loose(what.is_used())
             } else {
                 Understood
             };
         }
-        if !held && what != What::OfName {
+        if !held && !is_text {
             return Loose(what.is_used());
         }
         self.everywhere(module, name, what, held, left)
+    }
+
+    /// Whether `args.rows` stands at `part`, where it may get a value.
+    fn is_field(&self, module: &Module<'s>, part: At) -> bool {
+        let on = module.tree.child(part.node, "object");
+        let on = on.and_then(|node| self.flow.roles.of(At { node, ..part }));
+        matches!(on, Some(Role::Args(_)))
+    }
+
+    /// Whether the name at `on` holds an object that is written there: `const shown = {};`.
+    fn is_made_here(&self, module: &Module<'s>, on: At) -> bool {
+        let key = module.key_of(module.tree.text(on.node), on.node);
+        let made = key.and_then(|key| match module.binding_at(key) {
+            Some(Binding::Value(value)) => Some(*value),
+            _ => None,
+        });
+        module.tree.is(on.node, "identifier")
+            && made.is_some_and(|made| module.tree.is(made, "object"))
+    }
+
+    /// Whether `earlier ?? args` is known as the arguments with keys of the code's own.
+    fn is_kept(&self, choice: At) -> bool {
+        matches!(self.flow.roles.of(choice), Some(Role::Args(_)))
     }
 
     /// Whether the value may be another one instead, which has nothing to do with the tool call.
@@ -542,16 +634,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let Some(other) = other.filter(|_| matches!(what, What::Whole | What::Name)) else {
             return false;
         };
-        let says_nothing = match self.program().value(other) {
-            Value::Code(code) => matches!(
-                self.program().kind(code),
-                "string" | "object" | "null" | "array" | "number" | "false" | "true"
-            ),
-            Value::Global(path) => path == ["undefined"],
-            Value::Absent => true,
-            _ => false,
-        };
-        self.flow.roles.of(other).is_none() && !says_nothing
+        self.flow.roles.of(other).is_none() && !says_nothing(self.program(), other)
     }
 
     /// Whether the name at `name` is given something else as well.
@@ -586,20 +669,15 @@ impl<'s> Uses<'_, '_, '_, 's> {
     ) -> Fate {
         let tree = &module.tree;
         let key = module.key_of(tree.text(name.node), name.node);
-        for place in key.map_or(&[][..], |key| module.places_of(key)) {
-            if *place == name.node {
-                continue;
-            }
+        let places = key.map_or(&[][..], |key| module.places_of(key)).iter();
+        let places = places.filter(|place| **place != name.node);
+        Fate::of_all(places.map(|place| {
             let at = At {
                 node: *place,
                 ..name
             };
-            match self.fate(module, at, what, held, left / 2) {
-                Understood => {}
-                fate => return fate,
-            }
-        }
-        Understood
+            self.fate(module, at, what, held, left / 2)
+        }))
     }
 
     /// A function gives the value back.
@@ -609,21 +687,26 @@ impl<'s> Uses<'_, '_, '_, 's> {
         match what {
             // Whoever calls it gets the name as such.
             What::Name if !held => Understood,
-            What::Name | What::OfName if held => Understood,
+            What::Name | What::OfName | What::Said if held => Understood,
             What::Whole | What::Calls if !held && !callers.is_empty() => Understood,
-            What::OfName => {
-                for call in callers {
-                    let Some(module) = self.program().module(call.file) else {
-                        continue;
-                    };
-                    match self.fate(module, *call, what, false, left / 2) {
-                        Understood => {}
-                        fate => return fate,
-                    }
-                }
-                Understood
-            }
+            // The answer of the code that runs a tool.
+            What::Whole if function.is_some_and(|f| self.flow.roles.is_handed(f)) => Understood,
+            What::Whole if held && callers.is_empty() => Loose(what.is_used()),
+            What::OfName | What::Said | What::Whole => Fate::of_all(callers.iter().map(|call| {
+                let module = self.program().module(call.file);
+                module.map_or(Understood, |module| {
+                    self.fate(module, *call, what, held, left / 2)
+                })
+            })),
             _ => Loose(what.is_used()),
         }
     }
+}
+
+/// Whether a text has words of its own beside what stands in it.
+fn says_more(tree: &Syntax<'_>, text: NodeId) -> bool {
+    let mut parts = tree
+        .children(text)
+        .filter(|n| tree.is(*n, "string_fragment"));
+    parts.any(|part| tree.text(part).chars().any(char::is_alphabetic))
 }

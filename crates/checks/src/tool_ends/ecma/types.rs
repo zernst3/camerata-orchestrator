@@ -1,4 +1,7 @@
-//! Whether a type the code writes says that a field may be missing.
+//! What a type the code writes says about the fields of a value: which ones there are, and
+//! whether one may be missing.
+
+use std::collections::BTreeSet;
 
 use super::roles::parameter;
 use super::schema::zod;
@@ -94,13 +97,7 @@ fn named(
     left: usize,
 ) -> bool {
     let tree = &module.tree;
-    let declared = tree.subtree(tree.root()).find(|n| {
-        matches!(
-            tree.kind(*n),
-            "interface_declaration" | "type_alias_declaration"
-        ) && tree.child(*n, "name").is_some_and(|n| tree.text(n) == name)
-    });
-    if let Some(declared) = declared {
+    if let Some(declared) = declared(module, name) {
         let body = tree
             .child(declared, "body")
             .or_else(|| tree.child(declared, "value"));
@@ -117,5 +114,101 @@ fn named(
     match (program.module(from), left.checked_sub(1)) {
         (Some(module), Some(left)) if from != file => named(program, module, from, name, key, left),
         _ => false,
+    }
+}
+
+/// Where the type or the interface called `name` is written in a file.
+fn declared(module: &Module<'_>, name: &str) -> Option<NodeId> {
+    let tree = &module.tree;
+    tree.subtree(tree.root()).find(|n| {
+        matches!(
+            tree.kind(*n),
+            "interface_declaration" | "type_alias_declaration"
+        ) && tree.child(*n, "name").is_some_and(|n| tree.text(n) == name)
+    })
+}
+
+/// The keys that a value of the type at `at` has. `None`: not all of the type is shown.
+pub(super) fn keys(program: &Program<'_>, at: At) -> Option<BTreeSet<String>> {
+    keys_in(program, at, MAX_NAMES)
+}
+
+fn keys_in(program: &Program<'_>, at: At, left: usize) -> Option<BTreeSet<String>> {
+    let left = left.checked_sub(1)?;
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let of = |node| keys_in(program, At { node, ..at }, left);
+    match tree.kind(at.node) {
+        "type_annotation" | "parenthesized_type" => of(tree.children(at.node).next()?),
+        "object_type" | "interface_body" => {
+            let names = tree.children(at.node).map(|field| {
+                let name = tree.child(field, "name")?;
+                Some(plain_key(tree.text(name)).to_string())
+            });
+            names.collect()
+        }
+        "intersection_type" => {
+            let mut all = BTreeSet::new();
+            for part in tree.children(at.node) {
+                all.extend(of(part)?);
+            }
+            Some(all)
+        }
+        "generic_type" => {
+            let name = tree.text(tree.child(at.node, "name")?);
+            let given = tree.child(at.node, "type_arguments")?;
+            let mut given = tree.children(given);
+            let first = given.next()?;
+            let mut named = || {
+                let list = tree.subtree(given.next()?);
+                let texts = list.filter(|n| tree.is(*n, "string_fragment"));
+                Some(
+                    texts
+                        .map(|n| tree.text(n).to_string())
+                        .collect::<BTreeSet<_>>(),
+                )
+            };
+            match name {
+                "Partial" | "Required" | "Readonly" => of(first),
+                "Omit" => {
+                    let without = named()?;
+                    Some(of(first)?.difference(&without).cloned().collect())
+                }
+                "Pick" => named(),
+                // `z.infer<typeof Order>`.
+                _ => {
+                    let query = Some(first).filter(|n| tree.is(*n, "type_query"))?;
+                    let schema = tree.children(query).next()?;
+                    let fields = zod(program, At { node: schema, ..at })?;
+                    let keys = fields.needed.into_keys().collect();
+                    fields.whole.then_some(keys)
+                }
+            }
+        }
+        "type_identifier" => {
+            let name = tree.text(at.node);
+            let (file, node) = match declared(module, name) {
+                Some(node) => (at.file, node),
+                None => {
+                    let (_, binding) = module.bindings().find(|((_, known), _)| *known == name)?;
+                    let Binding::Import { specifier, .. } = binding else {
+                        return None;
+                    };
+                    let from = program.import(at.file, specifier)?;
+                    (from, declared(program.module(from)?, name)?)
+                }
+            };
+            let tree = &program.module(file)?.tree;
+            let mut parts = tree.children(node);
+            // What it has from another one is not looked up.
+            if parts.any(|n| tree.is(n, "extends_type_clause")) {
+                return None;
+            }
+            let body = tree
+                .child(node, "body")
+                .or_else(|| tree.child(node, "value"))?;
+            keys_in(program, At { file, node: body }, left)
+        }
+        _ => None,
     }
 }

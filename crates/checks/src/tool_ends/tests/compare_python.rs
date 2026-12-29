@@ -157,7 +157,7 @@ fn a_tool_missing_from_the_table_is_a_difference() {
 fn a_field_the_code_can_do_without_is_silent() {
     let run = BRANCHES.replace(
         "orders.load(args[\"order_id\"])",
-        "orders.load(args[\"order_id\"], args.get(\"shop\"))",
+        "orders.load(args[\"order_id\"], args.get(\"shop\"), args.get(\"note\"))",
     );
     for found in with(&run) {
         silent(&found, 2);
@@ -251,7 +251,7 @@ def get_order(order_id: str) -> str:
 def answer(messages):
     return Anthropic().beta.messages.tool_runner(messages=messages, tools=[get_order]).until_done()
 "#;
-    silent(&compared(&[("a.py", source)]), 0);
+    silent(&compared(&[("a.py", source)]), 1);
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn correct_code_of_other_shapes_is_no_difference() {
         ),
         // Only `**more`.
         (
-            "def get_order(**more): return load(more[\"order_id\"], more.get(\"shop\"))\ndef refund_order(**more): return more[\"order_id\"], more[\"amount\"]",
+            "def get_order(**more): return load(more[\"order_id\"], more.get(\"note\"))\ndef refund_order(**more): return more[\"order_id\"], more[\"amount\"]",
             "HANDLERS = dict(get_order=get_order, refund_order=refund_order)",
             "HANDLERS[name](**args)",
         ),
@@ -356,7 +356,7 @@ fn correct_code_of_other_shapes_is_no_difference() {
         ),
         // What is inside a field is no field of the tool.
         (
-            "def get_order(args): return args[\"order_id\"][\"number\"], args[\"note\"].text\ndef refund_order(args): return [args[k] for k in (\"order_id\", \"amount\")]",
+            "def get_order(args): return args[\"order_id\"][\"number\"], args[\"order_id\"].text\ndef refund_order(args): return [args[k] for k in (\"order_id\", \"amount\")]",
             "HANDLERS = {\"get_order\": get_order, \"refund_order\": refund_order}",
             "HANDLERS[name](args)",
         ),

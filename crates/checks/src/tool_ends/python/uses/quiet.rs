@@ -5,7 +5,7 @@ use super::{Uses, MAX_STEPS};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
 use crate::extract::python_program::Value;
-use crate::tool_ends::words::is_answer_type;
+use crate::tool_ends::words::{is_answer_type, is_call_type};
 
 /// Functions of the language that run no other code.
 const QUIET_BUILTINS: &[&str] = &[
@@ -122,7 +122,11 @@ impl<'s> Uses<'_, '_, '_, 's> {
     /// A dict that tells the model or people something: a message, or the answer to a call.
     pub(super) fn is_message(&self, members: &Members) -> bool {
         let kind = members.get("type").and_then(|t| self.program().text(t));
-        members.get("role").is_some() || kind.is_some_and(|kind| is_answer_type(&kind))
+        // What the model asked for, told to it once more: `{"type": "tool_use", "name": ..}`.
+        members.get("role").is_some()
+            || kind.is_some_and(|kind| {
+                is_answer_type(&kind) || (is_call_type(&kind) && members.get("name").is_some())
+            })
     }
 }
 

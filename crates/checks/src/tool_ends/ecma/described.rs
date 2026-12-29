@@ -4,10 +4,13 @@ use std::collections::{HashMap, HashSet};
 
 use super::makers::{self, Code, Made, Schema};
 use super::objects::{code_of, constant, members, object, Members};
+use super::own::{self, OwnTool};
 use super::parts;
 use super::schema::{fields, is_schema};
 use super::sets::Sets;
-use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::syntax::module::{is_class, Module};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::form::{
     Answer, Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList,
@@ -37,6 +40,8 @@ pub(super) struct Own<'s> {
     /// A library runs it and hands it the arguments first. Otherwise a call in the code says what
     /// it gets.
     pub(super) by_library: bool,
+    /// The arguments may stand under this key of what it gets.
+    pub(super) within: Option<&'static str>,
 }
 
 struct Reader<'p, 's> {
@@ -46,13 +51,26 @@ struct Reader<'p, 's> {
     own: Vec<Own<'s>>,
     /// The tool written at each place, so one in two lists is one tool.
     known: HashMap<At, usize>,
+    /// What is given to a model where.
+    given: Vec<At>,
     /// Those a library runs. It gets them as they are.
     made: HashSet<At>,
+    /// Those without code, each with where it is made.
+    pages: Vec<(usize, At)>,
     not_shown: HashSet<At>,
 }
 
+/// A place that gives a model its tools, and the name of the only one it gives there.
+pub(super) struct Given {
+    pub(super) at: At,
+    pub(super) only: Option<String>,
+}
+
+/// Both ends, the tools that hold their code, those a page answers, and what a model is given.
+type Read<'s> = (ToolEnds, Vec<Own<'s>>, Vec<(usize, At)>, Vec<Given>);
+
 /// The tools and the lists. What the code beside a description reads is filled in later.
-pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> (ToolEnds, Vec<Own<'s>>) {
+pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> Read<'s> {
     let mut reader = Reader {
         program,
         sets,
@@ -60,6 +78,8 @@ pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> (ToolEnds,
         own: Vec::new(),
         known: HashMap::new(),
         made: HashSet::new(),
+        given: Vec::new(),
+        pages: Vec::new(),
         not_shown: HashSet::new(),
     };
     for (file, module) in program.files() {
@@ -67,11 +87,24 @@ pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> (ToolEnds,
             let at = At { file, node };
             match module.tree.kind(node) {
                 "array" => reader.list(at),
+                "pair"
+                    if module
+                        .tree
+                        .child(node, "key")
+                        .is_some_and(|k| is_tools(module, k)) =>
+                {
+                    let value = module.tree.child(node, "value");
+                    reader.given.extend(value.map(|node| At { node, ..at }));
+                }
+                "shorthand_property_identifier" if is_tools(module, node) => reader.given.push(at),
                 // A tool that stands in no list the code writes out.
                 "object" if !is_given_to_a_package(program, at) => {
                     if matches!(reader.element(at), Element::Other) {
                         reader.plain(at);
                     }
+                }
+                kind if is_class(kind) => {
+                    reader.element(at);
                 }
                 "call_expression" if helper(program, at).is_some() => {
                     reader.element(at);
@@ -88,7 +121,16 @@ pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> (ToolEnds,
     let mut written = reader.known.clone();
     written.retain(|at, _| !reader.made.contains(at));
     parts::read(program, &written, &mut reader.ends.described);
-    (reader.ends, reader.own)
+    let given = reader.given.iter().map(|at| Given {
+        at: *at,
+        only: reader.only(*at),
+    });
+    let given = given.collect();
+    (reader.ends, reader.own, reader.pages, given)
+}
+
+fn is_tools(module: &Module<'_>, key: NodeId) -> bool {
+    plain_key(module.tree.text(key)) == "tools"
 }
 
 impl<'s> Reader<'_, 's> {
@@ -101,6 +143,20 @@ impl<'s> Reader<'_, 's> {
                 place: Place::of(self.program, array),
             });
         }
+    }
+
+    fn only(&self, tools: At) -> Option<String> {
+        let Value::Code(list) = self.program.value(tools) else {
+            return None;
+        };
+        let tree = &self.program.module(list.file)?.tree;
+        let mut items = tree.children(list.node);
+        let one = items.next().filter(|_| tree.is(list.node, "array"))?;
+        let Value::Code(one) = self.program.value(At { node: one, ..list }) else {
+            return None;
+        };
+        let tool = self.known.get(&one).filter(|_| items.next().is_none())?;
+        Some(self.ends.described[*tool].name.clone())
     }
 
     fn items(&mut self, array: At, left: usize, tools: &mut Vec<usize>) {
@@ -126,8 +182,9 @@ impl<'s> Reader<'_, 's> {
                 }
                 continue;
             }
-            let Value::Code(code) = self.program.value(item) else {
-                continue;
+            let code = match self.program.value(item) {
+                Value::Code(code) | Value::Instance(code) => code,
+                _ => continue,
             };
             match self.element(code) {
                 Element::Tool(tool) => tools.push(tool),
@@ -143,13 +200,47 @@ impl<'s> Reader<'_, 's> {
             return Element::Tool(*tool);
         }
         match self.program.kind(code) {
-            "object" => self.object(code),
+            "object" => match self.object(code) {
+                Element::Other if !self.is_inside_a_tool(code) => {
+                    self.of_its_own(code, own::of_object(self.program, code))
+                }
+                found => found,
+            },
+            kind if is_class(kind) => self.of_its_own(code, own::of_class(self.program, code)),
             "call_expression" => match helper(self.program, code) {
                 Some((options, helper)) => self.helped(code, options, helper),
                 None => Element::Other,
             },
             _ => Element::Other,
         }
+    }
+
+    /// A tool in a style of the code's own.
+    fn of_its_own(&mut self, code: At, tool: Option<OwnTool<'s>>) -> Element {
+        let Some(tool) = tool else {
+            return Element::Other;
+        };
+        let Some(name) = self.name(code, tool.name) else {
+            return Element::NotShown;
+        };
+        let (key, at) = tool.code;
+        self.own.push(Own {
+            tool: self.ends.described.len(),
+            key,
+            at,
+            by_library: false,
+            within: None,
+        });
+        // Its two ends stand together, and nothing that takes it can change that.
+        self.made.insert(code);
+        let element = self.add(code, name, tool.fields, RunBy::Itself(None));
+        // A class is long, and its name stands for it.
+        if is_class(self.program.kind(code)) {
+            if let Some(described) = self.ends.described.last_mut() {
+                described.place = Place::of(self.program, tool.name);
+            }
+        }
+        element
     }
 
     fn object(&mut self, code: At) -> Element {
@@ -240,6 +331,7 @@ impl<'s> Reader<'_, 's> {
                     key,
                     at,
                     by_library: false,
+                    within: None,
                 });
                 RunBy::Itself(None)
             }
@@ -356,10 +448,14 @@ impl<'s> Reader<'_, 's> {
                     key,
                     at,
                     by_library: true,
+                    within: made.within,
                 });
                 RunBy::Itself(None)
             }
-            Code::Without => RunBy::Page(Answer::NotSeen),
+            Code::Without => {
+                self.pages.push((self.ends.described.len(), code));
+                RunBy::Page(Answer::NotSeen)
+            }
             Code::NotShown => RunBy::NotShown,
         };
         self.made.insert(code);

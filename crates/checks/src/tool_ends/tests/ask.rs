@@ -168,7 +168,7 @@ def turn(messages):
 #[test]
 fn a_part_that_was_not_read_is_asked_about_and_its_tools_are_compared() {
     let app = r#"
-from langchain_core.tools import tool
+from crewai.tools import tool
 @tool
 def find_order(code: str) -> str:
     return load(code)
@@ -205,8 +205,8 @@ fn the_branch_for_every_other_name_shows_only_the_one_tool_that_is_left() {
 import anthropic
 client = anthropic.Anthropic()
 TOOLS = [
-    {{"name": "find", "input_schema": {{"type": "object", "properties": {{"code": {{"type": "string"}}}}}}}},
-    {{"name": "refund", "input_schema": {{"type": "object", "properties": {{"code": {{"type": "string"}}}}}}}},
+    {{"name": "find", "input_schema": {{"type": "object", "properties": {{"code": {{"type": "string"}}}}, "required": ["code"]}}}},
+    {{"name": "refund", "input_schema": {{"type": "object", "properties": {{"code": {{"type": "string"}}}}, "required": ["code"]}}}},
     {more}
 ]
 def turn(messages):
@@ -236,7 +236,7 @@ def turn(messages):
     };
     assert_eq!(after(""), 0);
     // The branch of one of the two was forgotten.
-    let more = r#"{"name": "void", "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}}},"#;
+    let more = r#"{"name": "void", "input_schema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},"#;
     assert_eq!(after(more), 2);
 }
 

@@ -9,13 +9,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::objects::{members, object, pattern_of_rest};
+use super::objects::{at_times, either, members, object, pattern_of_rest, says_nothing};
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
 use crate::ends_shared::CallsByFunction;
-use crate::tool_ends::added::{Added, By, Writes};
+use crate::tool_ends::added::{Added, By, Writes, ANY};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
@@ -43,6 +43,8 @@ pub(super) enum Role<'s> {
     Checked(At),
     /// One field of the arguments, and who gives it.
     Field(&'s str, By),
+    /// An object with the arguments under this key.
+    Around(&'static str),
 }
 
 impl Role<'_> {
@@ -96,6 +98,11 @@ impl<'p, 's> Roles<'p, 's> {
         is_new
     }
 
+    /// Whether the code at `function` runs a tool that something hands it.
+    pub(super) fn is_handed(&self, function: At) -> bool {
+        self.handed.borrow().keys().any(|(to, _)| *to == function)
+    }
+
     /// What the expression at `at` is.
     pub(super) fn of(&self, at: At) -> Option<Role<'s>> {
         let module = self.program.module(at.file)?;
@@ -135,7 +142,11 @@ impl<'p, 's> Roles<'p, 's> {
             "member_expression" => {
                 let object = child("object")?;
                 let key = tree.text(tree.child(at.node, "property")?);
-                self.member(module, at, object, key)
+                // `args.toString` in `args.toString()` is no field.
+                let up = tree.parent(at.node);
+                let is_method = tree.is(up, "call_expression") && tree.field(at.node) == "function";
+                let found = self.member(module, at, object, key);
+                found.filter(|role| !(is_method && matches!(role, Role::Field(..))))
             }
             "subscript_expression" => {
                 let object = child("object")?;
@@ -150,14 +161,33 @@ impl<'p, 's> Roles<'p, 's> {
                 if !matches!(operator, "??" | "||") {
                     return None;
                 }
-                self.of(child("left")?).or_else(|| self.of(child("right")?))
+                self.one_of(child("left")?, child("right")?)
             }
-            "ternary_expression" => self
-                .of(child("consequence")?)
-                .or_else(|| self.of(child("alternative")?)),
+            "ternary_expression" => self.one_of(child("consequence")?, child("alternative")?),
             "call_expression" => self.called(module, at),
             "object" => self.spread(module, at),
             _ => None,
+        }
+    }
+
+    /// `earlier ?? args`: the arguments, or something whose keys are the code's own.
+    fn one_of(&self, one: At, other: At) -> Option<Role<'s>> {
+        match (self.of(one), self.of(other)) {
+            (Some(Role::Args(mut added)), None) => {
+                self.mix(&mut added, other);
+                Some(Role::Args(added))
+            }
+            (None, Some(Role::Args(mut added))) => {
+                self.mix(&mut added, one);
+                Some(Role::Args(added))
+            }
+            (one, other) => one.or(other),
+        }
+    }
+
+    fn mix(&self, added: &mut Added<&'s str>, other: At) {
+        if !says_nothing(self.program, other) {
+            added.set(ANY, false);
         }
     }
 
@@ -181,6 +211,12 @@ impl<'p, 's> Roles<'p, 's> {
                     }
                 })?;
         added.set_all(self.keys(at));
+        for (key, _) in at_times(self.program, at) {
+            added.set(key, false);
+        }
+        if self.hides_keys(at) {
+            added.set(ANY, false);
+        }
         Some(Role::Args(added))
     }
 
@@ -200,11 +236,41 @@ impl<'p, 's> Roles<'p, 's> {
         }
         let mut added = added?;
         for node in parts {
-            if let Some(object) = object(self.program, At { node, ..call }) {
-                added.set_all(self.keys(object));
+            let at = At { node, ..call };
+            match object(self.program, at) {
+                Some(object) => {
+                    added.set_all(self.keys(object));
+                    if self.hides_keys(object) {
+                        added.set(ANY, false);
+                    }
+                }
+                None if self.of(at).is_none() => added.set(ANY, false),
+                None => {}
             }
         }
         Some(Role::Args(added))
+    }
+
+    /// Whether the object at `at` gets keys that the code does not show: `[key]: value`, or a
+    /// spread of something else than the arguments and an object written out.
+    fn hides_keys(&self, at: At) -> bool {
+        let Some(module) = self.program.module(at.file) else {
+            return true;
+        };
+        let tree = &module.tree;
+        tree.children(at.node).any(|part| match tree.kind(part) {
+            "spread_element" => tree.children(part).next().is_some_and(|from| {
+                let from = At { node: from, ..at };
+                self.of(from).is_none()
+                    && either(self.program, from).is_none()
+                    && object(self.program, from)
+                        .is_none_or(|object| !members(self.program, object).whole)
+            }),
+            "pair" => tree
+                .child(part, "key")
+                .is_some_and(|key| tree.is(key, "computed_property_name")),
+            _ => false,
+        })
     }
 
     fn keys(&self, object: At) -> impl Iterator<Item = &'s str> {
@@ -498,8 +564,9 @@ impl<'p, 's> Roles<'p, 's> {
                         .or_else(|| tree.child(up, "index").filter(|i| tree.is(*i, "string")));
                     // `args.count += 1` and `args.lang ||= "en"` read what the model gave first.
                     let is_new = tree.is(around, "assignment_expression");
-                    if let Some(key) = key {
-                        keys.set(plain_key(tree.text(key)), is_new);
+                    match key {
+                        Some(key) => keys.set(plain_key(tree.text(key)), is_new),
+                        None => keys.set(ANY, false),
                     }
                 }
                 "arguments" => {
@@ -507,8 +574,9 @@ impl<'p, 's> Roles<'p, 's> {
                     let callee = tree.child(around, "function").map(|c| tree.text(c));
                     if callee == Some("Object.assign") {
                         for more in arguments.iter().skip(1) {
-                            if let Some(object) = object(self.program, here(*more)) {
-                                keys.set_all(self.keys(object));
+                            match object(self.program, here(*more)) {
+                                Some(object) => keys.set_all(self.keys(object)),
+                                None => keys.set(ANY, false),
                             }
                         }
                     } else if let Some(index) = arguments.iter().position(|a| a == place) {
@@ -750,6 +818,7 @@ fn part<'s>(role: &Role<'s>, key: &'s str) -> Option<Role<'s>> {
             Part::Text => Some(Role::Raw),
             Part::Inner => Some(Role::Call),
         },
+        (Role::Around(around), key) => (*around == key).then(|| Role::Args(Added::default())),
         (Role::Result(schema), "data") => Some(Role::Checked(*schema)),
         (Role::Args(added), key) => added.by(key).map(|by| Role::Field(key, by)),
         (Role::Checked(_), key) => Some(Role::Field(key, By::Model)),

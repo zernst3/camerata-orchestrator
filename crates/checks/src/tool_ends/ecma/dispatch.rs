@@ -5,10 +5,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::described::Own;
+use super::described::{Given, Own};
 use super::flow::Flow;
 use super::makers::code_behind;
 use super::objects::{code_of, constant, function, may_be_function, members, object};
+use super::own;
 use super::reads::{calls_of_own, Runner, Start};
 use super::roles::{Role, Roles};
 use super::uses::{self, Known, Use, Uses};
@@ -17,7 +18,7 @@ use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::added::Added;
-use crate::tool_ends::form::{Dispatch, Loose, RunBy, ToolEnds, Unsure};
+use crate::tool_ends::form::{fields_of, Dispatch, Loose, RunBy, ToolEnds, Unsure};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CODE_NOT_SHOWN, EVERY_OTHER, NO_CALL, PICKED, TESTED};
 
@@ -38,6 +39,8 @@ struct Pick {
     call: Option<At>,
     /// Whether the place only asks whether the name is one of several.
     is_list: bool,
+    /// Whether the name is not asked for, because the model gets one tool there.
+    is_unnamed: bool,
 }
 
 /// What the files say about how tools are picked.
@@ -54,21 +57,43 @@ struct Picked {
 pub(super) fn read<'s>(
     program: &Program<'s>,
     roles: &Roles<'_, 's>,
-    own: &[Own<'s>],
+    (own, given): (&[Own<'s>], &[Given]),
     damaged: &HashSet<FileId>,
     ends: &mut ToolEnds,
 ) {
     let flow = Flow::new(program, roles);
     let mut own_calls: HashMap<&str, Vec<At>> = HashMap::new();
+    // Tools whose code gets the arguments first, with nothing in the code that hands them over.
+    let mut handed: HashSet<usize> = HashSet::new();
+    let mut known: HashMap<&str, Vec<_>> = HashMap::new();
     for one in own {
-        if one.by_library {
-            if let Some(code) = code_behind(program, one.at) {
-                flow.hand(code, &Names::only([ends.described[one.tool].name.clone()]));
-                roles.hand(code, 0, Role::Args(Added::default()));
+        let given = match one.by_library {
+            true => Vec::new(),
+            false => known
+                .entry(one.key)
+                .or_insert_with(|| calls_of_own(program, roles, one.key))
+                .clone(),
+        };
+        let tool = &ends.described[one.tool];
+        if given.is_empty() {
+            let code = match one.by_library {
+                true => code_behind(program, one.at).map(|code| (code, 0)),
+                false => code_beside(program, one.at).and_then(|code| {
+                    Some((code, own::gets_arguments(program, code, &tool.fields)?))
+                }),
+            };
+            if one.by_library || code.is_some() {
+                handed.insert(one.tool);
+            }
+            if let Some((code, index)) = code {
+                flow.hand(code, &Names::only([tool.name.clone()]));
+                let within = one.within.filter(|key| own::takes_key(program, code, key));
+                let within = within.filter(|key| !tool.fields.needed.contains_key(*key));
+                let role = within.map_or_else(|| Role::Args(Added::default()), Role::Around);
+                roles.hand(code, index, role);
             }
             continue;
         }
-        let given = calls_of_own(program, roles, one.key);
         if let Some(code) = function(program, one.at) {
             flow.hand(code, &Names::only([ends.described[one.tool].name.clone()]));
             for (_, index, role) in &given {
@@ -78,10 +103,13 @@ pub(super) fn read<'s>(
         let calls = given.into_iter().map(|(call, ..)| call);
         own_calls.entry(one.key).or_default().extend(calls);
     }
+    for (function, name) in alone(&flow, given) {
+        flow.gives_only(function, name);
+    }
     let own_files: Vec<FileId> = own
         .iter()
-        .filter(|one| one.by_library)
-        .filter_map(|one| Some(code_behind(program, one.at)?.file))
+        .filter(|one| handed.contains(&one.tool))
+        .filter_map(|one| Some(code_beside(program, one.at)?.file))
         .collect();
     let files = uses::files(program, roles, &own_files);
     let mut picked = Picked::default();
@@ -104,6 +132,7 @@ pub(super) fn read<'s>(
             break;
         }
     }
+    picked.picks.extend(unnamed(&flow, given, &picked.picks));
     let files = uses::files(program, roles, &own_files);
     let table_calls: HashSet<At> = picked.table_calls.iter().map(|(call, _)| *call).collect();
     let places: HashSet<(At, At)> = picked
@@ -139,9 +168,18 @@ pub(super) fn read<'s>(
                 hides_fields: false,
                 spares_own: false,
                 of_call: true,
+                takes: BTreeSet::new(),
             });
         }
     }
+    // A test of the name that is not understood may keep the only tool out.
+    let tested: HashSet<At> = found
+        .iter()
+        .filter(|one| !one.hides_fields && one.reason != EVERY_OTHER)
+        .map(|one| one.owner)
+        .collect();
+    let is_kept = |one: &Pick| !(one.is_unnamed && tested.contains(&flow.owner(one.place)));
+    picked.picks.retain(is_kept);
     // On one line the reason that says more comes first.
     found.sort_by_key(|one| (Place::of(program, one.at), one.reason == EVERY_OTHER));
     ends.loose.extend(found.iter().map(|one| Loose {
@@ -151,25 +189,27 @@ pub(super) fn read<'s>(
         },
         names: Names::clone(&one.names),
     }));
+    let described = fields_of(&ends.described);
     let runner = Runner {
         flow: &flow,
         uses: &found,
         damaged,
+        described: &described,
         nodes: RefCell::default(),
     };
     ends.dispatches.extend(build(&runner, picked.picks));
     for one in own {
         let calls = own_calls.get(one.key).map_or(&[][..], Vec::as_slice);
-        let calls = if one.by_library { &[][..] } else { calls };
-        let code = if one.by_library {
-            code_behind(program, one.at)
-        } else {
-            function(program, one.at)
+        let by_library = handed.contains(&one.tool);
+        let calls = if by_library { &[][..] } else { calls };
+        let code = match one.by_library {
+            true => code_behind(program, one.at),
+            false => code_beside(program, one.at),
         };
         let hidden = match code {
             None => Some((one.at, CODE_NOT_SHOWN)),
             // One that takes nothing reads nothing.
-            Some(code) if !one.by_library && calls.is_empty() && takes_something(program, code) => {
+            Some(code) if !by_library && calls.is_empty() && takes_something(program, code) => {
                 Some((one.at, NO_CALL))
             }
             Some(_) => None,
@@ -182,11 +222,62 @@ pub(super) fn read<'s>(
             runs: code.into_iter().collect(),
             lost: hidden.map(|hidden| unsure(program, hidden)),
             holds_its_code: true,
-            by_library: one.by_library,
+            by_library,
         };
         let (run, _) = runner.run(start);
         tool.by = RunBy::Itself(Some(run));
     }
+}
+
+/// The code a tool holds itself. `handler: rendered("chart")` gives back a function.
+fn code_beside(program: &Program<'_>, at: At) -> Option<At> {
+    function(program, at).or_else(|| code_behind(program, at))
+}
+
+/// The functions in which a model gets one tool, the same at every call.
+fn alone<'g>(flow: &Flow<'_, '_, '_>, given: &'g [Given]) -> Vec<(At, &'g str)> {
+    let mut homes: BTreeMap<(FileId, NodeId), Vec<Option<&str>>> = BTreeMap::new();
+    for one in given {
+        let owner = flow.owner(one.at);
+        let names = homes.entry((owner.file, owner.node)).or_default();
+        names.push(one.only.as_deref());
+    }
+    let same = homes.into_iter().filter_map(|((file, node), names)| {
+        let name = names[0].filter(|_| names.iter().all(|name| *name == names[0]))?;
+        Some((At { file, node }, name))
+    });
+    same.collect()
+}
+
+/// Code that takes what the model wrote without asking for the name of its only tool.
+fn unnamed(flow: &Flow<'_, '_, '_>, given: &[Given], picks: &[Pick]) -> Vec<Pick> {
+    let program = flow.program;
+    let homes = alone(flow, given).into_iter();
+    let homes = homes.filter(|(home, name)| {
+        let mut picks = picks.iter().filter(|p| p.name == *name);
+        !picks.any(|p| flow.owner(p.place) == *home)
+    });
+    let found = homes.filter_map(|(home, name)| {
+        let tree = &program.module(home.file)?.tree;
+        let mut nodes = tree.subtree(home.node).map(|node| At { node, ..home });
+        let place = nodes.find(|at| {
+            let role = flow.roles.of(*at);
+            matches!(
+                role,
+                Some(Role::Args(_) | Role::Raw | Role::Checked(..) | Role::Call | Role::Calls)
+            ) && flow.owner(*at) == home
+        })?;
+        Some(Pick {
+            name: name.to_string(),
+            place,
+            function: None,
+            call: None,
+            hidden: None,
+            is_list: true,
+            is_unnamed: true,
+        })
+    });
+    found.collect()
 }
 
 fn unsure(program: &Program<'_>, (at, reason): (At, &str)) -> Unsure {
@@ -336,6 +427,7 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
             hidden: hidden.map(|reason| (place, reason)),
             call: None,
             is_list: false,
+            is_unnamed: false,
         });
     }
 
@@ -406,6 +498,7 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
                 hidden: None,
                 call: None,
                 is_list: true,
+                is_unnamed: false,
             });
         }
     }
@@ -505,6 +598,7 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
                 hidden: held.is_none().then_some((at, CODE_NOT_SHOWN)),
                 call: call.as_ref().map(|c| c.call),
                 is_list: false,
+                is_unnamed: false,
             });
         }
         if let Some(call) = call {

@@ -23,6 +23,8 @@ pub(super) struct Flow<'a, 'p, 's> {
     pub(super) roles: &'a Roles<'p, 's>,
     /// The names a table runs a function for.
     tables: RefCell<HashMap<At, Names>>,
+    /// The one tool a model gets in a function.
+    only: RefCell<HashMap<At, Names>>,
     kept: Kept,
     calls: Cell<usize>,
     /// Whether the question at hand went through more functions than are followed.
@@ -42,6 +44,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             program,
             roles,
             tables: RefCell::default(),
+            only: RefCell::default(),
             kept: Kept::default(),
             calls: Cell::new(0),
             is_cut: Cell::new(false),
@@ -53,6 +56,13 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let known = self.tables.borrow().get(&function).cloned();
         let all = known.as_ref().map_or(names.clone(), |k| k.or(names));
         self.tables.borrow_mut().insert(function, all);
+        self.kept.clear();
+    }
+
+    /// Say that the code of `function` gives its model no tool but this one.
+    pub(super) fn gives_only(&self, function: At, name: &str) {
+        let names = Names::only([name.to_string()]);
+        self.only.borrow_mut().insert(function, names);
         self.kept.clear();
     }
 
@@ -91,7 +101,12 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         }
         let is_cut = self.is_cut.replace(false);
         let within = self.within(at);
-        let found = Rc::new(within.names.and(&self.of_function(self.owner(at))));
+        let owner = self.owner(at);
+        let mut found = within.names.and(&self.of_function(owner));
+        if let Some(only) = self.only.borrow().get(&owner) {
+            found = found.and(only);
+        }
+        let found = Rc::new(found);
         self.keep(&self.kept.names, at, &found);
         self.is_cut.set(self.is_cut.get() || is_cut);
         found

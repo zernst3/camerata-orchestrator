@@ -28,6 +28,49 @@ pub(super) fn asked_for(flow: &Flow<'_, '_, '_>, tree: &Syntax<'_>, at: At) -> O
         .flatten()
 }
 
+/// The keys that callers name for `args.get(key)` and `args[key]` in a function they share: each
+/// with the call that names it. `None`: the key is no such parameter, or a caller does not show it.
+pub(super) fn named_by_callers(
+    program: &PythonProgram<'_>,
+    roles: &Roles<'_, '_>,
+    at: At,
+) -> Option<Vec<(String, At, Need)>> {
+    let tree = program.tree(at.file)?;
+    let here = |node| At { node, ..at };
+    let (on, key, need) = match tree.kind(at.node) {
+        "subscript" => {
+            let on = tree.child(at.node, "value")?;
+            (on, tree.child(at.node, "subscript")?, Need::Needed)
+        }
+        "call" => {
+            let method = tree.child(at.node, "function")?;
+            let is_get = tree.text(tree.child(method, "attribute")?) == "get";
+            let key = program.arguments(at).first().filter(|_| is_get)?.value;
+            (tree.child(method, "object")?, key, Need::Copes)
+        }
+        _ => return None,
+    };
+    let Value::Param { function, index } = program.value(here(key)) else {
+        return None;
+    };
+    if !matches!(roles.of(here(on)), Some(Role::Args(_))) {
+        return None;
+    }
+    let default = program.parameters(function).get(index)?.default;
+    let default = default.and_then(|node| program.text(At { node, ..function }));
+    let callers = program.callers(function).iter().map(|call| {
+        let given = program.given(*call, function).into_iter();
+        let key = match given.into_iter().find(|(i, _)| *i == index) {
+            Some((_, at)) => program.text(at),
+            None => default.clone(),
+        };
+        Some((key?, *call, need))
+    });
+    callers
+        .collect::<Option<Vec<_>>>()
+        .filter(|all| !all.is_empty())
+}
+
 /// How much the code at `at` needs the field `key` it reads there. `None` when it writes it.
 pub(super) fn need(
     program: &PythonProgram<'_>,

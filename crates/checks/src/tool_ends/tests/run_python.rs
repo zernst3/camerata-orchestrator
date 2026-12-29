@@ -291,9 +291,9 @@ fn a_field_the_code_adds_itself_is_not_read_from_the_model() {
         );
         assert_eq!(run_in_python(&source), ["a(order_id!)"], "{body}");
     }
-    // What is added is not shown, so no field is known to come from the model.
+    // What is added is not shown, so the field may come from the model or from the code.
     let hidden = anthropic("if block.name == \"a\":\n    args = {**block.input, **session}\n    result = args[\"user_id\"]");
-    assert_eq!(run_in_python(&hidden), ["a()"]);
+    assert_eq!(run_in_python(&hidden), ["a(user_id=)"]);
 }
 
 #[test]

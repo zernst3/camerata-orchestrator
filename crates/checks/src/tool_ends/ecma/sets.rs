@@ -59,8 +59,17 @@ impl<'p, 's> Sets<'p, 's> {
     /// The names the tool written at `tool` stands under, the first one seen before the others.
     /// Without any it is called what the code calls it.
     pub(super) fn names(&self, tool: At) -> Vec<String> {
+        let (mut found, called) = self.names_and_variables(tool);
+        if found.is_empty() {
+            found.extend(called.into_iter().next());
+        }
+        found
+    }
+
+    /// The names a model gets the tool under, and what the code calls it on the way there.
+    pub(super) fn names_and_variables(&self, tool: At) -> (Vec<String>, Vec<String>) {
         let mut found: Vec<String> = Vec::new();
-        let mut called: Option<String> = None;
+        let mut called: Vec<String> = Vec::new();
         let mut open = vec![tool];
         let mut seen: HashSet<At> = HashSet::new();
         while let Some(at) = open.pop() {
@@ -77,10 +86,7 @@ impl<'p, 's> Sets<'p, 's> {
             };
             self.up(module, at, &mut step);
         }
-        if found.is_empty() {
-            found.extend(called);
-        }
-        found
+        (found, called)
     }
 
     /// Where the value at `at` goes next, or the key it stands under.
@@ -420,7 +426,7 @@ impl<'p, 's> Sets<'p, 's> {
 /// What following one place adds.
 struct Step<'a> {
     found: &'a mut Vec<String>,
-    called: &'a mut Option<String>,
+    called: &'a mut Vec<String>,
     open: &'a mut Vec<At>,
 }
 
@@ -432,9 +438,7 @@ impl Step<'_> {
     }
 
     fn called(&mut self, name: Option<&str>) {
-        if self.called.is_none() {
-            *self.called = name.map(str::to_string);
-        }
+        self.called.extend(name.map(str::to_string));
     }
 }
 

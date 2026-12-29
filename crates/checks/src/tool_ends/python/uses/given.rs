@@ -1,12 +1,12 @@
 //! What becomes of a tool call, its name or its arguments as the argument of a call.
 
-use super::super::dicts::{is_dict, is_log, members, outside};
+use super::super::dicts::{dict, function, is_dict, is_log, members, outside};
 use super::quiet::is_raised;
 use super::{Fate, Uses};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
-use crate::extract::python_program::{Star, Value};
-use crate::tool_ends::reasons::{What, KEYS_READ, LOADED};
+use crate::extract::python_program::{Argument, Bound, PythonProgram, Star, Value};
+use crate::tool_ends::reasons::{is_callback, is_record, What, KEYS_READ, LOADED};
 use Fate::{Loose, Understood};
 
 impl<'s> Uses<'_, '_, '_, 's> {
@@ -23,11 +23,18 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let call = call_around(tree, value);
         let of_name = matches!(what, What::Name | What::OfName);
         let made = if of_name { What::OfName } else { what };
+        let is_told = matches!(what, What::OfName | What::Said);
         let arguments = program.arguments(call);
         let index = arguments.iter().position(|a| a.value == value.node);
         let name = outside(program, call).unwrap_or_default();
         let has_role = !held && self.flow.roles.of(call).is_some();
         match name.as_str() {
+            // The arguments as a text.
+            "json.dumps" | "orjson.dumps" | "yaml.dump" | "yaml.safe_dump" | "pprint.pformat"
+                if what == What::Whole && !has_role =>
+            {
+                return Ok((call.node, What::Said));
+            }
             "builtins.str" | "builtins.repr" | "builtins.format" | "json.dumps"
             | "urllib.parse.quote" => return Ok((call.node, made)),
             "builtins.int" | "builtins.float" | "builtins.min" | "builtins.max"
@@ -46,6 +53,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
             "builtins.getattr" | "builtins.globals" if of_name && index != Some(0) => {
                 return Err(Loose(LOADED.to_string()));
             }
+            // `getattr(block, "thinking", None)`: a part of the call that is none of the arguments.
+            "builtins.getattr"
+                if !has_role && what == What::Whole && self.names_a_part(call, &arguments) =>
+            {
+                return Err(Understood);
+            }
             "builtins.getattr" if !has_role => return Err(Loose(KEYS_READ.to_string())),
             "importlib.import_module" | "builtins.__import__" => {
                 return Err(Loose(LOADED.to_string()));
@@ -62,6 +75,16 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 };
             }
             _ => {}
+        }
+        let key = arguments
+            .get(index.unwrap_or(usize::MAX))
+            .and_then(|a| a.name);
+        if what == What::Whole && key.is_some_and(is_record) {
+            return Err(Fate::Told(what.is_used()));
+        }
+        // `Command(name)` of an enum: the name in another form.
+        if of_name && is_enum(program, call) {
+            return Ok((call.node, made));
         }
         // `"... {}".format(name)` and `", ".join([name])`.
         let on = program
@@ -82,13 +105,70 @@ impl<'s> Uses<'_, '_, '_, 's> {
             };
         }
         Err(match self.argument(tree, value, what, held) {
-            Loose(_) if what == What::OfName && !held => self.text_into(call, value, left),
+            Loose(_) if what == What::Said && self.holds_values(call) => Fate::Told(
+                what.goes_to(
+                    program
+                        .child(call, "function")
+                        .map_or("", |c| program.source(c)),
+                ),
+            ),
+            Loose(_) if is_told && !held => self.text_into(call, value, what, left),
             fate => fate,
         })
     }
 
-    /// A text made from the name goes into a function of the repository.
-    pub(super) fn text_into(&self, call: At, value: At, left: usize) -> Fate {
+    fn names_a_part(&self, call: At, arguments: &[Argument<'s>]) -> bool {
+        let key = arguments.get(1).map(|a| At {
+            node: a.value,
+            ..call
+        });
+        key.is_some_and(|key| self.program().text(key).is_some())
+    }
+
+    /// `ChatMessage(message=text)`: a class of the repository that only holds what it gets.
+    fn holds_values(&self, call: At) -> bool {
+        let program = self.program();
+        let class = program.child(call, "function").map(|c| program.value(c));
+        let is_class = matches!(class, Some(Value::Code(class))
+            if program.kind(class) == "class_definition");
+        is_class && program.callee(call).is_none()
+    }
+
+    /// `output_callback(block)` on a line of its own: a function that the caller hands in, and
+    /// whose result nobody takes.
+    fn is_callback(&self, tree: &Syntax<'s>, call: At) -> bool {
+        let program = self.program();
+        let mut up = tree.parent(call.node);
+        if tree.is(up, "await") {
+            up = tree.parent(up);
+        }
+        let callee = program.child(call, "function");
+        tree.is(up, "expression_statement")
+            && callee.is_some_and(|callee| {
+                let name = program.name_at(callee);
+                let bound = name.map(|name| program.bound(callee.file, name));
+                bound.is_some_and(|bound| matches!(bound, [Bound::Param { .. }]))
+                    || is_callback(program.source(callee))
+            })
+    }
+
+    /// Whether `TABLE.get(..)` takes one of several functions, all of them shown. What each does
+    /// with a tool call is looked at where it is written.
+    fn holds_functions(&self, call: At) -> bool {
+        let program = self.program();
+        let on = program.child(call, "function");
+        let on = on.and_then(|on| program.child(on, "object"));
+        let table = on.and_then(|on| dict(program, on));
+        table
+            .map(|table| members(program, table))
+            .is_some_and(|table| {
+                let mut values = table.list.iter();
+                table.whole && values.all(|(_, at)| function(program, *at).is_some())
+            })
+    }
+
+    /// A text made from the name or the arguments goes into a function of the repository.
+    pub(super) fn text_into(&self, call: At, value: At, what: What, left: usize) -> Fate {
         let program = self.program();
         let into = program.callee(call).and_then(|function| {
             let given = program.given(call, function);
@@ -99,11 +179,11 @@ impl<'s> Uses<'_, '_, '_, 's> {
         match into {
             Some((tree, function, name)) => {
                 let key = (function.node, name);
-                self.everywhere(tree, function.file, key, What::OfName, false, left)
+                self.everywhere(tree, function.file, key, what, false, left)
             }
             None => {
                 let callee = program.child(call, "function");
-                Loose(What::OfName.goes_to(callee.map_or("", |c| program.source(c))))
+                Loose(what.goes_to(callee.map_or("", |c| program.source(c))))
             }
         }
     }
@@ -132,6 +212,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 Understood
             };
         }
+        if !held && self.flow.roles.is_kept_by(call) {
+            return Understood;
+        }
         let method = callee
             .and_then(|c| program.child(c, "attribute"))
             .map(|m| program.source(m));
@@ -139,10 +222,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if method == Some("get") && what == What::Name && is_first && !held {
             return self.index(tree, call, what);
         }
+        if method == Some("get") && what == What::OfName && is_first && self.holds_functions(call) {
+            return Understood;
+        }
         if let Some(function) = program.callee(call).filter(|_| star != Star::One) {
             return self.into(call, function, value, star, what, held);
         }
-        if matches!(what, What::Name | What::OfName) && self.adds_to_a_list(call) {
+        if matches!(what, What::Name | What::OfName | What::Said) && self.adds_to_a_list(call) {
             return Understood;
         }
         let key = callee.and_then(|c| program.child(c, "subscript"));
@@ -153,6 +239,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
             .any(|key| self.known.own_keys.contains(key));
         if is_own && what == What::Whole {
             return Fate::OwnCode(what.goes_to(text));
+        }
+        if self.is_callback(tree, call) {
+            return Fate::Told(what.goes_to(text));
         }
         Loose(what.goes_to(text))
     }
@@ -171,7 +260,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let name = program
             .child(function, "name")
             .map_or("a function", |n| program.source(n));
-        if held || what == What::OfName {
+        if held || matches!(what, What::OfName | What::Said) {
             return Loose(what.goes_to(name));
         }
         if star == Star::Two {
@@ -214,4 +303,15 @@ fn call_around(tree: &Syntax<'_>, value: At) -> At {
         node = tree.parent(node);
     }
     At { node, ..value }
+}
+
+/// Whether a call takes a member of an enum of the repository by its value.
+fn is_enum(program: &PythonProgram<'_>, call: At) -> bool {
+    let class = program.child(call, "function").map(|c| program.value(c));
+    let Some(Value::Code(class)) = class else {
+        return false;
+    };
+    let bases = program.child(class, "superclasses");
+    program.kind(class) == "class_definition"
+        && bases.is_some_and(|bases| program.source(bases).contains("Enum"))
 }

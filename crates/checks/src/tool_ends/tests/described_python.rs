@@ -177,7 +177,10 @@ runner = client.beta.messages.tool_runner(tools=[get_order, refund_order])
     let found = ends(&[("a.py", source)]);
     assert_eq!(
         described(&found),
-        ["get_order(...) by itself", "refund(...) by itself"]
+        [
+            "get_order(order_id) by itself(order_id!)",
+            "refund(order_id) by itself(order_id!)"
+        ]
     );
     assert_eq!(lists(&found), [["get_order", "refund"]]);
 }

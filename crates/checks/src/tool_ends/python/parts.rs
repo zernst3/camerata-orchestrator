@@ -3,7 +3,7 @@
 mod used;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::dicts::{bare, dict, first_argument, is_dict, members, outside};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -33,6 +33,10 @@ struct Parts<'p, 's> {
     known: RefCell<HashMap<At, Option<Part>>>,
     /// Functions that get the items of a list one by one: `map(convert, TOOLS)`.
     callbacks: HashMap<At, Part>,
+    /// The methods that give a description back, by their names: `tool.to_params()`.
+    methods: HashMap<&'s str, Vec<At>>,
+    /// The names of all methods that are called.
+    called: HashSet<&'s str>,
     /// What the code puts into the list or the dict that a name holds.
     added: HashMap<(FileId, Name<'s>), Vec<NodeId>>,
     depth: Cell<usize>,
@@ -53,6 +57,8 @@ pub(super) fn read(
         written: HashMap::new(),
         known: RefCell::default(),
         callbacks: HashMap::new(),
+        methods: methods(program, written),
+        called: called(program),
         added: added(program),
         depth: Cell::new(0),
     };
@@ -363,6 +369,7 @@ impl<'s> Parts<'_, 's> {
             let name = name.as_str();
             return match name {
                 _ if SAME.contains(&name) => self.of(argument(0)?),
+                "typing.cast" => self.of(argument(1)?),
                 "builtins.next" => Some(self.of(argument(0)?)?.at(Level::Tool)),
                 "builtins.filter" => self.of(argument(1)?),
                 "builtins.map" => {
@@ -399,7 +406,14 @@ impl<'s> Parts<'_, 's> {
                 };
             }
         }
-        self.given_back(self.program.callee(call)?)
+        match self.program.callee(call) {
+            Some(function) => self.given_back(function),
+            None => {
+                let name = tree.text(tree.child(method.node, "attribute")?);
+                let parts = self.methods.get(name)?.iter().map(|m| self.given_back(*m));
+                parts.fold(None, Part::join)
+            }
+        }
     }
 
     fn given_back(&self, function: At) -> Option<Part> {
@@ -413,6 +427,37 @@ impl<'s> Parts<'_, 's> {
         let request = dict(self.program, at).map(|at| members(self.program, at));
         request.is_some_and(|request| TOOLS.iter().any(|key| request.get(key).is_some()))
     }
+}
+
+fn called<'s>(program: &PythonProgram<'s>) -> HashSet<&'s str> {
+    let calls = program.all("call");
+    calls
+        .filter_map(|call| program.child(program.child(call, "function")?, "attribute"))
+        .map(|name| program.source(name))
+        .collect()
+}
+
+/// The methods in which a described tool stands, by their names.
+fn methods<'s>(
+    program: &PythonProgram<'s>,
+    written: &HashMap<At, Option<usize>>,
+) -> HashMap<&'s str, Vec<At>> {
+    let mut found: HashMap<&str, Vec<At>> = HashMap::new();
+    let mut tools: Vec<At> = written
+        .iter()
+        .filter_map(|(at, t)| t.map(|_| *at))
+        .collect();
+    tools.sort_unstable();
+    for function in tools.into_iter().filter_map(|at| program.function_of(at)) {
+        let is_method = program.class_of_method(function).is_some();
+        if let Some(name) = program.child(function, "name").filter(|_| is_method) {
+            let all = found.entry(program.source(name)).or_default();
+            if !all.contains(&function) {
+                all.push(function);
+            }
+        }
+    }
+    found
 }
 
 /// What is put into each name: `tools.append(tool)`, `tools += more`, `registry[name] = tool`.

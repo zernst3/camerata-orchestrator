@@ -1,7 +1,7 @@
 //! The common form of AI tools: what a model is told and what the code runs. It knows no library
 //! and no language. A reader fills it, and the comparison sees nothing else.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::names::Names;
 use crate::client_server::Place;
@@ -106,6 +106,8 @@ pub enum RunBy {
     /// Code elsewhere, for a tool whose name and fields the provider sets. Only whether code runs
     /// it can be compared.
     CodeForProvider,
+    /// The same with the code in the class that describes it, so the name cannot differ.
+    CodeBeside,
     /// Not the product: the provider.
     Elsewhere,
     /// It holds no code, so whoever gets the call answers it: a page, as a rule.
@@ -166,6 +168,19 @@ pub struct ToolList {
     pub place: Place,
 }
 
+/// The names of the fields each tool is described with, by the name of the tool.
+pub(super) type FieldsOf = HashMap<String, BTreeSet<String>>;
+
+/// The fields of all of them; two descriptions of one name count as one with the fields of both.
+pub(super) fn fields_of(described: &[Described]) -> FieldsOf {
+    let mut all = FieldsOf::new();
+    for one in described {
+        let fields = all.entry(one.name.clone()).or_default();
+        fields.extend(one.fields.needed.keys().cloned());
+    }
+    all
+}
+
 /// Whether the code can do without a field it reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Need {
@@ -189,6 +204,8 @@ pub struct Read {
     pub place: Place,
     /// It is read only where the field of this name is missing: `args.id ?? args.code`.
     pub instead_of: Option<String>,
+    /// The code can do without it and goes on with nothing in its place: `args.get("id")`.
+    pub leaves_nothing: bool,
 }
 
 impl Read {
@@ -197,6 +214,7 @@ impl Read {
             need,
             place,
             instead_of: None,
+            leaves_nothing: false,
         }
     }
 }

@@ -12,8 +12,10 @@ mod described_python;
 mod given;
 mod joins;
 mod library_ecma;
+mod makers_python;
 mod many;
 mod order;
+mod own_ecma;
 mod run_ecma;
 mod run_python;
 mod trial;
@@ -76,6 +78,7 @@ pub(super) fn described(ends: &ToolEnds) -> Vec<String> {
             let by = match &tool.by {
                 RunBy::Code => "code".to_string(),
                 RunBy::CodeForProvider => "code, name set by the provider".to_string(),
+                RunBy::CodeBeside => "its class, name set by the provider".to_string(),
                 RunBy::Itself(None) => "itself".to_string(),
                 RunBy::Itself(Some(run)) => format!("itself({})", reads(run)),
                 RunBy::NotShown => "?".to_string(),

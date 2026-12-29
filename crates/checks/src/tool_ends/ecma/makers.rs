@@ -6,7 +6,9 @@
 //! (`docs/07-reference/01-ai-sdk-core/20-tool.mdx`, `22-dynamic-tool.mdx`, `25-json-schema.mdx`;
 //! the older `parameters` in `docs/08-migration-guides/26-migration-guide-5-0.mdx`),
 //! `@openai/agents-core` 0.25.0 (`dist/tool.d.ts`) and `@modelcontextprotocol/sdk` 1.32.3
-//! (`server/mcp.d.ts`: `registerTool`, and `tool`, which it takes the place of).
+//! (`server/mcp.d.ts`: `registerTool`, and `tool`, which it takes the place of),
+//! `@langchain/core` 1.5.7 (`dist/tools/index.d.ts`) and `@mastra/core` 1.91.0
+//! (`dist/tools/tool.d.ts`, `dist/tools/types.d.ts`).
 
 use super::objects::{members, object};
 use crate::client_server::syntax::module::is_function;
@@ -26,6 +28,8 @@ pub(super) struct Made<'s> {
     pub(super) name: Option<At>,
     pub(super) schema: Schema,
     pub(super) code: Code<'s>,
+    /// The code may get the arguments under this key of its first parameter.
+    pub(super) within: Option<&'static str>,
 }
 
 pub(super) enum Schema {
@@ -43,6 +47,21 @@ pub(super) enum Code<'s> {
     NotShown,
 }
 
+/// The packages above whose functions are given tools for a model.
+const GIVES: &[&str] = &["@langchain/", "langchain", "@mastra/"];
+
+/// Whether the tools that a module makes are read here.
+pub(super) fn reads(specifier: &str) -> bool {
+    ["@langchain/core/tools", "langchain", "@mastra/core"]
+        .iter()
+        .any(|known| *known == specifier || specifier == format!("{known}/tools"))
+}
+
+/// Whether a package takes tools for a model that are made in a way read here.
+pub(super) fn gives_to_a_model(package: &str) -> bool {
+    GIVES.iter().any(|known| package.starts_with(known))
+}
+
 /// How the arguments of the function that makes a tool are laid out.
 #[derive(Clone, Copy)]
 enum Takes {
@@ -52,6 +71,11 @@ enum Takes {
     NameOptionsCode,
     /// `tool(name, description?, fields?, notes?, code)`.
     NameFieldsCode,
+    /// `tool(code, { name, schema })`.
+    CodeOptions,
+    /// `createTool({ id, inputSchema, execute })`, whose code got `{ context }` with the arguments
+    /// in it before version 1 of the package.
+    InContext,
 }
 
 /// The functions of packages that make a tool. A package stands for its modules too.
@@ -68,6 +92,9 @@ const MAKERS: &[(&str, &str, Takes)] = &[
         "tool",
         Takes::NameFieldsCode,
     ),
+    ("@langchain/core", "tool", Takes::CodeOptions),
+    ("langchain", "tool", Takes::CodeOptions),
+    ("@mastra/core", "createTool", Takes::InContext),
 ];
 
 const MCP: &str = "@modelcontextprotocol/";
@@ -91,6 +118,28 @@ pub(super) fn made<'s>(program: &Program<'s>, call: At) -> Option<Made<'s>> {
     let arguments: Vec<At> = module.arguments(call.node).into_iter().map(here).collect();
     match takes {
         Takes::Options => of_options(program, *arguments.first()?),
+        Takes::InContext => {
+            let options = *arguments.first()?;
+            let made = of_options(program, options)?;
+            let id = members(program, object(program, options)?).get("id");
+            Some(Made {
+                name: made.name.or(id),
+                within: Some("context"),
+                ..made
+            })
+        }
+        Takes::CodeOptions => {
+            let [code, options, ..] = arguments.as_slice() else {
+                return None;
+            };
+            let parts = members(program, object(program, *options)?);
+            Some(Made {
+                name: Some(parts.get("name")?),
+                schema: parts.get("schema").map_or(Schema::NotShown, Schema::At),
+                code: Code::At(CODE_KEY, *code),
+                within: None,
+            })
+        }
         Takes::NameOptionsCode => {
             let [name, options, code, ..] = arguments.as_slice() else {
                 return None;
@@ -107,6 +156,7 @@ pub(super) fn made<'s>(program: &Program<'s>, call: At) -> Option<Made<'s>> {
                 name: Some(*name),
                 schema,
                 code: Code::At(CODE_KEY, *code),
+                within: None,
             })
         }
         Takes::NameFieldsCode => {
@@ -123,6 +173,7 @@ pub(super) fn made<'s>(program: &Program<'s>, call: At) -> Option<Made<'s>> {
                 name: Some(*name),
                 schema,
                 code: Code::At(CODE_KEY, *code),
+                within: None,
             })
         }
     }
@@ -196,6 +247,7 @@ pub(super) fn of_options<'s>(program: &Program<'s>, options: At) -> Option<Made<
             None if parts.whole => Code::Without,
             None => Code::NotShown,
         },
+        within: None,
     })
 }
 

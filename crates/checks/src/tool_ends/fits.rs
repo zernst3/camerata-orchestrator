@@ -57,6 +57,8 @@ const LIST: &[&str] = &[
     "extend",
 ];
 const NUMBER: &[&str] = &["toFixed", "toPrecision", "toExponential"];
+/// The methods of a dict that nothing else has.
+const DICT: &[&str] = &["get", "items", "setdefault"];
 /// A text and a list have these.
 const BOTH: &[&str] = &["slice", "includes", "indexOf", "concat"];
 
@@ -64,8 +66,8 @@ const BOTH: &[&str] = &["slice", "includes", "indexOf", "concat"];
 pub(super) struct Misfit {
     pub(super) kind: Kind,
     pub(super) place: Place,
-    /// `None`: certain. Otherwise why nobody can tell.
-    pub(super) unless: Option<&'static str>,
+    /// `None`: certain. Otherwise what a person may want to know, and no more.
+    pub(super) unless: Option<String>,
 }
 
 /// The misfits of the fields that every description of the tool has.
@@ -79,7 +81,7 @@ pub(super) fn misfits(same_name: &[&Described], runs: &[&Run]) -> Vec<Misfit> {
             let copes = runs.iter().any(|run| {
                 run.reads
                     .get(field)
-                    .is_none_or(|read| read.need == Need::Copes)
+                    .is_none_or(|read| read.need == Need::Copes && !read.leaves_nothing)
             });
             found.extend(misfit(field, about, uses, copes));
         }
@@ -141,26 +143,31 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
     }
     let first = fails.clone().next()?;
     let always = fails.find(|one| one.always);
+    let unless = always.is_none().then(|| behind_another(&field));
     Some(Misfit {
         kind: Kind::MayBeMissing { field },
         place: always.unwrap_or(first).place.clone(),
-        unless: always.is_none().then_some(BEHIND_ANOTHER),
+        unless,
     })
 }
 
-pub(super) const BEHIND_ANOTHER: &str =
-    "the model may leave out a field that the code uses once another field has some value";
+pub(super) fn behind_another(field: &str) -> String {
+    format!(
+        "the model may leave out `{field}`, and the code uses it once another field has some value"
+    )
+}
 
 fn lacks(kind: &ValueKind, method: &str) -> bool {
     let is_in = |lists: &[&[&str]]| lists.iter().any(|list| list.contains(&method));
-    match kind {
+    let lacks = match kind {
         ValueKind::Text => is_in(&[LIST, NUMBER]),
         ValueKind::Number => is_in(&[TEXT, LIST, BOTH]),
         ValueKind::YesOrNo => is_in(&[TEXT, LIST, NUMBER, BOTH]),
         ValueKind::List => is_in(&[TEXT, NUMBER]),
         // What a model writes holds no functions, whatever the keys are.
-        ValueKind::Object(_) => is_in(&[TEXT, LIST, NUMBER, BOTH]),
-    }
+        ValueKind::Object(_) => return is_in(&[TEXT, LIST, NUMBER, BOTH]),
+    };
+    lacks || DICT.contains(&method)
 }
 
 fn told(kind: &ValueKind) -> &'static str {

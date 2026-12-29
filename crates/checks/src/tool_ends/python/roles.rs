@@ -5,15 +5,18 @@
 //! the name and the arguments are followed through names and the parameters of the repository's
 //! own functions. An expression that is not reached from such a place has no role.
 
+mod carriers;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
+use self::carriers::Carrier;
 use super::dicts::{bare, dict, first_argument, members, outside};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{Bound, Name, PythonProgram, Star, Value};
-use crate::tool_ends::added::{Added, By, Writes};
+use crate::tool_ends::added::{Added, By, Writes, ANY};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
@@ -21,9 +24,6 @@ use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 const MAX_DEPTH: usize = 40;
 /// Functions followed for the keys they add to a dict they are given.
 const MAX_ADDING: usize = 3;
-
-/// Stands among the keys the code adds itself for ones it does not show.
-pub(super) const ANY: &str = "*";
 
 /// What an expression is in a tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +65,8 @@ pub(super) struct Roles<'p, 's> {
     handed: RefCell<HashMap<(At, usize), Role>>,
     /// Where code writes to the dict a name holds.
     writes: Writes<Name<'s>, Write>,
+    /// The classes of the repository that keep a tool call.
+    carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
     depth: Cell<usize>,
 }
 
@@ -82,8 +84,14 @@ impl<'p, 's> Roles<'p, 's> {
             known: RefCell::default(),
             handed: RefCell::default(),
             writes: RefCell::default(),
+            carriers: RefCell::default(),
             depth: Cell::new(0),
         }
+    }
+
+    /// Whether the code at `function` runs a tool that something hands it.
+    pub(super) fn is_handed(&self, function: At) -> bool {
+        self.handed.borrow().keys().any(|(to, _)| *to == function)
     }
 
     /// Say that `call` runs `function`, which the code does not show in the usual way. True when
@@ -103,6 +111,14 @@ impl<'p, 's> Roles<'p, 's> {
             self.writes.borrow_mut().clear();
         }
         is_new
+    }
+
+    /// Say that a library gives `function` the arguments as its parameter `index`.
+    pub(super) fn give(&self, function: At, index: usize) {
+        let mut handed = self.handed.borrow_mut();
+        handed.insert((function, index), Role::args());
+        self.known.borrow_mut().clear();
+        self.writes.borrow_mut().clear();
     }
 
     /// The roles a call gives to the parameters of the function it runs.
@@ -196,8 +212,13 @@ impl<'p, 's> Roles<'p, 's> {
             "boolean_operator" => self.of(child("left")?).or_else(|| self.of(child("right")?)),
             "conditional_expression" => {
                 let mut parts = tree.children(at.node);
-                let then = parts.next()?;
-                self.of(here(then)).or_else(|| self.of(here(parts.nth(1)?)))
+                let then = self.of(here(parts.next()?));
+                let other = self.of(here(parts.nth(1)?));
+                match (then, other) {
+                    // `args["action"] if name == "computer" else name` is the name of any other.
+                    (Some(Role::Field(..)), Some(Role::Name)) => Some(Role::Name),
+                    (then, other) => then.or(other),
+                }
             }
             "binary_operator" => {
                 let operator = tree.child(at.node, "operator")?;
@@ -239,10 +260,12 @@ impl<'p, 's> Roles<'p, 's> {
                 return part(&Role::Call, key);
             }
         }
-        match self.program.value(at) {
-            Value::Code(value) if value != at => self.of(value),
-            _ => None,
+        if let Value::Code(value) = self.program.value(at) {
+            if value != at {
+                return self.of(value);
+            }
         }
+        self.carried(at, inner, key)
     }
 
     /// `{**args, "user_id": user.id}`: the arguments, with keys the code sets.
@@ -803,7 +826,7 @@ fn part(role: &Role, key: &str) -> Option<Role> {
             Part::Text => Role::Raw,
         }),
         (Role::Args(added), key) => {
-            let by = added.by(key).filter(|_| !added.has(ANY))?;
+            let by = added.by(key)?;
             Some(Role::Field(key.to_string(), by))
         }
         (Role::Checked(..), key) => Some(Role::Field(key.to_string(), By::Model)),

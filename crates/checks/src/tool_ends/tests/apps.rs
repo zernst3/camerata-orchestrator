@@ -89,9 +89,9 @@ fn what_is_said_about_the_apps_is_counted() {
     };
     // Certain, for a person to decide, "can't tell" or "not read", nothing.
     assert_eq!(count(apps(CORRECT)), [0, 0, 28, 14]);
-    assert_eq!(count(apps(FAULT)), [13, 2, 21, 0]);
-    assert_eq!(count(ordinary("GOOD")), [0, 0, 5, 12]);
-    assert_eq!(count(ordinary("BAD")), [12, 0, 5, 0]);
+    assert_eq!(count(apps(FAULT)), [18, 2, 16, 0]);
+    assert_eq!(count(ordinary("GOOD")), [0, 0, 4, 13]);
+    assert_eq!(count(ordinary("BAD")), [13, 0, 4, 0]);
     assert_eq!(count(apps(HARD)), [0, 0, 21, 11]);
 }
 
@@ -99,7 +99,6 @@ fn what_is_said_about_the_apps_is_counted() {
 fn a_likely_fault_stands_first() {
     let apps = ordinary("BAD");
     for (title, part) in [
-        ("BAD O15", "`ingredients`"),
         ("BAD O29", "`refund_payment`"),
         ("BAD O32", "`cancel_room`"),
     ] {

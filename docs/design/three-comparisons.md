@@ -364,3 +364,23 @@ The times are of the whole program, with its start. The review measured 62 ms, 1
 - Texts that still hide two different names, though they can't send: `redis.setex`, `mget`, `hgetall`, `revalidateTag`, `useSWR`, `invalidateQueries`, `key={...}` of an own element, and a key that is first put in a constant.
 - AI tools: a field is set and then the arguments are read anew (`args.t = x; args = JSON.parse(...); use(args.t)`). That stays silent.
 - AI tools: a file with 13,000 functions of one line takes 7 to 9 s, growing with the square. The limit covers it.
+
+## 13. AI tools: until it is usable (from 2026-12-29)
+
+The brief is `docs/plans/2026-12-29_comparisons-until-usable.md` on `brief/review-chain-1229`. It asks for the numbers of each round here. The switch stays off.
+
+**What is measured:** nine real open source apps of nine builders, cloned outside this repository (six in TypeScript, three with Python), and 24 faults planted in copies, of seven kinds: a name, a field, a field that may be left out, a type, an allowed value, a tool of the page, a field swapped with an optional one. Each stands beside correct places of the same kind, which are the rest of the app. The nine apps are named nowhere here. They are practice apps: the author has seen them, so their numbers say less than those of the review.
+
+| Round | Tools described | Both ends agree | False reports | "Can't tell" | Planted: certain | Can't tell or a note | Passed over |
+|---|---|---|---|---|---|---|---|
+| 0, before | 36 | 3 | 0 | 21 | 0 | not counted apart | not counted apart |
+| 1, the package `ai` | 244 | 186 | 0 | 33 | 6 | 4 | 14 |
+| 2, values in TypeScript | 244 | 187 | 0 | 32 | 16 | 3 | 5 |
+| 3, tools of an app's own style | 351 | 293 | 0 | 11 | 22 | 2 | 0 |
+
+**What round 3 reads now**
+
+- **TypeScript:** an object with a name, a description, a schema and the code that runs it, wherever it is handed; a class for each tool; `tool` of LangChain and `createTool` of Mastra; schemas of `effect`, TypeBox and valibot beside zod.
+- **Python:** functions under the decorator of a library, a class for each tool, a class with a method that gives its description, an object of a class with its code, a class of the app that carries a tool call (`ToolCall(name, args)`), and values as in TypeScript.
+- **What only looks at the arguments** no longer leaves a tool open: a text made of them, a callback that is told of them, a record such as `metadata`, a check of which fields are set, the answer to the model.
+- **Where the arguments go as a whole to code that is not followed**, the tool stays open only when a described field has no place yet. The columns of a table of Drizzle and the keys of a written type count as places. A wrong name always leaves a described field without a place, so this hides no wrong name. It does pass over one kind: code out of sight that reads a field nobody describes, while each described field is read in sight.

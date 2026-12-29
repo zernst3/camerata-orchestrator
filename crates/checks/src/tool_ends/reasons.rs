@@ -12,12 +12,14 @@ pub(super) enum What {
     Name,
     /// A text or an answer made from the name.
     OfName,
+    /// A text with the arguments in it. Nothing reads a field out of it any more.
+    Said,
 }
 
 impl What {
     fn is(self) -> &'static str {
         match self {
-            What::Whole => "the arguments go",
+            What::Whole | What::Said => "the arguments go",
             What::Calls => "the tool calls go",
             What::Field => "a field goes",
             What::Name | What::OfName => "the name goes",
@@ -59,7 +61,7 @@ pub(super) const NOTHING_SEEN: &str = "no code is seen that runs it";
 pub(super) const HANDED_ON: &str =
     "the code hands a field on that the description does not have, and may do without it";
 pub(super) const SET_AT_TIMES: &str =
-    "the code sets a field itself only on some ways, and the description does not have it";
+    "the code may set a field itself, and the description does not have it";
 pub(super) const TWO_DESCRIPTIONS: &str = "two descriptions with one name have different fields";
 pub(super) const CHANGED: &str = "the description is changed after it was written";
 pub(super) const EVERY_OTHER: &str = "code runs for every name that is not asked for";
@@ -67,7 +69,6 @@ pub(super) const TESTED: &str = "the name decides what runs in a way that is not
 pub(super) const LOOKED_UP: &str = "what runs is looked up by the name and is not shown";
 pub(super) const COMPARED: &str = "the name is compared with one the code does not show";
 pub(super) const LOADED: &str = "the code of a tool is loaded by its name";
-pub(super) const KEYS_ADDED: &str = "the arguments get keys that the code does not show";
 pub(super) const KEYS_READ: &str = "keys of the arguments are read that the code does not show";
 pub(super) const CODE_NOT_SHOWN: &str = "the code that runs it is not shown";
 pub(super) const NO_CALL: &str = "no call shows which parameter gets the arguments";
@@ -89,3 +90,17 @@ pub(super) const NO_ANSWER: &str = "it holds no code, and no code is seen that a
 
 pub(super) const TOOLS_NOT_SHOWN: &str = "a list of tools that the code does not show";
 pub(super) const TOOL_NOT_SHOWN: &str = "a tool that the code does not show";
+
+/// Whether a function that gets a value is one others hand in to be told: `on_tool_call`,
+/// `options.onToolCall`, `output_callback`.
+pub(super) fn is_callback(callee: &str) -> bool {
+    let last = callee.trim_end_matches("?.").rsplit('.').next();
+    let words = crate::tool_ends::compare::words(last.unwrap_or_default());
+    let is = |word: Option<&String>, known: &str| word.is_some_and(|word| word == known);
+    (is(words.first(), "on") && words.len() > 1) || is(words.last(), "callback")
+}
+
+/// Whether what stands under `key` only says what happened: `metadata: args`.
+pub(super) fn is_record(key: &str) -> bool {
+    matches!(key, "metadata" | "meta" | "extra" | "attributes")
+}

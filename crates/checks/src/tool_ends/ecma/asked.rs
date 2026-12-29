@@ -9,6 +9,7 @@ use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program};
 use crate::client_server::Place;
+use crate::tool_ends::compare::words;
 use crate::tool_ends::form::{Answer, Asked, RunBy, ToolEnds};
 
 /// The keys of a list of names that picks among the tools.
@@ -39,13 +40,15 @@ const NO_TOOLS: &[&str] = &[
     "call-delta",
 ];
 
-pub(super) fn read(program: &Program<'_>, sets: &Sets<'_, '_>, ends: &mut ToolEnds) {
+pub(super) fn read(
+    program: &Program<'_>,
+    sets: &Sets<'_, '_>,
+    pages: &[(usize, At)],
+    ends: &mut ToolEnds,
+) {
     let mut answers = Answers::default();
     let mut given: BTreeSet<String> = ends.described.iter().map(|t| t.name.clone()).collect();
-    let has_pages = ends
-        .described
-        .iter()
-        .any(|tool| matches!(tool.by, RunBy::Page(_)));
+    let has_pages = !pages.is_empty();
     for (file, module) in program.files() {
         for call in module.tree.subtree(module.tree.root()) {
             if matches!(module.tree.kind(call), "call_expression" | "new_expression") {
@@ -64,27 +67,18 @@ pub(super) fn read(program: &Program<'_>, sets: &Sets<'_, '_>, ends: &mut ToolEn
         }
     }
     answers.parts.retain(|name, _| !given.contains(name));
-    let mut unanswered = 0;
-    for tool in &mut ends.described {
-        if matches!(tool.by, RunBy::Page(_)) {
-            let answer = answers.to(&tool.name);
-            unanswered += usize::from(!matches!(answer, Answer::ByName(_)));
-            tool.by = RunBy::Page(answer);
-        }
-    }
-    // A name is only taken for the one a tool had when nothing else can have had it.
-    if let (1, 1, Some((name, place))) = (
-        unanswered,
-        answers.parts.len(),
-        answers.parts.first_key_value(),
-    ) {
-        let is_open = |by: &RunBy| matches!(by, RunBy::Page(a) if !matches!(a, Answer::ByName(_)));
-        for tool in ends.described.iter_mut().filter(|t| is_open(&t.by)) {
-            tool.by = RunBy::Page(Answer::OtherName {
-                name: name.clone(),
-                place: place.clone(),
-            });
-        }
+    for (tool, made) in pages {
+        let tool = &mut ends.described[*tool];
+        let answer = answers.to(&tool.name);
+        tool.by = RunBy::Page(match answer {
+            Answer::ByName(_) => answer,
+            _ => {
+                let variables = sets.names_and_variables(*made).1;
+                let is_open = answer == Answer::NotSeen;
+                let instead = answers.instead(&tool.name, &variables, is_open);
+                instead.unwrap_or(answer)
+            }
+        });
     }
 }
 
@@ -232,6 +226,27 @@ impl Answers {
                 _ => {}
             }
         }
+    }
+
+    /// A name the code waits for that no model gets, when the tool can be meant by it: its words
+    /// stand in the name of the tool or in what the code calls it, or the other way round. Without
+    /// code that takes every call the only name that is left will do.
+    fn instead(&self, name: &str, variables: &[String], is_open: bool) -> Option<Answer> {
+        let mut own: Vec<Vec<String>> = variables.iter().map(|name| words(name)).collect();
+        own.push(words(name));
+        let holds = |one: &[String], other: &[String]| other.iter().all(|w| one.contains(w));
+        let is_meant = |left: &&String| {
+            let left = words(left);
+            own.iter().any(|own| holds(own, &left) || holds(&left, own))
+        };
+        let meant = self.parts.keys().filter(is_meant);
+        let mut all = self.parts.keys();
+        let only = all.next().filter(|_| is_open && all.next().is_none());
+        let name = meant.max_by_key(|left| words(left).len()).or(only)?;
+        Some(Answer::OtherName {
+            name: name.clone(),
+            place: self.parts[name].clone(),
+        })
     }
 
     fn to(&self, name: &str) -> Answer {

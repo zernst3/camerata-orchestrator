@@ -1,7 +1,8 @@
 //! The fields a schema names: a JSON schema written as a dict, or a model of pydantic.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
+use super::about;
 use super::dicts::{dict, first_argument, members};
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{PythonProgram, Value};
@@ -63,14 +64,22 @@ fn json(program: &PythonProgram<'_>, schema: At) -> DescribedFields {
         whole: parts.whole && parts.list.iter().all(is_plain),
         ..DescribedFields::none()
     };
+    let needed = match parts.get("required") {
+        Some(list) => about::texts(program, list),
+        None => parts.whole.then(BTreeSet::new),
+    };
     if let Some(properties) = parts.get("properties") {
         match dict(program, properties) {
             Some(properties) => {
                 let named = members(program, properties);
                 fields.whole &= named.whole;
-                fields
-                    .needed
-                    .extend(named.list.into_iter().map(|(key, _)| (key, false)));
+                for (key, at) in named.list {
+                    // A list of the needed ones that is not shown in full may name any.
+                    let may_miss = needed.as_ref().is_some_and(|needed| !needed.contains(&key));
+                    let about = about::of_json(program, at, may_miss);
+                    fields.about.insert(key.clone(), about);
+                    fields.needed.insert(key, false);
+                }
             }
             None => fields.whole = false,
         }
@@ -190,7 +199,13 @@ fn fields_of(program: &PythonProgram<'_>, class: At) -> (DescribedFields, bool) 
             }
             // The class itself comes before the ones it is made from.
             let needed = !is_partial && given.is_none_or(|given| !has_default(program, given));
-            fields.needed.entry(name.to_string()).or_insert(needed);
+            if !fields.needed.contains_key(name) {
+                // What fills it when the model gives nothing is not worked out for `Field(..)`.
+                let is_none = given.is_some_and(|given| program.source(given) == "None");
+                let about = about::of_type(kind, !needed && !is_none);
+                fields.about.insert(name.to_string(), about);
+                fields.needed.insert(name.to_string(), needed);
+            }
         }
         for base in bases.into_iter().flat_map(|bases| tree.children(bases)) {
             if tree.is(base, "keyword_argument") {

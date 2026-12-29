@@ -220,6 +220,7 @@ impl<'a> Comparison<'a> {
                 }
             }
             RunBy::Itself(Some(run)) => self.fields(tool, &[run]),
+            RunBy::CodeBeside => self.found.agree += 1,
             RunBy::NotShown => {
                 self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
             }
@@ -408,6 +409,11 @@ impl<'a> Comparison<'a> {
             .described
             .iter()
             .filter(|other| other.name == tool.name && self.serves_both(&other.place, &tool.place))
+            // Two tools of one name that each hold their own code have nothing to do with one
+            // another.
+            .filter(|other| std::ptr::eq(*other, tool) || !(holds_code(tool) && holds_code(other)))
+            // Its provider says what fields it has.
+            .filter(|other| std::ptr::eq(*other, tool) || !is_of_provider(other))
             .collect();
         let is_damaged = |file: &str| {
             let mut unread = self.ends.unread.iter();
@@ -433,6 +439,7 @@ impl<'a> Comparison<'a> {
         let mut hidden: Vec<String> = Vec::new();
         let mut told = BTreeSet::new();
         let mut taken = BTreeSet::new();
+        let swapped = swapped(&same_name, runs);
         for run in runs {
             for (field, read) in &run.reads {
                 let has = |d: &&&Described| d.fields.needed.contains_key(field);
@@ -446,12 +453,12 @@ impl<'a> Comparison<'a> {
                     let mut described = same_name.iter();
                     described.any(|d| d.fields.needed.contains_key(key))
                 });
-                let described_instead = unread_instead(tool, runs, field);
+                let described_instead = unread_instead(tool, runs, field).or(swapped);
                 let is_spelling = described_instead.is_some_and(|o| spelled_alike(field, o));
                 let has_default = matches!(read.need, Need::Copes | Need::Compared);
                 // With a default the wish of the model is lost all the same when it stands under
                 // another spelling.
-                if (has_default && !is_spelling) || is_old {
+                if (has_default && !is_spelling && swapped.is_none()) || is_old {
                     self.found.notes.push(NotCompared {
                         tool: tool.name.clone(),
                         place: read.place.clone(),
@@ -476,7 +483,7 @@ impl<'a> Comparison<'a> {
                     let reason = format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}");
                     Some((reason, here(HANDED_ON)))
                 } else if read.need == Need::SetAtTimes && !is_spelling {
-                    let reason = format!("the code sets `{field}` itself only on some ways, and the description does not have it, in {place}");
+                    let reason = format!("the code may set `{field}` itself, and the description does not have it, in {place}");
                     Some((reason, here(SET_AT_TIMES)))
                 } else {
                     None
@@ -504,15 +511,18 @@ impl<'a> Comparison<'a> {
             self.open(tool, reason, more_at.clone());
         }
         for misfit in misfits(&same_name, runs) {
-            is_silent = false;
+            // A schema cannot say "only together with this value", so nobody can put it right.
             if let Some(reason) = misfit.unless {
-                let unsure = Unsure {
+                self.found.notes.push(NotCompared {
+                    tool: tool.name.clone(),
                     place: misfit.place,
-                    reason: reason.to_string(),
-                };
-                self.open(tool, said(&unsure), unsure);
+                    reason,
+                    is_likely: false,
+                    stuck: None,
+                });
                 continue;
             }
+            is_silent = false;
             self.found.differences.push(Difference {
                 tool: tool.name.clone(),
                 kind: misfit.kind,
@@ -561,6 +571,14 @@ impl<'a> Comparison<'a> {
     }
 }
 
+fn is_of_provider(tool: &Described) -> bool {
+    matches!(tool.by, RunBy::CodeForProvider | RunBy::CodeBeside)
+}
+
+fn holds_code(tool: &Described) -> bool {
+    matches!(tool.by, RunBy::Itself(Some(_)))
+}
+
 /// Stuck on the description itself.
 fn stuck(tool: &Described, reason: &str) -> Unsure {
     Unsure {
@@ -591,6 +609,37 @@ fn unread_instead<'a>(tool: &'a Described, runs: &[&Run], field: &str) -> Option
         }
     })
 }
+
+/// The described field that no code reads, when it is the only one and the code reads exactly one
+/// field that no description has. One that lets the model think aloud is never read.
+fn swapped<'a>(same_name: &[&'a Described], runs: &[&'a Run]) -> Option<&'a str> {
+    let described: BTreeSet<&str> = same_name
+        .iter()
+        .flat_map(|d| d.fields.needed.keys().map(String::as_str))
+        .collect();
+    let read: BTreeSet<&str> = runs
+        .iter()
+        .flat_map(|run| run.reads.keys().map(String::as_str))
+        .collect();
+    let mut unread = described.difference(&read);
+    let only = unread.next().filter(|_| unread.next().is_none())?;
+    let is_thought = words(only).iter().any(|w| THOUGHTS.contains(&w.as_str()));
+    (read.difference(&described).count() == 1 && !is_thought).then_some(only)
+}
+
+/// Words of a field the model fills to think, or to tell people what it does.
+const THOUGHTS: &[&str] = &[
+    "reason",
+    "reasoning",
+    "rationale",
+    "explanation",
+    "explain",
+    "thought",
+    "thoughts",
+    "thinking",
+    "justification",
+    "why",
+];
 
 /// The words of a name: `get_order`, `getOrder` and `GetOrder` have the same.
 pub(super) fn words(name: &str) -> Vec<String> {

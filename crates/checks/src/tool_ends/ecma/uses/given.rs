@@ -2,14 +2,13 @@
 
 use super::super::dispatch::called;
 use super::super::needs::is_log;
-use super::super::objects::{members, object};
 use super::super::roles::parameter_name;
 use super::quiet::is_thrown;
 use super::{Fate, Uses};
 use crate::client_server::syntax::module::Module;
-use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, Value};
-use crate::tool_ends::reasons::{What, KEYS_ADDED, KEYS_READ, LOADED, LOOKED_UP};
+use crate::tool_ends::reasons::{is_callback, What, KEYS_READ, LOADED, LOOKED_UP};
 use Fate::{Loose, Understood};
 
 impl<'s> Uses<'_, '_, '_, 's> {
@@ -39,6 +38,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
             | ["Promise", "resolve" | "all"] => {
                 Ok((call, if of_name { What::OfName } else { what }))
             }
+            // How many there are, or whether any is set.
+            ["Object", of @ ("keys" | "values" | "entries")]
+                if what == What::Whole && is_counted(tree, call, *of == "values") =>
+            {
+                Err(Understood)
+            }
             ["Number" | "parseInt" | "parseFloat"] => Ok((call, what)),
             ["Boolean"] | ["Array", "isArray"] | ["Number", _] | ["isNaN"] => Err(Understood),
             _ => {
@@ -57,7 +62,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     return Ok((call, What::OfName));
                 }
                 Err(match self.argument(module, argument, what, held) {
-                    Loose(_) if what == What::OfName && !held => {
+                    Loose(_) if matches!(what, What::OfName | What::Said) && !held => {
                         self.text_into(module, argument, what, left)
                     }
                     fate => fate,
@@ -66,7 +71,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }
     }
 
-    /// A text made from the name goes into a function of the repository.
+    /// A text made from the name or the arguments goes into a function of the repository.
     pub(super) fn text_into(
         &self,
         module: &Module<'s>,
@@ -98,50 +103,15 @@ impl<'s> Uses<'_, '_, '_, 's> {
             return Loose(what.goes_to(callee.map_or("", |c| tree.text(c))));
         };
         let key = (function.node, module.tree.text(name.node));
-        for place in module.places_of(key) {
-            if *place == name.node {
-                continue;
-            }
+        let places = module.places_of(key).iter();
+        let places = places.filter(|place| **place != name.node);
+        Fate::of_all(places.map(|place| {
             let at = At {
                 node: *place,
                 ..name
             };
-            match self.fate(module, at, what, false, left / 2) {
-                Understood => {}
-                fate => return fate,
-            }
-        }
-        Understood
-    }
-
-    /// The arguments put together with these parts: whether the code shows the keys they add.
-    pub(super) fn with_keys_of(&self, parts: impl Iterator<Item = At>) -> Fate {
-        let is_shown = |part: At| {
-            let from = self.program().module(part.file).and_then(|m| {
-                let tree = &m.tree;
-                match tree.kind(part.node) {
-                    "spread_element" => tree.children(part.node).next(),
-                    // `{ ...args, [key]: value }`.
-                    "pair" => tree
-                        .child(part.node, "key")
-                        .is_some_and(|k| tree.is(k, "computed_property_name"))
-                        .then_some(part.node),
-                    "shorthand_property_identifier" | "method_definition" | "comment" => None,
-                    _ => Some(part.node),
-                }
-            });
-            from.map(|node| At { node, ..part }).is_none_or(|from| {
-                self.flow.roles.of(from).is_some()
-                    || object(self.program(), from)
-                        .is_some_and(|object| members(self.program(), object).whole)
-            })
-        };
-        let mut parts = parts;
-        if parts.all(is_shown) {
-            Understood
-        } else {
-            Loose(KEYS_ADDED.to_string())
-        }
+            self.fate(module, at, what, false, left / 2)
+        }))
     }
 
     pub(super) fn argument(
@@ -172,8 +142,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             return Understood;
         }
         if what == What::Whole && !held && text == "Object.assign" {
-            let more = tree.children(list).filter(|n| *n != argument.node);
-            return self.with_keys_of(more.map(here));
+            return Understood;
         }
         if !held && self.flow.roles.of(call).is_some() {
             return Understood;
@@ -206,12 +175,21 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 held,
             );
         }
-        if matches!(what, What::Name | What::OfName) && self.adds_to_a_list(module, call) {
+        if matches!(what, What::Name | What::OfName | What::Said)
+            && self.adds_to_a_list(module, call)
+        {
             return Understood;
         }
         let is_own = method.is_some_and(|m| self.known.own_keys.contains(m));
         if is_own && what == What::Whole {
             return Fate::OwnCode(what.goes_to(text));
+        }
+        let mut up = tree.parent(call.node);
+        if tree.is(up, "await_expression") {
+            up = tree.parent(up);
+        }
+        if tree.is(up, "expression_statement") && is_callback(text) {
+            return Fate::Told(what.goes_to(text));
         }
         Loose(what.goes_to(text))
     }
@@ -234,7 +212,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 Understood
             };
         };
-        if what == What::OfName {
+        if matches!(what, What::OfName | What::Said) {
             // The caller goes on with it.
             return Loose(what.goes_to(name));
         }
@@ -296,4 +274,17 @@ impl<'s> Uses<'_, '_, '_, 's> {
             Loose(what.goes_to(name))
         }
     }
+}
+
+/// `Object.keys(args).length`, and `Object.values(args).some((v) => v !== undefined)`.
+fn is_counted(tree: &Syntax<'_>, call: NodeId, are_values: bool) -> bool {
+    let up = tree.parent(call);
+    let key = tree.child(up, "property").filter(|key| *key != call);
+    key.is_some_and(|key| match tree.text(key) {
+        "length" => true,
+        "some" | "every" => are_values && tree.is(tree.parent(up), "call_expression"),
+        // `.filter((key) => args[key] !== undefined)`: the names of those that are set.
+        "filter" => !are_values && tree.text(tree.parent(up)).contains("undefined"),
+        _ => false,
+    })
 }

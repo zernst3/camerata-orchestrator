@@ -6,7 +6,7 @@ use super::{Uses, MAX_STEPS};
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Value};
-use crate::tool_ends::words::is_answer_type;
+use crate::tool_ends::words::{is_answer_type, is_call_type};
 
 impl<'s> Uses<'_, '_, '_, 's> {
     /// Whether nothing in the code at `at` can run a tool.
@@ -77,7 +77,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let kind = members
             .get("type")
             .and_then(|t| constant(self.program(), t));
-        members.get("role").is_some() || kind.is_some_and(|kind| is_answer_type(&kind))
+        // What the model asked for, told to it once more: `{ type: "tool_use", name, input }`.
+        members.get("role").is_some()
+            // The answer of a tool of an MCP server.
+            || (members.get("content").is_some() && members.get("structuredContent").is_some())
+            || kind.is_some_and(|kind| {
+                is_answer_type(&kind) || (is_call_type(&kind) && members.get("name").is_some())
+            })
     }
 }
 

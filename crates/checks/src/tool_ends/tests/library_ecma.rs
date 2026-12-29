@@ -203,6 +203,12 @@ export const answer = (prompt) => streamText({ prompt, tools: { confirm } });
     // A page may still show what older tools said, and this one is answered beside them.
     let both = client("export const Part = ({ part }) => part.type === \"tool-confirm\" || part.type === \"tool-approve\" ? <Ask /> : null;");
     assert_eq!((both.lines().len(), both.agree), (0, 1));
+    // Code that takes every call may take this one, unless what it waits for is this tool.
+    let takes_all = "export const Part = ({ part }) => part.type === \"tool-NAME\" ? <Ask /> : isToolUIPart(part) ? <Any /> : null;";
+    let old = client(&takes_all.replace("NAME", "getWeather"));
+    assert_eq!((lines(&old).len(), old.not_compared.len()), (0, 1));
+    let renamed = client(&takes_all.replace("NAME", "confirmOrder"));
+    assert_eq!(lines(&renamed).len(), 1, "{:#?}", renamed.lines());
     let all = client(
         "export const Part = ({ part }) => isToolUIPart(part) ? <Any part={part} /> : null;",
     );

@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::dicts::{dict, members};
+use super::makers;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{PythonProgram, Star, Value};
@@ -30,7 +31,7 @@ pub(super) fn read(program: &PythonProgram<'_>, ends: &mut ToolEnds) {
                     program.path(from).to_string(),
                 );
                 ends.links.insert(link);
-            } else if let Some(library) = not_read(&name) {
+            } else if let Some(library) = not_read(&name).filter(|_| !makers::reads(&name)) {
                 if named.insert(library.to_string()) {
                     unread.push((at, tools_of(library)));
                 }
@@ -78,7 +79,7 @@ fn given(
     if library.as_deref() == Some("builtins") {
         return;
     }
-    if let Some(library) = library.filter(|l| !is_sdk(l)) {
+    if let Some(library) = library.filter(|l| !is_sdk(l) && l != "agents") {
         if named.insert(library.clone()) {
             unread.push((call, tools_of(&library)));
         }
@@ -100,6 +101,7 @@ fn library_of(program: &PythonProgram<'_>, callee: At, left: usize) -> Option<St
     match program.value(callee) {
         Value::Outside(name) => Some(
             not_read(&name)
+                .filter(|_| !makers::reads(&name))
                 .unwrap_or_else(|| package(&name, 0))
                 .to_string(),
         ),
@@ -184,8 +186,11 @@ fn holds_tools(program: &PythonProgram<'_>, at: At, left: usize, ends: &ToolEnds
         "call" => {
             let callee = tree.child(at.node, "function");
             parts.extend(callee.and_then(|c| tree.child(c, "object")));
+            // `Search()` of a class that is a tool.
+            parts.extend(callee.filter(|c| tree.is(*c, "identifier")));
             parts.extend(program.arguments(at).iter().map(|a| a.value));
         }
+        "list" => return is_shown(program, at, left, ends),
         "conditional_expression" | "boolean_operator" | "binary_operator" => {
             parts.extend(tree.children(at.node));
         }

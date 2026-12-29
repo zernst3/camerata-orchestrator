@@ -70,7 +70,7 @@ fn a_field_that_may_be_left_out_and_is_used_as_if_it_were_there() {
 }
 
 #[test]
-fn a_field_that_another_one_may_vouch_for_is_open() {
+fn a_field_that_another_one_may_vouch_for_is_only_noted() {
     let fields = "kind: z.enum([\"text\", \"all\"]), text: z.string().optional()";
     for code in [
         "if (args.kind === \"text\") return find(args.text.trim()); return all();",
@@ -81,9 +81,9 @@ fn a_field_that_another_one_may_vouch_for_is_open() {
     ] {
         let found = tool(fields, code);
         assert_eq!(lines(&found), [""; 0], "{code}");
-        let said = found.lines();
-        assert_eq!(said.len(), 1, "{code}\n{said:#?}");
-        assert!(said[0].starts_with("Can't tell") && said[0].contains("may leave out"), "{said:#?}");
+        assert_eq!(found.lines(), [""; 0], "{code}");
+        let notes: Vec<_> = found.notes.iter().map(|note| &note.reason).collect();
+        assert!(notes.len() == 1 && notes[0].contains("may leave out"), "{notes:?}");
     }
 }
 

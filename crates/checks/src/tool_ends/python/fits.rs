@@ -1,0 +1,300 @@
+//! What Python code does with one field at one place, for the comparison with what the
+//! description says about its value.
+
+use std::collections::BTreeSet;
+
+use super::about::texts;
+use super::dicts::bare;
+use super::flow::operator;
+use super::roles::{operands, Role, Roles};
+use crate::client_server::syntax::tree::{NodeId, Syntax};
+use crate::client_server::syntax::At;
+use crate::extract::python_program::{Bound, PythonProgram, Value};
+use crate::tool_ends::form::{FieldUse, How};
+
+/// Enclosing expressions and statements looked at.
+const MAX_UP: usize = 80;
+/// Names followed for what a condition asks.
+const MAX_NAMES: usize = 3;
+
+pub(super) struct Fits<'a, 'p, 's> {
+    pub(super) program: &'a PythonProgram<'s>,
+    pub(super) roles: &'a Roles<'p, 's>,
+    /// The function that is looked at, and those of its parameters that are fields.
+    pub(super) function: At,
+    pub(super) fields: BTreeSet<&'s str>,
+}
+
+impl<'s> Fits<'_, '_, 's> {
+    /// The field that stands at `at`.
+    pub(super) fn field(&self, at: At) -> Option<String> {
+        if let Some(Role::Field(key, _)) = self.roles.of(at) {
+            return Some(key);
+        }
+        let name = self.program.name_at(at)?;
+        let is_field = name.0 == self.function.node && self.fields.contains(name.1);
+        is_field.then(|| name.1.to_string())
+    }
+
+    /// What the code does with the field `key` that stands at `at`. Once the function asks
+    /// whether it is there, nothing says that it is taken for granted.
+    pub(super) fn uses(&self, tree: &Syntax<'s>, at: At, key: &str, asked: bool) -> Vec<FieldUse> {
+        let mut found = self.how(tree, at);
+        for how in &mut found {
+            if let How::Takes { guarded, .. } = how {
+                *guarded = asked;
+            }
+        }
+        let place = self.program.place(at);
+        found
+            .into_iter()
+            .map(|how| FieldUse {
+                always: self.always(tree, at, key),
+                place: place.clone(),
+                how,
+            })
+            .collect()
+    }
+
+    /// `args["id"]` itself, which fails without the field.
+    pub(super) fn fails(&self, tree: &Syntax<'s>, at: At, key: &str) -> FieldUse {
+        FieldUse {
+            how: takes(None, false),
+            always: self.always(tree, at, key),
+            place: self.program.place(at),
+        }
+    }
+
+    fn how(&self, tree: &Syntax<'s>, at: At) -> Vec<How> {
+        let here = |node| At { node, ..at };
+        let node = dressed(tree, at.node);
+        let up = tree.parent(node);
+        let field = tree.field(node);
+        let texts_of = |nodes: Vec<NodeId>| {
+            let found = nodes.into_iter();
+            let found = found.filter_map(|node| self.program.text(here(node)));
+            found.map(How::Is).collect::<Vec<_>>()
+        };
+        match tree.kind(up) {
+            "attribute" if field == "object" => {
+                let name = tree
+                    .child(up, "attribute")
+                    .map(|n| tree.text(n).to_string());
+                let is_call = tree.is(tree.parent(up), "call") && tree.field(up) == "function";
+                vec![takes(name, is_call)]
+            }
+            "subscript" if field == "value" => vec![takes(None, false)],
+            "comparison_operator" => {
+                let sides = operands(tree, up);
+                let [left, right] = sides.as_slice() else {
+                    return Vec::new();
+                };
+                let other = if *left == node { *right } else { *left };
+                match operator(tree, up).as_str() {
+                    "==" | "!=" => texts_of(vec![other]),
+                    "in" | "not in" if *left == node => {
+                        let list = bare(self.program, here(*right));
+                        let is_written = matches!(tree.kind(list.node), "list" | "tuple" | "set");
+                        let found = texts(self.program, list).filter(|_| is_written);
+                        found.into_iter().flatten().map(How::Is).collect()
+                    }
+                    "in" | "not in" => vec![takes(None, false)],
+                    _ => Vec::new(),
+                }
+            }
+            "match_statement" if field == "subject" => {
+                let cases = tree.child(up, "body").into_iter();
+                let cases = cases.flat_map(|body| tree.children(body));
+                let patterns = cases.flat_map(|case| {
+                    let patterns = tree.children(case).filter(|n| tree.is(*n, "case_pattern"));
+                    patterns.collect::<Vec<_>>()
+                });
+                let strings = patterns.flat_map(|pattern| {
+                    let all = tree.subtree(pattern).filter(|n| tree.is(*n, "string"));
+                    all.collect::<Vec<_>>()
+                });
+                texts_of(strings.collect())
+            }
+            "argument_list" => {
+                let callee = tree.child(tree.parent(up), "function").map(here);
+                match callee.map(|callee| self.program.value(callee)) {
+                    Some(Value::Outside(name)) => match name.as_str() {
+                        "builtins.isinstance" | "builtins.type" => vec![How::AsksKind],
+                        "builtins.len" => vec![takes(None, false)],
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the code at `at` asks for the value of the field as such, so it knows that there
+    /// may be none: `if text`, `text or ""`, `text is None`, or it gives it another value.
+    pub(super) fn is_asked(&self, tree: &Syntax<'s>, at: At) -> bool {
+        let node = dressed(tree, at.node);
+        let up = tree.parent(node);
+        match tree.kind(up) {
+            "boolean_operator" | "not_operator" | "assert_statement" | "if_clause" => true,
+            "if_statement" | "elif_clause" | "while_statement" => tree.field(node) == "condition",
+            "conditional_expression" => tree.children(up).nth(1) == Some(node),
+            "comparison_operator" => operands(tree, up)
+                .into_iter()
+                .any(|side| tree.is(side, "none")),
+            "assignment" | "augmented_assignment" | "named_expression" => {
+                matches!(tree.field(node), "left" | "name")
+            }
+            "argument_list" => {
+                let callee = tree.child(tree.parent(up), "function");
+                callee.is_some_and(|c| matches!(tree.text(c), "bool" | "isinstance"))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the place is reached whatever the other fields hold.
+    fn always(&self, tree: &Syntax<'s>, at: At, key: &str) -> bool {
+        let asks = |node: Option<NodeId>| {
+            node.is_some_and(|node| self.asks_a_field(tree, at, node, MAX_NAMES))
+        };
+        let fails_too = |node: Option<NodeId>| node.is_some_and(|n| self.takes(tree, at, n, key));
+        let mut node = at.node;
+        for _ in 0..MAX_UP {
+            let up = tree.parent(node);
+            if up == node || node == self.function.node {
+                return true;
+            }
+            let field = tree.field(node);
+            let is_clause = matches!(tree.kind(node), "elif_clause" | "else_clause");
+            match tree.kind(up) {
+                "if_statement" | "elif_clause" if field == "consequence" => {
+                    let around = if tree.is(up, "elif_clause") {
+                        tree.parent(up)
+                    } else {
+                        up
+                    };
+                    let clauses = tree.children(around);
+                    let other = clauses.filter(|n| tree.is(*n, "else_clause")).last();
+                    if asks(tree.child(up, "condition")) && !fails_too(other) {
+                        return false;
+                    }
+                }
+                "if_statement" if is_clause => {
+                    let then = tree.child(up, "consequence");
+                    let own = tree.child(node, "condition");
+                    let first = tree.child(up, "condition");
+                    if (asks(first) || asks(own)) && !fails_too(then) {
+                        return false;
+                    }
+                }
+                "conditional_expression" => {
+                    let parts: Vec<NodeId> = tree.children(up).collect();
+                    let index = parts.iter().position(|n| *n == node);
+                    let other = match index {
+                        Some(0) => parts.get(2),
+                        Some(2) => parts.first(),
+                        _ => None,
+                    };
+                    if index != Some(1) && asks(parts.get(1).copied()) && !fails_too(other.copied())
+                    {
+                        return false;
+                    }
+                }
+                "boolean_operator" if field == "right" && asks(tree.child(up, "left")) => {
+                    return false;
+                }
+                "match_statement" if field == "body" && asks(tree.child(up, "subject")) => {
+                    return false;
+                }
+                "except_clause" => return false,
+                "block" => {
+                    let mut before = tree.children(up).take_while(|n| *n != node);
+                    let is_left = before.any(|n| {
+                        let then = tree.child(n, "consequence");
+                        let last = then.and_then(|then| tree.children(then).last());
+                        let leaves = last.is_some_and(|n| {
+                            matches!(
+                                tree.kind(n),
+                                "return_statement"
+                                    | "raise_statement"
+                                    | "continue_statement"
+                                    | "break_statement"
+                            )
+                        });
+                        tree.is(n, "if_statement") && leaves && asks(tree.child(n, "condition"))
+                    });
+                    if is_left {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+            node = up;
+        }
+        false
+    }
+
+    /// Whether the code in `node` takes something from the same field.
+    fn takes(&self, tree: &Syntax<'s>, at: At, node: NodeId, key: &str) -> bool {
+        tree.subtree(node).any(|n| {
+            let n = At { node: n, ..at };
+            let is_name = matches!(tree.kind(n.node), "identifier" | "subscript" | "call");
+            is_name
+                && self.field(n).as_deref() == Some(key)
+                && (self.how(tree, n))
+                    .iter()
+                    .any(|how| matches!(how, How::Takes { .. }))
+        })
+    }
+
+    /// Whether a condition asks for the value of a field itself.
+    fn asks_a_field(&self, tree: &Syntax<'s>, at: At, node: NodeId, left: usize) -> bool {
+        let Some(left) = left.checked_sub(1) else {
+            return true;
+        };
+        let here = |node| At { node, ..at };
+        let node = bare(self.program, here(node)).node;
+        if self.field(here(node)).is_some() {
+            return true;
+        }
+        let asks = |node| self.asks_a_field(tree, at, node, left + 1);
+        match tree.kind(node) {
+            "not_operator" | "boolean_operator" => tree.children(node).any(asks),
+            "comparison_operator" => operands(tree, node).into_iter().any(asks),
+            // A function that gets all of them, or `isinstance(kind, str)`.
+            "call" => self.program.arguments(here(node)).iter().any(|a| {
+                let role = self.roles.of(here(a.value));
+                role.is_some_and(|role| role.is_whole())
+                    || (self.field(here(a.value)).is_some()
+                        && self.program.callee(here(node)).is_some())
+            }),
+            "identifier" => {
+                let name = self.program.name_at(here(node));
+                let bound = name.map_or(&[][..], |name| self.program.bound(at.file, name));
+                bound.iter().any(|bound| match bound {
+                    Bound::Value(value) => self.asks_a_field(tree, at, *value, left),
+                    _ => false,
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
+fn takes(name: Option<String>, is_call: bool) -> How {
+    How::Takes {
+        name,
+        is_call,
+        guarded: false,
+    }
+}
+
+/// The expression with the parentheses around it.
+fn dressed(tree: &Syntax<'_>, node: NodeId) -> NodeId {
+    let mut node = node;
+    while tree.is(tree.parent(node), "parenthesized_expression") && node != tree.root() {
+        node = tree.parent(node);
+    }
+    node
+}

@@ -203,7 +203,7 @@ for (const block of response.content) if (block.type === "tool_use") tools.find(
         found,
         [
             "a(orderId?) by itself(id!)",
-            "b(orderId?) by itself()",
+            "b(orderId?) by itself(orderId!)",
             "c(orderId?) by ?"
         ]
     );

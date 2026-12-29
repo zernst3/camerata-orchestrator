@@ -11,16 +11,17 @@ mod quiet;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
-use super::dicts::{bare, members};
+use super::dicts::{bare, is_log, made_texts, members};
 use super::dispatch::called;
 use super::flow::{operator, Flow};
+use super::needs::named_by_callers;
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{Bound, PythonProgram, Value};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{
-    What, COMPARED, EVERY_OTHER, KEYS_ADDED, KEYS_READ, LOOKED_UP, TESTED,
+    is_record, What, COMPARED, EVERY_OTHER, KEYS_READ, LOOKED_UP, TESTED,
 };
 use crate::tool_ends::words::may_handle_calls;
 
@@ -40,6 +41,8 @@ pub(super) struct Use {
     pub(super) hides_fields: bool,
     /// It only looks up or runs the code that tools hold beside their description.
     pub(super) spares_own: bool,
+    /// The fields that are known to have their place where the value goes.
+    pub(super) takes: BTreeSet<String>,
 }
 
 /// What becomes of a value at one place.
@@ -48,9 +51,27 @@ enum Fate {
     Loose(String),
     /// It goes to the code a tool holds beside its description.
     OwnCode(String),
+    /// A callback is told of it and gives nothing back. It may run a tool that nothing else runs.
+    Told(String),
 }
 
 use Fate::{Loose, Understood};
+
+impl Fate {
+    /// What becomes of a value that goes several ways: the first that is not understood, and one
+    /// that is only told of it when there is none.
+    fn of_all(ways: impl Iterator<Item = Fate>) -> Fate {
+        let mut all = Understood;
+        for way in ways {
+            match way {
+                Understood => {}
+                Fate::Told(_) => all = way,
+                _ => return way,
+            }
+        }
+        all
+    }
+}
 
 /// What the reader knows about the tables and the tools when it looks at the uses.
 pub(super) struct Known<'k> {
@@ -72,7 +93,10 @@ pub(super) struct Uses<'f, 'a, 'p, 's> {
 pub(super) fn files(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> BTreeSet<FileId> {
     let mut open: Vec<FileId> = program
         .files()
-        .filter(|(_, tree)| may_handle_calls(tree.text(tree.root())))
+        .filter(|(_, tree)| {
+            let source = tree.text(tree.root());
+            may_handle_calls(source) || roles.may_carry(source)
+        })
         .map(|(file, _)| file)
         .collect();
     let mut found = BTreeSet::new();
@@ -128,6 +152,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 Role::Field(..) => What::Field,
                 _ => What::Whole,
             };
+            let mut is_told = false;
             let (reason, spares_own) = match self.fate(tree, at, what, false, MAX_STEPS) {
                 Understood => continue,
                 // Code for one tool may do what it likes with a field of it.
@@ -137,6 +162,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     (reason, looks_up)
                 }
                 Fate::OwnCode(reason) => (reason, true),
+                Fate::Told(reason) => {
+                    is_told = true;
+                    (reason, false)
+                }
             };
             let names = self.flow.names(at);
             if names.listed().is_some_and(BTreeSet::is_empty) {
@@ -148,8 +177,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 names,
                 owner: self.flow.owner(at),
                 // The name alone says nothing about the fields.
-                hides_fields: matches!(what, What::Whole | What::Calls),
+                hides_fields: !is_told && matches!(what, What::Whole | What::Calls),
                 spares_own,
+                takes: BTreeSet::new(),
             });
         }
     }
@@ -180,6 +210,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 owner: self.flow.owner(call),
                 hides_fields: false,
                 spares_own: false,
+                takes: BTreeSet::new(),
             });
         }
     }
@@ -306,7 +337,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                         what = What::OfName;
                         up
                     }
-                    What::Field => up,
+                    What::Field | What::Said => up,
                 },
                 "subscript" => match what {
                     What::Name | What::OfName => return self.index(tree, here(up), what),
@@ -319,8 +350,31 @@ impl<'s> Uses<'_, '_, '_, 's> {
                         return Understood;
                     }
                     let target = tree.child(up, "left");
+                    // `self.name = name` of a class that carries a tool call.
+                    let is_kept = target.is_some_and(|t| tree.is(t, "attribute"))
+                        && (program.function_of(at))
+                            .is_some_and(|init| self.flow.roles.keeps_a_call(init));
+                    if is_kept && !held {
+                        return Understood;
+                    }
                     return match target.filter(|t| tree.is(*t, "identifier")) {
                         Some(name) => self.named(tree, here(name), what, held, left),
+                        // `shown["arguments"] = args`, on something of this function.
+                        None if what == What::Whole => {
+                            let on = target
+                                .filter(|t| tree.is(*t, "subscript"))
+                                .and_then(|t| tree.child(t, "value"))
+                                .filter(|on| {
+                                    let made = program.value(here(*on));
+                                    matches!(made, Value::Code(made)
+                                        if program.kind(made) == "dictionary")
+                                })
+                                .and_then(|on| program.name_at(here(on)));
+                            on.map_or_else(
+                                || Loose(what.is_used()),
+                                |on| self.everywhere(tree, at.file, on, what, true, left),
+                            )
+                        }
                         None => Loose(what.is_used()),
                     };
                 }
@@ -368,6 +422,15 @@ impl<'s> Uses<'_, '_, '_, 's> {
                         Err(fate) => return fate,
                     }
                 }
+                "pair"
+                    if what == What::Whole
+                        && tree
+                            .child(up, "key")
+                            .and_then(|key| program.text(here(key)))
+                            .is_some_and(|key| is_record(&key)) =>
+                {
+                    return Fate::Told(what.is_used());
+                }
                 "pair" => {
                     held = true;
                     up
@@ -381,7 +444,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 "interpolation" => {
                     if of_name {
                         what = What::OfName;
-                    } else {
+                    } else if what == What::Whole && says_more(tree, tree.parent(up)) {
+                        (what, held) = (What::Said, false);
+                    } else if what != What::Said {
                         held = true;
                     }
                     up
@@ -402,7 +467,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 }
                 "for_statement" | "for_in_clause" => {
                     return match what {
-                        What::Whole if field == "right" => Loose(KEYS_READ.to_string()),
+                        What::Whole if field == "right" && !self.is_told(tree, here(up)) => {
+                            Loose(KEYS_READ.to_string())
+                        }
                         What::Field if field == "right" => Loose(what.is_used()),
                         _ => Understood,
                     };
@@ -435,6 +502,31 @@ impl<'s> Uses<'_, '_, '_, 's> {
         Loose(what.is_used())
     }
 
+    /// Whether the code at `around` goes through the keys of the arguments, `for key, value in
+    /// args.items()`, only to tell people: each key goes into a text or a log and nowhere else.
+    fn is_told(&self, tree: &Syntax<'s>, around: At) -> bool {
+        let here = |node| At { node, ..around };
+        let Some(left) = tree.child(around.node, "left") else {
+            return false;
+        };
+        let key = match tree.kind(left) {
+            "identifier" => Some(left),
+            _ => tree.children(left).next(),
+        };
+        let Some(name) = key.and_then(|key| self.program().name_at(here(key))) else {
+            return false;
+        };
+        let mut places = self.program().places(around.file, name);
+        places.all(|place| {
+            Some(place) == key || {
+                let up = tree.parent(place);
+                let call = tree.parent(up);
+                let callee = tree.child(call, "function").map_or("", |c| tree.text(c));
+                tree.is(up, "interpolation") || (tree.is(up, "argument_list") && is_log(callee))
+            }
+        })
+    }
+
     /// The value is what a branch asks for.
     fn tested(&self, at: At, what: What, parts: &[NodeId]) -> Fate {
         let quiet = |node: &NodeId| self.is_quiet(At { node: *node, ..at }, MAX_QUIET);
@@ -464,7 +556,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
         };
         match operator(tree, comparison.node).as_str() {
             "in" | "not in" if sides.first() == Some(&node) => {
-                let is_known = what == What::Name && self.flow.texts(other).is_some();
+                let is_known = what == What::Name
+                    && (self.flow.texts(other).is_some() || self.flow.made_texts(other).is_some());
                 return is_known.then_some(Understood);
             }
             "==" | "!=" | "is" | "is not" => {}
@@ -483,7 +576,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
             });
             found.flatten().is_some()
         };
-        let is_plain = what == What::Name && (program.text(other).is_some() || is_known());
+        let is_shown = || program.text(other).is_some() || made_texts(program, other).is_some();
+        let is_plain = what == What::Name && (is_shown() || is_known());
         Some(if program.source(other) == "None" || is_plain {
             Understood
         } else {
@@ -523,6 +617,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let text = tree.text(member.node);
         match what {
             What::Name | What::OfName => return Ok((next, What::OfName)),
+            What::Said => return Ok((next, what)),
             What::Field => return Ok((next, What::Field)),
             What::Whole if held => {
                 // `job.args` is known by itself.
@@ -541,6 +636,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 };
             }
             _ if !is_called || held => return Err(Understood),
+            // The call as a text.
+            What::Whole if matches!(method, "model_dump_json" | "to_json") => {
+                return Ok((next, What::Said));
+            }
             What::Calls | What::Whole => {}
         }
         let call = At {
@@ -554,6 +653,18 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let shows_key = || first.is_some_and(|key| program.text(key).is_some());
         Err(match method {
             "get" | "pop" | "__getitem__" | "__contains__" if shows_key() => Understood,
+            "get" if named_by_callers(program, self.flow.roles, call).is_some() => Understood,
+            "items" | "keys"
+                if self.is_told(
+                    tree,
+                    At {
+                        node: tree.parent(call.node),
+                        ..call
+                    },
+                ) =>
+            {
+                Understood
+            }
             "get" | "pop" | "items" | "keys" | "values" | "popitem" | "__iter__" => {
                 Loose(KEYS_READ.to_string())
             }
@@ -571,10 +682,18 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if key.is_some_and(|key| self.program().text(key).is_some()) {
             return Understood;
         }
+        if named_by_callers(self.program(), self.flow.roles, subscript).is_some() {
+            return Understood;
+        }
         let up = tree.parent(subscript.node);
+        // `args[key] = value`: any key may be the code's own from then on.
         let is_written =
             tree.field(subscript.node) == "left" && tree.kind(up).ends_with("assignment");
-        Loose(if is_written { KEYS_ADDED } else { KEYS_READ }.to_string())
+        if is_written {
+            Understood
+        } else {
+            Loose(KEYS_READ.to_string())
+        }
     }
 
     /// `HANDLERS[name]`. A table that is shown speaks for itself, and one whose value is not
@@ -595,7 +714,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let Some(key) = program.name_at(name) else {
             return Loose(what.is_used());
         };
-        if what != What::OfName && !held && self.flow.roles.of(name).is_some() {
+        let is_text = matches!(what, What::OfName | What::Said);
+        if !is_text && !held && self.flow.roles.of(name).is_some() {
             let bound = program.bound(name.file, key);
             let gets_more = bound.iter().any(|bound| match bound {
                 Bound::Value(node) => self.is_mixed(
@@ -617,7 +737,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             // It has several values, each for a tool of its own.
             return Understood;
         }
-        if !held && what != What::OfName {
+        if !held && !is_text {
             return Loose(what.is_used());
         }
         self.everywhere(tree, name.file, key, what, held, left)
@@ -633,18 +753,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
         held: bool,
         left: usize,
     ) -> Fate {
-        for node in self.program().places(file, key) {
-            let is_declared = tree.field(node) == "left"
-                || (tree.field(node) == "name" && !tree.is(tree.parent(node), "call"));
-            if is_declared {
-                continue;
-            }
-            match self.fate(tree, At { file, node }, what, held, left / 2) {
-                Understood => {}
-                fate => return fate,
-            }
-        }
-        Understood
+        let places = self.program().places(file, key).filter(|node| {
+            let is_declared = tree.field(*node) == "left"
+                || (tree.field(*node) == "name" && !tree.is(tree.parent(*node), "call"));
+            !is_declared
+        });
+        Fate::of_all(places.map(|node| self.fate(tree, At { file, node }, what, held, left / 2)))
     }
 
     /// Whether the value may be another one instead, which has nothing to do with the tool call.
@@ -672,23 +786,28 @@ impl<'s> Uses<'_, '_, '_, 's> {
         match what {
             // Whoever calls it gets the name as such.
             What::Name if !held => Understood,
-            What::Name | What::OfName if held => Understood,
+            What::Name | What::OfName | What::Said if held => Understood,
             What::Whole | What::Calls if !held && !callers.is_empty() => Understood,
-            What::OfName => {
-                for call in callers {
-                    let Some(tree) = program.tree(call.file) else {
-                        continue;
-                    };
-                    match self.fate(tree, *call, what, false, left / 2) {
-                        Understood => {}
-                        fate => return fate,
-                    }
-                }
-                Understood
-            }
+            // The answer of the code that runs a tool.
+            What::Whole if function.is_some_and(|f| self.flow.roles.is_handed(f)) => Understood,
+            What::Whole if held && callers.is_empty() => Loose(what.is_used()),
+            What::OfName | What::Said | What::Whole => Fate::of_all(callers.iter().map(|call| {
+                let tree = program.tree(call.file);
+                tree.map_or(Understood, |tree| {
+                    self.fate(tree, *call, what, held, left / 2)
+                })
+            })),
             _ => Loose(what.is_used()),
         }
     }
+}
+
+/// Whether a text has words of its own beside what stands in it.
+fn says_more(tree: &Syntax<'_>, text: NodeId) -> bool {
+    let mut parts = tree
+        .children(text)
+        .filter(|n| tree.is(*n, "string_content"));
+    parts.any(|part| tree.text(part).chars().any(char::is_alphabetic))
 }
 
 fn is_in_condition(tree: &Syntax<'_>, node: NodeId) -> bool {

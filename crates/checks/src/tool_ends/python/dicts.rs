@@ -29,6 +29,10 @@ pub(super) struct Members {
 }
 
 impl Members {
+    pub(super) fn of(list: Vec<(String, At)>) -> Self {
+        Members { list, whole: true }
+    }
+
     pub(super) fn get(&self, key: &str) -> Option<At> {
         self.list.iter().find(|(k, _)| k == key).map(|(_, at)| *at)
     }
@@ -83,8 +87,22 @@ pub(super) fn is_dict(program: &PythonProgram<'_>, at: At) -> bool {
 
 /// The dict an expression stands for.
 pub(super) fn dict(program: &PythonProgram<'_>, at: At) -> Option<At> {
-    match program.value(at) {
-        Value::Code(code) if is_dict(program, code) => Some(code),
+    let Value::Code(code) = program.value(at) else {
+        return None;
+    };
+    if is_dict(program, code) {
+        return Some(code);
+    }
+    // `{"input_schema": schema_of(inner)}`.
+    if program.kind(code) != "call" {
+        return None;
+    }
+    let returns = program.returns(program.callee(code)?);
+    match returns.as_slice() {
+        [one] => match program.value(*one) {
+            Value::Code(made) => is_dict(program, made).then_some(made),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -205,4 +223,26 @@ pub(super) fn is_log(callee: &str) -> bool {
                 last,
                 "log" | "info" | "debug" | "warning" | "error" | "exception" | "critical"
             ))
+}
+
+/// The texts that `tool_of(kind)["name"]` may be: what each dict that the function gives back has
+/// there. `None` when one is not shown.
+pub(super) fn made_texts(program: &PythonProgram<'_>, at: At) -> Option<Vec<String>> {
+    let at = bare(program, at);
+    if program.kind(at) != "subscript" {
+        return None;
+    }
+    let key = program.text(program.child(at, "subscript")?)?;
+    let made = bare(program, program.child(at, "value")?);
+    if program.kind(made) != "call" {
+        return None;
+    }
+    let returns = program.returns(program.callee(made)?);
+    let texts = returns.into_iter().map(|one| {
+        let one = members(program, dict(program, one)?);
+        program.text(one.get(&key)?)
+    });
+    texts
+        .collect::<Option<Vec<_>>>()
+        .filter(|texts| !texts.is_empty())
 }

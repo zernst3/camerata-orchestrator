@@ -308,7 +308,7 @@ fn a_field_the_code_sets_on_some_ways_cannot_be_told() {
         assert!(
             lines
                 .join(" ")
-                .contains("the code sets `user` itself only on some ways"),
+                .contains("the code may set `user` itself"),
             "{body}: {lines:?}"
         );
     }

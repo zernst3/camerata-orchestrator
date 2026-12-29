@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::dicts::{bare, dict, members, outside};
+use super::dicts::{bare, dict, made_texts, members, outside};
 use super::roles::{is_call_pattern, operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
@@ -23,6 +23,8 @@ pub(super) struct Flow<'a, 'p, 's> {
     pub(super) roles: &'a Roles<'p, 's>,
     /// The names a table runs a function for.
     tables: RefCell<HashMap<At, Names>>,
+    /// The one tool a model gets in a function.
+    only: RefCell<HashMap<At, Names>>,
     kept: Kept,
     calls: Cell<usize>,
     /// Whether the question at hand went through more functions than are followed.
@@ -44,6 +46,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             program,
             roles,
             tables: RefCell::default(),
+            only: RefCell::default(),
             kept: Kept::default(),
             calls: Cell::new(0),
             is_cut: Cell::new(false),
@@ -55,6 +58,13 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let known = self.tables.borrow().get(&function).cloned();
         let all = known.as_ref().map_or(names.clone(), |k| k.or(names));
         self.tables.borrow_mut().insert(function, all);
+        self.kept.clear();
+    }
+
+    /// Say that the code of `function` gives its model no tool but this one.
+    pub(super) fn gives_only(&self, function: At, name: &str) {
+        let names = Names::only([name.to_string()]);
+        self.only.borrow_mut().insert(function, names);
         self.kept.clear();
     }
 
@@ -90,7 +100,12 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         }
         let is_cut = self.is_cut.replace(false);
         let within = self.within(at);
-        let found = Rc::new(within.names.and(&self.of_function(self.owner(at))));
+        let owner = self.owner(at);
+        let mut found = within.names.and(&self.of_function(owner));
+        if let Some(only) = self.only.borrow().get(&owner) {
+            found = found.and(only);
+        }
+        let found = Rc::new(found);
         self.keep(&self.kept.names, at, &found);
         self.is_cut.set(self.is_cut.get() || is_cut);
         found
@@ -494,14 +509,17 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let (one, other) = (here(*one), here(*other));
         let operator = operator(tree, at.node);
         let same = match operator.as_str() {
-            "in" | "not in" if self.is_name(one) => self
-                .texts(other)
-                .map_or_else(Decides::nothing, Decides::is_one_of),
+            "in" | "not in" if self.is_name(one) => match self.texts(other) {
+                Some(texts) => Decides::is_one_of(texts),
+                None => self.made_texts(other).map_or_else(Decides::nothing, may_be),
+            },
             "==" | "!=" | "is" | "is not" => {
                 let sides = [(one, other), (other, one)];
                 let known = sides.into_iter().find_map(|(name, other)| {
                     if self.is_name(name) {
-                        return Some(Decides::is_one_of([self.program.text(other)?]));
+                        let text = self.program.text(other);
+                        let known = text.map(|text| Decides::is_one_of([text]));
+                        return known.or_else(|| made_texts(self.program, other).map(may_be));
                     }
                     // `HANDLERS.get(name) is None`.
                     (self.program.source(other) == "None")
@@ -517,6 +535,24 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         } else {
             same
         }
+    }
+
+    /// The texts of a list of which some come out of a function, [`made_texts`].
+    pub(super) fn made_texts(&self, at: At) -> Option<Vec<String>> {
+        let program = self.program;
+        let Value::Code(list) = program.value(at) else {
+            return None;
+        };
+        let tree = program.tree(list.file)?;
+        if !matches!(tree.kind(list.node), "list" | "tuple" | "set") {
+            return None;
+        }
+        let texts = tree.children(list.node).map(|node| {
+            let at = At { node, ..list };
+            let text = program.text(at).map(|text| vec![text]);
+            text.or_else(|| made_texts(program, at))
+        });
+        Some(texts.collect::<Option<Vec<_>>>()?.concat())
     }
 
     /// The texts in a list, a tuple, a set or the keys of a dict, when all are shown.
@@ -695,4 +731,12 @@ pub(super) fn is_inline(tree: &Syntax<'_>, function: NodeId) -> bool {
     let up = tree.parent(function);
     matches!(tree.kind(up), "argument_list")
         || (tree.is(up, "keyword_argument") && tree.is(tree.parent(up), "argument_list"))
+}
+
+/// The name is one of `texts`, and nobody sees which.
+fn may_be(texts: Vec<String>) -> Decides {
+    Decides {
+        fails: Names::all(),
+        ..Decides::is_one_of(texts)
+    }
 }

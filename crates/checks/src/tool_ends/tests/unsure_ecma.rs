@@ -138,7 +138,17 @@ fn a_method_of_the_arguments_is_no_field() {
     silent(&with(&run("args.hasOwnProperty(\"note\")")), 2);
     silent(&with(&run("Object.hasOwn(args, \"note\")")), 2);
     silent(&with(&run("\"note\" in args")), 2);
-    first_is_open(&with(&run("args.toString()")), "src/loop.ts:");
+    // Every described field has its place, so the text hides none with another name.
+    silent(&with(&run("args.toString()")), 2);
+    let renamed = run("args.toString()").replace("orders.load(args.orderId)", "orders.load(1)");
+    first_is_open(
+        &with(
+            &renamed
+                .replace("args.orderId, ", "")
+                .replace("args.orderId.length", "1"),
+        ),
+        "src/loop.ts:",
+    );
 }
 
 const BESIDE: &str = r#"
@@ -340,15 +350,16 @@ fn a_service_is_held_against_its_own_code() {
     let joined = format!("import {{ answer as first }} from \"../shop/a\";\n{help}");
     let found = compared(&[("shop/a.ts", &any), ("help/a.ts", &joined)]);
     assert!(found.differences.is_empty(), "{:#?}", found.lines());
-    let line = found.lines().into_iter().find(|l| l.contains("`search`"));
-    assert!(line.is_some_and(|l| l.contains("shop/a.ts:")));
+    let mut lines = found.lines().into_iter();
+    // The other one runs it and reads the field it has.
+    assert!(!lines.any(|l| l.contains("`search`")));
 }
 
 #[test]
 fn a_list_or_a_library_that_is_not_read_is_named() {
     for (source, part) in [
         ("import { generateText } from \"ai\";\nexport const a = (p) => generateText({ prompt: p, tools: { now: make() } });", "a tool that the code does not show"),
-        ("import { tool } from \"@langchain/core/tools\";\ntool(f, {});", "`@langchain/core`"),
+        ("import { ToolNode } from \"@langchain/langgraph/prebuilt\";\nnew ToolNode(all);", "`@langchain/langgraph`"),
         ("import { Server } from \"@modelcontextprotocol/sdk/server/index.js\";\nnew Server({}).setRequestHandler(CallToolRequestSchema, run);", "`@modelcontextprotocol/sdk`"),
         ("import { GoogleGenAI } from \"@google/genai\";\nnew GoogleGenAI({}).models.generateContent({ config: { tools: [now] } });", "`@google/genai`"),
         ("import { runAgent } from \"brand-new-agents\";\nrunAgent({ tools: [now] });", "`brand-new-agents`"),

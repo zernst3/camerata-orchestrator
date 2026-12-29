@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use super::makers;
 use super::needs::is_log;
 use super::objects::{constant, members, object};
 use super::sets::Sets;
@@ -40,7 +41,7 @@ pub(super) fn read(program: &Program<'_>, sets: &Sets<'_, '_>, ends: &mut ToolEn
             if program.import(file, specifier).is_some() {
                 continue;
             }
-            let library = not_read(specifier);
+            let library = not_read(specifier).filter(|_| !makers::reads(specifier));
             if let Some(library) = library.filter(|l| may_hold_tools(l, tree.text(tree.root()))) {
                 if named.insert(library.to_string()) {
                     unread.push((At { file, node }, tools_of(library)));
@@ -88,8 +89,11 @@ fn given(
         return;
     }
     let library = callee.and_then(|c| library_of(program, c, MAX_INNER));
-    let is_by_name = library.as_ref().is_some_and(|l| gives_by_name(l));
-    if let Some(library) = library.filter(|l| !is_sdk(l)) {
+    let is_by_name = library
+        .as_ref()
+        .is_some_and(|l| gives_by_name(l) || l.starts_with("@mastra/"));
+    let is_read = |l: &String| is_sdk(l) || makers::gives_to_a_model(l);
+    if let Some(library) = library.filter(|l| !is_read(l)) {
         if named.insert(library.clone()) {
             unread.push((call, tools_of(&library)));
         }

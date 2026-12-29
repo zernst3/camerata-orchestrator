@@ -8,20 +8,22 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+use super::fits::Fits;
 use super::flow::Flow;
+use super::makers::filled_by_the_model;
 use super::missing::instead_of;
-use super::needs::{asked_for, need, MAX_NAMES};
-use super::roles::{Role, Roles, ANY};
+use super::needs::{asked_for, named_by_callers, need, MAX_NAMES};
+use super::roles::{Role, Roles};
 use super::schema::checked_by;
 use super::uses::Use;
 use crate::client_server::syntax::tree::Syntax;
 use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
-use crate::extract::python_program::{Parameter, PythonProgram, Star};
+use crate::extract::python_program::{Bound, Parameter, PythonProgram, Star};
 use crate::tool_ends::added::By;
-use crate::tool_ends::form::{Need, Read, Run, Unsure};
+use crate::tool_ends::form::{FieldUse, FieldsOf, How, Need, Read, Run, Unsure};
 use crate::tool_ends::names::Names;
-use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_ADDED, KEYS_READ, TOO_DEEP};
+use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_READ, TOO_DEEP};
 
 /// Functions followed into one another from the code that runs a tool.
 const MAX_FUNCTIONS: usize = 4;
@@ -38,6 +40,8 @@ const PLAIN_DECORATORS: &[&str] = &[
     "lru_cache",
     "beta_tool",
     "beta_async_tool",
+    "function_tool",
+    "tool",
 ];
 
 /// Where the code of one tool begins.
@@ -60,6 +64,7 @@ pub(super) struct Runner<'f, 'a, 'p, 's> {
     pub(super) uses: &'f [Use],
     /// Files with a part that could not be read.
     pub(super) damaged: &'f HashSet<FileId>,
+    pub(super) described: &'f FieldsOf,
     /// The places of each function that say something about a tool call.
     pub(super) nodes: RefCell<HashMap<FileId, Rc<Nodes>>>,
 }
@@ -71,6 +76,7 @@ type Nodes = HashMap<At, Vec<At>>;
 struct Found<'n> {
     start: Start<'n>,
     reads: BTreeMap<String, Read>,
+    uses: BTreeMap<String, Vec<FieldUse>>,
     /// The fields that code for every tool reads. This one may do without them.
     shared: BTreeMap<String, Read>,
     seen: HashSet<At>,
@@ -104,6 +110,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
     pub(super) fn run(&self, start: Start<'_>) -> (Run, bool) {
         let mut found = Found {
             reads: BTreeMap::new(),
+            uses: BTreeMap::new(),
             shared: BTreeMap::new(),
             seen: HashSet::new(),
             checked: HashSet::new(),
@@ -119,13 +126,29 @@ impl<'s> Runner<'_, '_, '_, 's> {
         for owner in found.start.picked_in.clone() {
             self.up(owner, MAX_CALLERS, &mut found);
         }
+        let own: Vec<(At, Option<At>)> = found.start.runs.clone();
+        let picked = found.start.picked_in.iter().map(|at| (*at, None));
+        for (function, call) in own.into_iter().chain(picked.collect::<Vec<_>>()) {
+            let fields = call.map_or_else(Vec::new, |call| self.fields_of(call, function));
+            self.fits(function, &fields, found.start.name, &mut found.uses);
+        }
         for (key, read) in std::mem::take(&mut found.shared) {
             found.reads.entry(key).or_insert(read);
         }
         let name = found.start.name;
         let is_own = found.start.holds_its_code;
+        let described = self.described.get(name).filter(|all| !all.is_empty());
+        // The other end of a field with a wrong name is one that no code is seen to take. When
+        // each has its place, what goes on out of sight hides nothing of that kind.
+        let is_explained = |one: &Use| {
+            described.is_some_and(|fields| {
+                let mut fields = fields.iter();
+                fields.all(|key| found.reads.contains_key(key) || one.takes.contains(key))
+            })
+        };
         let lost = self.uses.iter().find(|one| {
             one.hides_fields
+                && !is_explained(one)
                 && found.seen.contains(&one.owner)
                 && one.names.has(name)
                 && !(is_own && one.spares_own)
@@ -133,7 +156,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let run = Run {
             name: name.to_string(),
             reads: found.reads,
-            uses: BTreeMap::new(),
+            uses: found.uses,
             lost: found.start.lost.or_else(|| {
                 lost.map(|one| Unsure {
                     place: self.program().place(one.at),
@@ -232,10 +255,6 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let Some(Role::Args(added)) = self.flow.roles.spread_into(call) else {
             return;
         };
-        if added.has(ANY) {
-            self.lose(found, call, KEYS_ADDED);
-            return;
-        }
         let given = program.given(call, function);
         let given: HashSet<usize> = given.into_iter().map(|(index, _)| index).collect();
         let bound = program.first_given(call, function);
@@ -245,9 +264,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 && !given.contains(&index)
                 && added.by(parameter.name).is_some();
             if is_field {
-                let (need, place) = by_parameter(program, function, parameter);
-                let need = given_by(added.by(parameter.name), need);
-                found.read(parameter.name, need, place, is_for_it);
+                let mut read = by_parameter(program, function, parameter);
+                read.need = given_by(added.by(parameter.name), read.need);
+                found.add(parameter.name, read, is_for_it);
             }
         }
         found.uses_arguments |= is_for_it;
@@ -259,6 +278,16 @@ impl<'s> Runner<'_, '_, '_, 's> {
         if let Some(key) = asked_for(self.flow, tree, at) {
             found.read(&key, Need::Copes, program.place(at), is_for_it);
         }
+        for (key, call, need) in named_by_callers(program, self.flow.roles, at)
+            .into_iter()
+            .flatten()
+        {
+            let names = self.flow.names(call);
+            if names.has(found.start.name) {
+                let is_for_it = names.listed().is_some();
+                found.read(&key, need, program.place(at), is_for_it);
+            }
+        }
         let Some(role) = self.flow.roles.of(at) else {
             return;
         };
@@ -267,16 +296,15 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 if let Some(need) = need(program, self.flow.roles, at, &key, MAX_NAMES) {
                     let mut read = Read::new(given_by(Some(by), need), program.place(at));
                     read.instead_of = instead_of(self.flow, at, &key);
+                    read.leaves_nothing = leaves_nothing(program, at);
                     found.add(&key, read, is_for_it);
                 }
             }
+            // `action` after `action = Click(**args)`: the check is where the class is called.
+            Role::Checked(..) if is_given_a_value(program, at) => {}
             Role::Checked(class, added) if found.checked.insert(class) => {
                 // A check that every tool goes through fails for this one as well.
                 let is_for_it = is_for_it || *self.flow.names(at) == Names::all();
-                if added.has(ANY) {
-                    self.lose(found, at, KEYS_ADDED);
-                    return;
-                }
                 let Some(fields) = checked_by(program, class) else {
                     self.lose(found, at, CHECKED);
                     return;
@@ -296,6 +324,139 @@ impl<'s> Runner<'_, '_, '_, 's> {
         found.uses_arguments |= is_for_it;
     }
 
+    /// The parameters of `function` that `call` fills with fields.
+    fn fields_of(&self, call: At, function: At) -> Vec<Parameter<'s>> {
+        let program = self.program();
+        let Some(Role::Args(added)) = self.flow.roles.spread_into(call) else {
+            return Vec::new();
+        };
+        let given = program.given(call, function);
+        let bound = program.first_given(call, function);
+        let parameters = program.parameters(function).into_iter().enumerate();
+        parameters
+            .filter(|(index, p)| {
+                p.star == Star::None
+                    && *index >= bound
+                    && !given.iter().any(|(i, _)| i == index)
+                    && added.by(p.name) == Some(By::Model)
+            })
+            .map(|(_, parameter)| parameter)
+            .collect()
+    }
+
+    /// What the tool's own code does with the values of the fields. `fields`: the parameters that
+    /// are one each.
+    fn fits(
+        &self,
+        function: At,
+        fields: &[Parameter<'s>],
+        name: &str,
+        uses: &mut BTreeMap<String, Vec<FieldUse>>,
+    ) {
+        let program = self.program();
+        let Some(tree) = program.tree(function.file) else {
+            return;
+        };
+        let fits = Fits {
+            program,
+            roles: self.flow.roles,
+            function,
+            fields: fields.iter().map(|p| p.name).collect(),
+        };
+        let mut places: Vec<(String, At)> = Vec::new();
+        for parameter in fields {
+            let key = parameter.name.to_string();
+            let at = program.place(At {
+                node: parameter.node,
+                ..function
+            });
+            if parameter.default.is_none() {
+                uses.entry(key.clone()).or_default().push(FieldUse {
+                    how: How::Takes {
+                        name: None,
+                        is_call: false,
+                        guarded: false,
+                    },
+                    always: true,
+                    place: at,
+                });
+            }
+            let all = program.places(function.file, (function.node, parameter.name));
+            let all = all.filter(|node| *node != parameter.node);
+            places.extend(all.map(|node| (key.clone(), At { node, ..function })));
+        }
+        let nodes = self.nodes_of(function.file);
+        for at in nodes.get(&function).into_iter().flatten() {
+            let is_for_it = {
+                let names = self.flow.names(*at);
+                names.has(name) && (names.listed().is_some() || !fields.is_empty())
+            };
+            if let Some(Role::Field(key, By::Model)) = self.flow.roles.of(*at).filter(|_| is_for_it)
+            {
+                if need(program, self.flow.roles, *at, &key, MAX_NAMES) == Some(Need::Needed)
+                    && tree.is(at.node, "subscript")
+                {
+                    uses.entry(key.clone())
+                        .or_default()
+                        .push(fits.fails(tree, *at, &key));
+                }
+                places.push((key, *at));
+            }
+        }
+        let asked: HashSet<String> = places
+            .iter()
+            .filter(|(_, at)| fits.is_asked(tree, *at))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for (key, at) in places {
+            let found = fits.uses(tree, at, &key, asked.contains(&key));
+            if !found.is_empty() {
+                uses.entry(key).or_default().extend(found);
+            }
+        }
+    }
+
+    /// The parameters of a function that a library runs, as the fields it reads.
+    pub(super) fn of_parameters(&self, function: At, name: &str) -> Run {
+        let program = self.program();
+        let mut run = Run {
+            name: name.to_string(),
+            reads: BTreeMap::new(),
+            uses: BTreeMap::new(),
+            lost: None,
+            place: program.place(program.child(function, "name").unwrap_or(function)),
+        };
+        let mut lost = is_wrapped(program, function).then_some(DECORATED);
+        let mut fields = Vec::new();
+        for (_, parameter) in filled_by_the_model(program, function) {
+            match parameter.star {
+                Star::None => {
+                    let read = by_parameter(program, function, &parameter);
+                    run.reads.insert(parameter.name.to_string(), read);
+                    fields.push(parameter);
+                }
+                // `**_` only lets them pass.
+                Star::Two => {
+                    let name = (function.node, parameter.name);
+                    let mut places = program.places(function.file, name);
+                    if places.any(|node| node != parameter.node) {
+                        lost = Some(KEYS_READ);
+                    }
+                }
+                Star::One => {}
+            }
+        }
+        if self.damaged.contains(&function.file) {
+            lost = Some(DAMAGED);
+        }
+        run.lost = lost.map(|reason| Unsure {
+            place: run.place.clone(),
+            reason: reason.to_string(),
+        });
+        self.fits(function, &fields, name, &mut run.uses);
+        run
+    }
+
     fn nodes_of(&self, file: FileId) -> Rc<Nodes> {
         if let Some(known) = self.nodes.borrow().get(&file) {
             return Rc::clone(known);
@@ -309,8 +470,12 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     "call" | "comparison_operator" => true,
                     // The `key` of `args.key` and of `f(key=..)` is no name.
                     "identifier" if program.name_at(at).is_none() => false,
-                    "identifier" | "attribute" | "subscript" | "dictionary" | "binary_operator" => {
+                    "identifier" | "attribute" | "dictionary" | "binary_operator" => {
                         self.flow.roles.of(at).is_some()
+                    }
+                    "subscript" => {
+                        self.flow.roles.of(at).is_some()
+                            || named_by_callers(program, self.flow.roles, at).is_some()
                     }
                     _ => false,
                 };
@@ -323,6 +488,15 @@ impl<'s> Runner<'_, '_, '_, 's> {
         self.nodes.borrow_mut().insert(file, Rc::clone(&found));
         found
     }
+}
+
+/// Whether the code gives the name at `at` its value, so what it holds is met there as well.
+fn is_given_a_value(program: &PythonProgram<'_>, at: At) -> bool {
+    let name = program.name_at(at);
+    let mut bound = name
+        .into_iter()
+        .flat_map(|name| program.bound(at.file, name));
+    bound.any(|bound| matches!(bound, Bound::Value(node) if *node != at.node))
 }
 
 /// Whether a decorator stands above a function that may give it more than its caller does, such as
@@ -344,47 +518,60 @@ fn given_by(by: Option<By>, need: Need) -> Need {
     }
 }
 
-/// The parameters of a function that an SDK runs, as the fields it reads.
-pub(super) fn of_parameters(program: &PythonProgram<'_>, function: At, name: &str) -> Run {
-    let mut reads = BTreeMap::new();
-    let mut lost = is_wrapped(program, function).then_some(DECORATED);
-    for parameter in program.parameters(function) {
-        match parameter.star {
-            Star::None => {
-                let (need, place) = by_parameter(program, function, &parameter);
-                add(&mut reads, parameter.name, Read::new(need, place));
-            }
-            Star::Two => lost = Some(KEYS_READ),
-            Star::One => {}
-        }
-    }
-    let place = program.place(function);
-    Run {
-        name: name.to_string(),
-        reads,
-        uses: BTreeMap::new(),
-        lost: lost.map(|reason| Unsure {
-            place: place.clone(),
-            reason: reason.to_string(),
-        }),
-        place,
-    }
-}
-
-fn by_parameter(
-    program: &PythonProgram<'_>,
-    function: At,
-    parameter: &Parameter<'_>,
-) -> (Need, Place) {
+/// The field a parameter takes.
+fn by_parameter(program: &PythonProgram<'_>, function: At, parameter: &Parameter<'_>) -> Read {
+    let here = |node| At { node, ..function };
     let need = match parameter.default {
         Some(_) => Need::Copes,
         None => Need::Needed,
     };
-    let at = At {
-        node: parameter.node,
-        ..function
+    let default = parameter.default.map(|node| program.source(here(node)));
+    let mut read = Read::new(need, program.place(here(parameter.node)));
+    read.leaves_nothing = default == Some("None");
+    read
+}
+
+/// Whether `args.get("id")` stands at `at`, with nothing else to give.
+fn leaves_nothing(program: &PythonProgram<'_>, at: At) -> bool {
+    let method = program
+        .child(at, "function")
+        .and_then(|f| program.child(f, "attribute"));
+    let arguments = program.arguments(at);
+    let is_none = |node| program.source(At { node, ..at }) == "None";
+    method.is_some_and(|method| program.source(method) == "get")
+        && arguments.get(1).is_none_or(|a| is_none(a.value))
+}
+
+/// The names of the methods and keys that some call gives the arguments of a tool call to.
+pub(super) fn run_by(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> HashSet<String> {
+    let calls = program.all("call");
+    calls
+        .filter_map(|call| {
+            let name = called_by(program, call)?;
+            gives_arguments(program, roles, call).then_some(name)
+        })
+        .collect()
+}
+
+/// The last word of what is called: `run` in `tool["run"](..)` and in `tool.run(..)`.
+fn called_by(program: &PythonProgram<'_>, call: At) -> Option<String> {
+    let callee = program.child(call, "function")?;
+    match program.kind(callee) {
+        "attribute" => {
+            let last = program.child(callee, "attribute")?;
+            Some(program.source(last).to_string())
+        }
+        "subscript" => program.text(program.child(callee, "subscript")?),
+        _ => None,
+    }
+}
+
+fn gives_arguments(program: &PythonProgram<'_>, roles: &Roles<'_, '_>, call: At) -> bool {
+    let is_whole = |node| {
+        let role = roles.of(At { node, ..call });
+        role.is_some_and(|role| role.is_whole() && role != Role::Call)
     };
-    (need, program.place(at))
+    program.arguments(call).iter().any(|a| is_whole(a.value))
 }
 
 /// A call that gives the arguments to what tools hold under `key`: `tool["run"](block.input)`.
@@ -393,23 +580,10 @@ pub(super) fn call_of_own(
     roles: &Roles<'_, '_>,
     key: &str,
 ) -> Option<At> {
-    let found = program.all("call").find(|call| {
-        let callee = program.child(*call, "function");
-        let named = callee.and_then(|callee| match program.kind(callee) {
-            "attribute" => {
-                let last = program.child(callee, "attribute")?;
-                Some(program.source(last).to_string())
-            }
-            "subscript" => program.text(program.child(callee, "subscript")?),
-            _ => None,
-        });
-        let is_whole = |node| {
-            let role = roles.of(At { node, ..*call });
-            role.is_some_and(|role| role.is_whole() && role != Role::Call)
-        };
-        named.as_deref() == Some(key) && program.arguments(*call).iter().any(|a| is_whole(a.value))
-    });
-    found
+    let mut calls = program.all("call");
+    calls.find(|call| {
+        called_by(program, *call).as_deref() == Some(key) && gives_arguments(program, roles, *call)
+    })
 }
 
 /// One read more of a field. Code that checks it once can do without it.

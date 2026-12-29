@@ -21,11 +21,14 @@
 //! - [`missing`]: the fields that are read only where another one is missing.
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
+mod about;
 mod described;
 mod dicts;
 mod dispatch;
+mod fits;
 mod flow;
 mod libraries;
+mod makers;
 mod missing;
 mod needs;
 mod parts;
@@ -50,13 +53,13 @@ pub(super) fn reads(path: &str) -> bool {
 pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = PythonProgram::read(files, |path| !skipped(path));
     let roles = Roles::new(&program);
-    let (mut ends, own) = described::read(&program);
+    let (mut ends, own, given) = described::read(&program, &roles);
     let damaged: HashSet<_> = program
         .files()
         .map(|(file, _)| file)
         .filter(|file| unread.contains_key(program.path(*file)))
         .collect();
-    dispatch::read(&program, &roles, &own, &damaged, &mut ends);
+    dispatch::read(&program, &roles, (&own, &given), &damaged, &mut ends);
     libraries::read(&program, &mut ends);
     ends.unread
         .extend(unread.into_iter().map(|(file, reason)| NotRead {

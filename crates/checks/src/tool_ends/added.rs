@@ -9,6 +9,9 @@ use super::order::{Before, Reached};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::FileId;
 
+/// The key of [`Added`] that stands for keys the code does not show.
+pub(super) const ANY: &str = "*";
+
 /// Where code writes to what a name of a file holds.
 pub(super) type Writes<Name, Write> = RefCell<HashMap<(FileId, Name), Rc<Vec<Write>>>>;
 
@@ -117,22 +120,15 @@ impl<K: Ord + Clone> Added<K> {
     }
 
     /// Who gives `key`. `None`: the code does.
-    pub(super) fn by<Q: Ord + ?Sized>(&self, key: &Q) -> Option<By>
+    pub(super) fn by(&self, key: &str) -> Option<By>
     where
-        K: Borrow<Q>,
+        K: Borrow<str>,
     {
         match self.0.get(key) {
+            None if self.0.contains_key(ANY) => Some(By::Either),
             None => Some(By::Model),
             Some(false) => Some(By::Either),
             Some(true) => None,
         }
-    }
-
-    /// Whether the code sets `key` at all.
-    pub(super) fn has<Q: Ord + ?Sized>(&self, key: &Q) -> bool
-    where
-        K: Borrow<Q>,
-    {
-        self.0.contains_key(key)
     }
 }

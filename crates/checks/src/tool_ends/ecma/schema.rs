@@ -7,7 +7,10 @@ use crate::tool_ends::form::DescribedFields;
 use crate::tool_ends::words::gives_by_name;
 
 use super::about;
+use super::makers::{self, Schema};
 use super::objects::{constant, members, object, pattern_of_rest};
+use super::shapes;
+use crate::tool_ends::parts::SCHEMAS;
 
 /// Calls followed along one zod chain, and schemas inside one another.
 pub(super) const MAX_CHAIN: usize = 16;
@@ -34,10 +37,26 @@ pub(super) fn fields(program: &Program<'_>, at: At) -> DescribedFields {
     fields_in(program, at, MAX_CHAIN).unwrap_or_else(DescribedFields::not_shown)
 }
 
+/// The same for a value that may be no schema at all. `None`: it is none, or it is not shown.
+pub(super) fn fields_shown(program: &Program<'_>, at: At) -> Option<DescribedFields> {
+    if let Some(parts) = object(program, at).map(|object| (object, members(program, object))) {
+        let (object, parts) = parts;
+        let kind = parts.get("type").and_then(|at| constant(program, at));
+        let is_json = parts.get("properties").is_some() || kind.as_deref() == Some("object");
+        if !is_json && (parts.list.is_empty() || !is_shape(program, object)) {
+            return None;
+        }
+    }
+    fields_in(program, at, MAX_CHAIN).filter(|fields| fields.whole || !fields.needed.is_empty())
+}
+
 fn fields_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFields> {
     let left = left.checked_sub(1)?;
     let Value::Code(code) = program.value(at) else {
-        return shape_in(program, at, left);
+        return match of_a_tool(program, at, left) {
+            Some(fields) => Some(fields),
+            None => shape_in(program, at, left),
+        };
     };
     let tree = &program.module(code.file)?.tree;
     let here = |node| At { node, ..code };
@@ -61,17 +80,60 @@ fn fields_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFiel
             if let Some(fields) = zod_in(program, code, left) {
                 return Some(fields);
             }
+            if let Some(fields) = shapes::fields(program, code, left) {
+                return Some(fields);
+            }
             // `schemaFor(model)`: one of those it gives back.
             let returns = program.returns(program.callee(code)?);
             one_of(returns.into_iter().map(|at| fields_in(program, at, left)))
         }
+        "class_declaration" | "class" => shapes::fields(program, code, left),
         _ => None,
     }
 }
 
+/// The fields of `search.inputSchema`, where `search` is a tool that a library made, or that a
+/// function of the repository gives back.
+fn of_a_tool(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFields> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let member = module.bare(at.node);
+    if !tree.is(member, "member_expression")
+        || !SCHEMAS.contains(&tree.text(tree.child(member, "property")?))
+    {
+        return None;
+    }
+    let tool = At {
+        node: tree.child(member, "object")?,
+        ..at
+    };
+    schema_of_a_tool(program, tool, left)
+}
+
+fn schema_of_a_tool(program: &Program<'_>, tool: At, left: usize) -> Option<DescribedFields> {
+    let left = left.checked_sub(1)?;
+    let Value::Code(call) = program.value(tool) else {
+        return None;
+    };
+    if program.kind(call) != "call_expression" {
+        return None;
+    }
+    if let Some(made) = makers::made(program, call) {
+        return match made.schema {
+            Schema::At(schema) => fields_in(program, schema, left),
+            _ => None,
+        };
+    }
+    let returns = program.returns(program.callee(call)?);
+    let schemas = returns.into_iter();
+    one_of(schemas.map(|at| schema_of_a_tool(program, at, left)))
+}
+
 /// The fields when the code takes one of several schemas. A field that one of them lacks may be
 /// missing. `None` when one is not shown.
-fn one_of(schemas: impl Iterator<Item = Option<DescribedFields>>) -> Option<DescribedFields> {
+pub(super) fn one_of(
+    schemas: impl Iterator<Item = Option<DescribedFields>>,
+) -> Option<DescribedFields> {
     let mut all: Option<DescribedFields> = None;
     for one in schemas {
         let one = one?;

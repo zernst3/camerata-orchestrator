@@ -118,6 +118,54 @@ fn add<'s>(
     found.list.extend(own);
 }
 
+/// What `is ? { a } : {}` and `is && { a }` may hold, when all of it is shown.
+pub(super) fn either<'s>(program: &Program<'s>, at: At) -> Option<Vec<(&'s str, At)>> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let node = module.bare(at.node);
+    let sides = match tree.kind(node) {
+        "ternary_expression" => ["consequence", "alternative"].map(|side| tree.child(node, side)),
+        "binary_expression" if tree.text(tree.child(node, "operator")?) == "&&" => {
+            [tree.child(node, "right"), None]
+        }
+        _ => return None,
+    };
+    let sides = sides.into_iter().flatten().map(|node| {
+        let side = members(program, object(program, At { node, ..at })?);
+        side.whole.then_some(side.list)
+    });
+    Some(sides.collect::<Option<Vec<_>>>()?.concat())
+}
+
+/// Whether an expression holds none of the arguments' keys and nothing in their place: `{}`,
+/// `undefined`, a text.
+pub(super) fn says_nothing(program: &Program<'_>, at: At) -> bool {
+    match program.value(at) {
+        Value::Code(code) => matches!(
+            program.kind(code),
+            "string" | "object" | "null" | "array" | "number" | "false" | "true"
+        ),
+        Value::Global(path) => path == ["undefined"],
+        Value::Absent => true,
+        _ => false,
+    }
+}
+
+/// The keys that the spreads of the object at `at` set on some ways.
+pub(super) fn at_times<'s>(program: &Program<'s>, at: At) -> Vec<(&'s str, At)> {
+    let Some(module) = program.module(at.file) else {
+        return Vec::new();
+    };
+    let tree = &module.tree;
+    let spreads = tree
+        .children(at.node)
+        .filter(|n| tree.is(*n, "spread_element"));
+    let from = spreads.filter_map(|n| tree.children(n).next());
+    from.filter_map(|node| either(program, At { node, ..at }))
+        .flatten()
+        .collect()
+}
+
 /// The pattern `{ a, b, ...rest }` that gives the name at `name` what is left over.
 pub(super) fn pattern_of_rest(module: &Module<'_>, name: NodeId) -> Option<NodeId> {
     let tree = &module.tree;

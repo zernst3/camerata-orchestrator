@@ -20,6 +20,8 @@
 //! - [`reads`]: the fields the code for one tool reads.
 //! - [`needs`]: whether the code can do without a field, from what is done with the value.
 //! - [`makers`]: tools a library makes and runs, with both ends side by side.
+//! - [`own`]: tools in a style of the code's own: a class for each, or an object with its code.
+//! - [`shapes`]: schemas made with other packages than zod.
 //! - [`sets`]: the names a model gets such tools under.
 //! - [`about`] and [`fits`]: what is said about the value of a field, and what the code does with
 //!   it.
@@ -38,11 +40,13 @@ mod makers;
 mod missing;
 mod needs;
 mod objects;
+mod own;
 mod parts;
 mod reads;
 mod roles;
 mod schema;
 mod sets;
+mod shapes;
 mod types;
 mod uses;
 
@@ -64,7 +68,7 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     let roles = Roles::new(&program);
     let sets = Sets::new(&program);
-    let (mut ends, own) = described::read(&program, &sets);
+    let (mut ends, own, pages, given) = described::read(&program, &sets);
     // What takes nothing away from the code is no gap.
     let gaps = unread.into_iter().filter(|(path, _)| {
         let module = program.file_at(path).and_then(|file| program.module(file));
@@ -75,9 +79,9 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
         .iter()
         .filter_map(|(p, _)| program.file_at(p))
         .collect();
-    dispatch::read(&program, &roles, &own, &damaged, &mut ends);
+    dispatch::read(&program, &roles, (&own, &given), &damaged, &mut ends);
     libraries::read(&program, &sets, &mut ends);
-    asked::read(&program, &sets, &mut ends);
+    asked::read(&program, &sets, &pages, &mut ends);
     ends.unread
         .extend(unread.into_iter().map(|(file, reason)| NotRead {
             place: Place::top(&file),

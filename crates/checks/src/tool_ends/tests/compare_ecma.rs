@@ -199,7 +199,7 @@ fn a_field_that_is_handed_on_is_a_difference_only_beside_a_described_one_nobody_
     );
     let open_end = with(&BOTH.replace(
         "orders.load(args.orderId)",
-        "db.order.findMany({ where: { id: args.orderId }, take: args.limit })",
+        "db.order.findMany({ where: { id: args.orderId, note: args.note }, take: args.limit })",
     ));
     assert_eq!(
         open(&open_end),
@@ -276,7 +276,9 @@ fn a_field_the_code_can_do_without_is_silent() {
         "args.archived ? archive.load(args.orderId) : orders.load(args.orderId)",
         "orders.load(args.orderId, args.page || 1)",
     ] {
-        silent(&with(&BOTH.replace("orders.load(args.orderId)", load)), 2);
+        // The note is read as well. A described field that nobody reads is another matter.
+        let load = format!("[{load}, args.note]");
+        silent(&with(&BOTH.replace("orders.load(args.orderId)", &load)), 2);
     }
 }
 
@@ -319,7 +321,7 @@ export const tools = [
     let found = compared(&[("src/tools.ts", &wrong), ("src/loop.ts", &loops)]);
     assert_eq!(
         lines(&found),
-        ["refund_order needs amount [-] src/tools.ts:7 src/loop.ts:19"]
+        ["refund_order needs amount [note] src/tools.ts:7 src/loop.ts:19"]
     );
 }
 

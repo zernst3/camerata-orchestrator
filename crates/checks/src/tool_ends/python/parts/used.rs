@@ -23,6 +23,10 @@ const READS: &[&str] = &[
     "builtins.filter",
     "builtins.dict",
     "json.dumps",
+    "orjson.dumps",
+    "yaml.dump",
+    "yaml.safe_dump",
+    "pprint.pformat",
     "itertools.chain",
     "pprint.pprint",
 ];
@@ -77,12 +81,16 @@ impl<'s> Parts<'_, 's> {
             "dictionary_splat" | "list_splat" if tree.is(tree.parent(up), "argument_list") => {
                 // `create(**request)`, `dict(**tool)`.
                 let call = here(tree.parent(tree.parent(up)));
-                let is_known = is_dict(self.program, call) || self.is_request(at);
+                let is_known = is_dict(self.program, call)
+                    || self.is_request(at)
+                    || (level == Level::List && self.asks_a_model(call));
                 (!is_known).then(lost)?
             }
             "dictionary_splat" | "list_splat" if is_no_part(tree.parent(up)) => lost(),
             // `{"schema": tool["input_schema"]}` for something else than a tool.
-            "pair" if field == "value" && is_no_part(tree.parent(up)) => lost(),
+            "pair" if field == "value" && is_no_part(tree.parent(up)) => {
+                (!self.is_answer(tree, here(tree.parent(up)))).then(lost)?
+            }
             "list" | "tuple" | "set" | "list_comprehension" | "generator_expression"
                 if is_no_part(up) =>
             {
@@ -232,7 +240,8 @@ impl<'s> Parts<'_, 's> {
             return None;
         }
         let full = outside(self.program, call).unwrap_or_default();
-        if READS.contains(&full.as_str()) || SAME.contains(&full.as_str()) {
+        if READS.contains(&full.as_str()) || SAME.contains(&full.as_str()) || full == "typing.cast"
+        {
             return None;
         }
         if full == "builtins.enumerate" {
@@ -276,6 +285,35 @@ impl<'s> Parts<'_, 's> {
         lost()
     }
 
+    /// `client.agents.create(**spec)` of a package: its tools go to a model.
+    fn asks_a_model(&self, call: At) -> bool {
+        let callee = self.program.child(call, "function");
+        let method = callee.and_then(|callee| self.program.child(callee, "attribute"));
+        let is_asked = method.is_some_and(|method| {
+            matches!(self.program.source(method), "create" | "stream" | "parse")
+        });
+        is_asked && self.program.callee(call).is_none()
+    }
+
+    /// Whether the dict at `at` is what a function gives back that a decorator hands to a server,
+    /// `@app.get("/tools")`: it goes out as a text.
+    fn is_answer(&self, tree: &Syntax<'s>, at: At) -> bool {
+        let function = self.program.function_of(at);
+        tree.is(tree.parent(at.node), "return_statement")
+            && function.is_some_and(|function| self.is_route(function))
+    }
+
+    fn is_route(&self, function: At) -> bool {
+        const ASKED: &[&str] = &["get", "post", "put", "route", "api_route"];
+        let mut decorators = self.program.decorators(function).into_iter();
+        self.program.callers(function).is_empty()
+            && decorators.any(|d| {
+                let by = self.program.child(d, "function");
+                let by = by.and_then(|by| self.program.child(by, "attribute"));
+                by.is_some_and(|by| ASKED.contains(&self.program.source(by)))
+            })
+    }
+
     /// A function gives it back, and no code we see gets it.
     fn returned(&self, at: At) -> bool {
         let Some(function) = self.program.function_of(at) else {
@@ -286,7 +324,14 @@ impl<'s> Parts<'_, 's> {
             let last = self.program.source(*d).rsplit('.').next();
             matches!(last, Some("property" | "cached_property"))
         });
+        let name = self.program.child(function, "name");
+        let is_called = name.is_some_and(|name| {
+            let name = self.program.source(name);
+            self.methods.contains_key(name) && self.called.contains(name)
+        });
         !is_property
+            && !self.is_route(function)
+            && !is_called
             && self.program.callers(function).is_empty()
             && !self.callbacks.contains_key(&function)
     }
