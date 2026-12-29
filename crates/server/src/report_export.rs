@@ -3302,6 +3302,8 @@ mod evidence_hold_tests;
 mod engine_identity_tests;
 
 #[cfg(test)]
+mod fix_fit_cut_tests;
+#[cfg(test)]
 mod fix_fit_tests;
 #[cfg(test)]
 mod fix_text_tests;

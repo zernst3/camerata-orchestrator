@@ -797,7 +797,7 @@ fn effort_order(effort: &str) -> u8 {
 /// What the decisions of the rules at one place add up to: that nobody decided it while none is
 /// made, the words all share, Mixed when they differ, and both counts while some rule is still
 /// undecided.
-fn place_decision(members: &[&FindingRow]) -> String {
+pub(super) fn place_decision(members: &[&FindingRow]) -> String {
     let said: Vec<String> = members.iter().map(|r| decision_so_far(r)).collect();
     let decided: Vec<&String> = said.iter().filter(|d| !d.is_empty()).collect();
     let edited = members.iter().filter(|r| is_edited(r)).count();
@@ -865,7 +865,10 @@ fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
 }
 
 /// The rows of a place whose headline or detail the representative row does not already say.
-fn other_problems<'a>(rep: &FindingRow, members: &[&'a FindingRow]) -> Vec<&'a FindingRow> {
+pub(super) fn other_problems<'a>(
+    rep: &FindingRow,
+    members: &[&'a FindingRow],
+) -> Vec<&'a FindingRow> {
     let mut said = vec![(&rep.headline, &rep.detail)];
     members
         .iter()
