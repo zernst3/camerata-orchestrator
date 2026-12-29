@@ -32,6 +32,47 @@ fn asked() -> ScanReport {
     ])
 }
 
+/// The note of a rescan on whether the place of a question is known is for the next rescan alone: no
+/// file of the package holds it, nor a part of the workbook, and all are the same without it.
+#[test]
+fn no_file_holds_the_note_on_the_place_of_a_question() {
+    let note = crate::app_server::earlier::PLACE_CAPTURE;
+    let files = |place: Option<&str>| {
+        let mut report = asked();
+        for f in report.findings.iter_mut().filter(|f| f.rule_id == QUESTION) {
+            let place = place.map(|place| (note.to_string(), place.to_string()));
+            f.captures.extend(place);
+        }
+        let (mut entries, _) = written(report, &HashMap::new());
+        let books = entries.keys().filter(|name| name.ends_with(".xlsx"));
+        for book in books.cloned().collect::<Vec<_>>() {
+            let parts = read_zip_entries(&entries[&book]).expect("a workbook");
+            assert!(parts.len() > 5, "{book}: {:?}", parts.keys());
+            entries.remove(&book);
+            entries.extend(
+                parts
+                    .into_iter()
+                    .map(|(part, b)| (format!("{book}/{part}"), b)),
+            );
+        }
+        entries
+    };
+    let without = files(None);
+    for place in ["guess", "known"] {
+        let with = files(Some(place));
+        assert_eq!(
+            with.keys().collect::<Vec<_>>(),
+            without.keys().collect::<Vec<_>>()
+        );
+        for (name, bytes) in &with {
+            assert!(!String::from_utf8_lossy(bytes).contains(note), "{name}");
+            // The core properties hold the time of writing.
+            let same = *bytes == without[name] || name.ends_with("docProps/core.xml");
+            assert!(same, "{name} differs");
+        }
+    }
+}
+
 fn questions_in(rows: &[Value]) -> Vec<&Value> {
     rows.iter().filter(|r| r["rule_id"] == QUESTION).collect()
 }
