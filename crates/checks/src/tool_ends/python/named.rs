@@ -84,7 +84,7 @@ pub(super) fn read(program: &PythonProgram<'_>) -> Named {
 /// Whether a dict only says the name of a tool. A third key says more of it: `"strict": True`.
 fn only_names_a_tool(program: &PythonProgram<'_>, code: At) -> bool {
     let tree = program.tree(code.file);
-    if !tree.is_some_and(|tree| tree.children(code.node).count() == 2) {
+    if tree.is_none_or(|tree| tree.children(code.node).count() != 2) {
         return false;
     }
     let outer = members(program, code);

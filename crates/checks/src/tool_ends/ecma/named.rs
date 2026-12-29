@@ -88,7 +88,7 @@ fn up(program: &Program<'_>, at: At) -> NodeId {
 /// third key says more of the tool: `strict: true`.
 fn only_names_a_tool(program: &Program<'_>, code: At) -> bool {
     let tree = program.module(code.file).map(|m| &m.tree);
-    if !tree.is_some_and(|tree| tree.children(code.node).count() == 2) {
+    if tree.is_none_or(|tree| tree.children(code.node).count() != 2) {
         return false;
     }
     let outer = members(program, code);
