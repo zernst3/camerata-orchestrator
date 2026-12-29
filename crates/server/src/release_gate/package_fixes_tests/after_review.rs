@@ -337,3 +337,112 @@ fn first_next_and_later_go_before_the_severity() {
     turned.findings.reverse();
     assert_eq!(paths(turned), wanted);
 }
+
+/// Page 2 speaks of the critical tasks as the Tasks sheet marks them: all First, some or none.
+#[test]
+fn page_2_says_which_critical_tasks_come_first() {
+    let all = ["src/a.ts", "src/b.ts", "src/c.ts"];
+    for (critical, first, said) in [
+        (
+            1,
+            0,
+            "The code has critical problems: 1 critical task is open. ",
+        ),
+        (
+            1,
+            1,
+            "The code has critical problems: 1 critical task is open and should be done before \
+             anything else. ",
+        ),
+        (
+            3,
+            0,
+            "The code has critical problems: 3 critical tasks are open. ",
+        ),
+        (
+            3,
+            1,
+            "3 critical tasks are open. Start with the ones marked First. ",
+        ),
+        (
+            3,
+            2,
+            "3 critical tasks are open. Start with the ones marked First. ",
+        ),
+        (
+            3,
+            3,
+            "The code has critical problems: 3 critical tasks are open and should be done before \
+             anything else. ",
+        ),
+    ] {
+        let mut rows: Vec<Finding> = (all[..critical]
+            .iter()
+            .zip(["SYN-A-1", "SYN-B-1", "SYN-C-1"]))
+        .map(|(path, rule)| row(rule, path, 5, "critical", &format!("A fault of {rule}")))
+        .collect();
+        // What is less severe and goes first does not count.
+        rows.push(row(
+            "SYN-D-1",
+            "src/d.ts",
+            5,
+            "low",
+            "The list is built twice",
+        ));
+        let report = report_of(rows);
+        let goes_first =
+            |f: &Finding| all[..first].contains(&f.path.as_str()) || f.path == "src/d.ts";
+        let mut decisions = decided(&report, goes_first, &in_bucket("Now"));
+        decisions.extend(decided(&report, |f| !goes_first(f), &in_bucket("Later")));
+        let (entries, mut json) = written(report, &decisions);
+        let opening = &json.executive_summary.opening;
+        assert!(
+            opening.starts_with(said),
+            "{first} of {critical}: {opening}"
+        );
+        agrees(&entries, &json);
+        json.executive_summary.critical_first += 1;
+        let problems = super::super::plan_check::plan_problems(&entries, &json);
+        assert!(messages(&problems).contains("the Tasks sheet has"));
+    }
+}
+
+/// One task can hold a critical fix for later and a small one that goes first. The sheet marks the
+/// task First, and still nothing critical is to be done before anything else.
+#[test]
+fn a_critical_task_that_is_first_for_a_small_fix_does_not_go_before_anything_else() {
+    let mut critical = row(
+        "SYN-A-1",
+        "src/a.ts",
+        5,
+        "critical",
+        "The amount comes from the page",
+    );
+    let mut small = row(
+        "SYN-A-1",
+        "src/b.ts",
+        5,
+        "low",
+        "The date comes from the page",
+    );
+    critical.repo = "acme/shop".to_string();
+    small.repo = "acme/portal".to_string();
+    let mut report = report_of(vec![critical, small]);
+    report.repos = vec!["acme/portal".to_string(), "acme/shop".to_string()];
+    let mut decisions = decided(&report, |f| f.path == "src/a.ts", &in_bucket("Later"));
+    decisions.extend(decided(
+        &report,
+        |f| f.path == "src/b.ts",
+        &in_bucket("Now"),
+    ));
+    let (entries, json) = written(report, &decisions);
+    let tasks = sheet(&entries, v::TASKS);
+    assert_eq!(column(&tasks, v::H_FIX_ORDER), ["First"]);
+    assert_eq!(column(&tasks, v::H_SEVERITY), ["Critical"]);
+    let opening = &json.executive_summary.opening;
+    assert!(
+        opening.starts_with("The code has critical problems: 1 critical task is open. "),
+        "{opening}"
+    );
+    agrees(&entries, &json);
+}

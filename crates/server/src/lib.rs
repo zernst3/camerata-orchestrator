@@ -5638,7 +5638,7 @@ pub fn product_export_readme(
          \n\
          This ZIP holds the files below. All of them come from the same inspection.\n\
          \n\
-         Who may see this package\n\
+         Sharing this package\n\
 {sharing}\
          \n\
          {pdf}\n\

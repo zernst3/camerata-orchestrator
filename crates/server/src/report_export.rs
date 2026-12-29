@@ -1509,6 +1509,7 @@ pub fn build_report_json_with_counts(
         conventions,
         scorecard: scorecard_rows,
         work,
+        critical_first,
     } = crate::xlsx_export::pdf_sections(reviewed, corpus, &opts.chosen_options);
     let outcomes = reviewed.rule_outcomes();
 
@@ -1970,8 +1971,6 @@ pub fn build_report_json_with_counts(
         *note = note.replace('`', "");
     }
     let exposure = opening::Exposure::of(open_rows);
-    let critical_first =
-        (fix_facts.values()).any(|x| x.first && x.severity.eq_ignore_ascii_case("critical"));
     let (narrative, is_override) = match &opts.executive_summary_override {
         Some(text) if !text.trim().is_empty() => (text.clone(), true),
         // The narrative is built from the counts object and nothing else.

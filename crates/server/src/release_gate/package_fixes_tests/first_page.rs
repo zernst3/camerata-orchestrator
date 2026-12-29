@@ -119,6 +119,10 @@ fn the_first_page_and_the_readme_say_the_same_on_sharing() {
         readme.contains(&format!("{begins}{NOT_TOO_WIDELY}")),
         "{readme}"
     );
+    assert!(
+        readme.contains(&format!("Sharing this package {begins}")),
+        "{readme}"
+    );
     let (_, relies) = note.split_once(NOT_TOO_WIDELY).expect("the first page");
     assert!(
         relies.contains("accepts no responsibility to anybody else who relies on it."),

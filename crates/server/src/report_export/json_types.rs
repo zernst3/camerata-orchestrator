@@ -292,9 +292,9 @@ pub struct ExecutiveSummaryJson {
     pub opening: String,
     /// The numbers of [`Self::opening`] that no count of the package states.
     pub exposure: super::opening::Exposure,
-    /// A critical Fix is under First in the plan, so the first paragraph may say that it goes
-    /// before anything else.
-    pub critical_first: bool,
+    /// How many critical Tasks are marked First for a critical Fix of theirs. Only when all are does
+    /// the first paragraph say that they go before anything else.
+    pub critical_first: usize,
     /// What the summary says of checks that were not done in full: how many notes there are and
     /// where. Empty with none. The notes themselves ([`Self::failed_passes`]) are at the back.
     pub not_in_full_line: String,

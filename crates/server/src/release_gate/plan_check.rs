@@ -4,11 +4,12 @@
 //! to it are the three things and the most serious problems of the PDF, the Tasks sheet, the
 //! tickets and the `est_hours` of each problem in `json/inspection.json`. The totals of all
 //! critical work and of everything marked First are added up again from its rows, and the first
-//! paragraph says of critical work that it goes first when a critical row of it is First.
+//! paragraph says of critical work what goes first by the Tasks sheet, for the critical rows that are
+//! First.
 //!
 //! The Tasks and the tickets are held to the order of the plan by [`super::tasks_check`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::counts_check::{problem, text};
 use super::report::Problem;
@@ -197,13 +198,40 @@ pub(super) fn plan_problems(entries: &Entries, report: &AuditReportJson) -> Vec<
         }
     }
 
-    let critical_first = plan.iter().any(|p| p.critical && p.first);
-    if report.executive_summary.critical_first != critical_first {
-        out.push(problem(
-            "PDF data",
-            "executive_summary.critical_first",
-            format!("the Fix plan says {critical_first}"),
-        ));
+    // The critical Tasks marked First, for a critical Fix of theirs. The inspection file has the
+    // ids of all their Fixes; the cell of the sheet is cut.
+    let goes_first: HashSet<&str> = (plan.iter())
+        .filter(|p| p.critical && p.first)
+        .map(|p| p.id.as_str())
+        .collect();
+    let holds_one: HashSet<String> = rows("tasks")
+        .iter()
+        .filter(|t| {
+            let fixes = t["fix_ids"].as_array().into_iter().flatten();
+            (fixes.filter_map(|id| id.as_str())).any(|id| goes_first.contains(id))
+        })
+        .map(|t| text(t, "id"))
+        .collect();
+    match sheet(
+        xlsx,
+        v::TASKS,
+        &[v::H_TASK_ID, v::H_FIX_ORDER, v::H_SEVERITY],
+    ) {
+        Ok(rows) => {
+            let critical_first = (rows.iter())
+                .filter(|r| r[1] == v::FIX_ORDER_FIRST && r[2].eq_ignore_ascii_case("critical"))
+                .filter(|r| holds_one.contains(&r[0]))
+                .count();
+            let said = report.executive_summary.critical_first;
+            if said != critical_first {
+                out.push(problem(
+                    "PDF data",
+                    "executive_summary.critical_first",
+                    format!("it says {said} and the Tasks sheet has {critical_first}"),
+                ));
+            }
+        }
+        Err(e) => out.push(problem(&xlsx_name, "sheet \"Tasks\"", e)),
     }
 
     // The Tasks and their tickets.

@@ -1,5 +1,6 @@
 //! The first words of the report (the client package's point 7): at most three plain sentences on
-//! how serious it is and what is exposed, then one that says what the inspection did not do.
+//! how serious it is and what is exposed (four when only some critical tasks go first), then one
+//! that says what the inspection did not do.
 //!
 //! They are written by fixed code from facts the package states elsewhere too. The numbers of the
 //! Tasks come from the counts object and those of [`Exposure`] from the rows, by what the rows
@@ -62,9 +63,9 @@ pub(crate) const CODE_ONLY: &str = "This inspection read the code and did not te
 pub(crate) const CODE_ONLY_NOTHING_FOUND: &str =
     "This inspection read the code and did not test the live app.";
 
-/// The first paragraph of the summary. `critical_first`: a critical Fix is under First in the plan.
-/// The reviewer may have set them all to Next or Later, and then the plan is what counts.
-pub(crate) fn opening(c: &ReportCounts, exposure: Exposure, critical_first: bool) -> String {
+/// The first paragraph of the summary. `critical_first`: how many of the critical Tasks are marked
+/// First. The reviewer may have set some or all to Next or Later, and then the plan is what counts.
+pub(crate) fn opening(c: &ReportCounts, exposure: Exposure, critical_first: usize) -> String {
     let mut sentences = vec![how_serious(c, critical_first)];
     let tasks = &c.tasks.by_severity;
     if tasks.critical + tasks.high > 0 {
@@ -84,7 +85,7 @@ pub(crate) fn last_sentence(c: &ReportCounts) -> &'static str {
     }
 }
 
-fn how_serious(c: &ReportCounts, critical_first: bool) -> String {
+fn how_serious(c: &ReportCounts, critical_first: usize) -> String {
     let tasks = &c.tasks.by_severity;
     let undecided = &c.problems.needs_decision_by_severity;
     let open = |count: usize, severity: &str| {
@@ -109,15 +110,16 @@ fn how_serious(c: &ReportCounts, critical_first: bool) -> String {
         )
     };
     if tasks.critical > 0 {
-        return format!(
-            "The code has critical problems: {}{}.",
-            open(tasks.critical, "critical"),
-            if critical_first {
-                " and should be done before anything else"
-            } else {
-                ""
-            }
-        );
+        let open = open(tasks.critical, "critical");
+        return if critical_first == 0 {
+            format!("The code has critical problems: {open}.")
+        } else if critical_first < tasks.critical {
+            format!("{open}. Start with the ones marked First.")
+        } else {
+            format!(
+                "The code has critical problems: {open} and should be done before anything else."
+            )
+        };
     }
     if undecided.critical > 0 {
         return format!(
@@ -228,7 +230,7 @@ mod tests {
             secrets_in_the_code: 1,
         };
         assert_eq!(
-            opening(&counts(3, 9, 4), exposure, true),
+            opening(&counts(3, 9, 4), exposure, 3),
             "The code has critical problems: 3 critical tasks are open and should be done before \
              anything else. As the code reads, 2 of the critical and high severity problems can be \
              used without signing in, and 1 more by any signed-in user, beyond their own account. \
@@ -237,7 +239,7 @@ mod tests {
              app, so it is unknown whether anybody has used any of this."
         );
         assert_eq!(
-            opening(&counts(0, 1, 0), Exposure::default(), true),
+            opening(&counts(0, 1, 0), Exposure::default(), 0),
             format!(
                 "No critical problem is open, but the code has serious ones: 1 high severity task \
                  is open and should be done soon. {CODE_ONLY}"
@@ -250,15 +252,15 @@ mod tests {
         // A critical question that nobody has decided is no Task.
         let mut c = counts(0, 0, 3);
         c.problems.needs_decision_by_severity.critical = 1;
-        let text = opening(&c, Exposure::default(), true);
+        let text = opening(&c, Exposure::default(), 0);
         assert!(text.starts_with("The code may have a critical problem: 1 critical problem"));
         for tasks in [counts(1, 0, 0), counts(1, 5, 5)] {
-            let text = opening(&tasks, Exposure::default(), true);
+            let text = opening(&tasks, Exposure::default(), 1);
             assert!(text.starts_with("The code has critical problems"), "{text}");
         }
-        let mild = opening(&counts(0, 0, 3), Exposure::default(), true);
+        let mild = opening(&counts(0, 0, 3), Exposure::default(), 0);
         assert!(mild.starts_with("No critical or high severity problem is open."));
-        let none = opening(&ReportCounts::default(), Exposure::default(), true);
+        let none = opening(&ReportCounts::default(), Exposure::default(), 0);
         assert_eq!(
             none,
             format!("This inspection left no work to do. {CODE_ONLY_NOTHING_FOUND}")
@@ -267,9 +269,19 @@ mod tests {
 
     #[test]
     fn it_does_not_put_first_what_the_reviewer_set_to_later() {
-        let text = opening(&counts(1, 0, 0), Exposure::default(), false);
-        let first = "The code has critical problems: 1 critical task is open. This inspection";
-        assert!(text.starts_with(first), "{text}");
+        for (critical, first, said) in [
+            (1, 0, "The code has critical problems: 1 critical task is open."),
+            (1, 1, "The code has critical problems: 1 critical task is open and should be done before anything else."),
+            (3, 0, "The code has critical problems: 3 critical tasks are open."),
+            (3, 1, "3 critical tasks are open. Start with the ones marked First."),
+            (3, 2, "3 critical tasks are open. Start with the ones marked First."),
+            (3, 3, "The code has critical problems: 3 critical tasks are open and should be done before anything else."),
+        ] {
+            assert_eq!(
+                opening(&counts(critical, 0, 0), Exposure::default(), first),
+                format!("{said} {CODE_ONLY}")
+            );
+        }
     }
 
     #[test]
@@ -283,7 +295,7 @@ mod tests {
             c.problems.needs_decision_by_severity.medium = medium;
             c.problems.needs_decision_by_severity.low = low;
             assert_eq!(
-                opening(&c, Exposure::default(), false),
+                opening(&c, Exposure::default(), 0),
                 format!("No critical or high severity problem is open. {said} {CODE_ONLY}")
             );
         }
@@ -321,9 +333,13 @@ mod tests {
                         any_signed_in_user: places,
                         secrets_in_the_code: places,
                     };
-                    let text = opening(&counts(critical, high, 1), e, true);
-                    let (before, _) = text.split_once("This inspection read").unwrap();
-                    assert!(before.matches(". ").count() <= 3, "{text}");
+                    for first in 0..=critical {
+                        let text = opening(&counts(critical, high, 1), e, first);
+                        let (before, _) = text.split_once("This inspection read").unwrap();
+                        // The owner's words for "only some are First" are two short sentences.
+                        let most = 3 + usize::from(0 < first && first < critical);
+                        assert!(before.matches(". ").count() <= most, "{text}");
+                    }
                 }
             }
         }

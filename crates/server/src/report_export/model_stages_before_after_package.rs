@@ -44,7 +44,7 @@ pub(super) fn take_back(after: &mut Value, was: &Value, name: &str) {
         "{name}: {opening}"
     );
     assert_eq!(taken(summary, "exposure")["secrets_in_the_code"], 0);
-    assert_eq!(taken(summary, "critical_first"), false);
+    assert_eq!(taken(summary, "critical_first"), 0);
     taken(summary, "not_in_full_line");
     // Point 8: who may share it and rely on it.
     let note = after

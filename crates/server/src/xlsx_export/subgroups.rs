@@ -1707,6 +1707,8 @@ pub(crate) struct PdfSections {
     pub scorecard: Vec<crate::report_export::CategoryRowJson>,
     /// The hours of all critical work and of everything marked First.
     pub work: crate::report_export::estimate::WorkEstimate,
+    /// How many critical Tasks are marked First for a critical Fix of theirs.
+    pub critical_first: usize,
 }
 
 /// What the PDF prints from the reviewed report beyond the per-site sections (design 3B item 1):
@@ -1791,7 +1793,7 @@ pub(crate) fn pdf_sections(
     // Fixes in plan order so a Task takes its place from its first Fix.
     // It is the one list of Fixes of the plan the tickets, the Tasks sheet and the counts read.
     let work = work_estimate(plan_ordered.iter());
-    let (tasks, mut task_of) = {
+    let (tasks, critical_first, mut task_of) = {
         let plan: Vec<&FixFacts> = plan_ordered.iter().collect();
         let tasks = super::tasks::tasks_of(&plan);
         let task_of: std::collections::HashMap<String, String> = tasks
@@ -1816,7 +1818,18 @@ pub(crate) fn pdf_sections(
                 fix_order: vocabulary::fix_class_label(t.class).to_string(),
             })
             .collect::<Vec<_>>();
-        (lines, task_of)
+        let is_critical = |severity: &str| severity.eq_ignore_ascii_case("critical");
+        let first = FixClass::Order(crate::review_tree::FixOrder::First);
+        let critical_first = (tasks.iter())
+            .filter(|t| t.class == first && is_critical(&t.severity))
+            .filter(|t| {
+                let fixes = t.fixes.iter().map(|i| plan[*i]);
+                fixes
+                    .into_iter()
+                    .any(|g| g.class == first && is_critical(&g.severity))
+            })
+            .count();
+        (lines, critical_first, task_of)
     };
     let dependency_upgrades = plan_ordered
         .iter()
@@ -1885,5 +1898,6 @@ pub(crate) fn pdf_sections(
         conventions,
         scorecard,
         work,
+        critical_first,
     }
 }

@@ -1,6 +1,6 @@
 # Eight fixes in the client package
 
-Status 2026-12-28: built, tested and reviewed. The owner approved the sentences of part 3. The repairs of both reviews are built, and the sentences they changed wait for the owner's yes under "Changed after the review".
+Status 2026-12-28: built, tested and reviewed. The owner approved the sentences of part 3 and on 2026-12-28 the seven sentences under "Changed after the review". No client sentence waits for a yes.
 
 **In short:** two independent reviewers read the package of a made-up test app as a founder would. The findings convinced them, the package read like a draft. This page says what changed, how it works, which sentences are new and what stays open. No rule, severity or prompt changed and no model call was added.
 
@@ -147,15 +147,17 @@ Texts in the app changed too. The operator reads them, the client does not:
 
 ### Changed after the review
 
-The repairs changed these sentences after the owner had approved the table. They wait for the owner's yes.
+These sentences changed after the owner had approved the table. **The owner approved all seven on 2026-12-28.**
 
 | Nr | Where | Before | After | Why |
 |---|---|---|---|---|
 | 23 | Scorecard, rules of an area, a rule with nothing to report that is not counted as clean | 6 rules: 4 clean, 2 with something reported | 6 rules: 4 clean, 1 with something reported, 1 not counted as clean | Rules checked says "Nothing to report, not counted as clean" of the same rule. Found when the rescan work was joined, see part 11 |
 | 25 | Page 2, first words, no critical fix is First in the plan | The code has critical problems: 1 critical task is open and should be done before anything else. | The code has critical problems: 1 critical task is open. | The reviewer set it to Next or Later, so the plan says otherwise |
+| 25 | Page 2, first words, only some critical tasks are First | The code has critical problems: 3 critical tasks are open and should be done before anything else. | 3 critical tasks are open. Start with the ones marked First. | It said of all of them what holds for some |
 | 30 | Page 2, first words, only medium or low questions wait | This inspection left no work to do. | No critical or high severity problem is open. 2 smaller problems still wait for a decision. | Something is still open |
 | 31 | Page 2, what is exposed, nothing for signed-in users | As the code reads, nobody has to sign in to use 2 of the critical and high severity problems. | As the code reads, 2 of the critical and high severity problems can be used without signing in. | The form of the approved sentence with one number |
 | 31 | The same, only for signed-in users | As the code reads, any signed-in user can use 3 of the critical and high severity problems beyond their own account. | As the code reads, 3 of the critical and high severity problems can be used by any signed-in user, beyond their own account. | The same |
+| 38 | README, title of the text on sharing | Who may see this package | Sharing this package | The text says how to share it, not who may see it |
 
 These sentences keep their words and stand in fewer or other places:
 
@@ -173,8 +175,8 @@ These sentences keep their words and stand in fewer or other places:
 | A question the reviewer confirmed | It keeps the rule id of the open questions | Keep, so a later inspection finds the decision again |
 | Unconfirmed acceptance in an old package | A package made again counts such rows as open, so its numbers go up | Keep: the old numbers were too low |
 | Healthy lines beside a fault | The line stays and names the fault | Keep. Leaving the line out would hide that the rule was clean |
-| Critical tasks, some First and some Later | Page 2 says of all of them that they "should be done before anything else" | Change it to "3 critical tasks are open. Start with the ones marked First." once the owner agrees. It is a new sentence for the client, so it is not built yet |
-| The title of the text on sharing in the README | "Who may see this package" | "Sharing this package" fits the new text better. It is the owner's to decide, for the same reason |
+| Four sentences on page 2 | The approved words for "only some are First" are two short sentences. With problems to use and a secret in the code, four sentences stand before the one on what was read, and the task said three | Keep. The owner approved the words, and all four are short |
+| Only one of several critical tasks is First | Page 2 says "Start with the ones marked First." as approved, also for one | "Start with the one marked First." would read better. It is a new sentence, so it needs the owner |
 | A preparer with a comma in the name | "alone: A. Reviewer, Example Ltd accepts no responsibility" reads badly | "The author of this package, (name), accepts" would help. The text is the owner's own, so it stays |
 | Two leftovers of cut advice | "change only those: marshmallow." in Python without Django, and a half list for Ruby in a Rails app | Repair them in the next change of `fix_fit.rs`. Nothing wrong is said, the text only reads badly |
 | A task that depends on the order of the rows | A group of mixed rules without a leading row takes its name from the first row, for an inspection that never went through the grouping | Older than this change. Give it a change of its own |
@@ -262,4 +264,4 @@ The branch `claude/package-on-rescan` holds this work and the rescan work (`fix/
 
 The random packages also hold rescans now: conventions counted in the earlier inspection, questions the earlier inspection asked and advisories moved to a name the review shows. They found one more package the gate refused wrongly, with a fix a reviewer began with "Flagged as".
 
-**Recorded outputs.** In `count_surfaces` only the fingerprint of the workbook changes, no count. In `export_faults/900.txt` four places in the workbook move by two. The number of fix texts in the tests is 40.
+**Recorded outputs.** In `count_surfaces` the fingerprint of the workbook changes, and the PDF data holds one number more: how many critical tasks are marked First. No count changes. In `export_faults/900.txt` four places in the workbook move by two. The number of fix texts in the tests is 40.
