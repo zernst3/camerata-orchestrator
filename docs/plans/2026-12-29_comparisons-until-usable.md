@@ -119,7 +119,7 @@ you have to stop for any reason, the last push says "Usable <check>: stopped, wh
 4. `VERDICT: APPROVE` only when the five points hold. In a `CHANGES` name the **cause** of each miss in general words.
    Never show the planted place, the app or the patch, or your apps stop being a fair test.
 5. After two rounds on the same apps, take at least two new ones.
-6. Wait for the markers for up to 12 hours, with a fetch every 20 minutes. Then push where it stands.
+6. Wait for the markers until 12:00 UTC on December 30, with a fetch every 20 minutes. Then push where it stands.
 
 ## For everybody
 
