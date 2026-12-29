@@ -213,7 +213,7 @@ impl Judge<'_> {
             return not("is a login, which says who is there and nothing about the value");
         }
         if !is_one {
-            return not("has nothing in it that compares a signature or a key");
+            return not("has no name in it that says `signature`, `secret` or `API key`, so the code cannot see that it compares one");
         }
         if is_signature && is_a_public_key(&source.code[proof.clone()]) {
             return not("compares a key that every browser gets to see");

@@ -723,7 +723,7 @@ async fn good_answers_settle_but_for_the_ones_that_are_listed() {
         .chain(more)
         .flatten()
         .collect();
-    assert_eq!(all.len(), 90);
+    assert_eq!(all.len(), 100);
     let mut open = Vec::new();
     for one in all {
         let files: Vec<(&str, &str)> = one

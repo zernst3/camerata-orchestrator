@@ -10,7 +10,7 @@ const CHECKS: &str = r"(?x)
   (?i:valid|check|verif|assert|ensure|sanit|allow|escape|guard|refine|coerce|match|schema)\w*
   | (?:^|\.)(?:is|has|must|safe)_?[A-Z]\w* | (?:^|\.)(?:is|must)_\w+
   | (?i:parse|safeParse|parseAsync|safeParseAsync|parseInt|parseFloat|Number|int|float|UUID)$
-  | \.(?:test|includes|startsWith|endsWith|startswith|endswith|has|full_?match|equals)$ | ^(?:basename|includes)$";
+  | \.(?:test|includes|indexOf|startsWith|endsWith|startswith|endswith|has|full_?match|equals)$ | ^(?:basename|includes)$";
 /// Calls named like one of those that look at nothing: they read a text, or make something.
 const NO_CHECKS: &str = r"(?x)(?i:(?:^|\.)(?:JSON|Date|URL|url|qs|querystring|path|cookies?|yaml|csv|dayjs|marked)\.parse\w*$
   |body_?parser|checkout|allowed_?origins)|(?:^|\.)(?:create|generate|get|make|build|new|load|fetch|set|log)(?:[A-Z_]\w*)?$";
@@ -57,7 +57,7 @@ pub(super) fn reads_a_text(chain: &str) -> bool {
 
 /// Checks of packages and of the language, and calls whose object is looked at by itself.
 const PACKAGES: &str = r"(?x)
-  \.(?:test|match|search|matches|full_?match|includes|include\?|contains|has|startsWith|startswith|equals)$
+  \.(?:test|match|search|matches|full_?match|includes|indexOf|include\?|contains|has|startsWith|startswith|equals)$
   | (?:^|\.)(?:is|validate|is_valid)_?(?i:uuid|guid|email|url|int|integer|safeInteger|numeric|number|finite|decimal
       |ip|ipv4|ipv6|iso\w*|alpha\w*|hexadecimal|hex|mongoId|objectId|validObjectId|slug|cuid|ulid)$
   | ^(?:uuid|ObjectId|mongoose|Uuid)\.(?:validate|isValid\w*)$ | ^validator\.is(?:In|Whitelisted)$";

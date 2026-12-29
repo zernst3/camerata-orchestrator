@@ -74,7 +74,58 @@ pub(super) fn signatures() -> Vec<Good> {
         with(
             signed("a signature with a setting that is looked at", &[ask], quote),
             "src/sign.ts",
-            "import { env } from './env';\nexport function checkSignature(sig, body) {\n  return timingSafeEqual(createHmac('sha256', env.HOOK_SECRET).update(body).digest('hex'), sig);\n}\nexport const other = z.object({ HOOK_SECRET: z.string().min(20) });\n",
+            "import { env } from './env';\nexport function checkSignature(sig, body) {\n  return timingSafeEqual(createHmac('sha256', env.HOOK_SECRET).update(body).digest('hex'), sig);\n}\nexport const other = z.object({ HOOK_SECRET: z.string().min(20) }).parse(process.env);\n",
+        ),
+        with(
+            signed(
+                "a function of the app that throws",
+                &["checkSignature(req.headers.sig, req.rawBody);"],
+                quote,
+            ),
+            "src/sign.ts",
+            "export function checkSignature(sign, body) {\n  const own = createHmac('sha256', process.env.HOOK_SECRET).update(body).digest('hex');\n  if (own !== sign) throw new Error('no');\n}\n",
+        ),
+        with(
+            signed(
+                "a function of the app that throws for a request",
+                &["checkSignature(req);"],
+                (2, "checkSignature(req)"),
+            ),
+            "src/sign.ts",
+            "export function checkSignature(req) {\n  const sign = req.headers.sig;\n  const own = createHmac('sha256', process.env.HOOK_SECRET).update(req.rawBody).digest('hex');\n  if (own !== sign) throw new Error('no');\n}\n",
+        ),
+        signed(
+            "a shared key that is asked for at once",
+            &["if (!process.env.HOOK_SECRET || req.headers.key !== process.env.HOOK_SECRET) return;"],
+            (2, "req.headers.key !== process.env.HOOK_SECRET"),
+        ),
+        signed(
+            "a shared key with a name that is asked for",
+            &[
+                "const secret = process.env.HOOK_SECRET;",
+                "if (!secret) return;",
+                "if (req.headers.key !== secret) return;",
+            ],
+            (4, "if (req.headers.key !== secret)"),
+        ),
+        with(
+            signed(
+                "a shared key that the start of the app asks for",
+                &["if (req.headers.key !== process.env.HOOK_SECRET) return;"],
+                (2, "if (req.headers.key !== process.env.HOOK_SECRET)"),
+            ),
+            "src/start.ts",
+            "if (!process.env.HOOK_SECRET) throw new Error('not set');\n",
+        ),
+        with(
+            signed("a secret that the deployment hands on", &["if (!verifySignature(req.headers.sig, req.rawBody)) return;"], (2, "verifySignature(req.headers.sig, req.rawBody)")),
+            "docker-compose.yml",
+            "services:\n  shop:\n    environment:\n      HOOK_SECRET: ${HOOK_SECRET}\n      OTHER: dev\n",
+        ),
+        with(
+            signed("a secret that a cluster hands on", &["if (!verifySignature(req.headers.sig, req.rawBody)) return;"], (2, "verifySignature(req.headers.sig, req.rawBody)")),
+            "k8s/shop.yaml",
+            "env:\n  - name: HOOK_SECRET\n    valueFrom:\n      secretKeyRef:\n        name: hook\n",
         ),
         signed(
             "an object of a package",
@@ -130,6 +181,24 @@ pub(super) fn checks() -> Vec<Good> {
             &["if (!KINDS.includes(req.body.path.toLowerCase())) return;"],
             PATH,
             (2, "if (!KINDS.includes(req.body.path.toLowerCase()))"),
+        ),
+        check(
+            "a place in a list",
+            &["if (KINDS.indexOf(req.body.path) === -1) return;"],
+            PATH,
+            (2, "if (KINDS.indexOf(req.body.path) === -1)"),
+        ),
+        check(
+            "an answer that is kept in a name",
+            &["const ok = KINDS.includes(req.body.path);", "if (!ok) return;"],
+            PATH,
+            (2, "const ok = KINDS.includes(req.body.path)"),
+        ),
+        check(
+            "a pattern whose answer is kept in a name",
+            &["const ok = /^[a-z]+$/.test(req.body.path);", "if (!ok) return;"],
+            PATH,
+            (2, "const ok = /^[a-z]+$/.test(req.body.path)"),
         ),
         list("a list with its type", "export const ALLOWED: string[] = ['a', 'b'];\n"),
         list("a list out of a setting", "export const ALLOWED = process.env.ALLOWED.split(',');\n"),
