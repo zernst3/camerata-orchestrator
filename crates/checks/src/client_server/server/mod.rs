@@ -267,7 +267,7 @@ pub(crate) fn read(
             Changes::ALL.apply(route);
         }
     }
-    ports::read(program, &packages, &mut side);
+    ports::read(program, &packages, &routers, &mut side);
     // A file that is not read, or only in part, may hold a registration.
     for (path, text) in files {
         if !unread.contains_key(path) {

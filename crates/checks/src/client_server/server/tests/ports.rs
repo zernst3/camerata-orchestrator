@@ -80,3 +80,77 @@ fn a_port_of_a_script_and_the_one_next_js_takes_by_itself() {
     );
     assert_eq!(next(r#""dev":"next dev -p""#), [3000]);
 }
+
+#[test]
+fn a_port_of_another_server_in_the_package_is_not_taken() {
+    let live = "function live(request) { return new Response('x'); }";
+    let both = "serve({ fetch: app.fetch, port: 3000 });";
+    for other in [
+        "Bun.serve({ port: 9090, fetch: (request) => live(request) });",
+        "Bun.serve({ port: 9090, fetch: live });",
+        "serve({ port: 9090, fetch(request) { return live(request); } });",
+        "Deno.serve({ port: 9090 }, live);",
+        "const o = { port: 9090, fetch: live }; serve(o);",
+        "serve({ port: 9090 });",
+    ] {
+        assert_eq!(hono(&format!("{live} {both} {other}")), [3000], "{other}");
+    }
+    for other in [
+        "import net from 'net'; net.createServer(live).listen({ port: 9000 });",
+        "import net from 'net'; net.createServer(live).listen(9000);",
+        "import http from 'http'; http.createServer(live).listen(9000);",
+        "import http from 'http'; http.createServer((req, res) => live(req)).listen(9000);",
+        "import http from 'http'; const other = http.createServer(); other.listen(9000);",
+        "metrics.listen(9000);",
+        "function start(server) { server.listen(9000); } start(metrics);",
+    ] {
+        let said = express(&format!("{other} {live} app.listen(4000);"));
+        assert_eq!(said, [4000], "{other}");
+    }
+}
+
+#[test]
+fn a_port_of_a_server_that_hands_its_requests_to_the_app() {
+    for server in [
+        "http.createServer(app).listen(4000);",
+        "http.createServer((req, res) => app(req, res)).listen(4000);",
+        "const server = http.createServer({ key }, app); server.listen({ port: 4000 });",
+        "const server = new http.Server(app); server.listen(4000);",
+        "function take(req, res) { log(req); app.handle(req, res); }
+         http.createServer(take).listen(4000);",
+        "function start(server) { server.listen(4000); } start(app);",
+        "function start({ app: server }) { server.listen(4000); } start({ app: app });",
+        "class Api { constructor() { this.app = app; } run() { this.app.listen(4000); } }",
+        "class Api { constructor() { this.server = http.createServer(app); }
+         run() { this.server.listen(4000); } }",
+    ] {
+        let said = express(&format!("import http from 'node:http'; {server}"));
+        assert_eq!(said, [4000], "{server}");
+    }
+    for server in [
+        "serve({ port: 4000, fetch: (request) => app.fetch(request, env) });",
+        "serve({ port: 4000, fetch(request) { return app.fetch(request); } });",
+        "import http from 'http'; import { getRequestListener } from '@hono/node-server';
+         http.createServer(getRequestListener(app.fetch)).listen(4000);",
+    ] {
+        assert_eq!(hono(server), [4000], "{server}");
+    }
+    let next = "import next from 'next'; import { createServer } from 'http';
+        const app = next({ dev }); const handle = app.getRequestHandler();
+        app.prepare().then(() => createServer((req, res) => handle(req, res)).listen(4000));";
+    let side = side(&[
+        ("package.json", r#"{"dependencies":{"next":"16"}}"#),
+        ("server.js", next),
+        (
+            "app/api/a/route.ts",
+            "export async function GET() { return Response.json({}); }",
+        ),
+    ]);
+    assert_eq!(side.services[0].ports.iter().collect::<Vec<_>>(), [&4000]);
+}
+
+#[test]
+fn any_free_port_is_none() {
+    assert!(express("app.listen(0);").is_empty());
+    assert!(hono("serve({ port: 0, fetch: app.fetch });").is_empty());
+}
