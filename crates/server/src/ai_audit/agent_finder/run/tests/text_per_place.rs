@@ -359,3 +359,90 @@ async fn the_joints_step_writes_a_text_for_each_place_too() {
         assert_eq!(noted, on, "{:?}", extras.notes);
     }
 }
+
+/// Plays the scripts and keeps all the model reads: each brief with its checklist.
+struct Hears(ByPiece, std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl PieceAgent for Hears {
+    async fn run(
+        &self,
+        room: &Room,
+        brief: &str,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        let list = room.file_pairs().into_iter();
+        let list = list.filter(|(path, _)| path.ends_with("checklist.md"));
+        let heard = list.fold(brief.to_string(), |all, (_, text)| all + "\n" + &text);
+        self.1.lock().unwrap().push(heard);
+        self.0.run(room, brief, limits).await
+    }
+
+    async fn follow_up(
+        &self,
+        room: &Room,
+        prior: &AgentRun,
+        turn: &FollowUp,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        let (text, _) = turn.render(room);
+        self.1.lock().unwrap().push(text);
+        self.0.follow_up(room, prior, turn, limits).await
+    }
+}
+
+/// The switch reaches all the model is asked: the brief and the checklist of a part, the joints
+/// brief and both requests to write a file again. Off, none of them says a word of it.
+#[tokio::test]
+async fn the_switch_reaches_every_text_the_model_reads() {
+    let broken = || ScriptStep::Write {
+        path: "_camerata/out/problems-1.json".to_string(),
+        text: "no list".to_string(),
+    };
+    let mended = || vec![out("problems-1.json", &json!([]))];
+    for on in [false, true] {
+        let (a, _) = joints::parts(vec![], vec![]);
+        let part = |path: &str, lines: usize| {
+            let mut steps = full_script(
+                &[(path, lines)],
+                vec![],
+                vec![],
+                vec![
+                    answer_clean("ARCH-ONE-1", path, 1),
+                    answer_clean("SEC-TWO-1", path, 2),
+                ],
+            );
+            steps.push(broken());
+            ScriptedAgent::new(steps).with_again(mended())
+        };
+        let last = ScriptedAgent::new(vec![broken(), out("leads-answers.json", &json!([]))])
+            .with_again(mended());
+        let scripts = vec![
+            ("src/a.rs", a),
+            ("src/b.rs", part("src/b.rs", 4)),
+            ("joints", last),
+        ];
+        let agent = Hears(ByPiece::new(scripts), std::sync::Mutex::default());
+        let controls = RunControls {
+            text_per_place: on,
+            finder: crate::ai_audit::agent_finder::FinderChoice::Agent,
+            ..RunControls::default()
+        };
+        let options = FinderOptions {
+            force_pieces: Some(2),
+            ..super::super::options_for(&controls, &HashMap::new(), crate::llm::Backend::Api)
+        };
+        let (_, _, _, failed, ..) =
+            run_with(&agent, &repo_files(), &rules(), &corpus(), &options).await;
+        assert!(failed.is_empty(), "{failed:?}");
+        let heard = agent.1.lock().unwrap().clone();
+        assert_eq!(heard.len(), 5, "two parts, the joints and two requests");
+        for text in &heard {
+            assert_eq!(text.contains("`left_out`"), on, "{text}");
+        }
+        // The brief asks and the checklist reminds.
+        let parts = heard.iter().filter(|t| t.contains("# Checklist"));
+        let said = parts.map(|t| t.matches("`left_out`").count());
+        assert_eq!(said.collect::<Vec<_>>(), [if on { 2 } else { 0 }; 2]);
+    }
+}
