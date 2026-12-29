@@ -4,7 +4,7 @@
 //! sentence that says it is not available. Pure functions with no rendering framework, so the
 //! screen only chooses pixels and a test needs no browser.
 
-use camerata_api_types::project::ProjectFinder;
+use camerata_api_types::project::{ProjectBackend, ProjectFinder};
 
 /// What the "Checks to run" select offers: which of the two kinds of check a run makes. One
 /// select, so there is no "untick both" case, and it sends the same two request flags the two
@@ -255,6 +255,17 @@ pub fn engine_basis_line(priced_mode: &str) -> &'static str {
     } else {
         "At API prices with prompt caching. The run is real time, so the scan is full price."
     }
+}
+
+/// What the box adds under its figure for a run on the CLI backend, for either finder. The figure is
+/// at API prices on both backends, and this backend sends more than the figure counts.
+pub const CLI_RUN_CAN_COST_MORE: &str =
+    "On the CLI backend the run can cost more than this figure: \
+     the tool adds its own text to each call and can store it at twice the price.";
+
+/// [`CLI_RUN_CAN_COST_MORE`] on the backend it is true for.
+pub fn can_cost_more_line(backend: ProjectBackend) -> Option<&'static str> {
+    (backend == ProjectBackend::Cli).then_some(CLI_RUN_CAN_COST_MORE)
 }
 
 /// What the estimate block shows for the Agent finder.
@@ -814,6 +825,7 @@ mod tests {
             AGENT_ESTIMATE_BASIS.to_string(),
             engine_basis_line("batch").to_string(),
             engine_basis_line("parallel").to_string(),
+            CLI_RUN_CAN_COST_MORE.to_string(),
             DETERMINISTIC_ONLY_ESTIMATE.to_string(),
             engine_scope_line(true).to_string(),
             engine_scope_line(false).to_string(),

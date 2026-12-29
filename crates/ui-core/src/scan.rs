@@ -3,6 +3,7 @@
 
 use camerata_api_types::project::ProjectBackend;
 
+pub mod actual_cost;
 pub mod ai_app;
 pub mod chain_stack;
 pub mod inspection_run;

@@ -24,6 +24,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use camerata_api_types::run_figures::CLI_MODEL_MARK;
 use serde::{Deserialize, Serialize};
 
 use crate::llm::LlmResponse;
@@ -197,7 +198,7 @@ fn model_key(r: &LlmResponse) -> String {
 /// named as the meter names it.
 pub fn model_key_of(model: &str, backend: &str) -> String {
     if backend == "cli" {
-        format!("{model} (requested)")
+        format!("{model}{CLI_MODEL_MARK}")
     } else {
         model.to_string()
     }
@@ -262,7 +263,7 @@ const AGENTIC_BACKEND: &str = "anthropic/api/agentic";
 /// The backend name a Message Batches row carries (`camerata_llm`'s batch parser).
 const BATCH_BACKEND: &str = "api/batch";
 /// [`StageUsage::modes`] key of a Message Batches call.
-pub const MODE_BATCH: &str = "batch";
+pub use camerata_api_types::run_figures::MODE_BATCH;
 /// [`StageUsage::modes`] key of every other call.
 pub const MODE_LIVE: &str = "live";
 

@@ -2969,7 +2969,8 @@ from the same plan the way the engine finder's figure prices them: the problems 
 usually finds, at each stage's model and effort. The rule fit judge and the duplicate check run on
 the project's **Rule fit model** and **Duplicate check model**. When a duplicated code rule is
 ticked, its clone judge is counted too, two small calls for each repository. The screen, the
-pre-flight, the command line and a saved inspection's offer read one figure for one run.
+pre-flight, the command line and a saved inspection's offer read one figure for one run (with the
+engine finder the screen can be a few cents lower, see point 8 below).
 A stage the app cannot price (its model has no list price, or a repository's rules are not
 chosen yet) is named as not in the figure, never counted as free, and the screen, the pre-flight
 and the command line then say "at least". The app shows the basis under the
@@ -3201,7 +3202,9 @@ engine really applies, never at CLI backend prices. A line under the figure says
 with prompt caching. The batch discount is applied: the scan is half price." when the run is priced as
 a Message Batch (**Default** or **Batch** on the API backend), and "At API prices with prompt caching.
 The run is real time, so the scan is full price." otherwise (Parallel, Sequential and every mode on
-the CLI backend, which cannot batch). The note under it says why in the operator's own situation:
+the CLI backend, which cannot batch). On the CLI backend one more line says "On the CLI backend the run
+can cost more than this figure: the tool adds its own text to each call and can store it at twice the
+price." The note under it says why in the operator's own situation:
 output tokens (found issues) dominate; prompt caching across batches keeps the input side down, so the
 real bill can land below the figure; an **incremental** scan bills only changed files ("Scope:
 INCREMENTAL"), a **full** scan bills everything ("Scope: FULL"); the deterministic floor is free; a
@@ -3217,9 +3220,14 @@ estimate names that model, and a fix model with no list price reads "not priced"
 counting as free. If the server does not report the fix model, the box says the model is unknown
 and prices no fix stage rather than guessing. If a saved limit cannot be read, the box says
 "Estimate not available." with the sentence naming it, as the run would not start. After the run, the box is replaced by
-**Actual cost**: the real billed dollars, tokens, calls and "est. was ~$Y"; if some calls reported
-no cost the dollar figure shows "n/a" rather than understating; the API backend also shows the prompt
-cache written and read.
+**Actual cost**: the run's tokens at list prices, with calls and "est. was ~$Y"; if some calls reported
+no cost the dollar figure shows "n/a" rather than understating. The words follow the backend the calls
+really ran on, also after a resume or a changed setting. On the API it is "Real billed usage for this
+run". When it ran through Claude Code, or a part of it did, it says so. Camerata does not know how that
+program is signed in: a subscription covers the run within its limits, and with an API login (a Console
+account or a cloud provider) or with usage credits it can be billed. A second sentence has the prompt cache written and read. A token
+written costs 1.25 times the input price on real-time API calls, and "up to 2x" where the cache can be
+kept for an hour (Claude Code and a Message Batch).
 
 **4. The spend limit.** A client inspection (the project's **Client engagement** on, or no project)
 does not start without a spend limit above zero; the job fails at once with the reason and nothing is
@@ -3398,7 +3406,8 @@ the operator's own development only (a client engagement refuses it), it has no 
 each call is its own subprocess. Every estimate is at API prices for either backend (on the CLI
 backend it is the real-time run's API price, since that backend cannot batch): the figure above the
 button, the pre-flight, the command line's plan, the lowest spend limit that is accepted and a resume
-all show the same one. What a run has spent is counted from its tokens at the same list prices. On the
+all show the same one. With the engine finder the figure above the button can be a few cents lower than
+the others: it takes each repository as one group of rules and leaves out the clone judge. What a run has spent is counted from its tokens at the same list prices. On the
 CLI backend a run sends more tokens than the estimate counts, because the tool adds its own text to
 each call and stores it for an hour at twice the price, so it can cost more than the estimate. The
 suggested spend limit leaves room for that. On the command line
