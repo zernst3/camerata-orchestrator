@@ -1,6 +1,6 @@
 Cloud review (Usable messages, start)
 Head: 7203015a5e20809330c4f7363c0950e6631beaba
-Counts only, no verdict.
+Counts only, no verdict. At the end: a look ahead at a later commit, before the first marker.
 
 # Messages, queues and web sockets: the start
 
@@ -45,3 +45,31 @@ Measured with `ends_count` as built from `claude/comparisons-base`, on six real 
 - In apps 2 and 3, most "can't tell" lines are about `.on(` and `.emit(` of other objects: page elements and other processes. They are no messages at all.
 - In app 2, one open end gets the reason "it could not be read as text" with a binary translation file that doesn't hold the name at all. That is not its true reason.
 - The apps are source packages from a package registry. Such a package can leave out files of the repository.
+
+## A look ahead, before the first marker
+
+No review and no verdict: nothing was marked as ready, and the author still works on window events. The same six apps ran with `059cb8bc0`.
+
+| | Start | `059cb8bc0` |
+|---|---|---|
+| Reported for certain, of 27 | 0 | 8 |
+| Can't tell, or left to a person | 9 | 10 |
+| Passed over without a word | 18 | 9 |
+| False reports, look-alikes and unchanged apps | 0 | 0 |
+| Can't tell on the unchanged apps, in lines | 30 (5 per app) | 13 (2.2 per app) |
+| Can't tell on the unchanged apps, single messages as the program counts | 205 | 64 |
+| Time for the app of about 130,000 lines | 1.1 s | 1.1 s |
+
+Every certain report on the unchanged apps was checked in the code. All are real: a message with one end only, and an object where a list is needed.
+
+Every cause from 1 to 3 was tried again on small made-up apps.
+
+1. **`msg = JSON.parse(msg)`.** When the receiver puts the parsed message back into its own parameter, its branches are not read. The line then says "the inspected code has no other side at all", which is not true. With `const msg = JSON.parse(raw)` everything is found.
+2. **A connection that is kept in a table.** `clients[id] = { ws }` and later `clients[id].ws.send(..)` in a helper is not read as a sender, so no field of those messages is compared. Causes 1 and 2 together keep one whole app open, with every message it has.
+3. **`delay_on_commit` of Celery** (its own call for Django) is not read as a start of a task, and no line says so. The same call with `.delay` is found.
+4. **Vue component events and window events** are passed over without a word. If they stay out, the coverage line has to name them.
+5. **A message that is passed on under the same name** (from Python to the page, and there as a `CustomEvent`) loses its fields at the first stop. No line says so.
+6. **Fields made by a method of the object** (`toJSON`, a model): in a small app it is "can't tell", in a real one nothing is said.
+7. **A type inside a message whose fields are renamed:** in a small app it is found, in a real one with other uses of the message (it is handed on whole, or built in several steps) nothing is said. One line "the message is handed on whole" is enough where it can't be read.
+8. **A missing callback inside `try`:** the sender leaves one value out, so the callback stands one place too early. The line says "the code goes on without it", but it calls the missing callback. In a small app it is found.
+9. **The lines are long.** One line can name twenty files. A reader can't see which one matters.
