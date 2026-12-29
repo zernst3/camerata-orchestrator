@@ -72,7 +72,8 @@ pub struct RowExchange {
 }
 
 /// Take the question `again` out of `asked`. What it said about the ones before it
-/// ([`RowExchange::line_before`]) is then said by the one after it.
+/// ([`RowExchange::line_before`]) is then said by the one after it. When it said nothing, they were
+/// about the same place as it was, and what the one after it says holds for them too.
 pub fn take_out<T>(
     asked: &mut Vec<T>,
     again: impl Fn(&T) -> bool,
@@ -85,7 +86,7 @@ pub fn take_out<T>(
     if let Some(next) = asked.get_mut(at) {
         let line = *line_before(&mut gone);
         let next = line_before(next);
-        *next = next.or(line);
+        *next = line.or(*next);
     }
 }
 

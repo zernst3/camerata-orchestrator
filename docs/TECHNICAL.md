@@ -17209,7 +17209,7 @@ inspection: by its key (an ordinal at its end counts equal code in the file from
 another one of those rows by now; when the code stood or stands in several places and the row is in
 another line, `RowPlace::other_place_than` has the line that was asked about and the chat says so; the
 next question keeps that line as `RowExchange::line_before`, for the person and in the history the model
-gets), or by the key that `review_tree::match_runs` gives for the inspections since
+gets, and `take_out` hands it on when that question is asked again), or by the key that `review_tree::match_runs` gives for the inspections since
 the last question (cached until the project's inspections change). `RowPlace::row` is empty when the
 finding could not be found again, and `RowPlace::earlier` is set when something was asked on an earlier inspection.
 In the UI `chat/row_chats.rs` holds the open conversations (`Desk`, `Talk`), so an answer is addressed

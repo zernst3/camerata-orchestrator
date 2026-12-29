@@ -293,6 +293,31 @@ fn the_model_is_told_which_line_the_earlier_answers_were_about() {
     assert_eq!((last.no, last.line_before), (again, Some(10)));
 }
 
+/// The question without an answer is not in the history, so both lines would stand under the first
+/// answer, which was about line 50.
+#[test]
+fn the_model_hears_one_line_about_one_answer() {
+    let mut desk = Desk::default();
+    let mut opened = opened(
+        "a",
+        &[
+            ("insp-1", Some("yes")),
+            ("insp-1", None),
+            ("insp-1", Some("no")),
+        ],
+    );
+    let exchanges = &mut opened.chat.as_mut().expect("a chat").exchanges;
+    exchanges[1].line_before = Some(50);
+    exchanges[2].line_before = Some(60);
+    let a = desk.take_in("p", "a", opened);
+    let history = desk.talk(a).expect("held").history();
+    assert!(history[1]
+        .content
+        .contains("were about line 50 of the file"));
+    let all: String = history.iter().map(|t| t.content.as_str()).collect();
+    assert!(!all.contains("line 60"), "{all}");
+}
+
 #[test]
 fn a_row_started_afresh_has_nothing_asked_and_the_old_conversation_is_whole() {
     let mut desk = Desk::default();

@@ -890,6 +890,42 @@ async fn a_write_that_fails_is_reported_failed_not_removed_and_a_retry_succeeds(
     }
 }
 
+/// The folder can be written and not listed: a copy with a number is there and nobody sees it.
+#[tokio::test]
+async fn chat_files_that_could_not_be_looked_for_are_reported_and_a_retry_removes_them() {
+    let w = world().await;
+    let fx = &w.fx;
+    let chats = fx.state.row_chats.file_for(&fx.project_id).unwrap();
+    let folder = chats.parent().unwrap();
+    chmod(folder, 0o300);
+    assert!(
+        std::fs::read_dir(folder).is_err(),
+        "run these tests as an ordinary user"
+    );
+    let first = delete_all(&fx.state, &fx.project_id, &req("Acme"))
+        .await
+        .unwrap();
+    chmod(folder, 0o755);
+    assert!(first.partial, "{:?}", first.record.items);
+    assert!(
+        first
+            .record
+            .items
+            .iter()
+            .any(|i| i.category == "chat conversations"
+                && matches!(i.outcome, super::PurgeOutcome::Failed { .. })),
+        "{:?}",
+        first.record.items
+    );
+    assert!(fx.state.projects.get(&fx.project_id).is_some());
+
+    let second = delete_all(&fx.state, &fx.project_id, &req("Acme"))
+        .await
+        .unwrap();
+    assert!(!second.partial, "{:?}", second.record.items);
+    assert!(hits(&fx.root, SENT_A).is_empty());
+}
+
 #[tokio::test]
 async fn a_scan_or_job_start_while_the_project_is_being_deleted_is_refused() {
     let fx = fixture();

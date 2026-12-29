@@ -846,8 +846,22 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
     let chats = state.row_chats.file_for(&project.id);
     let chat_files = match state.row_chats.leftovers(&project.id) {
         Ok(beside) => beside.into_iter().chain(chats).collect(),
-        // The folder could not be listed: the names that are known.
-        Err(_) => store_files(chats),
+        // The names that are known go, and the project stays until the rest can be looked for.
+        Err(e) => {
+            blocked.push(ProjectDeletionItem {
+                category: "chat conversations".to_string(),
+                path: "row-chats".to_string(),
+                files: 0,
+                bytes: 0,
+                outcome: PurgeOutcome::Failed {
+                    error: format!(
+                        "the folder with the chat conversations could not be listed ({e}), so a \
+                         copy that was put aside as damaged can still be there."
+                    ),
+                },
+            });
+            store_files(chats)
+        }
     };
     let stores: [(&str, Vec<PathBuf>, bool); 6] = [
         (

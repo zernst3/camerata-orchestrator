@@ -121,11 +121,15 @@ impl Talk {
         };
         let earlier = self.held_earlier();
         let mut history = Vec::new();
+        // An answer has come since a line was named: only that one is about the next line. A
+        // question without an answer is not in the history.
+        let mut unnamed = false;
         for (i, a) in self.asked.iter().enumerate() {
-            if let Some(line) = a.line_before {
+            if let Some(line) = a.line_before.filter(|_| std::mem::take(&mut unnamed)) {
                 note(&mut history, &about_another_line(line));
             }
             if let Some(answer) = &a.answer {
+                unnamed = true;
                 history.push(turn("user", &a.question));
                 history.push(ChatHistoryTurn {
                     summary: answer.summary.clone(),

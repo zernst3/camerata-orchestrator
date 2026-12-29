@@ -412,6 +412,40 @@ async fn a_row_with_equal_lines_that_moved_says_which_line_was_asked_about() {
     assert_eq!(lines(&now), [Value::Null, json!(50)]);
 }
 
+/// The row moves with every inspection, and the question between has no answer. Asked again, it
+/// leaves its place: the first one is still about line 50, also when another one was asked since.
+#[tokio::test]
+async fn a_failed_question_asked_again_leaves_the_first_ones_line() {
+    for one_between in [false, true] {
+        let rig = rig();
+        let at = |day: u32, by: usize| {
+            let row = |line| ("SEC-1", "src/a.rs", line, "query(input);");
+            rig.inspect(day, &[row(10 + by), row(50 + by)]);
+            let latest = rig.state.inspections.latest(&rig.pid).expect("recorded");
+            let mut rows = latest.report.findings;
+            rows.sort_by_key(|f| f.line);
+            rows.remove(1).site_key
+        };
+        let key = at(2, 0);
+        let first = rig.ask(&key, &Value::Null, "Is it reachable?").await;
+        rig.answer(&first, "It is.").await;
+        let key = at(3, 10);
+        let failed = rig.ask(&key, &first["chat"], "And now?").await;
+        assert_eq!(failed["line_before"], 50);
+        let key = at(4, 20);
+        if one_between {
+            let more = rig.ask(&key, &first["chat"], "Who calls it?").await;
+            assert_eq!(more["line_before"], 60);
+        }
+        let again = json!({ "chat": first["chat"], "again": failed["exchange"], "key": key,
+            "question": "And now?" });
+        rig.ok("POST", "/chats/ask", again).await;
+        let now = rig.open(&key).await;
+        let exchanges = now["chat"]["exchanges"].as_array().expect("a chat");
+        assert_eq!(exchanges[1]["line_before"], 50, "{exchanges:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_row_started_afresh_opens_its_newest_conversation_and_one_can_be_deleted() {
     let rig = rig();
