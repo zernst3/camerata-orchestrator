@@ -409,8 +409,24 @@ impl<'a> Look<'a> {
             }
             Seen::Gone(_) if !may_be_a_key => Ok(itself),
             Seen::Hidden(why) => Err(why),
+            // Neither a table nor any key has the name, so the query asks for a table that is not
+            // there.
+            Seen::Never(_) if !may_be_a_key && !self.may_be_a_way(database, table, name) => {
+                Ok(itself)
+            }
             Seen::Gone(_) | Seen::Never(_) => Err(reasons::NO_KEY.to_string()),
         }
+    }
+
+    /// Whether some key has this name, or one may have it that was not read.
+    fn may_be_a_way(&self, database: Database<'_>, table: &Name, name: &str) -> bool {
+        let mut keys = self
+            .of(database)
+            .flat_map(|(_, schema)| &schema.tables)
+            .flat_map(|t| t.foreign_keys.iter().chain(&t.keys_removed));
+        name.ends_with("_fkey")
+            || keys.any(|key| key.name.as_deref() == Some(name))
+            || self.may_change(database, table, name).is_some()
     }
 
     /// Why a name that is listed may be gone, when every schema that lists it says so.

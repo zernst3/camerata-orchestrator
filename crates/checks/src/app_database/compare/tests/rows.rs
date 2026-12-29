@@ -370,15 +370,28 @@ fn a_name_that_may_be_gone_is_not_compared_in_full() {
 }
 
 #[test]
-fn a_related_table_that_the_files_took_away_is_missing_and_another_name_may_be_a_key() {
+fn a_related_table_that_the_files_took_away_or_never_made_is_missing() {
     let found = compared(
         &[SHOP, "drop table customers;"],
         "supabase.from('orders').select('id, customers(name)');
          supabase.from('orders').select('id, buyer(name)');",
     );
-    assert_eq!(differences(&found), ["table customers (removed)"]);
-    assert_eq!(reason(&found, "orders.buyer"), reasons::NO_KEY);
-    assert_eq!(found.tables.made_by_none, []);
+    assert_eq!(
+        differences(&found),
+        ["table customers (removed)", "table buyer (never made)"]
+    );
+    // It may be a key where something about keys is not read, and where a column has the name.
+    for more in [
+        "do $$ begin execute 'alter table orders add constraint buyer ' || rest; end $$;",
+        "alter table orders add column buyer int;",
+    ] {
+        let found = compared(
+            &[SHOP, more],
+            "supabase.from('orders').select('id, buyer(name)');",
+        );
+        assert!(differences(&found).is_empty(), "{more}: {found:?}");
+        assert_eq!(found.not_compared.len(), 1, "{more}: {found:?}");
+    }
     // Two keys with one name, and a name that a table and a key have.
     let twice = "create table people (id int); create table lines (id int,
         who int references customers (id), constraint k foreign key (who) references people (id));

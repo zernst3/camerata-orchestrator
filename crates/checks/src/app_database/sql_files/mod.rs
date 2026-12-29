@@ -15,7 +15,7 @@ mod empty_table;
 mod extensions;
 mod fills;
 mod in_code;
-mod other_dialects;
+pub(super) mod other_dialects;
 mod risk;
 mod state;
 mod statement;
@@ -26,6 +26,8 @@ mod view;
 
 #[cfg(test)]
 mod tests;
+
+use std::collections::BTreeSet;
 
 use camerata_api_types::app_database::{Hides, Name, Place, RepoDatabase, Schema};
 
@@ -53,6 +55,8 @@ impl Reader for SqlFiles {
         let counts = |path: &str| {
             path.ends_with(".sql")
                 && !skipped(path)
+                // What the tool keeps for itself of a database on one computer.
+                && !path.contains("supabase/.")
                 && (is_seed(path)
                     || (describes_the_database(path) && !takes_back(path, files, has_refinery)))
         };
@@ -166,9 +170,11 @@ fn schema(
     }
     state.triggers.order_is_clear = false;
     state.is_loose = true;
+    let known: BTreeSet<Name> = state.known();
     for file in loose {
         replay(&mut state, file, Sure::No);
     }
+    state.without_leftovers(&known);
     state.into_schema(database)
 }
 

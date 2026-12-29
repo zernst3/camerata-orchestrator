@@ -3,6 +3,7 @@
 //! Only a text that is given to something that runs it counts. What is put in while it runs is a
 //! hole, and a name that touches one is not compared.
 
+mod letters;
 mod origin;
 mod own_tables;
 mod statement;
@@ -13,8 +14,9 @@ use camerata_api_types::app_database::{
     Asks, Fields, Name, Place, Query, RepoDatabase, Shown, SqlGoes, DEFAULT_SCHEMA,
 };
 
+use self::letters::{Letters, OTHER_LETTERS};
 use self::origin::Goes;
-use self::own_tables::{looked_for, Own};
+use self::own_tables::{columns_made, looked_for, Own};
 use self::statement::HOLE;
 use super::compare::reasons::PUT_TOGETHER;
 use super::sql_files::is_of_another_store;
@@ -127,8 +129,10 @@ impl Reader for SqlInCode {
                 elsewhere.add_tables(text);
             }
         }
+        let letters = Letters::of(files);
         for path in candidates {
-            of_file(&program, path, [&own, &elsewhere], &mut found);
+            let own = [&own, &elsewhere];
+            of_file(&program, path, own, letters.as_ref(), &mut found);
         }
         found
     }
@@ -193,6 +197,7 @@ fn of_file(
     program: &Program<'_>,
     path: &str,
     [own, elsewhere]: [&Own; 2],
+    letters: Option<&Letters>,
     found: &mut RepoDatabase,
 ) {
     let Some(file) = program.file_at(path) else {
@@ -271,8 +276,11 @@ fn of_file(
         if !is_part && statement::has_open_table(&written) {
             found.leave_out(PUT_TOGETHER, &place);
         }
-        for asked in statement::read(&written, &rows, is_part) {
+        let kept = letters.map(|letters| letters.kept(&written));
+        let kept = kept.as_ref().unwrap_or(&written);
+        for asked in statement::read(kept, &rows, is_part) {
             let table = &asked.table;
+            let differ = letters.is_some_and(|letters| letters.differ(&written, &table.name));
             if KEEPS_THE_LIST.contains(&table.name.as_str()) {
                 found.leave_out(OF_A_TOOL, &place);
                 continue;
@@ -291,8 +299,12 @@ fn of_file(
             } else {
                 goes
             };
+            let made_here = match goes {
+                SqlGoes::ToItsOwnTable => columns_made(tree.text(tree.root()), &table.name),
+                _ => BTreeSet::new(),
+            };
             let fields = |names: BTreeSet<String>| Fields {
-                names: names.into_iter().collect(),
+                names: names.difference(&made_here).cloned().collect(),
                 all: true,
             };
             found.queries.push(Query {
@@ -308,7 +320,10 @@ fn of_file(
                     related: Vec::new(),
                 },
                 all_columns: false,
-                open: Vec::new(),
+                open: differ
+                    .then(|| OTHER_LETTERS.to_string())
+                    .into_iter()
+                    .collect(),
                 sql: Some(goes),
             });
         }

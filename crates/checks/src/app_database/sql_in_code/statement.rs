@@ -12,6 +12,14 @@ use crate::app_database::sql_files::tokens::{listed, tokens, Spanned, Token};
 /// Stands for something that is put into the text while it runs.
 pub(super) const HOLE: &str = "hole__";
 
+/// Whether SQL gives the word a meaning of its own.
+pub(super) fn has_a_meaning(small: &str) -> bool {
+    WORDS.contains(&small) || STARTS.contains(&small)
+}
+
+/// Words that begin a statement or a part of one.
+const STARTS: &[&str] = &["delete", "duplicate", "insert", "key"];
+
 /// What a statement asks of one table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Asked {

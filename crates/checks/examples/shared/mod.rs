@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use camerata_checks::app_database::{describes_a_database, makes_a_table, text_of};
 use camerata_checks::ends_files::may_name_something;
 
 #[derive(Default)]
@@ -12,8 +13,9 @@ pub struct Folder {
     pub name: String,
     pub files: Vec<(String, String)>,
     pub not_given: Vec<(String, String)>,
-    /// SQL files over the limits, which the comparison with the database reads on its own.
-    pub large_sql: Vec<(String, String)>,
+    /// Files over the limits that say what the database holds. The comparison with the database
+    /// reads them on its own.
+    pub read_here: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,12 +127,13 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
         }
     };
     if inspection {
-        let is_sql = path.ends_with(".sql");
-        if is_sql && entry.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
-            let text = fs::read_to_string(entry.path());
+        let is_wanted = describes_a_database(&path);
+        if entry.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
+            let text = fs::read(entry.path()).ok().and_then(text_of);
+            let text = text.filter(|text| is_wanted || makes_a_table(&path, text));
             folder
-                .large_sql
-                .extend(text.ok().map(|text| (path.clone(), text)));
+                .read_here
+                .extend(text.map(|text| (path.clone(), text)));
         }
         missing(folder, path, why);
     } else if [

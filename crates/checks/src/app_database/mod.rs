@@ -25,7 +25,9 @@ mod sql_in_code;
 mod supabase_js;
 mod tag_types;
 
-pub use left_out::{left_out, not_read_at_all, without_queries_of};
+pub use left_out::{
+    describes_a_database, left_out, makes_a_table, not_read_at_all, text_of, without_queries_of,
+};
 
 use camerata_api_types::app_database::RepoDatabase;
 

@@ -12,11 +12,16 @@ use super::counts::Counts;
 use super::Folder;
 
 pub(super) fn count(folder: &Folder) -> Counts {
-    let files = [folder.files.as_slice(), &folder.large_sql].concat();
+    let files = [folder.files.as_slice(), &folder.read_here].concat();
     let mut read = app_database::read(&files, &app_database::readers());
-    let is_read = |path: &String| folder.large_sql.iter().any(|(large, _)| large == path);
+    let is_read = |path: &String| folder.read_here.iter().any(|(large, _)| large == path);
+    let mut left_out: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (path, why) in folder.not_given.iter().filter(|(path, _)| !is_read(path)) {
-        read.add(app_database::left_out(std::slice::from_ref(path), why));
+        let same = left_out.entry(why.as_str()).or_default();
+        same.push(path.clone());
+    }
+    for (why, paths) in left_out {
+        read.add(app_database::left_out(&paths, why));
     }
     let tables = read.schemas.iter().map(|s| s.tables.len() + s.views.len());
     let functions = read.schemas.iter().map(|s| s.functions.len());

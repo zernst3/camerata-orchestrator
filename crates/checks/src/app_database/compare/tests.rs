@@ -9,6 +9,7 @@ mod correct_apps;
 mod filters;
 mod given;
 mod joins;
+mod letters;
 mod listeners;
 mod little_hidden;
 mod loaded_later;

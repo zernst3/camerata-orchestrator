@@ -82,7 +82,10 @@ pub(super) fn hidden_rules(code: &str) -> Option<Hides> {
     let code = strip_sql_comments(code).to_lowercase();
     let changes = code.contains("alter table") || code.contains("create unique index");
     let rules = ["unique", "primary key", "foreign key", "not null"];
-    if !changes || !rules.iter().any(|rule| code.contains(rule)) {
+    // `'add constraint buyer ' || rest` may be any rule.
+    let is_open = code.contains("add constraint")
+        && !["check", "exclude"].iter().any(|kind| code.contains(kind));
+    if !changes || !(is_open || rules.iter().any(|rule| code.contains(rule))) {
         return None;
     }
     // Which column it is, is put together too: `unique (%I)`, `alter column %I set not null`.

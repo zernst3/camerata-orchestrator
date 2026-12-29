@@ -155,3 +155,29 @@ fn a_schema_that_no_file_knows_is_one_open_point() {
         .collect();
     assert_eq!(open, [(Some("metrics.runs"), 1)]);
 }
+
+#[test]
+fn a_copy_of_the_schema_brings_no_table_back_that_a_migration_dropped() {
+    let copy = "create table coupons (id int); alter table coupons enable row level security;";
+    let files = [
+        ("supabase/migrations/0001_a.sql", copy),
+        (
+            "supabase/migrations/0002_b.sql",
+            "drop table coupons; create table orders (id int);",
+        ),
+        ("schema.sql", copy),
+        (
+            "src/a.ts",
+            &format!("{CLIENT}supabase.from('coupons').select('id');"),
+        ),
+    ]
+    .map(|(path, text)| (path.to_string(), text.to_string()));
+    let repo = read(&files, &readers());
+    let found = compare(&BTreeMap::from([("shop".to_string(), repo)]));
+    assert_eq!(
+        differences(&found),
+        ["table coupons (removed)"],
+        "{:?}",
+        found.not_compared
+    );
+}

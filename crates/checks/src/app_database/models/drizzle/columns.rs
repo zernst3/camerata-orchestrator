@@ -20,6 +20,15 @@ struct Keyed {
     column: ModelColumn,
 }
 
+/// What gives a column its name that a function of the app makes.
+enum NamedBy {
+    /// The function itself, or the key of the column.
+    Itself,
+    /// The caller, with this argument.
+    Argument(usize),
+    Unknown,
+}
+
 impl Read<'_, '_> {
     /// The columns of the table that `call` makes. `Some` reason: it may have more.
     pub(super) fn columns(&self, call: At) -> (Vec<ModelColumn>, Option<String>) {
@@ -65,8 +74,8 @@ impl Read<'_, '_> {
                 }
                 let key = plain_key(tree.text(key)).to_string();
                 match self.column(here(value), &key, MAX_DEEP) {
-                    Some(column) => found.push(Keyed { key, column }),
-                    None => whole = false,
+                    Some(column) if !column.name.is_empty() => found.push(Keyed { key, column }),
+                    _ => whole = false,
                 }
             }
         }
@@ -171,13 +180,29 @@ impl Read<'_, '_> {
                     return None;
                 };
                 let mut made = self.column(*only, key, deep)?.with(column);
-                if let Some(name) = first.and_then(|at| self.text(at)) {
-                    made.name = name;
+                match self.named_by(*only, function, deep) {
+                    NamedBy::Itself => {}
+                    NamedBy::Argument(index) => {
+                        // Without the argument it is the usual name, or the key.
+                        if let Some(given) = self.argument(call, index) {
+                            made.name = match self.program.value(given) {
+                                // The caller of the function around this one says it.
+                                Value::Param(..) => String::new(),
+                                _ => self.text(given)?,
+                            };
+                        }
+                    }
+                    NamedBy::Unknown => return None,
                 }
                 return Some(made);
             }
         }
         let is_text = |at: &At| matches!(self.program.kind(*at), "string" | "template_string");
+        // `sealed("orders", "note")` of a file that was not read: either may be the name.
+        let texts = (0..2).filter_map(|n| self.argument(call, n));
+        if texts.filter(|at| is_text(at)).count() == 2 && self.imported(callee).is_none() {
+            return None;
+        }
         // `(name = "created_at") => integer(name)`: a caller that gives another name says it.
         let usual = first.and_then(|at| match self.program.value(at) {
             Value::Param(file, param) => param.default.map(|node| At { file, node }),
@@ -190,6 +215,60 @@ impl Read<'_, '_> {
             None => key.to_string(),
         };
         Some(column)
+    }
+
+    /// What gives the column at `at` its name, which `function` gives back:
+    /// `(table, column) => sealed(table)(column)` takes the second argument.
+    fn named_by(&self, at: At, function: At, deep: usize) -> NamedBy {
+        let Some(deep) = deep.checked_sub(1) else {
+            return NamedBy::Unknown;
+        };
+        let Some(module) = self.program.module(at.file) else {
+            return NamedBy::Unknown;
+        };
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let mut call = module.bare(at.node);
+        let callee = loop {
+            let callee = tree.child(call, "function").map(|n| module.bare(n));
+            let Some(callee) = callee.filter(|_| tree.is(call, "call_expression")) else {
+                return NamedBy::Itself;
+            };
+            // `integer(name).notNull()`
+            let inner = tree.child(callee, "object").map(|n| module.bare(n));
+            match inner.filter(|n| tree.is(*n, "call_expression")) {
+                Some(inner) if tree.is(callee, "member_expression") => call = inner,
+                _ => break callee,
+            }
+        };
+        let mut index = 0;
+        if let Value::Code(inner) = self.program.value(here(callee)) {
+            let is_own = self.program.module(inner.file);
+            if is_own.is_some_and(|m| is_function(m.tree.kind(inner.node))) {
+                let returns = self.program.returns(inner);
+                let [only] = returns.as_slice() else {
+                    return NamedBy::Unknown;
+                };
+                match self.named_by(*only, inner, deep) {
+                    NamedBy::Argument(of) => index = of,
+                    other => return other,
+                }
+            }
+        }
+        let Some(name) = self.argument(here(call), index) else {
+            return NamedBy::Itself;
+        };
+        match self.program.value(name) {
+            Value::Param(file, param)
+                if file == function.file && param.function == function.node =>
+            {
+                match param.path.is_empty() {
+                    true => NamedBy::Argument(param.index),
+                    false => NamedBy::Unknown,
+                }
+            }
+            _ => NamedBy::Itself,
+        }
     }
 
     /// Whether the argument is a name for a text, and not the options of the type.

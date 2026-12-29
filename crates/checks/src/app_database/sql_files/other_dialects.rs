@@ -10,23 +10,26 @@ use super::File;
 /// The files as PostgreSQL would have them, when they are written for one of the two. Each keeps
 /// its lines.
 pub(super) fn rewritten(files: &[&File]) -> Option<Vec<File>> {
-    let is_other = |text: &str| {
-        let mut lines = text.lines();
-        lines.any(|line| {
-            let line = line.trim_start().to_ascii_lowercase();
-            line.starts_with("create table") && line.contains('`')
-        })
-    };
     if !files.iter().any(|(_, text)| is_other(text)) {
         return None;
     }
     let names: BTreeSet<&str> = files.iter().flat_map(|(_, text)| in_quotes(text)).collect();
-    let one = |(path, text): &&File| (path.clone(), with_commas(&quoted(text, &names)));
+    let known = |word: &str| names.get(word).copied();
+    let one = |(path, text): &&File| (path.clone(), with_commas(&quoted(text, known)));
     Some(files.iter().map(one).collect())
 }
 
+/// Whether the file makes a table whose name stands in backticks.
+pub(in crate::app_database) fn is_other(text: &str) -> bool {
+    let mut lines = text.lines();
+    lines.any(|line| {
+        let line = line.trim_start().to_ascii_lowercase();
+        line.starts_with("create table") && line.contains('`')
+    })
+}
+
 /// The names between backticks that hold a capital letter.
-fn in_quotes(text: &str) -> impl Iterator<Item = &str> {
+pub(in crate::app_database) fn in_quotes(text: &str) -> impl Iterator<Item = &str> {
     let parts = text.lines().flat_map(|l| l.split('`').skip(1).step_by(2));
     parts.filter(|name| {
         name.contains(|c: char| c.is_ascii_uppercase())
@@ -34,7 +37,11 @@ fn in_quotes(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn quoted(text: &str, names: &BTreeSet<&str>) -> String {
+/// The text with quotes around each bare word that is a known name, as `known` spells it.
+pub(in crate::app_database) fn quoted<'n>(
+    text: &str,
+    known: impl Fn(&str) -> Option<&'n str>,
+) -> String {
     let mut out = String::with_capacity(text.len() + 64);
     let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut rest = text;
@@ -46,9 +53,9 @@ fn quoted(text: &str, names: &BTreeSet<&str>) -> String {
             _ => c.len_utf8(),
         };
         let (one, after) = rest.split_at(len);
-        match names.contains(one) {
-            true => out.extend(["\"", one, "\""]),
-            false => out.push_str(one),
+        match known(one) {
+            Some(name) => out.extend(["\"", name, "\""]),
+            None => out.push_str(one),
         }
         rest = after;
     }

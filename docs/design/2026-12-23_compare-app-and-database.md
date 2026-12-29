@@ -120,6 +120,17 @@ The bar is in `docs/plans/2026-12-29_comparisons-until-usable.md`. Practice apps
 |---|---|---|---|---|---|---|
 | 0, before any repair | 7 of 33 | 5 | 15 | 6 | 0 | 74 on nine apps, two gave no result |
 | 1, after causes 2 to 5 | 10 of 33 | 6 | 17 | 0 | 0 | 12 on nine apps, 324 and 944 on apps 2 and 11 |
+| 2, the Supabase client and large SQL files | 10 of 33 | 8 | 15 | 0 | 0 | not counted again |
+| 3, Prisma, Drizzle and SQL in the code are read | 23 of 33 | 10 | 0 | 0 | 1 | 1162 |
+| 4 | 25 of 33 | 8 | 0 | 0 | 0 | 1157 |
+| 5, rules that only a model claims | 30 of 33 | 3 | 0 | 0 | 3 | 1026 |
+| 6, the coverage line says what no reader reads | 30 of 33 | 3 | 0 | 0 | 3 | 65 |
+| 7 | 30 of 33 | 3 | 0 | 0 | 0 | 37 |
+| 8 | 31 of 33 | 2 | 0 | 0 | 0 | 22 |
+| 9 | 31 of 33 | 2 | 0 | 0 | 0 | 19 |
+| 13, after the unseen apps below | 31 of 33 | 2 | 0 | 0 | 0 | 19, which is 1.7 for an app |
+
+Rounds 10 to 12 gave the same results as round 9. From round 9 on 19 of the 20 look-alikes are fine. One is open, because it stands in the same query as a planted fault that is open.
 
 **Causes, most frequent first (round 0):**
 
@@ -128,3 +139,50 @@ The bar is in `docs/plans/2026-12-29_comparisons-until-usable.md`. Practice apps
 3. **Time.** Apps 2 and 11 took more than two minutes. The search for a client walked the same functions again on every way that led to them. Now each is looked up once: about 2 and 8 seconds, with the same answers. A test counts the look-ups.
 4. **Hand-made tables silenced the whole database.** Two used tables that no file makes now silence tables and functions that no file makes, and nothing on a table that the files do make. *For the owner:* the rule text still says that then "no single column is reported".
 5. **One statement hid every name:** a block that builds one function whose name is written out, and the extensions `vector`, `http`, `citext` and `pgjwt`. Now they hide what they make.
+6. **Prisma, Drizzle and SQL in the code** (all of cause 1). A model beside migrations now claims its tables, columns, unique and required fields and keys, and the SQL has to have them. Without migrations the model is the schema. SQL in the code is read where a text goes to something that runs it.
+7. **What a package builds is not read** (`prisma.order.findMany`, `db.select().from(orders)`): about 900 places that each stood as "can't tell". The coverage line says each kind once, with its number and its first place.
+8. **Clients that were not traced:** a client in a component script, in a damaged file, behind a function that wraps it, or with options that are handed on.
+9. **Names from more than one way:** conditions, lists, filters in `or(...)`, names that a caller gives. All ways count, and only a way that the code does not show stays open.
+10. **SQL that hid too much:** views, extensions with a schema of their own, tables of the platform, rules on a table that the same file fills, scripts that take a migration back.
+
+## Measured on apps that nobody had looked at
+
+Fifteen more apps, taken in three sets of five. The first run of each set counts as the honest number, because no repair knew the app.
+
+| Set | False reports, first run | "Can't tell", first run | False reports now | "Can't tell" now |
+|---|---|---|---|---|
+| 1 | 28 in one app, 5 wrong questions in another | 39 | 0 | 6 |
+| 2 | 28 and 12 in two apps | 14 | 0 | 6 |
+| 3 | 0 | 14, and 3150 in one app | 0 | 15 |
+
+Now that is 27 open points on 15 apps, 1.8 for an app, and 12 of them stand in the largest one (29,500 files). Three reports are left, and the files show each to be right: two columns that only the model calls required, and one that is unique only together with a second column.
+
+**Causes of the unseen apps:**
+
+1. **SQL of an old migration** was held against the tables of today. It goes to the coverage line, as do queries on a table that the code itself makes, looks for first or gets from a tool.
+2. **SQLite and MySQL** keep the letters of a name without quotes, and SQLite needs no comma between two rules of a table.
+3. **A key that a migration drops while the model keeps it.** Often it is dropped on purpose, and the model needs it to join. It is "can't tell", once for all of them.
+4. **A generated copy of a schema** that no file loads, and a schema that is a comment as a whole, counted as models.
+5. **A function of the app that makes a column** got the name from the wrong argument.
+6. **Listeners** on the changes of a table are read and compared now.
+7. **The limits of the inspection:** 20,000 files, 1 MiB, long lines, two-byte letters. In the largest app the schema came after the limit, so no model was compared, and nothing said so. In another the types of the live database were written by a shell on Windows and hid every name. This check now reads such files itself, and the coverage line names those that it still can't read. Many unread files with code are one line there, and no longer one open point each.
+
+**Faults planted there, once more by new eyes on the code:** 20 faults and 8 look-alikes in five of these apps. First run: 12 for certain, 4 open, 4 without a word (all from the limits above and a dump of a tool's own copy of the database). Now 16 for certain, 4 open or a note, none without a word, and all 8 look-alikes fine. Together 47 of 53 faults are reported for certain.
+
+**Time:** 0.3 to 0.4 seconds for 100,000 lines. The largest app has 5.1 million lines and takes 18 seconds.
+
+**Assumptions, so that a reviewer can attack them:**
+
+- The columns of the platform's own tables come from its documentation. A column that is not in that list is open and no fault.
+- A file beside the migrations (`schema.sql`, a dump) brings nothing back that a migration took away.
+- A relation that is neither a table, a key nor a column is a missing table, unless something about keys was not read.
+- A table that only a function makes, as a test does, is no claim of the app when no SQL file names it. The coverage line says it.
+
+## For the owner
+
+1. **The rule text and hand-made tables.** It says that with several tables that no file makes "no single column is reported". The check now reports a column of a table that the files do make. Proposal: change the sentence.
+2. **Names that only the types of the live database have.** The rule calls them correct. When a migration drops a column and nobody writes the types again, the app breaks and the check gives a note. All six planted faults that are not certain come from such old types. Option A, as now: 47 of 53 for certain, and no report on a column made by hand. Option B: report it when a migration drops or renames the name and no later one makes it. That would fit 5 of the 6 (counted by hand, not built). The price is a wrong report where somebody put the name back by hand. My choice is A, because the rule says so. I would prefer B.
+3. **Keys that a migration drops and the model keeps.** Option A, as now: one open point for all. Option B: a report for each, 28 in one unseen app, most of them wanted. My choice is A.
+4. **Packages stand in the coverage line and not under "can't tell".** Counted as open points they would be more than 900 on the eleven practice apps.
+5. **New sentences** for the rules that only a model claims, and for SQL that names what is not there, need the owner's look before the switch goes on.
+6. **Ideas, not built:** one parsed program for all comparisons, which would save most of the time, and reading what Prisma and Drizzle build.

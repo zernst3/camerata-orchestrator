@@ -15,7 +15,7 @@ use camerata_api_types::app_database::{
 use self::config::Configs;
 use super::{nearest, Files, Model, ModelTable};
 use crate::app_database::{words, Reader};
-use crate::client_server::syntax::module::{Binding, Module, Origin};
+use crate::client_server::syntax::module::{is_function, Binding, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{is_ecma, At, Program, Value};
 use crate::client_server::text::{plain, Reader as Texts};
@@ -65,8 +65,16 @@ impl Reader for Drizzle {
                 found.schemas.push(not_read(path, text));
                 continue;
             }
-            let of_config = |t: &ModelTable| configs.manages(path, &t.name);
-            model.tables.extend(tables.into_iter().filter(of_config));
+            for table in tables {
+                if read.is_of_a_function(&table) && !has_the_name(files, &table.name.name) {
+                    found.leave_out(IN_A_FUNCTION, &table.place);
+                    let names = table.columns.into_iter().map(|c| c.name);
+                    let names = names.chain([table.name.name]).collect();
+                    found.schemas.push(hiding(path, table.place.line, names));
+                } else if configs.manages(path, &table.name) {
+                    model.tables.push(table);
+                }
+            }
         }
         for model in models.into_values() {
             found.add(model.told(files));
@@ -106,15 +114,27 @@ fn at(path: &str, line: usize) -> Place {
 
 /// A file whose tables are not shown may name anything that it writes.
 fn not_read(path: &str, text: &str) -> Schema {
+    hiding(path, 1, words(text))
+}
+
+fn hiding(path: &str, line: usize, names: Vec<String>) -> Schema {
     Schema {
         database: path.to_string(),
         not_read: vec![NotRead {
-            place: at(path, 1),
+            place: at(path, line),
             reason: "a Drizzle schema is not read".to_string(),
-            hides: Hides::Names(words(text)),
+            hides: Hides::Names(names),
         }],
         ..Schema::default()
     }
+}
+
+/// How the coverage line calls the tables that only a function makes, as a test does for itself.
+const IN_A_FUNCTION: &str = "Drizzle tables that a function makes and no SQL file names";
+
+fn has_the_name(files: &Files, name: &str) -> bool {
+    let mut sql = files.iter().filter(|(path, _)| path.ends_with(".sql"));
+    sql.any(|(_, text)| text.contains(name))
 }
 
 /// Reads the tables of a program.
@@ -142,6 +162,32 @@ impl<'p, 's> Read<'p, 's> {
             }
         }
         read
+    }
+
+    /// Whether the table is made inside a function, and so perhaps only while that runs.
+    fn is_of_a_function(&self, table: &ModelTable) -> bool {
+        let Some(file) = self.program.file_at(&table.place.path) else {
+            return false;
+        };
+        let Some(module) = self.program.module(file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let mut made = self.names.iter().filter(|(at, name)| {
+            at.file == file
+                && **name == table.name
+                && tree.line(at.node) as usize == table.place.line
+        });
+        made.any(|(at, _)| {
+            let mut node = at.node;
+            while node != tree.root() {
+                node = tree.parent(node);
+                if is_function(tree.kind(node)) {
+                    return true;
+                }
+            }
+            false
+        })
     }
 
     fn of_file(&self, path: &str) -> Vec<ModelTable> {

@@ -11,9 +11,9 @@
 //! ([`camerata_api_types::features::Feature::CompareAppAndDatabase`]).
 
 pub(crate) mod in_scan;
-pub(crate) mod large_sql;
 mod model_rules;
 mod notes;
+pub(crate) mod read_here;
 mod review;
 mod rows;
 

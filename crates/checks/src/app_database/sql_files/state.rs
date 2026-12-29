@@ -113,6 +113,20 @@ impl State {
             .retain(|r| !(is_it(r) && (clear || r.place.path == place.path)));
     }
 
+    pub(super) fn known(&self) -> BTreeSet<Name> {
+        self.tables.keys().cloned().collect()
+    }
+
+    /// Drops the tables that only a file beside the migrations changes after these took them away.
+    /// `known` are the ones that the migrations left.
+    pub(super) fn without_leftovers(&mut self, known: &BTreeSet<Name>) {
+        let removed = &self.removed;
+        self.tables.retain(|name, table| {
+            let is_gone = || removed.iter().any(|r| r.of == *name && r.column.is_none());
+            table.made || known.contains(name) || !is_gone()
+        });
+    }
+
     /// The parts of a table that a file beside the migrations makes. Such a file is a copy or an
     /// older state of them, so it brings nothing back that they took away. `None` for a whole
     /// table that they dropped or renamed, or where they have a view.

@@ -50,6 +50,7 @@ pub(super) const OTHER_STORES: &[&str] = &[
     "@elastic/elasticsearch",
     "@google-cloud/bigquery",
     "@google-cloud/spanner",
+    "@jsforce/jsforce-node",
     "@questdb/nodejs-client",
     "clickhouse",
     "duckdb",

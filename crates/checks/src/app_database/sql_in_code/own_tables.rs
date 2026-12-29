@@ -70,6 +70,35 @@ fn named(text: &str, found: &mut BTreeSet<String>) {
     }
 }
 
+/// The columns that a file gives a table which it makes itself, as a test does for an older state of
+/// it. Each word of the statement counts.
+pub(super) fn columns_made(text: &str, table: &str) -> BTreeSet<String> {
+    let lower = text.to_ascii_lowercase();
+    let is_part = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found = BTreeSet::new();
+    for (at, call) in lower.match_indices("create ") {
+        let after = &lower[at + call.len()..];
+        let Some((head, rest)) = after.split_once('(') else {
+            continue;
+        };
+        let mut words = head.split(|c| !is_part(c)).filter(|word| !word.is_empty());
+        if !words.any(|word| word == "table") || words.next_back() != Some(table) {
+            continue;
+        }
+        let mut deep = 1;
+        let end = rest.find(|c| {
+            deep += i32::from(c == '(') - i32::from(c == ')');
+            deep == 0
+        });
+        let inside = &rest[..end.unwrap_or(rest.len())];
+        let names = inside
+            .split(|c| !is_part(c))
+            .filter(|word| !word.is_empty());
+        found.extend(names.map(str::to_string));
+    }
+    found
+}
+
 /// The tables that a file looks for before it asks them for something: `to_regclass('shop.orders')`.
 pub(super) fn looked_for(text: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
@@ -96,11 +125,22 @@ fn made(text: &str, found: &mut BTreeSet<(Option<String>, String)>) {
         let mut word = next();
         while matches!(
             word,
-            Some("temp" | "temporary" | "unlogged" | "virtual" | "global" | "local")
+            Some(
+                "temp"
+                    | "temporary"
+                    | "unlogged"
+                    | "virtual"
+                    | "global"
+                    | "local"
+                    | "or"
+                    | "replace"
+                    | "materialized"
+                    | "recursive"
+            )
         ) {
             word = next();
         }
-        if word != Some("table") {
+        if !matches!(word, Some("table" | "view")) {
             continue;
         }
         let mut name = next();
@@ -123,6 +163,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_columns_of_a_table_that_the_file_makes() {
+        let text =
+            "db`CREATE TABLE IF NOT EXISTS shop.orders (id int, Total numeric(8, 2), note text)`;
+             db`create table notes (id int, old text)`";
+        let found = columns_made(text, "orders");
+        assert!(found.contains("total") && found.contains("note") && !found.contains("old"));
+        assert!(columns_made(text, "shop").is_empty());
+    }
+
+    #[test]
     fn a_table_that_the_code_makes_is_known_by_its_name() {
         let mut own = Own::default();
         own.add(
@@ -132,6 +182,8 @@ mod tests {
         );
         assert!(own.makes(None, "Cache") && own.makes(Some("public"), "cache"));
         assert!(own.makes(Some("work"), "rows"));
+        own.add("db`create or replace view latest as select 1`; db`CREATE VIEW kept AS SELECT 1`");
+        assert!(own.makes(None, "latest") && own.makes(None, "kept"));
         // The same name in another schema is another table.
         assert!(!own.makes(None, "rows") && !own.makes(Some("shop"), "cache"));
         assert!(!own.makes(None, "for") && !own.makes(None, "b"));

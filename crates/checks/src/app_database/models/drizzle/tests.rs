@@ -141,3 +141,47 @@ fn without_migrations_the_model_is_the_schema() {
     assert!(found.claims.is_empty());
     assert_eq!(found.schemas[0].tables[0].name, Name::public("a"));
 }
+
+#[test]
+fn a_function_of_the_app_names_the_column_by_the_argument_that_it_uses() {
+    let helper = "const sealed = (table, column) => customType({ config: { table } })(column);
+      const counted = (column) => integer(column).notNull();
+      const both = (table, column) => counted(column);
+      const state = (names) => text('state', { enum: names });\n";
+    let found = of(&format!(
+        "{helper}export const orders = pgTable('orders', {{
+          note: sealed('orders', 'secret_note'), total: both('orders', 'sum'), state: state('open'),
+        }});"
+    ));
+    assert_eq!(
+        found,
+        [
+            "orders.secret_note",
+            "orders.sum",
+            "orders.sum required",
+            "orders.state"
+        ]
+    );
+}
+
+#[test]
+fn a_function_that_is_not_shown_leaves_the_name_open() {
+    let code = "import { sealed } from './sealed';
+      export const orders = pgTable('orders', { id: text('id'), note: sealed('orders', 'note') });";
+    let text = format!("{PG}{code}");
+    let found = read_all(&[MIGRATION, ("src/schema.ts", &text)]);
+    assert_eq!(claims(&found), ["orders.id"]);
+    assert_eq!(found.queries_not_read.len(), 1);
+}
+
+#[test]
+fn a_table_that_a_function_makes_is_no_claim_unless_the_sql_names_it() {
+    let code = "export const make = () => pgTable('probes', { id: text('id') });";
+    let text = format!("{PG}{code}");
+    let found = read_all(&[MIGRATION, ("src/schema.ts", &text)]);
+    assert!(claims(&found).is_empty());
+    assert_eq!(found.not_covered.len(), 1);
+    let made = ("drizzle/0001_b.sql", "create table probes (id text);");
+    let found = read_all(&[MIGRATION, made, ("src/schema.ts", &text)]);
+    assert_eq!(claims(&found), ["probes.id"]);
+}
