@@ -274,7 +274,7 @@ pub fn kind_word(tag: &str) -> (&'static str, &'static str) {
 
 /// What an empty Stage 2 cell means.
 pub const STAGE2_EMPTY: &str =
-    "The second AI reviewer has no remark on this row, so you can decide it with its group.";
+    "The second AI reviewer has no remark on this row, so this column gives you nothing more to check.";
 
 pub fn escalation_sentence(reason: EscalationReason) -> &'static str {
     match reason {

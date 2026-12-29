@@ -44,7 +44,12 @@ pub fn stage1_hover(row: &SiteRow) -> String {
 /// reviewer's own reason for it. An empty cell says what empty means.
 pub fn stage2_hover(row: &SiteRow) -> String {
     let Some(word) = stage2_word(row) else {
-        return STAGE2_EMPTY.to_string();
+        // The engine marks outliers too, and those have no reason in this column.
+        return if row.markers.contains(&Marker::Outlier) {
+            marker_sentence(Marker::Outlier).to_string()
+        } else {
+            STAGE2_EMPTY.to_string()
+        };
     };
     // The reason of the phrase the cell shows: an outlier's own, when the row is no candidate.
     let why = row.stage2.as_ref().map_or("", |s| {

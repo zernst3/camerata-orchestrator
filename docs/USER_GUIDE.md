@@ -2600,7 +2600,7 @@ same sentences.
 | Stage 2, differs from its group | `In test code` | It is in test code and not in the app itself, so decide if it matters at all. |
 | Stage 2, differs from its group | `Could be intentional` | Someone may have written it this way on purpose, so find out before you confirm it. |
 | Stage 2, differs from its group | `Wording flag` | The text tells how the problem was found and not what is wrong, so reword it before a client reads it. |
-| Stage 2, differs from its group | `(empty)` | The second AI reviewer has no remark on this row, so you can decide it with its group. |
+| Stage 2, differs from its group | `(empty)` | The second AI reviewer has no remark on this row, so this column gives you nothing more to check. |
 | Marker | `held` | This row stops the export, so decide it before you make the package. |
 | Marker | `Possible false positive` | The engine has reasons to doubt this row, so check that it is real before you confirm it. |
 | Marker | `ESC` | The second AI reviewer asks you to look at this row yourself, so decide these rows first. |

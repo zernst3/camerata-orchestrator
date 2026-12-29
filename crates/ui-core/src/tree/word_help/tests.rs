@@ -125,6 +125,9 @@ fn an_empty_stage_2_cell_says_what_empty_means() {
     assert_eq!(stage2_hover(&row), STAGE2_EMPTY);
     stage2(&mut row, EscalationState::NotACandidate);
     assert_eq!(stage2_hover(&row), STAGE2_EMPTY);
+    // An outlier the engine marked has no reason in this column, and it is no row to pass over.
+    row.markers = vec![Marker::Outlier];
+    assert_eq!(stage2_hover(&row), marker_sentence(Marker::Outlier));
 }
 
 #[test]
