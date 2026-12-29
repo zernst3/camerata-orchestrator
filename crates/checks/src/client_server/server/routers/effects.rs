@@ -212,7 +212,7 @@ impl<'s> Routers<'_, 's> {
                 Some(first)
                     if kind == Kind::Hono && (arguments.len() == 1 || self.is_handler(first)) =>
                 {
-                    self.path_before(call.call)
+                    self.path_before(call)
                 }
                 Some(first) => self.paths(first, kind.dialect()),
             },
@@ -251,8 +251,8 @@ impl<'s> Routers<'_, 's> {
     }
 
     /// `app.get("/x", a).post(b)`: the second one answers at the address before it.
-    fn path_before(&self, call: At) -> Vec<Shown> {
-        let mut at = call;
+    fn path_before(&self, call: &Registration<'s>) -> Vec<Shown> {
+        let mut at = call.call;
         for _ in 0..MAX_FOLLOW {
             let Some((object, _)) = member_of(self.program, at) else {
                 break;
@@ -261,6 +261,10 @@ impl<'s> Routers<'_, 's> {
                 break;
             }
             at = object;
+            // It stands before every address already, and is none itself.
+            if matches!(member_of(self.program, at), Some((_, "basePath"))) {
+                continue;
+            }
             let first = self.program.module(at.file).and_then(|m| {
                 m.arguments(at.node).first().map(|node| At {
                     file: at.file,
@@ -272,7 +276,17 @@ impl<'s> Routers<'_, 's> {
                 _ => {}
             }
         }
-        // With no address before it the handler answers everything.
+        // The app keeps the address of the call before it, `/` when there is none. Which call that
+        // is can't be told, so the handler may answer everything.
+        let on_it = self.calls.get(&call.view.key).into_iter().flatten();
+        let mut others = on_it.filter(|other| other.call != call.call);
+        let sets_address = |what: &What<'_>| match what {
+            What::Member(name) => VERBS.contains(name) || matches!(*name, "on" | "use"),
+            What::Hands(_) | What::Lost => true,
+        };
+        if !others.any(|other| sets_address(&other.what)) {
+            return vec![Shown::Whole(Pattern::default())];
+        }
         vec![Shown::Whole(Pattern(vec![Part::ManyOrNone]))]
     }
 

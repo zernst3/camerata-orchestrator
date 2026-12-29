@@ -60,7 +60,33 @@ Bugs found and repaired, each with a test that failed before:
 | `(req, res) => { if (…) return res.end("x"); app(req, res); }` | only the addresses of `app`, so an address that the function answers could be called missing | the server is open, as it already was with `app.handle` and `app.fetch` |
 | `new Hono({ strict: false })` | any setting was taken for `getPath`, so such a server was never compared | compared |
 
+Repaired after the first review (`missing-tests-client-server-1.md`), each with a test that failed before:
+
+| Input | Wrong | Now |
+|---|---|---|
+| `let t; for (t of tools) t.input_schema.properties.reason = R` | the repair of the loop above reached the comparison of AI tools: a changed description counted as unchanged, and the difference was called certain | the name in the loop is the loop's own again, for every comparison, and the name from before the loop gets another value. `tool_ends` and the messages say the same as before the whole piece, checked with all cases of this page |
+| `for (var p of list)` with an earlier `var p = "/v1/a"` | `/v1/a`, for sure, after the loop | not known |
+| `Bun.serve({ port: 9090, fetch: live })`, `net.createServer(live).listen(9000)` beside a Hono or Express app | the service got the port of the other server | a port counts only where the app itself listens or a server that hands its requests to it. Everything else gives no port, also a plain number |
+| `listen(0)` | port 0 | none |
+| `app.get((c) => …)` of Hono with nothing before it | answers every address | answers `/` |
+| `app.basePath("/v2").get((c) => …)` | `/v2/v2` | below `/v2` |
+| `self.onfetch = …` | never read as a function in front of `fetch` | read like `addEventListener("fetch", …)` |
+| `window.fetch = (url) => old(url)` | goes on as written | changed, since the options are lost |
+| `process.env[API]` | the setting `API` | not known |
+
+Three more changes are noticed now: an instance that is made from a changed one, an answer in `finally`, a wrapper that
+hands another request to its function.
+
+Rows that hold a wrong result stand under "Wrong today" in their files, with what is true. They are: the name of a function
+inside itself (`const f = function p() { fetch(p) }`), `"/v1" + null`, a text behind `URLSearchParams`, a service
+worker that answers everything with one written address, `method !== "post"`, `save()` before a `404`, and `route.mts`.
+
 Still open. None of them calls a right address wrong:
+
+- `res.writeHead(400); res.end()` in front of Express opens the whole server, `res.status(400).end()` doesn't.
+- `app.ready().then(…)` of Fastify opens the whole server, `app.ready(callback)` doesn't.
+- `const o = { port: 4000, fetch: app.fetch }; serve(o)`: no port is found, because `serve` could change the object.
+- `export default { port: 3000, fetch: app.fetch }` of Bun: the port isn't read.
 
 - `const b = await read(req)` and `await save(request)`: the list of needed fields says that it is complete, although
   the whole request went to code that isn't shown. `save(req.body)` says that there may be more. No check for clients

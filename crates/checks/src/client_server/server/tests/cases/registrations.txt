@@ -191,7 +191,9 @@ nothing | app.fire(); app.request('/a'); console.log(app.routes);
 nothing | export type AppType = typeof app;
 POST /b; GET /b | app.get('/b', (c) => c.text('')).post((c) => c.text(''));
 PUT /c; GET /c; GET /b | app.get('/b', (c) => c.text('')).get('/c', (c) => c.text('')).put((c) => c.text(''));
+# Hono keeps the address of the call before it, which here may be any of them.
 GET /{anything} | app.get((c) => c.text(''));
+GET /v2/{anything} | app.basePath('/v2').get((c) => c.text(''));
 PURGE /b | app.on('PURGE', '/b', (c) => c.text(''));
 DELETE|PUT /b | app.on(['PUT', 'DELETE'], '/b', (c) => c.text(''));
 GET /b; GET /c | app.on('GET', ['/b', '/c'], (c) => c.text(''));

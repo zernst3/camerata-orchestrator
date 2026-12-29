@@ -292,3 +292,22 @@ a.ts:3 GET [NEXT_PUBLIC_API]/a
 a.ts:3 GET [NEXT_PUBLIC_API]/a/b
 a.ts:3 GET run time asks[+]
 a.ts:3 GET run time asks[+]
+
+=== an instance starts with what was changed in the one it is made from
+--- a.ts
+import axios from 'axios';
+const all = axios.create({ baseURL: '/v1' });
+setup(all.defaults);
+const one = all.create({ timeout: 1 });
+one.get('/a');
+--- expected
+a.ts:5 ? changed sends[+] asks[+] reads[+]
+
+=== an instance made from one that nothing changed
+--- a.ts
+import axios from 'axios';
+const all = axios.create({ baseURL: '/v1' });
+const one = all.create({ timeout: 1 });
+one.get('/a');
+--- expected
+a.ts:4 GET /v1/a

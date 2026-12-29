@@ -297,3 +297,34 @@ const x = {{{ ;
 --- expected
 Express in ""
 app.ts:1 GET /a gives[a]
+
+=== a handler of Hono with no address before it answers the first one only
+--- server.ts
+import { Hono } from 'hono';
+const app = new Hono();
+app.get((c) => c.json({ a: 1 }));
+export default app;
+--- expected
+Hono in ""
+server.ts:3 GET / gives[a]
+
+=== a handler of Hono without an address below a base
+--- server.ts
+import { Hono } from 'hono';
+const app = new Hono().basePath('/v2');
+app.get((c) => c.json({ a: 1 }));
+export default app;
+--- expected
+Hono in ""
+server.ts:3 GET /v2 gives[a]
+
+=== a handler of Hono without an address behind one that goes before everything
+--- server.ts
+import { Hono } from 'hono';
+const app = new Hono();
+app.use(async (c, next) => { await next(); });
+app.get((c) => c.json({ a: 1 }));
+export default app;
+--- expected
+Hono in ""
+server.ts:4 GET /{anything} gives[a]

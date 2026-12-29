@@ -13,7 +13,6 @@ GET /v1/a; GET /v1/b | const p = '/v1/a'; const f = ({ p = '/v1/b' }) => fetch(p
 GET run time asks[+] reads[+]; GET /v1/a | const p = '/v1/a'; const f = ([p]) => fetch(p); fetch(p);
 GET run time asks[+] reads[+]; GET /v1/a | const p = '/v1/a'; const f = (...p) => fetch(p); fetch(p);
 GET /v1/a; GET /v1/b | const p = '/v1/a'; class A { p = '/v1/b'; go() { fetch(p); fetch(this.p); } }
-GET /v1/a; GET /v1/a | const p = '/v1/a'; const f = function p() { fetch(p); }; fetch(p);
 GET /v1/a | fetch(p); const p = '/v1/a';
 GET /v1/a | fetch(f()); function f() { return '/v1/a'; }
 GET /v1/a or /v1/b | fetch(f()); function f() { if (x) return '/v1/a'; return '/v1/b'; }
@@ -80,12 +79,14 @@ GET run time asks[+] reads[+]; GET /v1/c reads[+]; GET /v1/d reads[+]; written /
 GET /v1{value} asks[+] | const f = (a, ...r) => fetch('/v1' + r[0]); f(1, '/a');
 POST /v1/a | const g = (m, p) => fetch('/v1' + p, { method: m }); const post = (...a) => g('POST', ...a); post('/a');
 GET /v1/a/b or /v1/b | fetch('/v1' + (x ? '/a' : '') + '/b');
-GET /v1/a or /v1; GET /v1 | fetch('/v1' + (x && '/a')); fetch('/v1' + null); fetch(null); fetch(undefined); fetch(false);
+GET /v1/a or /v1 | fetch('/v1' + (x && '/a')); fetch(null); fetch(undefined); fetch(false);
 GET /v1/1; GET /v1/{value}; GET /v1/12 | fetch('/v1/' + 1); fetch('/v1/' + -1); fetch('/v1/' + (1 + 2));
 GET run time asks[+]; GET run time asks[+]; GET run time asks[+]; GET run time asks[+] | fetch(a + b); fetch(a + '/v1/a'); fetch(`${a}/v1/a`); fetch('a' + b);
 GET /v1/{value}/x/{value} asks[q] | fetch('/v1/' + id + '/x/' + id2 + '?q=' + q);
 GET /v1/a; GET /v1/a; GET /v1/a; GET run time asks[+] | fetch(location.origin + '/v1/a'); fetch(window.location.origin + '/v1/a'); fetch(`${document.location.origin}/v1/a`); fetch(location.host + '/v1/a');
-GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a | fetch(process.env.API + '/v1/a'); fetch(process.env['API'] + '/v1/a'); fetch(process.env[API] + '/v1/a'); fetch(import.meta.env.API + '/v1/a'); fetch(Bun.env.API + '/v1/a'); fetch(Deno.env.get('API') + '/v1/a'); fetch(process.env?.API + '/v1/a');
+GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a | fetch(process.env.API + '/v1/a'); fetch(process.env['API'] + '/v1/a'); fetch(import.meta.env.API + '/v1/a'); fetch(Bun.env.API + '/v1/a'); fetch(Deno.env.get('API') + '/v1/a'); fetch(process.env?.API + '/v1/a');
+GET run time asks[+] | fetch(process.env[API] + '/v1/a');
+GET [API]/v1/a | fetch(process.env[`API`] + '/v1/a');
 GET [API]/v1/a; GET [X]/v1/a | const { API } = process.env; fetch(API + '/v1/a'); const { X: Y } = import.meta.env; fetch(Y + '/v1/a');
 GET [API=local:3001]/v1/a | const API = process.env.API ?? 'http://localhost:3001'; fetch(API + '/v1/a');
 GET [API=local:3001]/v1/a or [B=local:3001]/v1/a | const API = process.env.API ?? process.env.B ?? 'http://localhost:3001'; fetch(API + '/v1/a');
@@ -110,3 +111,13 @@ written /v1/a | const go = (fetch) => fetch('/v1/a');
 GET /v1/a; GET /v1/b; GET /v1/c; GET /v1/d; GET /v1/e | fetch<Order>('/v1/a'); fetch('/v1/b' as string); fetch('/v1/c'!); fetch(('/v1/d')); fetch('/v1/e' satisfies string);
 PUT /v1/a | fetch(/* where */ '/v1/a', /* how */ { method: 'PUT' }); // fetch('/v1/b')
 nothing | const s = "fetch('/v1/a')"; const r = /fetch('\/v1\/b')/;
+
+GET run time asks[+]; written /v1/a | var p = '/v1/a'; for (var p of list) { log(p); } fetch(p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; for ({ p } of list) { log(p); } fetch(p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; for (p of list) { fetch(p); }
+
+# Wrong today: what the code says, and what is true in the line above each. A repair changes these rows.
+# `p` is the function itself inside it.
+GET /v1/a; GET /v1/a | const p = '/v1/a'; const f = function p() { fetch(p); }; fetch(p);
+# JavaScript makes `/v1null` and `/v1undefined` of them.
+GET /v1; GET /v1 | fetch('/v1' + null); fetch('/v1' + undefined);

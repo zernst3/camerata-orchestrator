@@ -86,12 +86,19 @@ axios.get('/api/a?x=1', { params: { page: 1 } });
 const u = new URLSearchParams({ a: 1, b: 2 });
 fetch('/api/orders?' + u);
 fetch(`/api/orders?${new URLSearchParams({ a: 1 })}&c=3`);
-fetch('/api/orders?z=1&' + u + '/tail');
+fetch('/api/orders?z=1&' + u);
 --- expected
 a.ts:2 GET /api/a asks[page x]
 a.ts:4 GET /api/orders asks[a b]
 a.ts:5 GET /api/orders asks[a c]
-a.ts:6 GET /api/orders asks[/tail a b z]
+a.ts:6 GET /api/orders asks[a b z]
+
+=== WRONG TODAY: `/tail` belongs to the value of `b` and is no name in the query
+--- a.ts
+const u = new URLSearchParams({ a: 1, b: 2 });
+fetch('/api/orders?z=1&' + u + '/tail');
+--- expected
+a.ts:2 GET /api/orders asks[/tail a b z]
 
 === a host that is put together
 --- a.ts

@@ -38,7 +38,7 @@ pub(super) fn replaces(program: &Program<'_>, file: FileId, name: &str) -> bool 
         let value = tree
             .child(up, "right")
             .filter(|_| is_assignment && tree.child(up, "left") == Some(node));
-        value.is_some_and(|node| !stands_in(program, &program.value(here(node))))
+        value.is_some_and(|node| !stands_in(program, &program.value(here(node)), name))
     };
     let member = module
         .members_called(name)
@@ -85,7 +85,7 @@ pub(super) fn replaces(program: &Program<'_>, file: FileId, name: &str) -> bool 
 
 /// Whether requests go through `value` as they are: it is what it replaces, or a function that
 /// calls that with everything it gets.
-fn stands_in(program: &Program<'_>, value: &Value<'_>) -> bool {
+fn stands_in(program: &Program<'_>, value: &Value<'_>, name: &str) -> bool {
     if is_original(program, value) {
         return true;
     }
@@ -137,6 +137,11 @@ fn stands_in(program: &Program<'_>, value: &Value<'_>) -> bool {
     let all_given = |call: &At| module.arguments(call.node).iter().any(is_all);
     let used = tree.subtree(function.node).filter(is_all).count();
     if used != calls.iter().filter(|call| all_given(call)).count() {
+        return false;
+    }
+    // `(url) => old(url)` loses the options, and with them the method.
+    let takes_all = names.len() > 1 || names.iter().any(|name| name.starts_with("..."));
+    if name == "fetch" && !takes_all && !calls.iter().all(all_given) {
         return false;
     }
     let kept = (0..names.len()).all(|index| {
@@ -242,6 +247,14 @@ pub(super) fn answers_for_the_page(program: &Program<'_>, file: FileId) -> bool 
         matches!(called(call), "addEventListener" | "self.addEventListener")
             && first(call).is_some_and(|a| plain_key(tree.text(a)) == "fetch")
     });
+    // `self.onfetch = (event) => ...`.
+    let is_set = |node: &NodeId| {
+        let up = tree.parent(*node);
+        tree.is(up, "assignment_expression") && tree.child(up, "left") == Some(*node)
+    };
+    let listens = listens
+        || module.members_called("onfetch").iter().any(is_set)
+        || module.undeclared("onfetch").iter().any(is_set);
     let sends_it = |call: &NodeId| {
         let keeps = |options: NodeId| {
             ["method", "body"].iter().all(|key| {

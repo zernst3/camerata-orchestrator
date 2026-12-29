@@ -11,7 +11,6 @@ The address of a file of Next.js that exports `GET`.
 nothing | app/_x/route.ts
 /a | app/a/route.tsx
 /a | app/a/route.js
-/a | app/a/route.mts
 nothing | app/a/route.json
 nothing | app/a/routes.ts
 nothing | app/a/route.test.ts
@@ -20,3 +19,7 @@ nothing | lib/app/a/route.ts
 /_x | app/%5Fx/route.ts
 /über | app/über/route.ts
 /a[id] | app/a[id]/route.ts
+
+# Wrong today: what the code says, and what is true in the line above each. A repair changes these rows.
+# Next.js takes this ending only with a setting.
+/a | app/a/route.mts

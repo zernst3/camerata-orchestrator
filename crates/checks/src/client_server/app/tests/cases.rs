@@ -1,5 +1,6 @@
 //! Made-up apps and what the map must say of each, in the text files of `cases`. The results were
-//! judged one by one; they are no copy of what the code happened to say.
+//! judged one by one; they are no copy of what the code happened to say. What is known to be
+//! wrong stands under "Wrong today", with what is true.
 
 use super::{line, map};
 use crate::client_server::app::AppCall;

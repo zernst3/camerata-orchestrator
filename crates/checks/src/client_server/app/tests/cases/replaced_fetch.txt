@@ -6,7 +6,6 @@ as written | const old = window.fetch; window.fetch = async (...all) => { const 
 as written | const old = window.fetch; window.fetch = function () { return old.apply(this, arguments); };
 as written | const old = window.fetch.bind(window); globalThis.fetch = (url, options) => old(url, options);
 as written | const old = window.fetch; window.fetch = (url, options = {}) => { options.headers = { a: 1 }; return old(url, options); };
-as written | const old = window.fetch; window.fetch = (url) => old(url);
 as written | const old = window.fetch; window.fetch = (url, options) => old(url, options).then((r) => r);
 as written | window.fetch = window.fetch;
 as written | const page = window; page.other = mine;
@@ -21,7 +20,8 @@ as written | self.addEventListener('fetch', (event) => { event.respondWith(cache
 as written | self.addEventListener('fetch', (event) => { log(event.request.url); });
 as written | self.addEventListener('fetch', (event) => { const { request } = event; event.respondWith(fetch(request.clone())); });
 as written | self.addEventListener('push', (event) => { event.respondWith(fetch('/v2')); });
-as written | self.onfetch = (event) => { event.respondWith(fetch('/v2')); };
+as written | self.onfetch = (event) => { event.respondWith(fetch(event.request)); };
+as written | log(self.onfetch); fetch(other);
 
 # Any request may be another one.
 changed | window.fetch = (url, options) => old('/v2' + url, options); const old = window.fetch;
@@ -31,6 +31,8 @@ changed | const old = window.fetch; window.fetch = (url, options = {}) => { opti
 changed | const old = window.fetch; window.fetch = (url, options) => { url = '/v2' + url; return old(url, options); };
 changed | const old = window.fetch; window.fetch = (url, options) => { if (mock) return new Response('{}'); return old(url, options); };
 changed | const old = window.fetch; window.fetch = (url, options) => old(url, options).then((r) => new Response('{}'));
+changed | const old = window.fetch; window.fetch = (url) => old(url);
+changed | const old = window.fetch; window.fetch = function (url) { return old.call(window, url); };
 changed | fetch = mine;
 changed | globalThis['fetch'] = mine;
 changed | (window as any).fetch = mine;
@@ -40,3 +42,10 @@ changed | Object.assign(window, { fetch: mine });
 changed | Object.assign(window, { fetch });
 changed | Reflect.set(globalThis, 'fetch', mine);
 changed | self.addEventListener('fetch', (event) => { event.respondWith(fetch('/v2' + event.request.url)); });
+changed | self.onfetch = (event) => { event.respondWith(fetch('/v2' + event.request.url)); };
+changed | onfetch = (event) => { event.respondWith(fetch(new Request('/v2'))); };
+
+# Wrong today: what the code says, and what is true in the line above each. A repair changes these rows.
+# Every request becomes one for `/v2`. A file by its written name counts as a page for lost connections.
+as written | self.addEventListener('fetch', (event) => { event.respondWith(fetch('/v2')); });
+as written | self.onfetch = (event) => { event.respondWith(fetch('/v2')); };

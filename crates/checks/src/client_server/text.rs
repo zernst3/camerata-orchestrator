@@ -739,6 +739,8 @@ fn environment(written: &str) -> Option<&str> {
         let indexed = rest
             .strip_prefix('[')
             .and_then(|r| r.strip_suffix(']'))
+            // `process.env[name]` doesn't say which one.
+            .filter(|key| key.starts_with(['"', '\'', '`']))
             .map(unquote);
         return dotted.or(indexed).filter(is_name);
     }

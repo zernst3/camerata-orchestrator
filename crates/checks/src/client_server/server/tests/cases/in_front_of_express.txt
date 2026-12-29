@@ -87,3 +87,7 @@ POST /x needs[+] gives[b] | app.use(express.static('public', { index: false }));
 POST /x needs[+] gives[b] | app.use(express.urlencoded({ extended: true })); app.use(express.text());
 ? /x needs[+] gives[b +]; open /: NotRead | app.handle(req, res);
 ? /x needs[+] gives[b +]; open /: NotRead | setup(app);
+? /x needs[+] gives[b +]; open /: NotRead | const wrap = (f) => (req, res, next) => f({ url: '/other' }, res, next); app.use(wrap((req, res, next) => next()));
+same | const wrap = (f) => (req, res, next) => f(req, res, next); app.use(wrap((req, res, next) => next()));
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { if (!req.user) { res.writeHead(400); res.end(); return; } next(); });
+same | app.use((req, res, next) => { if (!req.user) { res.statusCode = 404; return res.end(); } next(); });
