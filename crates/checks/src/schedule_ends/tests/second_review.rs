@@ -139,7 +139,7 @@ fn schedules_in_a_form_that_is_not_read_are_named() {
         ),
         (
             "supabase/migrations/1.sql",
-            "select cron.schedule('x','0 3 * * *', $$ select net.http_post('https://x.example/functions/v1/clean') $$);",
+            "select cron.schedule('x','0 3 * * *', make_job('https://x.example/functions/v1/clean'));",
         ),
     ] {
         let found = compared(&[NEXT, (path, text), (CART, GET)]);
@@ -148,10 +148,6 @@ fn schedules_in_a_form_that_is_not_read_are_named() {
     }
     for (path, text) in [
         // It calls no address, or not by the clock.
-        (
-            ".github/workflows/a.yml",
-            "on: { schedule: [{ cron: '0 3 * * *' }] }\nrun: npm test",
-        ),
         (
             ".github/workflows/a.yml",
             "on: push\nrun: curl https://shop.example/api/clean",

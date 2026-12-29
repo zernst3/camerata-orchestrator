@@ -17,7 +17,7 @@ use std::time::Duration;
 use camerata_api_types::features::Feature;
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
-use camerata_checks::ends_files::{is_env_file, may_hold_code, may_name_something};
+use camerata_checks::ends_files::{may_hold_code, may_name_something};
 use camerata_checks::ends_stop::Stop;
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::{message_ends, schedule_ends, setting_ends, stored_ends, tool_ends};
@@ -359,8 +359,8 @@ fn settings(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
 }
 
 fn schedules(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
-    // A schedule and a route stand in no file of settings.
-    let all_read = repo.missing.iter().all(|(path, _)| is_env_file(path));
+    let mut missing = repo.missing.iter().map(|(path, _)| path);
+    let all_read = !missing.any(|path| schedule_ends::may_hold_an_end(path));
     let found = schedule_ends::in_repo(view, all_read, true);
     found.map_or_else(Vec::new, |found| found.lines())
 }

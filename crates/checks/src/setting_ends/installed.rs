@@ -6,7 +6,7 @@ use crate::client_server::server::packages::Packages;
 use crate::extract::nesting::toml_guard;
 
 /// The names in small letters, those of Python with `-` for `_` and `.`.
-pub(super) fn read(files: &[(String, String)], packages: &Packages) -> BTreeSet<String> {
+pub(crate) fn read(files: &[(String, String)], packages: &Packages) -> BTreeSet<String> {
     let of_node = packages.all().iter();
     let of_node = of_node.flat_map(|p| p.uses.iter());
     let mut found: BTreeSet<String> = of_node.map(|name| name.to_ascii_lowercase()).collect();
@@ -69,7 +69,8 @@ fn of_toml(text: &str) -> Vec<String> {
                         .map(|(k, v)| (is_list || is_inside, k.as_str(), v)),
                 );
             }
-            toml::Value::Array(all) if is_list || is_inside => {
+            // `packages = ["src/shop"]` are the project's own folders.
+            toml::Value::Array(all) if (is_list || is_inside) && key != "packages" => {
                 found.extend(all.iter().filter_map(|v| v.as_str()).map(python_name));
             }
             _ => {}

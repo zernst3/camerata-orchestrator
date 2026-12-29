@@ -13,6 +13,7 @@
 //! | [`schema`] | the fields of a zod schema that the whole environment is handed to |
 //! | [`unread_forms`] | which files read settings in a form no reader knows yet |
 //! | [`mentions`] | names that stand as a word in any other file |
+//! | [`by_word`] | code no reader knows that writes a name almost like one in an example |
 //! | [`programs`] | which programs may run the code of a package, and what each is given |
 //! | [`may_read`] | names in an example that something else than the code may read |
 //! | [`pages`] | the settings a README lists |
@@ -41,16 +42,17 @@
 //! `CAMERATA_FEATURE_COMPARE_SETTINGS`, off by default. An inspection hands the operator
 //! [`form::Comparison::lines`], and nothing becomes a finding yet: that needs the shared second look.
 
+mod by_word;
 mod code;
 pub mod compare;
 mod deployment;
 mod example_file;
 pub mod form;
-mod installed;
+pub(crate) mod installed;
 mod lines;
 mod may_read;
 mod mentions;
-mod names;
+pub(crate) mod names;
 mod pages;
 mod parts;
 mod programs;
@@ -90,6 +92,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     programs.set(&mut ends);
     workflows::read(repo.files, &packages, &mut ends);
     mentions::read(repo.files, &packages, &mut ends);
+    by_word::read(repo.files, &packages, &mut ends);
     may_read::read(repo.files, &packages, &mut ends);
     ends
 }

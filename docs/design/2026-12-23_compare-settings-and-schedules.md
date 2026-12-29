@@ -165,6 +165,24 @@ The author planted 32 faults, each with a correct look-alike: 20 for settings, 1
 | Python is read | 5315 | 1722 | 0 | 0 | 1278 | not counted | 0, 14, 6 | 2, 0, 10 |
 | Certain differences | 5315 | 1709 | 1 | 0 | 91 | a line of its own | 5, 9, 6 | 2, 0, 10 |
 | Every place that names a setting | 5320 | 1795 | 1 | 0 | 55 | 2202 | 16, 2, 2 | 2, 0, 10 |
+| What a schedule starts, and its time | 5320 | 1795 | 1 | 0 | 55 | 2202 | 16, 2, 2 | 12, 0, 0 |
+| Slips, and what hides a pair | 5322 | 1792 | 1 | 0 | 57 | 2204 | 16, 2, 2 | 12, 0, 0 |
+
+**The planted faults of the author said too much.** They were written by the one who wrote the check. So a
+script changed one name at random in each of the 160 held-out apps: one letter, a plural, a word left out,
+or `KEY` for `TOKEN`. Two draws of 172 changes in example files and one in workflows gave:
+
+| Random change | Changes | Certain | For a person | Can't tell | Only a general note | Without a word |
+|---|---|---|---|---|---|---|
+| Settings, before the last step | 172 | 41 | 5 | 59 | 66 | 1 |
+| Settings, first draw | 172 | 127 | 6 | 31 | 7 | 1 |
+| Settings, second draw | 172 | 135 | 10 | 19 | 8 | 0 |
+| Files, scripts and commands in scheduled workflows | 43 | 36 | 0 | 7 | 0 | 0 |
+
+That is 76 of 100 for settings and 84 of 100 for schedules, so settings are **still short of 8 in 10**.
+Reasons were repaired after looking at the first draw, so only the second one is a draw the author had
+not looked at, and it is of the same apps. In four of the general notes of the first draw only an example script or nothing at
+all uses the setting, so the app has no fault. In the workflows ten more changes hit a word that is no command and are not counted.
 
 The one certain row on an unchanged app is true: old code reads a name with a prefix that the example
 file doesn't have, and nothing uses the name in the example.
@@ -198,6 +216,40 @@ What changed:
   that stands in the example.
 - `ends_files.rs`, which the comparisons share, knows more endings of files that hold no text (`.mo`, `.so`,
   `.whl` and others). They counted as a list of files that was cut off.
+
+- **A schedule has an end that it starts.** Workflows of GitHub (files, scripts of `package.json`, targets of
+  `make`, modules, commands of Django, own actions), the beat of Celery, `CRONJOBS`, `pg_cron` and the crons
+  of a Worker name something that has to be there. Whatever may be made while the job runs, is ignored by
+  Git, comes from another checkout or lies in a folder of tests is "can't tell" with that reason.
+- **Times are read**: a field that is too large, a day that no month has, and a time with the wrong number of
+  fields. `crontab(hour=3)` in Celery runs every minute of that hour. That is nearly always a mistake, but
+  it does run, so it is not reported.
+- **One wrong letter is a class of its own.** `QUEUE_HST` beside `QUEUE_HOST` is a mistake whatever else sets the
+  right name, and whatever part is not read. `URL` and `URI`, a plural or a word more may be two settings,
+  and stay "can't tell" when code or another file gives the right name a value.
+- **Handing on is no value.** `A: ${A:-x}` in a compose file and a manifest that lists `A` leave the pair as it is.
+- **A name is put together only of parts that stand somewhere.** With `"MAIL_" + key`, the name `MAIL_HOSTS` is
+  possible when some file holds `hosts`. Before, the start alone hid every such name. A test of the first
+  review asked for "can't tell" without that; it now has both cases. A name with one more word stays open,
+  because a person may type that word in.
+- **Code that no reader knows is searched** for a quoted name that is almost like an unused one in the example.
+- A workflow step that may fail (`|| true`) and starts a file with one wrong letter beside the right file is certain.
+- Outside the two folders: `ends_files.rs` counts `.po` and `.pot` as files that hold no name, and the
+  counting in `more_ends.rs` and `ends_count` knows the new ends of schedules.
+
+Time on the largest practice app (511,000 lines): settings 2.5 seconds, before 1.6; schedules 0.5 seconds,
+before none, because it had no schedule that was read. For 100,000 lines that is about half a second and
+a tenth of one.
+
+### For the owner
+
+1. Settings reach 76 of 100 on random changes. What is left are mostly names where two real settings are
+   possible. **A:** leave them as "can't tell" (as now: no false row on 170 unchanged apps). **B:** say a
+   plural or a missing word for certain also when another file gives the right name a value: about 8 more
+   of 100, but then a correct app that sets the right name itself and still has an old
+   name in its example gets a false row. The first review had such an app. The author chose A.
+2. The apps are published packages. Practice on full checkouts needs access to a few public repositories
+   for the session.
 
 The four planted faults for settings that are not certain: one is needed in code beside a program that
 sets settings from a file of the user, and one is set in a Makefile (both "can't tell", with that

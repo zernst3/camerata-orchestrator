@@ -44,7 +44,9 @@ fn count(text: &str) -> Count {
         let one = compared(&files);
         let two = schedules::compared(&files);
         // A correct app has at most a row that waits for a person.
-        let is_certain = one.other_names.iter().any(|o| !o.is_held()) || !one.missing.is_empty();
+        let is_certain = one.other_names.iter().any(|o| !o.is_held())
+            || !one.missing.is_empty()
+            || two.starts.rows() > 0;
         assert!(!is_certain || !name.starts_with("GOOD"), "{name}");
         let mut notes = one.notes();
         notes.extend(two.notes());
@@ -56,7 +58,8 @@ fn count(text: &str) -> Count {
         for note in &notes {
             println!("    note: {} ({})", note.cause, note.count);
         }
-        let differences = one.other_names.len() + one.missing.len() + two.differences.len();
+        let differences =
+            one.other_names.len() + one.missing.len() + two.differences.len() + two.starts.rows();
         let read = differences + notes.len();
         if name.starts_with("GOOD") {
             add(
@@ -104,7 +107,7 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
             expected(
                 [45, 36, 0, 1, 0, 0, 0, 8],
                 [9, 7, 0, 2],
-                [5, 11, 0],
+                [7, 9, 0],
                 [14, 2, 22, 3],
             ),
         ),
@@ -113,14 +116,14 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
             expected(
                 [15, 10, 0, 0, 1, 0, 0, 4],
                 [3, 0, 0, 3],
-                [1, 1, 0],
+                [2, 0, 0],
                 [7, 2, 2, 1],
             ),
         ),
         (
             include_str!("probes/second-settings.txt"),
             expected(
-                [28, 17, 0, 0, 4, 3, 2, 2],
+                [30, 17, 0, 0, 4, 5, 2, 2],
                 [0; 4],
                 [5, 3, 0],
                 [17, 3, 10, 2],

@@ -177,13 +177,20 @@ fn a_form_that_is_not_read_is_named_and_hides_only_names_it_may_make() {
         ("jobs/a.py", "app.config.from_prefixed_env()"),
         ("main.go", "key := viper.GetString(name)"),
         ("jobs/a.py", "from dynaconf import Dynaconf"),
+    ] {
+        assert_eq!(all(&[(path, code)]), HIDDEN, "{path}: {code}");
+    }
+    // The part that the code would need for the other name stands in a file, or in none.
+    let parts = ("config/kinds.json", r#"["uri", "redis", "redis_uri"]"#);
+    for (path, code) in [
         ("jobs/a.py", "key = os.environ[name.upper()]"),
         ("src/a.ts", "go(process.env[name.toUpperCase()]);"),
         ("src/a.ts", "go(process.env[`REDIS_${kind}`]);"),
         ("src/a.ts", "go(process.env['REDIS_' + kind]);"),
         ("jobs/a.py", "key = os.environ[f'{kind}_URI']"),
     ] {
-        assert_eq!(all(&[(path, code)]), HIDDEN, "{path}: {code}");
+        assert_eq!(all(&[(path, code), parts]), HIDDEN, "{path}: {code}");
+        assert_eq!(all(&[(path, code)]), FOUND, "{path}: {code}");
     }
     let other = "go(process.env[`MAIL_${kind}`]);";
     assert_eq!(beside(&[("src/a.ts", other)]), FOUND);

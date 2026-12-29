@@ -4,6 +4,8 @@ use super::form::{
     takes, Address, Again, App, Call, Comparison, Difference, Does, Ending, Ends, Kind,
     NotCompared, Route, Rule, Target, Why,
 };
+use super::starts::Time;
+use super::times::{self, Form};
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::server::{BasePath, Methods};
 use crate::client_server::Place;
@@ -23,6 +25,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
     let mut found = Comparison {
         calls: ends.calls.len(),
         not_read: ends.not_read.clone(),
+        starts: super::starts::compare(&ends.starts, &times(ends), files_whole),
         ..Comparison::default()
     };
     for (i, call) in ends.calls.iter().enumerate() {
@@ -72,6 +75,15 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
     found
 }
 
+/// The times that the readers judged, and those that stand beside an address.
+fn times(ends: &Ends) -> Vec<Time> {
+    let of_calls = ends.calls.iter().filter_map(|call| {
+        let line = usize::try_from(call.place.line).unwrap_or(1);
+        times::time(call.when.as_ref()?, Form::Five, &call.place.file, line)
+    });
+    ends.times.iter().cloned().chain(of_calls).collect()
+}
+
 /// An earlier entry that calls the same address at the same time: the work is done twice.
 fn twin<'c>(call: &Call, earlier: &'c [Call]) -> Option<&'c Call> {
     earlier.iter().find(|other| {
@@ -83,8 +95,11 @@ fn twin<'c>(call: &Call, earlier: &'c [Call]) -> Option<&'c Call> {
 }
 
 fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
-    let Target::App(folder) = &call.target else {
-        return Outcome::Not(Why::TargetNotProven, None);
+    let folder = match (&call.target, apps) {
+        (Target::App(folder), _) => folder,
+        // Nothing but the address ties it to the app, so it has to look like one of its own.
+        (Target::Perhaps { .. }, [app]) if is_like_a_route(call, app) => &app.folder,
+        _ => return Outcome::Not(Why::TargetNotProven, None),
     };
     let Some(address) = &call.address else {
         return Outcome::Not(Why::AddressNotShown, None);
@@ -200,6 +215,34 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
     } else {
         Outcome::AgreeBeside(beside)
     }
+}
+
+/// Whether the address is one of the app's, or differs from one in a single part.
+pub(super) fn is_like_a_route(call: &Call, app: &App) -> bool {
+    let Some(address) = &call.address else {
+        return false;
+    };
+    let is_api = |s: &String| s == "api";
+    app.routes.iter().any(|route| {
+        if route.pattern.is_catch_all() {
+            return false;
+        }
+        if fits(app, route, &address.segments) {
+            return !address.segments.is_empty();
+        }
+        let parts = &route.pattern.0;
+        if parts.len() != address.segments.len() {
+            return false;
+        }
+        let is_text = |part: &Part, own: &String| matches!(part, Part::Text(t) if t == own);
+        let pairs = || parts.iter().zip(&address.segments);
+        let same = pairs().filter(|(p, s)| is_text(p, s) && !is_api(s)).count();
+        let other: Vec<_> = pairs().filter(|(p, s)| !is_text(p, s)).collect();
+        match other.as_slice() {
+            [(Part::Text(part), own)] => same > 0 || super::starts::is_near(part, own),
+            _ => false,
+        }
+    })
 }
 
 fn fits(app: &App, route: &Route, segments: &[String]) -> bool {

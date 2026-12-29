@@ -230,7 +230,7 @@ fn the_operator_reads_the_numbers_and_each_difference() {
         compared(&files).lines(),
         [
             "Schedules that call an address: 1. Agree with a route: 0, differ: 1, nobody can \
-             tell: 0.",
+             tell: 0. Times read: 1, wrong: 0.",
             "`GET /api/cron/carts` in vercel.json:3: the route doesn't take the method of the \
              schedule. See app/api/cron/carts/route.ts:1.",
         ]

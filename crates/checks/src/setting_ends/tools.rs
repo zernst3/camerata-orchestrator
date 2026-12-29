@@ -81,6 +81,13 @@ const OF_SYSTEM: &[&str] = &[
     "PYTEST_CURRENT_TEST",
     "PYTHONPATH",
     "SHELL",
+    "SSH_AGENT_PID",
+    "SSH_ASKPASS",
+    "SSH_AUTH_SOCK",
+    "SSH_CLIENT",
+    "SSH_CONNECTION",
+    "SSH_ORIGINAL_COMMAND",
+    "SSH_TTY",
     "SYSTEMROOT",
     "TEMP",
     "TERM",
@@ -100,7 +107,7 @@ const OF_SYSTEM: &[&str] = &[
 /// Whether the system sets `name`.
 pub(super) fn of_system(name: &str) -> bool {
     let has_start = |start| name.starts_with(start);
-    OF_SYSTEM.contains(&name) || ["XDG_", "SSH_"].into_iter().any(has_start)
+    OF_SYSTEM.contains(&name) || has_start("XDG_")
 }
 
 /// Packages that build with Vite, itself among them.

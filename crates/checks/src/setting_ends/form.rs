@@ -51,8 +51,9 @@ pub enum Need {
 /// How near two names are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Near {
-    /// Two spellings of one name: the same words in another order or parted another way, `URL` and
-    /// `URI`, or a slip in one longer word.
+    /// One letter is wrong, or the words are parted another way. Nobody means a second setting.
+    Slip,
+    /// Two spellings of one name: the same words in another order, `URL` and `URI`.
     Spelling,
     /// One has a word or two more, a plural, or a word cut short. It may be a setting of its own,
     /// as `AWS_REGION` is beside `AWS_S3_REGION`.
@@ -116,14 +117,19 @@ pub struct Ends {
     pub described: BTreeSet<String>,
     /// Names that stand as a word in a file that may set them and that no reader knows.
     pub elsewhere: BTreeSet<SettingName>,
+    /// Those of them that get a value there. A line that only hands a name on, `A: ${A}`, or lists
+    /// it for a person to set gives none.
+    pub valued: BTreeSet<SettingName>,
     /// Names that stand as a word in any code or any other file that may use them.
     pub used: BTreeSet<SettingName>,
     /// Names that only test code uses.
     pub used_by_tests: BTreeSet<SettingName>,
     /// Names that some code may put together out of parts: `f"MAIL_{key}"`.
     pub put_together: BTreeSet<SettingName>,
+    /// Those of them whose other part stands in no file, so only a value from outside makes them.
+    pub from_outside: BTreeSet<SettingName>,
     /// Names of an example file that something else than the code may read.
-    pub may_read: BTreeMap<SettingName, MayRead>,
+    pub may_read: BTreeMap<SettingName, Reader>,
     /// Code whose names stand nowhere as a word may use any.
     pub any_name: bool,
 }
@@ -193,7 +199,7 @@ impl OtherName {
 
     pub fn words(&self) -> String {
         let how = match self.near {
-            Near::Spelling => "another spelling",
+            Near::Slip | Near::Spelling => "another spelling",
             Near::Similar => "a similar setting",
             Near::SameEnds => "a setting that begins and ends the same",
         };
@@ -218,6 +224,15 @@ pub enum MayRead {
     Image,
     /// A page has a sentence about the setting.
     Page,
+}
+
+/// See [`Ends::may_read`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reader {
+    pub by: MayRead,
+    /// This very name is known to be read. Otherwise only its first word points there, and nothing
+    /// reads such a name with a mistake in it.
+    pub is_known: bool,
 }
 
 impl MayRead {

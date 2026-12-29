@@ -11,10 +11,15 @@ use crate::client_server::server_routes;
 
 /// The apps in the folders that `ends` calls.
 pub(super) fn read(repo: &RepoView<'_>, ends: &Ends) -> Vec<App> {
+    let has_perhaps = ends
+        .calls
+        .iter()
+        .any(|c| matches!(c.target, Target::Perhaps { .. }));
     let called = |folder: &str| {
         ends.calls
             .iter()
             .any(|c| matches!(&c.target, Target::App(f) if f == folder))
+            || has_perhaps
     };
     let side = server_routes(repo);
     let folders: Vec<&str> = side.services.iter().map(|s| s.folder.as_str()).collect();
@@ -32,6 +37,9 @@ pub(super) fn read(repo: &RepoView<'_>, ends: &Ends) -> Vec<App> {
             _ => None,
         })
         .collect();
+    if has_perhaps && folders.is_empty() {
+        others.push("");
+    }
     others.sort_unstable();
     others.dedup();
     for folder in others {

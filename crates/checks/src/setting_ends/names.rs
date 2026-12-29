@@ -15,6 +15,8 @@ const SAME_WORDS: [&[&str]; 7] = [
 
 /// Words that say which key of a service it is. `PUBLIC` is another key beside the secret one.
 const KINDS_OF_KEY: [&str; 6] = ["ACCESS", "API", "AUTH", "PRIVATE", "SECRET", "SERVER"];
+/// Words for the secret itself, at the end of a name.
+const SECRETS: [&str; 3] = ["KEY", "SECRET", "TOKEN"];
 
 pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     let words = |name: &'_ str| -> Vec<String> {
@@ -28,16 +30,18 @@ pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     if a == b || a_words.len().max(b_words.len()) < 2 {
         return None;
     }
-    if a_words.concat() == b_words.concat() {
-        return Some(Near::Spelling);
+    if a_words.concat() == b_words.concat() || is_one_slip(a, b) {
+        return Some(Near::Slip);
     }
     if a_words.len() == b_words.len() {
         let mut differ = a_words.iter().zip(&b_words).filter(|(x, y)| x != y);
         if let (Some((x, y)), None) = (differ.next(), differ.next()) {
             let is_inside = a_words.len() >= 3 && a_words[0] == b_words[0];
             let is_kind = |word: &String| KINDS_OF_KEY.contains(&word.as_str());
-            let has_same_ends =
-                is_inside && a_words.last() == b_words.last() && is_kind(x) && is_kind(y);
+            let is_secret = |word: &String| SECRETS.contains(&word.as_str());
+            let has_same_ends = is_inside
+                && ((a_words.last() == b_words.last() && is_kind(x) && is_kind(y))
+                    || (a_words.last() == Some(x) && is_secret(x) && is_secret(y)));
             return of_words(x, y).or_else(|| has_same_ends.then_some(Near::SameEnds));
         }
     }
@@ -80,7 +84,31 @@ fn of_words(a: &str, b: &str) -> Option<Near> {
     }
     let has_digit = a.bytes().chain(b.bytes()).any(|c| c.is_ascii_digit());
     let is_slip = neighbours_swapped(a, b) || (shorter >= 5 && one_letter_apart(a, b));
-    (is_slip && !has_digit).then_some(Near::Spelling)
+    (is_slip && !has_digit).then_some(Near::Slip)
+}
+
+/// Whether one letter of the whole name is too many, missing or changed places with the next, or is
+/// another one inside a longer word. Two words that differ by a letter (`APP` and `API`) and two
+/// numbers are two names.
+fn is_one_slip(a: &str, b: &str) -> bool {
+    if a.len().min(b.len()) < 6 {
+        return false;
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let (short, long) = (short.as_bytes(), long.as_bytes());
+    let start = short.iter().zip(long).take_while(|(x, y)| x == y).count();
+    let is_letter = |c: Option<&u8>| c.is_some_and(u8::is_ascii_uppercase);
+    if short.len() + 1 == long.len() {
+        // A plural is a word of its own.
+        let is_plural = long[start] == b'S' && matches!(long.get(start + 1), None | Some(b'_'));
+        return !is_plural && is_letter(long.get(start)) && short[start..] == long[start + 1..];
+    }
+    short.len() == long.len() && neighbours_swapped(a, b)
+}
+
+/// Whether one letter is wrong in a name of at least five.
+pub(crate) fn is_slip(a: &str, b: &str) -> bool {
+    a != b && a.len().min(b.len()) >= 5 && (neighbours_swapped(a, b) || one_letter_apart(a, b))
 }
 
 /// The same letters, but two behind the first that stand side by side changed places: `KEY` and

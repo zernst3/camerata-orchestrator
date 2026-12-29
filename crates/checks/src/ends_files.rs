@@ -37,7 +37,8 @@ const NAMES_NOTHING: &[&str] = &[
     ".mdx", ".rst", ".txt", ".css", ".scss", ".sass", ".less", ".styl", ".lock", ".map", ".snap",
     ".crt", ".cer", ".der", ".p12", ".pfx", ".gitkeep", ".keep", ".mo", ".pyc", ".pyd", ".so",
     ".dll", ".dylib", ".exe", ".wasm", ".whl", ".dxt", ".mcpb", ".vsix", ".db", ".sqlite",
-    ".sqlite3", ".parquet", ".npy", ".npz", ".pkl", ".onnx", ".bin", ".heic", ".flac", ".mkv",
+    ".sqlite3", ".po", ".pot", ".parquet", ".npy", ".npz", ".pkl", ".onnx", ".bin", ".heic",
+    ".flac", ".mkv",
 ];
 
 /// The same for files known by their whole name.

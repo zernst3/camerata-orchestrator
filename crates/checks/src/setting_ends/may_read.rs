@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::deployment::compose;
-use super::form::{Ends, Kind, MayRead, SettingName};
+use super::form::{Ends, Kind, MayRead, Reader, SettingName};
 use super::installed;
 use super::programs::is_compose;
 use crate::client_server::server::packages::Packages;
@@ -83,6 +83,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         .flat_map(|name| name.split(|c: char| !c.is_ascii_alphanumeric()))
         .filter(|word| word.len() >= 4 && !EVERYDAY.contains(word))
         .collect();
+    let is_known = |name: &str| read_by_known.contains(&name);
     let of_a_package = |name: &str| {
         let first = name.split('_').next().unwrap_or(name).to_ascii_lowercase();
         words.contains(first.as_str()) || read_by_known.iter().any(|row| is_it(row, name))
@@ -100,13 +101,14 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let names: BTreeSet<&SettingName> = names.map(|s| &s.name).collect();
     let mut found = BTreeMap::new();
     for name in names {
-        let may = match name.as_str() {
-            name if of_a_package(name) => MayRead::Package,
-            name if in_image(name) => MayRead::Image,
-            name if told(name) => MayRead::Page,
+        let (by, is_known) = match name.as_str() {
+            name if is_known(name) => (MayRead::Package, true),
+            name if of_a_package(name) => (MayRead::Package, told(name)),
+            name if in_image(name) => (MayRead::Image, true),
+            name if told(name) => (MayRead::Page, true),
             _ => continue,
         };
-        found.insert(name.clone(), may);
+        found.insert(name.clone(), Reader { by, is_known });
     }
     ends.may_read = found;
 }

@@ -1,0 +1,102 @@
+//! Settings that code reads in a form, or a language, that no reader knows. A name in an example file
+//! that nothing uses, and one almost like it that the code writes and no file with settings has:
+//! that is enough to say which name the code asks for.
+
+use std::collections::BTreeSet;
+
+use super::example_file::at;
+use super::form::{Ends, Kind, Near, Need, Read, Set, SettingName};
+use super::names::near;
+use crate::client_server::server::packages::Packages;
+use crate::ends_files::may_hold_code;
+use crate::extract::resolver::directory_of;
+
+/// Words in a program that are longer than this hold no name of a setting.
+const MAX_LETTERS: usize = 80;
+
+pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
+    let is_example = |s: &&Set| matches!(s.kind, Kind::Example | Kind::EnvFile);
+    let in_example = |s: &&Set| is_example(s) || s.kind == Kind::ExampleComment;
+    let named = ends.sets.iter().filter(in_example);
+    let named: BTreeSet<&str> = named.map(|s| s.name.as_str()).collect();
+    let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
+    let unused: BTreeSet<&str> = ends
+        .sets
+        .iter()
+        .filter(is_example)
+        .filter(|s| !ends.used.contains(&s.name) && !read.contains(s.name.as_str()))
+        .map(|s| s.name.as_str())
+        .collect();
+    if unused.is_empty() {
+        return;
+    }
+    // The first part of names that the code puts together: `ACME_` and `ACME`.
+    let is_start = |word: &str| {
+        let mut all = unused.iter();
+        word.ends_with('_') || all.any(|n| n.strip_prefix(word).is_some_and(|n| n.starts_with('_')))
+    };
+    let mut looked_at: BTreeSet<&str> = BTreeSet::new();
+    let mut found: Vec<Read> = Vec::new();
+    for (path, text) in files.iter().filter(|(path, _)| is_of_the_app(path)) {
+        crate::ends_stop::look_now();
+        for (line, i) in text.lines().zip(1..) {
+            let start = line.trim_start();
+            if ["//", "#", "*", "/*", "--"]
+                .iter()
+                .any(|s| start.starts_with(s))
+            {
+                continue;
+            }
+            for word in names(line) {
+                if named.contains(word)
+                    || read.contains(word)
+                    || looked_at.contains(word)
+                    || is_start(word)
+                {
+                    continue;
+                }
+                looked_at.insert(word);
+                let is_like = |name: &&str| near(word, name).is_some_and(|n| n != Near::SameEnds);
+                if !unused.iter().any(is_like) {
+                    continue;
+                }
+                let Some(name) = SettingName::read(word) else {
+                    continue;
+                };
+                found.push(Read {
+                    name,
+                    need: Need::CanDoWithout,
+                    unit: packages.folder_of(path).to_string(),
+                    place: at(path, i),
+                });
+            }
+        }
+    }
+    ends.reads.extend(found);
+}
+
+/// Whether the file is code that runs with the app, and no example or tool beside it.
+fn is_of_the_app(path: &str) -> bool {
+    may_hold_code(path) && !super::compare::is_folder_beside(directory_of(path))
+}
+
+/// The words of a line in capitals with a `_` in them that it writes as the name of a setting: in
+/// quotes, or behind `env.`.
+fn names(line: &str) -> impl Iterator<Item = &str> {
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut from = 0;
+    std::iter::from_fn(move || loop {
+        let start = from + line[from..].find(is_part)?;
+        let end = line[start..].find(|c| !is_part(c));
+        let end = end.map_or(line.len(), |i| start + i);
+        from = end;
+        let (word, before, after) = (&line[start..end], &line[..start], &line[end..]);
+        let is_name = (5..=MAX_LETTERS).contains(&word.len())
+            && word[1..].contains('_')
+            && !word.bytes().any(|b| b.is_ascii_lowercase());
+        let is_quoted = before.ends_with(['"', '\'', '`']) && after.starts_with(['"', '\'', '`']);
+        if is_name && (is_quoted || before.ends_with("env.")) {
+            return Some(word);
+        }
+    })
+}

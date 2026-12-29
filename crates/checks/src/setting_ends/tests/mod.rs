@@ -12,6 +12,7 @@ mod python;
 mod review;
 mod second_review;
 mod silent;
+mod slips;
 mod third_review;
 mod values;
 

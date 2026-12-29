@@ -3,11 +3,11 @@
 //! What JavaScript and TypeScript set, their own reader finds. Other languages also write a name
 //! in small letters: `redis_uri`, `redis.uri` and `redis-uri` all read `REDIS_URI`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::example_file::{is_env_file, is_example};
 use super::form::{Ends, Kind, SettingName};
-use super::parts::Parts;
+use super::parts::{plain, Parts};
 use crate::client_server::server::packages::Packages;
 use crate::extract::resolver::directory_of;
 use crate::model_calls::skipped;
@@ -145,6 +145,33 @@ fn in_code(before: &str, after: &str, is_own: bool) -> Does {
     }
 }
 
+/// Whether the place that sets `word` in a file of settings has a value for it. `next` is the line
+/// below, where a list has the value of the name above.
+fn has_value(word: &str, before: &str, after: &str, next: &str) -> bool {
+    let behind = after.trim_start_matches(['"', '\'']).trim_start();
+    let Some(value) = behind.strip_prefix([':', '=']) else {
+        let named = before.trim_end_matches(['"', '\'', ' ']);
+        if named.ends_with(':') || named.ends_with("name =") {
+            let near = [after, next].map(str::to_ascii_lowercase);
+            let mut near = near.iter();
+            return near.any(|t| t.contains("value") || t.contains("from"));
+        }
+        return matches!(named.trim(), "ENV" | "setenv");
+    };
+    let value = value.trim().trim_matches(['"', '\'', ',']);
+    let hands_on = value
+        .strip_prefix('$')
+        .map(|v| v.trim_start_matches(['{', '(']))
+        .and_then(|v| v.strip_prefix(word))
+        .is_some_and(|v| !v.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
+    let small = value.to_ascii_lowercase();
+    // `${config:key}` and `config.key` hand on what a person fills in somewhere, `<your key>` is
+    // for a person too, and `{` starts what a list says about the name.
+    let is_filled_in = ["config.", "${config", "${user", "your", "<", "{"];
+    let is_filled_in = is_filled_in.iter().any(|start| small.starts_with(start));
+    !(value.is_empty() || hands_on || is_filled_in)
+}
+
 pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
     let described = files.iter().filter(|(path, _)| deploys(path));
     ends.described
@@ -163,17 +190,13 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         .map(|s| (s.place.file.as_str(), s.place.line, s.name.as_str()))
         .collect();
     let own = own_variables(files);
-    let mut elsewhere = BTreeSet::new();
+    let (mut elsewhere, mut valued) = (BTreeSet::new(), BTreeSet::new());
     let (mut used, mut used_by_tests) = (BTreeSet::new(), BTreeSet::new());
     let mut parts = Parts::default();
     for (path, text) in files {
         crate::ends_stop::look_now();
-        // A page tells a person about a setting, and does nothing with it.
-        let is_page = [".md", ".mdx", ".rst", ".txt", "PKG-INFO"]
-            .iter()
-            .any(|e| path.ends_with(e));
         let is_installed = directory_of(path).split('/').any(|f| f == "node_modules");
-        if is_page || is_installed || is_example(path) {
+        if is_page(path) || is_installed || is_example(path) {
             continue;
         }
         // A committed `.env` sets names and reads none, and a file of types only declares them.
@@ -181,7 +204,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
             may_set(path),
             !is_env_file(path) && !path.ends_with(".d.ts"),
         );
-        if uses && !skipped(path) {
+        if uses && !skipped(path) && !super::compare::is_folder_beside(directory_of(path)) {
             parts.read(text);
         }
         if uses && writes_small(path) {
@@ -199,7 +222,8 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         }
         // What a workflow sets is for its own steps, and no host of the app.
         let (is_workflow, is_code) = (path.starts_with(".github/"), has_reader(path));
-        for (line, at) in text.lines().zip(1..) {
+        let next = text.lines().skip(1).chain(std::iter::once(""));
+        for ((line, at), next) in text.lines().zip(1..).zip(next) {
             for (word, before, after) in words(line).filter(|(w, _, _)| wanted.contains(w)) {
                 let does = match (is_code, sets || path.ends_with(".ini")) {
                     (true, _) if written.contains(&(path.as_str(), at, word)) => Does::Nothing,
@@ -209,6 +233,9 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                 };
                 if sets && !is_workflow && matches!(does, Does::Sets | Does::Both) {
                     elsewhere.insert(word);
+                    if is_env_file(path) || has_value(word, before, after, next) {
+                        valued.insert(word);
+                    }
                 }
                 if uses && matches!(does, Does::Uses | Does::Both) {
                     match skipped(path) {
@@ -220,10 +247,16 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         }
     }
     let kept = |names: BTreeSet<&str>| names.into_iter().filter_map(SettingName::read).collect();
-    let put_together = wanted.iter().filter(|name| parts.may_be(name)).copied();
-    ends.put_together = kept(put_together.collect());
-    ends.any_name |= parts.any;
+    let beside: BTreeMap<&str, Vec<String>> = wanted
+        .iter()
+        .map(|name| (*name, parts.beside(name)))
+        .filter(|(_, beside)| !beside.is_empty())
+        .collect();
+    ends.any_name |= parts.of_words;
+    ends.put_together = kept(beside.keys().copied().collect());
+    ends.from_outside = kept(from_outside(files, beside));
     ends.elsewhere = kept(elsewhere);
+    ends.valued = kept(valued);
     // A setting for tests may well stand in the example.
     let is_for_tests = |name: &&str| name.split('_').any(|w| matches!(w, "CI" | "E2E" | "TEST"));
     let of_tests = used_by_tests
@@ -233,6 +266,40 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     used.extend(for_tests);
     ends.used_by_tests = kept(of_tests);
     ends.used = kept(used);
+}
+
+/// The names of which no file holds the other part. `beside` has those parts of each name.
+fn from_outside<'n>(
+    files: &[(String, String)],
+    mut beside: BTreeMap<&'n str, Vec<String>>,
+) -> BTreeSet<&'n str> {
+    for (path, text) in files {
+        if beside.is_empty() {
+            break;
+        }
+        crate::ends_stop::look_now();
+        if is_page(path) || is_example(path) {
+            continue;
+        }
+        let wanted: BTreeSet<&str> = beside.values().flatten().map(String::as_str).collect();
+        let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+        let longest = wanted.iter().map(|w| w.len()).max().unwrap_or(0);
+        let words = text.split(|c| !is_part(c));
+        let words = words.filter(|w| !w.is_empty() && w.len() <= 2 * longest);
+        let here: BTreeSet<String> = words
+            .map(plain)
+            .filter(|word| wanted.contains(word.as_str()))
+            .collect();
+        beside.retain(|_, parts| !parts.iter().any(|part| here.contains(part)));
+    }
+    beside.into_keys().collect()
+}
+
+/// A page tells a person about a setting, and does nothing with it.
+fn is_page(path: &str) -> bool {
+    [".md", ".mdx", ".rst", ".txt", "PKG-INFO"]
+        .iter()
+        .any(|end| path.ends_with(end))
 }
 
 /// Whether `code` reads a file with settings: `load(".env")`, `dotenv.parse(..)`.

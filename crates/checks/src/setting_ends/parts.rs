@@ -10,6 +10,8 @@ pub(super) struct Parts<'t> {
     ends: BTreeSet<&'t str>,
     /// Code writes a name in capitals and asks for that setting: `os.environ[key.upper()]`.
     pub(super) any: bool,
+    /// It puts the parts of a name together out of words that stand in several places.
+    pub(super) of_words: bool,
 }
 
 impl<'t> Parts<'t> {
@@ -22,7 +24,8 @@ impl<'t> Parts<'t> {
                     .any(|e| line.contains(e))
         });
         // Spring puts the parts of a name together out of a class.
-        self.any |= text.contains("@ConfigurationProperties") || text.contains("@ConfigMapping");
+        self.of_words |=
+            text.contains("@ConfigurationProperties") || text.contains("@ConfigMapping");
         let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
         let mut from = 0;
         while let Some(start) = text[from..].find(is_part).map(|i| from + i) {
@@ -42,10 +45,22 @@ impl<'t> Parts<'t> {
         }
     }
 
-    pub(super) fn may_be(&self, name: &str) -> bool {
-        self.starts.iter().any(|part| name.starts_with(part))
-            || self.ends.iter().any(|part| name.ends_with(part))
+    /// What the code has to put beside each part to ask for `name`, as [`plain`] writes it.
+    pub(super) fn beside(&self, name: &str) -> Vec<String> {
+        let starts = self
+            .starts
+            .iter()
+            .filter_map(|part| name.strip_prefix(part));
+        let ends = self.ends.iter().filter_map(|part| name.strip_suffix(part));
+        let whole = self.any.then_some(name);
+        starts.chain(ends).chain(whole).map(plain).collect()
     }
+}
+
+/// `db_port`, `db-port`, `dbPort` and `DB_PORT` are one.
+pub(super) fn plain(word: &str) -> String {
+    let word = word.chars().filter(char::is_ascii_alphanumeric);
+    word.map(|c| c.to_ascii_lowercase()).collect()
 }
 
 /// Whether something is put behind a word that ends with `_`: `"MAIL_" + key`, `f"MAIL_{key}"`,
@@ -56,6 +71,13 @@ fn goes_on(before: &str, after: &str) -> bool {
         return after.starts_with(['{', '$', '%', '*']);
     };
     let before = before.trim_end_matches(['"', '\'', '`', 'f', ' ']);
+    // It is taken away.
+    if ["replace(", "removeprefix(", "split("]
+        .iter()
+        .any(|call| before.ends_with(call))
+    {
+        return false;
+    }
     let is_named = [":", "=", "(", ".."]
         .iter()
         .any(|sign| before.ends_with(sign));

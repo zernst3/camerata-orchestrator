@@ -62,7 +62,11 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                 set_at: set.place.clone(),
                 kind: set.kind,
                 near,
-                may_read: ends.may_read.get(&set.name).copied(),
+                may_read: ends
+                    .may_read
+                    .get(&set.name)
+                    .filter(|may| may.is_known || !is_slip_behind(near, name, &set.name))
+                    .map(|may| may.by),
             }),
             Outcome::Missing(to_start) => found.missing.push(Missing {
                 name: (*name).clone(),
@@ -84,6 +88,13 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         }
     }
     found
+}
+
+/// Whether the wrong letter stands behind the first word. A package whose own word begins both names
+/// reads neither with a mistake in it; `MODAL_ID` beside `MODEL_ID` are the words of two.
+fn is_slip_behind(near: Near, read: &SettingName, set: &SettingName) -> bool {
+    let first = |name: &SettingName| name.as_str().split('_').next().map(str::to_string);
+    near == Near::Slip && first(read) == first(set)
 }
 
 /// Whether a tool sets the name everywhere the package reads it.
@@ -133,17 +144,25 @@ const BESIDE_THE_APP: [&str; 14] = [
 ];
 
 fn is_beside(place: &Place) -> bool {
-    let folders = directory_of(&place.file);
-    place.file.starts_with(".github/") || folders.split('/').any(|f| BESIDE_THE_APP.contains(&f))
+    place.file.starts_with(".github/") || is_folder_beside(directory_of(&place.file))
+}
+
+pub(super) fn is_folder_beside(folder: &str) -> bool {
+    folder.split('/').any(|f| BESIDE_THE_APP.contains(&f))
 }
 
 impl<'e> Look<'e> {
-    /// What an example names and nothing uses.
+    /// What an example names and nothing uses, not even code that puts the name together of parts
+    /// that stand in the files.
     fn unused_examples(&self) -> Vec<Set> {
         let is_example = |s: &&&Set| matches!(s.kind, Kind::Example | Kind::EnvFile);
         self.unused
             .iter()
             .filter(is_example)
+            .filter(|s| {
+                let ends = self.ends;
+                !ends.put_together.contains(&s.name) || ends.from_outside.contains(&s.name)
+            })
             .map(|s| (*s).clone())
             .collect()
     }
@@ -203,12 +222,13 @@ impl<'e> Look<'e> {
     }
 
     fn judge(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
-        if self.examples.contains(&(unit, name)) || self.deployed.contains(&(unit, name)) {
+        if self.examples.contains(&(unit, name)) {
             return Outcome::Agree;
         }
         if is_given(reads) {
             return Outcome::Given;
         }
+        let is_deployed = self.deployed.contains(&(unit, name));
         let by_code = self.set_by_code.contains(name);
         let need = reads.iter().map(|r| r.need).max();
         let need = need.unwrap_or(Need::CanDoWithout);
@@ -216,7 +236,7 @@ impl<'e> Look<'e> {
         let partner = self.partner(unit, name);
         let partner = partner.filter(|(n, _, _)| *n != Near::SameEnds || need >= Need::Needed);
         let Some((near, set, is_only)) = partner else {
-            return if by_code {
+            return if by_code || is_deployed {
                 Outcome::Agree
             } else {
                 self.without_partner(unit, name, reads)
@@ -224,11 +244,15 @@ impl<'e> Look<'e> {
         };
         let doubt = if !is_only {
             Some(Why::SimilarName)
+        } else if near == Near::Slip {
+            // Whatever else sets the right name, the example has a mistake in it, and no part that is
+            // not read asks for that one.
+            None
+        } else if by_code || self.ends.valued.contains(name) {
+            Some(Why::SetElsewhere)
         } else if !self.files_whole {
             Some(Why::ListCutOff)
-        } else if by_code || self.ends.elsewhere.contains(name) {
-            Some(Why::SetElsewhere)
-        } else if self.ends.any_name || self.ends.put_together.contains(&set.name) {
+        } else if self.ends.any_name || self.may_be_made(name, &set.name) {
             Some(Why::NamesHidden)
         } else {
             None
@@ -237,6 +261,15 @@ impl<'e> Look<'e> {
             Some(why) => Outcome::Not(why, Some(set)),
             None => Outcome::Other(near, set),
         }
+    }
+
+    /// Whether code that puts names together may ask for `other`, which the example names. It may
+    /// not when the part it would need stands nowhere, and `other` is no longer than what is read:
+    /// `MAIL_HOSTS` beside `MAIL_HOST`. A longer one may be made of what a person types in.
+    fn may_be_made(&self, name: &SettingName, other: &SettingName) -> bool {
+        let words = |name: &SettingName| name.as_str().split('_').count();
+        self.ends.put_together.contains(other)
+            && !(words(name) == words(other) && self.ends.from_outside.contains(other))
     }
 
     /// Nothing sets the name, and no example file names one like it.

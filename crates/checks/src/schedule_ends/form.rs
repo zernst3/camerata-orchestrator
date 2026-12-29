@@ -6,6 +6,8 @@ use crate::client_server::server::{BasePath, Methods};
 use crate::client_server::Place;
 use crate::ends_notes::{grouped, Note};
 
+use super::starts::{Start, Starts, Time};
+
 /// A written address: its path alone. The query and the fragment may hold a key, so they are
 /// dropped while reading.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +55,9 @@ impl Address {
 pub enum Target {
     /// The app in this folder, empty for the top of the repository.
     App(String),
+    /// An address behind a host, or behind a setting that holds one. It is the only app of the
+    /// repository when a route has the address or one almost like it.
+    Perhaps { is_written: bool },
     /// A host or a setting that nothing ties to an app of the repository.
     NotProven,
 }
@@ -176,6 +181,10 @@ pub struct Ends {
     /// The ending that the host asks for in front of the app in a folder.
     pub host_endings: Vec<(String, Ending)>,
     pub not_read: Vec<NotRead>,
+    /// What schedules start by a name.
+    pub starts: Vec<Start>,
+    /// The times that could be read.
+    pub times: Vec<Time>,
 }
 
 /// Why something is not compared.
@@ -207,6 +216,12 @@ pub enum Why {
     MadeInBuild,
     PageAnswersToo,
     MoreThanOneFits,
+    NameNotShown,
+    MadeWhileItRuns,
+    NotLookedAt,
+    MayBeOfAPackage,
+    MayBeRegistered,
+    OtherProgram,
 }
 
 impl Why {
@@ -244,6 +259,12 @@ impl Why {
             Why::MoreThanOneFits => {
                 "more than one route fits the address, and one of them doesn't take the method"
             }
+            Why::NameNotShown => "the file doesn't show the name of what the schedule starts",
+            Why::MadeWhileItRuns => "what the schedule starts may be made while it runs",
+            Why::NotLookedAt => "tests and built files are not among the files that are looked at",
+            Why::MayBeOfAPackage => "an installed package may bring the command",
+            Why::MayBeRegistered => "the code may give tasks a name in a way that is not followed",
+            Why::OtherProgram => "the task may belong to a program outside this repo",
             Why::MayAnswerFirst => "code in front of the routes may answer the address first",
         }
     }
@@ -336,12 +357,15 @@ pub struct Comparison {
     /// page that may answer instead.
     pub beside: Vec<NotCompared>,
     pub not_read: Vec<NotRead>,
+    /// What schedules start by a name, and the times.
+    pub starts: Starts,
 }
 
 impl Comparison {
     /// What could not be said, one line for each cause.
     pub fn notes(&self) -> Vec<Note> {
         let calls = self.not_compared.iter().chain(&self.beside);
+        let calls = calls.chain(&self.starts.not_compared);
         let calls = calls.map(|n| {
             (
                 n.why.words(),

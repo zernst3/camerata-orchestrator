@@ -30,24 +30,10 @@ pub(super) fn read(files: &[(String, String)]) -> Ends {
                     why: Why::WrittenInCode,
                 });
             }
-            _ if schedules_unread(path, text) => ends.not_read.push(NotRead {
-                place: Place::top(path),
-                why: Why::FormNotRead,
-            }),
             _ => {}
         }
     }
     ends
-}
-
-/// Whether the file calls addresses by the clock in a form no reader knows yet: a workflow of
-/// GitHub, or `pg_cron` in SQL.
-fn schedules_unread(path: &str, text: &str) -> bool {
-    let holds = |signs: &[&str]| signs.iter().all(|s| text.contains(s));
-    if path.contains(".github/workflows/") {
-        return holds(&["cron:", "http"]);
-    }
-    path.ends_with(".sql") && holds(&["cron.schedule", "http"])
 }
 
 fn settings(path: &str, text: &str, ends: &mut Ends) {

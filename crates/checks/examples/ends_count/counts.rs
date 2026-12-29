@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
-use camerata_checks::ends_files::{is_env_file, may_hold_code, may_name_something};
+use camerata_checks::ends_files::{may_hold_code, may_name_something};
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::message_ends::{self, Like, Outcome, Reason, Side};
 use camerata_checks::stored_ends::form::{Act, NotCounted};
@@ -188,13 +188,21 @@ fn settings(view: &RepoView<'_>, folder: &Folder) -> Counts {
 
 fn schedules(view: &RepoView<'_>, folder: &Folder) -> Counts {
     let ends = schedule_ends::read(view);
-    let whole = folder.not_given.iter().all(|(path, _)| is_env_file(path));
+    let mut missing = folder.not_given.iter().map(|(path, _)| path);
+    let whole = !missing.any(|path| schedule_ends::may_hold_an_end(path));
     let found = schedule_ends::compare::compare(&ends, whole);
     let routes = ends.apps.iter().map(|app| app.routes.len()).sum();
     let mut counts = Counts {
-        sides: BTreeMap::from([("calls", ends.calls.len()), ("routes", routes)]),
-        basis: "Each scheduled call counts once.",
-        agree: found.agree,
+        sides: BTreeMap::from([
+            ("calls", ends.calls.len()),
+            ("routes", routes),
+            ("starts by name", ends.starts.len()),
+            ("times", found.starts.times),
+        ]),
+        basis:
+            "Each scheduled call, each thing started by its name, and each wrong time counts once.",
+        agree: found.agree + found.starts.agree,
+        no_other_end: found.starts.elsewhere,
         ..Counts::default()
     };
     for difference in &found.differences {
@@ -203,8 +211,15 @@ fn schedules(view: &RepoView<'_>, folder: &Folder) -> Counts {
     for open in &found.not_compared {
         counts.open(open.why.words());
     }
-    counts.lines(found.lines().into_iter().skip(1), found.differences.len());
-    add_missing(&mut counts, folder, |path| !is_env_file(path));
+    for open in &found.starts.not_compared {
+        counts.open(open.why.words());
+    }
+    for _ in 0..found.starts.rows() {
+        counts.difference(false);
+    }
+    let rows = found.differences.len() + found.starts.rows();
+    counts.lines(found.lines().into_iter().skip(1), rows);
+    add_missing(&mut counts, folder, schedule_ends::may_hold_an_end);
     counts
 }
 

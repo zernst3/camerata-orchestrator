@@ -8,7 +8,8 @@ impl Comparison {
     /// should know. Empty when the repository has no schedule.
     pub fn lines(&self) -> Vec<String> {
         let notes = self.notes();
-        if self.calls == 0 && notes.is_empty() {
+        let of_starts = self.starts.numbers();
+        if self.calls == 0 && notes.is_empty() && of_starts.is_empty() {
             return Vec::new();
         }
         let numbers = format!(
@@ -19,10 +20,12 @@ impl Comparison {
             self.differences.len(),
             self.not_compared.len(),
         );
+        let numbers = numbers + &of_starts;
         let differences = self.differences.iter().map(sentence);
         let notes = notes.iter().map(crate::ends_notes::Note::line);
         std::iter::once(numbers)
             .chain(differences)
+            .chain(self.starts.sentences())
             .chain(notes)
             .collect()
     }
