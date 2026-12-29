@@ -1043,6 +1043,8 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_NAMED_FAULT_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_RULE_BY_ITSELF_CAPTURE,
+    // Whether the place of a question from an earlier inspection is known or a guess.
+    crate::app_server::earlier::PLACE_CAPTURE,
     // The note on a place unfolded from a ruled-out row: it names the host row's key.
     crate::report_export::unfold::UNFOLDED_FROM_CAPTURE,
     // The convention model's departure rows name the option of the place they stand for.

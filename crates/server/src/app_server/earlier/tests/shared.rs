@@ -232,3 +232,101 @@ fn a_call_settles_only_the_row_that_is_about_it() {
         }
     }
 }
+
+/// Where the row stands now, and whether its place is a guess.
+fn place_of(f: &Finding, files: &[(&str, &str)], calls: Vec<Entry>) -> (String, usize, bool) {
+    let found = place::places(&of_files(files), vec![f.clone()], Some(&compared(calls))).pop();
+    let (there, _) = found.unwrap();
+    let is_a_guess = is_a_guess(&there);
+    (there.path, there.line, is_a_guess)
+}
+
+/// The place of a row is known on its own line, in its own file or in another one, and at the only call
+/// that it can be. In any other case it is a guess.
+#[test]
+fn a_place_that_nobody_can_tell_is_a_guess() {
+    let own = || Some(Base::SameOrigin);
+    let call = |path: &str, line: usize| entry_in(path, own(), line, "POST", REMIND);
+    let f = row_at(API, 1, "api.post(`/api/orders/${id}/remind`);");
+    let line = f.snippet.as_str();
+    let (page, anew) = ("export const page = 1;\n", "api.post(paths.remind);\n");
+    let at = |path: &str, is_a_guess: bool| (path.to_string(), 1, is_a_guess);
+    let two = || vec![call(NEW, 1), call(OTHER, 1)];
+    let stays = place_of(
+        &f,
+        &[(API, line), (NEW, anew)],
+        vec![call(API, 1), call(NEW, 1)],
+    );
+    assert_eq!(stays, at(API, false));
+    let moved = [(API, page), (NEW, anew), (OTHER, line)];
+    assert_eq!(place_of(&f, &moved, two()), at(OTHER, false));
+    let one = place_of(&f, &[(API, page), (NEW, anew)], vec![call(NEW, 1)]);
+    assert_eq!(one, at(NEW, false));
+
+    let both_anew = [(API, page), (NEW, anew), (OTHER, anew)];
+    assert_eq!(place_of(&f, &both_anew, two()), at(NEW, true));
+    let hidden = || hidden(call(NEW, 1));
+    assert_eq!(
+        place_of(&f, &[(API, page), (NEW, anew)], vec![hidden()]),
+        at(API, true)
+    );
+    let beside = [(API, anew), (NEW, anew)];
+    assert_eq!(
+        place_of(&f, &beside, vec![call(API, 1), hidden()]),
+        at(API, true)
+    );
+}
+
+/// A guess stays one, whatever the next rescans read: also when a call stands on its line and when the
+/// changed files have none. A question that was saved before places were noted counts as a guess.
+#[test]
+fn nothing_but_a_full_inspection_settles_a_guess() {
+    let call = entry_in(API, Some(Base::SameOrigin), 1, "POST", REMIND);
+    let line = "api.post(`/api/orders/${id}/remind`);";
+    let mut guess = as_question(row_at(API, 1, line));
+    assert!(!is_a_guess(&guess));
+    mark_as_a_guess(&mut guess);
+    assert_eq!(as_question(guess.clone()), guess);
+    let mut of_before = guess.clone();
+    of_before.captures.remove(PLACE_CAPTURE);
+    let settled = |f: &Finding, files: &[(&str, &str)], calls: Vec<Entry>| {
+        let lists = compared(
+            calls
+                .into_iter()
+                .chain([entry(None, 1, "POST", REMIND)])
+                .collect(),
+        );
+        let earlier = of_files(files);
+        let (there, own) = place::places(&earlier, vec![f.clone()], Some(&lists))
+            .pop()
+            .unwrap();
+        assert_eq!(is_a_guess(&there), is_a_guess(f));
+        let now = Compared::of(&lists).unwrap();
+        // The same when its own file didn't change.
+        let stayed = place::own_call(&earlier, f, Some(&lists));
+        now.has_settled(&there, own) || now.has_settled(f, stayed)
+    };
+    let known = as_question(row_at(API, 1, line));
+    assert!(settled(&known, &[(API, line)], vec![call.clone()]));
+    for f in [&guess, &of_before] {
+        assert!(!settled(f, &[(API, line)], vec![call.clone()]));
+        assert!(!settled(f, &[(API, "export const page = 1;\n")], vec![]));
+    }
+}
+
+/// Two rows at one place become one, and a question goes when the rescan has a row of its own there. What
+/// is left keeps the note.
+#[test]
+fn the_note_of_a_guess_is_not_lost_with_its_row() {
+    let known = as_question(row(SAYS));
+    let mut guess = known.clone();
+    mark_as_a_guess(&mut guess);
+    let mut rows = vec![known.clone(), guess.clone()];
+    leave_one_of_each(&mut rows);
+    assert_eq!(rows, [guess.clone()]);
+    for (asked, is_guess) in [(&known, false), (&guess, true)] {
+        let mut found = [row(SAYS)];
+        assert!(is_found_again(asked, &mut found));
+        assert_eq!(is_a_guess(&found[0]), is_guess);
+    }
+}

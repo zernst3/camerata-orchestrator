@@ -253,6 +253,24 @@ does the row when a further rescan comes.
   In any other case the question stays where the search put it (choice made: rather one too many). The lists
   have to be whole also when a call with the address is still in the file, because that one can be the second
   call, and the call of the row can be in the part that nobody listed.
+- **A place can be a guess, and then it stays one.** The question can stand at another call than its own, and
+  it quotes that line from then on. The next rescan would take that call for its own. Its lists also hold only
+  the files that changed since, so the call that nobody could compare isn't in them. So every question has a
+  note with it, `earlier-place`, which says `known` or `guess` (`earlier.rs`, `PLACE_CAPTURE`). Known is the
+  place of a row only when one of these holds:
+  - Its call still stands in its file on the line that the row quotes, and that line shows the address.
+  - The row stands on a line that is the quoted one, also in another file.
+  - Every call that it can be was compared, and the lists have exactly one call with the method and the
+    address.
+  - The file was not read this time, so nobody looked.
+
+  In any other case it is a guess. No later rescan makes it known, settles it or drops it, also when the
+  changed files hold no such call any more. **Only a full inspection settles it** (choice made: rather one too
+  many). When two questions become one, or the rescan finds a difference of its own at that place, the row that
+  is left takes the note over. The note is in no client file and changes no count.
+- **An inspection that was saved before the note existed** still reads. A row of a full inspection is no
+  question yet, and its place is known. A question that an earlier rescan made has no note, and nobody can say
+  where its call went. It counts as a guess and stays until the next full inspection.
 - **The rescan found the same difference itself.** Then its own row says it, and nobody is asked.
 - **Every file was read again.** Then the comparison has seen all the code, and no earlier row is needed.
 
@@ -343,7 +361,15 @@ group, so no decision moves.
       one can settle the row of the lost one when it fits. A full inspection with such a list misses the
       difference too.
     - When a file has the quoted line twice, word for word, and the call of the row goes to another file,
-      the line that is left counts as its own and can settle it.
+      the line that is left counts as its own and can settle it. Two functions can both have
+      `await api.post("/api/orders", {`, for example. It takes three changes in one commit: one of them moves,
+      its names aren't shown there, and the server's file is touched. When the address is on a line of its own,
+      two calls quote the same `api.post(`, and the second one can settle the row one rescan later.
+    - One question more when the address is on a line of its own. The quoted `api.post(` doesn't show the
+      address, so every call with the address counts. When the server is mended and another changed file has a
+      call with an address that isn't shown, the question stays.
+    - One question more when the call was written anew, another call has the address and the server is mended in
+      a later commit. The place is a guess then, so the question stays until the next full inspection.
     - A question can stand at a call that doesn't have the problem. When the call went to a new file and
       another changed file has a call with the same address, the file name decides, also when the line in the
       new file still reads the name. A call that reads the names of the row should come first.
