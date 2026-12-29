@@ -127,6 +127,7 @@ fn a_name_that_only_partly_stands_for_a_search_answers_nothing() {
             "const N = use({ a: /a/ });\nfunction f(q) { N.a.exec(q); } // <-",
             "const N = { a: /a/ };\nfunction f(q) { M.N.a.exec(q); } // <-",
             "let N = { a: /a/ };\nfor (N of [cp]) {}\nfunction f(q) { N.a.exec(q); } // <-",
+            "const N = { a: /a/, get a() { return cp; } };\nfunction f(q) { N.a.exec(q); } // <-",
             "const a = cp;\nconst N = { a: /a/, a };\nfunction f(q) { N.a.exec(q); } // <-",
             "const Database = require('better-sqlite3');\nlet db = new Database('a');\nfor (db of [cp]) {}\nfunction f(q) { db.exec(q); } // <-",
             // The other call on the line is a command under a name that does not say so.
