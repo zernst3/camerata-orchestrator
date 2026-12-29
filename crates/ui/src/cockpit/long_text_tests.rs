@@ -72,7 +72,7 @@ async fn a_long_text_opens_closes_and_starts_closed_for_the_next_one() {
 }
 
 #[tokio::test]
-#[serial_test::serial(clipboard)]
+#[serial_test::serial(process_env)]
 async fn copy_takes_the_whole_text_while_it_is_closed() {
     let mut page = Mounted::mount_app(two_texts);
     let platform = dialog();
