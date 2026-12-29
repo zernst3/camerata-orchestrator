@@ -1356,6 +1356,14 @@ pub(super) fn apply_severity_ceiling_rule_inner(
     if own_rule.is_some() && is_a_harm && mentions_open_redirect(&text) && f.severity == "high" {
         return f;
     }
+    let redirect_target = if own_rule.is_some()
+        && is_a_harm
+        && severity_rank(&f.severity) > severity_rank("medium")
+    {
+        "high"
+    } else {
+        redirect_target
+    };
 
     let hides_a_worse_effect = severity_rank(&f.severity) > severity_rank(redirect_target)
         && mentions_worse_effect_than_a_redirect(&text);
