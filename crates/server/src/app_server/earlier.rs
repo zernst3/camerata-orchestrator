@@ -5,8 +5,8 @@
 //! other: the server gets the address, and the file of the call stays as it was. So an earlier row is
 //! no claim any more and doesn't go away either. It becomes a question that says where it comes from
 //! ([`add`]). It goes when no file holds the call any more ([`place`]) and when the rescan compared the
-//! call itself ([`Compared`]): then it fits, or the difference has a row of its own. And it goes with a
-//! full inspection.
+//! call itself ([`Compared`]): then it fits, or the difference has a row of its own. Another call with the
+//! same address settles nothing ([`Own`]). And it goes with a full inspection.
 //!
 //! Only the rows that the comparison made are meant. A problem that a review agent wrote under the rule
 //! is carried on like any other one.
@@ -26,6 +26,7 @@ use crate::two_ends::in_scan::{InScan, Inspected};
 use super::pair;
 use super::rows::asking_title;
 use super::stage::RULE;
+use place::Own;
 
 /// What the explanation of such a row begins with.
 const FOUND_THEN: &str = "An earlier inspection compared the app with its server and found this:";
@@ -129,14 +130,20 @@ impl<'a> Compared<'a> {
     /// Whether this rescan compared the call that `f` names with the server that it names: the list of
     /// its file has a call with the same method and address, none of these is open, and each was held
     /// against that server. Where a setting names the server, the calls show which one it is, and with
-    /// fewer files read they can show another one.
-    fn has_settled(&self, f: &Finding) -> bool {
+    /// fewer files read they can show another one. When nobody can say which of the calls with the address
+    /// is the one of `f`, this holds for those in the other files too.
+    fn has_settled(&self, f: &Finding, own: Own) -> bool {
         let (Some((method, address)), Some(server)) = (called_by(f), server_of(f)) else {
             return false;
         };
         let list = self.lists.repos.get(&f.repo).and_then(Saved::read);
         let calls = list.into_iter().flat_map(calls_of);
-        let same = calls.filter(|call| call.place.path == f.path && is_call(call, method, address));
+        let same: Vec<&Call> = calls.filter(|c| is_call(c, method, address)).collect();
+        let is_beside_it = |call: &&&Call| call.place.path == f.path;
+        let mut can_be_its_own = same.iter().filter(|call| match own {
+            Own::Here => is_beside_it(call),
+            Own::AnyOfThem | Own::NotShown => true,
+        });
         let is_open = |place: &Place| {
             self.open
                 .iter()
@@ -148,9 +155,9 @@ impl<'a> Compared<'a> {
                 .filter(|held| held.repo == f.repo && held.place == *place)
                 .all(|held| held.server.as_deref() == Some(server))
         };
-        let mut same = same.peekable();
-        same.peek().is_some()
-            && same.all(|call| !is_open(&call.place) && is_the_server(&call.place))
+        own != Own::NotShown
+            && same.iter().any(|call| is_beside_it(&call))
+            && can_be_its_own.all(|call| !is_open(&call.place) && is_the_server(&call.place))
     }
 }
 
@@ -214,13 +221,21 @@ pub(crate) fn add(earlier: Vec<Earlier>, now: Option<&AppServer>, scan: &mut InS
         return 0;
     }
     let compared = now.and_then(Compared::of);
-    let is_settled = |f: &Finding| compared.as_ref().is_some_and(|now| now.has_settled(f));
+    let is_settled = |(f, own): &(Finding, Own)| {
+        compared
+            .as_ref()
+            .is_some_and(|now| now.has_settled(f, *own))
+    };
     let mut added = 0;
     for mut earlier in earlier {
         let looked_for = std::mem::take(&mut earlier.to_look_for);
         let found = place::places(&earlier, looked_for, now);
-        let rows = std::mem::take(&mut earlier.rows).into_iter().chain(found);
-        let mut rows: Vec<Finding> = rows.filter(|f| !is_settled(f)).map(as_question).collect();
+        let stayed = std::mem::take(&mut earlier.rows).into_iter().map(|f| {
+            let own = place::own_call(&earlier, &f, now);
+            (f, own)
+        });
+        let rows = stayed.chain(found).filter(|row| !is_settled(row));
+        let mut rows: Vec<Finding> = rows.map(|(f, _)| as_question(f)).collect();
         rows.retain(|f| !is_found_again(f, scan.findings));
         leave_one_of_each(&mut rows);
         added += rows.len();

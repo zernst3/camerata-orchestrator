@@ -84,7 +84,8 @@ impl StandIn {
     /// And that lists each `api.post("/address")` as a call of the app and each
     /// `app.post("/address")` as an address of its server. A call goes to the app's own server or, with
     /// `API_URL` on its line, to the one that this setting names. The names in `({ due })` are what the
-    /// call reads and what the server gives. The address of `api.post(address())` is not shown.
+    /// call reads and what the server gives. The address of `api.post(address())` is not shown. A call with
+    /// `.then(give)` gives the whole answer on, so not all names that the app reads are shown.
     pub(crate) fn and_listing_both_ends(mut self) -> Self {
         self.lists_both_ends = true;
         self
@@ -115,7 +116,8 @@ impl StandIn {
                         .and_then(|(_, n)| n.split_once(" })"));
                     let names: Vec<_> = names.map_or(vec![], |(n, _)| n.split(", ").collect());
                     let none = serde_json::json!({"names": [], "all": true});
-                    let names = serde_json::json!({"names": names, "all": true});
+                    let all = !line.contains(".then(give)");
+                    let names = serde_json::json!({"names": names, "all": all});
                     let base = match line.contains("API_URL") {
                         true => serde_json::json!({"setting": "API_URL"}),
                         false => serde_json::json!("same_origin"),

@@ -175,3 +175,60 @@ fn each_line_that_reads_a_name_keeps_a_place_of_its_own() {
     let found = all_placed(&rows, &files, None);
     assert_eq!(lines(&found), [("src/page.ts", 1), (NEW, 2)]);
 }
+
+/// Another call with the same address was compared and fits. It settles the row only when its own call
+/// is that one for sure, or when every call that it can be was compared.
+#[test]
+fn a_call_settles_only_the_row_that_is_about_it() {
+    let own = || Some(Base::SameOrigin);
+    let call = |path: &str, line: usize| entry_in(path, own(), line, "POST", REMIND);
+    let open = |path: &str| {
+        let mut entry = call(path, 1);
+        if let Entry::Call(call) = &mut entry {
+            let all = false;
+            let names = Vec::new();
+            call.reads = Shown::Shown(Fields { names, all });
+        }
+        entry
+    };
+    let f = row_at(API, 1, "api.post(`/api/orders/${id}/remind`);");
+    let settled = |files: &[(&str, &str)], calls: Vec<Entry>, is_whole: bool| {
+        let calls = calls.into_iter().chain([entry(None, 1, "POST", REMIND)]);
+        let mut lists = compared(calls.collect());
+        let Some(Saved::Read(list)) = lists.repos.get_mut("acme/app") else {
+            unreachable!()
+        };
+        list.gaps.extend((!is_whole).then(|| Gap {
+            part: "src".to_string(),
+            reason: "it was not reviewed".to_string(),
+            only_calls: false,
+        }));
+        let earlier = of_files(files);
+        let mut found = place::places(&earlier, vec![f.clone()], Some(&lists));
+        let (there, own) = found.pop().unwrap();
+        Compared::of(&lists).unwrap().has_settled(&there, own)
+    };
+    let new = (NEW, "send(1);\n");
+    // Its line is still there. No other call and no list says anything of it.
+    let same = [(API, f.snippet.as_str()), new];
+    for (other, is_whole) in [
+        (call(NEW, 1), true),
+        (open(NEW), true),
+        (hidden(call(NEW, 1)), true),
+        (call(NEW, 1), false),
+    ] {
+        assert!(settled(&same, vec![call(API, 1), other], is_whole));
+    }
+    // Its line was written anew, so its call can be any of them.
+    let anew = [(API, "api.post(`/api/orders/${id}/remind`, {});\n"), new];
+    for files in [anew, [(API, "api.post(paths.remind);\n"), new]] {
+        assert!(settled(&files, vec![call(API, 1), call(NEW, 1)], true));
+        for (other, is_whole) in [
+            (open(NEW), true),
+            (hidden(call(NEW, 1)), true),
+            (call(NEW, 1), false),
+        ] {
+            assert!(!settled(&files, vec![call(API, 1), other], is_whole));
+        }
+    }
+}
