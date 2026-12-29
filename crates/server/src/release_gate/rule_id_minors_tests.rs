@@ -381,6 +381,7 @@ fn a_reviewer_edited_category_never_leaves_the_rule_clean_in_its_own_area() {
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     };
     let reviewed = apply_overlay(&sealed, &[], &[edit], &[]);
     let json = build_report_json(&reviewed, Some(&corpus), &client_options());

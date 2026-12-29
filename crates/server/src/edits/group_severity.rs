@@ -7,6 +7,10 @@
 //! The request names the rows as its sender saw them. The rows a group decision leaves alone stay
 //! out here too (held, merged, a critical, high or unsure row of a rule or an area, and one that is
 //! an outlier of its group). A row that was decided is covered: its decision stays.
+//!
+//! Each edit also names the group ([`Edit::group_node`]): a later decision on that same group goes on
+//! top of the severity (`release_gate::holds::kept_out_for_node`). The severity then cannot be taken
+//! back from under the decision when a row would be critical or high again ([`decided_since`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +22,7 @@ use camerata_api_types::edits::{
 };
 use camerata_rules::RuleSet;
 
-use super::routes::{draft_for, rows_of};
+use super::routes::{draft_for, overlay_with, rows_of};
 use super::{EditCtx, EditStoreError};
 use crate::onboard::Finding;
 use crate::release_gate::{holds, needs_decision};
@@ -41,6 +45,9 @@ pub(crate) enum Refused {
     NotForARule,
     /// The rows are not as the sender saw them, each with what it is now.
     Changed(Vec<String>),
+    /// These rows were decided with their group after their severity was set, and would be critical
+    /// or high without it: nobody decided them like that.
+    DecidedSince(Vec<String>),
     Store(EditStoreError),
 }
 
@@ -80,6 +87,11 @@ impl Refused {
                 StatusCode::CONFLICT,
                 "group_changed",
                 group_changed_words(rows),
+            ),
+            Self::DecidedSince(rows) => (
+                StatusCode::CONFLICT,
+                "decided_since",
+                decided_since_words(rows),
             ),
             Self::Store(e) => (super::routes::status_of(e), e.code(), e.to_string()),
         }
@@ -164,7 +176,7 @@ pub(crate) async fn set(
         run_id: &latest.id,
         now,
     };
-    match state.edits.record_together(id, drafts, ctx) {
+    match state.edits.record_together(id, node, drafts, ctx) {
         Ok(edits) => Ok(GroupSeverityRecorded {
             group: edits[0].group.clone().unwrap_or_default(),
             edits,
@@ -181,8 +193,13 @@ pub(crate) fn take_back(
     id: &str,
     group: &str,
     now: &str,
-) -> Result<EditGroupDiscarded, EditStoreError> {
-    let edits = state.edits.discard_together(id, group, now)?;
+) -> Result<EditGroupDiscarded, Refused> {
+    let rows = decided_since(state, id, |e| e.group.as_deref() == Some(group), now);
+    if !rows.is_empty() {
+        return Err(Refused::DecidedSince(rows));
+    }
+    let edits = state.edits.discard_together(id, group, now);
+    let edits = edits.map_err(Refused::Store)?;
     let live = newest_edits(&state.edits.active(id));
     let latest = state.inspections.latest(id);
     let review = latest.and_then(|l| crate::kept_review::review(state, id, &l.id));
@@ -200,6 +217,60 @@ pub(crate) fn take_back(
         edits,
         edited_since,
     })
+}
+
+/// The rows (`src/a.rs:10 is high`) that were decided with their group while one of the `leaving`
+/// severity edits showed them less severe, and would be critical or high without it. The decision
+/// would then stand on a row nobody saw like that, so it has to be undone first.
+pub(crate) fn decided_since(
+    state: &AppState,
+    id: &str,
+    leaving: impl Fn(&Edit) -> bool,
+    now: &str,
+) -> Vec<String> {
+    let mut edits = state.edits.list(id);
+    let mut keys = BTreeSet::new();
+    for e in edits.iter_mut().filter(|e| e.is_active()) {
+        if e.field == EditField::Severity && e.group_node.is_some() && leaving(e) {
+            e.discarded_at = Some(now.to_string());
+            keys.insert(e.key.clone());
+        }
+    }
+    let Some(latest) = state.inspections.latest(id).filter(|_| !keys.is_empty()) else {
+        return Vec::new();
+    };
+    let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
+        return Vec::new();
+    };
+    let of_a_group = |key: &String| {
+        let record = review.reviewed().record_in_force(key);
+        record.is_some_and(|d| d.inherited_from.is_some())
+    };
+    if !keys.iter().any(of_a_group) {
+        return Vec::new();
+    }
+    // The review as it would be without them, read by the gate's own rule.
+    let corpus = review.corpus();
+    let without = overlay_with(state, id, &latest.id, review.sealed(), corpus, &edits);
+    let rows = without.report().findings.iter();
+    rows.filter(|f| keys.contains(&f.site_key))
+        .filter(|f| needs_decision::group_decision_came_before_the_raise(f, &without))
+        .map(|f| format!("{} is {}", place(f), f.severity))
+        .collect()
+}
+
+/// What the person reads when a severity cannot be taken back: which rows, and what to undo first.
+fn decided_since_words(rows: &[String]) -> String {
+    const NAMED: usize = 5;
+    let more = match rows.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(", and {n} more"),
+    };
+    let named = rows[..rows.len().min(NAMED)].join(", ");
+    format!(
+        "The severity stays: the group was decided after it was set. Without it {named}{more} \
+         again, and nobody decided that. Undo the decision on the group first, then the severity."
+    )
 }
 
 /// The newest severity edit of each row, by its key.

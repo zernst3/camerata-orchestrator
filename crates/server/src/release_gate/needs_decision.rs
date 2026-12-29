@@ -34,7 +34,8 @@
 //! bounds ([`crate::severity_bounds::settle`]): the reviewer was shown a lower severity then.
 //!
 //! A row already decided in person is kept out of a later group decision ([`super::holds`]), so a
-//! group decision cannot overwrite it.
+//! group decision cannot overwrite it. The one exception overwrites nothing: a severity set on a group
+//! stays on its rows under a decision on that same group ([`severity_set_on`]).
 
 use super::evidence::ReviewerDecisions;
 use super::Problem;
@@ -118,9 +119,21 @@ pub(crate) fn decided_alone(f: &Finding, reviewed: &ReviewedReport) -> bool {
     }
 }
 
+/// The group whose decision covers `f` although it is [`decided_alone`]: the severity in force on the
+/// row is its only decision of its own, and it was set on that group for several rows at once. The
+/// owner sets a group to medium and then confirms that same group: both are about all of its rows.
+/// `None` for a severity set on the row itself and for a row with a record of its own.
+pub(crate) fn severity_set_on<'a>(f: &Finding, reviewed: &'a ReviewedReport) -> Option<&'a str> {
+    let own_record = match reviewed.record_in_force(&f.site_key) {
+        Some(record) => record.inherited_from.is_none(),
+        None => reviewed.has_decision(f),
+    };
+    reviewed.severity_group(&f.site_key).filter(|_| !own_record)
+}
+
 /// Whether the row has a group decision that does not count because it was made before the row was
 /// raised to critical or high ([`crate::severity_bounds::settle::raised_after`]).
-fn group_decision_came_before_the_raise(f: &Finding, reviewed: &ReviewedReport) -> bool {
+pub(crate) fn group_decision_came_before_the_raise(f: &Finding, reviewed: &ReviewedReport) -> bool {
     reviewed.record_in_force(&f.site_key).is_some_and(|r| {
         r.inherited_from.is_some() && crate::severity_bounds::settle::raised_after(f, &r.decided_at)
     })

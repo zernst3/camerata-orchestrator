@@ -149,6 +149,10 @@ pub struct Edit {
     /// such an edit as one of its row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The group (a tree node id) the severity was set on, with [`Self::group`]. A decision on
+    /// that same group covers the row too; one on any other group leaves the row alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_node: Option<String>,
 }
 
 impl Edit {
@@ -436,6 +440,7 @@ mod tests {
             discarded_at: None,
             reapplied_from: None,
             group: None,
+            group_node: None,
         }
     }
 

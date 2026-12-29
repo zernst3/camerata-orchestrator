@@ -68,6 +68,7 @@ fn edit(n: usize, f: &Finding, field: EditField, old: &str, new: &str) -> Edit {
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     }
 }
 
@@ -93,6 +94,48 @@ fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision
         replaces: None,
         revoked_at: None,
     }
+}
+
+/// A group decision made while a severity set on the group showed the row as medium does not count
+/// for the row once that severity is gone and it is high again, however it went. A decision made
+/// before the severity, or on a row still less severe than high, counts.
+#[test]
+fn a_decision_under_a_severity_that_is_gone_does_not_count_for_a_high_row() {
+    use crate::severity_bounds::settle::raised_after;
+    let sealed = three();
+    let f = at(&sealed, "src/a.rs");
+    let mut set = edit(1, &f, EditField::Severity, "high", "medium");
+    set.group = Some("group-edit-000001".into());
+    set.group_node = Some("sub:X".into());
+    set.at = "2026-11-05T09:00:00Z".into();
+    let mut gone = set.clone();
+    gone.discarded_at = Some("2026-11-07T09:00:00Z".into());
+    let mut on_the_row = gone.clone();
+    on_the_row.group_node = None;
+    let counts = |decided_at: &str, e: &Edit| {
+        let mut d = decision("dec-1.0", &f.site_key, DecisionState::Confirmed, "");
+        d.inherited_from = Some("dec-1".into());
+        d.decided_at = decided_at.into();
+        let mut node = decision("dec-1", "sub:X", DecisionState::Confirmed, "");
+        node.scope = Scope::Node("sub:X".into());
+        node.applies_to = vec![f.site_key.clone()];
+        let reviewed = apply_overlay(&sealed, &[node, d], std::slice::from_ref(e), &[]);
+        !raised_after(&at(reviewed.report(), "src/a.rs"), decided_at)
+    };
+    let (before, under, after) = (
+        "2026-11-04T09:00:00Z",
+        "2026-11-06T09:00:00Z",
+        "2026-11-08T09:00:00Z",
+    );
+    assert!(counts(under, &set), "the severity is there");
+    assert!(!counts(under, &gone));
+    assert!(!counts("2026-11-07T09:00:00Z", &gone), "the same second");
+    assert!(counts(before, &gone), "decided as high");
+    assert!(counts(after, &gone), "decided as high again");
+    assert!(counts(under, &on_the_row), "no group covers such a row");
+    let mut stale = set.clone();
+    stale.fingerprint_at_edit = "another".into();
+    assert!(!counts(under, &stale), "it went with the code");
 }
 
 #[test]
@@ -652,6 +695,7 @@ fn summary_edit_of(n: usize, sealed: &SealedReport, node_id: &str, new: &str) ->
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     }
 }
 

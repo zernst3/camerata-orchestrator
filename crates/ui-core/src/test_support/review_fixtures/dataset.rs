@@ -654,6 +654,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         held: None,
         needs_own_decision: false,
         decided_alone: false,
+        severity_set_on: None,
         review_level: None,
         found_by: String::new(),
         added_by_reviewer: false,
@@ -717,6 +718,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         held: None,
         needs_own_decision: false,
         decided_alone: false,
+        severity_set_on: None,
         review_level: None,
         found_by: String::new(),
         added_by_reviewer: false,
@@ -1538,6 +1540,7 @@ fn link_place(rows: &mut [SiteRow], carrier: usize, carried: usize) {
         decision: other.decision.clone(),
         needs_own_decision: false,
         decided_alone: false,
+        severity_set_on: None,
     }];
     rows[carried].place_id = place_id;
     rows[carried].carried_by = Some(CarriedByView {

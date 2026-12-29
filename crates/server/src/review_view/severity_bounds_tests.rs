@@ -246,6 +246,7 @@ fn severity_edit(f: &Finding, old: &str, new: &str) -> camerata_api_types::edits
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     }
 }
 

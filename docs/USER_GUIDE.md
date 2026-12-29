@@ -2161,7 +2161,7 @@ writes, then press again."). Commit with **Commit →** or Enter, cancel with **
   package agrees with the screen: a rule ruled out by name, a False positive or an Ignored, carries
   nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
   problems sheet.
-- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The offer names each critical, high and unsure row whose decision it would replace. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
+- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The offer names each critical, high and unsure row whose decision it would replace. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. One whose severity you set on this same group is covered instead ("12 rows, their severity was set together: medium.") and keeps that severity. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier. A press on such a row opens the row
   itself; **Go to carrier** in its detail leads to the other one.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
@@ -2189,8 +2189,13 @@ each row. Then:
   change those on the row or in their own group. A rule or an area cannot make rows critical or high
   either.
 - A severity you set counts as your own decision on that row, as it does when you edit the row
-  itself: the export no longer waits for one there, and a later decision on the group leaves the row
-  as it is. To confirm the group and change its severity, confirm it first.
+  itself: the export no longer waits for one there. You can still decide **the same group** afterwards,
+  with **C** for example: the decision goes on top, the severity and its reason stay, and the form says
+  so ("12 rows, their severity was set together: medium."). A decision on another group leaves these
+  rows as they are, and so does every group decision for a row whose severity you set on the row itself.
+- To take both back, undo the decision first, then the severity. While the decision stands the severity
+  stays wherever a row would be critical or high again without it, because nobody decided the row like
+  that. The message names the rows.
 - When a row changed since you opened the form (in another window, for example), nothing is written.
   The message names the row, the form shows it as it is now, and what you typed is still there.
 - As with a decision on a group, nothing is saved in the first third of a second after the rows came
@@ -6463,7 +6468,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Candidate** (**below the line**): wanted by the group reviewer but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
 - **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out.
-- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity, with a decision record of their own. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record. A row decided only by a severity edit has no record to replace, so it is left as it is and no apply is offered for it.
+- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity, with a decision record of their own. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record. A row decided only by a severity edit has no record to replace, so it is left as it is and no apply is offered for it. When the severity was set on this same group, the decision covers the row and the severity stays.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
 - **Carried by** / **Also matches**: a rule that fires at a place where another row already stands;

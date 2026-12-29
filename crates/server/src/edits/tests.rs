@@ -1135,21 +1135,23 @@ fn edits_written_together_are_all_there_or_none() {
     let own = store.record_edit("p", low("b"), ctx()).unwrap();
     let unseen = vec![(low("a"), None), (low("b"), None)];
     assert!(matches!(
-        store.record_together("p", unseen, ctx()),
+        store.record_together("p", "sub:X/1", unseen, ctx()),
         Err(EditStoreError::EditedMeanwhile)
     ));
     let same = draft("b", EditField::Severity, "low", "low");
     let unchanged = vec![(low("a"), None), (same, Some(own.id.clone()))];
     assert!(matches!(
-        store.record_together("p", unchanged, ctx()),
+        store.record_together("p", "sub:X/1", unchanged, ctx()),
         Err(EditStoreError::NoChange)
     ));
     assert_eq!(store.active("p"), vec![own.clone()]);
 
     let seen = vec![(low("a"), None), (low("b"), Some(own.id.clone()))];
-    let written = store.record_together("p", seen, ctx()).unwrap();
+    let written = store.record_together("p", "sub:X/1", seen, ctx()).unwrap();
     let tie = written[0].group.clone().expect("a tie");
     assert!(written.iter().all(|e| e.group.as_ref() == Some(&tie)));
+    let on = |e: &Edit| e.group_node.as_deref() == Some("sub:X/1");
+    assert!(written.iter().all(on), "and the group they were given on");
     assert_eq!(store.active("p").len(), 3);
     let taken = store.discard_together("p", &tie, NOW).unwrap();
     assert_eq!(taken.len(), 2);

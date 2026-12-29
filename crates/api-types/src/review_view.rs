@@ -379,6 +379,11 @@ pub struct CarriedRuleView {
     /// The reviewer decided this row on the row itself (their own record, or a severity edit).
     #[serde(default)]
     pub decided_alone: bool,
+    /// The group the row's severity was set on together with others, when that severity is the only
+    /// decision of its own the row has. A decision on this same group covers the row, although it is
+    /// [`Self::decided_alone`]; every other one leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity_set_on: Option<String>,
 }
 
 /// The row that carries this one (D2): where its decision is made unless it is decided alone.
@@ -551,6 +556,11 @@ pub struct SiteRow {
     /// that needs its own decision.
     #[serde(default)]
     pub decided_alone: bool,
+    /// The group the row's severity was set on together with others, when that severity is the only
+    /// decision of its own the row has. A decision on this same group covers the row, although it is
+    /// [`Self::decided_alone`]; every other one leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity_set_on: Option<String>,
     /// How closely the row was reviewed; `None` for a row held for a ruling.
     pub review_level: Option<ReviewLevel>,
     /// Who found the row, as a person reads it after "found by": `a fixed check`, `eslint`,

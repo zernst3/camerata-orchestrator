@@ -225,3 +225,61 @@ async fn a_press_in_the_first_moment_of_the_rows_saves_nothing() {
     on.page.pump(200).await;
     assert_eq!(sent(&on).reason, "one cause");
 }
+
+/// The severity was set on the group before: `C` on it covers those rows too and says so. The same
+/// rows with a severity from elsewhere stay out, as they did.
+#[tokio::test(flavor = "current_thread")]
+async fn a_group_whose_severity_was_set_together_is_confirmed_on_top() {
+    for here in [true, false] {
+        let (mut data, node, rows) = group(false);
+        for row in &rows[..2] {
+            let at = data.rows.iter_mut().find(|r| r.site_key == row.site_key);
+            let row = at.expect("the row");
+            row.severity = "medium".into();
+            row.needs_own_decision = false;
+            row.decided_alone = true;
+            row.severity_set_on = Some(match here {
+                true => node.clone(),
+                false => "sub:OTHER/1".to_string(),
+            });
+        }
+        let mut on = Page::over(data, Some(Door::Node { id: node.clone() })).await;
+        letter(&mut on, "c").await;
+        let html = on
+            .page
+            .until("the plan", |h| h.contains("site record"))
+            .await;
+        let said = "2 rows, their severity was set together: medium.";
+        assert_eq!(html.contains(said), here, "{html}");
+        on.page.pump(HANDED_OVER_MS + 50).await;
+        on.page.click(PROMPT_COMMIT);
+        on.page.pump(200).await;
+        let Some(Written::Decision(req)) = on.written().pop() else {
+            panic!("{:?}", on.written());
+        };
+        let left_out = |r: &SiteRow| req.except.contains(&r.site_key);
+        assert_eq!(rows[..2].iter().any(left_out), !here, "{req:?}");
+        let seen = req.seen_members.expect("what the screen showed");
+        let one = seen.iter().find(|m| m.key == rows[0].site_key);
+        assert_eq!(one.map(|m| &*m.severity), Some("medium"));
+    }
+}
+
+/// The severity cannot go from under the decision: the screen says what to undo first.
+#[tokio::test(flavor = "current_thread")]
+async fn an_undo_that_is_refused_says_what_to_undo_first() {
+    let (data, node, _) = group(false);
+    let mut on = Page::over(data, Some(Door::Node { id: node })).await;
+    on.page.click(GROUP_SEVERITY);
+    form(&mut on).await;
+    on.page.choose(SEVERITY_CHOICE, "medium");
+    on.page.type_text(PROMPT_REASON, "one cause");
+    on.page.pump(50).await;
+    on.page.click(PROMPT_COMMIT);
+    on.page.pump(200).await;
+    let first = "Undo the decision on the group first, then the severity.";
+    *on.writes.refuse.borrow_mut() = Some(first.to_string());
+    on.page.click(UNDO_CONTROL);
+    on.page.pump(200).await;
+    assert!(on.toasts().contains(first), "{}", on.toasts());
+}

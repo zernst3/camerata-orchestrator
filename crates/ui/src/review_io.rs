@@ -899,6 +899,7 @@ impl ReviewWrites for RecordingWrites {
                     discarded_at: None,
                     reapplied_from: None,
                     group: None,
+                    group_node: None,
                 };
                 self.log.borrow_mut().push(Written::Edit(req));
                 Ok(EditRecorded { edit })
@@ -975,6 +976,7 @@ impl ReviewWrites for RecordingWrites {
                     edit: Edit {
                         reapplied_from: Some(edit_id.to_string()),
                         group: None,
+                        group_node: None,
                         ..a_made_up_edit(&new_id)
                     },
                 })
@@ -1188,6 +1190,7 @@ fn a_made_up_edit(id: &str) -> Edit {
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     }
 }
 

@@ -9923,8 +9923,9 @@ undo (`POST .../edits/groups/:group_id/discard`): whoever sets a severity on sev
 calls these two.
 
 - **Stored as single edits.** `EditStore::record_together` writes one `severity` edit for each row in
-  one write of the file, all or none. They share `Edit::group`, which only the undo reads
-  (`discard_together`). An older version ignores the field and reads single edits. So the overlay,
+  one write of the file, all or none. They share `Edit::group`, which the undo reads
+  (`discard_together`), and name the group they were set on (`Edit::group_node`). An older version
+  ignores both fields and reads single edits. So the overlay,
   the staleness after a rescan, the limits a rule sets on a severity, the gate and the package work
   as after an edit on the row.
 - **As the sender saw them.** The request names each row with the severity and the severity edit
@@ -9937,6 +9938,18 @@ calls these two.
   no critical or high: a severity a person set counts as their decision on the row
   (`release_gate/needs_decision.rs`), and such a row is decided by name or in its own group. A decided
   row is covered and its decision stays.
+- **A decision on the same group goes on top.** A row whose severity edit in force names the decided
+  node, and that has no record of its own, is still `decided_alone` for the gate, but a decision on that
+  node covers it (`needs_decision::severity_set_on`, `NodeKeepOut::severity_set_here`; for the screen
+  `SiteRow::severity_set_on`, read by `batch_plan` and `place_plan`). A decision on any other node, and
+  one over a severity set on the row itself, leaves the row alone. The sender names the severity it
+  showed (`SeenMember::severity`): another one by now is 409 `members_changed`, and a sender that says
+  none leaves the row as it is.
+- **Undo under a decision.** `group_severity::decided_since` works out the review without the edits
+  that would go. A row that was decided with its group under them and would be critical or high again
+  refuses the undo, of the group and of one row (409 `decided_since`). For a severity that goes another
+  way (two requests at once, an edit gone stale) `overlay::raised::mark_decided_under_a_severity` marks
+  the row as raised, so the group decision does not count for it and the gate asks again.
 - **The form.** `SeverityPlan` and `SeverityForm` (`crates/ui-core/src/tree/group_severity.rs`) work
   out the rows, the count sentence and the request; `crates/ui/src/cockpit/tree/group_severity.rs`
   draws and sends it. Rows that have the severity already are counted and not sent. An outlier that

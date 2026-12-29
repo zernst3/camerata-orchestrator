@@ -158,11 +158,24 @@ pub(crate) fn overlay_of(
     sealed: &SealedReport,
     rules: Option<&camerata_rules::RuleSet>,
 ) -> ReviewedReport {
+    let edits = state.edits.list(id);
+    overlay_with(state, id, inspection, sealed, rules, &edits)
+}
+
+/// [`overlay_of`] with `edits` in the place of the stored ones.
+pub(super) fn overlay_with(
+    state: &AppState,
+    id: &str,
+    inspection: &str,
+    sealed: &SealedReport,
+    rules: Option<&camerata_rules::RuleSet>,
+    edits: &[Edit],
+) -> ReviewedReport {
     let texts = state.edits.client_texts(id);
     let reviewed = apply_overlay_under_rules(
         sealed,
         &crate::client_wording::with_client_reasons(state.decisions.list(id), &texts),
-        &state.edits.list(id),
+        edits,
         &state.edits.added(id),
         &crate::conventions::rulings_ever_for_run(&state.decisions.standards(id), inspection),
         rules,
@@ -581,7 +594,10 @@ pub(crate) async fn discard_group_severity(
     }
     match super::group_severity::take_back(&state, &id, &group, &now()) {
         Ok(done) => Json(done).into_response(),
-        Err(e) => store_refusal(&e),
+        Err(why) => {
+            let (status, code, words) = why.parts();
+            refusal(status, code, words)
+        }
     }
 }
 
@@ -616,7 +632,13 @@ pub(crate) async fn discard_edit(
             "Undo the decision on this group first.",
         );
     }
-    match state.edits.discard(&id, &edit_id, &now()) {
+    let now = now();
+    let decided = super::group_severity::decided_since(&state, &id, |e| e.id == edit_id, &now);
+    if !decided.is_empty() {
+        let (status, code, words) = super::group_severity::Refused::DecidedSince(decided).parts();
+        return refusal(status, code, words);
+    }
+    match state.edits.discard(&id, &edit_id, &now) {
         Ok(edit) => Json(EditDiscarded { edit }).into_response(),
         Err(e) => store_refusal(&e),
     }

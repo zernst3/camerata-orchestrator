@@ -408,6 +408,7 @@ impl EditStore {
     pub fn record_together(
         &self,
         project_id: &str,
+        node: &str,
         drafts: Vec<(EditDraft, Option<String>)>,
         ctx: EditCtx<'_>,
     ) -> Result<Vec<Edit>, EditStoreError> {
@@ -432,6 +433,7 @@ impl EditStore {
             for (draft, _) in drafts {
                 let mut edit = make_edit(&pd.edits, draft, ctx, None);
                 edit.group = Some(group.clone());
+                edit.group_node = Some(node.to_string());
                 pd.edits.push(edit.clone());
                 written.push(edit);
             }
@@ -707,6 +709,7 @@ fn make_edit(existing: &[Edit], draft: EditDraft, ctx: EditCtx<'_>, from: Option
         discarded_at: None,
         reapplied_from: from,
         group: None,
+        group_node: None,
     }
 }
 

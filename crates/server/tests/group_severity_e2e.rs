@@ -334,3 +334,238 @@ async fn a_restart_keeps_the_tie_and_a_changed_row_goes_stale_alone() {
     let stale = t.get("/edits").await["stale"].clone();
     assert!(stale.as_array().unwrap().is_empty(), "{stale}");
 }
+
+// ── A decision on the same group ──────────────────────────────────────────────────────────
+
+/// `rows` as a screen shows them now, for a decision on their group.
+fn members(rows: &[SiteRow]) -> Vec<Value> {
+    let member = |r: &SiteRow| {
+        json!({ "key": r.site_key, "held": r.held.is_some(), "severity": r.severity,
+                "decision": r.decision.as_ref().map(|d| d.id.clone()).unwrap_or_default() })
+    };
+    rows.iter().map(member).collect()
+}
+
+/// Confirm `node` without a reason, with the rows as `seen`.
+async fn confirm(t: &Triaged, node: &str, seen: Vec<Value>) -> (StatusCode, Value) {
+    confirm_at(t, node, seen, "").await
+}
+
+async fn confirm_at(t: &Triaged, node: &str, seen: Vec<Value>, at: &str) -> (StatusCode, Value) {
+    let body = json!({
+        "scope": { "node": node }, "key": node, "state": "confirmed", "reason": "",
+        "except": [], "decided_at": at, "seen_members": seen,
+    });
+    let (status, bytes) = t.bytes("POST", "/decisions", Some(body)).await;
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+async fn undo_severity(t: &Triaged, done: &Value) -> (StatusCode, Value) {
+    let path = format!("/edits/groups/{}/discard", done["group"].as_str().unwrap());
+    let (status, bytes) = t.bytes("POST", &path, Some(json!({}))).await;
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+fn is_confirmed(row: &SiteRow) -> bool {
+    let confirmed = camerata_api_types::decisions::DecisionState::Confirmed;
+    row.decision.as_ref().is_some_and(|d| d.state == confirmed)
+}
+
+/// The owner's order: a high group is set to medium, then confirmed. Every row reads confirmed,
+/// medium, with the reason, in the table and in the package. A row with a severity of its own stays
+/// out, also one that got it after the group's. The decision is undone first, then the severity.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_set_to_medium_is_confirmed_on_top_and_ships_both() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "high"),
+        row(PLAIN_RULE, "src/b.rs", 4, "high"),
+        row(PLAIN_RULE, "src/c.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/later.rs", 4, "high"),
+        row(PLAIN_RULE, "src/decided.rs", 4, "low"),
+    ]);
+    let known = t.row_at("src/decided.rs").await.site_key;
+    let why = "after the release";
+    t.decide(json!("site"), &known, "tech_debt_later", why)
+        .await;
+    let [_, group] = groups_of(&t, "src/a.rs").await;
+    let named = ["src/a.rs", "src/b.rs", "src/later.rs", "src/decided.rs"];
+    let rows = seen(&t, &named).await;
+    let (status, done) = send(&t, &group, "medium", rows).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done["edits"][0]["group_node"] == group.as_str(), "{done}");
+    let set_on = t.row_at("src/a.rs").await.severity_set_on;
+    assert_eq!(set_on.as_deref(), Some(group.as_str()));
+    let later = t.row_at("src/later.rs").await.site_key;
+    let own =
+        json!({ "key": later, "field": "severity", "new": "low", "reason": "mine", "by": "" });
+    t.post("/edits", own).await;
+    assert_eq!(t.row_at("src/later.rs").await.severity_set_on, None);
+
+    let (status, decided) = confirm(&t, &group, members(&t.table().await)).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    assert_eq!(decided["inherited_count"], 3, "{decided}");
+    let except = decided["decision"]["except"].as_array().unwrap();
+    assert!(except.len() == 2 && except.contains(&json!(later)));
+    assert_eq!(decided["decision"]["kept_own"], json!([known]));
+    for path in ["src/a.rs", "src/b.rs", "src/c.rs"] {
+        let row = t.row_at(path).await;
+        assert!(is_confirmed(&row), "{path}: {:?}", row.decision);
+        assert_eq!(row.severity, "medium", "{path}");
+    }
+    assert!(t.row_at("src/later.rs").await.decision.is_none());
+    let own = t.row_at("src/decided.rs").await;
+    assert!(
+        !is_confirmed(&own) && own.severity == "medium",
+        "its own decision"
+    );
+    assert!(t.gate().await.held.is_empty());
+
+    let files = t.package().await.unwrap();
+    for path in ["src/a.rs", "src/b.rs"] {
+        let r = json_row(&files, path);
+        assert_eq!(r["severity"], "medium", "{r}");
+        assert_eq!(r["severity_adjustments"], WHY, "{r}");
+        assert_eq!(r["disposition_kind"], "Confirmed", "{r}");
+    }
+
+    // Without the severity the rows were high again, and nobody confirmed them like that.
+    let (status, said) = undo_severity(&t, &done).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert_eq!(said["code"], "decided_since");
+    let words = said["message"].as_str().unwrap();
+    assert!(
+        words.contains("src/a.rs:4 is high, src/b.rs:4 is high again"),
+        "{words}"
+    );
+    assert!(words.contains("Undo the decision on the group first, then the severity."));
+    let one = done["edits"][0]["id"].as_str().unwrap();
+    let path = format!("/edits/{one}/discard");
+    let (status, _) = t.bytes("POST", &path, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "nor on one row");
+    assert_eq!(severity_of(&t, "src/a.rs").await, "medium");
+
+    // The decision goes and the severity stays, then the severity goes.
+    let id = decided["decision"]["id"].as_str().unwrap();
+    t.post(&format!("/decisions/{id}/revoke"), json!({})).await;
+    let a = t.row_at("src/a.rs").await;
+    assert!(a.decision.is_none() && a.severity == "medium", "{a:?}");
+    assert_eq!(undo_severity(&t, &done).await.0, StatusCode::OK);
+    assert_eq!(severity_of(&t, "src/a.rs").await, "high");
+    assert_eq!(t.gate().await.held.len(), 2, "a and b wait again");
+}
+
+/// The severity was given on the Fix, so a decision on the Fix covers the rows, and one on its rule
+/// group leaves them. A row that stays below high keeps the decision when the severity is undone.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn only_a_decision_on_the_same_group_covers_the_rows() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/b.rs", 4, "low"),
+        row(PLAIN_RULE, "src/c.rs", 4, "low"),
+    ]);
+    let [_, group] = groups_of(&t, "src/a.rs").await;
+    let report = t.get("/reviewed-report").await;
+    let fix = report["tree"]["fixes"][0]["id"].as_str().unwrap();
+    let fix = format!("fix:{}", fix.trim_start_matches("fix:"));
+    let rows = seen(&t, &["src/a.rs"]).await;
+    let (status, done) = send(&t, &fix, "low", rows).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+
+    let (status, decided) = confirm(&t, &group, members(&t.table().await)).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    assert!(t.row_at("src/a.rs").await.decision.is_none());
+
+    let (status, decided) = confirm(&t, &fix, members(&t.table().await)).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    assert!(is_confirmed(&t.row_at("src/a.rs").await));
+
+    let (status, said) = undo_severity(&t, &done).await;
+    assert_eq!(status, StatusCode::OK, "medium was never held: {said}");
+    let a = t.row_at("src/a.rs").await;
+    assert!(is_confirmed(&a) && a.severity == "medium", "{a:?}");
+}
+
+/// Several rules at one place: a severity given on the place is covered by a decision there.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_decision_on_a_place_covers_a_severity_given_there() {
+    let mut other = row(triaged::WORDED_RULE, "src/a.rs", 4, "medium");
+    other.snippet = row(PLAIN_RULE, "src/a.rs", 4, "medium").snippet;
+    let t = triaged(vec![row(PLAIN_RULE, "src/a.rs", 4, "medium"), other]);
+    let table = t.table().await;
+    let head = table.iter().find(|r| !r.carries.is_empty()).unwrap();
+    let place = head.place_id.clone();
+    let rows = table.iter().map(shown).collect();
+    let (status, done) = send(&t, &place, "low", rows).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+
+    let table = t.table().await;
+    let head = table.iter().find(|r| !r.carries.is_empty()).unwrap();
+    assert_eq!(head.severity_set_on.as_ref(), Some(&place));
+    assert_eq!(head.carries[0].severity_set_on.as_ref(), Some(&place));
+    let (status, decided) = confirm(&t, &place, members(&table)).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    assert_eq!(decided["inherited_count"], 2, "{decided}");
+    assert!(t.table().await.iter().all(is_confirmed));
+}
+
+/// Another window made the rows critical since this one showed them as medium. The severity stays a
+/// decision nobody covers unseen: the group decision is refused and names the rows. A screen that
+/// says nothing about severities leaves them out, as before.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_severity_set_elsewhere_since_is_never_covered_unseen() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/b.rs", 4, "low"),
+    ]);
+    let [_, group] = groups_of(&t, "src/a.rs").await;
+    let before = members(&t.table().await);
+    let rows = seen(&t, &["src/a.rs"]).await;
+    let (status, done) = send(&t, &group, "critical", rows).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+
+    let (status, said) = confirm(&t, &group, before.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert_eq!(said["code"], "members_changed");
+    let words = said["message"].as_str().unwrap();
+    assert!(
+        words.contains("src/a.rs:4 is critical now and was medium"),
+        "{words}"
+    );
+    assert!(t.table().await.iter().all(|r| r.decision.is_none()));
+
+    let silent = before.into_iter().map(|mut m| {
+        m.as_object_mut().unwrap().remove("severity");
+        m
+    });
+    let (status, said) = confirm(&t, &group, silent.collect()).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert!(t.row_at("src/a.rs").await.decision.is_none());
+    assert!(is_confirmed(&t.row_at("src/b.rs").await));
+}
+
+/// The other order as it was: confirmed first, as high, then set to medium. The undo of the severity
+/// leaves the decision, which was made on a high row.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_confirmed_before_its_severity_keeps_the_decision() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "high"),
+        row(PLAIN_RULE, "src/b.rs", 4, "high"),
+    ]);
+    let [_, group] = groups_of(&t, "src/a.rs").await;
+    let table = members(&t.table().await);
+    let (status, said) = confirm_at(&t, &group, table, "2026-12-01T10:00:00Z").await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let rows = seen(&t, &["src/a.rs", "src/b.rs"]).await;
+    let (status, done) = send(&t, &group, "medium", rows).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let (status, said) = undo_severity(&t, &done).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let a = t.row_at("src/a.rs").await;
+    assert!(is_confirmed(&a) && a.severity == "high", "{a:?}");
+    assert!(t.gate().await.held.is_empty());
+}

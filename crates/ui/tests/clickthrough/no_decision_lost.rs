@@ -14,9 +14,9 @@ use super::queue_store::{screen_says, NOT_STORED};
 use super::support::{get_json, js_str, post_json, Seed, SeededProject, Stack};
 use super::{finish_export, node_path_of, open_subgroup, start_export, token, LIVE_DOCK_UNDO};
 
-const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
-const FILE: &str = "src/orders/export.rs";
-const LINE: u64 = 31;
+pub(super) const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+pub(super) const FILE: &str = "src/orders/export.rs";
+pub(super) const LINE: u64 = 31;
 const GROUP_REASON: &str = "one fix for every one of them";
 /// A row of the same group that a decision on the group covers (`FILE` is an outlier in it).
 pub(super) const COVERED: &str = "src/reports/weekly.rs";
@@ -32,7 +32,7 @@ fn save_the_inspection(project: &SeededProject) {
     project.post(&project.draft_path(), &draft);
 }
 
-fn save_with_one_row_undecided(project: &SeededProject) {
+pub(super) fn save_with_one_row_undecided(project: &SeededProject) {
     let of_project = format!("/api/projects/{}/decisions", project.project);
     project.post(
         &of_project,

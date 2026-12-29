@@ -674,6 +674,7 @@ async fn the_segments_come_from_the_redacted_and_reviewed_fix_text() {
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     };
     let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[edit], &[]);
     let (json, data) = render(&reviewed);
@@ -778,6 +779,7 @@ async fn a_secret_in_a_reviewers_edit_never_reaches_the_runs() {
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     };
     let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[edit], &[]);
     let json = build_report_json(&reviewed, Some(&corpus), &empty_opts());

@@ -119,6 +119,7 @@ pub fn edit_of(n: usize, f: &Finding, field: EditField, new: &str) -> Edit {
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     }
 }
 

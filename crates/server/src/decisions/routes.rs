@@ -562,6 +562,31 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                     .filter(|m| keep.all.contains(m.as_str()))
                     .cloned(),
             );
+            // A row whose severity was set on this group is covered only as the sender saw it.
+            // One who says nothing about severities (an older screen) leaves it as it is.
+            let shown: BTreeMap<&str, &str> = (req.seen_members.iter().flatten())
+                .map(|m| (m.key.as_str(), m.severity.trim()))
+                .collect();
+            let mut changed = Vec::new();
+            for (key, now) in &keep.severity_set_here {
+                if req.except.contains(key) || !members.contains(key) {
+                    continue;
+                }
+                match shown.get(key.as_str()).copied().unwrap_or_default() {
+                    "" => with_held.except.push(key.clone()),
+                    was if was.eq_ignore_ascii_case(now) => {}
+                    was => changed.push((key.as_str(), was)),
+                }
+            }
+            if !changed.is_empty() {
+                let rows = &reviewed.report().findings;
+                let was: BTreeMap<&str, &str> = changed.into_iter().collect();
+                let lines = rows.iter().filter_map(|f| {
+                    let was = was.get(f.site_key.as_str())?;
+                    Some(severity_now(f, was))
+                });
+                return severity_changed(&lines.collect::<Vec<_>>());
+            }
             // The rows left alone because the reviewer decided them on the row itself: named on
             // the node record, so the app can say so and offer the explicit apply.
             let kept_own: Vec<String> = members
@@ -1061,7 +1086,6 @@ fn raised_since_shown(
     allowed: &std::collections::HashSet<String>,
 ) -> Option<Response> {
     use crate::severity_bounds::settle::{is_major, rank_of};
-    const NAMED: usize = 5;
     let shown: BTreeMap<&str, &str> = seen
         .iter()
         .filter(|s| !s.severity.trim().is_empty() && allowed.contains(&s.key))
@@ -1074,26 +1098,32 @@ fn raised_since_shown(
         .filter_map(|f| {
             let was = *shown.get(f.site_key.as_str())?;
             let now = f.severity.as_str();
-            (is_major(now) && rank_of(now) < rank_of(was))
-                .then(|| format!("{}:{} is {now} now and was {was}", f.path, f.line))
+            (is_major(now) && rank_of(now) < rank_of(was)).then(|| severity_now(f, was))
         })
         .collect();
-    if raised.is_empty() {
-        return None;
-    }
+    (!raised.is_empty()).then(|| severity_changed(&raised))
+}
+
+fn severity_now(f: &crate::onboard::Finding, was: &str) -> String {
+    format!("{}:{} is {} now and was {was}", f.path, f.line, f.severity)
+}
+
+/// The refusal of a decision over rows that are not as severe as the screen showed them.
+fn severity_changed(raised: &[String]) -> Response {
+    const NAMED: usize = 5;
     let more = match raised.len().saturating_sub(NAMED) {
         0 => String::new(),
         n => format!(", and {n} more"),
     };
     let named = raised[..raised.len().min(NAMED)].join(", ");
-    Some(refusal(
+    refusal(
         StatusCode::CONFLICT,
         "members_changed",
         format!(
             "How severe a row is {MEMBERS_CHANGED_FRAGMENT}: {named}{more}. Nothing was changed. \
              Look again and decide."
         ),
-    ))
+    )
 }
 
 /// `POST /api/projects/:id/decisions/:decision_id/needed-me`: set the "Needed me" flag on one

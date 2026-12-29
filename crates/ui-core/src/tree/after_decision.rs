@@ -199,7 +199,10 @@ pub fn put_waiting(row: &mut SiteRow, d: &Option<DecisionView>) {
     });
     row.merged_into = row.merged_into.take().filter(|m| Some(&m.key) == into);
     row.decision.clone_from(d);
-    row.decided_alone |= d.as_ref().is_some_and(|d| d.inherited_from.is_none());
+    if d.as_ref().is_some_and(|d| d.inherited_from.is_none()) {
+        row.decided_alone = true;
+        row.severity_set_on = None;
+    }
 }
 
 /// What was sent for a group.

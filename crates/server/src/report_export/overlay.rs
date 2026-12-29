@@ -94,6 +94,8 @@ pub struct AppliedEdit {
     pub field: EditField,
     /// The reviewer wrote a reason with the edit. The reason itself stays in the store.
     pub has_reason: bool,
+    /// A severity set on a group: the group ([`Edit::group_node`]).
+    pub group_node: Option<String>,
 }
 
 /// One edit that was not applied because its site is gone or changed.
@@ -141,6 +143,9 @@ pub struct ReviewedReport {
     on_fixes: HashSet<String>,
     history: Vec<Decision>,
     applied: Vec<AppliedEdit>,
+    /// The group the severity in force on a row was set on, by site key. A row whose severity was
+    /// set on the row itself is not in it.
+    severity_groups: HashMap<String, String>,
     stale: Vec<StaleEditNote>,
     /// The text each node field held in the reviewed tree before any node text edit: the model's
     /// text for a sealed node, the split's own text for a node a split made. A node text edit's
@@ -350,6 +355,12 @@ impl ReviewedReport {
     /// reads it to tell a site whose record was undone from a site that never had one.
     pub fn all_records(&self) -> &[Decision] {
         &self.history
+    }
+
+    /// The group the severity in force on the row `key` was set on; `None` for the engine's
+    /// severity and for one set on the row itself.
+    pub(crate) fn severity_group(&self, key: &str) -> Option<&str> {
+        self.severity_groups.get(key).map(String::as_str)
     }
 
     /// The edits that were applied, in the order they were applied.
@@ -640,6 +651,7 @@ pub fn apply_overlay_under_rules(
         let settled = crate::severity_bounds::settle::settle_rows(&mut r.findings, rules);
         // A decision made on a group before this work raised a row did not show it that severe.
         raises.mark(&mut r.findings, rules);
+        raised::mark_decided_under_a_severity(&mut r.findings, every_edit, &records);
         let multi_repo = r.repos.len() > 1;
         merges = mark_merges(&mut r.findings, &records, multi_repo);
 
@@ -727,6 +739,14 @@ pub fn apply_overlay_under_rules(
         })
         .map(|d| d.id.clone())
         .collect();
+    // The later edit stands, so the last one of a row says whose severity it is.
+    let mut severity_groups = HashMap::new();
+    for e in applied.iter().filter(|e| e.field == EditField::Severity) {
+        match &e.group_node {
+            Some(node) => severity_groups.insert(e.key.clone(), node.clone()),
+            None => severity_groups.remove(&e.key),
+        };
+    }
     ReviewedReport {
         report,
         dispositions,
@@ -736,6 +756,7 @@ pub fn apply_overlay_under_rules(
         on_fixes,
         history: decisions.to_vec(),
         applied,
+        severity_groups,
         stale,
         base_node_texts,
         superseded,
@@ -1044,6 +1065,7 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
             key: e.key.clone(),
             field: e.field,
             has_reason: !e.reason.trim().is_empty(),
+            group_node: e.group_node.clone(),
         });
     }
     for (i, edit_ids) in ids {
@@ -1138,6 +1160,7 @@ fn apply_summary_edits(
                 key: e.key.clone(),
                 field: e.field,
                 has_reason: !e.reason.trim().is_empty(),
+                group_node: e.group_node.clone(),
             });
         }
     }

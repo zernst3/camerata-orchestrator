@@ -480,6 +480,7 @@ pub(crate) fn edit_on(n: usize, f: &Finding, field: EditField, old: &str, new: &
         discarded_at: None,
         reapplied_from: None,
         group: None,
+        group_node: None,
     }
 }
 
