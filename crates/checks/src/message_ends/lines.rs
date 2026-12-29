@@ -66,6 +66,7 @@ fn sentence(difference: &Difference, ends: &[End]) -> String {
         let why = match alike.why {
             Like::SameSide => "stands on the same side of the connection",
             Like::Spelling => "is nearly the same name",
+            Like::Writing => "is the same name in other letters or signs",
             Like::NotStarted => "has the same name, and nothing starts it",
         };
         if let Some(other) = other {

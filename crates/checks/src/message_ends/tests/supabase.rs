@@ -401,7 +401,7 @@ fn room(sent: &str, received: &str) -> String {
 }
 
 /// The start of a channel stands in many texts that can neither send nor receive.
-const NO_SENDERS: [(&str, &str); 13] = [
+const NO_SENDERS: [(&str, &str); 12] = [
     ("app/a.ts", "export const read = (id) => redis.get(`room:${id}`);\n"),
     ("app/a.ts", "localStorage.setItem(`room:${id}`, text);\n"),
     ("app/a.tsx", "export const A = ({ id }) => <div id={`room:${id}`} />;\n"),
@@ -413,7 +413,6 @@ const NO_SENDERS: [(&str, &str); 13] = [
     ("jobs/a.py", "cache.get(f\"room:{id}\")\n"),
     ("web/a.html", "<div class=\"a\" id=\"room:1\"></div>\n"),
     ("web/b.html", "<live-room id=\"room:1\"></live-room>\n"),
-    ("web/c.html", "<p>\n<script>const id=\"room:1\"; go(id);</script>\n"),
     ("web/d.html", "<p data-id=\"room:1\"></p>\n"),
 ];
 
@@ -452,6 +451,7 @@ fn what_may_send_hides_two_names_and_leaves_two_spellings_to_a_person() {
         ("supabase/migrations/1.sql", "select realtime.send(jsonb_build_object('a', 1), kind, 'room:' || id, true) from things;\n"),
         ("supabase/migrations/1.sql", "insert into realtime.messages (topic, extension, event, payload) values ('room:1', 'broadcast', kind, '{}');\n"),
         ("tell.py", "body = {\"messages\": [{\"topic\": f\"room:{id}\", \"event\": kind, \"payload\": {}}]}\nhttpx.post(URL, json=body)\n"),
+        ("web/c.html", "<p>\n<script>const id=\"room:1\"; go(id);</script>\n"),
         ("app/Live.kt", "supabase.channel(\"room:$id\").broadcast(kind, message)\n"),
         ("app/live.ts", "import { useRoom } from \"some-package\";\nuseRoom(`room:${id}`, show);\n"),
         ("app/live.tsx", "import { Room } from \"some-package\";\nexport const A = ({ id }) => <Room channel={`room:${id}`} />;\n"),

@@ -245,6 +245,24 @@ impl<'t> Scopes<'t> {
         given.is_some_and(|all| !all.contains(&Given::Import))
     }
 
+    /// The one value that a scope gives a name.
+    pub(super) fn value_in(&self, scope: Scope, name: &'t str) -> Option<Node<'t>> {
+        match self.values_in(scope, name)?.as_slice() {
+            [value] => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The values that a scope gives a name, when each is written out.
+    pub(super) fn values_in(&self, scope: Scope, name: &'t str) -> Option<Vec<Node<'t>>> {
+        let given = self.given.get(&(scope, name))?.iter();
+        let values = given.map(|given| match given {
+            Given::Value(value) => Some(*value),
+            _ => None,
+        });
+        values.collect()
+    }
+
     /// The one value that the file or one of its classes gives a name. A name with two is no
     /// constant.
     pub(super) fn constant(&self, class: Option<&str>, name: &'t str) -> Option<Node<'t>> {

@@ -16,6 +16,7 @@ use super::code::Code;
 use super::constants::{self, By, Climbed};
 use super::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use super::pattern::{Fit, Pattern, Piece};
+use super::readers::apart::BUILT;
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Value};
@@ -55,6 +56,17 @@ pub(super) struct Other<'t> {
     read: Vec<(usize, usize)>,
     /// What the code around it says when it holds the start of a channel.
     may_send: MaySend,
+    /// Whether Socket.IO is followed in it down to the place that puts a name together.
+    is_followed: bool,
+}
+
+impl Other<'_> {
+    pub(super) fn followed(self, is_followed: bool) -> Self {
+        Other {
+            is_followed,
+            ..self
+        }
+    }
 }
 
 /// The texts of the read files that no end was read from.
@@ -75,6 +87,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
                 text,
                 read: Vec::new(),
                 may_send: MaySend::Yes,
+                is_followed: false,
             });
         }
         for node in tree.subtree(tree.root()) {
@@ -97,6 +110,7 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
                     text,
                     read: Vec::new(),
                     may_send: may_send(tree, node),
+                    is_followed: false,
                 });
             }
         }
@@ -130,6 +144,7 @@ fn of_constants<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Other<'t
             text,
             read: Vec::new(),
             may_send: MaySend::Yes,
+            is_followed: false,
         });
     }
 }
@@ -268,7 +283,15 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
             let one = (one, may_send == MaySend::Perhaps);
             let known = first.get(&one);
             let key = |(kind, o, at): (Kind, &Other<'_>, usize)| {
-                (kind, o.repo.to_string(), o.path.to_string(), o.line, at)
+                let is_built = o.path.ends_with(BUILT);
+                (
+                    is_built,
+                    kind,
+                    o.repo.to_string(),
+                    o.path.to_string(),
+                    o.line,
+                    at,
+                )
             };
             let new = (kind, other, at);
             if known.is_none_or(|k| key(new) < key(*k)) {
@@ -304,6 +327,7 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
             channel: channel.clone(),
             name: name.clone(),
             is_channel_in_text: one.is_channel,
+            is_built: false,
         }));
     }
 }
@@ -439,6 +463,11 @@ impl<'w> Search<'w> {
                     .and_then(|last| self.by_last.get(last.as_str()));
                 for one in last.into_iter().flatten() {
                     let name = &self.wanted[*one].words;
+                    if other.is_followed
+                        && self.wanted[*one].ends.iter().all(|r| r.names_say_enough)
+                    {
+                        continue;
+                    }
                     let is_longer = words.len() > name.len();
                     let is_it = (is_longer || name.len() > 1) && words.ends_with(name);
                     if is_it && !is_in_comment(text, at) {
@@ -452,7 +481,10 @@ impl<'w> Search<'w> {
     fn stands(&self, one: &Wanted, other: &Other<'_>, kind: Kind, start: usize) -> bool {
         let text = other.text;
         let end = start + one.text.len();
-        let is_built = kind == Kind::File && !one.is_channel && starts_built(text, start, one);
+        // The library is followed in Python, down to the place that puts a name together.
+        let is_followed = other.is_followed && one.ends.iter().all(|road| road.names_say_enough);
+        let is_built =
+            kind == Kind::File && !one.is_channel && !is_followed && starts_built(text, start, one);
         let Some(here) = text.get(start..end) else {
             return is_built;
         };
@@ -475,7 +507,10 @@ impl<'w> Search<'w> {
         match kind {
             Kind::Key => is_all && !one.is_channel,
             // `update` is a word of SQL. What it sends stands between quotes.
-            Kind::File if !one.is_channel && !other.path.ends_with(".sql") => is_whole,
+            Kind::File if !one.is_channel && !other.path.ends_with(".sql") => {
+                // `message="Released"` is a variable of a script.
+                is_whole && (one.is_distinct || is_quoted || !other.path.ends_with(".sh"))
+            }
             Kind::Literal if is_all => true,
             Kind::File | Kind::Literal | Kind::Prose => is_quoted || (one.is_distinct && is_whole),
         }

@@ -1,7 +1,7 @@
 //! What nobody can tell, by cause: one line for each cause, with the number of messages behind it
 //! and its places. It is never a row, because no person can decide it from the code.
 
-use super::compare::{Comparison, Outcome, Reason};
+use super::compare::{Comparison, Outcome, Reason, Silence};
 use super::form::Lists;
 use super::readers::is_compared;
 use crate::client_server::Place;
@@ -36,8 +36,18 @@ pub fn notes(lists: &Lists, found: &Comparison) -> Vec<Note> {
         items.push(((cause, in_repo, in_file), message, place));
     };
     for (end, outcome) in lists.ends.iter().zip(&found.outcomes) {
-        let Outcome::NotCompared(reason) = outcome else {
-            continue;
+        let reason = match outcome {
+            Outcome::NotCompared(reason) => reason,
+            Outcome::Silent(Silence::SomethingElse) => {
+                add(
+                    Reason::NotProven.to_string(),
+                    None,
+                    (&end.repo, &end.place),
+                    None,
+                );
+                continue;
+            }
+            _ => continue,
         };
         let message = Some(format!("{} {} {}", end.road.name, end.channel, end.name));
         let own = (end.repo.as_str(), &end.place);

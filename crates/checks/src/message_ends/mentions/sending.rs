@@ -124,7 +124,16 @@ impl InText<'_> {
     /// Whether what stands at `at` may be the other end of `one`, as far as the text shows it.
     pub(super) fn may_meet(&self, one: &Wanted, at: usize) -> MaySend {
         if !is_part(one) {
-            return MaySend::Yes;
+            // A file of texts for the page or of data runs nothing.
+            let is_data = [".json", ".po", ".lock"]
+                .iter()
+                .any(|end| self.other.path.ends_with(end))
+                && !self.other.path.ends_with("package.json");
+            let says_enough = one.ends.iter().all(|road| road.names_say_enough);
+            return match is_data && says_enough {
+                true => MaySend::Never,
+                false => MaySend::Yes,
+            };
         }
         if self.other.kind != Kind::File {
             return self.other.may_send;

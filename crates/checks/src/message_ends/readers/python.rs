@@ -4,6 +4,7 @@
 //! A use that isn't one of the forms below may take and send any name, so nothing is compared
 //! with that side then.
 
+mod callers;
 mod names;
 mod scopes;
 mod upward;
@@ -126,6 +127,8 @@ struct Walk<'t> {
     open: Vec<Holder>,
     seen: HashSet<Holder>,
     held: HashSet<By>,
+    /// The calls that a function gives the server back to.
+    given_back: HashSet<(usize, usize, Conn)>,
     /// Uses of the name of a connection where a function has its own value for it. They are looked
     /// at last: that value may be found to be a connection itself.
     hidden: Vec<(By, Node<'t>, Conn)>,
@@ -175,6 +178,7 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
         open: Vec::new(),
         seen: HashSet::new(),
         held: HashSet::new(),
+        given_back: HashSet::new(),
         hidden: Vec::new(),
         ends: Vec::new(),
         gaps: Vec::new(),
@@ -493,6 +497,7 @@ impl<'t> Walk<'t> {
                 channel: Pattern::any(),
                 name: Pattern::any(),
                 is_channel_in_text: false,
+                is_built: false,
             };
             if !self.gaps.contains(&gap) {
                 self.gaps.push(gap);
@@ -518,6 +523,7 @@ impl<'t> Walk<'t> {
                 channel,
                 name,
                 is_channel_in_text: false,
+                is_built: false,
             };
             return self.gaps.push(gap);
         }

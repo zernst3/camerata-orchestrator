@@ -8,7 +8,7 @@ use super::{Library, Use};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{At, Value};
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
-use crate::message_ends::form::{Lists, OtherEnd, Road, Side};
+use crate::message_ends::form::{Lists, OtherEnd, Road, Side, NOBODY_KNOWS};
 use crate::message_ends::pattern::{Pattern, Piece};
 
 const EVENTS: Road = Road {
@@ -16,6 +16,7 @@ const EVENTS: Road = Road {
     back: None,
     any_case: false,
     takes_whole_channels: false,
+    names_say_enough: false,
     signs: &[],
 };
 /// What Inngest sends itself begins like this.
@@ -54,7 +55,8 @@ fn is_inngest(package: &str) -> bool {
 }
 
 fn read(code: &Code<'_, '_>, lists: &mut Lists) {
-    if !code.uses_package(is_inngest) && !code.has_hidden_imports() {
+    let has_library = code.uses_package(is_inngest);
+    if !has_library && !code.has_hidden_imports() {
         return;
     }
     let mut found = Found::default();
@@ -117,6 +119,10 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
         }
         for end in &mut lists.ends[from..] {
             end.proven &= proven;
+            // `archive.send(...)` in an app that doesn't have the library.
+            if !has_library && !end.proven && end.name == Pattern::open() {
+                end.not_shown = Some(NOBODY_KNOWS);
+            }
         }
     }
 }

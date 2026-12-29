@@ -6,6 +6,9 @@ impl<'p, 's> Code<'p, 's> {
     /// Every name an expression may be. A part that a helper function gets from its callers is
     /// filled in from each of them.
     pub(in crate::message_ends) fn names(&self, at: At) -> Vec<Written> {
+        if let Some(names) = self.names_of_a_loop(at) {
+            return names;
+        }
         let reader = Reader::new(self.program);
         let texts = reader.read(at);
         let from = reader.into_seen().into_iter().chain([at]).collect();
@@ -112,6 +115,7 @@ impl<'p, 's> Code<'p, 's> {
                     pattern: shown(&text),
                     by,
                     from: from.to_vec(),
+                    beside: None,
                 });
             };
             let (Some(function), Some(helpers)) = (param, helpers.checked_sub(1)) else {

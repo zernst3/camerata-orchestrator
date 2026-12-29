@@ -67,7 +67,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 
 **NestJS:** `@InjectQueue("mail")` is a queue when a module in the files registers it (`BullModule.registerQueue`), and every use of the field is accounted for. A class with `@Processor("mail")` that says `extends WorkerHost` is a worker, and its `process` is read like any worker's function. Without the registration its ends can be the other end of something and are no fault themselves.
 
-**A server in Python** (`python-socketio`, Flask-SocketIO): every use of the server object is followed through names, imports, parameters and fields. `on`, `event`, `emit`, `send` and a namespace class give ends, `*` takes every name. A use that isn't one of the known forms may take and send any name, so nothing is compared with that side. When all are known, a name the server doesn't have is a difference. The name in a helper (`async def tell(event, data)`) is one put together at run time. A name that a function, a loop or a class around it sets or takes is not the constant of the file with that name, and nobody can tell what it is. The same goes for the name of the server: what such a function sends or receives is no end, only a possible one, so it agrees with nothing.
+**A server in Python** (`python-socketio`, Flask-SocketIO): every use of the server object is followed through names, imports, parameters and fields. `on`, `event`, `emit`, `send` and a namespace class give ends, `*` takes every name. A use that isn't one of the known forms may take and send any name, so nothing is compared with that side. When all are known, a name the server doesn't have is a difference. The name in a helper (`async def tell(event, data)`) is what its callers give it. When not every caller is known, it is also one put together at run time. A name that a function, a loop or a class around it sets or takes is not the constant of the file with that name, and nobody can tell what it is. The same goes for the name of the server: what such a function sends or receives is no end, only a possible one, so it agrees with nothing.
 
 ## 4. Slices
 
@@ -107,3 +107,26 @@ Switch: `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default. All code is new, in
 2. **No end at all on the other side:** "not compared".
 3. **An old name with the same handler** as one that is sent: silent.
 4. **The order:** the inspected apps are mostly built on Supabase. So Supabase broadcast and Inngest come before Socket.IO, and BullMQ is slice 6.
+
+## 7. Until it is usable
+
+From 2026-12-29 on this check is measured on real open source apps and repaired until it reaches the five points of `docs/plans/2026-12-29_comparisons-until-usable.md`. The apps are called "app 1", "app 2" here.
+
+**How it is measured.** This environment can't clone other repositories, so the apps are the source packages that their makers put on a package registry. Such a package can lack files of the repository. The faults are planted by a script that checks that each edit fits exactly once, and the expected answer is written down before the run.
+
+| Round | Apps | Faults | Certain | Can't tell | Without a word | False, look-alikes | False, unchanged | Lines "can't tell", unchanged |
+|---|---|---|---|---|---|---|---|---|
+| 0, before any repair | 10 | 22 | 0 | 11 | 11 | 0 of 14 | 0 | 62 on 10 apps |
+| 1, connections and names | 10 | 22 | 7 | 2 | 13 | 0 of 14 | 0 | 15 on 5 apps, the other 5 use what isn't read yet |
+
+**Why connections came before fields.** In round 0 nearly every open end hung on a connection that wasn't followed. A field can only be compared for two ends that met, so fields would have found nothing. The 13 faults still without a word are in fields, in Celery, in plain web sockets and in window events.
+
+**What round 1 repaired:**
+
+1. The code of `.vue`, `.svelte`, `.astro` and of scripts in a page is read, also a call in the markup.
+2. A socket out of a store, a context, a class or a key (`app.set("live", io)`) is known by what it is called and by the side its file stands on. Socket.IO names say enough when the namespace isn't shown.
+3. Names out of a table or a loop, and in Python names from the callers of a helper, defaults, conditions and lists.
+4. A script that a build wrote hides an end only when the code lacks most of the names. A copy of a library, a file of translations and data that isn't text hide nothing.
+5. `.on(` and `.emit(` of something else (a page, a player) are no messages. The coverage line names them with 0 messages.
+
+**What round 1 gives up on purpose.** A wrong namespace isn't found when the code doesn't show which one the app connects to. A name that only a build still has is no other end when the written code has most names.

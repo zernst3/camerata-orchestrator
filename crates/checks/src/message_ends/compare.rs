@@ -26,6 +26,9 @@ pub enum Silence {
     TheLibrary,
     /// Another name with the same handler is sent: a rename that is under way.
     SameHandler,
+    /// `x.on(name)` of something that nothing ties to the library: not its name, not the names on
+    /// the other side. The result says how many there are.
+    SomethingElse,
 }
 
 /// Why an end was not compared.
@@ -96,6 +99,8 @@ pub enum Like {
     /// The names differ in a letter or two. It may be one name with a mistake in it, or two
     /// names (`cell.lock`, `cell.unlock`).
     Spelling,
+    /// The names differ in nothing but capitals and signs: `saveProgress`, `save-progress`.
+    Writing,
     /// It has the same name, and nothing starts it.
     NotStarted,
 }
@@ -160,8 +165,11 @@ pub fn compare(lists: &Lists) -> Comparison {
     let index = Index::new(&lists.ends);
     let mut found = Comparison::default();
     let mut left: Vec<usize> = Vec::new();
+    let says_new = built_that_says_new(&index, lists);
     for (at, end) in lists.ends.iter().enumerate() {
-        let outcome = index.alone(end, &lists.gaps);
+        let outcome = index.alone(end, &lists.gaps, |end| {
+            says_new.contains(&(end.road.name, end.side))
+        });
         if outcome.is_none() {
             left.push(at);
         }
@@ -177,12 +185,35 @@ pub fn compare(lists: &Lists) -> Comparison {
         }
         !is_kept
     });
-    left.extend(alike_beside_a_text(lists, &left, &found.outcomes));
+    let beside: HashSet<usize> = alike_beside_a_text(lists, &left, &found.outcomes)
+        .into_iter()
+        .collect();
+    left.extend(&beside);
     left.sort_unstable();
     found.differences = differences(lists, &left, &found.outcomes);
+    // The text may still be the other end of either of them.
+    for difference in &mut found.differences {
+        let alike = difference.alike.as_mut();
+        if let Some(alike) = alike.filter(|alike| alike.why == Like::Writing) {
+            let mut ends = difference.ends.iter().chain(&alike.ends);
+            if ends.any(|end| beside.contains(end)) {
+                alike.why = Like::Spelling;
+            }
+        }
+    }
     for (at, difference) in found.differences.iter().enumerate() {
         for end in &difference.ends {
             found.outcomes[*end] = Outcome::Differs(at);
+        }
+    }
+    let alike = found.differences.iter().filter_map(|d| d.alike.as_ref());
+    let alike: HashSet<usize> = alike.flat_map(|a| &a.ends).copied().collect();
+    for (at, outcome) in found.outcomes.iter_mut().enumerate() {
+        let end = &lists.ends[at];
+        let is_by_name = end.road.names_say_enough || end.is_anything();
+        if is_by_name && *outcome == Outcome::NotCompared(Reason::NotProven) && !alike.contains(&at)
+        {
+            *outcome = Outcome::Silent(Silence::SomethingElse);
         }
     }
     found
@@ -215,7 +246,7 @@ impl<'l> Index<'l> {
             if end.other_end != OtherEnd::TheLibrary {
                 index.sides.insert(road);
             }
-            if matches!(end.other_end, OtherEnd::NotStarted(_)) {
+            if matches!(end.other_end, OtherEnd::NotStarted(_)) || end.is_anything() {
                 continue;
             }
             if end.other_end != OtherEnd::TheLibrary {
@@ -247,31 +278,62 @@ impl<'l> Index<'l> {
         near.into_iter()
             .map(|at| {
                 let other = &self.ends[at];
-                let fit = end
-                    .name
-                    .fits(&other.name)
-                    .min(end.channel.fits(&other.channel));
-                (at, fit)
+                let channel = end.channel.fits(&other.channel);
+                let is_not_shown = end.channel.is_open() || other.channel.is_open();
+                let channel = match end.road.names_say_enough && is_not_shown {
+                    true => Fit::Yes,
+                    false => channel,
+                };
+                (at, end.name.fits(&other.name).min(channel))
             })
             .filter(|(_, fit)| *fit != Fit::No)
             .collect()
     }
 
+    /// Whether the channel is one that only this side knows, while the other side has none that
+    /// only it knows: then its other side runs somewhere else.
+    fn is_channel_of_others(&self, end: &End) -> bool {
+        if !end.road.names_say_enough || end.channel.plain().is_none() {
+            return false;
+        }
+        // Who sends on this road receives on the one back.
+        let of = |side: Side| {
+            let there = self.all.get(&(end.road.name, side));
+            let back = end.road.back.and_then(|b| self.all.get(&(b, side.other())));
+            let all = there.into_iter().chain(back).flatten();
+            let all = all.map(|at| &self.ends[*at]);
+            all.filter(|end| end.proven).map(|end| &end.channel)
+        };
+        let meets = |channel: &Pattern, side: Side| of(side).any(|c| c.overlaps(channel));
+        let other = end.side.other();
+        !meets(&end.channel, other) && of(other).all(|channel| meets(channel, end.side))
+    }
+
     /// What becomes of an end by itself, or `None` when it has no other end and should have one.
-    fn alone(&self, end: &End, gaps: &[Gap]) -> Option<Outcome> {
+    /// `says_new` tells whether what a build wrote may hide the other end.
+    fn alone(&self, end: &End, gaps: &[Gap], says_new: impl Fn(&End) -> bool) -> Option<Outcome> {
         if end.other_end == OtherEnd::TheLibrary {
             return Some(Outcome::Silent(Silence::TheLibrary));
         }
         if let OtherEnd::NotStarted(why) = end.other_end {
             return Some(Outcome::NotCompared(Reason::Outside(why)));
         }
+        if end.is_anything() {
+            return Some(Outcome::NotCompared(Reason::NotProven));
+        }
         let others = self.other_ends(end);
         if others.iter().any(|(_, fit)| *fit == Fit::Yes) {
             return Some(Outcome::Met);
         }
+        // It may be the other end of something and says nothing of itself.
+        if !end.proven && end.road.names_say_enough {
+            return Some(Outcome::NotCompared(Reason::NotProven));
+        }
         let reason = if let OtherEnd::Outside(why) = end.other_end {
             Reason::Outside(why)
-        } else if end.name.is_open() || (end.channel.is_open() && !others.is_empty()) {
+        } else if end.name.is_open()
+            || (end.channel.is_open() && !others.is_empty() && !end.road.names_say_enough)
+        {
             end.not_shown
                 .map_or(Reason::BuiltAtRunTime, Reason::NotShown)
         } else if let Some((other, _)) = others.first() {
@@ -283,19 +345,52 @@ impl<'l> Index<'l> {
             }
         } else if !end.proven {
             Reason::NotProven
-        } else if let Some(gap) = gaps.iter().find(|gap| gap.may_hide_other_end_of(end)) {
+        } else if let Some(gap) =
+            hides(gaps, end, false).or_else(|| hides(gaps, end, true).filter(|_| says_new(end)))
+        {
             Reason::NotRead {
                 repo: gap.repo.clone(),
                 place: gap.place.clone(),
                 why: gap.why.clone(),
             }
-        } else if !self.sides.contains(&(end.road.name, end.side.other())) {
+        } else if !self.sides.contains(&(end.road.name, end.side.other()))
+            || self.is_channel_of_others(end)
+        {
             Reason::NoOtherSide
         } else {
             return None;
         };
         Some(Outcome::NotCompared(reason))
     }
+}
+
+/// The first gap that may hide the other end, of those a build wrote or of the others.
+fn hides<'g>(gaps: &'g [Gap], end: &End, is_built: bool) -> Option<&'g Gap> {
+    let mut gaps = gaps.iter().filter(|gap| gap.is_built == is_built);
+    gaps.find(|gap| gap.may_hide_other_end_of(end))
+}
+
+/// The sides of roads whose other ends may stand in what a build wrote: most of their names have
+/// no other end in the written code. When only a few have none, the build was made of that code,
+/// and these few are what is wrong.
+fn built_that_says_new(index: &Index<'_>, lists: &Lists) -> HashSet<(&'static str, Side)> {
+    if !lists.gaps.iter().any(|gap| gap.is_built) {
+        return HashSet::new();
+    }
+    let mut names: HashMap<(&'static str, Side), [HashSet<&Pattern>; 2]> = HashMap::new();
+    for end in &lists.ends {
+        let outcome = index.alone(end, &lists.gaps, |_| false);
+        let is_left = match outcome {
+            None => true,
+            Some(Outcome::Met) => false,
+            Some(_) => continue,
+        };
+        let of = names.entry((end.road.name, end.side)).or_default();
+        of[usize::from(is_left)].insert(&end.name);
+    }
+    let few = |[met, left]: &[HashSet<&Pattern>; 2]| left.len() <= met.len();
+    let new = names.into_iter().filter(|(_, of)| !few(of));
+    new.map(|(side, _)| side).collect()
 }
 
 /// Whether the message is a second name for work that another name reaches.
@@ -332,7 +427,7 @@ fn alike_beside_a_text(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> V
     let is_on_its_channel = |difference: &&Difference| {
         let of = |ends: &[usize]| ends.first().map(|end| &lists.ends[*end].channel);
         let alike = difference.alike.as_ref();
-        let alike = alike.filter(|alike| alike.why == Like::Spelling);
+        let alike = alike.filter(|a| matches!(a.why, Like::Spelling | Like::Writing));
         let other = alike.and_then(|alike| of(&alike.ends));
         of(&difference.ends)
             .zip(other)
@@ -401,6 +496,7 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
         let why = match distance {
             None => Like::SameSide,
             Some(_) if is_not_started(groups[receiver].end) => Like::NotStarted,
+            Some(_) if is_one_word(groups[sender].end, groups[receiver].end) => Like::Writing,
             Some(_) => Like::Spelling,
         };
         groups[sender].alike = Some((why, receiver));
@@ -477,6 +573,15 @@ fn pairs(groups: &[Group<'_>]) -> Vec<(Option<usize>, usize, usize)> {
         }
     }
     found
+}
+
+fn is_one_word(one: &End, other: &End) -> bool {
+    let letters = |end: &End| -> String {
+        let name = end.name.to_string();
+        let letters = name.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    one.channel.overlaps(&other.channel) && letters(one) == letters(other)
 }
 
 fn distance(one: &Pattern, other: &Pattern) -> Option<usize> {

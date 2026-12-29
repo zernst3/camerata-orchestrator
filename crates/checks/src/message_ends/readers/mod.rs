@@ -1,6 +1,7 @@
 //! One small reader for each library. It says what the library sends and receives, and what it
 //! could not read. It compares nothing.
 
+pub(super) mod apart;
 mod bullmq;
 mod inngest;
 mod nest;
@@ -70,6 +71,15 @@ pub(super) fn is_compared(road: &str) -> bool {
 
 /// Read both sides of every library in all repositories.
 pub fn read(sources: &[Source<'_>]) -> Lists {
+    let files: Vec<_> = sources.iter().map(apart::apart).collect();
+    let apart = sources.iter().zip(&files);
+    let apart: Vec<Source<'_>> = apart.map(|(s, files)| Source { files, ..*s }).collect();
+    let mut lists = read_apart(&apart);
+    apart::together(&mut lists);
+    lists
+}
+
+fn read_apart(sources: &[Source<'_>]) -> Lists {
     let mut lists = Lists::default();
     let own = own_packages(sources);
     let packages: Vec<Vec<Package>> = sources.iter().map(packages_of).collect();
@@ -85,15 +95,18 @@ pub fn read(sources: &[Source<'_>]) -> Lists {
         }
         lists.gaps.extend(not_read(&code));
         let mut read_in_python = python::read(source, &mut lists);
+        let is_followed_in_python = !read_in_python.is_empty();
         mentions::of_code(&code, source.spec, &mut others);
         for (path, text) in source.files {
             let is_read = is_ecma(path) && !skipped(path) && !unread.contains_key(path);
             if !is_read && may_tell(path) {
                 let read = read_in_python.remove(path).unwrap_or_default();
-                others.extend(mentions::of_file(source.spec, path, text, read));
+                let is_followed = is_followed_in_python && path.ends_with(".py");
+                let texts = mentions::of_file(source.spec, path, text, read);
+                others.extend(texts.into_iter().map(|text| text.followed(is_followed)));
             }
         }
-        for (path, why) in source.not_given {
+        for (path, why) in source.not_given.iter().filter(|(p, w)| !is_data(p, w)) {
             lists.gaps.push(Gap {
                 repo: source.spec.to_string(),
                 place: Place::top(path),
@@ -103,6 +116,7 @@ pub fn read(sources: &[Source<'_>]) -> Lists {
                 channel: Pattern::any(),
                 name: Pattern::any(),
                 is_channel_in_text: false,
+                is_built: apart::is_not_written_by_hand(path, why),
             });
         }
     }
@@ -111,6 +125,18 @@ pub fn read(sources: &[Source<'_>]) -> Lists {
         (library.settle)(&mut lists);
     }
     lists
+}
+
+/// Whether a file that is no text holds data: translations (`de.mo`), a picture, an archive.
+fn is_data(path: &str, why: &str) -> bool {
+    const OF_CODE: &[&str] = &[
+        "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "vue", "svelte", "astro", "mdx",
+        "html", "htm", "py", "rb", "erb", "php", "java", "kt", "scala", "swift", "go", "rs", "cs",
+        "dart", "ex", "exs", "erl", "pl", "lua", "sh", "sql", "ejs", "hbs", "pug",
+    ];
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let end = name.rsplit_once('.').map(|(_, end)| end);
+    why.contains("read as text") && end.is_some_and(|end| !OF_CODE.contains(&end))
 }
 
 /// The names that the repositories give their own packages. One may use a package of another one.
@@ -201,6 +227,7 @@ fn may_be_code(path: &str) -> bool {
         ".conf",
         ".env",
         "Dockerfile",
+        "PKG-INFO",
         "ignore",
     ];
     !is_installed(path) && !is_test_path(path) && !NO_CODE.iter().any(|end| path.ends_with(end))
@@ -270,6 +297,7 @@ fn not_read(code: &Code<'_, '_>) -> Vec<Gap> {
                     channel: Pattern::any(),
                     name: Pattern::any(),
                     is_channel_in_text: false,
+                    is_built: false,
                 });
             }
         }

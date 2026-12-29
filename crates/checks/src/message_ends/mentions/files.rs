@@ -22,6 +22,7 @@ pub(in crate::message_ends) fn of_file<'t>(
         text,
         read,
         may_send: MaySend::Yes,
+        is_followed: false,
     };
     if name == "package.json" {
         let scripts = scripts(text).into_iter();

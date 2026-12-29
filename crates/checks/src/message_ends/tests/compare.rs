@@ -12,6 +12,7 @@ const JOBS: Road = Road {
     back: None,
     any_case: false,
     takes_whole_channels: false,
+    names_say_enough: false,
     signs: &[],
 };
 const DOWN: Road = Road {
@@ -19,6 +20,7 @@ const DOWN: Road = Road {
     back: Some("app to server"),
     any_case: false,
     takes_whole_channels: false,
+    names_say_enough: false,
     signs: &[],
 };
 const UP: Road = Road {
@@ -26,6 +28,7 @@ const UP: Road = Road {
     back: Some("server to app"),
     any_case: false,
     takes_whole_channels: false,
+    names_say_enough: false,
     signs: &[],
 };
 
@@ -72,6 +75,7 @@ fn gap(side: Option<Side>, road: Option<&'static str>, name: &str) -> Gap {
         channel: Pattern::any(),
         name: pattern(name),
         is_channel_in_text: false,
+        is_built: false,
     }
 }
 
@@ -178,8 +182,6 @@ fn two_spellings_of_one_name_keep_a_row_each_and_wait_for_a_person() {
     for (sent, received) in [
         ("order:paid", "order:payed"),
         ("send-reciept", "send-receipt"),
-        ("orderPaid", "order_paid"),
-        ("Order.Paid", "order.paid"),
         ("order.paid", "orders.paid"),
     ] {
         let found = of(vec![
@@ -194,6 +196,21 @@ fn two_spellings_of_one_name_keep_a_row_each_and_wait_for_a_person() {
             "{sent} and {received}"
         );
         assert!(found.differences.iter().all(Difference::is_held));
+    }
+}
+
+/// Only capitals and signs differ, so it is one name for sure.
+#[test]
+fn one_name_in_two_ways_of_writing_waits_for_nobody() {
+    for (sent, received) in [("orderPaid", "order_paid"), ("Order.Paid", "order.paid")] {
+        let found = of(vec![
+            sends(sent),
+            receives(received),
+            sends("stock"),
+            receives("stock"),
+        ]);
+        assert_eq!(found.differences, linked(Like::Writing, (0, 0), (1, 1)));
+        assert!(!found.differences.iter().any(Difference::is_held));
     }
 }
 

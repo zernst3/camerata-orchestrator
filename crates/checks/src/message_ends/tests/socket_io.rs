@@ -281,7 +281,11 @@ fn a_socket_from_a_context_still_shows_what_the_other_side_misses() {
     };
     assert_eq!(
         of(&page("order:payed")).differences(),
-        ["NobodyReceives: server/io.ts:8 Sends /#order:paid / Spelling: web/Order.tsx:4 Receives /#order:payed?"]
+        linked(
+            "Spelling",
+            "server/io.ts:8 Sends /#order:paid",
+            "web/Order.tsx:4 Receives /#order:payed"
+        )
     );
     // `player.on("ended")` may be a socket for all the code shows. It is no fault.
     assert_eq!(of(&page("order:paid")).differences(), Vec::<String>::new());
@@ -361,7 +365,7 @@ fn an_app_without_a_server_is_not_compared() {
 }
 
 #[test]
-fn an_unknown_namespace_counts_only_when_the_server_has_several() {
+fn an_unknown_namespace_counts_as_the_one_that_has_the_name() {
     let app = "import { io } from \"socket.io-client\";\nconst socket = io(address());\nsocket.emit(\"order:jion\");\nsocket.on(\"order:paid\", show);\n";
     let seen = repo(&[("server/io.ts", SERVER), ("web/a.ts", app)]);
     assert_eq!(
@@ -375,8 +379,10 @@ fn an_unknown_namespace_counts_only_when_the_server_has_several() {
     let several =
         format!("{SERVER}io.of(\"/admin\").on(\"connection\", (s) => s.on(\"disconnect\", go));\n");
     let app = app.replace("order:jion", "order:join");
-    repo(&[("server/io.ts", &several), ("web/a.ts", &app)])
-        .is_not_compared("web/a.ts:3 Sends {}#order:join", "at run time");
+    repo(&[("server/io.ts", &several), ("web/a.ts", &app)]).is_right();
+    let app = app.replace("order:join", "order:jion");
+    let seen = repo(&[("server/io.ts", &several), ("web/a.ts", &app)]);
+    assert_eq!(seen.differences().len(), 2);
 }
 
 const SMALL_SERVER: &str = "import { Server } from \"socket.io\";\nconst io = new Server(http);\nio.on(\"connection\", (socket) => {\n  socket.on(\"order:join\", join);\n  socket.emit(\"order:paid\", 1);\n});\n";
@@ -472,7 +478,7 @@ fn a_socket_from_our_own_package_in_another_repository_still_counts() {
     assert_eq!(seen.differences(), Vec::<String>::new());
     assert!(seen
         .ends("app to server")
-        .contains(&"web/b.ts:2 Sends /#order:late?".to_string()));
+        .contains(&"web/b.ts:2 Sends /#order:late".to_string()));
 }
 
 /// Its name begins like that of the library, and it isn't the library.

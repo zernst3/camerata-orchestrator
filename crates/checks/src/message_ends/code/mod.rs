@@ -1,6 +1,7 @@
 //! What every reader asks of the code: which text a name is, also through constants and helper
 //! functions, who made a value, and every place a value goes.
 
+mod loops;
 mod makers;
 mod names;
 mod uses;
@@ -41,6 +42,8 @@ pub(super) struct Written {
     pub(super) by: Option<By>,
     /// The texts, the keys and the expressions in the code that it was read from.
     pub(super) from: Vec<At>,
+    /// What stands beside the name in the table it was read from: `show` in `{ paid: show }`.
+    pub(super) beside: Option<At>,
 }
 
 /// A call of a helper function.
@@ -74,6 +77,7 @@ impl Written {
             pattern,
             by: None,
             from: Vec::new(),
+            beside: None,
         }
     }
 }
@@ -298,6 +302,7 @@ impl<'p, 's> Code<'p, 's> {
             channel: Pattern::any(),
             name: Pattern::any(),
             is_channel_in_text: false,
+            is_built: false,
         }
     }
 
@@ -308,7 +313,7 @@ impl<'p, 's> Code<'p, 's> {
 
     /// What code that isn't read may do with a connection, a client or a channel it can name.
     pub(super) fn gap_elsewhere(&self, side: Option<Side>, road: Road, value: At) -> Option<Gap> {
-        let mention = self.elsewhere.reaches(self.program, value)?;
+        let mention = self.elsewhere.reaches_connection(self.program, value)?;
         let why = "code that is not read may use this connection";
         Some(Gap {
             repo: mention.repo,
@@ -386,6 +391,26 @@ impl<'p, 's> Code<'p, 's> {
             },
             module.tree.text(key),
         ))
+    }
+
+    /// The last name of an expression: `socket` of `this.store.socket`, `getSocket` of
+    /// `app.getSocket()`.
+    pub(super) fn last_name(&self, at: At) -> Option<&'s str> {
+        let module = self.program.module(at.file)?;
+        let mut node = module.bare(at.node);
+        while module.tree.is(node, "call_expression") {
+            node = module.bare(module.tree.child(node, "function")?);
+        }
+        match module.tree.kind(node) {
+            "identifier" => Some(module.tree.text(node)),
+            "member_expression" => Some(module.tree.text(module.tree.child(node, "property")?)),
+            _ => None,
+        }
+    }
+
+    /// Whether nothing in the file gives the name its value: another script does.
+    pub(super) fn is_global(&self, at: At) -> bool {
+        matches!(self.program.value(at), Value::Global(_))
     }
 
     /// The functions an expression may stand for, each with the call that gives it to a helper.

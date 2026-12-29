@@ -39,6 +39,8 @@ pub(super) struct Unread<'p> {
 pub(super) struct Elsewhere<'p> {
     files: Vec<Unread<'p>>,
     words: HashMap<&'p str, (usize, usize)>,
+    /// The same of markup that calls nothing a connection has: `v-if="socket.connected"`.
+    in_pages: HashMap<&'p str, (usize, usize)>,
     /// The files and folders in paths: `lib` and `live` in `"../lib/live.ts"`.
     paths: HashMap<&'p str, (usize, usize)>,
     /// The files that are read.
@@ -64,6 +66,10 @@ impl<'p> Elsewhere<'p> {
             .files
             .retain(|f| !OTHER_LANGUAGES.iter().any(|end| f.path.ends_with(end)));
         for (file, unread) in found.files.iter().enumerate() {
+            let words_in_file = match is_quiet_markup(unread) {
+                true => &mut found.in_pages,
+                false => &mut found.words,
+            };
             for (at, run) in runs(unread.text) {
                 if run.contains('/') {
                     for name in run.split('/').map(stem) {
@@ -71,7 +77,7 @@ impl<'p> Elsewhere<'p> {
                     }
                 } else {
                     for (from, word) in words(run) {
-                        found.words.entry(word).or_insert((file, at + from));
+                        words_in_file.entry(word).or_insert((file, at + from));
                     }
                 }
             }
@@ -81,6 +87,20 @@ impl<'p> Elsewhere<'p> {
 
     /// Where code that isn't read mentions the function or the value `at`.
     pub(super) fn reaches(&self, program: &Program<'_>, at: At) -> Option<Mention> {
+        self.mentions(program, at, &[&self.words, &self.in_pages])
+    }
+
+    /// Where code that isn't read may send or receive on the connection `at`.
+    pub(super) fn reaches_connection(&self, program: &Program<'_>, at: At) -> Option<Mention> {
+        self.mentions(program, at, &[&self.words])
+    }
+
+    fn mentions(
+        &self,
+        program: &Program<'_>,
+        at: At,
+        words: &[&HashMap<&'p str, (usize, usize)>],
+    ) -> Option<Mention> {
         if self.files.is_empty() {
             return None;
         }
@@ -100,7 +120,7 @@ impl<'p> Elsewhere<'p> {
         let mut seen: BTreeSet<String> = open.iter().cloned().collect();
         while let Some(name) = open.pop() {
             crate::ends_stop::look_now();
-            if let Some(found) = self.words.get(name.as_str()) {
+            if let Some(found) = words.iter().find_map(|words| words.get(name.as_str())) {
                 return Some(self.mention(*found));
             }
             if seen.len() > MAX_NAMES {
@@ -122,7 +142,7 @@ impl<'p> Elsewhere<'p> {
     /// alone is no use.
     pub(super) fn uses_of_constant(&self, name: &str) -> BTreeMap<Option<&'p str>, (usize, usize)> {
         let mut found = BTreeMap::new();
-        if !self.words.contains_key(name) {
+        if !self.words.contains_key(name) && !self.in_pages.contains_key(name) {
             return found;
         }
         for (file, unread) in self.files.iter().enumerate() {
@@ -161,6 +181,21 @@ impl<'p> Elsewhere<'p> {
             },
         }
     }
+}
+
+/// Whether a file holds the code of markup, and calls nothing in it that a connection has.
+fn is_quiet_markup(unread: &Unread<'_>) -> bool {
+    const CALLS: &[&str] = &[
+        "emit(",
+        "emitWithAck(",
+        "send(",
+        ".on(",
+        ".once(",
+        ".add(",
+        "track(",
+    ];
+    super::readers::apart::is_markup(unread.path)
+        && !CALLS.iter().any(|call| unread.text.contains(call))
 }
 
 impl Names {

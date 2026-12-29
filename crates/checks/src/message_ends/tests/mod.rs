@@ -14,6 +14,7 @@ mod python;
 mod reach;
 mod socket_io;
 mod supabase;
+mod usable_connections;
 mod whole_app;
 
 use super::compare::Outcome;

@@ -33,9 +33,6 @@ fn a_file_that_is_not_read_may_call_the_helper() {
     assert_eq!(with(HELPER, &[]).differences(), FOUND);
     let vue = "<script setup>\nimport { useEvent } from \"./use-event\";\nuseEvent(\"order:paid\", show);\n</script>\n";
     for path in [
-        "web/Order.vue",
-        "web/Order.svelte",
-        "web/Order.astro",
         "web/order.mdx",
         // Folders that builds write to, and that some apps keep their own code in.
         "web/build/order.ts",
@@ -44,6 +41,10 @@ fn a_file_that_is_not_read_may_call_the_helper() {
     ] {
         with(HELPER, &[(path, vue)])
             .is_not_compared("server/io.ts:7 Sends /#order:paid", "web/use-event.ts:3");
+    }
+    // The code of a component is read.
+    for path in ["web/Order.vue", "web/Order.svelte"] {
+        with(HELPER, &[(path, vue)]).is_right();
     }
     // It names no helper, or it is a test, or a package of somebody else.
     for (path, text) in [
@@ -88,7 +89,7 @@ fn the_helper_may_have_another_name_there() {
     ];
     for (helper, index, call) in helpers {
         let vue = vue(call);
-        let mut more = vec![("web/Order.vue", vue.as_str())];
+        let mut more = vec![("web/order.mdx", vue.as_str())];
         more.extend(index.map(|text| ("web/index.ts", text)));
         with(helper, &more)
             .is_not_compared("server/io.ts:7 Sends /#order:paid", "at run time could fit");
@@ -100,7 +101,7 @@ fn a_function_that_a_hook_gives_back_may_be_called_there_too() {
     let helper = "import { live } from \"./live\";\nexport function useLive() {\n  const listen = (name, run) => live.on(name, run);\n  return [listen];\n}\n";
     let caller = "import { useLive } from \"./use-event\";\nconst [listen] = useLive();\nlisten(\"stock:low\", warn);\n";
     let vue = "<script setup>\nconst [on] = useLive();\non(\"order:paid\", show);\n</script>\n";
-    with(helper, &[("web/more.ts", caller), ("web/Order.vue", vue)])
+    with(helper, &[("web/more.ts", caller), ("web/order.mdx", vue)])
         .is_not_compared("server/io.ts:7 Sends /#order:paid", "at run time could fit");
 }
 
@@ -108,8 +109,8 @@ fn a_function_that_a_hook_gives_back_may_be_called_there_too() {
 #[test]
 fn a_file_that_is_not_read_may_use_the_connection_whatever_its_name_is() {
     let vue = "<script setup>\nimport { live } from \"./live\";\nlive.on(\"order:paid\", show);\n</script>\n";
-    with(HELPER, &[("web/Order.vue", vue)])
-        .is_not_compared("server/io.ts:7 Sends /#order:paid", "web/Order.vue:2");
+    with(HELPER, &[("web/order.mdx", vue)])
+        .is_not_compared("server/io.ts:7 Sends /#order:paid", "web/order.mdx:2");
 }
 
 #[test]
@@ -149,7 +150,7 @@ fn a_sender_and_an_event_of_the_other_libraries_have_open_callers_too() {
         ["NobodySends: app/a.ts:3 Receives kitchen#late"]
     );
     let vue = "<script setup>\ntell(\"late\");\n</script>\n";
-    repo(&[files[0], files[1], ("app/C.vue", vue)])
+    repo(&[files[0], files[1], ("app/c.mdx", vue)])
         .is_not_compared("app/a.ts:3 Receives kitchen#late", "at run time could fit");
 
     let inngest = "import { Inngest } from \"inngest\";\nconst c = new Inngest({ id: \"x\" });\nc.createFunction({ id: \"a\" }, { event: \"shop/ready\" }, go);\nc.createFunction({ id: \"b\" }, { event: \"shop/late\" }, go);\nexport const tell = (event) => c.send(event);\n";
@@ -159,7 +160,7 @@ fn a_sender_and_an_event_of_the_other_libraries_have_open_callers_too() {
         repo(&files).differences(),
         ["NobodySends: app/a.ts:4 Receives shop/late"]
     );
-    repo(&[files[0], files[1], ("app/C.vue", vue)])
+    repo(&[files[0], files[1], ("app/c.mdx", vue)])
         .is_not_compared("app/a.ts:4 Receives shop/late", "at run time could fit");
 }
 
@@ -225,7 +226,7 @@ fn a_method_of_a_class_may_be_called_there() {
     let vue = |text: &str| {
         let text =
             format!("<script setup>\nimport {{ live }} from \"./live\";\n{text}\n</script>\n");
-        repo(&[files[0], files[1], files[2], ("web/A.vue", &text)])
+        repo(&[files[0], files[1], files[2], ("web/a.mdx", &text)])
     };
     vue("live.listen(\"order:paid\", show);")
         .is_not_compared("server/io.ts:7 Sends /#order:paid", "at run time could fit");

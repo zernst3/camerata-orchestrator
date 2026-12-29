@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use super::Library;
-use crate::client_server::syntax::module::{is_class, Module};
-use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::module::{is_class, is_function, Module};
+use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId, Value};
 use crate::message_ends::code::Code;
 use crate::message_ends::form::Gap;
@@ -150,6 +150,10 @@ fn imports(
             }
             node = up;
         };
+        // `let connection: import("socket.io-client").Socket`
+        if is_in_a_type(tree, *call) {
+            continue;
+        }
         let is_loaded_later = tree.child(*call, "function").map(|f| tree.text(f)) == Some("import");
         // A name for it, a call of it and a member of it are followed like those of an import.
         let is_fine = match tree.kind(up) {
@@ -164,4 +168,19 @@ fn imports(
         }
     }
     found.into_iter().map(|node| At { file, node }).collect()
+}
+
+fn is_in_a_type(tree: &Syntax<'_>, node: NodeId) -> bool {
+    let mut node = node;
+    loop {
+        let kind = tree.kind(node);
+        if kind.contains("type") {
+            return true;
+        }
+        let up = tree.parent(node);
+        if up == node || kind.ends_with("statement") || is_function(kind) {
+            return false;
+        }
+        node = up;
+    }
 }

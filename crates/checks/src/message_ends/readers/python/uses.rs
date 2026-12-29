@@ -115,9 +115,20 @@ impl<'t> Walk<'t> {
                 let name = self.files[at].text(name).to_string();
                 self.hold(conn, By::Name(at, Some(function.start_byte()), name));
             }
-        } else if self.files[at].above(node, &["type"]).is_none() {
+        } else if self.files[at].above(node, &["type"]).is_none()
+            // What stands between the library's own servers sends nothing by itself, unless it is
+            // made for that.
+            && (!name.ends_with("Manager") || self.sends_without_a_server())
+        {
             self.lost(at, node, conn);
         }
+    }
+
+    /// Whether the code makes a manager that only sends: `RedisManager(url, write_only=True)`.
+    fn sends_without_a_server(&self) -> bool {
+        self.files
+            .iter()
+            .any(|f| f.names.contains_key("write_only"))
     }
 
     /// Where an expression goes that stands for the server or the client.
@@ -127,36 +138,55 @@ impl<'t> Walk<'t> {
         };
         match up.kind() {
             "assignment" if up.child_by_field_name("right") == Some(node) => {
-                let left = up.child_by_field_name("left");
-                match left.map(|l| (l.kind(), l)) {
-                    Some(("identifier", left)) => {
-                        let name = self.files[at].text(left).to_string();
-                        let scope = self.files[at].scopes.around(left, &name);
-                        let start = scope.map(|scope| scope.start_byte());
-                        let class = scope.filter(|scope| scope.kind() == "class_definition");
-                        let by = match class {
-                            Some(class) => By::Key(Owner::Class(at, class.start_byte()), name),
-                            None => By::Name(at, start, name),
-                        };
-                        self.hold(conn, by);
+                match up.child_by_field_name("left") {
+                    Some(left) => self.kept_in(at, up, left, node, conn),
+                    None => self.lost(at, node, conn),
+                }
+                // `core.sio = sio = AsyncServer()`
+                if self.files[at]
+                    .up(up)
+                    .is_some_and(|u| u.kind() == "assignment")
+                {
+                    self.goes_to(at, up, conn);
+                }
+            }
+            // `def get_server(): return sio`
+            "return_statement" => {
+                let function = self.files[at].above(up, &["function_definition", "lambda"]);
+                let calls = function
+                    .filter(|f| f.kind() == "function_definition")
+                    .and_then(|function| self.calls_of(at, function))
+                    .filter(|calls| calls.complete && !calls.all.is_empty());
+                match calls {
+                    Some(calls) => {
+                        for (file, call) in calls.all {
+                            if self.given_back.insert((file, call.start_byte(), conn)) {
+                                self.goes_to(file, call, conn);
+                            }
+                        }
                     }
-                    Some(("attribute", left)) => {
-                        let key = left.child_by_field_name("attribute");
-                        let key = key.map_or("", |k| self.files[at].text(k)).to_string();
-                        let object = left.child_by_field_name("object");
-                        let object = object.map_or("", |o| last_key(self.files[at].text(o)));
-                        let class = self.files[at].above(up, &["class_definition"]);
-                        let owner = match class.filter(|_| object == "self") {
-                            Some(class) => Owner::Class(at, class.start_byte()),
-                            None => Owner::Named(object.to_string()),
-                        };
-                        self.hold(conn, By::Key(owner, key));
-                    }
-                    _ => self.lost(at, node, conn),
+                    None => self.lost(at, node, conn),
+                }
+            }
+            // `self.sio, self.redis = sio, redis`
+            "expression_list" => {
+                let index = named_children(up).iter().position(|part| *part == node);
+                let given = self.files[at].up(up).filter(|a| a.kind() == "assignment");
+                let left = given.and_then(|a| a.child_by_field_name("left"));
+                let left = left.map(named_children);
+                match left.zip(index).and_then(|(left, n)| left.get(n).copied()) {
+                    Some(left) => self.kept_in(at, up, left, node, conn),
+                    None => self.lost(at, node, conn),
                 }
             }
             "attribute" if up.child_by_field_name("object") == Some(node) => {
-                self.member(at, up, conn);
+                // `sio.started = True` changes nothing of what it sends.
+                let is_set = self.files[at].up(up).is_some_and(|given| {
+                    given.kind() == "assignment" && given.child_by_field_name("left") == Some(up)
+                });
+                if !is_set {
+                    self.member(at, up, conn);
+                }
             }
             "argument_list" | "keyword_argument" => self.handed_to(at, node, conn),
             "assignment"
@@ -165,11 +195,43 @@ impl<'t> Walk<'t> {
             | "not_operator"
             | "global_statement"
             | "import_from_statement"
+            | "pattern_list"
+            | "tuple_pattern"
             | "aliased_import"
             | "dotted_name" => {}
             "if_statement" | "elif_clause" => {}
             // `boto3.client("sqs")`
             "call" if !conn.proven => {}
+            _ => self.lost(at, node, conn),
+        }
+    }
+
+    /// `left` is given the server or the client in the assignment `up`.
+    fn kept_in(&mut self, at: usize, up: Node<'t>, left: Node<'t>, node: Node<'t>, conn: Conn) {
+        match left.kind() {
+            "identifier" => {
+                let name = self.files[at].text(left).to_string();
+                let scope = self.files[at].scopes.around(left, &name);
+                let start = scope.map(|scope| scope.start_byte());
+                let class = scope.filter(|scope| scope.kind() == "class_definition");
+                let by = match class {
+                    Some(class) => By::Key(Owner::Class(at, class.start_byte()), name),
+                    None => By::Name(at, start, name),
+                };
+                self.hold(conn, by);
+            }
+            "attribute" => {
+                let key = left.child_by_field_name("attribute");
+                let key = key.map_or("", |k| self.files[at].text(k)).to_string();
+                let object = left.child_by_field_name("object");
+                let object = object.map_or("", |o| last_key(self.files[at].text(o)));
+                let class = self.files[at].above(up, &["class_definition"]);
+                let owner = match class.filter(|_| object == "self") {
+                    Some(class) => Owner::Class(at, class.start_byte()),
+                    None => Owner::Named(object.to_string()),
+                };
+                self.hold(conn, By::Key(owner, key));
+            }
             _ => self.lost(at, node, conn),
         }
     }
@@ -190,6 +252,9 @@ impl<'t> Walk<'t> {
         if self.files[at].is_of_library(function, |_| true) {
             return;
         }
+        if self.is_app_around(at, function) {
+            return;
+        }
         let index = Arguments::of(&self.files[at], call);
         let index = index.plain.iter().position(|a| *a == node);
         let parameter = self
@@ -199,6 +264,33 @@ impl<'t> Walk<'t> {
             Some(by) => self.hold(conn, by),
             None => self.lost(at, node, conn),
         }
+    }
+
+    /// `class SocketApp(socketio.ASGIApp)` that makes nothing of what it is given.
+    fn is_app_around(&self, at: usize, function: Node<'t>) -> bool {
+        let Some((file, name)) = self.names_in(at, function) else {
+            return false;
+        };
+        let of = &self.files[file];
+        let mut classes = of.nodes.iter().filter(|n| {
+            n.kind() == "class_definition"
+                && n.child_by_field_name("name").map(|n| of.text(n)) == Some(name)
+        });
+        let (Some(class), None) = (classes.next(), classes.next()) else {
+            return false;
+        };
+        let bases = class
+            .child_by_field_name("superclasses")
+            .map(named_children)
+            .unwrap_or_default();
+        let is_app = |name: &str| name.ends_with("App") || name == "Middleware";
+        bases.iter().any(|base| of.is_of_library(*base, is_app))
+            && !descendants(*class).into_iter().any(|n| {
+                matches!(
+                    of.text(n),
+                    "__init__" | "engineio_server" | "socketio_server"
+                )
+            })
     }
 
     /// The parameter that gets an argument: of a function, or of what makes an object.
@@ -235,14 +327,7 @@ impl<'t> Walk<'t> {
             (found, 0)
         };
         let parameters = named_children(function.child_by_field_name("parameters")?);
-        let name_of = |node: Node<'t>| match node.kind() {
-            "identifier" => Some(file.text(node)),
-            "typed_parameter" => named_children(node).first().map(|n| file.text(*n)),
-            "default_parameter" | "typed_default_parameter" => {
-                node.child_by_field_name("name").map(|n| file.text(n))
-            }
-            _ => None,
-        };
+        let name_of = |node: Node<'t>| file.name_of_parameter(node);
         let name = match (index, keyword) {
             (_, Some(keyword)) => {
                 let mut all = parameters.iter().filter_map(|p| name_of(*p));
@@ -379,21 +464,15 @@ impl<'t> Walk<'t> {
             ("on", Some(call)) => {
                 let arguments = Arguments::of(&self.files[at], call);
                 let channel = self.namespace(at, &arguments, None);
-                let name = match arguments.get(0, "event").or(arguments.get(0, "message")) {
-                    Some(name) if !arguments.is_open => self.name_of(at, name),
-                    _ => Pattern::open(),
-                };
-                let name = every(name);
-                self.end((Side::Receives, conn), channel, name, at, member);
+                let name = arguments.get(0, "event").or(arguments.get(0, "message"));
+                let name = name.filter(|_| !arguments.is_open);
+                self.ends_of((Side::Receives, conn), &channel, name, at, member);
             }
             ("on_event", Some(call)) => {
                 let arguments = Arguments::of(&self.files[at], call);
                 let channel = self.namespace(at, &arguments, None);
-                let name = arguments
-                    .get(0, "message")
-                    .map(|name| self.name_of(at, name));
-                let name = every(name.unwrap_or_else(Pattern::open));
-                self.end((Side::Receives, conn), channel, name, at, member);
+                let name = arguments.get(0, "message");
+                self.ends_of((Side::Receives, conn), &channel, name, at, member);
             }
             // The name of the function is the name of the message.
             ("event", call) => {
@@ -449,10 +528,31 @@ impl<'t> Walk<'t> {
         let name = match (method, arguments.get(0, "event")) {
             ("send", _) if arguments.named.iter().any(|(key, _)| *key == "json") => Pattern::open(),
             ("send", _) => Pattern::text("message"),
-            (_, Some(name)) => self.name_of(at, name),
-            (_, None) => Pattern::open(),
+            (_, name) => {
+                return self.ends_of((Side::Sends, conn), &channel, name, at, call);
+            }
         };
         self.end((Side::Sends, conn), channel, name, at, call);
+    }
+
+    /// One end for each name that the expression `name` may be, where the name is given.
+    fn ends_of(
+        &mut self,
+        of: (Side, Conn),
+        channel: &Pattern,
+        name: Option<Node<'t>>,
+        at: usize,
+        node: Node<'t>,
+    ) {
+        let names = name.map(|name| self.names_of(at, name));
+        for (name, by) in names.unwrap_or_else(|| vec![(Pattern::open(), None)]) {
+            let name = match of.0 {
+                Side::Receives => every(name),
+                Side::Sends => name,
+            };
+            let (at, node) = by.unwrap_or((at, node));
+            self.end(of, channel.clone(), name, at, node);
+        }
     }
 
     /// `sio.register_namespace(Game("/game"))`: each method `on_...` of the class gets a message.

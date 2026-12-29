@@ -55,11 +55,12 @@ fn a_name_in_any_text_that_is_not_read_as_an_end_means_that_nobody_can_tell() {
             "web/d.ts",
             "db.run(sql`select tell('order:paid', ${id})`);\n",
         ),
-        ("web/e.js", "socket.on(\"order:paid\", show);\n"),
     ] {
         let seen = with(path, text);
         seen.is_not_compared("server/io.ts:5 Sends /#order:paid", path);
     }
+    // A socket that another script of the page made is read by its name.
+    with("web/e.js", "socket.on(\"order:paid\", show);\n").is_right();
 }
 
 #[test]
@@ -187,9 +188,9 @@ fn a_text_that_names_the_queue_or_the_channel_may_take_every_message() {
     let live = "import { createClient } from \"@supabase/supabase-js\";\nconst db = createClient(a, b);\ndb.channel(\"kitchen\").send({ type: \"broadcast\", event: \"Ready\", payload: 1 });\ndb.channel(\"hall\").on(\"broadcast\", { event: \"x\" }, go);\ndb.channel(\"hall\").send({ type: \"broadcast\", event: \"x\", payload: 1 });\n";
     assert_eq!(repo(&[("a.ts", live)]).differences().len(), 1);
     for text in [
-        "supabase.channel('kitchen').on('broadcast', { event: '*' }, show)\n",
+        "<script>\nsupabase.channel('kitchen').on('broadcast', { event: '*' }, show)\n</script>\n",
         // The library takes no notice of capitals.
-        "line.on('broadcast', { event: 'READY' }, show)\n",
+        "<script>\nline.on('broadcast', { event: 'READY' }, show)\n</script>\n",
     ] {
         repo(&[("a.ts", live), ("b.vue", text)]).is_not_compared("a.ts:3 Sends", "b.vue");
     }

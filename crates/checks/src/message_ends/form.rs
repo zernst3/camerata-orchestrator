@@ -30,6 +30,9 @@ pub struct Road {
     pub any_case: bool,
     /// Whether a receiver may take everything on a channel, whatever its name.
     pub takes_whole_channels: bool,
+    /// Whether the name says enough when the code doesn't show the channel: a namespace of sockets
+    /// only parts what the names already tell apart.
+    pub names_say_enough: bool,
     /// What a file in another language has in it when it sends or receives here: one of these, or
     /// all words of one. Empty when nobody knows.
     pub signs: &'static [&'static str],
@@ -67,6 +70,16 @@ pub struct End {
     pub place: Place,
 }
 
+/// Neither what the object is nor the name is shown.
+pub(super) const NOBODY_KNOWS: &str = "the code shows neither the connection nor the name";
+
+impl End {
+    /// `x.on(name)` of something nobody knows, with a name nobody knows. It says nothing.
+    pub(super) fn is_anything(&self) -> bool {
+        self.not_shown == Some(NOBODY_KNOWS)
+    }
+}
+
 /// Something that was not read, and what it may hide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gap {
@@ -81,6 +94,9 @@ pub struct Gap {
     pub name: Pattern,
     /// Whether a text holds the channel, and that is all that is known of it.
     pub is_channel_in_text: bool,
+    /// Whether a build wrote it. When it was built from the code that is read, it says nothing
+    /// new. It only hides an end when that code lacks most of what the build may hold.
+    pub is_built: bool,
 }
 
 impl Gap {

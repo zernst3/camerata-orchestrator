@@ -1,29 +1,39 @@
 //! Socket.IO. Each direction is a road of its own, and a namespace is a channel. A room only
 //! says who gets a message, so it is no part of what must agree.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+mod by_name;
 
-use super::{Library, Use};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use super::{apart, Library, Use};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{At, FileId, Value};
 use crate::message_ends::code::{Code, Maker, Written};
-use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
+use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side, NOBODY_KNOWS};
 use crate::message_ends::pattern::{Pattern, Piece};
+use by_name::is_called_a_server;
 
 pub(super) const TO_APP: Road = Road {
     name: "Socket.IO, server to app",
     back: Some("Socket.IO, app to server"),
     any_case: false,
     takes_whole_channels: false,
-    signs: &[],
+    names_say_enough: true,
+    signs: &["emit", "socket"],
 };
 pub(super) const TO_SERVER: Road = Road {
     name: "Socket.IO, app to server",
     back: Some("Socket.IO, server to app"),
     any_case: false,
     takes_whole_channels: false,
-    signs: &[],
+    names_say_enough: true,
+    signs: &["emit", "socket"],
 };
+const MAY_BE_OWN: &str =
+    "up to version 2 the library itself sends this, and the code does not show the version";
+/// How far a name is followed to the socket it stands for.
+const MAX_STEPS: usize = 6;
 /// What ends a listener.
 const STOPS: &[&str] = &["off", "removeListener", "removeAllListeners", "offAny"];
 /// The namespace of a connection that names none.
@@ -53,8 +63,6 @@ const OWN_UP_TO_2: &[&str] = &[
     "ping",
     "pong",
 ];
-const MAY_BE_OWN: &str = "only version 2 of the library and older ones send this themselves, and \
-                          the code does not show which version it uses";
 
 pub(super) const LIBRARY: Library = Library {
     read,
@@ -120,9 +128,14 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
         found: BTreeMap::new(),
         files: HashSet::new(),
         not_sure: Vec::new(),
+        sides: HashMap::new(),
+        methods: OnceCell::new(),
     };
     for call in code.calls() {
         walk.made_by(call);
+    }
+    for call in code.calls() {
+        walk.handed_in(call);
     }
     while let Some((start, part, namespace)) = walk.open.pop() {
         for (path, act) in code.uses(start) {
@@ -140,6 +153,32 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
 /// The library or one of its own additions, which send and receive nothing of the app.
 fn is_own(package: &str) -> bool {
     matches!(package, "socket.io" | "socket.io-client") || package.starts_with("@socket.io/")
+}
+
+/// Packages that keep what they are given for the app, and do nothing with it.
+fn keeps_values(package: &str) -> bool {
+    const KEEPERS: &[&str] = &[
+        "react",
+        "preact",
+        "vue",
+        "svelte",
+        "svelte/store",
+        "pinia",
+        "vuex",
+        "zustand",
+        "jotai",
+        "valtio",
+        "mobx",
+        "nanostores",
+        "solid-js",
+        "solid-js/store",
+        "@angular/core",
+        "rxjs",
+        "@reduxjs/toolkit",
+        "redux",
+        "recoil",
+    ];
+    KEEPERS.contains(&package)
 }
 
 struct Found {
@@ -162,6 +201,10 @@ struct Walk<'c, 'p, 's> {
     files: HashSet<(FileId, bool)>,
     /// Ends whose name a call gives that may run something else.
     not_sure: Vec<(At, End)>,
+    /// What [`Walk::sides_of`] found.
+    sides: HashMap<FileId, (bool, bool)>,
+    /// The names of all methods of the repository that take something.
+    methods: OnceCell<HashSet<&'s str>>,
 }
 
 impl<'s> Walk<'_, '_, 's> {
@@ -207,6 +250,11 @@ impl<'s> Walk<'_, '_, 's> {
                     self.follow(call, Part::AppSocket, &namespace);
                 }
             }
+            // A script of the page that wraps `io`. Which argument names the namespace isn't known.
+            ("", ["socketio" | "socketIO" | "SocketIO", "connect"]) => {
+                self.files.insert((call.file, true));
+                self.follow(call, Part::AppSocket, &Pattern::open());
+            }
             // Another process that sends to the app through the server's store.
             (
                 "@socket.io/redis-emitter" | "@socket.io/postgres-emitter" | "socket.io-emitter",
@@ -225,6 +273,36 @@ impl<'s> Walk<'_, '_, 's> {
             }
             _ => {}
         }
+    }
+
+    /// `(io) => io.on("connection", (socket) => ...)`: a server that the code only shows by its
+    /// name and by what it does here.
+    fn handed_in(&mut self, call: At) {
+        let Some((object, "on" | "once" | "of")) = self.code.method(call) else {
+            return;
+        };
+        let is_server = matches!(self.code.last_name(object), Some(name) if is_called_a_server(name))
+            || self.code.method(object).is_some_and(|(of, method)| {
+                method == "of" && self.code.last_name(of).is_some_and(is_called_a_server)
+            });
+        if !is_server || !self.code.maker(object).is_open() {
+            return;
+        }
+        let first = self.code.argument(call, 0).map(|a| self.code.names(a));
+        let first = first.and_then(|names| Some(names.first()?.pattern.plain()?.to_string()));
+        let is_of = matches!(self.code.method(call), Some((_, "of")));
+        match first.as_deref() {
+            Some("connection" | "connect") if !is_of => {}
+            Some(name) if is_of && name.starts_with('/') => {}
+            _ => return,
+        }
+        self.files.insert((call.file, false));
+        let namespace = match self.code.method(object) {
+            // The namespace is taken here, so the walk from there has its name.
+            Some((_, "of")) => return,
+            _ => Pattern::text(MAIN),
+        };
+        self.start(object, Start::Made(object), Part::Server, &namespace);
     }
 
     /// The namespaces the address of a connection may name.
@@ -263,7 +341,8 @@ impl<'s> Walk<'_, '_, 's> {
 
     fn handed_on(&mut self, part: Part, call: At) {
         if let Maker::Package(package, _) = self.code.maker(call) {
-            if !is_own(&package) {
+            let is_kept = keeps_values(&package) || self.is_kept_under_a_key(call);
+            if !is_own(&package) && !is_kept && !self.is_a_method_of_ours(call) {
                 self.hide(
                     part,
                     call,
@@ -273,12 +352,44 @@ impl<'s> Walk<'_, '_, 's> {
         }
     }
 
+    /// `app.set("io", io)`: whoever takes it out names the key.
+    fn is_kept_under_a_key(&self, call: At) -> bool {
+        let key = self.code.argument(call, 0);
+        matches!(
+            self.code.method(call),
+            Some((_, "set" | "provide" | "decorate"))
+        ) && self.code.arguments(call).len() == 2
+            && key.is_some_and(|key| self.code.program.kind(key) == "string")
+    }
+
+    /// `monitor.start(io)` with a `start` in the repository: a package only gives the object.
+    fn is_a_method_of_ours(&self, call: At) -> bool {
+        let Some((_, method)) = self.code.method(call) else {
+            return false;
+        };
+        let all = self.methods.get_or_init(|| {
+            let files = self.code.program.files();
+            let all = files.flat_map(|(_, module)| {
+                let tree = &module.tree;
+                let methods = tree.subtree(tree.root());
+                let methods = methods.filter(|n| tree.is(*n, "method_definition"));
+                methods.filter_map(|n| {
+                    let parameters = tree.child(n, "parameters")?;
+                    tree.children(parameters).next()?;
+                    Some(tree.text(tree.child(n, "name")?))
+                })
+            });
+            all.collect()
+        });
+        all.contains(method)
+    }
+
     fn called(&mut self, part: Part, path: &[&'s str], call: At, namespace: &Pattern) {
         let (mut part, mut path) = (part, path);
         // What only says how or to whom a message goes.
         while let [first, rest @ ..] = path {
             part = match (part, *first) {
-                (_, "volatile") if !rest.is_empty() => part,
+                (_, "volatile" | "json") if !rest.is_empty() => part,
                 (Part::Server, "sockets" | "local" | "broadcast") if !rest.is_empty() => part,
                 (Part::ServerSocket, "broadcast" | "local" | "nsp") if !rest.is_empty() => {
                     Part::Server
@@ -446,6 +557,9 @@ impl<'s> Walk<'_, '_, 's> {
             let mut end = self.code.end(side, road, namespace, name, call);
             if side == Side::Receives {
                 end.handler.clone_from(&handler);
+                if let Some(beside) = name.beside {
+                    end.handler = self.code.handler(beside);
+                }
                 if let Some(name) = name.pattern.plain() {
                     let is_server = part == Part::ServerSocket && !proven && name == OWN_OF_SERVERS;
                     end.other_end = match is_server {
@@ -469,86 +583,15 @@ impl<'s> Walk<'_, '_, 's> {
         if !part.is_app() || !OWN_UP_TO_2.contains(&name) {
             return OtherEnd::InTheCode;
         }
-        match self.code.version(at.file, "socket.io-client") {
+        // A page without a package for the client gets it from its server.
+        let version = self
+            .code
+            .version(at.file, "socket.io-client")
+            .or_else(|| self.code.version(at.file, "socket.io"));
+        match version {
             Some(0..=2) => OtherEnd::TheLibrary,
             Some(_) => OtherEnd::InTheCode,
             None => OtherEnd::Outside(MAY_BE_OWN),
-        }
-    }
-
-    /// `x.on(name)` and `x.emit(name)` where the code doesn't show what `x` is: a socket out of a
-    /// context, a state or a map. It may be the other end of something and is no fault itself.
-    fn not_proven(&mut self) {
-        let has = |is_app: bool| self.files.iter().any(|(_, app)| *app == is_app);
-        let (has_app, has_server) = (has(true), has(false));
-        for call in self.code.calls() {
-            let Some((object, method)) = self.code.method(call) else {
-                continue;
-            };
-            let side = match method {
-                "emit" | "emitWithAck" => Some(Side::Sends),
-                "on" | "once" => Some(Side::Receives),
-                method if STOPS.contains(&method) => None,
-                _ => continue,
-            };
-            if self.is_found(call) {
-                continue;
-            }
-            let is_hidden = match self.code.maker(object) {
-                Maker::Hidden => true,
-                Maker::NotShown => false,
-                Maker::Package(..) | Maker::Other => continue,
-            };
-            // `socket.io.on("reconnect", ...)`: what holds the connection has only events of the
-            // library. `this.io` may be the server.
-            let is_manager = self
-                .code
-                .member(object)
-                .is_some_and(|(of, key)| key == "io" && self.is_apps(of));
-            let Some(side) = side.filter(|_| !is_manager) else {
-                self.stopped(call);
-                continue;
-            };
-            let Some(name) = self.code.argument(call, 0) else {
-                continue;
-            };
-            let names = self.code.names(name);
-            let (app, server) = self.sides_of(call.file);
-            for (part, stands_there) in [
-                (Part::AppSocket, app && (has_app || is_hidden)),
-                (Part::ServerSocket, server && (has_server || is_hidden)),
-            ] {
-                if stands_there {
-                    self.add(side, part, &Pattern::open(), &names, call, false);
-                }
-            }
-        }
-        // A call that is an end itself runs the library and no helper of the repository.
-        let not_sure = std::mem::take(&mut self.not_sure).into_iter();
-        let ends = not_sure.filter(|(by, _)| !self.is_found(*by));
-        let ends: Vec<End> = ends.map(|(_, end)| end).collect();
-        self.lists.ends.extend(ends);
-    }
-
-    /// Whether a file may run in the app and on the server.
-    fn sides_of(&self, file: FileId) -> (bool, bool) {
-        let program = self.code.program;
-        let known = |is_app: bool| self.files.contains(&(file, is_app));
-        if known(true) != known(false) {
-            return (known(true), known(false));
-        }
-        let path = program.path(file);
-        if path.ends_with(".tsx") || path.ends_with(".jsx") {
-            return (true, false);
-        }
-        let meets = |is_app: bool| {
-            self.files
-                .iter()
-                .any(|(other, app)| *app == is_app && program.programs().meet(file, *other))
-        };
-        match (meets(true), meets(false)) {
-            (false, false) => (true, true),
-            sides => sides,
         }
     }
 }
