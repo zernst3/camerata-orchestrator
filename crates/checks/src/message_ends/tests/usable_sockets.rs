@@ -337,3 +337,20 @@ fn a_message_that_many_ways_lead_to_counts_once() {
     assert!(sent.count() <= 1);
     assert_eq!(seen.differences(), Vec::<String>::new());
 }
+
+/// The line says why nothing of the connection is read.
+#[test]
+fn a_connection_that_is_used_out_of_sight_is_named() {
+    let seen = repo(&[(
+        "web/live.ts",
+        "export const live = { socket: null };\nregister(new WebSocket(\"/live\"));\n",
+    )]);
+    let notes = seen.notes();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("used out of sight"), "{notes:?}");
+    let lines = seen.found.lines(&seen.lists);
+    assert!(
+        lines.iter().any(|l| l.contains("web/live.ts:2")),
+        "{lines:?}"
+    );
+}

@@ -33,6 +33,8 @@ pub(in crate::message_ends) const TO_SERVER: Road = Road {
 };
 /// Messages that say nothing of what they are.
 pub(in crate::message_ends) const NO_NAME: &str = "Web sockets, messages without a type";
+/// Connections that the reader loses sight of.
+const HANDED_ON: &str = "Web sockets that are made here and used out of sight";
 pub(in crate::message_ends) const NOT_COMPARED: &str = "messages of this kind are not read";
 pub(in crate::message_ends) const ELSEWHERE: &str =
     "the code does not show the program at the other end of this web socket";
@@ -190,7 +192,7 @@ impl<'s> Walk<'_, '_, 's> {
         }
         let is_used = self.parts.get(&Part::Server).is_some_and(|p| !p.is_empty());
         if !is_used {
-            self.no_name(call);
+            self.out_of_sight(call);
         }
         self.parts.entry(Part::Server).or_default().insert(call);
     }
@@ -235,7 +237,7 @@ impl<'s> Walk<'_, '_, 's> {
         // Nothing of it is read, and somebody has to know.
         let is_made_here = matches!(start, Start::Made(_));
         if is_made_here && before == self.seen.len() + self.lists.gaps.len() {
-            self.no_name(at);
+            self.out_of_sight(at);
         }
     }
 
@@ -362,6 +364,14 @@ impl<'s> Walk<'_, '_, 's> {
         if !self.lists.ends.contains(&end) {
             self.lists.ends.push(end);
         }
+    }
+
+    fn out_of_sight(&mut self, at: At) {
+        let gap = self.code.gap(None, TO_APP, at, NOT_COMPARED);
+        self.lists.gaps.push(Gap {
+            road: Some(HANDED_ON),
+            ..gap
+        });
     }
 
     fn no_name(&mut self, at: At) {

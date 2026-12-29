@@ -48,8 +48,8 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 | Both, and the names differ in a letter or two | Two differences, linked. They may be one mistake or two (`cell.lock`, `cell.unlock`), so a person decides |
 | Sent, and the only Inngest function for it is in no list that `serve` gets, while all these lists are whole | Difference, linked to that function |
 | Sent and received on the same side of a socket | Two differences, linked: the row names the listener that stands on the wrong side |
-| A field is read without a fallback, every sender's list is whole and none sends it | Not compared yet (answer 1) |
-| A field is sent and never read, or only some senders send it | Silent |
+| A field is read without a fallback, every sender's list is whole and none sends it | Difference. When only some senders leave it out, or a list isn't whole: "can't tell" (section 7) |
+| A field is sent and never read | Silent |
 
 **Correct, and silent:**
 
@@ -61,7 +61,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 
 **Not compared, with the reason:** a name that also stands in another text; everything a library could serve when a use of one of its packages isn't followed (`class Mail extends bullmq.Worker`, `WorkerPro`, a class with `@Processor` that has no `process` of its own); a name built at run time that could fit; a name that a helper gets from its callers, when an unread file, a skipped folder or another repository mentions the helper; the same for the connection itself; a message on one of several channels that are handed to one function or class, because only its callers know which goes where; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't given; a limit. With several servers on one road, a name must be missing on all of them.
 
-**Only a note:** Pusher, Bull and server-sent events have no reader. Where the code uses them, the results say that their messages are not read. This list decides no result.
+**Only a note:** Pusher, Bull, server-sent events, messages between windows, emitters inside one process and Angular outputs have no reader. Where the code uses them, the results say that their messages are not read. This list decides no result.
 
 **What a person reads:** the rows, and one line for each cause of "can't tell", never one for each message: the cause, its file, the number of messages behind it and the places. Two differences that look like each other's other half are one row. `notes()` gives the causes and `Comparison::rows()` the number of rows. A note is never a row.
 
@@ -83,7 +83,7 @@ Switch: `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default. All code is new, in
 | 6 | BullMQ | A job `send-reciept`, the worker knows `send-receipt`; a queue without a worker beside one that has one | The same through a constant, a worker for all names, `addBulk` |
 | 7 | Joining `Ends`: second look and rows | Stored answers | Switch off: every prompt and the saved report stay the same bytes |
 
-**The smallest part that finds real faults is slices 1 to 3.** After slice 7, in this order: Celery (`send_task` with a name), plain web sockets with a `type` in the message, server-sent events, Supabase queues, RabbitMQ. Of Python only Socket.IO is read.
+**The smallest part that finds real faults is slices 1 to 3.** Since then fields, Celery, plain web sockets with a `type` in the message, events of components and events of the page are read too (section 7). Not read so far: server-sent events, Supabase queues, RabbitMQ. Of Python, Socket.IO, web sockets and Celery are read.
 
 **Outside my folder** I need one line in `crates/checks/src/lib.rs` for the module. Slice 7 waits until the shared `Ends` (`crates/server/src/two_ends/`) is merged. It also needs the switch and one call in the inspection. The switch is registered there, because nothing runs before. Nothing changes in `client_server/`.
 
@@ -103,7 +103,7 @@ Switch: `CAMERATA_FEATURE_COMPARE_MESSAGES`, off by default. All code is new, in
 
 **Answers from Engineering:**
 
-1. **Fields:** the rule's text gets a sentence about them once the owner approves the change. Until then there is no comparison of fields.
+1. **Fields:** the rule's text gets a sentence about them once the owner approves the change. The order of 2026-12-29 to work on this check until it is usable starts with the fields, so they are compared since round 2. The sentence is under "For the owner".
 2. **No end at all on the other side:** "not compared".
 3. **An old name with the same handler** as one that is sent: silent.
 4. **The order:** the inspected apps are mostly built on Supabase. So Supabase broadcast and Inngest come before Socket.IO, and BullMQ is slice 6.
@@ -123,6 +123,8 @@ From 2026-12-29 on this check is measured on real open source apps and repaired 
 | 4, plain web sockets | 10 | 28 | 26 | 1 | 1 | 0 of 15 | 0 | 16 on 10 apps |
 | 5, a type inside a Socket.IO message | 10 | 32 | 28 | 3 | 1 | 0 of 17 | 0 | 21 on 10 apps |
 | 6, events of components and of the page | 10 | 38 | 34 | 4 | 0 | 0 of 19 | 0 | 22 on 10 apps |
+| 7, four more apps, first run | 4 | 13 | 6 | 2 | 5 | 0 of 4 | 0 | 5 on 4 apps |
+| 7, all apps after the repair | 14 | 51 | 41 | 6 | 4, see below | 0 of 23 | 0 | 27 on 14 apps |
 
 From round 1 on the check also reports 7 places in the unchanged apps. Each was checked by hand and is a real fault of the app: a message that only one end has left, a field that no sender gives, an object where a list is needed.
 
@@ -174,6 +176,17 @@ The new lines on unchanged apps come from two apps that hand each message on to 
 3. Messages between windows, frames and workers, events of an emitter inside one process, and Angular outputs aren't compared. The coverage line names them with their files.
 
 The unchanged apps now have 4 more reports, all listeners for an event that the component no longer sends. Each was checked by hand.
+
+**Four more apps (round 7).** The faults were chosen from the code of the apps before the check ran on them.
+
+1. Celery: `delay_on_commit`, `apply_async_on_commit` and `partial(task.delay, ...)` weren't read. One app starts 40 tasks that way. Now all 5 faults there are certain.
+2. A lone `&` in the text of a page, `import("./a").Item[]` as a type, `export type *` and `accessor` made the parser call a `.tsx` or `.ts` file damaged, and then every name in the file could be an end. Such a file is now read whole.
+3. A connection that is made in one place and used out of sight was called "messages without a type". The line now says what it is.
+4. **Still open.** Two of the four apps wrap their connection in methods of their own (`this.sendSocketNotification("NAME", ...)`), or hand each message to functions that signed up for it. None of their 5 faults is certain: 1 is "can't tell". For the other 4 only the line "Not read" names the file, with the reason that the code doesn't show that the call belongs to the library. This is the next cause to repair.
+
+The 63 practice apps now give 13 reports, each checked by hand. 35 of them have something to do with messages, and these have 45 lines "can't tell", 1.3 for each app.
+
+**Time.** The largest practice app has 510,000 lines and takes 6.8 seconds, before all repairs 4.8. That is 1.3 seconds for each 100,000 lines instead of 0.9.
 
 ## For the owner
 
