@@ -6,6 +6,9 @@ use dioxus::prelude::*;
 
 use super::{DetailBanner, DetailEvent, DetailNotice, DetailPanel};
 
+/// The `data-control` mark of the bar's button.
+pub(crate) const DETAIL_UNDO: &str = "site-detail-undo";
+
 /// The undo bar in its slot.
 #[component]
 pub(crate) fn UndoSlot(undo: Option<DetailBanner>, on_event: Callback<DetailEvent>) -> Element {
@@ -23,6 +26,7 @@ pub(crate) fn UndoSlot(undo: Option<DetailBanner>, on_event: Callback<DetailEven
                     }
                     button {
                         class: "btn-edit-sm pane-undo-btn",
+                        "data-control": DETAIL_UNDO,
                         disabled: banner.seconds_left.is_none(),
                         onclick: move |_| on_event.call(DetailEvent::Undo),
                         "{banner.button}"

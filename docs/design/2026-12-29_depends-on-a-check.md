@@ -190,6 +190,8 @@ Save writes up to three things: the check, the severity change and the Confirmed
 
 The app sends them as one request, and the server writes the check first. It names what belongs to it, so the app can always tell when a part is missing. If a write fails, the server takes the earlier ones back and says so. If that fails as well, or the computer stops in between, the row says what is missing and offers to finish or to undo. Until then it holds the export.
 
+An undo is said on the check before anything is taken back. If it stops half way, the row says so, holds the export and offers to undo the rest. A decision made in between doesn't hide that, because the severity may still be the one that was to go.
+
 ## When the answer comes in
 
 The reviewer records it in the app. The client never writes into it. It works like the form that records a client's yes to an accepted risk.
@@ -404,6 +406,14 @@ From the second review of the first step. None of them holds it back.
 - When a write gets no answer within 60 seconds because the server is still busy, the edits of the row are read before that write is stored. The form then doesn't say that a part may be saved, and the edit arrives later. Settled in the second step in the same way. The form then says that the check may be saved.
 - **Save** right after **Undo**, before the page has read the row again, is refused with "Decided elsewhere after you looked". Nothing is lost and a second press works, but nobody decided elsewhere.
 - An Undo that is refused after the reviewer went on to another row, and a stale edit's Reapply or Discard, are still said by a line in the pane, as the refused Save was before.
+
+From the review of the second step. Its three faults are repaired: two different checks of one Fix, a question with code marks and an undo that stops half way. So are the keyboard after **Undo the check**, the reason of a severity whose check was answered with "no problem" and most of the time an Undo of a very large group took.
+
+- Half an answer (who said it and the note) is gone when another row is picked. The other forms of the pane do the same. The list of kept texts that is being built for the navigation should take this form in too.
+
+## For the owner
+
+- In the files for tools (`all-findings.csv`, `all-findings.json` and `inspection.json`) a finding with an open check has the label "Confirmed by the reviewer" in `disposition_label`. The open check stands on the same row in its own field. Somebody who reads only the label takes the finding for decided. The workbook says "Confirmed, depends on a check". Should the label say the same? It is a text a client reads, so it stays as it is until that is decided.
 
 # What wasn't checked
 

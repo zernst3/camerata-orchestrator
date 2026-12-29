@@ -4,7 +4,7 @@
 //! Every file reads a check from here: the workbook's cells, the ticket's paragraph, the PDF's lines
 //! and the `check` entry of `json/inspection.json`. The sentences are the approved ones of
 //! [`camerata_api_types::checks`]; the texts between them are the reviewer's own, through
-//! [`client_prose`]. Who wrote the check, when and any note of theirs is in none of them.
+//! [`client_prose`] and without code marks. Who wrote the check, when and any note of theirs is in none of them.
 
 use camerata_api_types::checks::{
     until_checked, CheckAnswer, CheckQuestion, CheckResult, CHECKS_HEADING, CHECKS_POINTER,
@@ -35,16 +35,22 @@ pub struct AnswerInFiles {
     pub result: CheckResult,
 }
 
+/// A text of the reviewer's as every file has it. The backticks around code go here: the cells and
+/// the files for tools have none, so the PDF has to say the same without them.
+fn in_files(text: &str) -> String {
+    crate::client_text::without_code_marks(&client_prose(text)).into_owned()
+}
+
 impl CheckInFiles {
     pub fn of(question: &CheckQuestion) -> Self {
         Self {
-            question: client_prose(&question.what),
-            how_to_check: client_prose(&question.how),
+            question: in_files(&question.what),
+            how_to_check: in_files(&question.how),
             answers: question
                 .answers
                 .iter()
                 .map(|a| AnswerInFiles {
-                    answer: client_prose(&a.text),
+                    answer: in_files(&a.text),
                     result: a.result,
                 })
                 .collect(),

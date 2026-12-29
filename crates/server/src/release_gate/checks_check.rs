@@ -9,8 +9,8 @@
 //!
 //! 1. The sheet All problems has a question in Check first at exactly those places, and the severity
 //!    beside it is the worst of the place's rows.
-//! 2. The ticket of each such row's Fix states its question and the severity the row has, and no
-//!    ticket states a check no row has.
+//! 2. The ticket of each such row's Fix states its whole check and the severity the row has, once
+//!    for each different check, and no ticket states a check no row has.
 //! 3. The list of the PDF has the questions of those rows at their severities, up to its limit.
 //!
 //! [`unfinished`] holds a package while a check was saved only in part: what the reviewer meant is
@@ -18,7 +18,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use camerata_api_types::checks::{until_checked, CHECK_FIRST, COLUMN_CHECK_FIRST};
+use camerata_api_types::checks::{
+    until_checked, CheckAnswer, CheckResult, CHECK_FIRST, COLUMN_CHECK_FIRST,
+};
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, TICKETS_CSV};
 use serde_json::Value;
 
@@ -156,12 +158,46 @@ fn sheet_problems<'a>(
     out
 }
 
-/// The question and the severity of a row's check, as a ticket and the PDF state them.
-fn stated(row: &Value, question: &str) -> (String, String) {
-    (
-        question.to_string(),
-        until_checked(&text(row, "severity").to_ascii_lowercase()),
-    )
+/// A row's check as its Fix's ticket has to state it. Two checks that differ in anything, the way
+/// to check or an answer too, are two paragraphs there.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Stated {
+    /// The whole check of the row, which tells two of them apart.
+    whole: String,
+    question: String,
+    /// How to check it, and what each answer means.
+    says: Vec<String>,
+    until: String,
+}
+
+impl Stated {
+    fn of(row: &Value, question: &str) -> Self {
+        let check = &row["check"];
+        let answers = check["answers"].as_array().into_iter().flatten();
+        let answers = answers.map(|a| {
+            CheckAnswer {
+                text: text(a, "answer"),
+                // A result nobody knows is none a ticket could state.
+                result: serde_json::from_value(a["result"].clone())
+                    .unwrap_or(CheckResult::NoProblem),
+            }
+            .line()
+        });
+        Self {
+            whole: check.to_string(),
+            question: question.to_string(),
+            says: std::iter::once(one_line(&text(check, "how_to_check")))
+                .chain(answers)
+                .collect(),
+            until: until_checked(&text(row, "severity").to_ascii_lowercase()),
+        }
+    }
+
+    fn is_in(&self, paragraph: &str) -> bool {
+        paragraph.starts_with(&format!("{CHECK_FIRST} {}", self.question))
+            && self.says.iter().all(|part| paragraph.contains(part))
+            && paragraph.ends_with(&self.until)
+    }
 }
 
 fn ticket_problems(entries: &Entries, rows: &[(&Value, String)]) -> Vec<Problem> {
@@ -176,13 +212,16 @@ fn ticket_problems(entries: &Entries, rows: &[(&Value, String)]) -> Vec<Problem>
     let Ok(tickets) = csv.rows() else {
         return Vec::new();
     };
-    // What the rows of each Fix ask, and how often a ticket may say so: once for each question at
-    // each severity.
-    let mut asked: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    // What the rows of each Fix ask, and how often a ticket may say so: once for each check at each
+    // severity.
+    let mut asked: BTreeMap<String, BTreeSet<Stated>> = BTreeMap::new();
     for (row, question) in rows {
         let fix = text(row, "fix_id");
         if !fix.is_empty() {
-            asked.entry(fix).or_default().insert(stated(row, question));
+            asked
+                .entry(fix)
+                .or_default()
+                .insert(Stated::of(row, question));
         }
     }
     let mut out = Vec::new();
@@ -204,13 +243,9 @@ fn ticket_problems(entries: &Entries, rows: &[(&Value, String)]) -> Vec<Problem>
         let mut wanted = 0;
         for fix in &fixes {
             left.retain(|f| f.as_str() != *fix);
-            for (question, until) in asked.get(*fix).into_iter().flatten() {
+            for check in asked.get(*fix).into_iter().flatten() {
                 wanted += 1;
-                let head = format!("{CHECK_FIRST} {question}");
-                if !said
-                    .iter()
-                    .any(|p| p.starts_with(&head) && p.ends_with(until))
-                {
+                if !said.iter().any(|p| check.is_in(p)) {
                     out.push(problem(
                         TICKETS_CSV,
                         &at,

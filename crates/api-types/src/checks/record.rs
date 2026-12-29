@@ -44,6 +44,10 @@ pub struct CheckRecord {
     /// The check this one was brought over from, for a finding whose code changed or moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_check: Option<String>,
+    /// When its undo began. Written before anything is taken back, so an undo that was cut short
+    /// says so ([`CutShort::UndoOfCheck`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_begun_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken_back_at: Option<String>,
 }
@@ -87,6 +91,9 @@ pub struct AnswerGiven {
     pub run_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parts: Option<CheckParts>,
+    /// As [`CheckRecord::undo_begun_at`], for the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_begun_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken_back_at: Option<String>,
 }
@@ -102,6 +109,21 @@ impl CheckRecord {
             .iter()
             .rev()
             .find(|a| a.taken_back_at.is_none())
+    }
+
+    /// The write that was begun on it and is not complete, if any.
+    pub fn cut_short(&self) -> Option<CutShort> {
+        if self.undo_begun_at.is_some() {
+            return Some(CutShort::UndoOfCheck);
+        }
+        if self.parts.is_none() {
+            return Some(CutShort::Check);
+        }
+        let answer = self.answer()?;
+        if answer.undo_begun_at.is_some() {
+            return Some(CutShort::UndoOfAnswer);
+        }
+        answer.parts.is_none().then_some(CutShort::Answer)
     }
 
     /// The Confirmed it belongs to, once it is written.
@@ -127,6 +149,51 @@ pub enum CheckStanding {
     Open,
     /// Somebody has, and the row says what came of it.
     Answered,
-    /// A write was cut short: a part of it is missing. It holds the export.
+    /// A write was cut short: a part of it is missing, or still there ([`CutShort`]). It holds the
+    /// export.
     Unfinished,
+}
+
+/// What was cut short on a check that is [`CheckStanding::Unfinished`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutShort {
+    /// The check was being saved.
+    Check,
+    /// Its answer was being saved.
+    Answer,
+    /// The check was being taken back. A part of it is gone, so only the rest can go too.
+    UndoOfCheck,
+    /// Its answer was being taken back.
+    UndoOfAnswer,
+}
+
+impl CutShort {
+    pub fn is_undo(self) -> bool {
+        matches!(self, Self::UndoOfCheck | Self::UndoOfAnswer)
+    }
+
+    pub fn is_of_answer(self) -> bool {
+        matches!(self, Self::Answer | Self::UndoOfAnswer)
+    }
+
+    /// What the row says of it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Check => {
+                "Saving this check was cut short and a part of it is missing. Finish it or undo it."
+            }
+            Self::Answer => {
+                "Saving the answer to this check was cut short and a part of it is missing. Finish \
+                 it or undo it."
+            }
+            Self::UndoOfCheck => {
+                "Undoing this check was cut short and a part of it is still there. Undo the rest."
+            }
+            Self::UndoOfAnswer => {
+                "Undoing the answer to this check was cut short and a part of it is still there. \
+                 Undo the rest."
+            }
+        }
+    }
 }

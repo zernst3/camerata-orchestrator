@@ -5,7 +5,7 @@ use camerata_api_types::checks::record::CheckStanding;
 use camerata_api_types::checks::wire::UseCheckAgainReq;
 use camerata_ui::review_io::ReviewWrites;
 use camerata_ui_core::depends_on_check::answer::{
-    check_lines, step_request, AnswerAction, AnswerForm, CheckStep, RECORD,
+    check_lines, step_done, step_request, steps_of, AnswerAction, AnswerForm, CheckStep, RECORD,
 };
 use camerata_ui_core::edits::{
     reapply_decision_request, reapply_done_message, DetailAction, UndoAction,
@@ -37,13 +37,10 @@ pub(super) fn RowCheckLines(row: SiteRow, on_event: Callback<DetailEvent>) -> El
     let Some(check) = row.check.clone() else {
         return rsx! {};
     };
-    let (label, steps): (&str, &[CheckStep]) = match check.standing {
-        CheckStanding::Open => ("Check open", &[CheckStep::TakeBack]),
-        CheckStanding::Answered => ("Check", &[CheckStep::UndoAnswer]),
-        CheckStanding::Unfinished => (
-            "Check cut short",
-            &[CheckStep::Finish, CheckStep::UndoUnfinished],
-        ),
+    let label = match check.standing {
+        CheckStanding::Open => "Check open",
+        CheckStanding::Answered => "Check",
+        CheckStanding::Unfinished => "Check cut short",
     };
     rsx! {
         div { class: "site-detail-line site-detail-row-check", "data-control": ROW_CHECK,
@@ -62,7 +59,7 @@ pub(super) fn RowCheckLines(row: SiteRow, on_event: Callback<DetailEvent>) -> El
                             "{RECORD}"
                         }
                     }
-                    for step in steps.iter().copied() {
+                    for step in steps_of(&check).iter().copied() {
                         button {
                             key: "{step_button(step).1}",
                             class: "btn-edit-sm",
@@ -156,23 +153,18 @@ pub(crate) async fn run_step(
 ) -> Result<Outcome, String> {
     let req = step_request(step, row)
         .ok_or_else(|| "This check has changed meanwhile. Look at the row again.".to_string())?;
-    let (done, text) = match step {
-        CheckStep::Finish => (writes.finish_checks(req).await, "The check is complete."),
-        CheckStep::UndoAnswer => (
-            writes.undo_checks(req).await,
-            "The answer is taken back. The check is open again.",
-        ),
-        CheckStep::TakeBack | CheckStep::UndoUnfinished => (
-            writes.undo_checks(req).await,
-            "The check is taken back, with its severity and its Confirmed.",
-        ),
+    let done = match step {
+        CheckStep::Finish => writes.finish_checks(req).await,
+        CheckStep::UndoAnswer | CheckStep::TakeBack | CheckStep::UndoUnfinished => {
+            writes.undo_checks(req).await
+        }
     };
     done.map_err(|e| e.message)?;
     Ok(Outcome {
         undo: None,
         notice: Some(DetailNotice {
             warn: false,
-            text: text.to_string(),
+            text: step_done(step, row).to_string(),
         }),
     })
 }

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::record::{CheckRecord, CheckStanding};
+use super::record::{CheckRecord, CheckStanding, CutShort};
 use super::{CheckQuestion, CheckResult};
 use crate::decisions::{DecisionRecorded, NewDecisionReq};
 
@@ -87,6 +87,9 @@ pub struct RowCheckView {
     /// The answer that stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<AnsweredView>,
+    /// What was cut short, on a check that is unfinished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_short: Option<CutShort>,
     /// Why it holds the export, in words; empty when it does not.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub problem: String,

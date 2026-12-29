@@ -10081,6 +10081,12 @@ stores it. A check is open while its Confirmed is the row's decision in force, s
 closes it. An unfinished check holds the export (`release_gate/checks_check.rs`, reported with the
 changes the store doesn't hold), and `Work::finish` writes what is missing.
 
+An undo is said on the check first (`undo_begun_at`, on the check or on its answer), then the decision and
+the severities go, and the check is stamped last. Until then it is `Unfinished` whatever was decided since,
+and `CutShort` says which of the four writes stopped. `Work::undo` reads that, so the row's one button
+undoes the rest of a check or of an answer. The severities of a group go in one write
+(`EditStore::discard_all`). The screen reads the row again after an undo that was refused.
+
 **The routes** are in `checks/routes.rs`: save, answer, undo, finish and use again, all under
 `/api/projects/:id/checks`. They refuse an earlier inspection as the decision routes do.
 

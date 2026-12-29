@@ -2324,7 +2324,9 @@ answer goes to all of its rows that are still open; you can limit it to this row
 **Undo the answer** opens the check again.
 
 **A check that was cut short.** If the app stops in the middle of a save, the row says **Check cut
-short** and what is missing, and nothing is exported until you press **Finish it** or **Undo it**.
+short** and what is missing, and nothing is exported until you press **Finish it** or **Undo it**. An
+undo that stops half way says so too. A part is gone by then, so the row offers only **Undo it**, which
+takes back the rest.
 
 **What the client reads.** An open check never holds the export. Above **Export product** a line says
 how many findings go out with one, and **Show them in the table** lists them. The severity you chose

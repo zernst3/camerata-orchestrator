@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use camerata_api_types::checks::record::{CheckRecord, CheckStanding};
+use camerata_api_types::checks::record::{CheckRecord, CheckStanding, CutShort};
 use camerata_api_types::checks::wire::{
     AnswerCheckReq, ChecksDone, ChecksReq, NewCheckReq, RowCheckView, UseCheckAgainReq,
 };
@@ -68,6 +68,7 @@ pub(crate) fn a_check(key: &str, at: &str) -> CheckRecord {
         parts: None,
         answers_given: Vec::new(),
         from_check: None,
+        undo_begun_at: None,
         taken_back_at: None,
     }
 }
@@ -512,6 +513,14 @@ async fn a_severity_stops_depending_on_a_check_a_later_decision_closed() {
     assert_eq!(reason().as_deref(), Some(depends));
     fx.decide("src/a.rs", DecisionState::Confirmed).await;
     assert_ne!(reason().as_deref(), Some(depends));
+    // An answer that says "no problem" ends it too.
+    let id = fx
+        .check("src/a.rs", intended_question(), Some(CheckResult::Critical))
+        .await;
+    assert_eq!(reason().as_deref(), Some(depends));
+    let (status, done) = fx.answer(&[id], 0).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_ne!(reason().as_deref(), Some(depends));
 }
 
 // ── The answer ────────────────────────────────────────────────────────────────────────────
@@ -825,6 +834,164 @@ async fn an_answer_cut_short_is_finished_as_it_was_given() {
     assert_eq!(check.standing, CheckStanding::Answered);
     assert_eq!(check.answered.as_ref().unwrap().answer, "No");
     assert_eq!(row.severity, "medium");
+}
+
+/// What an undo was stopped at: the write of the decision, of the severity or of the check itself.
+/// The last one leaves the file as it was when the undo had begun.
+const STOPPED_AT: [&str; 3] = ["decisions", "edits", "checks"];
+
+/// Undo `check` and let the write of `store` fail, or the last one of the check, and start again.
+async fn undone_in_part(fx: Fixture, check: &str, answer: bool, store: &str) -> Fixture {
+    let ids = [check.to_string()];
+    let blocked = if store == "checks" { "edits" } else { store };
+    fx.block(blocked);
+    let (status, refused) = fx.undo(&ids, answer).await;
+    assert_eq!(
+        refused["code"], "half_undone",
+        "{store}: {status} {refused}"
+    );
+    assert!(refused["message"]
+        .as_str()
+        .unwrap()
+        .contains("undo the rest"));
+    fx.unblock(blocked);
+    if store == "checks" {
+        let begun = std::fs::read(fx.file("checks")).unwrap();
+        let (status, done) = fx.undo(&ids, answer).await;
+        assert_eq!(status, StatusCode::OK, "{done}");
+        std::fs::write(fx.file("checks"), begun).unwrap();
+    }
+    fx.restarted()
+}
+
+/// The row says that an undo was cut short, holds the export and offers the rest.
+async fn holds_with(fx: &Fixture, cut: CutShort, at: &str) {
+    let row = fx.row("src/a.rs").await;
+    let check = check_of(&row);
+    assert_eq!(check.cut_short, Some(cut), "{at}");
+    assert!(
+        check.problem.contains("Undo the rest"),
+        "{at}: {}",
+        check.problem
+    );
+    let held = camerata_api_types::review_view::HoldReason::CheckUnfinished;
+    assert_eq!(row.held, Some(held), "{at}");
+}
+
+#[tokio::test]
+async fn an_undo_of_a_check_that_stops_half_way_holds_the_export_until_the_rest_is_undone() {
+    for (store, finish) in STOPPED_AT.iter().flat_map(|s| [(*s, true), (*s, false)]) {
+        let fx = Fixture::new();
+        let id = fx
+            .check("src/a.rs", payload_question(), Some(CheckResult::Low))
+            .await;
+        let fx = undone_in_part(fx, &id, false, store).await;
+        holds_with(&fx, CutShort::UndoOfCheck, store).await;
+        // A decision made in between does not hide the severity that is still there.
+        fx.decide("src/a.rs", DecisionState::Confirmed).await;
+        holds_with(&fx, CutShort::UndoOfCheck, store).await;
+        let ids = [id];
+        let (status, done) = match finish {
+            true => fx.finish(&ids).await,
+            false => fx.undo(&ids, false).await,
+        };
+        assert_eq!(status, StatusCode::OK, "{store}: {done}");
+        let row = fx.row("src/a.rs").await;
+        assert!(row.check.is_none(), "{store}: {:?}", row.check);
+        assert_eq!(row.severity, "medium", "{store}");
+        assert_eq!(row.held, None, "{store}");
+        assert_eq!(state_of(&row), Some(DecisionState::Confirmed), "{store}");
+    }
+}
+
+#[tokio::test]
+async fn an_undo_of_an_answer_that_stops_half_way_holds_the_export_until_the_rest_is_undone() {
+    // The first question sets another severity; the second one rules the finding out as well.
+    for (question, answer) in [(payload_question(), 1), (intended_question(), 0)] {
+        for store in STOPPED_AT {
+            let no_problem = question.answers[answer].result == CheckResult::NoProblem;
+            let writes_it = match store {
+                "decisions" => no_problem,
+                _ => !no_problem,
+            };
+            if !writes_it {
+                continue;
+            }
+            let fx = Fixture::new();
+            let id = fx
+                .check("src/a.rs", question.clone(), Some(CheckResult::High))
+                .await;
+            let (status, done) = fx.answer(std::slice::from_ref(&id), answer).await;
+            assert_eq!(status, StatusCode::OK, "{done}");
+            let fx = undone_in_part(fx, &id, true, store).await;
+            holds_with(&fx, CutShort::UndoOfAnswer, store).await;
+            // The row's button sends the same request for a check and for an answer.
+            let (status, done) = fx.undo(&[id], false).await;
+            assert_eq!(status, StatusCode::OK, "{store}: {done}");
+            let row = fx.row("src/a.rs").await;
+            assert_eq!(check_of(&row).standing, CheckStanding::Open, "{store}");
+            assert_eq!(row.severity, "high", "{store}");
+            assert_eq!(row.held, None, "{store}");
+            assert_eq!(state_of(&row), Some(DecisionState::Confirmed), "{store}");
+        }
+    }
+}
+
+/// The severities of a group go in one write, so a refused one leaves all of them as they were.
+#[tokio::test]
+async fn the_undo_of_a_group_takes_the_severities_back_in_one_write() {
+    let fx = Fixture::new();
+    let ids = fx
+        .check_group(payload_question(), Some(CheckResult::Low))
+        .await;
+    let discarded = |fx: &Fixture| {
+        let edits = fx.state.edits.list(&fx.pid);
+        edits.iter().filter(|e| e.discarded_at.is_some()).count()
+    };
+    fx.block("edits");
+    let (_, refused) = fx.undo(&ids, false).await;
+    assert_eq!(refused["code"], "half_undone", "{refused}");
+    assert_eq!(discarded(&fx), 0);
+    fx.unblock("edits");
+    let row = fx.row("src/a.rs").await;
+    let check = check_of(&row);
+    assert_eq!(
+        check.group.len(),
+        3,
+        "one press undoes the rest of all rows"
+    );
+    let (status, done) = fx.undo(&check.group, false).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(discarded(&fx), 3);
+    for row in fx.rows().await {
+        assert!(
+            row.check.is_none() && row.decision.is_none(),
+            "{}",
+            row.path
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answer_cut_short_can_be_undone_too() {
+    let fx = Fixture::new();
+    let id = fx
+        .check("src/a.rs", payload_question(), Some(CheckResult::High))
+        .await;
+    fx.answer(std::slice::from_ref(&id), 1).await;
+    let file = fx.file("checks");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let given = saved["checks"][0]["answers_given"][0].as_object_mut();
+    given.unwrap().remove("parts");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let fx = fx.restarted();
+    let row = fx.row("src/a.rs").await;
+    assert_eq!(check_of(&row).cut_short, Some(CutShort::Answer));
+    let (status, done) = fx.undo(&[id], false).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let row = fx.row("src/a.rs").await;
+    assert_eq!(check_of(&row).standing, CheckStanding::Open);
+    assert_eq!(row.severity, "high");
 }
 
 // ── Saved files, older and newer ──────────────────────────────────────────────────────────

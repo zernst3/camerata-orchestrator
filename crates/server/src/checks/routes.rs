@@ -141,13 +141,7 @@ async fn post_undo(
     Query(q): Query<InspectionQuery>,
     Json(req): Json<ChecksReq>,
 ) -> Response {
-    let done = work(&state, &id, &q).and_then(|work| {
-        if req.answer {
-            work.undo_answer(&req.checks)
-        } else {
-            work.undo_check(&req.checks)
-        }
-    });
+    let done = work(&state, &id, &q).and_then(|work| work.undo(&req.checks, req.answer));
     answered(done.map(|()| ChecksDone { checks: req.checks }))
 }
 

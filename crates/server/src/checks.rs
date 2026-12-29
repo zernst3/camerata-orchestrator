@@ -16,9 +16,11 @@
 //!
 //! A check is written before the severity and the decision that belong to it, and named complete
 //! after them ([`CheckRecord::parts`]). One without its parts says that something is missing: the row
-//! offers to finish or to undo, and the export is held until then ([`standing`]).
+//! offers to finish or to undo, and the export is held until then ([`standing`]). An undo is said on
+//! the check before anything is taken back ([`CheckRecord::undo_begun_at`]), so one that was cut
+//! short holds the export too and the row offers to undo the rest.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -232,6 +234,25 @@ impl CheckStore {
         })
     }
 
+    /// Say that the undo of the checks `ids`, or of the answers that stand on them, has begun. It is
+    /// written before anything is taken back.
+    pub(crate) fn begin_undo(
+        &self,
+        project_id: &str,
+        ids: &[String],
+        of_answer: bool,
+        now: &str,
+    ) -> Result<(), CheckStoreError> {
+        self.each(project_id, ids, |check| {
+            let begun = match of_answer {
+                true => &mut standing_answer(check)?.undo_begun_at,
+                false => &mut check.undo_begun_at,
+            };
+            begun.get_or_insert_with(|| now.to_string());
+            Ok(())
+        })
+    }
+
     /// Take back the checks `ids`.
     pub(crate) fn take_back(
         &self,
@@ -266,11 +287,15 @@ impl CheckStore {
         change: impl Fn(&mut CheckRecord) -> Result<(), CheckStoreError>,
     ) -> Result<(), CheckStoreError> {
         self.mutate(project_id, |checks| {
+            let places: HashMap<String, usize> = checks
+                .iter()
+                .enumerate()
+                .map(|(at, c)| (c.id.clone(), at))
+                .collect();
             for id in ids {
-                let check = checks
-                    .iter_mut()
-                    .find(|c| c.id == *id)
-                    .ok_or_else(|| CheckStoreError::NotFound(id.clone()))?;
+                let at = places.get(id);
+                let at = *at.ok_or_else(|| CheckStoreError::NotFound(id.clone()))?;
+                let check = &mut checks[at];
                 if !check.is_active() {
                     return Err(CheckStoreError::TakenBack);
                 }

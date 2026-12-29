@@ -121,6 +121,7 @@ fn a_check_stands_as_it_did_at_the_cutoff_with_the_answers_given_by_then() {
         at: at.to_string(),
         run_id: String::new(),
         parts: None,
+        undo_begun_at: None,
         taken_back_at: taken_back_at.map(str::to_string),
     };
     let mut undone_later = a_check("k1", "2026-12-01T10:00:00Z");

@@ -2,7 +2,7 @@
 //! check on the row with its answer, and what each undo names.
 
 use super::*;
-use camerata_api_types::checks::record::CheckStanding;
+use camerata_api_types::checks::record::{CheckStanding, CutShort};
 use camerata_api_types::checks::wire::{AnsweredView, ChecksReq, RowCheckView, StaleCheckView};
 use camerata_api_types::checks::CheckResult;
 use camerata_api_types::review::{FpReason, PossibleFalsePositive};
@@ -223,6 +223,7 @@ fn checked(standing: CheckStanding) -> SiteRow {
         question: raised(&doubtful()).check().expect("a check").0,
         group: vec!["chk-1".into(), "chk-2".into()],
         answered: None,
+        cut_short: None,
         problem: String::new(),
     });
     if standing == CheckStanding::Answered {
@@ -267,6 +268,14 @@ fn a_row_shows_its_check_and_the_steps_that_fit_where_it_stands() {
     let cut = page(checked(CheckStanding::Unfinished), DetailPanel::default());
     assert!(has(&cut, "check-finish") && has(&cut, "check-undo-unfinished"));
     assert!(!has(&cut, row_check::RECORD_ANSWER));
+    // A part of it is gone, so an undo has only its rest left.
+    let mut half = checked(CheckStanding::Unfinished);
+    let check = half.check.as_mut().unwrap();
+    check.cut_short = Some(CutShort::UndoOfAnswer);
+    check.problem = CutShort::UndoOfAnswer.words().to_string();
+    let half = page(half, DetailPanel::default());
+    assert!(!has(&half, "check-finish") && has(&half, "check-undo-unfinished"));
+    assert!(half.contains("Undo the rest"), "{half}");
     // A row without a check has none of it.
     assert!(!has(
         &page(doubtful(), DetailPanel::default()),

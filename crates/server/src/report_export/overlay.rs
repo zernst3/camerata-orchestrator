@@ -353,8 +353,8 @@ impl ReviewedReport {
     ///
     /// The severity a check set on a whole group is that group's decision: its rows keep the level a
     /// decision on the group gives them. An answer is the reason of the severity from then on, so the
-    /// note that it depends on a check goes. It goes too when a later decision closed the check: the
-    /// severity is the reviewer's then and depends on nothing.
+    /// note that it depends on a check goes. It goes too when the answer ruled the finding out, and
+    /// when a later decision closed the check: the severity depends on nothing then.
     #[must_use]
     pub fn with_checks(
         mut self,
@@ -379,7 +379,11 @@ impl ReviewedReport {
         let closed: std::collections::HashSet<&str> = checks
             .iter()
             .map(|c| c.key.as_str())
-            .filter(|key| !self.checks.contains_key(*key))
+            .filter(|key| {
+                self.checks
+                    .get(*key)
+                    .is_none_or(crate::checks::standing::RowCheck::rules_out)
+            })
             .collect();
         if !answered.is_empty() || !closed.is_empty() {
             let depends = camerata_api_types::checks::SEVERITY_DEPENDS;

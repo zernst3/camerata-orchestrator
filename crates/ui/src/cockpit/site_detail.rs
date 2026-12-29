@@ -1785,7 +1785,7 @@ impl DetailCtl {
     fn stale_edit(&self, row: &SiteRow, edit_id: &str, action: LineAction) {
         let id = edit_id.to_string();
         let writes = self.api.peek().writes.clone();
-        self.run_line(row, "The earlier edit", async move {
+        self.run_line(row, "The earlier edit", false, async move {
             match action {
                 LineAction::Reapply => reapply_stale_edit(&*writes, &id).await,
                 LineAction::Discard => discard_stale_edit(&*writes, &id).await,
@@ -1797,7 +1797,7 @@ impl DetailCtl {
         let place = format!("{}:{}", row.path, row.line);
         let of = row.clone();
         let writes = self.api.peek().writes.clone();
-        self.run_line(row, &place, async move {
+        self.run_line(row, &place, true, async move {
             row_check::run_step(&*writes, &of, step).await
         });
     }
@@ -1808,7 +1808,7 @@ impl DetailCtl {
         let row = row.clone();
         let run = run_id.to_string();
         let writes = self.api.peek().writes.clone();
-        self.run_line(of, &place, async move {
+        self.run_line(of, &place, false, async move {
             match action {
                 LineAction::Reapply => reapply_stale_decision(&*writes, &row, &run).await,
                 LineAction::Discard => discard_stale_decision(&*writes, &row).await,
@@ -1820,6 +1820,7 @@ impl DetailCtl {
         &self,
         row: &SiteRow,
         place: &str,
+        of_check: bool,
         write: impl std::future::Future<Output = Result<Outcome, String>> + 'static,
     ) {
         let this = *self;
@@ -1832,7 +1833,15 @@ impl DetailCtl {
             write,
             move |answer| {
                 this.ended(&key);
+                let failed = answer.is_err();
                 this.finish(answer);
+                if of_check && failed {
+                    // It can have stopped half way: the row says so, and what is left to do.
+                    this.on_changed.call(());
+                } else if of_check && !this.is_writing() {
+                    // The button that was pressed is gone, so the table gets the keyboard.
+                    this.on_closed.call(());
+                }
             },
             move |answer| this.left.hear(&place, answer.map(|_| ())),
         );
@@ -1880,6 +1889,7 @@ impl DetailCtl {
         let armed = entry.armed_at_ms;
         let this = *self;
         let writes = self.api.peek().writes.clone();
+        let of_check = matches!(entry.action, UndoAction::Checks(_));
         let write = async move {
             match entry.action {
                 UndoAction::DiscardEdit(id) => {
@@ -1915,6 +1925,10 @@ impl DetailCtl {
                 Err(text) => {
                     let mut notice = this.notice;
                     notice.set(Some(DetailNotice { warn: true, text }));
+                    if of_check {
+                        // As for the steps of a check: the row says what is left to undo.
+                        this.on_changed.call(());
+                    }
                 }
             }
         };
