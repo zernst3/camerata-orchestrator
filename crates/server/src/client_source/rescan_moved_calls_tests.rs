@@ -40,7 +40,7 @@ fn places(report: &ScanReport, are_questions: bool) -> Vec<(String, usize)> {
 }
 
 async fn play(story: &Story<'_>) {
-    let (rig, mut still) = rescanned(story).await;
+    let Played { rig, mut still, .. } = rescanned(story).await;
     // Nobody can compare a call whose address the code doesn't show, so a full inspection has no row.
     still.retain(|(path, line)| {
         let text = std::fs::read_to_string(rig.fx.checkout.join(path)).unwrap();
@@ -55,8 +55,59 @@ async fn in_full(rig: &Rig, places_now: &[(String, usize)]) {
     assert_eq!(places(&latest(rig), false), places_now, "in full");
 }
 
-/// The story up to the rescan, and where the report asks then.
-async fn rescanned(story: &Story<'_>) -> (Rig, Vec<(String, usize)>) {
+/// A story after a rescan.
+struct Played {
+    rig: Rig,
+    /// A unit of each difference, and one of all.
+    units: Vec<String>,
+    of_all: String,
+    /// Where the report asks now.
+    still: Vec<(String, usize)>,
+    report: ScanReport,
+}
+
+impl Played {
+    /// One commit with these files, and a rescan. `now` is where each difference stands then.
+    async fn change(&mut self, files: &[(&str, Option<&str>)], now: &[Option<(&str, usize)>]) {
+        let (rig, all) = (&self.rig, self.units.len());
+        let dir = &rig.fx.checkout;
+        for (path, text) in files {
+            match text {
+                Some(text) => write_file(dir, path, text),
+                None => std::fs::remove_file(dir.join(path)).unwrap(),
+            }
+        }
+        commit_all(dir, "a change");
+        let after = with_agent_override(agent(), rescan(rig)).await;
+
+        let still = now.iter().flatten();
+        let mut still: Vec<_> = still
+            .map(|(path, line)| (path.to_string(), *line))
+            .collect();
+        still.sort();
+        assert_eq!(places(&after, true), still, "the rescan, {files:?}");
+        let result_of = |unit: &str| {
+            let mut unit = rig.fx.state.uow.get(unit).unwrap();
+            unit.retests.pop().unwrap()
+        };
+        let mut gone = 0;
+        for (unit, now) in self.units.iter().zip(now) {
+            let result = result_of(unit);
+            assert!(!result.ai_incomplete, "{result:?}");
+            let is_gone = usize::from(now.is_none());
+            gone += is_gone;
+            let counts = (result.resolved.len(), result.not_rechecked.len());
+            assert_eq!(counts, (is_gone, 1 - is_gone), "the unit, {files:?}");
+        }
+        let result = result_of(&self.of_all);
+        let counts = (result.resolved.len(), result.not_rechecked.len());
+        assert_eq!(counts, (gone, all - gone), "the unit of all");
+        (self.still, self.report) = (still, after);
+    }
+}
+
+/// The story up to the rescan.
+async fn rescanned(story: &Story<'_>) -> Played {
     let rig = rig();
     let dir = &rig.fx.checkout;
     for (path, text) in story.before {
@@ -76,42 +127,18 @@ async fn rescanned(story: &Story<'_>) -> (Rig, Vec<(String, usize)>) {
     });
     let all: Vec<_> = all.collect();
     assert_eq!(rows(&base.report).len(), all.len());
-    let units: Vec<_> = all.iter().map(|f| a_unit_of(&rig, &base, f)).collect();
+    let units = all.iter().map(|f| a_unit_of(&rig, &base, f)).collect();
     let of_all = a_unit_of_all(&rig, &base, &all);
 
-    for (path, text) in story.after {
-        match text {
-            Some(text) => write_file(dir, path, text),
-            None => std::fs::remove_file(dir.join(path)).unwrap(),
-        }
-    }
-    commit_all(dir, "a change");
-    let after = with_agent_override(agent(), rescan(&rig)).await;
-
-    let still = story.now.iter().flatten();
-    let mut still: Vec<_> = still
-        .map(|(path, line)| (path.to_string(), *line))
-        .collect();
-    still.sort();
-    assert_eq!(places(&after, true), still, "the rescan, {:?}", story.after);
-    let mut gone = 0;
-    for (unit, now) in units.iter().zip(story.now) {
-        let result = state.uow.get(unit).unwrap().retests.remove(0);
-        assert!(!result.ai_incomplete, "{result:?}");
-        let is_gone = usize::from(now.is_none());
-        gone += is_gone;
-        let counts = (result.resolved.len(), result.not_rechecked.len());
-        assert_eq!(
-            counts,
-            (is_gone, 1 - is_gone),
-            "the unit, {:?}",
-            story.after
-        );
-    }
-    let result = state.uow.get(&of_all).unwrap().retests.remove(0);
-    let counts = (result.resolved.len(), result.not_rechecked.len());
-    assert_eq!(counts, (gone, all.len() - gone), "the unit of all");
-    (rig, still)
+    let mut played = Played {
+        units,
+        of_all,
+        still: Vec::new(),
+        report: base.report.clone(),
+        rig,
+    };
+    played.change(story.after, story.now).await;
+    played
 }
 
 const REMIND: &str = "export const remind = () => api.post(\"/api/orders/remind\");\n";
@@ -341,7 +368,7 @@ async fn the_other_call_settles_nothing(
     let server = format!("// The orders.\n{}", GIVES_NO_DUE.1);
     after.push((GIVES_NO_DUE.0, Some(&server)));
     // On the heap: one test plays three stories.
-    let (rig, _) = Box::pin(rescanned(&Story {
+    let Played { rig, .. } = Box::pin(rescanned(&Story {
         before,
         found: &[("src/api.ts", 1)],
         after: &after,
@@ -427,4 +454,132 @@ async fn a_mended_difference_goes_beside_another_call_with_the_same_address() {
         })
         .await;
     }
+}
+
+const PAGE: &str = "export const page = 1;\n";
+
+/// A story with two commits, up to the second rescan. The difference is at line 1 of `src/api.ts` first.
+/// After the second commit the server's file is `server` with one more line. The first one touches it too,
+/// but not when the second one mends it: the rescan would find the difference itself then.
+async fn rescanned_twice(
+    before: &[(&str, &str)],
+    first: (&[(&str, Option<&str>)], (&str, usize)),
+    server: &str,
+    second: (&[(&str, Option<&str>)], Option<(&str, usize)>),
+) -> Played {
+    let commented = format!("// The orders.\n{}", GIVES_NO_DUE.1);
+    let mut after = first.0.to_vec();
+    if server == GIVES_NO_DUE.1 {
+        after.push((GIVES_NO_DUE.0, Some(&commented)));
+    }
+    let mut played = Box::pin(rescanned(&Story {
+        before,
+        found: &[("src/api.ts", 1)],
+        after: &after,
+        now: &[Some(first.1)],
+    }))
+    .await;
+    let commented = format!("// All orders.\n{server}");
+    let mut after = second.0.to_vec();
+    after.push((GIVES_NO_DUE.0, Some(&commented)));
+    Box::pin(played.change(&after, &[second.1])).await;
+    played
+}
+
+/// The call goes to a new file and can't be compared there, so the question stands at another call with
+/// the same address. The next commit touches that call and the server, and mends nothing. Or it takes that
+/// call out. The question stays all the same, and the unit doesn't say "gone".
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn another_call_settles_nothing_at_the_next_rescan() {
+    let (api, ids, late) = ("src/api.ts", "src/ids.ts", "src/late.ts");
+    let line_more = format!("{IDS}// Another line.\n");
+    let two_more = format!("{line_more}// And one more.\n");
+    for second in [two_more.as_str(), PAGE] {
+        let played = rescanned_twice(
+            &[(api, LATE), (ids, IDS), GIVES_NO_DUE],
+            (
+                &[
+                    (api, Some(PAGE)),
+                    (late, Some(GIVES_ON)),
+                    (ids, Some(&line_more)),
+                ],
+                (ids, 1),
+            ),
+            GIVES_NO_DUE.1,
+            (&[(ids, Some(second))], Some((ids, 1))),
+        )
+        .await;
+        no_client_file_shows_the_note(&played.report);
+        in_full(&played.rig, &[]).await;
+    }
+}
+
+/// The same when both calls stood in one file.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_call_that_is_left_in_the_file_settles_nothing_at_the_next_rescan() {
+    let (api, late) = ("src/api.ts", "src/late.ts");
+    let both = format!("{LATE}{IDS}");
+    let line_more = format!("{IDS}// Another line.\n");
+    let played = rescanned_twice(
+        &[(api, &both), GIVES_NO_DUE],
+        (&[(api, Some(IDS)), (late, Some(GIVES_ON))], (api, 1)),
+        GIVES_NO_DUE.1,
+        (&[(api, Some(&line_more))], Some((api, 1))),
+    )
+    .await;
+    in_full(&played.rig, &[]).await;
+}
+
+/// The call goes to a new file, and its address isn't shown there. No other call has the address, so the
+/// question stays at its old line. The next commit writes a call with the address there.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_new_call_at_the_old_line_settles_nothing() {
+    let (api, late) = ("src/api.ts", "src/late.ts");
+    let played = rescanned_twice(
+        &[(api, LATE), GIVES_NO_DUE],
+        (&[(api, Some(PAGE)), (late, Some(HIDDEN))], (api, 1)),
+        GIVES_NO_DUE.1,
+        (&[(api, Some(IDS))], Some((api, 1))),
+    )
+    .await;
+    in_full(&played.rig, &[]).await;
+}
+
+/// The call goes to a new file word for word, so the rescan knows where it is. The next commit mends the
+/// server and touches that file. Then nobody is asked, also with another call of the same address.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_difference_that_moved_word_for_word_goes_when_the_server_is_mended() {
+    let (api, ids, late) = ("src/api.ts", "src/ids.ts", "src/late.ts");
+    let mended = GIVES_NO_DUE.1.replace("{ id }", "{ id, due }");
+    let line_more = format!("{LATE}// Another line.\n");
+    let played = rescanned_twice(
+        &[(api, LATE), (ids, IDS), GIVES_NO_DUE],
+        (&[(api, Some(PAGE)), (late, Some(LATE))], (late, 1)),
+        &mended,
+        (&[(late, Some(&line_more))], None),
+    )
+    .await;
+    in_full(&played.rig, &[]).await;
+}
+
+/// The note that the place of a question is a guess is for the next rescan. The client's files are the
+/// same with it and without it, and so is every count in them.
+fn no_client_file_shows_the_note(report: &ScanReport) {
+    use crate::app_server::earlier::PLACE_CAPTURE;
+    use crate::report_export::model_stages::export_surfaces::export_surfaces;
+    let question = rows(report)[0];
+    assert_eq!(question.captures[PLACE_CAPTURE], "guess");
+    let mut without = report.clone();
+    for f in &mut without.findings {
+        f.captures.remove(PLACE_CAPTURE);
+    }
+    let files = export_surfaces(report);
+    assert_eq!(files, export_surfaces(&without));
+    let text = files.to_string();
+    assert!(text.contains("An earlier inspection compared the app"));
+    assert!(!text.contains(PLACE_CAPTURE));
 }

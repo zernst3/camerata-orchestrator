@@ -6,7 +6,8 @@
 //! no claim any more and doesn't go away either. It becomes a question that says where it comes from
 //! ([`add`]). It goes when no file holds the call any more ([`place`]) and when the rescan compared the
 //! call itself ([`Compared`]): then it fits, or the difference has a row of its own. Another call with the
-//! same address settles nothing ([`Own`]). And it goes with a full inspection.
+//! same address settles nothing ([`Own`]), and nothing settles a question that may stand at another call
+//! ([`PLACE_CAPTURE`]). And it goes with a full inspection.
 //!
 //! Only the rows that the comparison made are meant. A problem that a review agent wrote under the rule
 //! is carried on like any other one.
@@ -38,6 +39,30 @@ pub(crate) const UNSURE_WHY: &str =
     "An earlier inspection found it, and this one read only the files that \
                           changed. It did not compare the app with its server here again.";
 
+/// Whether the place of a question is known ([`KNOWN`]) or only a guess ([`GUESS`]). It is saved with the
+/// row. A guess stays one in every further rescan, and only a full inspection settles it: the line where
+/// it stands can be another call's. A bookkeeping key, so no client file holds it.
+pub(crate) const PLACE_CAPTURE: &str = "earlier-place";
+const KNOWN: &str = "known";
+const GUESS: &str = "guess";
+
+/// Whether nobody knows where the call of `f` stands now. A question without the note was saved before
+/// there was one, and then nobody can say.
+fn is_a_guess(f: &Finding) -> bool {
+    match f.captures.get(PLACE_CAPTURE) {
+        Some(place) => place != KNOWN,
+        None => {
+            let why = f.captures.get(FINDER_UNSURE_WHY_CAPTURE);
+            why.is_some_and(|why| why == UNSURE_WHY)
+        }
+    }
+}
+
+fn mark_as_a_guess(f: &mut Finding) {
+    f.captures
+        .insert(PLACE_CAPTURE.to_string(), GUESS.to_string());
+}
+
 /// The earlier rows of one repository, with its files as they are now.
 pub(crate) struct Earlier {
     pub repo: Inspected,
@@ -61,6 +86,7 @@ pub(crate) fn is_of_the_comparison(f: &Finding) -> bool {
 
 /// `f` as a question. One that a rescan before this one asked stays as it is.
 fn as_question(mut f: Finding) -> Finding {
+    let place = if is_a_guess(&f) { GUESS } else { KNOWN };
     let (title, found) = title_and_explanation(&f);
     if !found.ends_with(NOT_AGAIN) {
         let title = asking_title(title);
@@ -79,20 +105,27 @@ fn as_question(mut f: Finding) -> Finding {
     for (key, said) in [
         (FINDER_SURE_CAPTURE, "unsure"),
         (FINDER_UNSURE_WHY_CAPTURE, UNSURE_WHY),
+        (PLACE_CAPTURE, place),
     ] {
         f.captures.insert(key.to_string(), said.to_string());
     }
     f
 }
 
-/// Whether this inspection found the difference of the question `f` itself.
-fn is_found_again(f: &Finding, findings: &[Finding]) -> bool {
+/// Whether this inspection found the difference of the question `f` itself. When the place of the question
+/// is a guess, the row that was found stands for both, and the note goes to it.
+fn is_found_again(f: &Finding, findings: &mut [Finding]) -> bool {
     let title = title_and_explanation(f).0;
-    findings.iter().any(|now| {
+    let found = findings.iter_mut().find(|now| {
         is_of_the_comparison(now)
             && (&now.repo, &now.path, now.line) == (&f.repo, &f.path, f.line)
             && asking_title(title_and_explanation(now).0) == title
-    })
+    });
+    let is_found = found.is_some();
+    if let Some(found) = found.filter(|_| is_a_guess(f)) {
+        mark_as_a_guess(found);
+    }
+    is_found
 }
 
 /// What this rescan compared itself.
@@ -192,10 +225,15 @@ fn server_of(f: &Finding) -> Option<&str> {
 }
 
 /// One problem with several places has a row for each, all in the same words. When one of the places
-/// went and its row was found at another one, that place needs no second question.
+/// went and its row was found at another one, that place needs no second question. When the place of one
+/// of them is a guess, the place of the one that is left is a guess too.
 fn leave_one_of_each(rows: &mut Vec<Finding>) {
+    let at = |f: &Finding| (f.path.clone(), f.line, f.detail.clone());
+    let guesses: HashSet<_> = rows.iter().filter(|f| is_a_guess(f)).map(at).collect();
     let mut known = HashSet::new();
-    rows.retain(|f| known.insert((f.path.clone(), f.line, f.detail.clone())));
+    rows.retain(|f| known.insert(at(f)));
+    let guessed = rows.iter_mut().filter(|f| guesses.contains(&at(f)));
+    guessed.for_each(mark_as_a_guess);
 }
 
 /// What the comparison said in the row `f`, also when it is a question now.
