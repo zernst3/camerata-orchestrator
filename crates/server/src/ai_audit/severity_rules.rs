@@ -1091,9 +1091,59 @@ fn severities_of_the_customers_rule(f: &Finding, rules: &[(String, String)]) -> 
         .map(str::to_ascii_lowercase)
         .collect();
     let text = words.join(" ");
+    let finding = calibration_floor_scan_text(f);
     (0..crate::rated_text::SEVERITIES.len())
-        .filter(|i| crate::rated_text::names(&text, crate::rated_text::SEVERITIES[*i]))
+        .filter(|i| match crate::rated_text::SEVERITIES[*i] {
+            // The only one that lets a finding end below the redirect's own severity.
+            "low" => {
+                rates_with_low(&text)
+                    && !["token", "cookie", "secret", " code", "credential"]
+                        .iter()
+                        .any(|w| finding.contains(w))
+            }
+            severity => crate::rated_text::names(&text, severity),
+        })
         .collect()
+}
+
+/// Whether `text` rates something low ("a redirect is low", "low: help pages", "low severity") and
+/// doesn't merely use the word ("keep the number low", "low-traffic pages", "it is low effort"). The
+/// words of `text` are in small letters and stand one space apart.
+fn rates_with_low(text: &str) -> bool {
+    const RATES: [&str; 11] = [
+        "is", "are", "be", "stays", "stay", "remains", "rated", "as", "and", "or", "but",
+    ];
+    const GOES_ON: [&str; 14] = [
+        "when",
+        "if",
+        "unless",
+        "in",
+        "on",
+        "for",
+        "with",
+        "without",
+        "and",
+        "or",
+        "but",
+        "otherwise",
+        "after",
+        "behind",
+    ];
+    let words: Vec<&str> = text.split(' ').collect();
+    let bare: Vec<&str> = words
+        .iter()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-'))
+        .collect();
+    (0..words.len()).filter(|i| bare[*i] == "low").any(|i| {
+        let before = if i == 0 { "" } else { bare[i - 1] };
+        let after = bare.get(i + 1).copied().unwrap_or_default();
+        // The sentence or its part ends here, or goes on with the case that is meant.
+        let ends = !words[i].ends_with("low") || after.is_empty() || GOES_ON.contains(&after);
+        words[i].ends_with(':')
+            || before == "severity"
+            || after == "severity"
+            || (RATES.contains(&before) && ends)
+    })
 }
 
 pub(super) fn apply_severity_ceiling_rule_inner(
@@ -1251,7 +1301,13 @@ pub(super) fn apply_severity_ceiling_rule_inner(
         // A rule that the customer wrote rates its fault too. A severity that its text names stays,
         // and the limit is never below the highest one it names. A text without a severity changes
         // nothing.
-        let named = severities_of_the_customers_rule(&f, rules);
+        // Such a text can't make a redirect milder that hands a credential over.
+        let mut named = severities_of_the_customers_rule(&f, rules);
+        if redirect_target == "high" {
+            named.retain(|i| {
+                severity_rank(crate::rated_text::SEVERITIES[*i]) >= severity_rank(redirect_target)
+            });
+        }
         if named
             .iter()
             .any(|i| crate::rated_text::SEVERITIES[*i] == f.severity)

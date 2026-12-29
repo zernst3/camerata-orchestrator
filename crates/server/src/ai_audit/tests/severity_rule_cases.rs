@@ -1041,9 +1041,37 @@ fn severity_ceiling_open_redirect_follows_the_customers_own_rule() {
         rated("custom-EXACT-targets", "high", OPEN_REDIRECT_TEXT, high),
         "high"
     );
-    // With a credential sent along the redirect's own severity is high, as before.
+    // With a credential sent along the redirect's own severity is high, as before. The text can raise
+    // it and never lower it.
     assert_eq!(rated(id, "low", CHAINED_REDIRECT_TEXT, high), "high");
     assert_eq!(rated(id, "critical", CHAINED_REDIRECT_TEXT, silent), "high");
+    assert_eq!(
+        rated(id, "critical", CHAINED_REDIRECT_TEXT, all),
+        "critical"
+    );
+    for (text, rates) in [
+        ("A redirect is low.", true),
+        ("A redirect is LOW in the help pages.", true),
+        ("Low: a redirect from the help pages.", true),
+        ("Redirects have a low severity.", true),
+        ("Severity: low", true),
+        // The word alone rates nothing.
+        ("Keep the number of redirects low.", false),
+        (
+            "Low-traffic pages may redirect. All others go through the list.",
+            false,
+        ),
+        ("Redirects are checked. It is low effort.", false),
+    ] {
+        let plain = if rates { "low" } else { "medium" };
+        assert_eq!(rated(id, "low", OPEN_REDIRECT_TEXT, text), plain, "{text}");
+        for given in ["low", "medium"] {
+            let out = rated(id, given, CHAINED_REDIRECT_TEXT, text);
+            assert_eq!(out, "high", "{given}: {text}");
+        }
+        let code = format!("{OPEN_REDIRECT_TEXT} It appends the sign-in code.");
+        assert_eq!(rated(id, "low", &code, text), "medium", "{text}");
+    }
     // The text of one rule says nothing about a finding of another, or of an id a model made up.
     for other in [
         "AI-EXACT-TARGETS-1",
