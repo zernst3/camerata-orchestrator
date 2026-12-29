@@ -2,9 +2,9 @@ Cloud review (landing train 1229)
 Head: c94dd6344f727e7bdadff9a546c160c05f6a53ed
 VERDICT: CHANGES
 
-One must fix: a test of the rescan overflows its stack since the inspection after the fixes joined, which aborts
-the test run. The repair is one line in the test. The joins themselves are right: nothing that a user or a client
-sees is wrong.
+Two must fixes, both in tests, and both keep the gate red: a test of the rescan overflows its stack, and a
+click-through depends on an order of work that tools first has changed. The joins themselves are right: I found nothing
+wrong that a user or a client sees.
 
 ## Must fix
 
@@ -19,8 +19,8 @@ sees is wrong.
    | c94dd6344 | between 2048 and 2100 KiB |
    | c94dd6344 with the repair below | 1400 KiB or less |
 
-   A test thread has 2048 KiB. CI has not shown it at 465bfcb3a: partition 1 did not run this test there, and
-   partition 2 was cancelled.
+   A test thread has 2048 KiB. CI shows the same at c94dd6344 (partition 1, `SIGABRT`, the only failure of 12,838
+   tests). It did not show it at 465bfcb3a: partition 1 did not run this test there, and partition 2 was cancelled.
 
    **Repair:** in `crates/server/src/client_source/rescan_moved_calls_tests.rs:43`, box the future as the tests
    beside it already do: `let Played { rig, mut still, .. } = Box::pin(rescanned(story)).await;`. I tried it.
@@ -28,6 +28,24 @@ sees is wrong.
    **The app is not affected.** Read at the moment of the overflow, about 1.3 of the 2 MiB are the test's own
    futures, one inside the other (`play` three times in one test, `rescanned`, `change`). The job of the app is
    boxed. Boxing `find_repo_in` in `find_repo` instead is not enough.
+
+2. **The click-through `a_changed_eslint_is_reinstalled_from_its_failed_part_and_the_resume_runs_it_clean` passes only
+   by luck since tools first.** It holds the model reviewer back, changes the installed eslint, and expects that eslint
+   has not run yet. Its header says why: "the scan tools, which run after the model passes, have not started". With
+   tools first they run before the reviewer, so nothing holds them, and the test races against eslint. When eslint
+   wins, no part fails and the button never comes. CI failed on it at c94dd6344 (shard 3 of 3).
+
+   | Wait before the test changes eslint | Failed |
+   |---|---|
+   | none (the test as it is) | 3 of 5 runs |
+   | 0.25 to 3 seconds | 5 of 5 runs |
+
+   By its cause it comes with bc9d45648 (I ran it at c94dd6344 only). I approved that piece and missed this then.
+
+   **Repair:** hold the tools themselves, between their install and their first run, the way the test server's
+   `finder_gate` holds the reviewer, and correct the header (`crates/ui/tests/clickthrough_tool_reinstall.rs:5`). A
+   shorter wait or a second try would only hide the race. The app is right here: a changed eslint is refused whenever
+   the change comes before its run.
 
 ## Later
 
@@ -76,8 +94,16 @@ sees is wrong.
   run with an earlier inspection; the rescan's questions against the statuses after the fixes (a difference between two
   parts of the app is never "gone" from one end); the cost of a changed code run, which has an estimate of its own and
   uses nothing that the one cost figure changed; the list of bookkeeping keys.
-- **CI at 465bfcb3a** failed in three tests of `model_input_guard`. 6bbbdfd96 is for them.
+- **The guard for model requests**: all 10 tests pass at c94dd6344. CI at 465bfcb3a failed in three of them, and
+  6bbbdfd96 is for those.
+- **CI at c94dd6344**: both partitions, all click-throughs and the clean container ran. The two must fixes above are the
+  only failing tests.
 
-## Not finished yet
+## What I did not check
 
-- The complete server suite at c94dd6344, with the repair above, is still running here. I add its result.
+- My own run of the server suite at c94dd6344, with the repair of the first must fix, ended early at about half
+  (5,659 tests passed), because my machine was too slow. 38 tests failed in it. I looked at a sample: this machine had
+  too little free disk space, or they must not run as root. All of them pass in CI, and I rely on CI for the rest.
+- I did not write or try the repair of the second must fix.
+- The PDF of the random packages: I compared the data that it is made from, not the printed pages.
+- The pieces themselves, as you asked. No model was run.
