@@ -72,8 +72,8 @@ fn is_in_a_pattern(text: &str, at: usize) -> bool {
         if !is_a_type && is_taken || is_a_parameter(text, open) {
             return true;
         }
-        // `{ customer: { due } }` and `[{ due }]`
-        if !behind.starts_with(['}', ']', ',']) {
+        // `{ customer: { due } }` and `[{ due }]`. In `{ late = { due } }` they are a value.
+        if !behind.starts_with(['}', ']', ',']) || before.ends_with('=') {
             return false;
         }
         around_it = around(text, open);

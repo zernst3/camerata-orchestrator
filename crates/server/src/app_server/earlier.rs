@@ -330,6 +330,12 @@ pub(crate) fn can_be_left_of(f: &Finding, earlier: &Finding) -> bool {
         }
 }
 
+/// Whether two rows say the same about the method of their call, also when neither knows it.
+pub(crate) fn show_one_method(a: &Finding, b: &Finding) -> bool {
+    let method = |f| called(f).map(|(method, _)| method);
+    method(a) == method(b)
+}
+
 /// In what the two sides of a row differ, and the names that it is about ([`super::rows::as_problem`]). A
 /// row about the address or the method has none.
 fn differs_in(f: &Finding) -> Option<(What, Vec<&str>)> {
