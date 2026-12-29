@@ -30,10 +30,15 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     if unused.is_empty() {
         return;
     }
-    // The first part of names that the code puts together: `ACME_` and `ACME`.
-    let is_start = |word: &str| {
+    // The code may put something in front of the word or behind it: `ACME` and `API_KEY` make
+    // `ACME_API_KEY`.
+    let is_part = |word: &str| {
         let mut all = unused.iter();
-        word.ends_with('_') || all.any(|n| n.strip_prefix(word).is_some_and(|n| n.starts_with('_')))
+        word.ends_with('_')
+            || all.any(|n| {
+                n.strip_prefix(word).is_some_and(|n| n.starts_with('_'))
+                    || n.strip_suffix(word).is_some_and(|n| n.ends_with('_'))
+            })
     };
     let mut looked_at: BTreeSet<&str> = BTreeSet::new();
     let mut found: Vec<Read> = Vec::new();
@@ -51,7 +56,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                 if named.contains(word)
                     || read.contains(word)
                     || looked_at.contains(word)
-                    || is_start(word)
+                    || is_part(word)
                 {
                     continue;
                 }

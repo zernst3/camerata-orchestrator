@@ -232,3 +232,51 @@ fn a_name_made_of_a_start_and_a_written_part_is_used() {
         .collect();
     assert_eq!(unused, ["ACME_PRT"]);
 }
+
+#[test]
+fn a_first_word_that_the_app_uses_for_its_own_settings_holds_no_pair() {
+    let read = |names: &[&str]| {
+        let reads = names.iter().map(|n| format!("os.environ['{n}']\n"));
+        let code = format!("import os\n{}", reads.collect::<String>());
+        let found = compared(&[
+            ("requirements.txt", "queue-client\n"),
+            (".env.example", "QUEUE_HOSTS=\n"),
+            ("app/run.py", &code),
+        ]);
+        let held = found.other_names.iter().map(|o| o.is_held());
+        held.collect::<Vec<_>>()
+    };
+    assert_eq!(read(&["QUEUE_HOST"]), [true]);
+    assert_eq!(read(&["QUEUE_HOST", "QUEUE_USER", "OTHER_NAME"]), [true]);
+    assert_eq!(read(&["QUEUE_HOST", "QUEUE_USER", "QUEUE_SIZE"]), [false]);
+    // One more word: the package may know a setting that the app doesn't.
+    assert_eq!(
+        read(&["QUEUE_MAIN_HOSTS", "QUEUE_USER", "QUEUE_SIZE"]),
+        [true]
+    );
+}
+
+#[test]
+fn a_package_whose_settings_are_known_by_name_holds_no_other_one() {
+    let held = |name: &str, read: &str| {
+        let found = compared(&[
+            ("requirements.txt", "openai\nanthropic\n"),
+            (".env.example", &format!("{name}=\n")),
+            ("app/run.py", &format!("import os\nos.environ['{read}']\n")),
+        ]);
+        found
+            .other_names
+            .iter()
+            .map(|o| o.is_held())
+            .collect::<Vec<_>>()
+    };
+    for (name, read) in [
+        ("OPENAI_API_KEYS", "OPENAI_API_KEY"),
+        ("ANTHROPIC_API_TOKEN", "ANTHROPIC_API_KEY"),
+        ("AZURE_OPENAI_ENDPOINTS", "AZURE_OPENAI_ENDPOINT"),
+    ] {
+        assert_eq!(held(name, read), [false], "{name}");
+        // The package reads the right one by itself.
+        assert_eq!(held(read, name), [true], "{read}");
+    }
+}

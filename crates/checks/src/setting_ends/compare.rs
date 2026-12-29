@@ -65,7 +65,11 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                 may_read: ends
                     .may_read
                     .get(&set.name)
-                    .filter(|may| may.is_known || !is_slip_behind(near, name, &set.name))
+                    .filter(|may| {
+                        may.is_known
+                            || !(is_slip_behind(near, name, &set.name)
+                                || (is_as_long(name, &set.name) && look.is_own_word(&set.name)))
+                    })
                     .map(|may| may.by),
             }),
             Outcome::Missing(to_start) => found.missing.push(Missing {
@@ -88,6 +92,12 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         }
     }
     found
+}
+
+/// Whether both names have as many words.
+fn is_as_long(one: &SettingName, other: &SettingName) -> bool {
+    let words = |name: &SettingName| name.as_str().split('_').count();
+    words(one) == words(other)
 }
 
 /// Whether the wrong letter stands behind the first word. A package whose own word begins both names
@@ -126,7 +136,7 @@ fn sets_more(place: &NotRead) -> bool {
 }
 
 /// Folders of what a person or a build starts by hand: no part of the app that is set up.
-const BESIDE_THE_APP: [&str; 14] = [
+const BESIDE_THE_APP: [&str; 18] = [
     "bench",
     "benchmarks",
     "ci",
@@ -135,12 +145,16 @@ const BESIDE_THE_APP: [&str; 14] = [
     "e2e",
     "example",
     "examples",
+    "getting-started",
+    "getting_started",
     "hack",
     "release",
     "samples",
     "script",
     "scripts",
     "tools",
+    "tutorial",
+    "tutorials",
 ];
 
 fn is_beside(place: &Place) -> bool {
@@ -148,7 +162,10 @@ fn is_beside(place: &Place) -> bool {
 }
 
 pub(super) fn is_folder_beside(folder: &str) -> bool {
-    folder.split('/').any(|f| BESIDE_THE_APP.contains(&f))
+    let is_named_so = |f: &str| f.ends_with("_examples") || f.ends_with("-examples");
+    folder
+        .split('/')
+        .any(|f| BESIDE_THE_APP.contains(&f) || is_named_so(f))
 }
 
 impl<'e> Look<'e> {
@@ -182,7 +199,15 @@ impl<'e> Look<'e> {
             .map(|s| (s.unit.as_str(), &s.name))
             .collect();
         let read: BTreeSet<&SettingName> = ends.reads.iter().map(|r| &r.name).collect();
-        let is_used = |s: &&Set| read.contains(&s.name) || ends.used.contains(&s.name);
+        // `SHOP_MAIL__HOST` is a part of the setting `SHOP_MAIL`.
+        let is_part = |name: &SettingName| {
+            let mut ends_of = name.as_str().match_indices("__");
+            ends_of.any(|(i, _)| {
+                SettingName::read(&name.as_str()[..i]).is_some_and(|n| read.contains(&n))
+            })
+        };
+        let is_used =
+            |s: &&Set| read.contains(&s.name) || ends.used.contains(&s.name) || is_part(&s.name);
         // For each package: the settings the code uses as they are, and those the example names.
         let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
         for ((unit, name), reads) in by_name {
@@ -267,9 +292,17 @@ impl<'e> Look<'e> {
     /// not when the part it would need stands nowhere, and `other` is no longer than what is read:
     /// `MAIL_HOSTS` beside `MAIL_HOST`. A longer one may be made of what a person types in.
     fn may_be_made(&self, name: &SettingName, other: &SettingName) -> bool {
-        let words = |name: &SettingName| name.as_str().split('_').count();
         self.ends.put_together.contains(other)
-            && !(words(name) == words(other) && self.ends.from_outside.contains(other))
+            && !(is_as_long(name, other) && self.ends.from_outside.contains(other))
+    }
+
+    /// Whether the code reads three settings or more that begin with the first word of `name`. Then
+    /// it is a word of the app, although a package has it in its name too.
+    fn is_own_word(&self, name: &SettingName) -> bool {
+        let first = name.as_str().split('_').next();
+        let own = self.ends.reads.iter().map(|r| r.name.as_str());
+        let own: BTreeSet<&str> = own.filter(|n| n.split('_').next() == first).collect();
+        own.len() >= 3
     }
 
     /// Nothing sets the name, and no example file names one like it.

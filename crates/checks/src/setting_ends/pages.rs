@@ -41,6 +41,10 @@ fn listed(line: &str) -> Option<SettingName> {
     let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
     let end = entry.find(|c| !is_part(c)).unwrap_or(entry.len());
     let (name, after) = entry.split_at(end);
+    // `SHOP_TableId` is something else.
+    if after.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return None;
+    }
     // One word may be a title: `| ID | ..`.
     let is_set = after.starts_with('=') && !after.starts_with("==");
     (name.contains('_') && (is_entry || is_set)).then(|| SettingName::read(name))?

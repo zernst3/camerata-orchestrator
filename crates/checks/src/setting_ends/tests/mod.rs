@@ -4,6 +4,7 @@ mod code_shapes;
 mod differences;
 mod example_files;
 mod final_run;
+mod fresh_apps;
 mod last_look;
 mod missing;
 mod places;

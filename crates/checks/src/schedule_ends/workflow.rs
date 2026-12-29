@@ -281,7 +281,7 @@ impl Reader<'_, '_> {
                     own.any(|f| self.tree.paths.contains(format!("{folder}/{f}").as_str()));
                 let end = match is_there {
                     true => End::Found,
-                    false => self.missing_file(folder),
+                    false => self.missing_action(folder),
                 };
                 self.start(Thing::File, used, line, end);
             }
@@ -348,9 +348,9 @@ impl Reader<'_, '_> {
             return;
         };
         let end = match end {
-            // A file with nearly the same name beside it: nobody means a second one.
-            End::Missing(Some(near)) if self.has_the_files() && self.is_slip(&name, &near.file) => {
-                End::Missing(Some(near))
+            // The right file stands beside it, whatever else was not read.
+            End::Missing(Some(near)) if self.has_the_files() && is_slip(&name, &near.file) => {
+                End::NotThere(Some(near))
             }
             End::Missing(_) | End::NotThere(_) if is_tolerated || !self.has_the_files() => {
                 End::NotShown(Why::MadeWhileItRuns)
@@ -358,11 +358,6 @@ impl Reader<'_, '_> {
             end => end,
         };
         self.start(thing, &name, line, end);
-    }
-
-    fn is_slip(&self, name: &str, near: &str) -> bool {
-        let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
-        crate::setting_ends::names::is_slip(&file(name), &file(near))
     }
 
     /// What a command starts, when that is something of the repository.
@@ -430,6 +425,21 @@ impl Reader<'_, '_> {
             ));
         }
         Some((Thing::File, file.to_string(), End::Found))
+    }
+
+    /// The folder of an own action that isn't there.
+    fn missing_action(&self, folder: &str) -> End {
+        let (around, name) = folder.rsplit_once('/').unwrap_or(("", folder));
+        let mut actions = self.tree.paths.iter().filter(|p| {
+            let own = p.strip_suffix("/action.yml");
+            own.or(p.strip_suffix("/action.yaml")).is_some_and(|own| {
+                own.rsplit_once('/').unwrap_or(("", own)).0 == around && is_slip(name, own)
+            })
+        });
+        match actions.next().filter(|_| self.has_the_files()) {
+            Some(near) => End::NotThere(Some(at(near, 1))),
+            None => self.missing_file(folder),
+        }
     }
 
     /// Why a file that isn't there may still be there when the step runs.
@@ -684,6 +694,15 @@ fn join(folder: &str, more: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+/// Whether the last part of `name` is that of `near` with a letter wrong, and no other number of a
+/// row: `step1.py` and `step2.py`.
+fn is_slip(name: &str, near: &str) -> bool {
+    let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    let digits = |name: &str| -> String { name.chars().filter(char::is_ascii_digit).collect() };
+    let (name, near) = (file(name), file(near));
+    digits(&name) == digits(&near) && crate::setting_ends::names::is_slip(&name, &near)
 }
 
 /// Whether a command of the line makes a file called `name`.

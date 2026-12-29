@@ -1,7 +1,7 @@
 //! What schedules start by a name, and their times: each fault with a correct twin, and what the
 //! files don't show.
 
-use super::compared;
+use super::{compared, compared_in};
 use crate::schedule_ends::form::Comparison;
 use crate::schedule_ends::starts::Thing;
 
@@ -577,4 +577,36 @@ fn nothing_is_missing_when_files_were_not_read_unless_a_file_that_was_decides_it
     assert_eq!(wrong, ["app.tasks.sent"]);
     assert_eq!(found.starts.wrong[0].thing, Thing::Task);
     assert_eq!(compared(&files).starts.wrong.len(), 2);
+}
+
+#[test]
+fn a_file_that_was_not_read_leaves_only_a_name_without_a_like_one_open() {
+    let of = |command: &str, uses: &str| {
+        let text = WORKFLOW.replace("$NAME", command).replace(
+            "actions/checkout@v4\n",
+            &format!("actions/checkout@v4\n      - uses: {uses}\n"),
+        );
+        let files = [
+            (".github/workflows/a.yml", text.as_str()),
+            (".github/actions/set-up/action.yml", ""),
+            ("scripts/clean.py", ""),
+            ("scripts/step1.py", ""),
+        ];
+        let found = compared_in(&files, false);
+        (found.starts.wrong.len(), found.starts.not_compared.len())
+    };
+    let right = "./.github/actions/set-up";
+    assert_eq!(of("python scripts/clean.py", right), (0, 0));
+    assert_eq!(of("python scripts/cleen.py", right), (1, 0));
+    assert_eq!(
+        of("python scripts/clean.py", "./.github/actions/set-uo"),
+        (1, 0)
+    );
+    // Another name, and the next number of a row.
+    assert_eq!(of("python scripts/report.py", right), (0, 1));
+    assert_eq!(of("python scripts/step2.py", right), (0, 1));
+    assert_eq!(
+        of("python scripts/clean.py", "./.github/actions/deploy"),
+        (0, 1)
+    );
 }

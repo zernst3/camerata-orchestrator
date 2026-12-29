@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::need::need_of_value;
+use super::need::{at_start, need_of_value};
 use super::Reader;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::At;
@@ -15,6 +15,7 @@ const MAX_BASES: usize = 200;
 
 pub(super) fn read(reader: &mut Reader<'_, '_>) {
     let classes: Vec<At> = reader.program.all("class_definition").collect();
+    let made = made_on_load(reader);
     for class in classes {
         let (all, reads) = with_bases(reader, class);
         if !reads {
@@ -22,9 +23,17 @@ pub(super) fn read(reader: &mut Reader<'_, '_>) {
         }
         let prefix = all.iter().find_map(|c| prefix(reader, *c));
         let prefix = prefix.unwrap_or_default();
+        // A vault or a file of its own may hold what no file here names.
+        let most = if all.iter().any(|c| has_other_source(reader, *c)) {
+            Need::Needed
+        } else if made.contains(&class) {
+            Need::ToStart
+        } else {
+            Need::Must
+        };
         let mut seen = BTreeSet::new();
         for class in all {
-            fields(reader, class, &prefix, &mut seen);
+            fields(reader, class, (&prefix, most), &mut seen);
         }
     }
 }
@@ -111,7 +120,48 @@ fn prefix(reader: &Reader<'_, '_>, class: At) -> Option<String> {
     None
 }
 
-fn fields(reader: &mut Reader<'_, '_>, class: At, prefix: &str, seen: &mut BTreeSet<String>) {
+/// The classes that are made when a file is loaded, from nothing but the settings.
+fn made_on_load(reader: &Reader<'_, '_>) -> BTreeSet<At> {
+    let program = reader.program;
+    let calls = program.all("call").filter(|call| at_start(program, *call));
+    calls
+        .filter(|call| program.arguments(*call).is_empty())
+        .filter_map(
+            |call| match program.value(program.child(call, "function")?) {
+                Value::Code(made) if program.kind(made) == "class_definition" => Some(made),
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+/// Whether the class says that settings come from more than the environment and `.env`.
+fn has_other_source(reader: &Reader<'_, '_>, class: At) -> bool {
+    let Some(tree) = reader.program.tree(class.file) else {
+        return false;
+    };
+    let signs = [
+        "settings_customise_sources",
+        "secrets_dir",
+        "yaml_file",
+        "toml_file",
+        "json_file",
+    ];
+    body(reader, class).into_iter().any(|node| {
+        // What a field is called says nothing about the class.
+        tree.child(node, "type").is_none() && {
+            let text = tree.text(node);
+            signs.iter().any(|sign| text.contains(sign))
+        }
+    })
+}
+
+fn fields(
+    reader: &mut Reader<'_, '_>,
+    class: At,
+    (prefix, most): (&str, Need),
+    seen: &mut BTreeSet<String>,
+) {
     let program = reader.program;
     let Some(tree) = program.tree(class.file) else {
         return;
@@ -155,7 +205,7 @@ fn fields(reader: &mut Reader<'_, '_>, class: At, prefix: &str, seen: &mut BTree
             need
         };
         for name in names {
-            reader.found(&name, At { node, ..class }, need);
+            reader.found(&name, At { node, ..class }, need.min(most));
         }
     }
 }
