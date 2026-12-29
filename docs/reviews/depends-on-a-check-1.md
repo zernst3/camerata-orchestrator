@@ -38,8 +38,8 @@ sentences and the severity rule are as designed. Two faults need a repair.
      of A stands on the form of B.
    - The line is older than this change, and a single write has the same fault. It is listed because
      the check makes three writes in a row, so the time in which it happens is three times as long, and
-     because typed text is lost. With 30,000 rows in a debug build a Save took 4 to 9 seconds and no
-     delay had to be added to run into it.
+     because typed text is lost. In an inspection of 30,000 findings a Save took 4 to 9 seconds in a
+     debug build, and no delay had to be added to run into it.
    - Smallest repair: remember the mode that was saved and set `Viewing` only when the open form is still
      that one. Otherwise leave the form alone, and say a refusal as a notice that names the place. The
      branch `claude/nav-screens` has such a comparison for its kept texts already, which can be used.
@@ -54,7 +54,7 @@ sentences and the severity rule are as designed. Two faults need a repair.
   The design does not say which one it should be.
 - Taking the old check out of the Detail also takes out a sentence that somebody added by hand in the
   same paragraph. It comes back with Undo.
-- With 30,000 rows an Undo of a check took 17 to 87 seconds in a debug build. I did not measure a
+- In the same inspection an Undo of a check took 17 to 87 seconds. I did not measure a
   release build, nor how much of it a plain edit takes as well.
 
 ## How I checked
@@ -74,7 +74,8 @@ Everything ran on Linux in debug builds, with a real browser against the running
   - the package of a row raised to critical: each sentence is there once, and nothing is held
   - 1440x900 and 1000x800: nothing cut, no scrolling sideways
 - The ones that meet the two faults fail: the answer lost for the Detail, the same for the severity, and
-  the form of the next row, once with a held answer and once with 30,000 rows and no added delay.
+  the form of the next row, once with a held answer and once in an inspection of 30,000 findings with
+  no added delay. Nearly all of those are in one group, so the table showed 520 rows, not 30,000.
 - **Together with the new navigation.** I merged the branch with `claude/nav-screens` at
   484112229fbeceb735d4300364a20f0e62367bf1 in a local copy. There were no conflicts, and `D` is free there. Half a check is
   still in its form after a trip to another screen, and leaving during the Save stores all three.
