@@ -31,7 +31,7 @@ Measured with `ends_count` as built from `claude/comparisons-base`, on six real 
 
 ## How it is counted
 
-- **Can't tell:** a line names the place, or the file with a reason that is true for it. A plain web socket named as "not read" counts here, which is generous.
+- **Can't tell:** a line names the place, its file, or the code that keeps it open, with a reason that is true for it. In app 1 the two faults show only as a higher number in a line that names that code, not the fault. A plain web socket named as "not read" counts here, which is generous.
 - **Passed over:** no line has anything to do with the fault.
 - **Kinds of faults:** a name changed at one end only, a field under another name, a field that one of several senders leaves out, an argument left out, a component event and a window event renamed, a `type` without a branch, a task with a wrong name, with an argument too few, too many or unknown.
 - **Kinds of look-alikes:** renamed at both ends, a name from a constant, a payload built step by step, with `**` or spread, a field with a default or behind a question, a table of handlers, a loop over names, a small helper in between, a task called by name or as a signature.
@@ -42,5 +42,6 @@ Measured with `ends_count` as built from `claude/comparisons-base`, on six real 
 - Celery is not read, and no line says so. Point 4 of "usable" needs that line.
 - The same is true for window events, for component events, and for a `type` inside a Socket.IO message.
 - In app 1, one call that is not read makes nearly every open end "can't tell".
-- In apps 2 and 3, most "can't tell" lines are about `.on(` and `.emit(` of other objects: page elements, processes, a database. They are no messages at all.
+- In apps 2 and 3, most "can't tell" lines are about `.on(` and `.emit(` of other objects: page elements and other processes. They are no messages at all.
+- In app 2, one open end gets the reason "it could not be read as text" with a binary translation file that doesn't hold the name at all. That is not its true reason.
 - The apps are source packages from a package registry. Such a package can leave out files of the repository.
