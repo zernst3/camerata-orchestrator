@@ -160,9 +160,10 @@ fn a_row_the_engine_put_on_the_list_is_not_said_to_come_from_a_reviewer() {
             "true".to_string(),
         );
     };
-    let cases: [(&dyn Fn(&mut crate::onboard::Finding), EscalationReason); 2] = [
-        (&raised, EscalationReason::ConflictingVerdicts),
-        (&unfound, EscalationReason::EvidenceUnverified),
+    type Mark = fn(&mut crate::onboard::Finding);
+    let cases: [(Mark, EscalationReason); 2] = [
+        (raised, EscalationReason::ConflictingVerdicts),
+        (unfound, EscalationReason::EvidenceUnverified),
     ];
     for (mark, reason) in cases {
         let (row, text) = section(|report| {
