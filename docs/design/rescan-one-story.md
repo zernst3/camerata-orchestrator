@@ -227,7 +227,8 @@ does the row when a further rescan comes.
   rather one too many).
 - **A row that stands where a name is read** (`show(order.due)`) is looked for by its line and then by that
   name, in its own file and then in the other changed files of the app. `order["due"]`,
-  `const { due } = order` and `({ due }) =>` read it too (`app_server/earlier/reads.rs`). A bare `due` can be
+  `const { due } = order` and `({ due }) =>` read it too, also with a type behind the braces, in a list as
+  `const [{ due }] = orders` and behind a comment (`app_server/earlier/reads.rs`). A bare `due` can be
   about anything, so it comes last. The text of the row says that its call stands at another place, so an
   address on the line says nothing. The lists don't hold such lines. The row goes when no changed file has
   the name. A common name (`total`) can keep a question that is settled (choice made: rather one too many).
