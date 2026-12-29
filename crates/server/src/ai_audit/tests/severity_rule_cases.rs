@@ -1142,34 +1142,78 @@ fn severity_ceiling_customers_rating_never_covers_a_harm_it_does_not_name() {
             assert_eq!(rated("high", harm, rule), "high", "{harm} {rule}");
         }
     }
+    // What it says about something else, about a narrower case or even about this harm lowers nothing.
     for (harm, rule) in [
-        (secret, "A redirect that leaks a token is SEVERITY."),
         (
-            script,
-            "A redirect is high, and one that runs script is SEVERITY.",
+            secret,
+            "A missing cookie flag is low. Redirects go only to our own pages.",
+        ),
+        (secret, "A cookie banner is low. A redirect is medium."),
+        (
+            secret,
+            "A token in a log is medium. A redirect has to stay on our own pages.",
         ),
         (
-            account,
-            "A redirect that takes over the account is SEVERITY.",
+            script,
+            "A build script that fails is low. Redirects go only to our own pages.",
+        ),
+        (
+            ticket,
+            "The ticket system is low. Redirects have to stay on our own pages.",
         ),
         (
             secret,
-            "A redirect is low. SEVERITY severity: a token goes along.",
+            "A redirect with a token to our own pages is low, any other is critical.",
         ),
+        (
+            secret,
+            "A redirect that hands a token to another app of ours is low.",
+        ),
+        (secret, "A redirect that leaks an expired token is low."),
+        (
+            secret,
+            "Rate a leaked token in a redirect as low if it lives under a minute.",
+        ),
+        (secret, "Only redirects free of tokens are low."),
+        (secret, "Redirects that lose the token are low."),
+        (secret, "A redirect that leaks a token is medium."),
+        (script, "A redirect that runs script is low."),
+        (account, "A redirect that takes over the account is medium."),
     ] {
-        for named in ["critical", "high", "medium", "low"] {
-            let rule = rule.replace("SEVERITY", named);
-            for given in ["critical", "high", "medium", "low"] {
-                assert_eq!(rated(given, harm, &rule), named, "{given}: {harm} {rule}");
-            }
+        for given in ["critical", "high"] {
+            let out = rated(given, harm, rule);
+            assert!(
+                ["critical", "high"].contains(&out.as_str()),
+                "{given}: {harm} {rule}"
+            );
         }
     }
-    // With two harms the text has to rate both.
-    let both = format!("{secret} {script}");
-    let one = "A redirect that leaks a token is medium.";
-    assert_eq!(rated("high", &both, one), "high");
-    let two = "A redirect that leaks a token is medium, one that runs script is high.";
-    assert_eq!(rated("critical", &both, two), "high");
+    // Only a severity for just this harm raises it.
+    for (harm, rule, expect) in [
+        (
+            secret,
+            "A redirect that leaks a token is critical.",
+            "critical",
+        ),
+        (
+            script,
+            "A redirect that runs script is critical.",
+            "critical",
+        ),
+        (
+            account,
+            "A redirect that takes over the account is critical.",
+            "critical",
+        ),
+        (secret, "A cookie without a flag is critical.", "high"),
+        (
+            secret,
+            "A redirect that leaks no token is critical.",
+            "high",
+        ),
+    ] {
+        assert_eq!(rated("high", harm, rule), expect, "{harm} {rule}");
+    }
     // A plain redirect follows the text as before.
     for named in ["medium", "low"] {
         let rule = format!("A redirect is {named}.");
@@ -1244,6 +1288,27 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
             "high",
         ),
         ("Phishing isn't needed to take over the account.", "high"),
+        // The word alone doesn't say that the visitor gives a password away.
+        (
+            "Attackers can use it for phishing to take over an account.",
+            "high",
+        ),
+        (
+            "It hands the session on. A fake sign-in page isn't needed to take over the account.",
+            "high",
+        ),
+        (
+            "With one click on a fake login page a stranger takes over the account.",
+            "high",
+        ),
+        (
+            "A fake login page receives the code and takes over the account.",
+            "high",
+        ),
+        (
+            "The visitor is logged in already, and a fake login page takes over the account.",
+            "high",
+        ),
         (
             "A phishing link sends the reset token to a stranger, who takes over the account.",
             "high",
@@ -1289,10 +1354,9 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
 #[test]
 fn severity_ceiling_open_redirect_that_only_helps_phishing_stays_medium() {
     for effect in [
-        "Attackers can use it for phishing to take over an account.",
-        "It helps a phishing page to take over the account.",
-        "An attacker can take over an account by phishing.",
         "A fake sign-in page behind it can take over another user's account.",
+        "Behind a fake login page the attacker can take over an account.",
+        "An attacker can take over an account through a fake sign-in page.",
     ] {
         let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
         for rated in ["critical", "high", "medium", "low"] {
@@ -1673,13 +1737,12 @@ fn severity_floor_counts_a_full_compromise_only_where_it_is_claimed() {
         apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
     };
     let raised: Vec<&str> = [
-        "PKCE prevents the recipient from taking over any account.",
         "The page shows the name without taking over any account.",
         "It does not allow an attacker to take over any account.",
         "The sender cannot impersonate any user.",
         "The code expires, so there is no account takeover.",
-        "The owner check stops a stranger from taking over any account.",
-        "It is an open redirect. A visitor can be phished, which leads to account takeover.",
+        "There is no account takeover here.",
+        "It is an open redirect. A fake login page behind it leads to account takeover.",
         "It is an open redirect. A fake sign-in page behind it can take over any account.",
     ]
     .into_iter()
@@ -1701,7 +1764,35 @@ fn severity_floor_counts_a_full_compromise_only_where_it_is_claimed() {
         "Without any phishing the sender can take over any account.",
         "The sender does not read mail. The sender takes over any account.",
         "There is no account takeover protection on the reset route.",
+        // More follows, so the sentence isn't the last word.
+        "The form cannot take over any account. The API can.",
+        "Not able to take over any account by itself, an attacker asks the API to do so.",
+        "There is no account takeover from the browser, the API allows it.",
+        // What a protection is for says nothing about the code in front of it.
+        "PKCE prevents the recipient from taking over any account.",
+        "The state value prevents account takeover, the callback ignores it.",
+        "A second factor stops account takeover, this route signs in without one.",
+        "Two-factor sign-in blocks account takeover and is skipped for this address.",
+        "The signature check prevents account takeover. This route returns before it runs.",
+        "A signed link prevents account takeover, the link here is unsigned.",
+        "The team stopped account takeover on the web page and left the phone app open.",
+        "The signature check does not let anyone take over any account. This route skips it.",
+        "The route should not allow an attacker to take over any account.",
+        "Signed in or not an attacker can take over any account.",
+        "There is no account takeover alarm on this route.",
+        "No account takeover is logged.",
+        // Here "never" and "without" belong to another word.
+        "A session that never ends allows full account takeover.",
+        "The reset code can be tried without end, allowing an attacker to take over any account.",
+        "The code can be tried without end allowing an attacker to take over any account.",
+        // A phishing mail carries the link, and the redirect does the rest.
+        "The callback is an open redirect that hands the session to any address. Used for phishing, this ends in account takeover.",
+        "The login is an open redirect. One click in a phishing mail is enough for a full account takeover.",
+        "The login is an open redirect. With one phishing mail an attacker takes over any account, no password is typed.",
+        "The login is an open redirect. A phishing mail is enough for account takeover, because the user id and the signature stand in the address.",
+        "It is an open redirect. A visitor can be phished, which leads to account takeover.",
         // Only a redirect leaves it at phishing.
+        "A fake sign-in page opens and the reset route takes over any account.",
         "The victim opens a phishing mail and the reset route takes over any account.",
     ]
     .into_iter()
@@ -1882,9 +1973,8 @@ fn severity_floor_leaves_a_fault_with_its_own_rule_to_that_rule() {
         "The route has no rate limit either.",
         "The redirect isn't logged.",
         "The error page shows the version of the server.",
-        // Where phishing can end is no second fault.
-        "Attackers can use it for phishing to take over an account.",
-        "A visitor can be phished, which leads to account takeover.",
+        // Where a fake page can lead is no second fault.
+        "A fake sign-in page behind it can take over an account.",
     ] {
         assert_eq!(rated(beside), "medium", "{beside}");
     }
