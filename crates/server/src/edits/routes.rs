@@ -596,7 +596,11 @@ pub(crate) async fn discard_group_severity(
     match super::group_severity::take_back(&state, &id, &group, &now()) {
         Ok(done) => Json(done).into_response(),
         Err(why) => {
-            let (status, code, words) = why.parts();
+            let (status, code, mut words) = why.parts();
+            if code == "already_discarded" {
+                // A second press, or another window was first: nothing went wrong.
+                words = "This severity was taken back already.".to_string();
+            }
             refusal(status, code, words)
         }
     }

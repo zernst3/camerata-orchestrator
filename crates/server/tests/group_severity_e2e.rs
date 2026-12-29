@@ -667,4 +667,8 @@ async fn a_severity_counts_for_its_group_only_in_the_inspection_it_was_set_in() 
     assert!(t.row_at("src/a.rs").await.decision.is_none());
     assert!(is_confirmed(&t.row_at("src/c.rs").await));
     assert_eq!(undo_severity(&t, &done).await.0, StatusCode::OK);
+    // A second press says what is so, with no number of ours.
+    let (status, said) = undo_severity(&t, &done).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(said["message"], "This severity was taken back already.");
 }
