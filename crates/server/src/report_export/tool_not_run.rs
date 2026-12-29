@@ -483,6 +483,45 @@ mod tests {
         );
     }
 
+    /// A note is left out only when a line says the same of the same tool and repo.
+    #[test]
+    fn a_note_is_kept_unless_a_line_already_says_it() {
+        let passes = [FailedPass {
+            repo: "acme/web".into(),
+            pass: "the eslint preview pass".into(),
+            reason: "A-1: the eslint preview pass did not run: x".into(),
+            files_not_reviewed: 0,
+            class: crate::ai_audit::FailureClass::Content,
+            files: Vec::new(),
+            attempts: Vec::new(),
+            scope_note: true,
+        }];
+        let ledger = ScanLedger::default();
+        let lines = ToolLines::of(&passes, &ledger);
+        assert_eq!(lines.lines.len(), 1);
+        let tool = lines.lines[0].tool;
+        let note = |tool: &str, repo: Option<&str>| CoverageNote {
+            tool: tool.to_string(),
+            repo: repo.map(str::to_string),
+            ..CoverageNote::default()
+        };
+        let notes = [
+            note(tool, Some("acme/web")),
+            note(tool, None),
+            note(tool, Some("acme/api")),
+            note("another tool", Some("acme/web")),
+        ];
+        let left = lines.notes_not_stated(&notes);
+        let left: Vec<_> = left
+            .iter()
+            .map(|n| (n.tool.as_str(), n.repo.as_deref()))
+            .collect();
+        assert_eq!(
+            left,
+            vec![(tool, Some("acme/api")), ("another tool", Some("acme/web"))]
+        );
+    }
+
     /// [`also_checked_by_us`] knows every rule of the library that has a check of ours and is
     /// handed to an outside tool as well: a new one it does not know would go missing from the
     /// tool's line without a word.
