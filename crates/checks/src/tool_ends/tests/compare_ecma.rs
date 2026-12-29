@@ -68,6 +68,14 @@ pub(super) fn lines(found: &Compared) -> Vec<String> {
         .chain(held)
         .map(|(d, spelling)| {
             let what = match &d.kind {
+                Kind::PageWaitsFor { name } => format!("{} is answered as {name}", d.tool),
+                Kind::MayBeMissing { field } => format!("{} may lack {field}", d.tool),
+                Kind::OtherKind { field, told, does } => {
+                    format!("{} {field} is {told}, not {does}", d.tool)
+                }
+                Kind::NoSuchValue { field, value, .. } => {
+                    format!("{} {field} is never {value}", d.tool)
+                }
                 Kind::NoSuchTool { instead } => {
                     format!("no tool {} [{}]", d.tool, instead.as_deref().unwrap_or("-"))
                 }

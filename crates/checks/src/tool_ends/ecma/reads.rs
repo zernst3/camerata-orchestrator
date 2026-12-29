@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+use super::fits::Fits;
 use super::flow::Flow;
 use super::missing::instead_of;
 use super::needs::need;
@@ -16,7 +17,7 @@ use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::{At, FileId, Program};
 use crate::client_server::Place;
 use crate::tool_ends::added::By;
-use crate::tool_ends::form::{Need, Read, Run, Unsure};
+use crate::tool_ends::form::{FieldUse, Need, Read, Run, Unsure};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, TOO_DEEP};
 
@@ -37,6 +38,8 @@ pub(super) struct Start<'n> {
     pub(super) lost: Option<Unsure>,
     /// The tool holds its code beside its description, so how that is looked up is no question.
     pub(super) holds_its_code: bool,
+    /// A library runs it, and gives it nothing but the arguments.
+    pub(super) by_library: bool,
 }
 
 /// Works out what the code reads for one tool.
@@ -56,6 +59,7 @@ type Nodes = HashMap<At, Vec<At>>;
 struct Found<'n> {
     start: Start<'n>,
     reads: BTreeMap<String, Read>,
+    uses: BTreeMap<String, Vec<FieldUse>>,
     /// The fields that code for every tool reads. This one may do without them.
     shared: BTreeMap<String, Read>,
     seen: HashSet<At>,
@@ -73,6 +77,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
     pub(super) fn run(&self, start: Start<'_>) -> (Run, bool) {
         let mut found = Found {
             reads: BTreeMap::new(),
+            uses: BTreeMap::new(),
             shared: BTreeMap::new(),
             seen: HashSet::new(),
             checked: HashSet::new(),
@@ -90,15 +95,18 @@ impl<'s> Runner<'_, '_, '_, 's> {
         }
         let name = found.start.name;
         let is_own = found.start.holds_its_code;
+        let by_library = found.start.by_library;
         let lost = self.uses.iter().find(|one| {
             one.hides_fields
                 && found.seen.contains(&one.owner)
                 && one.names.has(name)
                 && !(is_own && one.spares_own)
+                && !(by_library && one.of_call)
         });
         let run = Run {
             name: name.to_string(),
             reads: found.reads,
+            uses: found.uses,
             lost: found.start.lost.or_else(|| {
                 lost.map(|one| Unsure {
                     place: Place::of(self.program(), one.at),
@@ -171,6 +179,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
             }
             let is_for_it = names.listed().is_some();
             self.place(module, *at, is_for_it, found);
+            if is_for_it {
+                self.fits(module, *at, owner, found);
+            }
             if !module.tree.is(at.node, "call_expression") || !self.gives(*at) {
                 continue;
             }
@@ -244,6 +255,22 @@ impl<'s> Runner<'_, '_, '_, 's> {
             _ => {}
         }
         found.uses_arguments |= is_for_it;
+    }
+
+    /// What the tool's own code does with a field. A function it shares may expect others.
+    fn fits(&self, module: &Module<'s>, at: At, owner: At, found: &mut Found<'_>) {
+        let is_own = found.start.runs.contains(&owner) || found.start.picked_in.contains(&owner);
+        let Some(Role::Field(key, By::Model)) = self.flow.roles.of(at).filter(|_| is_own) else {
+            return;
+        };
+        let fits = Fits {
+            program: self.program(),
+            roles: self.flow.roles,
+        };
+        let uses = fits.uses(module, at, key, owner);
+        if !uses.is_empty() {
+            found.uses.entry(key.to_string()).or_default().extend(uses);
+        }
     }
 
     /// `schemas[name]` for one name.

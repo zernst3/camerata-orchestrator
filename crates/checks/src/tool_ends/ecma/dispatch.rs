@@ -138,6 +138,7 @@ pub(super) fn read<'s>(
                 owner: flow.owner(*at),
                 hides_fields: false,
                 spares_own: false,
+                of_call: true,
             });
         }
     }
@@ -181,6 +182,7 @@ pub(super) fn read<'s>(
             runs: code.into_iter().collect(),
             lost: hidden.map(|hidden| unsure(program, hidden)),
             holds_its_code: true,
+            by_library: one.by_library,
         };
         let (run, _) = runner.run(start);
         tool.by = RunBy::Itself(Some(run));
@@ -253,6 +255,7 @@ fn build(runner: &Runner<'_, '_, '_, '_>, picks: Vec<Pick>) -> Vec<Dispatch> {
                 runs: own.iter().filter_map(|p| p.function).collect(),
                 lost: hidden.map(|hidden| unsure(program, hidden)),
                 holds_its_code: false,
+                by_library: false,
             });
             let is_called = own.iter().any(|p| p.call.is_some());
             if own.iter().all(|p| p.is_list) && !uses {

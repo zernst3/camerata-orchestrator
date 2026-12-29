@@ -133,6 +133,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let run = Run {
             name: name.to_string(),
             reads: found.reads,
+            uses: BTreeMap::new(),
             lost: found.start.lost.or_else(|| {
                 lost.map(|one| Unsure {
                     place: self.program().place(one.at),
@@ -361,6 +362,7 @@ pub(super) fn of_parameters(program: &PythonProgram<'_>, function: At, name: &st
     Run {
         name: name.to_string(),
         reads,
+        uses: BTreeMap::new(),
         lost: lost.map(|reason| Unsure {
             place: place.clone(),
             reason: reason.to_string(),

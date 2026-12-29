@@ -10,6 +10,8 @@ use crate::client_server::Place;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DescribedFields {
     pub needed: BTreeMap<String, bool>,
+    /// What is said about their values, where the code shows it.
+    pub about: BTreeMap<String, About>,
     /// False when the description may name more fields than the code shows, or allows more.
     pub whole: bool,
 }
@@ -19,14 +21,76 @@ impl DescribedFields {
     pub(crate) fn none() -> Self {
         DescribedFields {
             needed: BTreeMap::new(),
+            about: BTreeMap::new(),
             whole: true,
         }
+    }
+
+    /// Put the fields of another description in. Its own word about a field counts.
+    pub(crate) fn add(&mut self, other: DescribedFields) {
+        self.whole &= other.whole;
+        for key in other.needed.keys() {
+            self.about.remove(key);
+        }
+        self.needed.extend(other.needed);
+        self.about.extend(other.about);
+    }
+
+    pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.needed.retain(|key, _| keep(key));
+        self.about.retain(|key, _| keep(key));
     }
 
     /// The code does not show the fields.
     pub(crate) fn not_shown() -> Self {
         DescribedFields::default()
     }
+}
+
+/// What a description says about the value of one field.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct About {
+    /// The code may find nothing there: the model may leave it out, and no default stands in.
+    pub may_miss: bool,
+    /// `None`: not said, or not shown.
+    pub kind: Option<ValueKind>,
+    /// The only texts the model may give, when they are listed.
+    pub values: Option<BTreeSet<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValueKind {
+    Text,
+    Number,
+    YesOrNo,
+    List,
+    /// With its fields, when those are all.
+    Object(Option<BTreeSet<String>>),
+}
+
+/// What the code does with a field at one place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldUse {
+    pub how: How,
+    /// Whether the code gets there whatever other fields hold.
+    pub always: bool,
+    pub place: Place,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum How {
+    /// It takes something from the value, which fails when there is none.
+    Takes {
+        /// The name of the member. `None`: `value[0]`.
+        name: Option<String>,
+        is_call: bool,
+        /// `value?.name`: it copes when there is none.
+        guarded: bool,
+    },
+    /// It holds the value against this text.
+    Is(String),
+    /// It asks what kind of value it is.
+    AsksKind,
 }
 
 /// Who runs a described tool.
@@ -55,6 +119,11 @@ pub enum Answer {
     ByName(Place),
     /// The code there takes every call, whatever its name.
     ForAll(Place),
+    /// The code waits there for a name that no model gets, and for this tool nowhere.
+    OtherName {
+        name: String,
+        place: Place,
+    },
     NotSeen,
 }
 
@@ -154,6 +223,8 @@ pub struct Loose {
 pub struct Run {
     pub name: String,
     pub reads: BTreeMap<String, Read>,
+    /// What the tool's own code does with their values.
+    pub uses: BTreeMap<String, Vec<FieldUse>>,
     /// The first use of the arguments that was not understood: the code may read other fields, or
     /// get them from elsewhere.
     pub lost: Option<Unsure>,

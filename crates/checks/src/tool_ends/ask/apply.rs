@@ -384,6 +384,7 @@ fn run(name: String, called: &Line, converted: &[Conversion], reads: &[Field]) -
     Run {
         name,
         reads: found,
+        uses: BTreeMap::new(),
         lost: None,
         place: place(called),
     }
@@ -405,6 +406,7 @@ fn tell(ends: &mut ToolEnds, question: &Question, answer: &Answer, name: &str) {
     let told = answer.told.iter().map(|f| (f.name.clone(), f.needed));
     let fields = DescribedFields {
         needed: told.collect(),
+        about: BTreeMap::new(),
         whole: true,
     };
     let mut known = false;

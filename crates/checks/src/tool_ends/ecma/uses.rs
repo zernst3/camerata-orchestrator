@@ -40,6 +40,8 @@ pub(super) struct Use {
     pub(super) hides_fields: bool,
     /// It only looks up or runs the code that tools hold beside their description.
     pub(super) spares_own: bool,
+    /// It is a use of a tool call or its name. Code that a library runs gets the arguments alone.
+    pub(super) of_call: bool,
 }
 
 /// What becomes of a value at one place.
@@ -125,6 +127,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             let Some(role) = self.flow.roles.of(at) else {
                 continue;
             };
+            let is_call = matches!(role, Role::Calls | Role::Call | Role::Name | Role::Raw);
             let what = match role {
                 Role::Calls => What::Calls,
                 Role::Name => What::Name,
@@ -153,6 +156,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 // The name alone says nothing about the fields.
                 hides_fields: matches!(what, What::Whole | What::Calls),
                 spares_own,
+                of_call: is_call,
             });
         }
     }
@@ -184,6 +188,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 owner: self.flow.owner(call),
                 hides_fields: false,
                 spares_own: false,
+                of_call: true,
             });
         }
     }

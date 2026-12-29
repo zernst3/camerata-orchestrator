@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use super::fits::{listed, misfits};
 use super::form::{Answer, Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure};
 use super::reasons::{
     ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_HAVE_MORE, MAY_HOLD_CODE,
@@ -37,6 +38,22 @@ pub enum Kind {
     NoSuchTool {
         /// A tool of a close name, when there is one.
         instead: Option<String>,
+    },
+    /// The tool holds no code, and the page waits for a name that no model gets.
+    PageWaitsFor { name: String },
+    /// The model may leave the field out, and the code uses it as if it were there.
+    MayBeMissing { field: String },
+    /// The code calls a method that a value of the described kind does not have.
+    OtherKind {
+        field: String,
+        told: &'static str,
+        does: String,
+    },
+    /// The code waits for a value that the model may not give.
+    NoSuchValue {
+        field: String,
+        value: String,
+        allowed: BTreeSet<String>,
     },
 }
 
@@ -207,6 +224,14 @@ impl<'a> Comparison<'a> {
                 self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
             }
             RunBy::Page(Answer::ByName(_)) => self.found.agree += 1,
+            RunBy::Page(Answer::OtherName { name, place }) => {
+                self.found.differences.push(Difference {
+                    tool: tool.name.clone(),
+                    kind: Kind::PageWaitsFor { name: name.clone() },
+                    described: tool.place.clone(),
+                    run: place.clone(),
+                });
+            }
             RunBy::Page(answer) => {
                 let (reason, stuck) = match answer {
                     Answer::ForAll(place) => (
@@ -478,6 +503,23 @@ impl<'a> Comparison<'a> {
             let reason = format!("{more}, and the code reads {}", hidden.join(", "));
             self.open(tool, reason, more_at.clone());
         }
+        for misfit in misfits(&same_name, runs) {
+            is_silent = false;
+            if let Some(reason) = misfit.unless {
+                let unsure = Unsure {
+                    place: misfit.place,
+                    reason: reason.to_string(),
+                };
+                self.open(tool, said(&unsure), unsure);
+                continue;
+            }
+            self.found.differences.push(Difference {
+                tool: tool.name.clone(),
+                kind: misfit.kind,
+                described: tool.place.clone(),
+                run: misfit.place,
+            });
+        }
         // The model must give it, so somebody wanted it. One description that asks for it is enough.
         let needed: BTreeSet<&String> = same_name
             .iter()
@@ -622,6 +664,23 @@ fn sentence(difference: &Difference) -> String {
             });
             format!("`{tool}` {needs} `{field}` in {run}. Its description in {described} has no such field{instead}.")
         }
+        Kind::PageWaitsFor { name } => format!(
+            "`{tool}` is described in {described} and holds no code, and no page answers it by its name. {run} waits for `{name}`, which the model does not get."
+        ),
+        Kind::MayBeMissing { field } => format!(
+            "`{tool}` uses `{field}` in {run} as if it were always there. Its description in {described} lets the model leave it out."
+        ),
+        Kind::OtherKind { field, told, does } => format!(
+            "`{tool}` calls `{does}` on `{field}` in {run}. Its description in {described} makes `{field}` {told}, which has no `{does}`."
+        ),
+        Kind::NoSuchValue {
+            field,
+            value,
+            allowed,
+        } => format!(
+            "`{tool}` waits for `{value}` in `{field}` in {run}. Its description in {described} only allows {}.",
+            listed(allowed)
+        ),
         Kind::NoSuchTool { instead } => {
             let instead = instead
                 .as_ref()

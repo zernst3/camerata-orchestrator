@@ -1,13 +1,16 @@
 //! The fields a schema names: a JSON schema written as an object, or a zod object.
 
+use std::collections::BTreeSet;
+
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 use crate::tool_ends::form::DescribedFields;
 use crate::tool_ends::words::gives_by_name;
 
+use super::about;
 use super::objects::{constant, members, object, pattern_of_rest};
 
 /// Calls followed along one zod chain, and schemas inside one another.
-const MAX_CHAIN: usize = 16;
+pub(super) const MAX_CHAIN: usize = 16;
 
 /// Keys of a JSON schema that say nothing about which fields there are.
 const PLAIN_KEYS: &[&str] = &[
@@ -79,6 +82,13 @@ fn one_of(schemas: impl Iterator<Item = Option<DescribedFields>>) -> Option<Desc
                 for (key, needed) in &mut known.needed {
                     *needed &= one.needed.get(key) == Some(&true);
                 }
+                // What only one of them says about a value is not always true.
+                known.about.retain(|key, about| {
+                    about.may_miss = false;
+                    one.about.get(key).is_some_and(|other| {
+                        other.kind == about.kind && other.values == about.values
+                    })
+                });
                 for key in one.needed.into_keys() {
                     known.needed.entry(key).or_insert(false);
                 }
@@ -113,7 +123,7 @@ fn is_shape(program: &Program<'_>, object: At) -> bool {
 }
 
 /// The zod object and the key in `schema.shape.id`.
-fn field_of<'s>(program: &Program<'s>, at: At) -> Option<(At, &'s str)> {
+pub(super) fn field_of<'s>(program: &Program<'s>, at: At) -> Option<(At, &'s str)> {
     let module = program.module(at.file)?;
     let tree = &module.tree;
     let node = module.bare(at.node);
@@ -180,13 +190,23 @@ fn json(program: &Program<'_>, schema: At) -> DescribedFields {
         whole: parts.whole && parts.list.iter().all(|(key, _)| PLAIN_KEYS.contains(key)),
         ..DescribedFields::none()
     };
+    let needed = match parts.get("required") {
+        Some(list) => about::texts(program, list),
+        None => parts.whole.then(BTreeSet::new),
+    };
     if let Some(properties) = parts.get("properties") {
         match object(program, properties) {
             Some(properties) => {
                 let named = members(program, properties);
                 fields.whole &= named.whole;
-                for (key, _) in named.list {
+                for (key, at) in named.list {
                     fields.needed.insert(key.to_string(), false);
+                    // A list of the needed ones that is not shown in full may name any.
+                    let may_miss = needed
+                        .as_ref()
+                        .is_some_and(|needed| !needed.iter().any(|n| n == key));
+                    let about = about::of_json(program, at, may_miss);
+                    fields.about.insert(key.to_string(), about);
                 }
             }
             None => fields.whole = false,
@@ -245,12 +265,12 @@ fn converted(program: &Program<'_>, call: At) -> Option<At> {
     })
 }
 
-fn is_zod(specifier: &str) -> bool {
+pub(super) fn is_zod(specifier: &str) -> bool {
     matches!(specifier, "zod" | "@hono/zod-openapi" | "astro/zod") || specifier.starts_with("zod/")
 }
 
 /// The object and the method of `object.method(...)`.
-fn method<'s>(program: &Program<'s>, call: At) -> Option<(At, &'s str)> {
+pub(super) fn method<'s>(program: &Program<'s>, call: At) -> Option<(At, &'s str)> {
     let tree = &program.module(call.file)?.tree;
     if !tree.is(call.node, "call_expression") {
         return None;
@@ -307,17 +327,17 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
     match name {
         "extend" | "safeExtend" => shape(program, first, &mut fields),
         "merge" | "and" => match first.and_then(|other| zod_in(program, other, left)) {
-            Some(other) => {
-                fields.whole &= other.whole;
-                fields.needed.extend(other.needed);
-            }
+            Some(other) => fields.add(other),
             None => fields.whole = false,
         },
         "partial" => match first {
-            None => fields
-                .needed
-                .values_mut()
-                .for_each(|needed| *needed = false),
+            None => {
+                let needed = fields.needed.values_mut();
+                needed.for_each(|needed| *needed = false);
+                // A default inside still fills it, and is not told apart here.
+                let about = fields.about.values_mut();
+                about.for_each(|about| about.may_miss = false);
+            }
             Some(_) => fields.whole = false,
         },
         "omit" | "pick" => match first.and_then(|at| object(program, at)) {
@@ -325,14 +345,17 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
                 let keys = members(program, keys);
                 fields.whole &= keys.whole;
                 let is_named = |key: &str| keys.get(key).is_some();
-                fields
-                    .needed
-                    .retain(|key, _| is_named(key) == (name == "pick"));
+                fields.retain(|key| is_named(key) == (name == "pick"));
             }
             None => return Some(DescribedFields::not_shown()),
         },
-        "strict" | "strip" | "describe" | "refine" | "superRefine" | "readonly" | "brand"
-        | "check" | "meta" | "register" | "openapi" => {}
+        // A check of the whole may ask for a field that may be left out by itself.
+        "refine" | "superRefine" | "check" => {
+            let about = fields.about.values_mut();
+            about.for_each(|about| about.may_miss = false);
+        }
+        "strict" | "strip" | "describe" | "readonly" | "brand" | "meta" | "register"
+        | "openapi" => {}
         "passthrough" | "loose" | "catchall" => fields.whole = false,
         // The chain does something else to the object (`or`), so its fields say nothing.
         _ => return Some(DescribedFields::not_shown()),
@@ -349,8 +372,7 @@ fn several(program: &Program<'_>, call: At, name: &str, left: usize) -> Option<D
         let mut all = DescribedFields::none();
         for one in arguments {
             let one = zod_in(program, one, left)?;
-            all.whole &= one.whole;
-            all.needed.extend(one.needed);
+            all.add(one);
         }
         return Some(all);
     }
@@ -369,8 +391,7 @@ fn shape(program: &Program<'_>, shape: Option<At>, fields: &mut DescribedFields)
         fields.whole = false;
         return;
     };
-    fields.whole &= added.whole;
-    fields.needed.extend(added.needed);
+    fields.add(added);
 }
 
 fn shape_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedFields> {
@@ -383,7 +404,7 @@ fn shape_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedField
         // `const { sort, ...rest } = schema.shape`.
         let (from, taken) = rest_of(program, at)?;
         fields = shape_in(program, from, left)?;
-        fields.needed.retain(|key, _| !taken.contains(key));
+        fields.retain(|key| !taken.iter().any(|t| t == key));
         return Some(fields);
     };
     let tree = &program.module(shape.file)?.tree;
@@ -406,16 +427,15 @@ fn shape_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedField
     fields.whole = named.whole || is_only_spreads;
     for spread in spreads {
         match shape_in(program, spread, left) {
-            Some(added) => {
-                fields.whole &= added.whole;
-                fields.needed.extend(added.needed);
-            }
+            Some(added) => fields.add(added),
             None => fields.whole = false,
         }
     }
     for (key, value) in named.list {
         let needed = !may_be_left_out(program, value);
         fields.needed.insert(key.to_string(), needed);
+        let about = about::of_zod(program, value);
+        fields.about.insert(key.to_string(), about);
     }
     Some(fields)
 }

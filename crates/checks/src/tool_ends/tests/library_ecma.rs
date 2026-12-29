@@ -178,16 +178,31 @@ export const answer = (prompt) => streamText({ prompt, tools: { confirm } });
 "#;
         compared(&[("src/a.ts", tools), ("src/page.tsx", page)])
     };
-    for page in [
-        "export const Part = ({ part }) => part.type === \"tool-confirm\" ? <Ask part={part} /> : null;",
-        "export function Part({ part }) { switch (part.type) { case \"tool-confirm\": return <Ask />; default: return null; } }",
-        "useChat({ onToolCall({ toolCall }) { if (toolCall.toolName === \"confirm\") ask(toolCall.input); } });",
+    for (page, is_name) in [
+        (
+            "export const Part = ({ part }) => part.type === \"tool-confirm\" ? <Ask part={part} /> : null;",
+            true,
+        ),
+        (
+            "export function Part({ part }) { switch (part.type) { case \"tool-confirm\": return <Ask />; default: return null; } }",
+            true,
+        ),
+        // Many a text is compared with a text, and only the first kind can be nothing else.
+        (
+            "useChat({ onToolCall({ toolCall }) { if (toolCall.toolName === \"confirm\") ask(toolCall.input); } });",
+            false,
+        ),
     ] {
         let found = client(page);
         assert_eq!((found.lines().len(), found.agree), (0, 1), "{page}: {:#?}", found.lines());
         let other = client(&page.replace("confirm", "approve"));
-        assert_eq!((other.not_compared.len(), other.agree), (1, 0), "{page}");
+        let said = lines(&other);
+        assert_eq!((said.len(), other.not_compared.len()), (usize::from(is_name), usize::from(!is_name)), "{page}");
+        assert!(said.iter().all(|l| l.contains("confirm is answered as approve")), "{said:?}");
     }
+    // A page may still show what older tools said, and this one is answered beside them.
+    let both = client("export const Part = ({ part }) => part.type === \"tool-confirm\" || part.type === \"tool-approve\" ? <Ask /> : null;");
+    assert_eq!((both.lines().len(), both.agree), (0, 1));
     let all = client(
         "export const Part = ({ part }) => isToolUIPart(part) ? <Any part={part} /> : null;",
     );

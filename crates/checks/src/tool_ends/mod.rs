@@ -21,6 +21,7 @@ mod added;
 pub mod ask;
 pub mod compare;
 mod ecma;
+mod fits;
 pub mod form;
 mod kept;
 mod mentions;

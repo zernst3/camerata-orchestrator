@@ -1,0 +1,271 @@
+//! What the code does with one field at one place, for the comparison with what the description
+//! says about its value: a method it calls, a text it waits for.
+
+use super::objects::constant;
+use super::roles::{Role, Roles};
+use crate::client_server::syntax::module::{Binding, Module};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{At, Program};
+use crate::client_server::Place;
+use crate::tool_ends::form::{FieldUse, How};
+
+/// Enclosing expressions and statements looked at.
+const MAX_UP: usize = 80;
+/// Names followed for what a condition asks.
+const MAX_NAMES: usize = 3;
+
+pub(super) struct Fits<'a, 'p, 's> {
+    pub(super) program: &'a Program<'s>,
+    pub(super) roles: &'a Roles<'p, 's>,
+}
+
+impl<'s> Fits<'_, '_, 's> {
+    /// What the code does with the field `key` that it reads at `at`, in the function `owner`.
+    pub(super) fn uses(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> Vec<FieldUse> {
+        let place = Place::of(self.program, at);
+        self.how(module, at)
+            .into_iter()
+            .map(|how| FieldUse {
+                always: self.always(module, at, key, owner),
+                place: place.clone(),
+                how,
+            })
+            .collect()
+    }
+
+    fn how(&self, module: &Module<'s>, at: At) -> Vec<How> {
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let node = dressed(module, at.node);
+        let up = tree.parent(node);
+        let field = tree.field(node);
+        let texts = |nodes: Vec<NodeId>| {
+            let texts = nodes
+                .into_iter()
+                .filter_map(|n| constant(self.program, here(n)));
+            texts.map(How::Is).collect()
+        };
+        match tree.kind(up) {
+            "member_expression" | "subscript_expression" if field == "object" => {
+                let guarded = tree.child(up, "optional_chain").is_some();
+                let name = tree.child(up, "property");
+                let is_call = tree.field(up) == "function";
+                vec![How::Takes {
+                    name: name.map(|name| tree.text(name).to_string()),
+                    is_call,
+                    guarded,
+                }]
+            }
+            "binary_expression" => {
+                let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
+                match operator {
+                    "===" | "==" | "!==" | "!=" => {
+                        let other = if field == "left" { "right" } else { "left" };
+                        texts(tree.child(up, other).into_iter().collect())
+                    }
+                    "instanceof" => vec![How::AsksKind],
+                    _ => Vec::new(),
+                }
+            }
+            "unary_expression" => {
+                let operator = tree.child(up, "operator").map(|o| tree.text(o));
+                if operator == Some("typeof") {
+                    vec![How::AsksKind]
+                } else {
+                    Vec::new()
+                }
+            }
+            "switch_statement" if field == "value" => {
+                let Some(body) = tree.child(up, "body") else {
+                    return Vec::new();
+                };
+                texts(
+                    tree.children(body)
+                        .filter_map(|case| tree.child(case, "value"))
+                        .collect(),
+                )
+            }
+            "arguments" => {
+                let call = tree.parent(up);
+                let callee = tree.child(call, "function").map(|c| module.bare(c));
+                let Some(callee) = callee else {
+                    return Vec::new();
+                };
+                let method = tree.text(callee).rsplit('.').next().unwrap_or_default();
+                if matches!(method, "isArray" | "isNaN" | "isInteger" | "isFinite") {
+                    return vec![How::AsksKind];
+                }
+                // `["a", "b"].includes(args.kind)`.
+                let list = tree
+                    .child(callee, "object")
+                    .map(|list| module.bare(list))
+                    .filter(|list| method == "includes" && tree.is(*list, "array"));
+                list.map_or_else(Vec::new, |list| texts(tree.children(list).collect()))
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the place is reached whatever the other fields hold, so that nothing says the
+    /// field is there.
+    fn always(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> bool {
+        let tree = &module.tree;
+        let mut node = at.node;
+        for _ in 0..MAX_UP {
+            let up = tree.parent(node);
+            if up == node || node == owner.node {
+                return true;
+            }
+            let field = tree.field(node);
+            let is_branch = matches!(field, "consequence" | "alternative");
+            match tree.kind(up) {
+                "if_statement" | "ternary_expression" if is_branch => {
+                    let other = if field == "consequence" {
+                        "alternative"
+                    } else {
+                        "consequence"
+                    };
+                    let is_asked = tree
+                        .child(up, "condition")
+                        .is_some_and(|c| self.asks_a_field(module, at, c, MAX_NAMES));
+                    let fails_too = tree
+                        .child(up, other)
+                        .is_some_and(|other| self.takes(module, at, other, key));
+                    if is_asked && !fails_too {
+                        return false;
+                    }
+                }
+                "binary_expression" if field == "right" => {
+                    let left = tree.child(up, "left");
+                    if left.is_some_and(|l| self.asks_a_field(module, at, l, MAX_NAMES)) {
+                        return false;
+                    }
+                }
+                "switch_case" | "switch_default" => {
+                    let switch = tree.parent(tree.parent(up));
+                    let value = tree.child(switch, "value");
+                    if value.is_some_and(|v| self.asks_a_field(module, at, v, MAX_NAMES)) {
+                        return false;
+                    }
+                }
+                "catch_clause" => return false,
+                "statement_block" => {
+                    let before = tree.children(up).take_while(|n| *n != node);
+                    let mut leaves = before.filter(|n| {
+                        tree.is(*n, "if_statement")
+                            && tree
+                                .child(*n, "consequence")
+                                .is_some_and(|then| self.leaves(module, then))
+                    });
+                    let is_asked = leaves.any(|n| {
+                        tree.child(n, "condition")
+                            .is_some_and(|c| self.asks_a_field(module, at, c, MAX_NAMES))
+                    });
+                    if is_asked {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+            node = up;
+        }
+        false
+    }
+
+    /// Whether a branch ends the function or the round of the loop.
+    fn leaves(&self, module: &Module<'s>, then: NodeId) -> bool {
+        let tree = &module.tree;
+        let last = if tree.is(then, "statement_block") {
+            tree.children(then).last()
+        } else {
+            Some(then)
+        };
+        last.is_some_and(|n| {
+            matches!(
+                tree.kind(n),
+                "return_statement" | "throw_statement" | "continue_statement" | "break_statement"
+            )
+        })
+    }
+
+    /// Whether the code in `node` takes something from the same field.
+    fn takes(&self, module: &Module<'s>, at: At, node: NodeId, key: &str) -> bool {
+        module.tree.subtree(node).any(|n| {
+            let n = At { node: n, ..at };
+            matches!(self.roles.of(n), Some(Role::Field(other, _)) if other == key)
+                && self
+                    .how(module, n)
+                    .iter()
+                    .any(|how| matches!(how, How::Takes { guarded: false, .. }))
+        })
+    }
+
+    /// Whether a condition asks for the value of a field itself: `args.edit`,
+    /// `args.kind === "page"`. What it asks of something else says nothing about other fields.
+    fn asks_a_field(&self, module: &Module<'s>, at: At, node: NodeId, left: usize) -> bool {
+        let Some(left) = left.checked_sub(1) else {
+            return true;
+        };
+        let tree = &module.tree;
+        let node = module.bare(node);
+        let asks = |node| self.asks_a_field(module, at, node, left + 1);
+        match self.roles.of(At { node, ..at }) {
+            Some(Role::Name | Role::Calls) => return false,
+            Some(_) => return true,
+            None => {}
+        }
+        match tree.kind(node) {
+            "unary_expression" => tree.children(node).any(asks),
+            "binary_expression" => ["left", "right"]
+                .iter()
+                .filter_map(|field| tree.child(node, field))
+                .any(asks),
+            // `check(args)` and `KINDS.includes(args.kind)`: it may ask for anything.
+            "call_expression" => {
+                let callee = tree.child(node, "function").map(|c| module.bare(c));
+                let on_field = callee.and_then(|c| tree.child(c, "object")).is_some_and(|o| {
+                    matches!(self.roles.of(At { node: o, ..at }), Some(role) if role.is_whole())
+                });
+                on_field
+                    || module.arguments(node).into_iter().any(|argument| {
+                        let role = self.roles.of(At {
+                            node: argument,
+                            ..at
+                        });
+                        role.is_some_and(|role| role.is_whole())
+                    })
+            }
+            "identifier" => {
+                let binding = module
+                    .key_of(tree.text(node), node)
+                    .and_then(|key| module.binding_at(key));
+                match binding {
+                    Some(Binding::Value(value)) => self.asks_a_field(module, at, *value, left),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The expression with the wrappers around it that change nothing: `(value as string)!`.
+fn dressed(module: &Module<'_>, node: NodeId) -> NodeId {
+    let tree = &module.tree;
+    let mut node = node;
+    for _ in 0..MAX_UP {
+        let up = tree.parent(node);
+        let is_plain = matches!(
+            tree.kind(up),
+            "parenthesized_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression"
+        );
+        if !is_plain || up == node {
+            break;
+        }
+        node = up;
+    }
+    node
+}

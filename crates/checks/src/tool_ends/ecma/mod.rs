@@ -21,13 +21,17 @@
 //! - [`needs`]: whether the code can do without a field, from what is done with the value.
 //! - [`makers`]: tools a library makes and runs, with both ends side by side.
 //! - [`sets`]: the names a model gets such tools under.
+//! - [`about`] and [`fits`]: what is said about the value of a field, and what the code does with
+//!   it.
 //! - [`asked`]: names the code asks for that no tool has, and who answers a tool without code.
 //! - [`missing`]: the fields that are read only where another one is missing.
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
+mod about;
 mod asked;
 mod described;
 mod dispatch;
+mod fits;
 mod flow;
 mod libraries;
 mod makers;

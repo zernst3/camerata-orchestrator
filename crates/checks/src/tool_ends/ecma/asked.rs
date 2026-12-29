@@ -41,6 +41,7 @@ const NO_TOOLS: &[&str] = &[
 
 pub(super) fn read(program: &Program<'_>, sets: &Sets<'_, '_>, ends: &mut ToolEnds) {
     let mut answers = Answers::default();
+    let mut given: BTreeSet<String> = ends.described.iter().map(|t| t.name.clone()).collect();
     let has_pages = ends
         .described
         .iter()
@@ -48,7 +49,7 @@ pub(super) fn read(program: &Program<'_>, sets: &Sets<'_, '_>, ends: &mut ToolEn
     for (file, module) in program.files() {
         for call in module.tree.subtree(module.tree.root()) {
             if matches!(module.tree.kind(call), "call_expression" | "new_expression") {
-                beside(program, sets, At { file, node: call }, ends);
+                beside(program, sets, At { file, node: call }, &mut given, ends);
             }
         }
         if has_pages {
@@ -62,15 +63,39 @@ pub(super) fn read(program: &Program<'_>, sets: &Sets<'_, '_>, ends: &mut ToolEn
             );
         }
     }
+    answers.parts.retain(|name, _| !given.contains(name));
+    let mut unanswered = 0;
     for tool in &mut ends.described {
         if matches!(tool.by, RunBy::Page(_)) {
-            tool.by = RunBy::Page(answers.to(&tool.name));
+            let answer = answers.to(&tool.name);
+            unanswered += usize::from(!matches!(answer, Answer::ByName(_)));
+            tool.by = RunBy::Page(answer);
+        }
+    }
+    // A name is only taken for the one a tool had when nothing else can have had it.
+    if let (1, 1, Some((name, place))) = (
+        unanswered,
+        answers.parts.len(),
+        answers.parts.first_key_value(),
+    ) {
+        let is_open = |by: &RunBy| matches!(by, RunBy::Page(a) if !matches!(a, Answer::ByName(_)));
+        for tool in ends.described.iter_mut().filter(|t| is_open(&t.by)) {
+            tool.by = RunBy::Page(Answer::OtherName {
+                name: name.clone(),
+                place: place.clone(),
+            });
         }
     }
 }
 
 /// The names one call asks for among the tools it is given.
-fn beside(program: &Program<'_>, sets: &Sets<'_, '_>, call: At, ends: &mut ToolEnds) {
+fn beside(
+    program: &Program<'_>,
+    sets: &Sets<'_, '_>,
+    call: At,
+    given: &mut BTreeSet<String>,
+    ends: &mut ToolEnds,
+) {
     let Some(module) = program.module(call.file) else {
         return;
     };
@@ -92,10 +117,8 @@ fn beside(program: &Program<'_>, sets: &Sets<'_, '_>, call: At, ends: &mut ToolE
     for node in tree.subtree(node) {
         asked.extend(one_name(program, module, here(node)));
     }
-    if asked.is_empty() {
-        return;
-    }
     let set = sets.of(tools);
+    given.extend(set.names.iter().cloned());
     // Something else may be called `tools`, too.
     if set.names.is_empty() {
         return;
@@ -169,6 +192,8 @@ fn compared_name(module: &Module<'_>, node: NodeId) -> Option<NodeId> {
 #[derive(Default)]
 struct Answers {
     by_name: BTreeMap<String, Place>,
+    /// Names the code waits for as `"tool-<name>"`, which can be nothing else.
+    parts: BTreeMap<String, Place>,
     for_all: BTreeSet<Place>,
 }
 
@@ -187,9 +212,9 @@ impl Answers {
                         if name.is_empty() {
                             self.for_all.insert(place(node));
                         } else if is_picked && !NO_TOOLS.contains(&name) {
-                            self.by_name
-                                .entry(name.to_string())
-                                .or_insert_with(|| place(node));
+                            for names in [&mut self.by_name, &mut self.parts] {
+                                names.entry(name.to_string()).or_insert_with(|| place(node));
+                            }
                         }
                     } else if matches!(tree.kind(up), "binary_expression" | "switch_case")
                         && !text.is_empty()
