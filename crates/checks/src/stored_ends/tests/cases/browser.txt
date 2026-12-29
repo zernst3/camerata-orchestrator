@@ -1,0 +1,97 @@
+One line of `src/a.ts` that keeps something in the browser: `write`, `read` or `remove`, the store and the key. `{}` stands
+for a part that the code doesn't show, `? ...` for what isn't counted.
+
+read local a | localStorage.getItem("a");
+write local a | localStorage.setItem("a", "1");
+remove local a | localStorage.removeItem("a");
+- | localStorage.clear();
+- | localStorage.key(0);
+- | localStorage.length;
+read session a | sessionStorage.getItem("a");
+read local a | window.localStorage.getItem("a");
+read local a | globalThis.localStorage.getItem("a");
+read local a | self.localStorage.getItem("a");
+write session a | window.sessionStorage.setItem("a", "1");
+- | frame.localStorage.getItem("a");
+read local a | localStorage?.getItem("a");
+read local a | (localStorage).getItem("a");
+read local a | localStorage!.getItem("a");
+read local a | localStorage.a;
+write local a | localStorage.a = "1";
+remove local a | delete localStorage.a;
+read local a | localStorage["a"];
+write local a | localStorage["a"] = "1";
+remove local a | delete localStorage["a"];
+? a key of local storage that the code does not show | localStorage[key];
+- | localStorage.a();
+read local a | typeof localStorage.a;
+? a key of local storage that the code does not show | localStorage.getItem(key);
+- | localStorage.getItem();
+? a key of local storage that the code does not show | localStorage.getItem("");
+- | localStorage.getItem(undefined);
+read local a:{} | localStorage.getItem(`a:${id}`);
+read local {}:a | localStorage.getItem(`${id}:a`);
+? a key of local storage that the code does not show | localStorage.getItem(`${id}`);
+? a key of local storage that the code does not show | localStorage.getItem(`${id}${other}`);
+read local a{}b | localStorage.getItem(`a${id}${other}b`);
+read local ab | localStorage.getItem("a" + "b");
+read local a{} | localStorage.getItem("a" + id);
+read local a, read local b | localStorage.getItem(on ? "a" : "b");
+read local a | localStorage.getItem(on ? "a" : "a");
+read local a | localStorage.getItem(on ? "a" : undefined);
+read local a | localStorage.getItem(on ? "a" : null);
+read local a, ? a key of local storage that the code does not show | localStorage.getItem(given ?? "a");
+read local a | const key = "a"; localStorage.getItem(key);
+read local a | const keys = { cart: "a" }; localStorage.getItem(keys.cart);
+read local a:1 | const key = (id) => `a:${id}`; localStorage.getItem(key(1));
+? a key of local storage that the code does not show | let key = "a"; key = "b"; localStorage.getItem(key);
+read local a | enum Keys { Cart = "a" } localStorage.getItem(Keys.Cart);
+read local a | const store = localStorage; store.getItem("a");
+read local a | const store = window.localStorage; store.a;
+read local a | const { localStorage: store } = window; store.getItem("a");
+- | const { getItem } = localStorage; getItem("a");
+- | const localStorage = make(); localStorage.getItem("a");
+- | function f(localStorage) { localStorage.getItem("a"); }
+- | import { localStorage } from "./store"; localStorage.getItem("a");
+read local a, read local b | function get(key) { return localStorage.getItem(key); } get("a"); get("b");
+read local x:a | function get(key) { return localStorage.getItem(`x:${key}`); } get("a");
+? a key of local storage that the code does not show | const get = (key) => localStorage.getItem(key); get(name);
+? a key of local storage that the code does not show | const get = (key) => localStorage.getItem(key);
+read local a:1 | const get = (key) => localStorage.getItem(key); const cart = (id) => get(`a:${id}`); cart("1");
+read local a | const get = (key = "a") => localStorage.getItem(key); get();
+read local a, read session b | function get(store, key) { return store.getItem(key); } get(localStorage, "a"); get(sessionStorage, "b");
+- | function get(store, key) { return store.getItem(key); } get(other, "a");
+read local a | function get(store) { return store.getItem("a"); } get(localStorage);
+read local a, ? local storage goes to code that is not read | function get(store) { return store.getItem("a") ?? store.length; } get(localStorage);
+? local storage goes to code that is not read | function get(store) { return send(store); } get(localStorage);
+? local storage goes to code that is not read | function get(store) { return 1; } get(localStorage);
+? local storage goes to code that is not read | function get(store) { return { store }; } get(localStorage);
+? local storage goes to code that is not read | function get(store) { return store.a; } get(localStorage);
+? local storage goes to code that is not read | function get({ store }) { return store.getItem("a"); } get({ store: localStorage });
+? local storage goes to code that is not read | send(localStorage);
+? local storage goes to code that is not read | new Cart(localStorage);
+? local storage goes to code that is not read | send(window.localStorage);
+? local storage goes to code that is not read | const a = { store: localStorage };
+? local storage goes to code that is not read | const a = [localStorage];
+? local storage goes to code that is not read | send(...localStorage);
+? local storage goes to code that is not read | const a = { ...localStorage };
+? local storage goes to code that is not read | const get = () => localStorage;
+? local storage goes to code that is not read | const get = () => { return localStorage; };
+? local storage goes to code that is not read | for (const key in localStorage) send(key);
+- | for (localStorage of list) send(1);
+? local storage goes to code that is not read | let store; store = localStorage;
+- | if (localStorage) send(1);
+- | typeof localStorage === "undefined";
+? local storage goes to code that is not read | Object.keys(localStorage);
+? local storage goes to code that is not read | createJSONStorage(() => localStorage);
+- | other.getItem("a");
+- | other.a;
+- | // localStorage.getItem("a");
+- | "localStorage.getItem('a')";
+write local größe | localStorage.setItem("größe", "1");
+
+# Wrong today, with what is true.
+# `? local storage goes to code that is not read`, as for `{ store: localStorage }`.
+- | const a = { localStorage };
+# `read local a`.
+- | const { a } = localStorage;

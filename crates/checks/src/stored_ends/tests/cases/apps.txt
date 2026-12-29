@@ -1,0 +1,227 @@
+Small apps, and the lines that the operator reads of them.
+
+=== GOOD one file writes, another reads
+--- src/a.ts
+localStorage.setItem("cart", "1");
+--- src/b.ts
+localStorage.getItem("cart");
+--- expected
+Stored data: 1 key, 1 with both ends. What stands inside a value is not looked at.
+
+=== BAD the key differs in spelling
+--- src/a.ts
+localStorage.setItem("cart-items", "1");
+--- src/b.ts
+localStorage.getItem("cartItems");
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`cart-items` is written to local storage in src/a.ts:1, and no file we read reads it.
+`cartItems` is read from local storage in src/b.ts:1, and no file we read writes it.
+Pair, differs only in spelling: `cart-items` written in src/a.ts:1, `cartItems` read in src/b.ts:1.
+
+=== BAD the key stands in the other store of the browser
+--- src/a.ts
+localStorage.setItem("cart", "1");
+--- src/b.ts
+sessionStorage.getItem("cart");
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`cart` is written to local storage in src/a.ts:1, and no file we read reads it.
+`cart` is read from session storage in src/b.ts:1, and no file we read writes it.
+Pair, the same key in two stores: `cart` written in src/a.ts:1, `cart` read in src/b.ts:1.
+
+=== OPEN a cookie and a key of the browser are no pair
+--- src/a.ts
+localStorage.setItem("cart", "1");
+--- src/b.ts
+import Cookies from "js-cookie";
+Cookies.get("cart");
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`cart` is written to local storage in src/a.ts:1, and no file we read reads it.
+`cart` is read from a cookie in src/b.ts:2, and no file we read writes it.
+
+=== BAD another key is removed than the one that is written
+--- src/a.ts
+localStorage.setItem("cart", "1");
+localStorage.getItem("cart");
+--- src/b.ts
+localStorage.removeItem("basket");
+--- expected
+Stored data: 2 keys, 1 with both ends. What stands inside a value is not looked at.
+`basket` is removed from local storage in src/b.ts:1, and no file we read writes it.
+Pair: `cart` written in src/a.ts:1, `basket` removed in src/b.ts:1.
+
+=== GOOD the key is removed too
+--- src/a.ts
+localStorage.setItem("cart", "1");
+localStorage.getItem("cart");
+localStorage.removeItem("cart");
+--- expected
+Stored data: 1 key, 1 with both ends. What stands inside a value is not looked at.
+
+=== OPEN a key that is read and removed is named once
+--- src/a.ts
+localStorage.getItem("old");
+localStorage.removeItem("old");
+--- expected
+Stored data: 1 key, 0 with both ends. What stands inside a value is not looked at.
+`old` is read from local storage in src/a.ts:1, and no file we read writes it.
+
+=== OPEN a key that is only removed
+--- src/a.ts
+localStorage.removeItem("old");
+--- expected
+Stored data: 1 key, 0 with both ends. What stands inside a value is not looked at.
+`old` is removed from local storage in src/a.ts:1, and no file we read writes it.
+
+=== GOOD a key with a gap meets the written one
+--- src/a.ts
+localStorage.setItem(`cart:${id}`, "1");
+--- src/b.ts
+localStorage.getItem("cart:7");
+--- expected
+Stored data: 2 keys, 2 with both ends. What stands inside a value is not looked at.
+
+=== BAD a key with a gap doesn't meet the written one
+--- src/a.ts
+localStorage.setItem(`cart:${id}`, "1");
+--- src/b.ts
+localStorage.getItem("carts:7");
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`cart:{}` is written to local storage in src/a.ts:1, and no file we read reads it.
+`carts:7` is read from local storage in src/b.ts:1, and no file we read writes it.
+Pair: `cart:{}` written in src/a.ts:1, `carts:7` read in src/b.ts:1.
+
+=== GOOD both keys have a gap
+--- src/a.ts
+localStorage.setItem(`cart:${id}`, "1");
+--- src/b.ts
+localStorage.getItem(`cart:${user.id}`);
+--- expected
+Stored data: 1 key, 1 with both ends. What stands inside a value is not looked at.
+
+=== WRONG TODAY both keys have a gap, at another place: they differ in more than spelling
+--- src/a.ts
+localStorage.setItem(`cart:${id}`, "1");
+--- src/b.ts
+localStorage.getItem(`${id}:cart`);
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`cart:{}` is written to local storage in src/a.ts:1, and no file we read reads it.
+`{}:cart` is read from local storage in src/b.ts:1, and no file we read writes it.
+Pair, differs only in spelling: `cart:{}` written in src/a.ts:1, `{}:cart` read in src/b.ts:1.
+
+=== WRONG TODAY the gap is in the other store: the pair should be the same key in two stores
+--- src/a.ts
+localStorage.setItem(`cart:${id}`, "1");
+--- src/b.ts
+sessionStorage.getItem("cart:7");
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`cart:{}` is written to local storage in src/a.ts:1, and no file we read reads it.
+`cart:7` is read from session storage in src/b.ts:1, and no file we read writes it.
+Pair: `cart:{}` written in src/a.ts:1, `cart:7` read in src/b.ts:1.
+
+=== GOOD the server in Python writes the cookie that the page reads
+--- app/a.py
+response.set_cookie("theme", "dark")
+--- src/b.ts
+import Cookies from "js-cookie";
+Cookies.get("theme");
+--- expected
+Stored data: 1 key, 1 with both ends. What stands inside a value is not looked at.
+
+=== BAD the server in Python writes another cookie than the page reads
+--- app/a.py
+response.set_cookie("shop_theme", "dark")
+--- src/b.ts
+import Cookies from "js-cookie";
+Cookies.get("shopTheme");
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`shopTheme` is read from a cookie in src/b.ts:2, and no file we read writes it.
+`shop_theme` is written to a cookie in app/a.py:1, and no file we read reads it.
+Pair, differs only in spelling: `shop_theme` written in app/a.py:1, `shopTheme` read in src/b.ts:2.
+
+=== GOOD the keys stand in a file of their own
+--- src/keys.ts
+export const KEYS = { cart: "cart:v2" } as const;
+--- src/a.ts
+import { KEYS } from "./keys";
+localStorage.setItem(KEYS.cart, "1");
+--- src/b.ts
+import { KEYS as names } from "./keys";
+localStorage.getItem(names.cart);
+--- expected
+Stored data: 1 key, 1 with both ends. What stands inside a value is not looked at.
+
+=== GOOD both ends go through one helper
+--- src/store.ts
+export const save = (key: string, value: unknown) => localStorage.setItem(`shop:${key}`, JSON.stringify(value));
+export const load = (key: string) => JSON.parse(localStorage.getItem(`shop:${key}`) ?? "null");
+--- src/a.ts
+import { load, save as put } from "./store";
+put("cart", load("cart"));
+--- expected
+Stored data: 1 key, 1 with both ends. What stands inside a value is not looked at.
+
+=== BAD both ends go through one helper
+--- src/store.ts
+export const save = (key: string, value: unknown) => localStorage.setItem(`shop:${key}`, JSON.stringify(value));
+export const load = (key: string) => JSON.parse(localStorage.getItem(`shop:${key}`) ?? "null");
+--- src/a.ts
+import { load, save as put } from "./store";
+put("cart", load("carts"));
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`shop:cart` is written to local storage in src/store.ts:1, and no file we read reads it.
+`shop:carts` is read from local storage in src/store.ts:2, and no file we read writes it.
+Pair: `shop:cart` written in src/store.ts:1, `shop:carts` read in src/store.ts:2.
+
+=== OPEN a file breaks off
+--- src/a.ts
+localStorage.setItem("cart", "1");
+--- src/b.ts
+export function load( { [ (
+--- expected
+Stored data: 1 key, 0 with both ends. What stands inside a value is not looked at.
+`cart` is written to local storage in src/a.ts:1, and no file we read reads it.
+Not counted: a part of the file could not be read, in src/b.ts:1.
+
+=== OPEN a package may keep the other end
+--- src/a.ts
+localStorage.setItem("cart", "1");
+--- src/b.ts
+import { useLocalStorage } from "usehooks-ts";
+--- expected
+Stored data: 1 key, 0 with both ends. What stands inside a value is not looked at.
+`cart` is written to local storage in src/a.ts:1, and no file we read reads it.
+Not counted: keys that the package `usehooks-ts` keeps, in src/b.ts:1.
+
+=== BAD lines end as Windows ends them, and a very long line comes first
+--- src/a.ts
+const text = "<LONG>";<CR>
+localStorage.setItem("größe", "1");<CR>
+--- src/b.ts
+localStorage.getItem("grösse");<CR>
+--- expected
+Stored data: 2 keys, 0 with both ends. What stands inside a value is not looked at.
+`größe` is written to local storage in src/a.ts:2, and no file we read reads it.
+`grösse` is read from local storage in src/b.ts:1, and no file we read writes it.
+Pair: `größe` written in src/a.ts:2, `grösse` read in src/b.ts:1.
+
+=== BAD three keys that are loose, the likest comes first
+--- src/a.ts
+localStorage.setItem("basket", "1");
+localStorage.setItem("cart_items", "1");
+--- src/b.ts
+localStorage.getItem("cartItems");
+--- expected
+Stored data: 3 keys, 0 with both ends. What stands inside a value is not looked at.
+`basket` is written to local storage in src/a.ts:1, and no file we read reads it.
+`cart_items` is written to local storage in src/a.ts:2, and no file we read reads it.
+`cartItems` is read from local storage in src/b.ts:1, and no file we read writes it.
+Pair, differs only in spelling: `cart_items` written in src/a.ts:2, `cartItems` read in src/b.ts:1.
+Pair: `basket` written in src/a.ts:1, `cartItems` read in src/b.ts:1.

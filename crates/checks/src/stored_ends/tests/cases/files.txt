@@ -1,0 +1,26 @@
+A file and whether what it stores is counted. Each writes `localStorage.a` or the cookie `a`.
+
+write local a | src/a.ts
+write local a | src/a.tsx
+write local a | src/a.js
+write local a | src/a.jsx
+write local a | src/a.mjs
+write local a | src/a.cjs
+- | src/a.d.ts
+- | src/a.min.js
+- | src/a.test.ts
+- | tests/a.ts
+- | node_modules/x/a.js
+- | dist/a.js
+write cookie a | app/a.py
+- | app/test_a.py
+- | .venv/a.py
+- | app/a.pyi
+
+# Wrong today, with what is true.
+# The file keeps `a`, and nothing says that it isn't looked at.
+- | src/a.vue
+# The file keeps `a`, and nothing says that it isn't looked at.
+- | src/a.svelte
+# The file keeps `a`, and nothing says that it isn't looked at.
+- | src/a.html
