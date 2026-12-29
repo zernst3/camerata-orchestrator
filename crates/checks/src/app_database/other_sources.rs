@@ -1,4 +1,4 @@
-//! Files that make tables and that no reader reads yet: a Prisma or Drizzle schema, models and
+//! Files that make tables and that no reader reads yet: a Drizzle schema, models and
 //! migrations in code. A name in one of them may well be in the database, so it is said and never
 //! called missing.
 
@@ -28,9 +28,7 @@ impl Reader for OtherSources {
     fn read(&self, files: &[(String, String)]) -> RepoDatabase {
         let mut not_read = Vec::new();
         for (path, text) in files.iter().filter(|(path, _)| !skipped(path)) {
-            let what = if path.ends_with(".prisma") {
-                Some("a Prisma schema")
-            } else if path.ends_with(".sql") || path.ends_with(".md") {
+            let what = if [".sql", ".md", ".prisma"].iter().any(|e| path.ends_with(e)) {
                 None
             } else {
                 SIGNS

@@ -70,7 +70,7 @@ fn models(text: &str) -> Vec<Model> {
 }
 
 /// The schema with `// ...` and `/* ... */` blanked. An address in a text holds `//` as well.
-fn without_comments(text: &str) -> String {
+pub(crate) fn without_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let (mut quoted, mut block, mut rest) = (false, false, false);
     let mut chars = text.chars().peekable();

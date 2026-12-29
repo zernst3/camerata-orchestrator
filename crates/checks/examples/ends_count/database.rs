@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use camerata_api_types::app_database::{Asks, Difference, Name, Place, Shown, What, Why};
+use camerata_api_types::app_database::{Asks, Difference, Name, Place, Rule, Shown, What, Why};
 use camerata_checks::app_database::{self, compare};
 
 use super::counts::Counts;
@@ -55,6 +55,7 @@ pub(super) fn count(folder: &Folder) -> Counts {
             done.tables.made_by_none.len(),
         ),
         ("queries for all columns", done.all_columns),
+        ("tables of models compared", done.models),
         ("names only in the live types", done.in_types_only.len()),
     ]);
     for one in &done.differences {
@@ -108,6 +109,9 @@ fn line(one: &Difference) -> String {
         Why::Removed => "a file removes it".to_string(),
         Why::RenamedTo(to) => format!("a file renames it to `{to}`"),
         Why::Needed => "it is needed".to_string(),
+        Why::OnlyInModel(Rule::Required) => "only the model says it is required".to_string(),
+        Why::OnlyInModel(Rule::Unique) => "only the model says it is unique".to_string(),
+        Why::OnlyInModel(Rule::ForeignKey(to)) => format!("only the model says it leads to `{to}`"),
     };
     let spelled = one.other_spelling.as_ref();
     let spelled = spelled.map_or(String::new(), |name| format!(", the files have `{name}`"));

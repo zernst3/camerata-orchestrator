@@ -17,6 +17,9 @@ pub struct Comparison {
     /// and the names it does write are compared.
     #[serde(default)]
     pub all_columns: usize,
+    /// How many tables of models were compared with the files that make the database.
+    #[serde(default)]
+    pub models: usize,
     /// The names that the app uses and no schema has.
     pub differences: Vec<Difference>,
     pub not_compared: Vec<NotCompared>,
@@ -120,6 +123,9 @@ pub struct Difference {
     /// the code does not show it, each one that has the name so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub databases: Vec<DatabaseOf>,
+    /// A model of the app says it at `place`, and no query was read there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_model: bool,
 }
 
 /// How a query uses a column. An insert may write one name and ask for another one back.
@@ -161,6 +167,20 @@ pub enum Why {
     RenamedTo(String),
     /// The function or the new row can't do without it.
     Needed,
+    /// A model claims the rule for a column that is there, and no file makes the rule.
+    OnlyInModel(Rule),
+}
+
+/// A rule on a column that a model may claim and a database keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rule {
+    /// It accepts no empty value.
+    Required,
+    /// No two rows hold the same value.
+    Unique,
+    /// Each value is the one of a row in this table.
+    ForeignKey(Name),
 }
 
 impl Why {

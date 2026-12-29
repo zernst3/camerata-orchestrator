@@ -17,6 +17,7 @@
 pub mod compare;
 mod generated_types;
 mod left_out;
+mod models;
 mod other_sources;
 mod sql_files;
 mod supabase_js;
@@ -37,6 +38,7 @@ pub fn readers() -> Vec<Box<dyn Reader>> {
         Box::new(supabase_js::SupabaseJs),
         Box::new(sql_files::SqlFiles),
         Box::new(generated_types::GeneratedTypes),
+        Box::new(models::Prisma),
         Box::new(other_sources::OtherSources),
     ]
 }

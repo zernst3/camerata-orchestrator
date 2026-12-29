@@ -7,6 +7,7 @@
 //! files describe the database at all ([`SEVERAL`]). A name that the files themselves take away or
 //! rename, and one on a table that they make, needs no such measure. Everything else is not compared, with its reason.
 
+mod claims;
 mod look;
 
 #[cfg(test)]
@@ -48,21 +49,7 @@ mod reasons {
 /// Compare the queries of all repositories with the schemas of all of them.
 pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
     let look = Look::new(repos);
-    let mut done = Pass {
-        look: &look,
-        repo: "",
-        place: None,
-        does: &[],
-        database: None,
-        whole: true,
-        is_said: false,
-        rests_on_measure: false,
-        used: BTreeSet::new(),
-        made_by_none: BTreeSet::new(),
-        differences: Vec::new(),
-        not_compared: BTreeSet::new(),
-        in_types_only: BTreeSet::new(),
-    };
+    let mut done = Pass::new(&look);
     let mut queries = 0;
     let mut compared = 0;
     let mut all_columns = 0;
@@ -92,7 +79,9 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
         all_columns,
         rest_on_measure,
     };
-    done.finish(counted, outside)
+    let mut comparison = done.finish(counted, outside);
+    claims::add(&mut comparison, repos);
+    comparison
 }
 
 struct Counted {
@@ -118,6 +107,8 @@ struct Pass<'a> {
     is_said: bool,
     /// Whether the query at hand has a difference that the files alone don't prove.
     rests_on_measure: bool,
+    /// Whether a model asks, and not a query.
+    by_model: bool,
     used: BTreeSet<Name>,
     made_by_none: BTreeSet<Name>,
     differences: Vec<Difference>,
@@ -126,6 +117,25 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
+    fn new(look: &'a Look<'a>) -> Self {
+        Pass {
+            look,
+            repo: "",
+            place: None,
+            does: &[],
+            database: None,
+            whole: true,
+            is_said: false,
+            rests_on_measure: false,
+            by_model: false,
+            used: BTreeSet::new(),
+            made_by_none: BTreeSet::new(),
+            differences: Vec::new(),
+            not_compared: BTreeSet::new(),
+            in_types_only: BTreeSet::new(),
+        }
+    }
+
     fn finish(self, counted: Counted, outside: Vec<NotCompared>) -> Comparison {
         let (used, none) = (self.used.len(), self.made_by_none.len());
         let described = none < SEVERAL;
@@ -159,6 +169,7 @@ impl<'a> Pass<'a> {
                 false => counted.compared - counted.rest_on_measure,
             },
             all_columns: counted.all_columns,
+            models: 0,
             not_compared,
             in_types_only: self.in_types_only.into_iter().collect(),
             tables: TablesUsed {
@@ -464,12 +475,16 @@ impl<'a> Pass<'a> {
         what: What,
         of: &Name,
         (name, used): (Option<&str>, Option<Used>),
-        gone: look::Gone,
+        gone: look::Gone<'_>,
     ) {
         let Some(place) = self.place else {
             return;
         };
-        let in_types = self.look.in_types(self.repo, of, name);
+        let in_types = match gone.why {
+            // The types say nothing of a rule.
+            Why::OnlyInModel(_) => None,
+            _ => self.look.in_types(self.repo, of, name),
+        };
         if in_types == Some(true) && !matches!(what, What::ArgumentLeftOut | What::ColumnLeftOut) {
             self.whole = false;
             self.in_types_only.insert(InTypesOnly {
@@ -498,6 +513,7 @@ impl<'a> Pass<'a> {
             }),
             other_spelling: gone.other_spelling,
             not_in_types: in_types == Some(false),
+            by_model: self.by_model,
         };
         self.rests_on_measure |= rests_on_measure(&difference);
         // Only a query at the same place can give the same one, and it comes right after.

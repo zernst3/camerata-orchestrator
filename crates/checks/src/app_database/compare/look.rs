@@ -108,6 +108,33 @@ impl<'a> Look<'a> {
         self.schemas.iter().filter(is_it).copied()
     }
 
+    pub(super) fn schemas(&self) -> impl Iterator<Item = Of<'a>> + '_ {
+        self.schemas.iter().copied()
+    }
+
+    /// Why a rule on a column may be there although no list has it: something that names both was
+    /// not read.
+    pub(super) fn may_change(
+        &self,
+        database: Database<'_>,
+        table: &Name,
+        column: &str,
+    ) -> Option<String> {
+        let mut parts = self.of(database).flat_map(|(_, schema)| &schema.not_read);
+        let part = parts.find(|part| match &part.hides {
+            Hides::Everything => true,
+            Hides::Names(names) => {
+                names.contains(&table.name) && names.iter().any(|name| name == column)
+            }
+            Hides::Nothing | Hides::Functions(_) | Hides::TablesAndFunctions => false,
+        })?;
+        let (at, why) = (&part.place, &part.reason);
+        Some(format!(
+            "the rule may be there: {why} ({} line {})",
+            at.path, at.line
+        ))
+    }
+
     /// The database of a query, when its files are there.
     pub(super) fn database_of<'q>(&self, repo: &'q str, database: Option<&'q str>) -> Database<'q> {
         let database = database.map(|d| (repo, d));

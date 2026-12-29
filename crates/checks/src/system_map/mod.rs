@@ -34,6 +34,7 @@ mod libraries;
 pub mod limits;
 mod outside;
 mod prisma;
+pub(crate) use prisma::without_comments as without_prisma_comments;
 mod requests;
 mod screens;
 mod services;

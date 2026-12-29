@@ -1,4 +1,4 @@
-use camerata_api_types::app_database::{Hides, NotRead};
+use camerata_api_types::app_database::{Hides, NotRead, Rule};
 
 use super::*;
 use crate::app_database::{read, readers, Reader};
@@ -8,6 +8,7 @@ mod correct_apps;
 mod joins;
 mod little_hidden;
 mod loaded_later;
+mod models;
 mod new_rows;
 mod nothing_silent;
 mod own_project;
@@ -56,6 +57,9 @@ fn said(one: &Difference) -> String {
         Why::Removed => "removed".to_string(),
         Why::RenamedTo(name) => format!("renamed to {name}"),
         Why::Needed => "needed".to_string(),
+        Why::OnlyInModel(Rule::Required) => "only the model says required".to_string(),
+        Why::OnlyInModel(Rule::Unique) => "only the model says unique".to_string(),
+        Why::OnlyInModel(Rule::ForeignKey(to)) => format!("only the model leads to {to}"),
     };
     let name = one.name.iter().map(|n| format!(".{n}")).collect::<String>();
     format!("{what} {}{name} ({why})", one.of)

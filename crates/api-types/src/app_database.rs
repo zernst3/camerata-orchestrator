@@ -16,7 +16,7 @@
 mod comparison;
 pub use comparison::{
     AlreadyReported, Comparison, DatabaseOf, Difference, InTypesOnly, NotCompared, NotConfirmed,
-    SchemaPlace, SecondLook, SecondMeasure, TablesUsed, Used, What, Why,
+    Rule, SchemaPlace, SecondLook, SecondMeasure, TablesUsed, Used, What, Why,
 };
 
 use serde::{Deserialize, Serialize};
@@ -307,12 +307,15 @@ pub struct LiveName {
     pub part: Option<String>,
 }
 
-/// What a model says about a column. No reader fills it yet.
+/// What a model says about a column.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claim {
     pub table: Name,
     pub column: String,
     pub says: Claimed,
+    /// The folder of the model: the models of one folder describe one database.
+    #[serde(default)]
+    pub model: String,
     #[serde(flatten)]
     pub place: Place,
 }
