@@ -15,6 +15,9 @@ this page and from the branches. Don't wait for a message. This page is updated 
 - **A review** is `docs/reviews/<name>.md` on the reviewer's branch, with the first lines `Cloud review (<piece>)`,
   `Head: <full 40 character sha>`, `VERDICT: APPROVE` or `VERDICT: CHANGES`. The commit message is
   "<Piece> <number>: review done".
+- **A marker can be on another branch than the table says**, because some sessions may push only to their own branch.
+  Look for the marker and not for the branch:
+  `git fetch -q && git log --remotes='origin/claude/*' --since='1 day ago' --format='%h %D %cd %s' | grep -E ': (ready|measured|stuck|stopped)|review done'`
 - **Waiting:** fetch every 10 minutes, for up to 4 hours after your last own step. When nothing came by then, end your
   turn. That's fine.
 - **At most three rounds** for one piece. After a third `CHANGES` both stop, and the Engineering Manager decides.

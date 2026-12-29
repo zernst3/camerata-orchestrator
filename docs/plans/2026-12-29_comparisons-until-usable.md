@@ -82,6 +82,13 @@ These are causes, not a list of the planted faults. Repair the cause for every a
 2. Then repair what it shows. One thing is already known: tables made by hand outside the migrations silence the whole
    database. They should silence only what depends on them.
 
+## The start is measured
+
+The reviewers have measured the starting point: `usable-app-database-0.md` on `claude/laughing-gates-9m24gu`,
+`usable-messages-0.md` and `usable-settings-0.md` on `claude/fervent-cori-4f03hk` (their pages are in `docs/reviews/`).
+**Read the page of your check first.** Its causes, most frequent first, count more than the list above. Many sessions
+push to an old branch of their own: look for the marker, as the other page says, and not for the branch name.
+
 ## How the authors work
 
 1. **Pick your own practice apps:** at least six real open source apps of different builders for your check, cloned
