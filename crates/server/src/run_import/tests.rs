@@ -1112,6 +1112,43 @@ fn a_reimport_of_a_rechecked_run_keeps_every_decision_mapped_by_site_key() {
     assert!(third.already_imported);
 }
 
+/// The message names the reviewer's work that is there, and a row with a check cannot go.
+#[test]
+fn a_reimport_keeps_a_check_says_so_and_is_refused_when_its_row_is_gone() {
+    let first = held_folder(&held_record_json(RUN), fixture_report());
+    let app = app();
+    let done = import_cli_run(&app.state, &request(&first.dir)).unwrap();
+    assert!(!done.message().contains("Your work"), "{}", done.message());
+    let latest = app.state.inspections.latest(&app.project_id).unwrap();
+    let key = latest.report.findings[0].site_key.clone();
+    decide(&app, &key, crate::decisions::DecisionState::Confirmed);
+    let check = crate::checks::tests::a_check(&key, "2026-11-29T00:00:00Z");
+    app.state
+        .checks
+        .begin(&app.project_id, vec![check])
+        .unwrap();
+
+    let mut again = fixture_report();
+    rechecked(&mut again, "2026-11-29T09:00:00Z");
+    let second = held_folder(&held_record_json(RUN), again);
+    let redone = import_cli_run(&app.state, &request(&second.dir)).expect("re-import");
+    let message = redone.message();
+    assert!(
+        message
+            .ends_with(" Your work on these findings is there: 1 decision, 0 edits and 1 check."),
+        "{message}"
+    );
+    assert_eq!(app.state.checks.active(&app.project_id).len(), 1);
+
+    let mut gone = fixture_report();
+    gone.findings.remove(0);
+    rechecked(&mut gone, "2026-11-30T09:00:00Z");
+    let third = held_folder(&held_record_json(RUN), gone);
+    let refused = import_cli_run(&app.state, &request(&third.dir)).expect_err("refused");
+    assert_eq!(refused.code(), "decisions_would_be_lost");
+    assert!(refused.to_string().contains("1 check"), "{refused}");
+}
+
 #[test]
 fn a_reimport_where_a_decided_site_vanished_is_refused_and_changes_nothing() {
     let first = held_folder(&held_record_json(RUN), fixture_report());

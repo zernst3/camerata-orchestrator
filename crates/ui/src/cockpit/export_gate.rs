@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use camerata_api_types::review_view::{ExportGateView, TreeView};
 use camerata_ui_core::held_tree::{held_tree, HeldLevel, HeldNode};
-use camerata_ui_core::tree::export::{blocked_line, Door};
+use camerata_ui_core::tree::export::{blocked_line, open_checks_line, Door};
 use dioxus::prelude::*;
 
 use super::tree::{DoorRequest, SharedReads, ShellRefresh};
@@ -152,6 +152,7 @@ pub(crate) fn ExportGate(
     let Some(line) = blocked_line(&gate, table_keys.as_ref()) else {
         return rsx! {
             IncompleteRun { reasons: incomplete }
+            OpenChecks { gate, on_open }
             div { class: "export-clear", {children} }
         };
     };
@@ -185,11 +186,34 @@ pub(crate) fn ExportGate(
             }
         }
         IncompleteRun { reasons: incomplete }
+        OpenChecks { gate: gate.clone(), on_open }
         // The reason ends the sentence: a trailing period of its own would print twice.
         if let Some(why) = tree_error.as_deref().map(|w| w.trim_end_matches('.')) {
             p { class: "held-work-unread", "The held work could not be read: {why}." }
         } else if let Some(tree) = tree {
             HeldWorkTree { gate, tree, open: tree_open, on_open }
+        }
+    }
+}
+
+/// The `data-control` mark of the link to the rows with an open check.
+pub(crate) const SHOW_OPEN_CHECKS: &str = "export-open-checks";
+
+/// The line on the findings that depend on a check. They hold nothing.
+#[component]
+fn OpenChecks(gate: ExportGateView, on_open: Callback<Door>) -> Element {
+    let Some(line) = open_checks_line(&gate) else {
+        return rsx! {};
+    };
+    rsx! {
+        p { class: "section-hint export-open-checks", role: "status",
+            "{line} "
+            button {
+                class: "btn-edit-sm",
+                "data-control": SHOW_OPEN_CHECKS,
+                onclick: move |_| on_open.call(Door::OpenChecks),
+                "Show them in the table"
+            }
         }
     }
 }

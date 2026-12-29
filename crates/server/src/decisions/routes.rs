@@ -383,288 +383,348 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             if state.decisions.was_taken_back(id, req) {
                 return store_refusal(&DecisionStoreError::TakenBackBefore);
             }
-            // The reviewed report the screens show: the group's rows, its holds and the stale
-            // decisions its rows replace are all read from it.
-            let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
-                return no_inspection();
+            let plan = match plan_node(state, id, &latest, node_id, req).await {
+                Ok(plan) => plan,
+                Err(refused) => return refused,
             };
-            let reviewed = review.reviewed();
-            // The tree the screens show: the reviewed report's, which holds the rows the reviewer
-            // added and the splits made. The sealed tree lacks both, so a place with an added
-            // finding had no member to write (#1215).
-            let Some(tree) = reviewed.report().tree.as_ref() else {
-                return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
-            };
-            if !tree.is_decidable(node_id) {
-                return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
-            }
-            // A Fix that was split by repository is decided one repository at a time: the former
-            // id is read for decisions made before the split, never written to.
-            if tree.is_split_origin(node_id) {
-                return refusal(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "fix_was_split",
-                    "This Fix was split into one Fix for each repository. Decide each repository's \
-                     Fix on its own.",
-                );
-            }
-            let members = tree.batch_members(node_id);
-            // The screen's own list of the members it showed (#1215): the members above are
-            // worked out now, from the tree the screens show, and a row added since the screen
-            // was drawn must not be covered unseen. A missing list is refused and so is a member the
-            // list lacks; the screen then looks again.
-            let Some(seen) = req.seen_members.as_ref() else {
-                return refusal(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "members_not_sent",
-                    "This decision did not say which rows the screen showed, so it was not \
-                     written. Look again and decide.",
-                );
-            };
-            let seen: BTreeMap<&str, bool> =
-                seen.iter().map(|m| (m.key.as_str(), m.held)).collect();
-            let what = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
-                "place"
-            } else if node_id.starts_with(crate::review_tree::FIX_PREFIX) {
-                "Fix"
-            } else {
-                "group"
-            };
-            let added = members
-                .iter()
-                .filter(|m| !seen.contains_key(m.as_str()))
-                .count();
-            if added > 0 {
-                return refusal(
-                    StatusCode::CONFLICT,
-                    "members_changed",
-                    format!(
-                        "This {what} changed since you opened it: {added} {} added. Look again \
-                         and decide.",
-                        if added == 1 { "row" } else { "rows" }
-                    ),
-                );
-            }
-            // Held rows are never covered by a batch: the gate needs a ruling on them by name,
-            // and an inherited record would hide that nobody looked (spec U3). The one hold
-            // function reads the reviewed report the gate reads (the junk mark and the engine's own
-            // merges only exist there), and a row the reviewer merged stays out too: a merge is
-            // never overwritten by a batch.
-            let mut with_held = req.clone();
-            // The rule corpus the review screens and the gate read, so a row critical only at
-            // export is left out of the group decision as the gate would hold it.
-            let corpus =
-                match crate::routes::load_review_corpus_strict(state, id, latest.run_id.as_deref())
-                    .await
-                {
-                    Ok(corpus) => corpus,
-                    Err(message) => {
-                        return refusal(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            "corpus_unavailable",
-                            message,
-                        )
-                    }
-                };
-            // The hold each member has now, as the screens show it: the same gate holds with the
-            // same corpus. A member whose hold changed since the screen read it (ruled on in
-            // another tab, say) was decided against a screen that is out of date.
-            let held_now = crate::release_gate::holds::hold_set_with(reviewed, Some(&corpus))
-                .awaiting_a_ruling;
-            // A held head's own ruling by name is posted before the place record by the same
-            // commit (#1200, #1207): a direct site decision with the same state, reason, run and
-            // decider on the place's head, which the place request leaves out. The hold it clears
-            // is this commit's own doing, not a change another tab made; any other hold change,
-            // and a head write by another tab, is still a stale screen and is refused.
-            let active = state.decisions.active(id);
-            let live = camerata_api_types::decisions::live_by_key(&active);
-            let decided_by = super::decider(&req.decided_by);
-            let run_id = if req.run_id.trim().is_empty() {
-                latest.id.clone()
-            } else {
-                req.run_id.trim().to_string()
-            };
-            let reason = req.reason.trim();
-            let place = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
-                tree.place(node_id)
-            } else {
-                None
-            };
-            let head_ruled_by_this_commit = |key: &str| -> bool {
-                let Some(place) = place else {
-                    return false;
-                };
-                if !req.except.iter().any(|k| k == key) {
-                    return false;
-                }
-                let Some(latest_record) = live.get(key).and_then(|list| list.last()) else {
-                    return false;
-                };
-                let is_this_commit = matches!(&latest_record.scope, Scope::Site)
-                    && latest_record.inherited_from.is_none()
-                    && latest_record.state == req.state
-                    && latest_record.reason == reason
-                    && latest_record.run_id == run_id
-                    && latest_record.decided_by == decided_by;
-                if !is_this_commit {
-                    return false;
-                }
-                // The row was the place's head before that write: once the write closes it, the
-                // head moves on to the next open row.
-                let closed_before = |member: &str| {
-                    let records: &[&Decision] = live.get(member).map(Vec::as_slice).unwrap_or(&[]);
-                    let before = if member == key {
-                        records.len().checked_sub(2).and_then(|at| records.get(at))
-                    } else {
-                        records.last()
-                    };
-                    before.is_some_and(|d| d.state.is_closing())
-                };
-                place.head(&closed_before) == key
-            };
-            let hold_changed: Vec<&String> = members
-                .iter()
-                .filter(|m| {
-                    let key = m.as_str();
-                    let held = *seen
-                        .get(key)
-                        .expect("every member is in the seen list after the added check");
-                    held != held_now.contains(key) && !(held && head_ruled_by_this_commit(key))
-                })
-                .collect();
-            if !hold_changed.is_empty() {
-                // A decision made elsewhere is what usually lets a row go. The person is told which
-                // row and what it is now, and not only that a hold changed.
-                let named = members
-                    .iter()
-                    .filter(|m| hold_changed.contains(m) || !req.except.contains(m));
-                let decided = super::seen::unseen_members(&active, named, req);
-                if !decided.is_empty() {
-                    let changed = DecisionStoreError::DecisionChanged(decided);
-                    return group_refusal(state, id, what, &changed);
-                }
-                let hold_changed = hold_changed.len();
-                return refusal(
-                    StatusCode::CONFLICT,
-                    "members_changed",
-                    format!(
-                        "This {what} changed since you opened it: the held state of \
-                         {hold_changed} {} changed. Look again and decide.",
-                        if hold_changed == 1 { "row" } else { "rows" }
-                    ),
-                );
-            }
-            let keep =
-                crate::release_gate::holds::kept_out_for_node(reviewed, node_id, Some(&corpus));
-            with_held.except.extend(
-                members
-                    .iter()
-                    .filter(|m| keep.all.contains(m.as_str()))
-                    .cloned(),
-            );
-            // A row whose severity was set on this group is covered only as the sender saw it.
-            // One who says nothing about severities (an older screen) leaves it as it is.
-            let shown: BTreeMap<&str, &str> = (req.seen_members.iter().flatten())
-                .map(|m| (m.key.as_str(), m.severity.trim()))
-                .collect();
-            let mut changed = Vec::new();
-            for (key, now) in &keep.severity_set_here {
-                if req.except.contains(key) || !members.contains(key) {
-                    continue;
-                }
-                match shown.get(key.as_str()).copied().unwrap_or_default() {
-                    "" => with_held.except.push(key.clone()),
-                    was if was.eq_ignore_ascii_case(now) => {}
-                    was => changed.push((key.as_str(), was)),
-                }
-            }
-            if !changed.is_empty() {
-                let rows = &reviewed.report().findings;
-                let was: BTreeMap<&str, &str> = changed.into_iter().collect();
-                let lines = rows.iter().filter_map(|f| {
-                    let was = was.get(f.site_key.as_str())?;
-                    Some(severity_now(f, was))
-                });
-                return severity_changed(&lines.collect::<Vec<_>>());
-            }
-            // The rows left alone because the reviewer decided them on the row itself: named on
-            // the node record, so the app can say so and offer the explicit apply.
-            let kept_own: Vec<String> = members
-                .iter()
-                .filter(|m| keep.kept_own.contains(m.as_str()))
-                .cloned()
-                .collect();
-            // A closing ruling on a place leaves alone the rules already ruled out there (#333):
-            // after the carrier is ruled out by name, the promoted row's own ruling is about its
-            // own rule, and the one ruled out before keeps its ruling.
-            // The row heading the place now: the first member, best first, with no closing ruling
-            // (the promoted row once the carrier is ruled out by name), as the review view picks it.
-            let mut head: Option<String> = None;
-            // A closing ruling leaves alone the rows already ruled out at the place. A ruling
-            // that does not close does so only while the place is headed by a promoted row: the
-            // review view then hides the closed rows (`carried_now`), so the prompt never showed
-            // them and they must not be rewritten unseen. While the stored carrier heads the
-            // place the prompt draws every member and plans to write them, so they are written.
-            if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
-                let is_closed = |m: &str| {
-                    live.get(m)
-                        .and_then(|list| list.last())
-                        .is_some_and(|d| d.state.is_closing())
-                };
-                // The one meaning of the place's head (`PlaceNode::head`): the package records
-                // this same row as the ruling's carrier, and the gate checks it.
-                let placed = tree.place(node_id).map(|p| {
-                    (
-                        p.head(&|m: &str| is_closed(m)).to_string(),
-                        p.carrier.clone(),
-                    )
-                });
-                let promoted = placed.as_ref().is_some_and(|(h, c)| h != c);
-                if req.state.is_closing() {
-                    head = placed.map(|(h, _)| h);
-                }
-                if req.state.is_closing() || promoted {
-                    with_held.except.extend(
-                        members
-                            .iter()
-                            .filter(|m| !with_held.except.contains(m))
-                            .filter(|m| is_closed(m))
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    );
-                }
-            }
-            // What the decision writes: the members not left out and not kept as decided alone.
-            let written: Vec<&str> = members
-                .iter()
-                .filter(|m| !with_held.except.contains(m) && !kept_own.contains(m))
-                .map(String::as_str)
-                .collect();
-            if let Some(refused) =
-                place_ruling_refusal(reviewed, node_id, head.as_deref(), &written, &with_held)
-            {
-                return refused;
-            }
-            // A row can be more severe than it was on the sender's screen: a severity taken back
-            // in another window. What the decision would write is compared whatever it was held for.
-            if let Some(refused) =
-                raised_since_shown(reviewed, &shown, |key| written.contains(&key))
-            {
-                return refused;
-            }
-            let moved_onto = || crate::kept_review::moved_onto(state, id, &latest.id, None);
-            let written = linked_as_written(moved_onto, |moves| {
-                state
-                    .decisions
-                    .record_node_replacing(id, node_id, &members, &kept_own, moves, &with_held, ctx)
-            });
-            match written {
-                Ok(done) => recorded(state, id, done),
-                Err(e) => return group_refusal(state, id, what, &e),
+            match write_node(state, id, &latest.id, &plan, ctx) {
+                Ok(done) => done,
+                Err(refused) => return refused,
             }
         }
     };
     (StatusCode::OK, Json(done)).into_response()
+}
+
+/// What a group decision writes, and the words of its refusals.
+pub(crate) struct NodePlan {
+    node_id: String,
+    /// "Fix", "group" or "place".
+    what: &'static str,
+    members: Vec<String>,
+    kept_own: Vec<String>,
+    /// The request, with every row the decision leaves alone among its `except`.
+    req: NewDecisionReq,
+}
+
+impl NodePlan {
+    /// The rows the decision is written on.
+    pub(crate) fn covered(&self) -> Vec<String> {
+        let covered = |m: &&String| !self.req.except.contains(m) && !self.kept_own.contains(m);
+        self.members.iter().filter(covered).cloned().collect()
+    }
+}
+
+/// Work out what the decision `req` on the group `node_id` of `latest` writes, or why it is refused.
+/// Nothing is written here.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn plan_node(
+    state: &AppState,
+    id: &str,
+    latest: &crate::inspections::NamedEntry,
+    node_id: &str,
+    req: &NewDecisionReq,
+) -> Result<NodePlan, Response> {
+    // The reviewed report the screens show: the group's rows, its holds and the stale
+    // decisions its rows replace are all read from it.
+    let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
+        return Err(no_inspection());
+    };
+    let reviewed = review.reviewed();
+    // The tree the screens show: the reviewed report's, which holds the rows the reviewer
+    // added and the splits made. The sealed tree lacks both, so a place with an added
+    // finding had no member to write (#1215).
+    let Some(tree) = reviewed.report().tree.as_ref() else {
+        return Err(store_refusal(&DecisionStoreError::UnknownNode(
+            node_id.to_string(),
+        )));
+    };
+    if !tree.is_decidable(node_id) {
+        return Err(store_refusal(&DecisionStoreError::UnknownNode(
+            node_id.to_string(),
+        )));
+    }
+    // A Fix that was split by repository is decided one repository at a time: the former
+    // id is read for decisions made before the split, never written to.
+    if tree.is_split_origin(node_id) {
+        return Err(refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "fix_was_split",
+            "This Fix was split into one Fix for each repository. Decide each repository's \
+             Fix on its own.",
+        ));
+    }
+    let members = tree.batch_members(node_id);
+    // The screen's own list of the members it showed (#1215): the members above are
+    // worked out now, from the tree the screens show, and a row added since the screen
+    // was drawn must not be covered unseen. A missing list is refused and so is a member the
+    // list lacks; the screen then looks again.
+    let Some(seen) = req.seen_members.as_ref() else {
+        return Err(refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "members_not_sent",
+            "This decision did not say which rows the screen showed, so it was not \
+             written. Look again and decide.",
+        ));
+    };
+    let seen: BTreeMap<&str, bool> = seen.iter().map(|m| (m.key.as_str(), m.held)).collect();
+    let what = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+        "place"
+    } else if node_id.starts_with(crate::review_tree::FIX_PREFIX) {
+        "Fix"
+    } else {
+        "group"
+    };
+    let added = members
+        .iter()
+        .filter(|m| !seen.contains_key(m.as_str()))
+        .count();
+    if added > 0 {
+        return Err(refusal(
+            StatusCode::CONFLICT,
+            "members_changed",
+            format!(
+                "This {what} changed since you opened it: {added} {} added. Look again \
+                 and decide.",
+                if added == 1 { "row" } else { "rows" }
+            ),
+        ));
+    }
+    // Held rows are never covered by a batch: the gate needs a ruling on them by name,
+    // and an inherited record would hide that nobody looked (spec U3). The one hold
+    // function reads the reviewed report the gate reads (the junk mark and the engine's own
+    // merges only exist there), and a row the reviewer merged stays out too: a merge is
+    // never overwritten by a batch.
+    let mut with_held = req.clone();
+    // The rule corpus the review screens and the gate read, so a row critical only at
+    // export is left out of the group decision as the gate would hold it.
+    let corpus =
+        match crate::routes::load_review_corpus_strict(state, id, latest.run_id.as_deref()).await {
+            Ok(corpus) => corpus,
+            Err(message) => {
+                return Err(refusal(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "corpus_unavailable",
+                    message,
+                ))
+            }
+        };
+    // The hold each member has now, as the screens show it: the same gate holds with the
+    // same corpus. A member whose hold changed since the screen read it (ruled on in
+    // another tab, say) was decided against a screen that is out of date.
+    let held_now =
+        crate::release_gate::holds::hold_set_with(reviewed, Some(&corpus)).awaiting_a_ruling;
+    // A held head's own ruling by name is posted before the place record by the same
+    // commit (#1200, #1207): a direct site decision with the same state, reason, run and
+    // decider on the place's head, which the place request leaves out. The hold it clears
+    // is this commit's own doing, not a change another tab made; any other hold change,
+    // and a head write by another tab, is still a stale screen and is refused.
+    let active = state.decisions.active(id);
+    let live = camerata_api_types::decisions::live_by_key(&active);
+    let decided_by = super::decider(&req.decided_by);
+    let run_id = if req.run_id.trim().is_empty() {
+        latest.id.clone()
+    } else {
+        req.run_id.trim().to_string()
+    };
+    let reason = req.reason.trim();
+    let place = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+        tree.place(node_id)
+    } else {
+        None
+    };
+    let head_ruled_by_this_commit = |key: &str| -> bool {
+        let Some(place) = place else {
+            return false;
+        };
+        if !req.except.iter().any(|k| k == key) {
+            return false;
+        }
+        let Some(latest_record) = live.get(key).and_then(|list| list.last()) else {
+            return false;
+        };
+        let is_this_commit = matches!(&latest_record.scope, Scope::Site)
+            && latest_record.inherited_from.is_none()
+            && latest_record.state == req.state
+            && latest_record.reason == reason
+            && latest_record.run_id == run_id
+            && latest_record.decided_by == decided_by;
+        if !is_this_commit {
+            return false;
+        }
+        // The row was the place's head before that write: once the write closes it, the
+        // head moves on to the next open row.
+        let closed_before = |member: &str| {
+            let records: &[&Decision] = live.get(member).map(Vec::as_slice).unwrap_or(&[]);
+            let before = if member == key {
+                records.len().checked_sub(2).and_then(|at| records.get(at))
+            } else {
+                records.last()
+            };
+            before.is_some_and(|d| d.state.is_closing())
+        };
+        place.head(&closed_before) == key
+    };
+    let hold_changed: Vec<&String> = members
+        .iter()
+        .filter(|m| {
+            let key = m.as_str();
+            let held = *seen
+                .get(key)
+                .expect("every member is in the seen list after the added check");
+            held != held_now.contains(key) && !(held && head_ruled_by_this_commit(key))
+        })
+        .collect();
+    if !hold_changed.is_empty() {
+        // A decision made elsewhere is what usually lets a row go. The person is told which
+        // row and what it is now, and not only that a hold changed.
+        let named = members
+            .iter()
+            .filter(|m| hold_changed.contains(m) || !req.except.contains(m));
+        let decided = super::seen::unseen_members(&active, named, req);
+        if !decided.is_empty() {
+            let changed = DecisionStoreError::DecisionChanged(decided);
+            return Err(group_refusal(state, id, what, &changed));
+        }
+        let hold_changed = hold_changed.len();
+        return Err(refusal(
+            StatusCode::CONFLICT,
+            "members_changed",
+            format!(
+                "This {what} changed since you opened it: the held state of \
+                 {hold_changed} {} changed. Look again and decide.",
+                if hold_changed == 1 { "row" } else { "rows" }
+            ),
+        ));
+    }
+    let keep = crate::release_gate::holds::kept_out_for_node(reviewed, node_id, Some(&corpus));
+    with_held.except.extend(
+        members
+            .iter()
+            .filter(|m| keep.all.contains(m.as_str()))
+            .cloned(),
+    );
+    // A row whose severity was set on this group is covered only as the sender saw it.
+    // One who says nothing about severities (an older screen) leaves it as it is.
+    let shown: BTreeMap<&str, &str> = (req.seen_members.iter().flatten())
+        .map(|m| (m.key.as_str(), m.severity.trim()))
+        .collect();
+    let mut changed = Vec::new();
+    for (key, now) in &keep.severity_set_here {
+        if req.except.contains(key) || !members.contains(key) {
+            continue;
+        }
+        match shown.get(key.as_str()).copied().unwrap_or_default() {
+            "" => with_held.except.push(key.clone()),
+            was if was.eq_ignore_ascii_case(now) => {}
+            was => changed.push((key.as_str(), was)),
+        }
+    }
+    if !changed.is_empty() {
+        let rows = &reviewed.report().findings;
+        let was: BTreeMap<&str, &str> = changed.into_iter().collect();
+        let lines = rows.iter().filter_map(|f| {
+            let was = was.get(f.site_key.as_str())?;
+            Some(severity_now(f, was))
+        });
+        return Err(severity_changed(&lines.collect::<Vec<_>>()));
+    }
+    // The rows left alone because the reviewer decided them on the row itself: named on
+    // the node record, so the app can say so and offer the explicit apply.
+    let kept_own: Vec<String> = members
+        .iter()
+        .filter(|m| keep.kept_own.contains(m.as_str()))
+        .cloned()
+        .collect();
+    // A closing ruling on a place leaves alone the rules already ruled out there (#333):
+    // after the carrier is ruled out by name, the promoted row's own ruling is about its
+    // own rule, and the one ruled out before keeps its ruling.
+    // The row heading the place now: the first member, best first, with no closing ruling
+    // (the promoted row once the carrier is ruled out by name), as the review view picks it.
+    let mut head: Option<String> = None;
+    // A closing ruling leaves alone the rows already ruled out at the place. A ruling
+    // that does not close does so only while the place is headed by a promoted row: the
+    // review view then hides the closed rows (`carried_now`), so the prompt never showed
+    // them and they must not be rewritten unseen. While the stored carrier heads the
+    // place the prompt draws every member and plans to write them, so they are written.
+    if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+        let is_closed = |m: &str| {
+            live.get(m)
+                .and_then(|list| list.last())
+                .is_some_and(|d| d.state.is_closing())
+        };
+        // The one meaning of the place's head (`PlaceNode::head`): the package records
+        // this same row as the ruling's carrier, and the gate checks it.
+        let placed = tree.place(node_id).map(|p| {
+            (
+                p.head(&|m: &str| is_closed(m)).to_string(),
+                p.carrier.clone(),
+            )
+        });
+        let promoted = placed.as_ref().is_some_and(|(h, c)| h != c);
+        if req.state.is_closing() {
+            head = placed.map(|(h, _)| h);
+        }
+        if req.state.is_closing() || promoted {
+            with_held.except.extend(
+                members
+                    .iter()
+                    .filter(|m| !with_held.except.contains(m))
+                    .filter(|m| is_closed(m))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    // What the decision writes: the members not left out and not kept as decided alone.
+    let written: Vec<&str> = members
+        .iter()
+        .filter(|m| !with_held.except.contains(m) && !kept_own.contains(m))
+        .map(String::as_str)
+        .collect();
+    if let Some(refused) =
+        place_ruling_refusal(reviewed, node_id, head.as_deref(), &written, &with_held)
+    {
+        return Err(refused);
+    }
+    // A row can be more severe than it was on the sender's screen: a severity taken back
+    // in another window. What the decision would write is compared whatever it was held for.
+    if let Some(refused) = raised_since_shown(reviewed, &shown, |key| written.contains(&key)) {
+        return Err(refused);
+    }
+    Ok(NodePlan {
+        node_id: node_id.to_string(),
+        what,
+        members,
+        kept_own,
+        req: with_held,
+    })
+}
+
+/// Write the group decision of `plan`.
+#[allow(clippy::result_large_err)]
+pub(crate) fn write_node(
+    state: &AppState,
+    id: &str,
+    latest: &str,
+    plan: &NodePlan,
+    ctx: DecisionCtx<'_>,
+) -> Result<DecisionRecorded, Response> {
+    let moved_onto = || crate::kept_review::moved_onto(state, id, latest, None);
+    let NodePlan {
+        node_id,
+        what,
+        members,
+        kept_own,
+        req,
+    } = plan;
+    linked_as_written(moved_onto, |moves| {
+        state
+            .decisions
+            .record_node_replacing(id, node_id, members, kept_own, moves, req, ctx)
+    })
+    .map(|done| recorded(state, id, done))
+    .map_err(|e| group_refusal(state, id, what, &e))
 }
 
 /// The answer to a group decision: what it wrote, and the rows it left alone with the decision

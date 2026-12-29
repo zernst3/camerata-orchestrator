@@ -163,6 +163,8 @@ All approved on 28 December 2026. They are used word for word. A new or changed 
 | l | PDF, under the list in Next steps | The sheet All problems says how to check each one. |
 | m | Fix plan and Tasks | {n} of {m} places depend on a check |
 
+Two things the build settled without a new sentence. The glossary entry of sentence e stands under the name of its column, "Check first". The reason on the sheet Ruled out is the question and the answer, both as the person saved them.
+
 The three ready questions with their ways to check and their answers are client sentences too, once the person saves them. They got the same yes.
 
 The first step needs only f, g, i, k and the ready questions.
@@ -187,6 +189,8 @@ The first step needs only f, g, i, k and the ready questions.
 Save writes up to three things: the check, the severity change and the Confirmed. They are one step for the person, so **one undo takes back all three**, on one row or on the whole group.
 
 The app sends them as one request, and the server writes the check first. It names what belongs to it, so the app can always tell when a part is missing. If a write fails, the server takes the earlier ones back and says so. If that fails as well, or the computer stops in between, the row says what is missing and offers to finish or to undo. Until then it holds the export.
+
+An undo is said on the check before anything is taken back. If it stops half way, the row says so, holds the export and offers to undo the rest. A decision made in between doesn't hide that, because the severity may still be the one that was to go.
 
 ## When the answer comes in
 
@@ -392,16 +396,24 @@ What can be done now at no cost is in Part A: the finder's own sentence on what 
 
 From the review of the first step. The other points of it are repaired.
 
-- Taking an old check out of the Detail also takes out a sentence that somebody added by hand in the same paragraph. Undo brings it back.
+- Taking an old check out of the Detail also takes out a sentence that somebody added by hand in the same paragraph. Undo brings it back. Settled in the second step: a check is no longer text of the Detail, and Save leaves the Detail as it is.
 - With 30,000 rows, an Undo of a check took 17 to 87 seconds in a debug build. The Undo of a plain edit took about as long in the review (17, 35 and 61 seconds), so it isn't caused by the check. A release build was not measured. It deserves a look of its own, for all edits.
 - The page didn't say what D does on a row that has a check. It opens the check that stands, filled in.
 
 From the second review of the first step. None of them holds it back.
 
-- Two windows on one row: when the other window saved the same check and the answer to this window's Save gets lost, taking back removes the check of the other window from the Detail. Its severity and its Confirmed stay. Reading the edits of the row once more right before the first write would settle it.
-- When a write gets no answer within 60 seconds because the server is still busy, the edits of the row are read before that write is stored. The form then doesn't say that a part may be saved, and the edit arrives later.
+- Two windows on one row: when the other window saved the same check and the answer to this window's Save gets lost, taking back removes the check of the other window from the Detail. Its severity and its Confirmed stay. Reading the edits of the row once more right before the first write would settle it. Settled in the second step: Save is one request, so nothing is taken back.
+- When a write gets no answer within 60 seconds because the server is still busy, the edits of the row are read before that write is stored. The form then doesn't say that a part may be saved, and the edit arrives later. Settled in the second step in the same way. The form then says that the check may be saved.
 - **Save** right after **Undo**, before the page has read the row again, is refused with "Decided elsewhere after you looked". Nothing is lost and a second press works, but nobody decided elsewhere.
 - An Undo that is refused after the reviewer went on to another row, and a stale edit's Reapply or Discard, are still said by a line in the pane, as the refused Save was before.
+
+From the review of the second step. Its three faults are repaired: two different checks of one Fix, a question with code marks and an undo that stops half way. So are the keyboard after **Undo the check**, the reason of a severity whose check was answered with "no problem" and most of the time an Undo of a very large group took.
+
+- Half an answer (who said it and the note) is gone when another row is picked. The other forms of the pane do the same. The list of kept texts that is being built for the navigation should take this form in too.
+
+## For the owner
+
+- In the files for tools (`all-findings.csv`, `all-findings.json` and `inspection.json`) a finding with an open check has the label "Confirmed by the reviewer" in `disposition_label`. The open check stands on the same row in its own field. Somebody who reads only the label takes the finding for decided. The workbook says "Confirmed, depends on a check". Should the label say the same? It is a text a client reads, so it stays as it is until that is decided.
 
 # What wasn't checked
 

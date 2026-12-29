@@ -211,6 +211,9 @@ impl<'a> ReviewComposer<'a> {
         if self.hold_of(key).is_some() {
             out.push(Marker::Held);
         }
+        if self.inputs.reviewed.open_check(f).is_some() {
+            out.push(Marker::CheckOpen);
+        }
         if self.possible_false_positive(f).is_some() {
             out.push(Marker::PossibleFalsePositive);
         }
@@ -451,6 +454,15 @@ impl<'a> ReviewComposer<'a> {
             stale_decision: standing
                 .and_then(|s| s.stale.as_ref())
                 .and_then(|s| self.decision_by_id(&s.decision_id)),
+            stale_check: standing
+                .and_then(|s| s.stale.as_ref())
+                .and_then(|s| self.inputs.reviewed.check_waiting_with(&s.decision_id))
+                .map(Into::into),
+            check: self
+                .inputs
+                .reviewed
+                .check_on(key)
+                .map(|c| c.view(self.inputs.run_id)),
             new_since_decision: standing
                 .and_then(|s| s.new_since_decision.as_ref())
                 .map(|n| NewSinceDecisionView {

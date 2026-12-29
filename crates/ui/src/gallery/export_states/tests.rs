@@ -169,7 +169,9 @@ fn export_clear_keeps_the_export_button_and_shows_no_panel() {
     assert!(html.contains("Export product</button>"), "{html}");
     assert!(!html.contains("Export blocked"));
     assert!(!html.contains("gate-row"));
-    assert!(!html.contains("Show them"));
+    assert!(!html.contains(">Show them</button>"));
+    // A finding that waits for a check holds nothing.
+    assert!(html.contains("1 finding depends on a check."), "{html}");
 }
 
 /// Wave 17 soft (a): a put-back row the Engine Check also said No to is ONE row. The line counts

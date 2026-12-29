@@ -840,10 +840,10 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         );
     }
 
-    // The per-project stores (and their stray temp and corrupt files). Decisions, edits, the
+    // The per-project stores (and their stray temp and corrupt files). Decisions, edits, checks, the
     // Engine Check and the re-check holds go with the memory step; the inspection files wait for
     // everything else.
-    let stores: [(&str, Option<PathBuf>, bool); 6] = [
+    let stores: [(&str, Option<PathBuf>, bool); 7] = [
         (
             "inspection store",
             state.inspections.file_for(&project.id),
@@ -855,6 +855,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
             false,
         ),
         ("edit store", state.edits.file_for(&project.id), false),
+        ("check store", state.checks.file_for(&project.id), false),
         (
             "engine check store",
             state.engine_check.file_for(&project.id),
@@ -1137,12 +1138,13 @@ fn failed(file: &Path, e: &std::io::Error) -> PurgeOutcome {
     }
 }
 
-/// Forget the in-memory copies of the decision, edit, Engine Check, re-check hold
-/// stores, the kept review, the scan transcripts, finished jobs and last scans of the project. (Inspections
+/// Forget the in-memory copies of the decision, edit, check, Engine Check and re-check hold stores, the
+/// kept review, the scan transcripts, finished jobs and last scans of the project. (Inspections
 /// wait for the end, and the row conversations are closed from the start.)
 fn forget_console_memory(state: &AppState, project: &Project, repos: &[String]) {
     state.decisions.forget_project(&project.id);
     state.edits.forget_project(&project.id);
+    state.checks.forget_project(&project.id);
     state.engine_check.forget_project(&project.id);
     state.recheck_holds.forget_project(&project.id);
     state.kept_reviews.forget_project(&project.id);
@@ -1352,7 +1354,7 @@ pub async fn delete_all(
             Action::Path(path) | Action::StoreFile(path) => {
                 if matches!(
                     item.category.as_str(),
-                    "decision store" | "edit store" | "engine check store"
+                    "decision store" | "edit store" | "check store" | "engine check store"
                 ) && !memory_forgotten
                 {
                     forget_console_memory(state, &project, &owned);

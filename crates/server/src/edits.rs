@@ -379,9 +379,9 @@ impl EditStore {
         })
     }
 
-    /// Record a split: one Subgroup edit per site, all moving to `subgroup`, all with `reason`,
-    /// written together or not at all. `drafts` carry each site's key, current sub-group id and
-    /// fingerprint.
+    /// Record several edits, all of them or none: a split (one Subgroup edit per site, `drafts`
+    /// carrying each site's key, current sub-group id and fingerprint), or the severity a check sets
+    /// on the rows of a group ([`crate::checks`]).
     pub fn record_split(
         &self,
         project_id: &str,
@@ -483,6 +483,32 @@ impl EditStore {
             }
             edit.discarded_at = Some(now.to_string());
             Ok(edit.clone())
+        })
+    }
+
+    /// [`Self::discard`] for every edit of `edit_ids`, in one write: all of them or none. One that is
+    /// discarded already stays as it is.
+    pub fn discard_all(
+        &self,
+        project_id: &str,
+        edit_ids: &[String],
+        now: &str,
+    ) -> Result<(), EditStoreError> {
+        if edit_ids.is_empty() {
+            return Ok(());
+        }
+        self.mutate(project_id, |pd| {
+            let mut left: std::collections::HashSet<&str> =
+                edit_ids.iter().map(String::as_str).collect();
+            for edit in &mut pd.edits {
+                if left.remove(edit.id.as_str()) && edit.discarded_at.is_none() {
+                    edit.discarded_at = Some(now.to_string());
+                }
+            }
+            match edit_ids.iter().find(|id| left.contains(id.as_str())) {
+                Some(missing) => Err(EditStoreError::NotFound(missing.clone())),
+                None => Ok(()),
+            }
         })
     }
 

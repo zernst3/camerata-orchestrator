@@ -7229,7 +7229,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
    Chips sit beside `.kind-chip` and take its sizing. Each class is one row of the spec's chip
    table; the markers column draws at most two and folds the rest into a "+N". */
 .mark-esc, .mark-cand, .mark-over, .mark-outlier, .mark-new, .mark-stale, .mark-moved,
-.mark-held, .mark-dup, .mark-qc, .mark-edited, .mark-also, .mark-carried, .mark-fp, .mark-kept {
+.mark-held, .mark-check, .mark-dup, .mark-qc, .mark-edited, .mark-also, .mark-carried, .mark-fp, .mark-kept {
   display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .03em;
   border-radius: 999px; padding: 1px 8px; white-space: nowrap; border: 1px solid transparent;
 }
@@ -7247,6 +7247,8 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .mark-stale, .mark-moved { background: #3a3530; border-color: var(--line); color: var(--ink-soft); }
 /* Held: a red outline and a lock. */
 .mark-held { background: transparent; border-color: var(--danger-color); color: var(--danger-color); }
+/* An open check: a dashed amber outline. Its question is the hover text. */
+.mark-check { background: transparent; border: 1px dashed var(--accent); color: var(--accent); cursor: help; }
 /* Possible false positive: a dashed violet outline, so it reads as a question and not a verdict.
    The reasons are its hover text and the detail's lines. */
 .mark-fp { background: transparent; border: 1px dashed #a78bfa; color: #c4b5fd; cursor: help; }
@@ -7885,6 +7887,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-check-form [aria-pressed="true"] { border-color: var(--accent); font-weight: 600; }
 .site-detail-check-from, .site-detail-check-so-far { margin: 2px 0 6px; color: var(--ink-faint); font-size: 12px; }
 .site-detail-check-so-far { color: var(--warning-color); }
+.site-detail-row-check p { margin: 0 0 4px; overflow-wrap: anywhere; }
 .site-detail-check-answer { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 .site-detail-check-answer > input { flex: 1 1 160px; min-width: 0; }
 .site-detail-check-answer > select { flex: 0 0 auto; }

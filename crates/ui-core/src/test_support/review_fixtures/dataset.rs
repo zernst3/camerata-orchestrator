@@ -7,6 +7,9 @@
 use std::collections::BTreeMap;
 
 use camerata_api_types::audit::FindingKind;
+use camerata_api_types::checks::record::CheckStanding;
+use camerata_api_types::checks::wire::RowCheckView;
+use camerata_api_types::checks::{CheckAnswer, CheckQuestion, CheckResult};
 use camerata_api_types::decisions::{ClientAck, DecisionState, Scope};
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review::{
@@ -646,6 +649,8 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         decision: None,
         edits: Vec::new(),
         stale_decision: None,
+        stale_check: None,
+        check: None,
         new_since_decision: None,
         moved_from: None,
         flagged_by: Vec::new(),
@@ -710,6 +715,8 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         decision: None,
         edits: Vec::new(),
         stale_decision: None,
+        stale_check: None,
+        check: None,
         new_since_decision: None,
         moved_from: None,
         flagged_by: Vec::new(),
@@ -731,6 +738,30 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
     }
 }
 
+/// A check of row `i` that nobody has made yet.
+fn open_check(i: usize) -> RowCheckView {
+    let answer = |text: &str, result| CheckAnswer {
+        text: text.to_string(),
+        result,
+    };
+    RowCheckView {
+        id: format!("chk-{i}"),
+        standing: CheckStanding::Open,
+        question: CheckQuestion {
+            what: "Can the logged payload hold a working link?".to_string(),
+            how: "Read every place that builds the payload.".to_string(),
+            answers: vec![
+                answer("It can hold one", CheckResult::High),
+                answer("Only names and dates", CheckResult::Medium),
+            ],
+        },
+        group: Vec::new(),
+        answered: None,
+        cut_short: None,
+        problem: String::new(),
+    }
+}
+
 /// The markers a row has, in [`Marker::PRECEDENCE`] order, read from its fields.
 pub fn markers_for(row: &SiteRow) -> Vec<Marker> {
     let st = row.stage2.as_ref();
@@ -747,6 +778,7 @@ pub fn markers_for(row: &SiteRow) -> Vec<Marker> {
             Marker::Held => row.held.is_some(),
             Marker::PossibleFalsePositive => row.possible_false_positive.is_some(),
             Marker::Escalated => escalated,
+            Marker::CheckOpen => row.check.as_ref().is_some_and(|c| c.is_open()),
             Marker::Candidate => below,
             Marker::OverBudget => over,
             Marker::Outlier => outlier,
@@ -1434,6 +1466,23 @@ pub fn build(p: &Params) -> ReviewDataSet {
         rows[i].review_level = level(PERSONALLY_REVIEWED);
         made += 1;
     }
+    // One confirmed row waits for a check: the one that stands highest in its rule group, so its
+    // mark shows without a scroll.
+    let mut above: BTreeMap<String, usize> = BTreeMap::new();
+    let mut highest: Option<(usize, usize)> = None;
+    for (i, row) in rows.iter().enumerate() {
+        let above = above.entry(row.group_path.join("/")).or_default();
+        let decided = row.decision.as_ref();
+        if decided.is_some_and(|d| d.state == DecisionState::Confirmed && d.scope == Scope::Site)
+            && highest.is_none_or(|(least, _)| *above < least)
+        {
+            highest = Some((*above, i));
+        }
+        *above += 1;
+    }
+    if let Some((_, i)) = highest {
+        rows[i].check = Some(open_check(i));
+    }
     // Decisions on escalated rows (the "needed me" tally).
     for (n, c) in candidates
         .iter()
@@ -1820,6 +1869,10 @@ fn assemble(
         fitted_rules: Default::default(),
         incomplete_run: Vec::new(),
         fix_homes: Default::default(),
+        open_checks: rows
+            .iter()
+            .filter(|r| r.check.as_ref().is_some_and(|c| c.is_open()))
+            .count(),
         // The Fix of each held row, by site key, as the server sends it (#613). The set's rows carry
         // no Fix id, so each held row's rule group stands for one Fix here, with a fixed id made
         // from it: the export states then show the Fix level as a real run does.

@@ -35,6 +35,9 @@ pub struct EscalatedSiteJson {
     /// a place of its own.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub compared_line: String,
+    /// What to check first, for a place whose severity depends on it ([`super::checks`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub check_line: String,
     /// "Rules: A, B": every rule at the place, by id. One entry, however many rules.
     pub rules_line: String,
     /// The Fix's change in at most two sentences.

@@ -260,6 +260,10 @@ pub fn gate_holds_with_shown(
         held::undecided_split_out(findings, reviewed)
             .map(|f| held_row(f, HoldReason::SplitOutWithoutDecision, "")),
     );
+    rows.extend(findings.iter().filter_map(|f| {
+        let why = reviewed.check_on(&f.site_key)?.problem()?;
+        Some(held_row(f, HoldReason::CheckUnfinished, why))
+    }));
     rows.extend(
         engine_check::uncorrected_no(findings, reviewed)
             .into_iter()
@@ -423,7 +427,14 @@ pub fn gate_holds_with_shown(
     // A run that did not complete is refused as a client package whatever its rows (#582): the
     // panel says so in one line.
     let incomplete_run = reviewed.report().incomplete_reasons();
+    let report = reviewed.report();
+    let open_checks = report
+        .findings
+        .iter()
+        .filter(|f| reviewed.open_check(f).is_some())
+        .count();
     ExportGateView {
+        open_checks,
         fix_homes,
         incomplete_run,
         fitted_rules,

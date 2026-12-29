@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use camerata_api_types::checks::wire::{AnswerCheckReq, ChecksReq, NewCheckReq, UseCheckAgainReq};
 use camerata_api_types::decisions::{
     DecisionState, NeededMeReq, NewDecisionReq, PostStandardReq, Scope, StandardChoice,
 };
@@ -292,21 +293,28 @@ impl Fixture {
             "/api/projects/:id/sample-size" => json!(SampleSizeReq {
                 sample_size_per_run: 7
             }),
-            "/api/projects/:id/decisions" => json!(NewDecisionReq {
-                seen_decision: None,
-                seen_members: None,
-                scope: Scope::Site,
-                key,
-                state: DecisionState::Confirmed,
-                reason: String::new(),
-                decided_by: "reviewer".to_string(),
-                needed_me: None,
-                sample_verdict: None,
-                except: Vec::new(),
-                run_id: String::new(),
-                decided_at: String::new(),
-                ruling_scope: None,
-                replaces: None,
+            "/api/projects/:id/decisions" => json!(confirmed(key)),
+            "/api/projects/:id/checks" => json!(NewCheckReq {
+                question: crate::checks::tests::payload_question(),
+                until: None,
+                decision: confirmed(key),
+            }),
+            "/api/projects/:id/checks/answer" => json!(AnswerCheckReq {
+                checks: vec!["chk-000001".to_string()],
+                answer: 0,
+                said_by: "the team".to_string(),
+                note: String::new(),
+                by: "reviewer".to_string(),
+            }),
+            "/api/projects/:id/checks/undo" | "/api/projects/:id/checks/finish" => {
+                json!(ChecksReq {
+                    checks: vec!["chk-000001".to_string()],
+                    answer: false,
+                })
+            }
+            "/api/projects/:id/checks/use-again" => json!(UseCheckAgainReq {
+                check: "chk-000001".to_string(),
+                decision: confirmed(key),
             }),
             "/api/projects/:id/decisions/:decision_id/revoke" => json!({}),
             "/api/projects/:id/decisions/:decision_id/apply-to-kept" => json!({}),
@@ -398,6 +406,26 @@ impl Fixture {
     ) -> (StatusCode, Value, String) {
         let (uri, body) = self.request(route, inspection);
         self.send_raw(route.method, &uri, body).await
+    }
+}
+
+/// An ordinary Confirmed of one row.
+fn confirmed(key: String) -> NewDecisionReq {
+    NewDecisionReq {
+        seen_decision: None,
+        seen_members: None,
+        scope: Scope::Site,
+        key,
+        state: DecisionState::Confirmed,
+        reason: String::new(),
+        decided_by: "reviewer".to_string(),
+        needed_me: None,
+        sample_verdict: None,
+        except: Vec::new(),
+        run_id: String::new(),
+        decided_at: String::new(),
+        ruling_scope: None,
+        replaces: None,
     }
 }
 
@@ -588,6 +616,11 @@ per_route! {
     client_texts_write: "POST" "/api/projects/:id/client-texts";
     added_findings: "POST" "/api/projects/:id/added-findings";
     merge: "POST" "/api/projects/:id/merge";
+    check_write: "POST" "/api/projects/:id/checks";
+    check_answer: "POST" "/api/projects/:id/checks/answer";
+    check_undo: "POST" "/api/projects/:id/checks/undo";
+    check_finish: "POST" "/api/projects/:id/checks/finish";
+    check_use_again: "POST" "/api/projects/:id/checks/use-again";
     reviewed_report: "GET" "/api/projects/:id/reviewed-report";
     chat_finding: "GET" "/api/projects/:id/chat/finding";
     rewrite_advisory: "GET" "/api/projects/:id/rewrite-advisory";

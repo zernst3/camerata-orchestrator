@@ -173,6 +173,9 @@ fn seed(
             },
         )
         .unwrap();
+    let mut check = crate::checks::tests::a_check(&format!("key-{tag}"), NOW);
+    check.question.what = format!("Is {sentinel} meant to be there?");
+    state.checks.begin(pid, vec![check]).unwrap();
     state
         .engine_check
         .record(
@@ -480,6 +483,7 @@ async fn deleting_a_project_removes_every_copy_of_its_data_and_nothing_of_the_ot
     assert!(fx.state.inspections.list(&fx.project_id).is_empty());
     assert!(fx.state.decisions.list(&fx.project_id).is_empty());
     assert!(fx.state.edits.list(&fx.project_id).is_empty());
+    assert!(fx.state.checks.list(&fx.project_id).is_empty());
     assert!(fx.state.engine_check.list(&fx.project_id).is_empty());
     assert!(fx.state.recheck_holds().get(&fx.project_id).is_empty());
     let chats = |pid: &str| fx.state.row_chats.list(pid).unwrap().0.len();
@@ -508,6 +512,7 @@ async fn deleting_a_project_removes_every_copy_of_its_data_and_nothing_of_the_ot
     assert_eq!(fx.state.inspections.list(&w.b_id).len(), 1);
     assert_eq!(fx.state.decisions.list(&w.b_id).len(), 1);
     assert_eq!(fx.state.edits.list(&w.b_id).len(), 1);
+    assert_eq!(fx.state.checks.list(&w.b_id).len(), 1);
     assert_eq!(fx.state.engine_check.list(&w.b_id).len(), 1);
     assert_eq!(fx.state.recheck_holds().get(&w.b_id).len(), 1);
     assert!(fx.state.draft.load(&w.b_id).is_some());

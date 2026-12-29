@@ -1,23 +1,21 @@
 //! "Depends on a check" and "Use in Detail" on the site detail: the button, the form and what Save
 //! writes. What the form holds and says is `camerata_ui_core::depends_on_check`.
 //!
-//! Save writes up to three ordinary records, one after the other: the Detail with the check, the
-//! severity that counts and the Confirmed. They are one step for the reviewer. A write that is
-//! refused takes the earlier ones back, and the one undo takes back all of them.
+//! Save sends one request: the server writes the check, its severity and the Confirmed, or nothing.
+//! The form on a rule group is the same one (`cockpit/tree/group_check.rs` draws it).
 
 use camerata_api_types::checks::{until_checked, CheckResult};
-use camerata_api_types::decisions::Decision;
-use camerata_api_types::edits::NewEditReq;
 use camerata_ui_core::depends_on_check::{
-    refused, CheckAction, CheckDraft, CheckWrite, ReadyQuestion, PROPOSED, TERM, USE_IN_DETAIL,
+    detail_has_a_check, refused, CheckAction, CheckDraft, ReadyQuestion, PROPOSED, TERM,
+    USE_IN_DETAIL,
 };
 use camerata_ui_core::edits::DetailAction;
 use camerata_ui_core::tree::severity_label;
 use dioxus::prelude::*;
 
-use super::{key_in_field, DetailEvent, FormFooter, SiteRow, DETAIL_FORM_ID};
-use camerata_ui::review_io::ReviewWrites;
 use camerata_ui::review_source::ReviewSourceError;
+
+use super::{key_in_field, DetailEvent, FormFooter, SiteRow, DETAIL_FORM_ID};
 
 /// The `data-control` marks of the button and of the form's fields.
 pub(crate) const CHECK_BUTTON: &str = "site-detail-depends-on-check";
@@ -26,6 +24,7 @@ pub(crate) const CHECK_ADD: &str = "check-add-answer";
 pub(crate) const CHECK_BRING_BACK: &str = "check-bring-back";
 /// What stands beside the Undo of a ready question.
 const REPLACED: &str = "The ready question took the place of your text.";
+pub(crate) const KEEP_OWN: &str = "check-keep-own";
 pub(crate) const USE_NOTE: &str = "site-detail-use-note";
 
 /// The button that puts a stored note below the Detail's text, open for editing.
@@ -85,18 +84,36 @@ fn result_of(value: &str) -> Option<CheckResult> {
         .find(|r| r.rank().to_string() == value)
 }
 
-/// The form.
+/// The form on the row `row`, with what is still to do about an earlier check in its Detail.
 #[component]
-pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> Element {
+pub(super) fn RowCheckForm(
+    draft: CheckDraft,
+    row: SiteRow,
+    on_event: Callback<DetailEvent>,
+) -> Element {
+    rsx! {
+        CheckForm { draft, note: detail_has_a_check(&row).map(str::to_string), on_event }
+    }
+}
+
+/// The form. `note` stands at its top.
+#[component]
+pub(crate) fn CheckForm(
+    draft: CheckDraft,
+    note: Option<String>,
+    on_event: Callback<DetailEvent>,
+) -> Element {
     let change =
         move |action: CheckAction| on_event.call(DetailEvent::Form(DetailAction::Check(action)));
     let commit = Callback::new(move |()| on_event.call(DetailEvent::Commit));
     let cancel = Callback::new(move |()| on_event.call(DetailEvent::Cancel));
     let until = draft.until();
+    let group = draft.group.clone();
+    let keeps_own = draft.keeps_own();
     let picks: Vec<(CheckResult, bool)> = draft
         .until_choices()
         .into_iter()
-        .map(|r| (r, Some(r) == until))
+        .map(|r| (r, Some(r) == until && !keeps_own))
         .collect();
     let what_from = draft.what_from();
     // What is wrong shows while it is typed; the red line under the form is Save's own answer.
@@ -117,6 +134,9 @@ pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> E
                 if !draft.saved {
                     span { class: "site-detail-check-proposed", "{PROPOSED}" }
                 }
+            }
+            if let Some(note) = note {
+                p { class: "site-detail-check-so-far", "{note}" }
             }
             div { class: "site-detail-check-ready", role: "group", "aria-label": "Ready questions",
                 for ready in ReadyQuestion::ALL {
@@ -222,7 +242,19 @@ pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> E
                 }
             }
             span { class: "rule-modal-label", "Counts until somebody has checked" }
+            if let Some(group) = group.as_ref().filter(|g| g.differ) {
+                p { class: "site-detail-check-from", "These rows are rated differently today: {group.severities}." }
+            }
             div { class: "site-detail-check-until", role: "group", "aria-label": "Counts until somebody has checked",
+                if group.as_ref().is_some_and(|g| g.differ) {
+                    button {
+                        class: "btn-edit-sm",
+                        "data-control": KEEP_OWN,
+                        "aria-pressed": if keeps_own { "true" } else { "false" },
+                        onclick: move |_| change(CheckAction::KeepOwn),
+                        "Keep each row's own severity"
+                    }
+                }
                 for (result , picked) in picks {
                     button {
                         key: "{result.rank()}",
@@ -233,7 +265,7 @@ pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> E
                     }
                 }
             }
-            if let Some(until) = until {
+            if let Some(until) = until.filter(|_| !keeps_own) {
                 p { class: "site-detail-check-from", "The client reads: {until_checked(until.word())}" }
             }
             if let Some(why) = so_far {
@@ -244,111 +276,14 @@ pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> E
     }
 }
 
-// ── The writes ────────────────────────────────────────────────────────────────────────────
-
-/// What one Save recorded: the Confirmed and the ids of the edits before it, in their order.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct CheckPosted {
-    pub decision: Decision,
-    pub edits: Vec<String>,
-}
-
-/// Write the records of one Save, the Confirmed last, so a row never counts as decided before its
-/// check is there. When one is refused the earlier ones are taken back, and the words say so when
-/// that fails too.
-pub(crate) async fn write_check(
-    writes: &dyn ReviewWrites,
-    write: CheckWrite,
-) -> Result<CheckPosted, String> {
-    let mut edits: Vec<String> = Vec::new();
-    for req in write.edits {
-        match writes.post_edit(req.clone()).await {
-            Ok(done) => edits.push(done.edit.id),
-            Err(e) => {
-                // Nobody knows whether this one was stored: the row's edits say it.
-                let found = match e.outcome_unknown() {
-                    true => stored_edits(writes, &req, &write.edits_before).await,
-                    false => Ok(Vec::new()),
-                };
-                let all_found = found.is_ok();
-                edits.extend(found.unwrap_or_default());
-                let back = discard_all(writes, &edits).await.is_ok();
-                return Err(match (back, all_found) {
-                    (true, true) => e.message,
-                    (false, _) => format!("{} {NOT_TAKEN_BACK}", e.message),
-                    (true, false) => format!("{} {MAY_BE_SAVED}", e.message),
-                });
-            }
-        }
-    }
-    match writes.post_decision(write.decision).await {
-        Ok(done) => Ok(CheckPosted {
-            decision: done.decision,
-            edits,
-        }),
-        Err(e) => {
-            let back = discard_all(writes, &edits).await.is_ok();
-            Err(match (back, e.outcome_unknown()) {
-                (false, _) => format!("{} {NOT_TAKEN_BACK}", e.message),
-                (true, true) => format!("{} {DECISION_MAY_STAND}", e.message),
-                (true, false) => e.message,
-            })
-        }
+/// Why a check or its answer was not saved. With no answer from the server nobody knows whether it
+/// was: the app reads the row again, and it shows the check it has.
+pub(super) fn not_saved(e: ReviewSourceError) -> String {
+    match e.outcome_unknown() {
+        true => format!("{} {MAY_BE_SAVED}", e.message),
+        false => e.message,
     }
 }
 
-const NOT_TAKEN_BACK: &str = "A part of the check was saved and could not be taken back. Look at \
-     the edits of this row before you go on.";
 const MAY_BE_SAVED: &str =
-    "A part of the check may be saved. Look at the edits of this row before \
-     you go on.";
-const DECISION_MAY_STAND: &str = "The texts of the check are taken back, but the decision may be \
-     saved. Look at this row before you go on.";
-
-/// The edits on the row that `req` made: its words as the server keeps them, in force, and not among `before`, the ones the
-/// row had when the form was saved.
-async fn stored_edits(
-    writes: &dyn ReviewWrites,
-    req: &NewEditReq,
-    before: &[String],
-) -> Result<Vec<String>, ReviewSourceError> {
-    let on_the_row = writes.edits_on(&req.key).await?;
-    let new = req.new.trim();
-    Ok(on_the_row
-        .into_iter()
-        .filter(|e| e.field == req.field && e.new == new && e.reason == req.reason)
-        .filter(|e| !before.contains(&e.id))
-        .map(|e| e.id)
-        .collect())
-}
-
-/// Discard every edit, the newest first, so each field goes back to what it held before. All are
-/// tried; the first refusal is the answer.
-async fn discard_all(writes: &dyn ReviewWrites, edits: &[String]) -> Result<(), String> {
-    let mut failed = None;
-    for id in edits.iter().rev() {
-        if let Err(e) = writes.discard_edit(id).await {
-            failed.get_or_insert(e.message);
-        }
-    }
-    failed.map_or(Ok(()), Err)
-}
-
-/// The one undo of a Save: the Confirmed first. When it is not in force any more, somebody decided
-/// the row since, and what they saw then stays.
-pub(crate) async fn take_back(
-    writes: &dyn ReviewWrites,
-    decision: &str,
-    edits: &[String],
-) -> Result<(), String> {
-    writes
-        .revoke_decision(decision)
-        .await
-        .map_err(|e| match e.unanswered {
-            true => e.message,
-            false => camerata_ui_core::decisions::undo_refused(&e.message),
-        })?;
-    discard_all(writes, edits).await.map_err(|why| {
-        format!("The decision is taken back, but its texts are not all: {why} Look at the edits of this row.")
-    })
-}
+    "It may be saved all the same. Look at the check of this row before you save again.";

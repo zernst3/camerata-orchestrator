@@ -56,6 +56,7 @@ mod chat_finding;
 mod chat_review_context;
 mod chat_words;
 pub mod checkpoint;
+pub mod checks;
 pub mod choice_rules;
 pub mod clarify;
 pub mod clarify_resume;
@@ -375,6 +376,8 @@ pub struct AppState {
     /// The person's own chat conversations about rows, one file per project; see
     /// [`crate::row_chats`].
     row_chats: crate::row_chats::RowChatStore,
+    /// The checks findings depend on ([`crate::checks`]), beside the decisions and edits.
+    checks: crate::checks::CheckStore,
     /// The Engine Check's verdicts, one file per project beside the edits. Internal quality
     /// control: never part of a client output; see [`crate::engine_check`].
     engine_check: crate::engine_check::EngineCheckStore,
@@ -536,6 +539,7 @@ impl AppState {
             decisions: crate::decisions::DecisionStore::new(),
             edits: crate::edits::EditStore::new(),
             row_chats: crate::row_chats::RowChatStore::new(),
+            checks: crate::checks::CheckStore::new(),
             engine_check: crate::engine_check::EngineCheckStore::new()
                 .with_inspections(inspections),
             kept_reviews: Arc::default(),
@@ -1658,6 +1662,10 @@ impl AppState {
         // The reviewer's edits, beside the decisions. Not disposable either.
         self.edits = crate::edits::EditStore::at(dir.join("edits"));
         self.row_chats = crate::row_chats::RowChatStore::at(dir.join("row-chats"));
+        // The checks findings depend on, beside them. An older version that deletes a project
+        // leaves its file here, so those go first.
+        crate::checks::orphans::remove(dir);
+        self.checks = crate::checks::CheckStore::at(dir.join("checks"));
         // The Engine Check's verdicts, beside the edits. Not disposable either.
         self.engine_check = crate::engine_check::EngineCheckStore::at(dir.join("engine-check"))
             .with_inspections(self.inspections.clone());
@@ -2115,6 +2123,7 @@ fn router_listening_on(
             "/api/projects/:id/edits/:edit_id/discard",
             post(crate::edits::routes::discard_edit),
         )
+        .merge(crate::checks::routes::router())
         .route(
             "/api/projects/:id/added-findings",
             post(crate::edits::routes::post_added_finding),
@@ -4503,6 +4512,9 @@ async fn export_triage_log(
     if state.edits.is_corrupt(&id) {
         return crate::edits::routes::corrupt_response();
     }
+    if state.checks.is_corrupt(&id) {
+        return crate::checks::routes::corrupt_response();
+    }
     let (report, earlier_id) = match exported_scan(&state, &id, q.id()) {
         Ok(found) => found,
         Err(r) => return r,
@@ -4706,13 +4718,16 @@ async fn export_audit_report(
             .into_response();
     };
 
-    // A damaged decision or edit file means the reviewer's work is unknown: nothing is exported
+    // A damaged decision, edit or check file means the reviewer's work is unknown: nothing is exported
     // from guesses.
     if state.decisions.is_corrupt(&id) {
         return crate::decisions::routes::corrupt_response();
     }
     if state.edits.is_corrupt(&id) {
         return crate::edits::routes::corrupt_response();
+    }
+    if state.checks.is_corrupt(&id) {
+        return crate::checks::routes::corrupt_response();
     }
 
     // The inspection named (#790): an id the project does not have is refused. An earlier
@@ -5230,16 +5245,18 @@ fn reviewed_before_recheck(
     // rows are tagged by the same rules as a new one (design section 9).
     let marked = marked.overlaid(crate::conventions::upgrade);
     let sealed = &marked;
-    let (decisions, edits, added) = match as_of {
+    let (decisions, edits, added, checks) = match as_of {
         Some(as_of) => (
             decisions_of(state, project_id, Some(as_of))?.1,
             as_of.edits(state.edits.list(project_id))?,
             as_of.added(state.edits.added(project_id))?,
+            as_of.checks(state.checks.list(project_id))?,
         ),
         None => (
             state.decisions.list(project_id),
             state.edits.list(project_id),
             state.edits.added(project_id),
+            state.checks.list(project_id),
         ),
     };
     let active_edits = edits.iter().filter(|e| e.is_active()).cloned().collect();
@@ -5259,7 +5276,8 @@ fn reviewed_before_recheck(
         state
             .engine_check
             .evidence_for(project_id, &run_id, active_edits),
-    );
+    )
+    .with_checks(&checks);
     // An earlier inspection is read from its own records only: the legacy dispositions a request
     // carries are today's.
     let reviewed = if as_of.is_some() || decisions.iter().any(|d| d.is_active()) {
@@ -5406,13 +5424,16 @@ async fn export_product(
     let progress = running
         .as_ref()
         .map_or_else(crate::export_progress::Progress::none, |r| r.progress());
-    // A damaged decision or edit file means the reviewer's work is unknown: nothing is exported
+    // A damaged decision, edit or check file means the reviewer's work is unknown: nothing is exported
     // from guesses.
     if state.decisions.is_corrupt(&id) {
         return crate::decisions::routes::corrupt_response();
     }
     if state.edits.is_corrupt(&id) {
         return crate::edits::routes::corrupt_response();
+    }
+    if state.checks.is_corrupt(&id) {
+        return crate::checks::routes::corrupt_response();
     }
 
     // The inspection named (#790): an unknown id is refused with its one sentence. An earlier
@@ -6384,9 +6405,10 @@ fn manifest_file_facts(path: &str) -> (String, Option<String>) {
         let dataset = base.trim_end_matches(".csv").trim_end_matches(".json");
         // #690: the inspection file gained the `tasks` list and `counts.tasks` (an addition,
         // 1.1), and the tickets file is one row for each Task with Task id and Fix ids columns
-        // where it had Fix id (a breaking column change, 2.0).
+        // where it had Fix id (a breaking column change, 2.0). 1.2 added the `check` of a row and
+        // `counts.problems.depend_on_a_check`, both only while something depends on a check.
         let version = if path == INSPECTION_JSON {
-            "1.1"
+            "1.2"
         } else if path == TICKETS_CSV {
             "2.0"
         } else {

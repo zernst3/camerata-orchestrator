@@ -106,8 +106,8 @@ pub fn mapped_rules(to: &Path) {
     );
 }
 
-/// A JSON file of the export zip.
-pub fn zip_json(zip_bytes: &[u8], name: &str) -> Value {
+/// A text file of the export zip.
+pub fn zip_file(zip_bytes: &[u8], name: &str) -> String {
     use std::io::Read;
     let mut outer = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).unwrap();
     let mut data = String::new();
@@ -116,7 +116,12 @@ pub fn zip_json(zip_bytes: &[u8], name: &str) -> Value {
         .unwrap_or_else(|e| panic!("{name} is in the package: {e}"))
         .read_to_string(&mut data)
         .unwrap();
-    serde_json::from_str(&data).unwrap()
+    data
+}
+
+/// A JSON file of the export zip.
+pub fn zip_json(zip_bytes: &[u8], name: &str) -> Value {
+    serde_json::from_str(&zip_file(zip_bytes, name)).unwrap()
 }
 
 /// The labels of a finding's `framework_references`.

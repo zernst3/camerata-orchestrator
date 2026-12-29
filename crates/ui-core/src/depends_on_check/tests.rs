@@ -3,6 +3,9 @@ use crate::edits::{
     commit, reduce, DetailAction, DetailContext, DetailMode, DetailWrite, SEVERITIES,
 };
 use crate::test_support::review_fixtures::dataset_base;
+use camerata_api_types::checks::record::{CheckStanding, CutShort};
+use camerata_api_types::checks::wire::{AnsweredView, RowCheckView};
+use camerata_api_types::edits::EditField;
 use camerata_api_types::review::{EscalationState, PossibleFalsePositive, Stage2Disagreement};
 use camerata_api_types::review_view::{HoldReason, MergedIntoView, Stage2View};
 
@@ -20,6 +23,8 @@ fn row(severity: &str, category: Option<&str>) -> SiteRow {
     row.thrown_out_reason = None;
     row.decision = None;
     row.stale_decision = None;
+    row.check = None;
+    row.stale_check = None;
     row
 }
 
@@ -295,7 +300,7 @@ fn saved(draft: CheckDraft, r: &SiteRow) -> CheckWrite {
 }
 
 #[test]
-fn save_writes_the_paragraph_the_severity_and_a_confirmed_on_this_row_only() {
+fn save_is_one_request_with_the_check_its_severity_and_a_confirmed_on_this_row_only() {
     let mut r = row("medium", Some("secret-exposure"));
     r.stage2 = Some(second_reviewer(
         EscalationReason::NeedsMoreCode,
@@ -303,48 +308,270 @@ fn save_writes_the_paragraph_the_severity_and_a_confirmed_on_this_row_only() {
         Some("high"),
     ));
     let write = saved(CheckDraft::for_row(&r), &r);
-    let [detail, severity] = write.edits.as_slice() else {
-        panic!("{:?}", write.edits);
-    };
-    assert_eq!(detail.field, EditField::Detail);
+    let req = &write.req;
+    assert_eq!(req.question.what, "What can this value hold?");
+    assert_eq!(req.question.how, ReadyQuestion::ValueHolds.how());
     assert_eq!(
-        detail.new,
-        "The job writes its payload to the log.\n\nCheck this first: What can this value hold? \
-         Look at every place that sets this value and list what it can hold. If something others \
-         must not see: high. If only harmless values today: medium. Until this is checked, we rate \
-         it high."
+        req.question.answers,
+        [
+            CheckAnswer {
+                text: "Something others must not see".into(),
+                result: CheckResult::High
+            },
+            CheckAnswer {
+                text: "Only harmless values today".into(),
+                result: CheckResult::Medium
+            },
+        ]
     );
-    assert_eq!(severity.field, EditField::Severity);
-    assert_eq!(severity.new, "high");
-    assert_eq!(severity.reason, "The severity depends on a check.");
-    assert_eq!(write.decision.state, DecisionState::Confirmed);
-    assert_eq!(write.decision.key, r.site_key);
+    assert_eq!(req.until, Some(CheckResult::High));
+    assert_eq!(req.decision.state, DecisionState::Confirmed);
+    assert_eq!(req.decision.key, r.site_key);
     assert_eq!(
-        write.decision.scope,
+        req.decision.scope,
         camerata_api_types::decisions::Scope::Site
     );
     assert_eq!(write.done, "Confirmed at high until it is checked.");
 }
 
 #[test]
-fn the_rows_own_severity_is_not_written_again() {
-    let r = row("high", None);
-    let write = saved(CheckDraft::for_row(&r), &r);
-    assert_eq!(write.edits.len(), 1);
-    assert_eq!(write.edits[0].field, EditField::Detail);
+fn a_convention_and_a_package_advisory_refuse_the_form() {
+    let mut advisory = row("high", None);
+    advisory.rule_id = PACKAGE_ADVISORY_RULE.into();
+    assert_eq!(refused(&advisory).as_deref(), Some(NOT_A_PROBLEM));
+    let mut convention = row("medium", None);
+    convention.kind = Some(FindingKind::NoConvention(
+        camerata_api_types::audit::NoConventionKind {
+            observed_options: Vec::new(),
+            left_to_client: false,
+        },
+    ));
+    assert_eq!(refused(&convention).as_deref(), Some(NOT_A_PROBLEM));
+    let mut problem = row("medium", None);
+    problem.kind = Some(FindingKind::Defect);
+    assert_eq!(refused(&problem), None);
 }
 
 #[test]
-fn a_second_check_takes_the_place_of_the_first() {
+fn the_text_of_an_earlier_check_in_the_detail_is_named() {
     let mut r = row("high", None);
-    r.detail = saved(CheckDraft::for_row(&r), &r).edits[0].new.clone();
-    let again = CheckDraft::for_row(&r).apply(&CheckAction::What("Is it cached?".into()));
-    let detail = &saved(again, &r).edits[0].new;
-    assert_eq!(detail.matches(CHECK_FIRST).count(), 1, "{detail}");
-    assert!(detail.contains("Is it cached?"), "{detail}");
-    assert!(detail.starts_with("The job writes its payload to the log.\n\n"));
-    // The same check again changes no text, so only the decision is written.
-    assert!(saved(CheckDraft::for_row(&r), &r).edits.is_empty());
+    assert_eq!(detail_has_a_check(&r), None);
+    r.detail = format!("It logs.\n\n{CHECK_FIRST} Is it cached?");
+    assert!(detail_has_a_check(&r).is_some());
+}
+
+// ── The check a row has ───────────────────────────────────────────────────────────────────
+
+fn question() -> CheckQuestion {
+    let answer = |text: &str, result| CheckAnswer {
+        text: text.into(),
+        result,
+    };
+    CheckQuestion {
+        what: "Can the payload hold a working link?".into(),
+        how: "Read every caller.".into(),
+        answers: vec![
+            answer("A working link", CheckResult::High),
+            answer("Only names", CheckResult::NoProblem),
+        ],
+    }
+}
+
+/// `row` with a check `chk-1` at `standing`, one of `group`.
+fn checked(severity: &str, standing: CheckStanding, group: &[&str]) -> SiteRow {
+    let mut r = row(severity, None);
+    r.check = Some(RowCheckView {
+        id: "chk-1".into(),
+        standing,
+        question: question(),
+        group: group.iter().map(|id| id.to_string()).collect(),
+        answered: None,
+        cut_short: None,
+        problem: String::new(),
+    });
+    r
+}
+
+#[test]
+fn the_form_opens_with_the_open_check_of_the_row() {
+    let r = checked("high", CheckStanding::Open, &[]);
+    let draft = CheckDraft::for_row(&r);
+    assert_eq!(draft.check(), Ok((question(), CheckResult::High)));
+    assert!(draft.saved);
+    // An answered one is over: a new check starts from the ready question.
+    let done = checked("high", CheckStanding::Answered, &[]);
+    assert_eq!(
+        CheckDraft::for_row(&done).what,
+        ReadyQuestion::for_row(&done).question()
+    );
+}
+
+#[test]
+fn an_answer_needs_a_pick_and_a_name_and_goes_to_the_whole_group_unless_told_otherwise() {
+    use answer::{answer_write, AnswerAction as Do, AnswerForm};
+    let r = checked("high", CheckStanding::Open, &["chk-1", "chk-2"]);
+    let form = AnswerForm::for_row(&r).expect("an open check");
+    assert!(answer_write(&form, &r).unwrap_err().contains("Pick"));
+    let form = form.apply(&Do::Pick(0));
+    assert!(answer_write(&form, &r).unwrap_err().contains("who said it"));
+    let form = form
+        .apply(&Do::SaidBy(" The product owner ".into()))
+        .apply(&Do::Note(" By phone. ".into()));
+    let all = answer_write(&form, &r).unwrap();
+    assert_eq!(all.req.checks, ["chk-1", "chk-2"]);
+    assert_eq!(all.req.answer, 0);
+    assert_eq!(all.req.said_by, "The product owner");
+    assert_eq!(all.req.note, "By phone.");
+    assert_eq!(all.done, "Checked. 2 rows are high.");
+    let one = form.apply(&Do::ForAll(false)).apply(&Do::Pick(1));
+    let one = answer_write(&one, &r).unwrap();
+    assert_eq!(one.req.checks, ["chk-1"]);
+    assert_eq!(one.done, "Checked. The row is ruled out.");
+    for standing in [CheckStanding::Answered, CheckStanding::Unfinished] {
+        assert_eq!(AnswerForm::for_row(&checked("high", standing, &[])), None);
+    }
+}
+
+#[test]
+fn a_step_is_only_for_the_checks_that_stand_there() {
+    use answer::{step_request, CheckStep};
+    let group = ["chk-1", "chk-2"];
+    let open = checked("high", CheckStanding::Open, &group);
+    let back = step_request(CheckStep::TakeBack, &open).unwrap();
+    assert_eq!(
+        (back.checks, back.answer),
+        (vec!["chk-1".to_string()], false)
+    );
+    assert_eq!(step_request(CheckStep::UndoAnswer, &open), None);
+    assert_eq!(step_request(CheckStep::Finish, &open), None);
+    let answered = checked("high", CheckStanding::Answered, &[]);
+    assert!(
+        step_request(CheckStep::UndoAnswer, &answered)
+            .unwrap()
+            .answer
+    );
+    assert_eq!(step_request(CheckStep::TakeBack, &answered), None);
+    // One press finishes or undoes the whole group that was cut short.
+    let cut = checked("high", CheckStanding::Unfinished, &group);
+    for step in [CheckStep::Finish, CheckStep::UndoUnfinished] {
+        assert_eq!(step_request(step, &cut).unwrap().checks, group);
+    }
+    // What the undo of a cut short check says depends on what was cut short.
+    for (cut_short, says) in [
+        (CutShort::Check, "The check is taken back"),
+        (CutShort::UndoOfCheck, "The check is taken back"),
+        (CutShort::Answer, "The answer is taken back"),
+        (CutShort::UndoOfAnswer, "The answer is taken back"),
+    ] {
+        let mut row = cut.clone();
+        row.check.as_mut().unwrap().cut_short = Some(cut_short);
+        assert!(answer::step_done(CheckStep::UndoUnfinished, &row).starts_with(says));
+        let steps = answer::steps_of(row.check.as_ref().unwrap());
+        assert_eq!(steps.contains(&CheckStep::Finish), !cut_short.is_undo());
+    }
+}
+
+#[test]
+fn an_answer_of_an_earlier_inspection_says_so() {
+    let mut r = checked("high", CheckStanding::Answered, &[]);
+    r.check.as_mut().unwrap().answered = Some(AnsweredView {
+        answer: "A working link".into(),
+        result: CheckResult::High,
+        said_by: "The product owner".into(),
+        note: String::new(),
+        at: "2026-11-05T10:00:00Z".into(),
+        earlier_inspection: Some("2026-11-01T10:00:00Z".into()),
+    });
+    let lines = answer::check_lines(&r).join("\n");
+    for part in [
+        "Checked: A working link",
+        "The product owner said so",
+        "This answer is from the inspection of",
+    ] {
+        assert!(lines.contains(part), "{lines}");
+    }
+    r.check
+        .as_mut()
+        .unwrap()
+        .answered
+        .as_mut()
+        .unwrap()
+        .earlier_inspection = None;
+    assert!(!answer::check_lines(&r)
+        .join("\n")
+        .contains("This answer is from"));
+}
+
+// ── A group ───────────────────────────────────────────────────────────────────────────────
+
+fn plan_of(rows: &[SiteRow]) -> crate::tree::batch::BatchPlan {
+    crate::tree::batch::batch_plan(
+        "sub:X/1",
+        &DecisionState::Confirmed,
+        rows,
+        &Default::default(),
+    )
+}
+
+fn group_rows(severities: &[&str]) -> Vec<SiteRow> {
+    severities
+        .iter()
+        .enumerate()
+        .map(|(at, severity)| {
+            let mut r = row(severity, None);
+            r.site_key = format!("k{at}");
+            r.markers = Vec::new();
+            r
+        })
+        .collect()
+}
+
+#[test]
+fn a_group_whose_rows_differ_starts_with_each_rows_own_severity() {
+    use group::group_write;
+    let rows = group_rows(&["medium", "high", "medium"]);
+    let plan = plan_of(&rows);
+    assert_eq!(plan.keys.len(), 3, "{plan:?}");
+    let draft = CheckDraft::for_group(&plan, &rows).unwrap();
+    let of = draft.group.clone().unwrap();
+    assert_eq!(of.severities, "1 high, 2 medium");
+    assert!(of.differ && of.keep_own);
+    let write = group_write(&draft, &plan, "insp-1").unwrap();
+    assert_eq!(write.req.until, None);
+    assert_eq!(write.req.decision.reason, write.req.question.what);
+    assert!(
+        write.done.contains("each at its own severity"),
+        "{}",
+        write.done
+    );
+    // A severity picked is for all of them, and "keep" takes that back.
+    let picked = draft.apply(&CheckAction::Until(CheckResult::High));
+    assert_eq!(
+        group_write(&picked, &plan, "insp-1").unwrap().req.until,
+        Some(CheckResult::High)
+    );
+    assert!(picked.apply(&CheckAction::KeepOwn).keeps_own());
+}
+
+#[test]
+fn a_group_of_one_severity_asks_for_one() {
+    let rows = group_rows(&["high", "high"]);
+    let plan = plan_of(&rows);
+    let draft = CheckDraft::for_group(&plan, &rows).unwrap();
+    assert!(!draft.keeps_own());
+    let write = group::group_write(&draft, &plan, "insp-1").unwrap();
+    assert_eq!(write.req.until, Some(CheckResult::High));
+    assert_eq!(
+        write.done,
+        "2 rows confirmed at high until this is checked."
+    );
+}
+
+#[test]
+fn one_check_covers_a_fix_or_a_rule_group_only() {
+    for (node, can) in [("fix:abc", true), ("sub:X/1", true), ("rule:X", false)] {
+        assert_eq!(group::can_cover(node), can, "{node}");
+    }
 }
 
 #[test]
@@ -401,7 +628,16 @@ fn the_notes_are_the_reviewers_words_without_their_grades() {
 
 // ── The check a row has already ───────────────────────────────────────────────────────────
 
-/// `D` on a row with a check opens that check, also with a question of several sentences, three
+/// The Detail of `row` with the check as text, the way it was saved before the app kept checks of
+/// their own.
+fn as_text(draft: &CheckDraft, row: &SiteRow) -> String {
+    let (check, until) = draft.check().expect("a whole check");
+    let others = row.detail.split("\n\n");
+    let others: Vec<_> = others.filter(|p| !p.starts_with(CHECK_FIRST)).collect();
+    with_note(&others.join("\n\n"), &check.paragraph(until.word()))
+}
+
+/// `D` on a row whose check was saved as text opens that check, also with a question of several sentences, three
 /// answers, a sentence after an answer and a severity that is not the highest.
 #[test]
 fn a_row_with_a_check_opens_it_as_it_stands() {
@@ -422,7 +658,7 @@ fn a_row_with_a_check_opens_it_as_it_stands() {
         .apply(&CheckAction::Result(1, Some(CheckResult::Medium)))
         .apply(&CheckAction::Result(2, Some(CheckResult::NoProblem)))
         .apply(&CheckAction::Until(CheckResult::Medium));
-    r.detail = saved(draft.clone(), &r).edits[0].new.clone();
+    r.detail = as_text(&draft, &r);
     r.severity = "medium".into();
     let open = CheckDraft::for_row(&r);
     assert!(open.saved);
@@ -430,7 +666,7 @@ fn a_row_with_a_check_opens_it_as_it_stands() {
     assert_eq!(open.answers, draft.answers);
     assert_eq!(open.until(), Some(CheckResult::Medium));
     assert_eq!(open.what_from(), "The check this row has now.");
-    assert!(saved(open, &r).edits.is_empty(), "nothing has changed");
+    assert_eq!(as_text(&open, &r), r.detail, "nothing has changed");
 }
 
 #[test]
@@ -438,7 +674,7 @@ fn every_ready_question_is_read_back_and_a_changed_paragraph_is_not() {
     for ready in ReadyQuestion::ALL {
         let mut r = row("high", None);
         let draft = CheckDraft::for_row(&r).apply(&CheckAction::Ready(ready));
-        let detail = saved(draft.clone(), &r).edits[0].new.clone();
+        let detail = as_text(&draft, &r);
         r.detail = format!("{detail}\n\nA line below.");
         let open = CheckDraft::for_row(&r);
         assert!(open.saved, "{ready:?}");

@@ -397,6 +397,7 @@ pub fn outlier_sentence(reason: OutlierReason) -> &'static str {
 pub fn marker_label(marker: Marker) -> &'static str {
     match marker {
         Marker::Held => "held",
+        Marker::CheckOpen => "Check open",
         Marker::PossibleFalsePositive => PossibleFalsePositive::TERM,
         Marker::Escalated => "ESC",
         Marker::Candidate => "candidate",
@@ -416,6 +417,10 @@ pub fn marker_label(marker: Marker) -> &'static str {
 pub fn marker_sentence(marker: Marker) -> &'static str {
     match marker {
         Marker::Held => "This row stops the export, so decide it before you make the package.",
+        Marker::CheckOpen => {
+            "How severe this row is depends on a check nobody has made yet, so make it and write \
+             the answer here."
+        }
         Marker::PossibleFalsePositive => {
             "There is a reason to doubt this row, so check that it is real before you confirm it."
         }
@@ -483,6 +488,10 @@ pub fn hold_sentence(reason: HoldReason) -> &'static str {
         }
         HoldReason::SplitOutWithoutDecision => {
             "This row was split from a problem you ruled out, so it needs a decision of its own."
+        }
+        HoldReason::CheckUnfinished => {
+            "The check of this row was saved or taken back only in part, so open the row and \
+             finish it."
         }
         HoldReason::MergedWithoutDecision => {
             "This row is merged into another but nobody gave a reason, so confirm the merge or \

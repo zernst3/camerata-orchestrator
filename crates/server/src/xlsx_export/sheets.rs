@@ -23,6 +23,7 @@
 //! for itself.
 
 use crate::report_export::rule_results::{GapKind, RuleResult};
+use camerata_api_types::checks;
 use std::collections::{BTreeMap, HashMap};
 
 use rust_xlsxwriter::{Color, Workbook, XlsxError};
@@ -511,6 +512,9 @@ pub(super) fn decision_so_far(row: &FindingRow) -> String {
     match row.disposition_kind {
         // What the reviewer set or wrote is their decision, though the row carries no record.
         None | Some(Disposition::Unresolved) => reviewers_own(row).unwrap_or_default().to_string(),
+        Some(Disposition::Confirmed) if row.check.is_some() => {
+            camerata_api_types::checks::CONFIRMED_DEPENDS.to_string()
+        }
         Some(Disposition::Confirmed) => v::CONFIRMED_BY_REVIEWER.to_string(),
         Some(_) => row.disposition_label.clone(),
     }
@@ -631,6 +635,8 @@ fn problem_cols(lay: &Layout, waiting: bool) -> Vec<Col> {
         Col::plain(v::H_REVIEWED_IN_PERSON, 12.0),
         Col::plain(v::H_NEEDS_A_DECISION, 12.0),
         Col::plain(v::H_DECISION_SO_FAR, 30.0),
+        Col::plain(checks::COLUMN_CHECK_FIRST, 50.0).only_when_used(),
+        Col::plain(checks::COLUMN_WHAT_IT_CHANGES, 50.0).only_when_used(),
     ];
     if waiting {
         cols.push(Col::plain(v::H_WHY_IT_IS_WAITING, 60.0));
@@ -710,6 +716,8 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
         )
         .put(v::H_NEEDS_A_DECISION, yes(waits_for_a_decision(row)))
         .put(v::H_DECISION_SO_FAR, Cell::wrap(decision_cell(row)))
+        .put(checks::COLUMN_CHECK_FIRST, check_first_cell(&[row]))
+        .put(checks::COLUMN_WHAT_IT_CHANGES, answers_cell(&[row]))
         .put(
             v::H_WHY_IT_IS_WAITING,
             Cell::wrap(why_waiting(row, lay.internal)),
@@ -783,6 +791,38 @@ fn distinct<I: IntoIterator<Item = String>>(items: I) -> Vec<String> {
         }
     }
     out
+}
+
+/// What to check first at a place, each check once.
+fn check_first_cell(members: &[&FindingRow]) -> Cell {
+    let asked = members
+        .iter()
+        .filter_map(|r| Some(r.check()?.what_and_how()));
+    Cell::wrap(distinct(asked).join("\n\n"))
+}
+
+/// What the answers change, a line for each. Where the place has several checks, each one's lines
+/// stand under its question.
+fn answers_cell(members: &[&FindingRow]) -> Cell {
+    let mut found: Vec<&crate::report_export::checks::CheckInFiles> = Vec::new();
+    for check in members.iter().filter_map(|r| r.check()) {
+        if !found.contains(&check) {
+            found.push(check);
+        }
+    }
+    let several = found.len() > 1;
+    let blocks: Vec<String> = found
+        .iter()
+        .map(|c| {
+            let lines = c.answer_lines().join("\n");
+            if several {
+                format!("{}\n{lines}", c.question)
+            } else {
+                lines
+            }
+        })
+        .collect();
+    Cell::wrap(blocks.join("\n\n"))
 }
 
 fn effort_order(effort: &str) -> u8 {
@@ -1008,6 +1048,8 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
         yes(members.iter().any(|r| waits_for_a_decision(r))),
     )
     .put(v::H_DECISION_SO_FAR, Cell::wrap(place_decision(members)))
+    .put(checks::COLUMN_CHECK_FIRST, check_first_cell(members))
+    .put(checks::COLUMN_WHAT_IT_CHANGES, answers_cell(members))
     .put(
         v::H_WHY_IT_IS_WAITING,
         Cell::wrap(distinct(members.iter().map(|r| why_waiting(r, lay.internal))).join("\n")),
@@ -1183,6 +1225,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_FOLDERS, 44.0),
             Col::plain(v::H_REVIEWED_BY, 36.0),
             Col::plain(v::H_DECISION_SO_FAR, 36.0),
+            Col::plain(checks::COLUMN_CHECK_FIRST, 30.0).only_when_used(),
             Col::plain(v::H_SHARES_PLACES_WITH, 36.0),
             Col::plain(v::H_SAME_CHANGE_IN, 36.0).only_when_used(),
             Col::plain(v::H_GO_TO_PLACES, 16.0),
@@ -1254,6 +1297,13 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             .put(v::H_FOLDERS, Cell::wrap(g.folders.join("\n")))
             .put(v::H_REVIEWED_BY, Cell::wrap(reviewed))
             .put(v::H_DECISION_SO_FAR, Cell::wrap(&g.decision))
+            .put(
+                checks::COLUMN_CHECK_FIRST,
+                Cell::wrap(crate::report_export::checks::places_cell(
+                    &g.checks.iter().collect::<Vec<_>>(),
+                    &g.to_do_places,
+                )),
+            )
             .put(v::H_SHARES_PLACES_WITH, Cell::wrap(g.shares.join("\n")))
             .put(v::H_SAME_CHANGE_IN, Cell::wrap(g.siblings.join("\n")))
             .put(v::H_GO_TO_PLACES, go)
@@ -1315,6 +1365,7 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_ESTIMATE, 26.0),
             Col::plain(v::H_REPO, 30.0),
             Col::plain(v::H_AREA, 18.0),
+            Col::plain(checks::COLUMN_CHECK_FIRST, 30.0).only_when_used(),
             Col::plain(v::H_WHAT_TO_DO, 60.0),
             Col::plain(v::H_FIX_LIST, 70.0),
             Col::plain(v::H_GO_TO_FIX, 16.0),
@@ -1351,6 +1402,13 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
             .put(v::H_PLACES, Cell::Num(task.places.len() as f64))
             .put(v::H_REPO, Cell::wrap(task.repos.join("\n")))
             .put(v::H_AREA, Cell::text(&task.area))
+            .put(
+                checks::COLUMN_CHECK_FIRST,
+                Cell::wrap(crate::report_export::checks::places_cell(
+                    &fixes.iter().flat_map(|g| &g.checks).collect::<Vec<_>>(),
+                    &task.places,
+                )),
+            )
             .put(v::H_WHAT_TO_DO, Cell::wrap(&task.what_to_do))
             .put(
                 v::H_FIX_LIST,
@@ -2265,6 +2323,7 @@ pub(crate) fn key_terms_diagram_rows(
 pub(super) fn glossary_table(
     internal: bool,
     framework_references: bool,
+    open_checks: bool,
     counts: &crate::report_export::ReportCounts,
 ) -> Table {
     let mut table = Table::new(
@@ -2302,6 +2361,14 @@ pub(super) fn glossary_table(
             Cell::wrap(e.term),
             Cell::wrap(e.meaning),
             Cell::wrap(e.where_you_meet_it),
+        ]);
+    }
+    // Only a package that has an open check speaks of one.
+    if open_checks {
+        table.rows.push(vec![
+            Cell::wrap(checks::COLUMN_CHECK_FIRST),
+            Cell::wrap(checks::GLOSSARY),
+            Cell::wrap([v::ALL_PROBLEMS, v::FIX_PLAN, v::TASKS].join(", ")),
         ]);
     }
     table
@@ -2544,6 +2611,12 @@ pub(super) fn write_start_here(
         }
         ws.write_text(r, 0, v::TASKS_BY_SEVERITY_NOTE)?;
         r += 1;
+        let depend = facts.totals.problems.depend_on_a_check;
+        if depend > 0 {
+            ws.write_text(r, 0, checks::PROBLEMS_THAT_DEPEND)?;
+            ws.write_number(r, 1, depend as f64)?;
+            r += 1;
+        }
         // The hours of all critical work and of everything marked First, as the PDF says them.
         for line in &facts.work_lines {
             ws.write_text(r, 0, line)?;

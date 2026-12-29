@@ -19,10 +19,12 @@
 
 use std::collections::BTreeSet;
 
+use camerata_api_types::checks::wire::{AnswerRecorded, CheckRecorded, ChecksReq};
 use camerata_api_types::decisions::Decision;
 use camerata_api_types::edits::{Edit, EditField, FindingAdded};
 use camerata_api_types::review::{FpReason, PossibleFalsePositive};
 use camerata_api_types::review_view::SiteRow;
+use camerata_ui_core::depends_on_check::answer::CheckStep;
 use camerata_ui_core::edits::anchor::{Leaving, PaneMemory};
 use camerata_ui_core::edits::{
     ack_detail, ack_line, ack_state, added_message, added_outcome, chord_hint, chord_letter,
@@ -73,6 +75,10 @@ pub(crate) enum DetailEvent {
     StaleEdit(String, LineAction),
     /// Reapply or Discard beside a stale decision.
     StaleDecision(LineAction),
+    /// A press on the row's check that writes with no form in between.
+    Check(CheckStep),
+    /// The same events of the form "Depends on a check" on a group: the lane has that one.
+    OfGroup(Box<DetailEvent>),
     /// The undo bar's button.
     Undo,
     /// The Code button (`O`): the lane opens the viewer.
@@ -97,7 +103,10 @@ impl DetailEvent {
     /// A press that writes something about the row in hand with no form in between, among the
     /// events that are the detail's own.
     pub(crate) fn writes_at_once(&self) -> bool {
-        matches!(self, Self::StaleEdit(..) | Self::StaleDecision(_))
+        matches!(
+            self,
+            Self::StaleEdit(..) | Self::StaleDecision(_) | Self::Check(_)
+        )
     }
 }
 
@@ -305,33 +314,7 @@ pub(crate) fn SiteDetailView(
             // second click of a double click must still find in the same place. Its slot is
             // always there (#799): with no bar it holds an invisible one of the same size, so
             // the bar's arrival after a round trip moves nothing under the pointer either.
-            div { class: "site-detail-undo-slot",
-                if let Some(banner) = panel.undo.clone() {
-                    div {
-                        class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
-                        // Only the words are announced; the countdown beside them is not.
-                        span { class: "pane-undo-msg", role: "status", title: "{banner.message}",
-                            "{banner.message}"
-                            if banner.seconds_left.is_none() && !banner.undone {
-                                span { class: "visually-hidden", "Undo no longer available" }
-                            }
-                        }
-                        button {
-                            class: "btn-edit-sm pane-undo-btn",
-                            disabled: banner.seconds_left.is_none(),
-                            onclick: move |_| on_event.call(DetailEvent::Undo),
-                            "{banner.button}"
-                        }
-                        span { class: "pane-undo-left", aria_hidden: "true", "{banner.seconds_left.unwrap_or(0)}s" }
-                    }
-                } else {
-                    div { class: "pane-undo pane-kept", aria_hidden: "true",
-                        span { class: "pane-undo-msg", "data-label": "Undo" }
-                        button { class: "btn-edit-sm pane-undo-btn", tabindex: "-1", "data-label": "Undo" }
-                        span { class: "pane-undo-left", "data-label": "5s" }
-                    }
-                }
-            }
+            undo_slot::UndoSlot { undo: panel.undo.clone(), on_event }
             div { class: "site-detail-head",
                 super::one_table::PaneRuleId { repo: row.repo.clone(), rule_id: row.rule_id.clone() }
                 span { class: "{kind_class}", title: "{kind_tip}", "{kind_label}" }
@@ -596,6 +579,12 @@ pub(crate) fn SiteDetailView(
                     }
                 }
             }
+            if row.check.is_some() {
+                row_check::RowCheckLines { row: row.clone(), on_event }
+            }
+            if let DetailMode::Answer(form) = mode.clone() {
+                row_check::AnswerFormView { form, row: row.clone(), on_event }
+            }
             if let DetailMode::Merge(draft) = mode.clone() {
                 MergeForm { draft, row: row.clone(), ctx: ctx.clone(), on_event }
             }
@@ -639,7 +628,7 @@ pub(crate) fn SiteDetailView(
             }
 
             if let DetailMode::Check(draft) = mode.clone() {
-                check_form::CheckForm { draft: *draft, on_event }
+                check_form::RowCheckForm { draft: *draft, row: row.clone(), on_event }
             }
 
             {children}
@@ -717,13 +706,7 @@ pub(crate) fn SiteDetailView(
             // Under the buttons, so their arrival after a round trip moves nothing a pointer is
             // on (#799): what just happened or what is wrong, and what this decision replaced
             // (#798), the earlier reason in full.
-            if let Some(notice) = panel.notice.clone() {
-                p {
-                    class: if notice.warn { "site-detail-notice warn" } else { "site-detail-notice" },
-                    role: if notice.warn { "alert" } else { "status" },
-                    "{notice.text}"
-                }
-            }
+            undo_slot::NoticeLine { notice: panel.notice.clone() }
             if let Some(text) = replaces {
                 p { class: "site-detail-line site-detail-replaces", "{text}" }
             }
@@ -1662,6 +1645,7 @@ impl DetailCtl {
                 | DetailAction::BeginSplit
                 | DetailAction::BeginEdit(_)
                 | DetailAction::BeginCheck
+                | DetailAction::BeginAnswer
                 | DetailAction::UseNote(_)
         ) {
             notice.set(None);
@@ -1689,6 +1673,7 @@ impl DetailCtl {
             DetailEvent::Commit => self.commit(row, ctx, run_id),
             DetailEvent::StaleEdit(id, action) => self.stale_edit(row, &id, action),
             DetailEvent::StaleDecision(action) => self.stale_decision(row, action, run_id),
+            DetailEvent::Check(step) => self.check_step(row, step),
             DetailEvent::Undo => self.undo_now(),
             DetailEvent::LoadSnippet => self.load_snippet(),
             DetailEvent::Decide(_)
@@ -1698,6 +1683,7 @@ impl DetailCtl {
             | DetailEvent::TickCarried(_)
             | DetailEvent::BackToUnresolved
             | DetailEvent::DebtNow(_)
+            | DetailEvent::OfGroup(_)
             | DetailEvent::GoTo(..) => {}
         }
     }
@@ -1760,9 +1746,9 @@ impl DetailCtl {
                 Err(message) => {
                     // The row's stale decision changed since it was read (a merge over it): the
                     // lane reads the row again so the next try sends what it is now (#798).
-                    // A check writes several records, and any of them may have gone through.
+                    // A check may have been answered or taken back elsewhere meanwhile.
                     if camerata_ui_core::edits::replaces::read_again_after(&message)
-                        || matches!(write, DetailWrite::Check(_))
+                        || matches!(write, DetailWrite::Check(_) | DetailWrite::Answer(_))
                     {
                         this.on_changed.call(());
                     }
@@ -1802,11 +1788,20 @@ impl DetailCtl {
     fn stale_edit(&self, row: &SiteRow, edit_id: &str, action: LineAction) {
         let id = edit_id.to_string();
         let writes = self.api.peek().writes.clone();
-        self.run_line(row, "The earlier edit", async move {
+        self.run_line(row, "The earlier edit", false, async move {
             match action {
                 LineAction::Reapply => reapply_stale_edit(&*writes, &id).await,
                 LineAction::Discard => discard_stale_edit(&*writes, &id).await,
             }
+        });
+    }
+
+    fn check_step(&self, row: &SiteRow, step: CheckStep) {
+        let place = format!("{}:{}", row.path, row.line);
+        let of = row.clone();
+        let writes = self.api.peek().writes.clone();
+        self.run_line(row, &place, true, async move {
+            row_check::run_step(&*writes, &of, step).await
         });
     }
 
@@ -1816,7 +1811,7 @@ impl DetailCtl {
         let row = row.clone();
         let run = run_id.to_string();
         let writes = self.api.peek().writes.clone();
-        self.run_line(of, &place, async move {
+        self.run_line(of, &place, false, async move {
             match action {
                 LineAction::Reapply => reapply_stale_decision(&*writes, &row, &run).await,
                 LineAction::Discard => discard_stale_decision(&*writes, &row).await,
@@ -1828,6 +1823,7 @@ impl DetailCtl {
         &self,
         row: &SiteRow,
         place: &str,
+        of_check: bool,
         write: impl std::future::Future<Output = Result<Outcome, String>> + 'static,
     ) {
         let this = *self;
@@ -1840,7 +1836,15 @@ impl DetailCtl {
             write,
             move |answer| {
                 this.ended(&key);
+                let failed = answer.is_err();
                 this.finish(answer);
+                if of_check && failed {
+                    // It can have stopped half way: the row says so, and what is left to do.
+                    this.on_changed.call(());
+                } else if of_check && !this.is_writing() {
+                    // The button that was pressed is gone, so the table gets the keyboard.
+                    this.on_closed.call(());
+                }
             },
             move |answer| this.left.hear(&place, answer.map(|_| ())),
         );
@@ -1870,7 +1874,7 @@ impl DetailCtl {
         }
     }
 
-    fn undo_now(&self) {
+    pub(crate) fn undo_now(&self) {
         let mut undo = self.undo;
         let Some(entry) = undo.peek().clone() else {
             return;
@@ -1888,6 +1892,7 @@ impl DetailCtl {
         let armed = entry.armed_at_ms;
         let this = *self;
         let writes = self.api.peek().writes.clone();
+        let of_check = matches!(entry.action, UndoAction::Checks(_));
         let write = async move {
             match entry.action {
                 UndoAction::DiscardEdit(id) => {
@@ -1901,8 +1906,9 @@ impl DetailCtl {
                         false => camerata_ui_core::decisions::undo_refused(&e.message),
                     })
                 }
-                UndoAction::TakeBack { decision, edits } => {
-                    check_form::take_back(&*writes, &decision, &edits).await
+                UndoAction::Checks(req) => {
+                    let done = writes.undo_checks(req).await;
+                    done.map(|_| ()).map_err(|e| e.message)
                 }
             }
         };
@@ -1922,6 +1928,10 @@ impl DetailCtl {
                 Err(text) => {
                     let mut notice = this.notice;
                     notice.set(Some(DetailNotice { warn: true, text }));
+                    if of_check {
+                        // As for the steps of a check: the row says what is left to undo.
+                        this.on_changed.call(());
+                    }
                 }
             }
         };
@@ -2103,7 +2113,8 @@ pub(crate) async fn post_rulings(
 pub(crate) enum Posted {
     Edit(Edit),
     Decision(Decision),
-    Check(Box<CheckPosted>),
+    Check(Box<CheckRecorded>),
+    Answer(AnswerRecorded),
     Added(FindingAdded),
     Acked,
 }
@@ -2113,8 +2124,8 @@ impl Posted {
     fn decision(&self) -> Option<&Decision> {
         match self {
             Self::Decision(d) => Some(d),
-            Self::Check(c) => Some(&c.decision),
-            Self::Edit(_) | Self::Added(_) | Self::Acked => None,
+            Self::Check(c) => Some(&c.recorded.decision),
+            Self::Edit(_) | Self::Answer(_) | Self::Added(_) | Self::Acked => None,
         }
     }
 }
@@ -2135,9 +2146,16 @@ pub(crate) async fn run_write(
             .await
             .map(|r| Posted::Decision(r.decision))
             .map_err(|e| e.message),
-        DetailWrite::Check(check) => check_form::write_check(writes, *check)
+        DetailWrite::Check(check) => writes
+            .post_check(check.req)
             .await
-            .map(|done| Posted::Check(Box::new(done))),
+            .map(|done| Posted::Check(Box::new(done)))
+            .map_err(check_form::not_saved),
+        DetailWrite::Answer(answer) => writes
+            .answer_check(answer.req)
+            .await
+            .map(Posted::Answer)
+            .map_err(check_form::not_saved),
         DetailWrite::Add(req) => writes
             .add_finding(req)
             .await
@@ -2179,11 +2197,21 @@ pub(crate) fn after_write(write: &DetailWrite, posted: &Posted) -> Outcome {
         },
         (DetailWrite::Check(check), Posted::Check(posted)) => Outcome {
             undo: Some((
-                UndoAction::TakeBack {
-                    decision: posted.decision.id.clone(),
-                    edits: posted.edits.clone(),
-                },
+                UndoAction::Checks(ChecksReq {
+                    checks: posted.checks.clone(),
+                    answer: false,
+                }),
                 check.done.clone(),
+            )),
+            notice: None,
+        },
+        (DetailWrite::Answer(answer), Posted::Answer(posted)) => Outcome {
+            undo: Some((
+                UndoAction::Checks(ChecksReq {
+                    checks: posted.checks.clone(),
+                    answer: true,
+                }),
+                answer.done.clone(),
             )),
             notice: None,
         },
@@ -2249,6 +2277,9 @@ pub(crate) async fn reapply_stale_decision(
     row: &SiteRow,
     run_id: &str,
 ) -> Result<Outcome, String> {
+    if let Some(check) = &row.stale_check {
+        return row_check::use_again(writes, row, &check.id, run_id).await;
+    }
     let req = reapply_decision_request(row, run_id).ok_or_else(|| {
         "A stale merge cannot be carried over: its target belongs to the earlier run. Discard it and merge again.".to_string()
     })?;
@@ -2286,7 +2317,8 @@ pub(crate) async fn discard_stale_decision(
 
 pub(crate) mod check_form;
 pub(crate) mod code_bridge;
-use check_form::CheckPosted;
+pub(crate) mod row_check;
+pub(crate) mod undo_slot;
 
 #[cfg(test)]
 mod tests;

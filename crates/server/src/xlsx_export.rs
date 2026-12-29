@@ -384,6 +384,10 @@ pub struct FindingRow {
     /// The server's side of a call that does not agree with it (#1776), shown and never counted.
     #[serde(skip_serializing_if = "Option::is_none")]
     compared_with: Option<camerata_api_types::app_server::ComparedWith>,
+    /// What to check before the row's severity is settled, while nobody has. Absent for every other
+    /// row, so a package without an open check has no such key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check: Option<crate::report_export::checks::CheckInFiles>,
     /// How closely the row was reviewed and where it sits in the review tree (design 3B and A5).
     /// On every row of every export.
     #[serde(flatten)]
@@ -1032,6 +1036,10 @@ fn partition_rows_for(
                 &credentials.also_flagged_in(f),
             ),
             compared_with: f.compared_with.clone(),
+            check: reviewed
+                .open_check(f)
+                .filter(|_| crate::report_export::checks::has_a_place(f))
+                .map(|c| crate::report_export::checks::CheckInFiles::of(&c.record.question)),
             facts: facts_index.facts(f),
             escalation_reason: if internal {
                 f.review
@@ -1653,7 +1661,26 @@ enum KindSheet {
     Coverage,
 }
 
+/// A place as a cell prints it.
+pub(crate) fn place_label_of(at: &crate::onboard::SitePlace, with_repo: bool) -> String {
+    subgroups::place_label(at, with_repo)
+}
+
 impl FindingRow {
+    /// The open check of the row.
+    pub(crate) fn check(&self) -> Option<&crate::report_export::checks::CheckInFiles> {
+        self.check.as_ref()
+    }
+
+    pub(crate) fn severity_shown(&self) -> &str {
+        &self.severity
+    }
+
+    /// Every place the row names, its own first.
+    pub(crate) fn found_at(&self) -> &[crate::onboard::SitePlace] {
+        &self.places.at
+    }
+
     /// The row's own fix with its code-span backticks intact: the one written for it, else its
     /// rule's, without what other rules at the place ask for. Empty when it has none.
     fn own_fix_raw(&self) -> &str {
@@ -1747,6 +1774,8 @@ pub(crate) struct CountRow {
     pub kind: CountKind,
     pub tool_preview: bool,
     pub escalated: bool,
+    /// Its severity depends on a check nobody has made yet.
+    pub open_check: bool,
     /// A person read this row (its review level is `personally_reviewed`).
     pub reviewed_in_person: bool,
     /// Nobody decided this row: the package says so in one wording.
@@ -1896,6 +1925,7 @@ pub(crate) fn counting_view(
             },
             tool_preview: r.provenance.starts_with("Preview:"),
             escalated: r.facts.escalated,
+            open_check: r.check.is_some(),
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             undecided: !r.is_fp && vocabulary::is_undecided(&r.disposition_label),
             edited: !r.is_fp && vocabulary::is_edited_not_decided(&r.disposition_label),
@@ -3252,7 +3282,12 @@ pub fn build_workbook_with_counts(
 
     // Every table, in reading order.
     let mut tables: Vec<tables::Table> = vec![
-        sheets::glossary_table(opts.internal, lay.framework_references, report_counts),
+        sheets::glossary_table(
+            opts.internal,
+            lay.framework_references,
+            rows.iter().any(|r| r.check.is_some()),
+            report_counts,
+        ),
         sheets::tasks_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::fix_plan_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::all_problems_table(&lay),

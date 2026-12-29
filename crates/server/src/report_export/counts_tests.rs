@@ -317,6 +317,7 @@ fn row(i: usize, bucket: &'static str, severity: &str, kind: CountKind) -> Count
         ruled_out: false,
         kind,
         tool_preview: false,
+        open_check: false,
         escalated: false,
         reviewed_in_person: false,
         undecided: false,

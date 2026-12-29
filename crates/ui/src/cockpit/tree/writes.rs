@@ -273,18 +273,25 @@ impl PageWrites {
         let mut prompt = self.kept.prompt;
         let same = prompt.peek().as_ref().is_some_and(|p| p.about() == what);
         if same {
-            if let Some(
-                TreePrompt::Batch { error, .. }
-                | TreePrompt::Summary { error, .. }
-                | TreePrompt::Why { error, .. }
-                | TreePrompt::Severity {
-                    form: Some(SeverityForm { error, .. }),
-                    ..
-                }
-                | TreePrompt::Site { error, .. },
-            ) = prompt.write().as_mut()
-            {
-                *error = Some(message.to_string());
+            match prompt.write().as_mut() {
+                Some(
+                    TreePrompt::Batch { error, .. }
+                    | TreePrompt::Summary { error, .. }
+                    | TreePrompt::Why { error, .. }
+                    | TreePrompt::Severity {
+                        form: Some(SeverityForm { error, .. }),
+                        ..
+                    }
+                    | TreePrompt::Site { error, .. },
+                ) => *error = Some(message.to_string()),
+                Some(TreePrompt::Check { draft, .. }) => draft.error = Some(message.to_string()),
+                Some(
+                    TreePrompt::PickEdit { .. }
+                    | TreePrompt::Severity { form: None, .. }
+                    | TreePrompt::Planning { .. }
+                    | TreePrompt::PlanFailed { .. },
+                )
+                | None => {}
             }
         }
         same

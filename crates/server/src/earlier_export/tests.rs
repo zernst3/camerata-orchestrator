@@ -1,6 +1,10 @@
 //! The as-then filters read each record's own stamps and nothing else.
 
+use camerata_api_types::checks::record::AnswerGiven;
+use camerata_api_types::checks::CheckResult;
+
 use super::AsOf;
+use crate::checks::tests::a_check;
 use crate::edits::AddedFinding;
 use crate::onboard::Finding;
 use camerata_api_types::decisions::{Decision, DecisionState, Scope};
@@ -105,6 +109,43 @@ fn an_edit_discarded_after_the_cutoff_still_applied_and_one_made_after_it_did_no
         ["before", "discarded-later"]
     );
     assert!(kept.iter().all(Edit::is_active));
+}
+
+#[test]
+fn a_check_stands_as_it_did_at_the_cutoff_with_the_answers_given_by_then() {
+    let at = as_of("2026-12-02T10:00:00Z");
+    let given = |at: &str, taken_back_at: Option<&str>| AnswerGiven {
+        answer: "Yes".to_string(),
+        result: CheckResult::High,
+        said_by: "the team".to_string(),
+        note: String::new(),
+        by: "reviewer".to_string(),
+        at: at.to_string(),
+        run_id: String::new(),
+        parts: None,
+        undo_begun_at: None,
+        taken_back_at: taken_back_at.map(str::to_string),
+    };
+    let mut undone_later = a_check("k1", "2026-12-01T10:00:00Z");
+    undone_later.taken_back_at = Some("2026-12-05T10:00:00Z".to_string());
+    undone_later.answers_given = vec![
+        given("2026-12-01T11:00:00Z", Some("2026-12-04T10:00:00Z")),
+        given("2026-12-04T11:00:00Z", None),
+    ];
+    let mut undone_before = a_check("k2", "2026-12-01T10:00:00Z");
+    undone_before.taken_back_at = Some("2026-12-01T12:00:00Z".to_string());
+    let after = a_check("k3", "2026-12-03T10:00:00Z");
+    let kept = at
+        .checks(vec![undone_later, undone_before, after])
+        .expect("readable");
+    let keys: Vec<(&str, bool)> = kept
+        .iter()
+        .map(|c| (c.key.as_str(), c.is_active()))
+        .collect();
+    assert_eq!(keys, [("k1", true), ("k2", false)]);
+    let answer = kept[0].answer().expect("the answer that stood then");
+    assert_eq!(answer.at, "2026-12-01T11:00:00Z");
+    assert!(at.checks(vec![a_check("k4", "yesterday")]).is_err());
 }
 
 #[test]

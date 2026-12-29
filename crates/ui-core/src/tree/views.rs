@@ -102,15 +102,18 @@ pub enum Chip {
     Outlier,
     PossibleDuplicate,
     PossibleFalsePositive,
+    /// The severity depends on a check nobody has made yet.
+    CheckOpen,
 }
 
 impl Chip {
-    pub const ALL: [Chip; 5] = [
+    pub const ALL: [Chip; 6] = [
         Self::Escalated,
         Self::Candidate,
         Self::Outlier,
         Self::PossibleDuplicate,
         Self::PossibleFalsePositive,
+        Self::CheckOpen,
     ];
 
     pub fn label(self) -> &'static str {
@@ -120,6 +123,7 @@ impl Chip {
             Self::Outlier => "Outliers",
             Self::PossibleDuplicate => "Possible duplicates",
             Self::PossibleFalsePositive => "Possible false positives",
+            Self::CheckOpen => "Check open",
         }
     }
 
@@ -130,6 +134,7 @@ impl Chip {
             Self::Outlier => "outlier",
             Self::PossibleDuplicate => "duplicate",
             Self::PossibleFalsePositive => "false-positive",
+            Self::CheckOpen => "check-open",
         }
     }
 
@@ -140,6 +145,7 @@ impl Chip {
             Self::Outlier => Marker::Outlier,
             Self::PossibleDuplicate => Marker::PossibleDuplicate,
             Self::PossibleFalsePositive => Marker::PossibleFalsePositive,
+            Self::CheckOpen => Marker::CheckOpen,
         }
     }
 
@@ -192,6 +198,14 @@ impl ViewState {
         Self {
             surface: self.surface,
             ..Self::default()
+        }
+    }
+
+    /// The view of the rows with an open check, over the same rows.
+    pub fn open_checks(&self) -> Self {
+        Self {
+            chips: BTreeSet::from([Chip::CheckOpen]),
+            ..self.cleared()
         }
     }
 

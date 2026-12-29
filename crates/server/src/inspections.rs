@@ -855,6 +855,18 @@ fn unique_id(entry: &InspectionEntry, existing: &[InspectionEntry]) -> String {
     }
 }
 
+/// When the inspection of the entry id `id` started, read from the id itself: it stays known when the
+/// entry is no longer kept. `None` for an id that carries no such moment.
+pub(crate) fn started_of(id: &str) -> Option<String> {
+    let digits = id.strip_prefix("insp-")?.rsplit('-').nth(1)?;
+    let moment = chrono::NaiveDateTime::parse_from_str(digits.get(..14)?, "%Y%m%d%H%M%S").ok()?;
+    Some(
+        moment
+            .and_utc()
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    )
+}
+
 mod rule_snapshots;
 mod settled_severities;
 mod stopped;

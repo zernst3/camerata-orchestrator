@@ -188,11 +188,26 @@ A place below the line is not left unchecked. The engine checked it against the 
 - The reviewer's working notes, the group reviewer's reasons and ranks, the escalation budget, the time spent on review and any cost figure. These are the operator's and are left out of every client file.
 - Problems the engine or the reviewer ruled out, apart from a count and the Ruled out sheet that gives the reason for each.
 
+## Problems that depend on a check
+
+Some problems can't be rated from the code around them. The reviewer then writes down what to check, how to check it and what each answer means. Such a problem is confirmed and counts once, at the severity shown, in every total. The package says it in these places:
+
+- **All problems** has the columns Check first (the question and how to check it) and What the answer changes (a line for each answer). Decision so far says "Confirmed, depends on a check".
+- **Start here** has the line "Problems that depend on a check" with their number.
+- **Fix plan** and **Tasks** have the column Check first, for example "2 of 14 places depend on a check".
+- **Tickets:** the description opens with "Check this first:", the question, what each answer means and "Until this is checked, we rate it" with the severity. If only some places of the ticket depend on it, they are named above it.
+- **The PDF** has a line under such a problem in the executive summary and lists up to ten checks under the next steps.
+- **`json/inspection.json`** has a `check` on the row, with `question`, `how_to_check` and `answers`. Each answer has a `result`: `critical`, `high`, `medium`, `low` or `no_problem`. `counts.problems.depend_on_a_check` is their number.
+
+Once the answer is in, the problem is an ordinary one again. Why the severity changed says "Checked:" and the answer. If the answer was that there is no problem, the row is on the sheet Ruled out with the question and the answer as its reason. Who answered and the reviewer's note are in no file. A package in which nothing depends on a check has none of these columns, lines and keys.
+
 ## What changed in the layout
 
 Tasks became the top level of the package. The ticket file has one ticket for each Task where it had one for each fix, and its Fix id column is now two columns, Task id and Fix ids. The workbook has a Tasks sheet before the Fix plan, the PDF's "The other fixes" section is the Tasks section and a Key terms page follows the executive summary. `json/inspection.json` has a `tasks` list and its `counts` object a `tasks` entry. The manifest states the new schema versions: `inspection/1.1` for `json/inspection.json` (the list and the counts were added) and `tickets/2.0` for `csv/tickets.csv` (its columns changed). The other files stay at 1.0. Packages exported before this change no longer pass `camerata release-gate`, because the gate holds every one of these to the others.
 
 The whole inspection moved from `findings.json` at the top level to `json/inspection.json`, and `decisions.json` moved to `json/decisions.json`. Every JSON file is now in `json/`, and only `manifest.json` and `README.txt` stay at the top level beside the PDF and the workbook. The manifest lists `json/inspection.json` with the schema version `inspection/1.0` (it was `findings/1.0`). Packages exported before this change no longer pass `camerata release-gate`, because the gate looks for the files at their new paths.
+
+Two keys were added to `json/inspection.json`, and nothing was removed: `check` on a row and `counts.problems.depend_on_a_check` (see "Problems that depend on a check"). Its schema version is now `inspection/1.2`. The other files keep their versions.
 
 Two keys were added to `json/inspection.json`, and nothing was removed: `dependency_files_checked` names the dependency files that were checked, which only the PDF and the workbook did before, and `counts.review.edited_not_decided` counts the rows a reviewer edited and did not decide. A package without checked dependency files has no `dependency_files_checked`.
 

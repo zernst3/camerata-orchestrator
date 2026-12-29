@@ -304,6 +304,18 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                 label: "candidate".to_string(),
                 tip: marker_sentence(Marker::Candidate).to_string(),
             },
+            Marker::CheckOpen => Chip {
+                class: "mark-check",
+                label: "Check open".to_string(),
+                tip: match &row.check {
+                    Some(c) => format!(
+                        "{}\n{}",
+                        marker_sentence(Marker::CheckOpen),
+                        c.question.what_and_how()
+                    ),
+                    None => marker_sentence(Marker::CheckOpen).to_string(),
+                },
+            },
             Marker::Outlier => {
                 let reason = row.stage2.as_ref().and_then(|s| s.outlier_reason);
                 Chip {

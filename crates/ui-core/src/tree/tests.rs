@@ -187,6 +187,7 @@ fn every_marker_has_its_chip_class_from_the_spec_table() {
         (Marker::PossibleFalsePositive, "mark-fp"),
         (Marker::Escalated, "mark-esc"),
         (Marker::Candidate, "mark-cand"),
+        (Marker::CheckOpen, "mark-check"),
         (Marker::OverBudget, "mark-over"),
         (Marker::Outlier, "mark-outlier"),
         (Marker::NewSinceDecision, "mark-new"),

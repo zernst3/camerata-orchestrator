@@ -2366,18 +2366,18 @@ check**. A form opens, already filled in and marked "Proposed, please read":
   input is still a fault.").
 - **Counts until somebody has checked.** The highest severity of the answers, unless you pick another.
 
-**Save** (Ctrl or Cmd with Enter) does three things in one step. It writes the check below the Detail
-("Check this first: ..."), it sets the severity that counts and it marks this row **Confirmed**. One
-**Undo** takes back all three. If a part can't be saved, the parts before it are taken back and the
-form says why. The form refuses an empty part, fewer than two answers, answers that all lead to the
-same result and a word such as "certified", which the client's files never say. Other rules at the same
-place keep their own decisions. Press **D** again to change the check: the form opens with the one the
-row has, and what you save takes its place. If you changed that paragraph by hand in the Detail, the
-form may open with a proposal instead.
+**Save** (Ctrl or Cmd with Enter) does three things in one step. It keeps the check, it sets the
+severity that counts and it marks this row **Confirmed**. One **Undo** takes back all three. If a part
+can't be saved, the form says why. The form refuses an empty part, fewer than two answers, answers that
+all lead to the same result and a word such as "certified", which the client's files never say. Other
+rules at the same place keep their own decisions. Press **D** again to change the open check: the form
+opens with it, and the new one takes its place.
 
-If the review service stops answering during a Save, the app reads the row's edits again and takes
-back what this Save had stored. If that isn't possible either, the form says that a part may be saved
-and asks you to look at the edits of the row.
+If the review service gives no answer to a Save, the form says that the check may be saved. The row
+is read again and shows its check if it has one.
+
+A check that was saved as text in the Detail, with an earlier version, opens in the form too. Saving
+it keeps it as a check, and the form asks you to take the old text out of the Detail.
 
 You can go on to the next row while a Save runs. What you have open there stays as it is when the Save
 ends. If the Save is refused, an error message over the page names the place and says why. It stays until
@@ -2387,9 +2387,45 @@ The button is off on a row that is merged or thrown out. It is also off on a row
 than being critical, high or unsure, for example when the quoted code was not found. Its hover text
 says which. Such a row needs that settled first.
 
-The client reads the check in the finding's text: in the workbook's **More detail** and in the file
-for tools. The tickets print the text of the whole Fix, so the check is not on them yet. **Why the
-severity changed** says "The severity depends on a check." when Save changed the severity.
+**On a rule group.** Press **D** with the group in hand, or its button **Depends on a check**. One
+question then covers every row the group decision would cover, and the form says how many that is and
+which rows stay out. They are the same ones as for **Confirm all**. If the rows have different
+severities, the form says so ("3 high, 5 medium") and starts with **Keep each row's own severity**. One
+**Undo** takes back all of it.
+
+**While a check is open.** The row shows its severity, Confirmed and the mark **Check open**. The filter
+**Check open** above the table shows only these rows: that is your list for the day the client replies.
+The pane shows the question, what each answer means and the severity until then. Two buttons stand
+there: **Record the answer** and **Undo the check**. Any later decision on the row closes the check, one
+you make in an older version of the app too.
+
+**When the answer comes in.** Press **Record the answer**. Pick the answer, write who said it and add a
+note if you like. The name and the note stay in the app. If the question was written for a group, the
+answer goes to all of its rows that are still open; you can limit it to this row. Then:
+
+- An answer with a severity sets it. **Why the severity changed** says "Checked:" and the answer.
+- "No problem" rules the finding out. The client finds it on the sheet **Ruled out**, with the question
+  and the answer as the reason.
+- If something else came out, cancel the form and decide the row as usual.
+
+**Undo the answer** opens the check again.
+
+**A check that was cut short.** If the app stops in the middle of a save, the row says **Check cut
+short** and what is missing, and nothing is exported until you press **Finish it** or **Undo it**. An
+undo that stops half way says so too. A part is gone by then, so the row offers only **Undo it**, which
+takes back the rest.
+
+**What the client reads.** An open check never holds the export. Above **Export product** a line says
+how many findings go out with one, and **Show them in the table** lists them. The severity you chose
+counts everywhere, once. The workbook has the columns **Check first** and **What the answer changes**,
+**Start here** counts the problems that depend on a check, the tickets open with the check and the PDF
+lists the checks under its next steps. `docs/CLIENT_PACKAGE.md` has the details. A package without an
+open check has none of this.
+
+**In the next inspection.** An open check and an answer stay with their row as decisions do. If the code
+changed, the decision is offered again: **Reapply** brings the check over too. An answer from an
+earlier inspection says so on the row, because what it rests on may be in another file. Checks belong to
+the project: a run you import again keeps them, and deleting the project deletes them.
 
 **The undo bar.** After an edit, a merge or a **Reapply**, a bar at the very top of the pane, above
 the site's header line, says what was done, with an undo button for five seconds. When the five
@@ -2742,6 +2778,7 @@ same sentences.
 | Stage 2, empty cell | `(empty)` | The second AI reviewer left no remark in this column or did not read the row, so judge it by the rest of the row and the code. |
 | Stage 2, empty cell | `(empty, another severity in the detail)` | The second AI reviewer gave another severity than the first AI reviewer, so open the row and compare the two ratings. |
 | Marker | `held` | This row stops the export, so decide it before you make the package. |
+| Marker | `Check open` | How severe this row is depends on a check nobody has made yet, so make it and write the answer here. |
 | Marker | `Possible false positive` | There is a reason to doubt this row, so check that it is real before you confirm it. |
 | Marker | `ESC` | This row is on the list of rows a person should look at, so decide the rows with this mark first. |
 | Marker | `candidate` | This row is worth a look but the list of rows to look at was full without it, so take it after those. |
@@ -2759,6 +2796,7 @@ same sentences.
 | Why a row is held | `evidence unverified` | The quoted code was not found near this line, so open the file and decide if the problem is there. |
 | Why a row is held | `put back after the engine threw it out, no decision` | You put this row back after the engine threw it out, so now decide it. |
 | Why a row is held | `split out of a ruled-out problem, no decision` | This row was split from a problem you ruled out, so it needs a decision of its own. |
+| Why a row is held | `a part of its check is missing` | The check of this row was saved or taken back only in part, so open the row and finish it. |
 | Why a row is held | `merged with no decision record` | This row is merged into another but nobody gave a reason, so confirm the merge or undo it. |
 | Why a row is held | `Engine Check said No, no correction yet` | You said No to this row in the Engine Check, so correct it or decide it. |
 | Why a row is held | `critical, no decision` | This row is critical and has no decision yet, so decide it before you export. |

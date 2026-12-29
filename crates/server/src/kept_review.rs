@@ -10,7 +10,7 @@
 //! kept review is served only while everything it was built from is as it was, and that is asked on
 //! EVERY read ([`Key`]):
 //!
-//! - the inspections, decisions, edits, Engine Check verdicts and the holds the export re-check
+//! - the inspections, decisions, edits, checks, Engine Check verdicts and the holds the export re-check
 //!   recorded (#559), each by the [`Stamp`] its store gives itself whenever it is opened for change ([`crate::stamped`]). No write path has to
 //!   remember to say so, one added later included;
 //! - the project's review settings and models, by value;
@@ -74,6 +74,7 @@ struct Key {
     inspections: Stamp,
     decisions: Stamp,
     edits: Stamp,
+    checks: Stamp,
     engine_check: Stamp,
     /// The holds the export re-check recorded: an export that finds one changes the review.
     recheck_holds: Stamp,
@@ -376,10 +377,11 @@ fn members<'a>(
 fn key_now(state: &AppState, id: &str, inspection: &str) -> Option<(Key, Option<Arc<RuleSet>>)> {
     // The stamps first: whatever changes after this line is not in the key, so the next read
     // builds again.
-    let (inspections, decisions, edits, engine_check, recheck_holds) = (
+    let (inspections, decisions, edits, checks, engine_check, recheck_holds) = (
         state.inspections.stamp(),
         state.decisions.stamp(),
         state.edits.stamp(),
+        state.checks.stamp(),
         state.engine_check.stamp(),
         state.recheck_holds.stamp(),
     );
@@ -391,6 +393,7 @@ fn key_now(state: &AppState, id: &str, inspection: &str) -> Option<(Key, Option<
         inspections,
         decisions,
         edits,
+        checks,
         engine_check,
         recheck_holds,
         engine_check_file: state.engine_check.file_now(id),

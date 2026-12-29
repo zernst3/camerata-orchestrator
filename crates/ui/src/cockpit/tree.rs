@@ -32,8 +32,10 @@ use std::rc::Rc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, SITES_PAGE_SIZE};
 use camerata_ui_core::decide_now::{MayDecide, NEXT_ROW_JUST_CAME};
+use camerata_ui_core::depends_on_check::CheckDraft;
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
+use camerata_ui_core::edits::DetailAction;
 use camerata_ui_core::palette::PaletteAction;
 use camerata_ui_core::tree::after_decision::GroupSent;
 use camerata_ui_core::tree::batch::{
@@ -62,6 +64,7 @@ use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
 use camerata_ui::review_source::ReviewSourceError;
+use group_check::GroupPress;
 use group_severity::{GroupSeverity, GroupSeverityForm, SetTogether, SeverityAsk, GROUP_SEVERITY};
 
 /// The DOM id of the tree's focusable region. Tabbing into it arms the keys.
@@ -113,6 +116,14 @@ pub(crate) enum TreePrompt {
         /// (#333); `None` for every other batch.
         ruling: Option<camerata_ui_core::tree::place::RulingChoice>,
     },
+    /// "Depends on a check" for the rows of the plan.
+    Check {
+        node: String,
+        plan: Box<BatchPlan>,
+        draft: Box<CheckDraft>,
+        /// The form as it opened: what differs from it was typed.
+        opened: Box<CheckDraft>,
+    },
     /// The sites could not be read, so there is no plan.
     PlanFailed { node: String, message: String },
     /// Editing a node's summary.
@@ -154,6 +165,7 @@ impl TreePrompt {
         match self {
             Self::Planning { node, .. }
             | Self::Batch { node, .. }
+            | Self::Check { node, .. }
             | Self::PlanFailed { node, .. }
             | Self::Summary { node, .. }
             | Self::Why { node, .. }
@@ -195,6 +207,7 @@ impl TreePrompt {
             Self::Planning { .. } | Self::PlanFailed { .. } | Self::PickEdit { .. } => true,
             Self::Severity { form, .. } => form.as_ref().is_none_or(|f| f.is_untouched()),
             Self::Batch { reason, .. } | Self::Site { reason, .. } => reason.trim().is_empty(),
+            Self::Check { draft, opened, .. } => draft == opened,
             Self::Summary {
                 node, text, reason, ..
             } => {
@@ -545,6 +558,7 @@ pub(crate) fn TreeScreen(
                         on_cancel: on_prompt_cancel,
                         on_scope: on_prompt_scope,
                         on_severity,
+                        on_check: on_detail,
                     }
                 }
                 if let Some(pane) = side_pane {
@@ -568,6 +582,7 @@ pub(crate) fn TreeScreen(
                         on_apply_kept,
                         outliers,
                         on_goto,
+                        on_check: on_detail,
                     }
                 } else if let Some((node, row)) = focused_site {
                     {
@@ -613,8 +628,11 @@ pub(crate) fn TreeScreen(
                             }
                         }
                     }
-                } else if !index.is_empty() {
-                    p { class: "pane-empty", "Select a node or a site." }
+                } else {
+                    super::site_detail::undo_slot::AfterTheRow { panel: detail.clone(), on_event: on_detail }
+                    if !index.is_empty() {
+                        p { class: "pane-empty", "Select a node or a site." }
+                    }
                 }
             }
         }
@@ -676,6 +694,9 @@ fn NodeSide(
     outliers: Vec<camerata_ui_core::tree::table::OutlierLink>,
     #[props(default)] on_goto: Callback<(String, String, String)>,
     #[props(default)] on_severity: Callback<SeverityAsk>,
+    /// The button and the form "Depends on a check".
+    #[props(default)]
+    on_check: Callback<DetailEvent>,
     /// The critical, high and unsure rows "Apply to them too" would decide again.
     #[props(default)]
     kept_major: Vec<unshown::MajorRow>,
@@ -810,6 +831,7 @@ fn NodeSide(
                     onclick: move |_| on_severity.call(SeverityAsk::Open),
                     "Severity, all"
                 }
+                group_check::GroupCheckButton { node: node.id.clone(), allowed, blocked: blocked.to_string(), on_event: on_check }
                 if allowed && (c.outliers > 0 || c.held > 0) {
                     span { class: "node-actions-note",
                         "{batch_note(c.outliers, c.held)}"
@@ -825,6 +847,7 @@ fn NodeSide(
                     on_commit: on_prompt_commit,
                     on_cancel: on_prompt_cancel,
                     on_severity,
+                    on_check,
                 }
             }
             div { class: "node-facts",
@@ -1069,6 +1092,9 @@ fn TreePromptView(
     #[props(default)]
     on_scope: Callback<bool>,
     #[props(default)] on_severity: Callback<SeverityAsk>,
+    /// An event of the form "Depends on a check".
+    #[props(default)]
+    on_check: Callback<DetailEvent>,
 ) -> Element {
     let on_commit = super::decide_guard::use_commit_once_seen(prompt.plan(), on_commit);
     match prompt {
@@ -1077,6 +1103,9 @@ fn TreePromptView(
         },
         TreePrompt::Severity { form, .. } => rsx! {
             GroupSeverityForm { node_label, form, on_severity, on_reason, on_commit, on_cancel }
+        },
+        TreePrompt::Check { plan, draft, .. } => rsx! {
+            group_check::GroupCheckForm { draft: *draft, plan: *plan, on_event: on_check }
         },
         TreePrompt::Planning { read, total, .. } => rsx! {
             div { class: "queue-reason-prompt",
@@ -1915,6 +1944,11 @@ pub(crate) fn TreeHost(
                         show_mark.call(());
                     }
                     Door::EngineCard { .. } => {}
+                    Door::OpenChecks => {
+                        let view = state.peek().view.open_checks();
+                        state.write().set_view(view);
+                        show_mark.call(());
+                    }
                     Door::Site {
                         key,
                         rule_id,
@@ -2201,11 +2235,12 @@ pub(crate) fn TreeHost(
     // the prompt with its sentence.
     let open_batch = use_callback({
         let api = api.clone();
-        move |(_, node, st, now): (MayDecide, String, TriageState, bool)| {
+        move |(_, node, press): (MayDecide, String, GroupPress)| {
+            let st = press.state();
             let Some(decision) = decision_state_for(st) else {
                 return;
             };
-            let decision = if now {
+            let decision = if press == GroupPress::DebtNow {
                 camerata_api_types::decisions::DecisionState::TechDebtNow
             } else {
                 decision
@@ -2214,8 +2249,9 @@ pub(crate) fn TreeHost(
             let Some(view) = idx.node(&node).cloned() else {
                 return;
             };
-            if !batch_allowed(&view) {
-                if let Some(why) = batch_blocked_reason(&view) {
+            let why_not = press.refused_on(&node);
+            if why_not.is_some() || !batch_allowed(&view) {
+                if let Some(why) = why_not.or_else(|| batch_blocked_reason(&view)) {
                     toast.call((crate::toast::ToastKind::Info, why.to_string()));
                 }
                 return;
@@ -2286,19 +2322,12 @@ pub(crate) fn TreeHost(
                             toast.call((crate::toast::ToastKind::Info, line));
                             return;
                         }
-                        Ok(plan)
+                        Ok((plan, rows))
                     }
                     Err(message) => Err(message),
                 };
                 match planned {
-                    Ok(plan) => prompt.set(Some(TreePrompt::Batch {
-                        node,
-                        state: st,
-                        plan,
-                        reason: String::new(),
-                        error: None,
-                        ruling: None,
-                    })),
+                    Ok((plan, rows)) => prompt.set(Some(press.prompt(node, plan, &rows))),
                     Err(message) => prompt.set(Some(TreePrompt::PlanFailed { node, message })),
                 }
             });
@@ -2557,6 +2586,13 @@ pub(crate) fn TreeHost(
                         }
                     });
                 }
+                Some(TreePrompt::Check { node, .. }) => group_check::save(
+                    &api,
+                    &page_writes,
+                    place_label(&drawn.peek(), &node),
+                    &run_id(),
+                    epoch,
+                ),
                 Some(TreePrompt::Summary {
                     node, text, reason, ..
                 }) => {
@@ -2671,10 +2707,10 @@ pub(crate) fn TreeHost(
             decide_site.call((yes, node, key, st, String::new()));
         }
     });
-    // The same for the group in hand; `now` is tech debt to resolve now.
-    let batch_in_hand = use_callback(move |(st, now): (TriageState, bool)| {
+    // The same for the group in hand.
+    let batch_in_hand = use_callback(move |press: GroupPress| {
         if let (Some(yes), Some(id)) = (may_decide.call(()), group_in_hand.call(())) {
-            open_batch.call((yes, id, st, now));
+            open_batch.call((yes, id, press));
         }
     });
 
@@ -2742,7 +2778,8 @@ pub(crate) fn TreeHost(
                     }
                 }
             }
-            TreeCommand::BatchPrompt(st) => batch_in_hand.call((st, false)),
+            TreeCommand::BatchPrompt(st) => batch_in_hand.call(GroupPress::Decide(st)),
+            TreeCommand::GroupCheck => batch_in_hand.call(GroupPress::Check),
             TreeCommand::Site(PaneCommand::Dispose(st) | PaneCommand::PromptFor(st)) => {
                 decide_in_hand.call(st);
             }
@@ -3484,8 +3521,8 @@ pub(crate) fn TreeHost(
                 fetch.call(requests);
             },
             on_retry: move |()| reload_tree.call(()),
-            on_batch: move |st: TriageState| batch_in_hand.call((st, false)),
-            on_batch_now: move |()| batch_in_hand.call((TriageState::TechDebt, true)),
+            on_batch: move |st: TriageState| batch_in_hand.call(GroupPress::Decide(st)),
+            on_batch_now: move |()| batch_in_hand.call(GroupPress::DebtNow),
             on_severity,
             on_group_unresolved: move |id: String| {
                 super::viewer::focus_element_in_place(TREE_REGION_ID);
@@ -3533,6 +3570,19 @@ pub(crate) fn TreeHost(
                     if let (Some(yes), Some((row, _))) = (may_decide.call(()), cursor_site()) {
                         debt_when.call((yes, row, now));
                     }
+                }
+                DetailEvent::OfGroup(event) => {
+                    drop_the_jump.call(());
+                    if *event == DetailEvent::Form(DetailAction::BeginCheck) {
+                        batch_in_hand.call(GroupPress::Check);
+                    } else if group_check::handle(&event, prompt) {
+                        commit.call(());
+                    }
+                }
+                // It needs no row in hand: the write may have taken the row out of the table.
+                DetailEvent::Undo => {
+                    drop_the_jump.call(());
+                    detail.undo_now();
                 }
                 other => {
                     // A form of the pane: the jump would close it with what is typed in it.
@@ -3845,6 +3895,18 @@ pub(crate) async fn revoke_undo(
     writes: &dyn camerata_ui::review_io::ReviewWrites,
     entry: &camerata_ui_core::tree::batch::TreeUndo,
 ) -> Result<Vec<camerata_api_types::decisions::RowNow>, UndoFailure> {
+    if !entry.checks.is_empty() {
+        let checks = camerata_api_types::checks::wire::ChecksReq {
+            checks: entry.checks.clone(),
+            answer: false,
+        };
+        let done = writes.undo_checks(checks).await;
+        return done.map(|_| Vec::new()).map_err(|e| UndoFailure {
+            unanswered: e.outcome_unknown(),
+            message: e.message,
+            left: Vec::new(),
+        });
+    }
     let mut since = writes
         .revoke_decision(&entry.decision_id)
         .await
@@ -3996,6 +4058,7 @@ fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
 }
 
 mod door;
+mod group_check;
 pub(crate) mod group_severity;
 mod page;
 mod reader;

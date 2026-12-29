@@ -70,7 +70,7 @@ pub(super) fn status_of(e: &EditStoreError) -> StatusCode {
     }
 }
 
-fn store_refusal(e: &EditStoreError) -> Response {
+pub(crate) fn store_refusal(e: &EditStoreError) -> Response {
     refusal(status_of(e), e.code(), e.to_string())
 }
 
@@ -108,6 +108,9 @@ fn guard(state: &AppState, id: &str) -> Result<(), Response> {
     }
     if state.decisions.is_corrupt(id) {
         return Err(crate::decisions::routes::corrupt_response());
+    }
+    if state.checks.is_corrupt(id) {
+        return Err(crate::checks::routes::corrupt_response());
     }
     Ok(())
 }
@@ -185,7 +188,8 @@ pub(super) fn overlay_with(
         state
             .engine_check
             .evidence_for(id, inspection, state.edits.active(id)),
-    );
+    )
+    .with_checks(&state.checks.list(id));
     // The holds the export re-check recorded, so the screen shows what the export refuses. They
     // are the latest inspection's: an earlier one is shown without them.
     let latest = state.inspections.named(id, None);
@@ -199,7 +203,7 @@ pub(super) fn overlay_with(
 
 /// The row with `key` in the latest inspection as the engine sealed it (the fingerprint an edit
 /// is made against is the sealed row's), and the same row with the overlay applied.
-pub(super) fn rows_of<'a>(
+pub(crate) fn rows_of<'a>(
     sealed: &'a SealedReport,
     reviewed: &'a ReviewedReport,
     key: &str,
@@ -218,7 +222,7 @@ pub(super) fn rows_of<'a>(
     Some((sealed_row, reviewed_row))
 }
 
-pub(super) fn draft_for(
+pub(crate) fn draft_for(
     sealed_row: &Finding,
     reviewed_row: &Finding,
     field: EditField,

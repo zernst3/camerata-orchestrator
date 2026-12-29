@@ -113,6 +113,9 @@ fn guard(state: &AppState, id: &str) -> Result<crate::project::Project, Response
     if state.edits.is_corrupt(id) {
         return Err(crate::edits::routes::corrupt_response());
     }
+    if state.checks.is_corrupt(id) {
+        return Err(crate::checks::routes::corrupt_response());
+    }
     if state.engine_check.is_corrupt(id) {
         return Err(refusal(
             StatusCode::SERVICE_UNAVAILABLE,

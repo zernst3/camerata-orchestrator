@@ -50,6 +50,8 @@ pub enum TreeCommand {
     EditSummary,
     /// `E` then `S` on a node: one severity for its rows.
     GroupSeverity,
+    /// `D` on a node: "Depends on a check" for the rows of the group.
+    GroupCheck,
     /// `O` on a site: the code viewer.
     OpenCode,
     /// `B` on a node or site: the stacked view of its sub-group.
@@ -67,7 +69,7 @@ impl TreeCommand {
     /// does that twice.
     pub fn decides(&self) -> bool {
         match self {
-            Self::BatchPrompt(_) | Self::RowLeft | Self::TickOutlier => true,
+            Self::BatchPrompt(_) | Self::GroupCheck | Self::RowLeft | Self::TickOutlier => true,
             Self::Site(c) => matches!(c, PaneCommand::Dispose(_) | PaneCommand::PromptFor(_)),
             _ => false,
         }
@@ -125,6 +127,7 @@ pub fn tree_command(
     }
     match (key.to_ascii_lowercase().as_str(), at) {
         ("e", CursorKind::Node) => Some(TreeCommand::EditGroup),
+        ("d", CursorKind::Node) => Some(TreeCommand::GroupCheck),
         ("e" | "m" | "a" | "u" | "d", CursorKind::Site | CursorKind::OutlierSite) => {
             crate::edits::detail_key(key).map(TreeCommand::Detail)
         }
@@ -495,9 +498,12 @@ mod tests {
     #[test]
     fn the_detail_keys_belong_to_a_site_and_a_node_keeps_its_own_edits() {
         let on = |key, at| press(PaneFocus::Cursor, key, at);
-        // On a node `E` is for the group's own texts and severity; merge, add and split are a site's.
+        // On a node `E` is for the group's own texts and severity and `D` is one check for its rows;
+        // merge, add and split are a site's.
         assert_eq!(on("e", CursorKind::Node), Some(TreeCommand::EditGroup));
-        for key in ["m", "a", "u", "d"] {
+        assert_eq!(on("d", CursorKind::Node), Some(TreeCommand::GroupCheck));
+        assert_eq!(on("d", CursorKind::None), None);
+        for key in ["m", "a", "u"] {
             assert_eq!(on(key, CursorKind::Node), None, "{key}");
             assert_eq!(on(key, CursorKind::None), None, "{key}");
         }
