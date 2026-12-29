@@ -53,6 +53,7 @@ pub mod auto_fire;
 pub mod body_limit;
 mod chat_cache;
 mod chat_finding;
+mod chat_lookup;
 mod chat_review_context;
 pub mod checkpoint;
 pub mod choice_rules;
@@ -2419,6 +2420,11 @@ fn router_listening_on(
         .route(
             "/api/projects/:id/chat/finding",
             get(chat_finding::finding_route),
+        )
+        // Find a name or open a piece of a file for the chat, at the commit the finding was seen in.
+        .route(
+            "/api/projects/:id/chat/look-up",
+            post(chat_lookup::look_up_route),
         )
         // ── Feature flags ─────────────────────────────────────────────────────
         .route("/api/feature-flags", get(get_feature_flags))

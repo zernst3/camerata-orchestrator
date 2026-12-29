@@ -136,6 +136,26 @@ pub(super) fn PlaceViewer(
     }
 }
 
+/// The place viewer for the chat, which stands outside the cockpit.
+#[component]
+pub(crate) fn CodePlaceViewer(
+    repo: String,
+    path: String,
+    line: usize,
+    sha: String,
+    project_id: String,
+    on_close: Callback<()>,
+) -> Element {
+    rsx! {
+        PlaceViewer {
+            place: PlaceOpen { repo, path, line },
+            sha,
+            project_id,
+            on_close,
+        }
+    }
+}
+
 /// Set the scroll container's `scrollTop`.
 fn set_dom_scroll(px: f64) {
     dioxus::document::eval(&format!(

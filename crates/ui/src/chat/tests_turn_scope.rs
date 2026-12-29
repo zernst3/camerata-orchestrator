@@ -329,6 +329,7 @@ fn a_summary_past_the_end_of_a_cleared_chat_is_ignored() {
         summary: None,
         project: None,
         sent: Vec::new(),
+        looked_at: None,
     }];
     store_summary(&mut one, 5, "late".into());
     assert_eq!(one[0].summary, None);

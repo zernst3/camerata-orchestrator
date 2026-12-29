@@ -48,7 +48,7 @@
 
 use dioxus::prelude::*;
 
-use crate::md::md_to_html;
+use crate::md::{md_to_html, md_to_html_without_links};
 
 // The operator docs are baked in at compile time and registered in `registry_build::CHAT_DOCS`.
 
@@ -57,6 +57,7 @@ use crate::md::md_to_html;
 use camerata_ui_core::models::{chat_picker_groups, ModelOption, ModelsResp};
 
 mod context_layers;
+mod look_up;
 mod prompt;
 mod registry_build;
 mod routed_turn;
@@ -64,6 +65,7 @@ mod settings_fields;
 pub(crate) mod turn_summary;
 mod wire;
 pub use context_layers::*;
+pub(crate) use look_up::*;
 pub(crate) use prompt::*;
 pub(crate) use registry_build::*;
 pub(crate) use routed_turn::*;
@@ -76,6 +78,17 @@ pub(crate) use wire::*;
 /// The `data-test` marks of the compose box and the Send button.
 pub(crate) const CHAT_INPUT_MARK: &str = "chat-input";
 pub(crate) const CHAT_SEND_MARK: &str = "chat-send";
+
+/// An answer as HTML. One that used look-ups read more of the repository, so a web address in it
+/// can only be read and not pressed.
+fn answer_html(t: &Turn) -> String {
+    let looked_up = t.looked_at.as_ref().is_some_and(|l| !l.look_ups.is_empty());
+    if looked_up {
+        md_to_html_without_links(&t.text)
+    } else {
+        md_to_html(&t.text)
+    }
+}
 
 /// Props for `ChatBubble`. The optional `finding` prop wires the
 /// "Ask about this finding" path: when present the assistant receives an
@@ -273,6 +286,9 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     // a reply still in flight when it happens is dropped instead of landing in the new (cleared)
     // transcript, where it would also ride as history on the next question.
     let mut generation = use_signal(|| 0u32);
+    // A place of an answer that the reviewer pressed. The viewer stands beside the panel and not
+    // in it, so the panel does not cut it.
+    let mut place_open = use_signal(|| Option::<PressedPlace>::None);
     // The finding in scope for the current chat session. Set when a new finding is injected via
     // props; cleared when the user explicitly starts a new chat (which does not re-apply the
     // same ask: only the next click does).
@@ -380,6 +396,16 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             title: "Camerata assistant (AI)",
             onclick: move |_| open.toggle(),
             if open() { "✕" } else { "💬" }
+        }
+        if let Some(p) = place_open() {
+            crate::cockpit::CodePlaceViewer {
+                repo: p.repo,
+                path: p.place.path,
+                line: p.place.from,
+                sha: p.commit,
+                project_id: p.project_id,
+                on_close: move |()| place_open.set(None),
+            }
         }
 
         if open() {
@@ -508,7 +534,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             if t.role == "ai" {
                                 div {
                                     class: "chat-turn-text md chat-ai-md",
-                                    dangerous_inner_html: md_to_html(&t.text)
+                                    dangerous_inner_html: answer_html(t)
+                                }
+                                if let Some(at) = t.looked_at.clone() {
+                                    LookedAtList { at, on_open: move |p| place_open.set(Some(p)) }
                                 }
                                 button {
                                     class: "chat-add-learning",
@@ -571,7 +600,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: Vec::new() });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: Vec::new(), looked_at: None });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -603,7 +632,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         }
                                         let reply_text = chat_reply_text(run.reply.clone());
                                         let ai_index = turns.read().len();
-                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project(), sent: run.sent() });
+                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project(), sent: run.sent(), looked_at: run.looked_at() });
                                         // The finished turn is summarized once and the summary is
                                         // stored with it (#1136).
                                         let summary = run.summary(&prompt, &reply_text).await;
@@ -644,7 +673,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: Vec::new() });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: Vec::new(), looked_at: None });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -673,7 +702,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         }
                                         let reply_text = chat_reply_text(run.reply.clone());
                                         let ai_index = turns.read().len();
-                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project(), sent: run.sent() });
+                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project(), sent: run.sent(), looked_at: run.looked_at() });
                                         // The finished turn is summarized once and the summary is
                                         // stored with it (#1136).
                                         let summary = run.summary(&prompt, &reply_text).await;
@@ -724,6 +753,8 @@ mod tests_context;
 mod tests_history_budget;
 #[cfg(test)]
 mod tests_learnings;
+#[cfg(test)]
+mod tests_look_up;
 #[cfg(test)]
 mod tests_prompt;
 #[cfg(test)]

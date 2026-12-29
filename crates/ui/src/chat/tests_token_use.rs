@@ -5,7 +5,7 @@
 use super::*;
 
 mod cost;
-mod rig;
+pub(super) mod rig;
 use cost::*;
 use rig::*;
 
@@ -68,7 +68,7 @@ async fn ten_questions_get_the_pieces_they_got_and_cost_under_a_third() {
     }
 }
 
-fn finding_text_of(ctx: &ChatContext) -> String {
+pub(super) fn finding_text_of(ctx: &ChatContext) -> String {
     ctx.registry()
         .fetch(&[FOCUSED_FINDING_PIECE.to_string()], true)
         .pieces()[0]

@@ -492,6 +492,8 @@ pub struct FindingContext {
     /// the stage 2 verdict, duplicates and merges, earlier decisions on the rule and a wide code
     /// window read from the project's clone, redacted. Empty until it is read.
     pub focused: String,
+    /// What may be looked up in the row's code, read together with `focused`.
+    pub code: camerata_api_types::chat_look_up::CodeAccess,
     /// The row's site key: what the chat reads the focused context by (#454). Empty for a
     /// finding that did not come from a review row (it then carries no focused context).
     pub site_key: String,

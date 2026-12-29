@@ -145,6 +145,7 @@ async fn a_summary_is_requested_once_per_finished_turn_and_stored() {
             summary: None,
             project: None,
             sent: Vec::new(),
+            looked_at: None,
         },
         Turn {
             role: "ai",
@@ -152,6 +153,7 @@ async fn a_summary_is_requested_once_per_finished_turn_and_stored() {
             summary: None,
             project: None,
             sent: Vec::new(),
+            looked_at: None,
         },
     ];
     store_summary(&mut turns, 1, got.clone());

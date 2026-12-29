@@ -66,6 +66,9 @@
 //!   the code does not show) and the review of the app's main paths over it (#1674). A saved
 //!   format shared by the checks, the finder, the report and the review screen.
 //!
+//! - [`chat_look_up`]: what the chat may look up in the code of a finding, its limits for one
+//!   question and the request and response of the route.
+//!
 //! Every relocated module's origin re-exports everything below so existing call sites
 //! (`camerata_app_core::uow::X`, `crate::llm::LlmResponse`, etc.) resolve unchanged.
 
@@ -92,6 +95,7 @@ pub mod app_database;
 pub mod app_server;
 pub mod areas;
 pub mod audit;
+pub mod chat_look_up;
 pub mod claude_cli;
 pub mod cost_checkpoint;
 pub mod credentials;

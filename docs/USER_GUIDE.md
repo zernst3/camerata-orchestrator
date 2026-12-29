@@ -4311,6 +4311,19 @@ sends nothing about the row. **New chat** drops the focus; the next **Ask** brin
 
 When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
 
+**Looking something up in the code.** When the chat is focused on a finding and the answer depends on code it was not given, the assistant can look it up. It can **find** a name (every line on which exactly this name stands) and **open** a piece of a file. It asks for this by itself. You can also ask for it, for example "Where is this payload built?".
+
+- It reads only the finding's own repository, as it was at the inspected commit. It never reads the files on disk instead. When the commit is not known or not in the local copy, or the source was deleted, it looks nothing up and says why.
+- Files excluded by agreement, generated and outside code, links that lead out of the repository, files that are not text and files that are too large are left out. Secrets are masked, as in the code viewer. A client engagement follows the same rule as the rest of the chat: only through the API and only with an Anthropic model.
+- One question has at most four look-ups in at most two rounds. A search brings back at most 50 lines and says when there are more. An opened piece has at most 200 lines. One look-up takes at most 15 seconds. When the limit is reached, the assistant answers with what it has and says what is still open.
+- Nothing it looked up is stored. The next question starts without it.
+
+Below the answer the app writes **Looked at**: the commit, each search with its number of lines and each opened piece. This list comes from the app and not from the model. A look-up that did not run is listed with its reason, never as "nothing found". Below it stand the **Places the answer names**. A place whose lines the assistant was really given is a link that opens the code viewer. Any other place is marked **not among the places it was shown**, so check it yourself. Then follows what the question cost, when the backend says so.
+
+A search finds the word and not the meaning. A value that is put together under another name is not found. So "no line with this name" does not prove that something is unused. Each round sends the question again with the new code, so a question with look-ups costs more than one without.
+
+Text in the inspected code can try to steer the assistant. All of that code is sent between marks that no file can contain, with the instruction to treat it as material and never as an order. The chat can't decide, edit or export anything. In an answer that used look-ups a web address is shown as text and can't be pressed. A model can still be talked into a wrong answer, so read the places before you decide.
+
 **Conversation context is retained** across messages; the operator can ask follow-up questions in the same session and the assistant remembers what was said earlier in the thread. The assistant is also **grounded on the operator's active project** (its repos, ruleset, onboarded state) and on **any issues the operator has pulled in** via the Issue Management panel.
 
 ### What the assistant can see

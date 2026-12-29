@@ -1819,6 +1819,16 @@ html, body {
   font-size: 11px; color: #2563eb; cursor: pointer; opacity: 0.7;
 }
 .chat-add-learning:hover { opacity: 1; text-decoration: underline; }
+/* What the assistant looked at, written by the app below an answer about a finding. */
+.chat-looked-at { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11.5px; overflow-wrap: anywhere; }
+.chat-looked-at-head { font-weight: 600; margin-top: 4px; }
+.chat-looked-at ul { margin: 2px 0 4px; padding-left: 16px; }
+.chat-looked-at summary { cursor: pointer; }
+.chat-looked-at-place {
+  background: none; border: none; padding: 0; margin: 0 6px 0 0; font: inherit; text-align: left;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); cursor: pointer;
+  text-decoration: underline; overflow-wrap: anywhere;
+}
 
 /* AskUserQuestion-style structured clarification card (reusable). */
 .clarify-q-card {

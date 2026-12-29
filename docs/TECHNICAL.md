@@ -17026,6 +17026,47 @@ clicks Ask; `a_failed_focused_read_says_so_and_sends_nothing`;
 `a_late_reply_for_one_row_never_lands_in_the_next_rows_chat`; and
 `chat::focus_tests::a_focused_read_for_another_row_or_another_ask_is_still_reading`.
 
+**Look-ups in the inspected code.** The answering model may write `[[find: name]]` and
+`[[open: path 10-60]]` when the chat is about a finding. `chat_router::parse_look_ups` reads them
+from the model's own answer and from nothing else. `routed_turn` runs them in rounds
+(`chat/look_up.rs`, `Rounds`): `LOOK_UP_ROUNDS` = 2 after the first answer and
+`LOOK_UPS_PER_QUESTION` = 4, beside the one `[[fetch: ...]]`. The limits stand once, in
+`camerata_api_types::chat_look_up`, and the server holds them too.
+
+`POST /api/projects/:id/chat/look-up[?inspection=<id>]` (`crates/server/src/chat_lookup.rs`) takes the
+finding's key, the marks' code, the model and the look-ups. It never takes a repository or a commit:
+both come from the finding. Before it reads any code it asks `chat_lock`, the rule for client material
+that every chat call passes. It reads through the code viewer's own functions:
+`client_source::read::source_for_read` (only `SourceRead::Git` with a commit that is there, never the
+working tree), `symbol_refs::find_at_commit`, `source_file::read_bytes` and `redacted_lines` over the
+whole file before the piece is cut, `scope_for_read` and `is_noise_path`. Each failure has its own
+reason in `LookedUp::refused`. Nothing is stored and no model is called.
+`UsageLedger::record_code_look_ups` counts them (`code_look_ups` in the usage snapshot).
+
+*Where the results stand.* They are held on `ChatContext::look_ups` for the one question and go into the
+request as its first fresh pieces (`FetchedPiece::looked_up`, ids `look-up:1` to `look-up:4`). That is
+behind `shared_end`, so the part that the provider keeps between two questions does not change. They are
+not registered as a source, because the names directory stands in the stable part. The instruction how
+to look something up stands with the finding (`look_up_guide`), so the stable text is the same with and
+without a finding.
+
+*Marks.* `finding_route` puts the whole focused text between marks (`prompt_frame::frame_untrusted`)
+and answers `code: CodeAccess`: the marks' code, the commit, the lines shown and why nothing can be
+looked up, if so. The look-ups of the finding use the same marks. The code is derived from the text and
+a random seed drawn once per process (`with_seed`), so the same text gets the same marks and a second
+question can use the cache. The design asked for new marks with every question. What matters is that
+the marks were not known when the file was written, and that holds here too. Piece headers and the
+sentences outside the marks never hold a path, a name or a line from the repository. A result that
+contains the marks' own code is not sent.
+
+*Below the answer.* `LookedAt::of` is made from what the last request really held: a look-up that the
+budget cut or dropped is said to be so, and its lines do not count as shown. `named_places` compares
+each `path:line` of the answer with those lines. `LookedAtList` draws it and `CodePlaceViewer` opens a
+place. `md_to_html_without_links` shows an answer that used look-ups. Tests: `chat_lookup/tests.rs`
+(each refusal, redaction, limits, hostile text in a file, a file name and a found line),
+`chat_router/look_up_tests.rs` and `chat/tests_look_up.rs` (the whole path on the API and on the
+command line).
+
 **The chat's backend and model while a project is open.** `AppState::chat_llm_for(Some(project))` is
 `llm_for_project(Some(project))`, the rule the project's inspection follows: the project's own
 `backend` decides and a client engagement on `cli` is refused with the lock's message. The Chat
@@ -17047,7 +17088,7 @@ the body and a client-material flag), `split_markdown` (cuts a doc at `##` and `
 inside a code fence, parts of at most `MAX_PIECE_TOKENS`), `Registry::directory_for_budget` (for the
 router: every piece with its description and size; when that passes half of the budget the largest source is listed
 by group, then by one line, and naming a source id gets the best keyword matches inside it),
-`Registry::fetch` (the only maker of `FetchedPiece`, which `assemble` is the only consumer of, so
+`Registry::fetch` (with `FetchedPiece::looked_up` the only maker of `FetchedPiece`, which `assemble` is the only consumer of, so
 content cannot reach the prompt from anywhere else; a client-material piece is refused when the chat
 may not send it), `parse_router_reply`, `keyword_pick` (the deterministic fallback), `choose_model`
 (the chat header's pick always wins), `parse_followup` (`[[fetch: id, id]]`, `FOLLOWUP_FETCH_CAP` = 1)

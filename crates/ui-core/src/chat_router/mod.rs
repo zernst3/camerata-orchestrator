@@ -2,13 +2,21 @@
 //! directory generated from it, the budget and the router's pure logic. No model call is made
 //! here; the UI crate makes the calls and feeds the replies to these functions.
 
+mod look_up;
+#[cfg(test)]
+mod look_up_tests;
 mod registry;
 mod router;
 mod split;
 #[cfg(test)]
 mod tests;
 
-pub use registry::{Fetched, FetchedPiece, PanelRow, PieceSpec, Registry, RegistryError, Source};
+pub use look_up::{
+    look_up_guide, look_up_note, named_places, parse_look_ups, strip_look_ups, Named,
+};
+pub use registry::{
+    look_up_piece_id, Fetched, FetchedPiece, PanelRow, PieceSpec, Registry, RegistryError, Source,
+};
 pub use router::{
     assemble, choose_model, keyword_in, keyword_pick, parse_followup, parse_router_reply,
     router_request, strip_followup, Assembled, Followup, PromptParts, RouterFailure, RouterPick,

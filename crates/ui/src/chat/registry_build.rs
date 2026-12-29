@@ -347,12 +347,16 @@ fn finding_text(f: &FindingContext) -> String {
         "Rule: {}\nSeverity: {}\nRepo: {}\n",
         f.rule_id, f.severity, f.repo
     ));
-    p.push_str(&format!("File: {} (line {})\n", f.path, f.line));
-    if !f.snippet.is_empty() {
-        p.push_str(&format!("Snippet: {}\n", f.snippet));
-    }
-    if !f.detail.is_empty() {
-        p.push_str(&format!("Gate detail: {}\n", f.detail));
+    // Between marks, the text below holds the place and the code too. Nothing from the repository
+    // is then said outside them.
+    if f.code.mark.is_empty() {
+        p.push_str(&format!("File: {} (line {})\n", f.path, f.line));
+        if !f.snippet.is_empty() {
+            p.push_str(&format!("Snippet: {}\n", f.snippet));
+        }
+        if !f.detail.is_empty() {
+            p.push_str(&format!("Gate detail: {}\n", f.detail));
+        }
     }
     if !f.focused.trim().is_empty() {
         p.push_str("\nEverything the review holds about this row:\n");
@@ -360,6 +364,7 @@ fn finding_text(f: &FindingContext) -> String {
         p.push('\n');
     }
     p.push_str(FOCUSED_FINDING_GUIDE);
+    p.push_str(&camerata_ui_core::chat_router::look_up_guide(&f.code));
     p
 }
 

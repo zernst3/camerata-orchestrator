@@ -319,6 +319,9 @@ pub(crate) struct FocusedFinding {
     pub text: String,
     /// Whether the code window was read from the clone.
     pub code_read: bool,
+    /// The marks `text` stands between and what the chat may look up in the code.
+    #[serde(default)]
+    pub code: camerata_api_types::chat_look_up::CodeAccess,
 }
 
 /// `GET /api/projects/:id/chat/finding?key=<site key>[&inspection=<id>]`: the focused context of
@@ -403,10 +406,20 @@ pub(crate) async fn finding_route(
     // snippet and a decision's reason are stored as typed), and the code window. Idempotent on
     // text already redacted.
     let text = crate::onboard::redact::redact_visible(&text).into_owned();
+    let shown = window
+        .as_ref()
+        .map(|w| camerata_api_types::chat_look_up::Place {
+            path: f.path.clone(),
+            from: w.start,
+            to: w.end,
+        });
+    let (text, code) =
+        crate::chat_lookup::with_code_access(&state, &project, &latest, &f, &text, shown).await;
     axum::Json(FocusedFinding {
         key: q.key,
         text,
         code_read: window.is_some(),
+        code,
     })
     .into_response()
 }

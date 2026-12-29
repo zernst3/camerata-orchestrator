@@ -117,8 +117,9 @@ pub enum RegistryError {
     DuplicatePiece(String),
 }
 
-/// Content that came out of the registry. There is no other constructor, so the assembler cannot
-/// be handed text from anywhere else.
+/// Content that came out of the registry, or that this question looked up in the code
+/// ([`FetchedPiece::looked_up`]). There is no other constructor, so the assembler cannot be handed
+/// text from anywhere else.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FetchedPiece {
     id: String,
@@ -126,7 +127,22 @@ pub struct FetchedPiece {
     text: String,
 }
 
+/// The id of the piece with the result of this question's look-up number `at`, from 0.
+pub fn look_up_piece_id(at: usize) -> String {
+    format!("look-up:{}", at + 1)
+}
+
 impl FetchedPiece {
+    /// The result of look-up number `at`. It is no source of the registry: the names the model
+    /// reads there are the same for every question. Its header says nothing from the repository.
+    pub fn looked_up(at: usize, l: &camerata_api_types::chat_look_up::LookedUp) -> Self {
+        Self {
+            id: look_up_piece_id(at),
+            description: "What a look-up in the code brought back".to_string(),
+            text: l.text.clone(),
+        }
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }

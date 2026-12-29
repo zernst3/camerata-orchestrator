@@ -12,11 +12,23 @@ use pulldown_cmark::{html, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd
 ///   Any other link is its words.
 /// * An image is a link to it, so showing a text makes no request.
 pub fn md_to_html(src: &str) -> String {
+    to_html(src, true)
+}
+
+/// [`md_to_html`] with nothing to press: a link or an image is its words with the address behind
+/// them, as text.
+pub fn md_to_html_without_links(src: &str) -> String {
+    to_html(src, false)
+}
+
+fn to_html(src: &str, links: bool) -> String {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     // For each open link or image, whether it became a link (links do not nest).
     let mut open: Vec<bool> = Vec::new();
+    // Without links, the address to write behind each open one.
+    let mut addresses: Vec<String> = Vec::new();
     let events = Parser::new_ext(src, opts).filter_map(|event| match event {
         Event::Html(text) | Event::InlineHtml(text) => Some(Event::Text(text)),
         Event::Start(Tag::HtmlBlock) => Some(Event::Start(Tag::Paragraph)),
@@ -35,6 +47,10 @@ pub fn md_to_html(src: &str) -> String {
                 ..
             },
         ) => {
+            if !links {
+                addresses.push(dest_url.to_string());
+                return None;
+            }
             let keep = !open.contains(&true)
                 && (link_type == LinkType::Email || opens_as_a_page(&dest_url));
             open.push(keep);
@@ -46,6 +62,10 @@ pub fn md_to_html(src: &str) -> String {
             }))
         }
         Event::End(TagEnd::Link | TagEnd::Image) => {
+            if !links {
+                let address = addresses.pop().unwrap_or_default();
+                return Some(Event::Text(format!(" ({address})").into()));
+            }
             (open.pop() == Some(true)).then_some(Event::End(TagEnd::Link))
         }
         other => Some(other),
@@ -67,7 +87,23 @@ fn opens_as_a_page(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::md_to_html;
+    use super::{md_to_html, md_to_html_without_links};
+
+    #[test]
+    fn without_links_an_address_is_shown_and_cannot_be_pressed() {
+        for src in [
+            "[a](https://example.com/x)",
+            "<https://example.com/x>",
+            "![a](https://example.com/x)",
+            "[![a](https://example.com/x)](https://example.com/y)",
+            "[a][r]\n\n[r]: https://example.com/x",
+        ] {
+            let html = md_to_html_without_links(src);
+            assert!(!html.contains("<a") && !html.contains("<img"), "{html}");
+            assert!(html.contains("https://example.com/x"), "{html}");
+        }
+        assert!(md_to_html_without_links("**b** `c`").contains("<strong>b</strong>"));
+    }
 
     #[test]
     fn empty_input_yields_empty_output() {
