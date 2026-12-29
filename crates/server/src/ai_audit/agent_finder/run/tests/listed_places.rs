@@ -46,6 +46,21 @@ async fn a_count_of_nothing_loses_no_listed_place() {
     assert_eq!(held_lines(&r), vec![20], "{:?}", r.0);
 }
 
+/// The listed places count before those that are called correct are taken out. Here the app follows no
+/// way: two places against two. After it the exception would be the app's way, and its rows would go.
+#[tokio::test]
+async fn the_places_count_before_the_correct_ones_are_taken_out() {
+    let corpus = made_up(false, WRONG);
+    let ways: [&[usize]; 3] = [&[], &[4, 5], &[10, 20]];
+    let said = json!([correct(FILE, 10, "Small.")]);
+    let r = inspect_ways(&corpus, ways, NOTHING, said.clone(), &[]).await;
+    let honest = inspect_ways(&corpus, ways, counted(ways), said, &[]).await;
+    assert_eq!(r.0, honest.0);
+    let mut lines: Vec<usize> = rows_of(&r, RULE).iter().map(|f| f.line).collect();
+    lines.sort_unstable();
+    assert_eq!(lines, vec![4, 5, 20], "{:?}", r.0);
+}
+
 /// What the agent counted stays, and a count of nothing under accepted ways alone still says nothing.
 #[tokio::test]
 async fn any_other_answer_stays_as_it_was_written() {

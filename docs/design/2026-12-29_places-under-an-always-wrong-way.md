@@ -339,3 +339,7 @@ Now the listed places count, each once, when all parts together count 0 for the 
 listed under a way that is always wrong (`run/listed_places.rs`). The report is then the one of an agent that counts
 what it lists. When only accepted ways are listed, the rule is passed over as before: there is no fault to
 report, and nothing says which way the app follows.
+
+A 0 can also be meant: the agent lists places that it looked at and writes 0 because none is wrong. They now get
+rows that wait for a person. That is the safe side, and nobody has measured how often it happens. The next real
+run should show it.
