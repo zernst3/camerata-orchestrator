@@ -1103,7 +1103,7 @@ impl<'s> File<'s> {
             if scope == tree.root() {
                 return None;
             }
-            is_first = is_first && is_comprehension(tree.kind(scope));
+            is_first = is_first && self.is_walked_over_first(node, scope);
             scope = tree.scope(scope);
         }
     }
@@ -1120,6 +1120,24 @@ impl<'s> File<'s> {
             node = tree.parent(node);
         }
         tree.field(node) != "body"
+    }
+
+    /// Whether `node` stands in what the first loop of a comprehension walks over. Python reads
+    /// that part outside the comprehension, so there alone the names of a class are seen.
+    fn is_walked_over_first(&self, node: NodeId, scope: NodeId) -> bool {
+        let tree = &self.tree;
+        let walked = Some(scope)
+            .filter(|s| is_comprehension(tree.kind(*s)))
+            .and_then(|s| tree.child_of_kind(s, "for_in_clause"))
+            .and_then(|first| tree.child(first, "right"));
+        let mut at = node;
+        while at != scope && at != tree.root() {
+            if Some(at) == walked {
+                return true;
+            }
+            at = tree.parent(at);
+        }
+        false
     }
 
     fn is_own_parameter(&self, node: NodeId, scope: NodeId) -> bool {
@@ -1649,6 +1667,22 @@ mod tests {
             let source = format!("x = 1\n{}", brackets.replacen('x', "show(x)", 1));
             assert_eq!(value_of(&source), "?", "{source}");
         }
+    }
+
+    /// Python hides the names of a class from a comprehension in it, but for what its first loop
+    /// walks over.
+    #[test]
+    fn a_comprehension_does_not_see_the_names_of_its_class() {
+        let class = |line: &str| format!("x = 2\nclass A:\n    x = 1\n    y = {line}");
+        assert_eq!(value_of(&class("[show(x) for i in z]")), "a.py:1 2");
+        assert_eq!(
+            value_of(&class("[[show(x) for j in z] for i in z]")),
+            "a.py:1 2"
+        );
+        assert_eq!(value_of(&class("[i for i in show(x)]")), "a.py:3 1");
+        let inner = "[i for i in [j for j in show(x)]]";
+        assert_eq!(value_of(&class(inner)), "a.py:3 1");
+        assert_eq!(value_of(&class("show(x)")), "a.py:3 1");
     }
 
     /// Only a text of an `Enum` is its own `value`.
