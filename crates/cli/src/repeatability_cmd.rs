@@ -502,6 +502,7 @@ pub async fn run_repeatability_with(
         // The lists would be paid for in both runs, and the two runs are compared by their rows.
         compare_app_and_server: false,
         compare_app_and_database: false,
+        trace_open_questions: false,
         more_ends: Default::default(),
         operator_lines: Default::default(),
     };

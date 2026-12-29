@@ -154,7 +154,21 @@ pub(crate) struct Repo {
     files: Vec<(String, String)>,
     /// Files that exist and are not in `files`, each with the reason. An end may stand there.
     missing: Vec<(String, String)>,
+    /// Where the files stand.
+    root: std::path::PathBuf,
 }
+
+/// A file that may hold code and that no agent is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotShown {
+    pub path: String,
+    pub why: String,
+    /// What stands in it, when it could be read on this machine.
+    pub text: Option<String>,
+}
+
+const TOO_LARGE: &str = "it is too large to read";
+const LONG_LINE: &str = "a line in it is too long";
 
 /// The most that is read beside the inspected files.
 const MAX_MORE_BYTES: usize = 64 * 1024 * 1024;
@@ -167,13 +181,13 @@ impl Repo {
         let mut files = [found.files.as_slice(), &found.reference_files].concat();
         let mut missing: Vec<(String, String)> = Vec::new();
         let left_out: [(&str, &[String]); 9] = [
-            ("it is too large to read", &found.skipped_oversize),
+            (TOO_LARGE, &found.skipped_oversize),
             (
                 "over the limit on the number of files",
                 &found.skipped_beyond_cap,
             ),
             ("it could not be read as text", &found.skipped_unreadable),
-            ("a line in it is too long", &found.skipped_long_line),
+            (LONG_LINE, &found.skipped_long_line),
             ("it is too deeply nested to read", &found.skipped_too_deep),
             ("it is too deeply nested to read", &found.too_deep_on_disk),
             ("excluded by agreement", &found.excluded_by_agreement),
@@ -212,7 +226,44 @@ impl Repo {
                 }
             }
         }
-        Self { files, missing }
+        Self {
+            files,
+            missing,
+            root: root.to_path_buf(),
+        }
+    }
+
+    /// The files, and those that code may stand in and that no agent is shown. For the step that
+    /// traces open questions ([`crate::trace_questions`]). A file that is only too large is read
+    /// here, to look for a name in it. One excluded by agreement is not opened.
+    pub(crate) fn into_code(self) -> (Vec<(String, String)>, Vec<NotShown>) {
+        let mut left = MAX_MORE_BYTES;
+        let missing = self.missing_code().map(|(path, why)| {
+            let may_open = [TOO_LARGE, LONG_LINE].contains(&why.as_str());
+            let full = self.root.join(path);
+            let text = (may_open && is_regular_file_inside(&self.root, &full))
+                .then(|| std::fs::metadata(&full).ok())
+                .flatten()
+                .filter(|m| m.len() <= left as u64)
+                .and_then(|_| std::fs::read_to_string(&full).ok());
+            left -= text.as_ref().map_or(0, String::len).min(left);
+            NotShown {
+                path: path.clone(),
+                why: why.clone(),
+                text,
+            }
+        });
+        let missing = missing.collect();
+        (self.files, missing)
+    }
+
+    /// A repository whose every file was read.
+    #[cfg(test)]
+    pub(crate) fn whole(files: Vec<(String, String)>) -> Self {
+        Self {
+            files,
+            ..Self::default()
+        }
     }
 
     /// The missing files that code may stand in.
@@ -264,7 +315,7 @@ fn read_text(full: &Path, root: &Path, left: usize) -> Result<String, &'static s
     }
     let size = std::fs::metadata(full).map_or(u64::MAX, |m| m.len());
     if size > MAX_FILE_BYTES.min(left) as u64 {
-        return Err("it is too large to read");
+        return Err(TOO_LARGE);
     }
     let text = std::fs::read(full).ok().map(String::from_utf8);
     match text {

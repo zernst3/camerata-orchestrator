@@ -261,6 +261,7 @@ async fn a_cut_off_reply_is_not_retried_when_the_switch_is_off() {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        trace_open_questions: false,
         more_ends: Default::default(),
         operator_lines: Default::default(),
     });

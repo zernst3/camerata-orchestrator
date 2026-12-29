@@ -251,6 +251,17 @@ impl Room {
     /// once more here, so a room built from raw text still serves no credential value. Only those:
     /// the search for secrets is slow, and every piece of the repository has a room.
     pub fn build(piece: &Piece, repo_files: &[(String, String)], checklist_md: &str) -> BuiltRoom {
+        Self::build_linked(piece, repo_files, checklist_md, None)
+    }
+
+    /// [`Self::build`], with the files that are linked to the piece by a name shown beside those
+    /// it imports. Without `links` the room is the one [`Self::build`] makes, byte for byte.
+    pub fn build_linked(
+        piece: &Piece,
+        repo_files: &[(String, String)],
+        checklist_md: &str,
+        links: Option<&crate::name_links::NameLinks>,
+    ) -> BuiltRoom {
         // A repository file named like the room's own files is left out of the room entirely: it
         // is neither served nor listed, so it cannot shadow a room file. A piece file among them
         // stays owed and is reported below.
@@ -303,12 +314,23 @@ impl Room {
             );
         }
 
-        // Every file whose text the room shows is one of these three; nothing below reads the text
+        // The files that send what the piece receives, or receive what it sends. Imports don't show
+        // them.
+        let in_part: BTreeSet<&str> = piece_idx.iter().map(|&i| repo[i].0.as_str()).collect();
+        let linked: BTreeMap<usize, crate::name_links::Linked> = links
+            .map(|links| links.of_part(&in_part))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|file| Some((*by_path.get(&file.path)?, file)))
+            .collect();
+
+        // Every file whose text the room shows is one of these; nothing below reads the text
         // of another.
         let shown: Vec<usize> = in_piece
             .iter()
             .chain(&candidates)
             .chain(&importing)
+            .chain(linked.keys())
             .copied()
             .collect::<BTreeSet<usize>>()
             .into_iter()
@@ -338,7 +360,20 @@ impl Room {
         let budget = piece_bytes * CONTEXT_PERCENT / 100;
         let mut used = 0usize;
         let mut context_idx: Vec<usize> = Vec::new();
-        for j in ranked {
+        // Of the files linked by a name, those that send into the piece come first, within half of
+        // the budget: they say where its values come from. The others take what the imports leave.
+        let (senders, receivers): (Vec<usize>, Vec<usize>) = linked
+            .keys()
+            .filter(|&&j| !candidates.contains(&j))
+            .partition(|j| linked[*j].sends);
+        for j in senders {
+            let len = repo[j].1.len();
+            if used + len <= budget / 2 {
+                used += len;
+                context_idx.push(j);
+            }
+        }
+        for j in ranked.into_iter().chain(receivers) {
             let len = repo[j].1.len();
             if used + len <= budget {
                 used += len;
@@ -366,11 +401,18 @@ impl Room {
             }
             text
         };
-        let neighbours = format!(
+        let mut neighbours = format!(
             "# Neighbours of this part\n\nFiles this part imports (outline of their public names):\n{}\nFiles that import this part:\n{}",
             outline(&candidates),
             outline(&importing)
         );
+        if !linked.is_empty() {
+            let shown: BTreeSet<usize> = context_idx.iter().copied().collect();
+            let files = linked
+                .iter()
+                .map(|(j, file)| (file, repo[*j].1.as_str(), shown.contains(j)));
+            neighbours.push_str(&crate::name_links::section(files));
+        }
 
         let mut tree_paths: Vec<&str> = repo.iter().map(|(p, _)| p.as_str()).collect();
         tree_paths.sort_unstable();

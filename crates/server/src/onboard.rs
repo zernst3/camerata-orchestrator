@@ -2954,6 +2954,9 @@ pub async fn audit_repos_with_llm_controlled(
     // The repositories whose messages are compared, once all are read (#1808).
     let mut message_code: Vec<(String, crate::more_ends::Repo)> = Vec::new();
     let more_ends = controls.more_ends;
+    // The code the open questions are traced through, once every repository is reviewed.
+    let mut trace_code: Vec<(String, crate::more_ends::Repo)> = Vec::new();
+    let traces_open_questions = controls.traces_open_questions();
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -3142,8 +3145,8 @@ pub async fn audit_repos_with_llm_controlled(
                 };
                 let names = left_out_names::LeftOutNames::of(&extracted);
                 // #1808: what the other comparisons of two ends see.
-                let ends =
-                    (!more_ends.is_off()).then(|| crate::more_ends::Repo::read(&dir, &extracted));
+                let ends = (!more_ends.is_off() || traces_open_questions)
+                    .then(|| crate::more_ends::Repo::read(&dir, &extracted));
                 (
                     extracted,
                     noise_lines,
@@ -3250,7 +3253,11 @@ pub async fn audit_repos_with_llm_controlled(
                         crate::app_database::of_repo(&files, &reference_files, &left_out).await;
                     both.repos.insert(spec.to_string(), read);
                 }
-                if let Some(ends) = ends {
+                // The step that traces open questions looks for suppliers in the same files.
+                if let Some(ends) = ends.as_ref().filter(|_| traces_open_questions) {
+                    trace_code.push((spec.to_string(), ends.clone()));
+                }
+                if let Some(ends) = ends.filter(|_| !more_ends.is_off()) {
                     let budget = controls.highlight_budget();
                     let lines = &controls.operator_lines;
                     let kept =
@@ -4933,7 +4940,11 @@ pub async fn audit_repos_with_llm_controlled(
     if !incremental_carry.is_partial() {
         earlier_differences.clear();
     }
-    if app_server.is_some() || app_database.is_some() || !earlier_differences.is_empty() {
+    if app_server.is_some()
+        || app_database.is_some()
+        || !earlier_differences.is_empty()
+        || traces_open_questions
+    {
         let mut so_far = build_report(repos_ok.clone(), Vec::new(), 0, Vec::new());
         so_far.failed_passes.clone_from(&all_failed_passes);
         so_far.repos_not_inspected.clone_from(&repos_not_inspected);
@@ -4979,6 +4990,24 @@ pub async fn audit_repos_with_llm_controlled(
         }
         earlier_questions =
             crate::app_server::earlier::add(earlier_differences, app_server.as_ref(), &mut in_scan);
+        // What the agents of the parts left open, followed to the code that supplies the value.
+        if traces_open_questions && may_ask {
+            let traced = crate::ai_audit::agent_finder::run::with_finder_activity(
+                feedback.map(|(store, key)| {
+                    crate::ai_audit::agent_finder::run::FinderActivity::new(store.clone(), key)
+                }),
+                crate::trace_questions::in_scan::trace(
+                    trace_code,
+                    &mut all_discarded,
+                    &mut in_scan,
+                ),
+            );
+            let traced = Box::pin(traced).await;
+            controls.operator_lines.add(
+                crate::trace_questions::in_scan::LINES,
+                crate::trace_questions::in_scan::notes(&traced),
+            );
+        }
     }
     if more_ends.messages {
         let all_read = repos_not_inspected.is_empty();

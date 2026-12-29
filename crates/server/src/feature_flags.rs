@@ -6,8 +6,8 @@
 //! `design_canvas`, `routines`, `scheduled_inspections`, `create_app`, `repo_git_writes`,
 //! `emit_rules_to_repos`, `deep_security_review`, `walkthrough`, `rule_updates`,
 //! `ci_gate_setup`, `compare_app_and_server`, `compare_app_and_database`, `compare_messages`,
-//! `compare_settings`, `compare_schedules`, `compare_ai_tools`, `count_stored_data` and
-//! `parked_languages`. Each is switched on by
+//! `compare_settings`, `compare_schedules`, `compare_ai_tools`, `count_stored_data`,
+//! `trace_open_questions` and `parked_languages`. Each is switched on by
 //! `CAMERATA_FEATURE_<NAME>=true` in the environment and
 //! by nothing else: the config file is read from the folder the app was started in, which can be
 //! an inspected repository, and a repository must never switch a part on. All are off by default but
@@ -164,6 +164,9 @@ pub struct FeatureFlags {
     /// [`Feature::CountStoredData`].
     #[serde(default, skip_deserializing)]
     pub count_stored_data: bool,
+    /// [`Feature::TraceOpenQuestions`].
+    #[serde(default, skip_deserializing)]
+    pub trace_open_questions: bool,
     /// [`Feature::ParkedLanguages`].
     #[serde(default, skip_deserializing)]
     pub parked_languages: bool,
@@ -197,6 +200,7 @@ impl Default for FeatureFlags {
             compare_schedules: false,
             compare_ai_tools: false,
             count_stored_data: false,
+            trace_open_questions: false,
             parked_languages: false,
             rule_languages_on: Vec::new(),
         }
@@ -234,6 +238,7 @@ impl FeatureFlags {
             Feature::CompareSchedules => self.compare_schedules,
             Feature::CompareAiTools => self.compare_ai_tools,
             Feature::CountStoredData => self.count_stored_data,
+            Feature::TraceOpenQuestions => self.trace_open_questions,
             Feature::ParkedLanguages => self.parked_languages,
         }
     }
@@ -268,6 +273,7 @@ impl FeatureFlags {
             Feature::CompareSchedules => self.compare_schedules = on,
             Feature::CompareAiTools => self.compare_ai_tools = on,
             Feature::CountStoredData => self.count_stored_data = on,
+            Feature::TraceOpenQuestions => self.trace_open_questions = on,
             Feature::ParkedLanguages => self.parked_languages = on,
         }
     }

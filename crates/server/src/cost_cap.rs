@@ -148,6 +148,11 @@ pub struct RunControls {
     /// [`crate::app_database`]). Code alone does it, so it doesn't depend on the finder. Off
     /// unless the operator's environment switches it on; a resumed run keeps what it started with.
     pub compare_app_and_database: bool,
+    /// Whether the questions the finding agents left open are followed to the code that supplies
+    /// the value ([`crate::trace_questions`]), and whether a part shows the files linked to it by
+    /// a name. Off unless the operator's environment switches it on; a resumed run keeps what it
+    /// started with.
+    pub trace_open_questions: bool,
     /// Which of the other comparisons of two ends this run makes (#1808, [`crate::more_ends`]).
     /// Each is off unless the operator's environment switches it on; a resumed run keeps what it
     /// started with.
@@ -178,7 +183,15 @@ impl RunControls {
             app_and_server: self.compares_app_and_server(),
             app_and_database: self.compare_app_and_database
                 && self.finder == crate::ai_audit::agent_finder::FinderChoice::Agent,
+            open_questions: self.traces_open_questions(),
         }
+    }
+
+    /// Whether this run traces open questions: switched on, and on the agent finder, whose agents
+    /// leave them.
+    pub fn traces_open_questions(&self) -> bool {
+        self.trace_open_questions
+            && self.finder == crate::ai_audit::agent_finder::FinderChoice::Agent
     }
 
     /// Defaults plus the environment's switches; no cap.
@@ -188,6 +201,8 @@ impl RunControls {
             compare_app_and_server: camerata_api_types::features::Feature::CompareAppAndServer
                 .on_in_environment(),
             compare_app_and_database: camerata_api_types::features::Feature::CompareAppAndDatabase
+                .on_in_environment(),
+            trace_open_questions: camerata_api_types::features::Feature::TraceOpenQuestions
                 .on_in_environment(),
             more_ends: crate::more_ends::MoreEnds::from_env(),
             ..Self::default()
@@ -754,6 +769,26 @@ mod tests {
         let _off = camerata_test_env::EnvGuard::set(&server, "false");
         let controls = RunControls::from_env();
         assert!(controls.compare_app_and_database && !controls.compare_app_and_server);
+    }
+
+    /// Tracing open questions needs its switch and the agent finder: the engine finder leaves none.
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn open_questions_are_traced_only_when_switched_on() {
+        use crate::ai_audit::agent_finder::FinderChoice;
+        let switch = camerata_api_types::features::Feature::TraceOpenQuestions.env_var();
+        assert_eq!(switch, "CAMERATA_FEATURE_TRACE_OPEN_QUESTIONS");
+        let _clear = camerata_test_env::EnvGuard::remove(&switch);
+        assert!(!RunControls::from_env().trace_open_questions);
+        assert!(!RunControls::default().trace_open_questions);
+        let _on = camerata_test_env::EnvGuard::set(&switch, "true");
+        let on = |finder| RunControls {
+            finder,
+            ..RunControls::from_env()
+        };
+        assert!(on(FinderChoice::Agent).traces_open_questions());
+        assert!(on(FinderChoice::Agent).compares().open_questions);
+        assert!(!on(FinderChoice::Engine).traces_open_questions());
     }
 
     #[test]

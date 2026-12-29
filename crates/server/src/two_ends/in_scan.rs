@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::rows::{self, Added};
 use super::{reasons, room_files, Confirmed, Ended, Ends, Step, PER_SHEET};
-use crate::ai_audit::agent_finder::run::compare::{second_look, Look, Looked, OfRun};
+use crate::ai_audit::agent_finder::run::compare::{second_look, Call, Look, Looked, OfRun};
 use crate::ai_audit::{FailedPass, FailureClass};
 use crate::onboard::Finding;
 use crate::review_tree::{group_semantic, SubgroupAllocator, ToolMap, TreeNode};
@@ -57,14 +57,16 @@ impl InScan<'_> {
         let files = room_files(ends.code());
         let names: Vec<&str> = ends.code().iter().map(|c| c.repo.as_str()).collect();
         let names = names.join(", ");
+        let call = Call::of_comparison(&E::STEP);
         for these in asked.chunks(PER_SHEET) {
             let sheet = ends.sheet(these, &known);
             let looked = {
                 let lacking = |room: &_, runs: &[_]| ends.lacking(&sheet, room, runs);
                 let one = Look {
-                    step: &E::STEP,
+                    call: &call,
                     repo: &names,
                     files: &files,
+                    room: None,
                     sheet: &sheet.text,
                     questions: sheet.questions.len(),
                     lacking: &lacking,
@@ -108,7 +110,7 @@ impl InScan<'_> {
 
     /// Note a part that failed. A stop of the whole run stops every sheet after it too, and is one
     /// failed part.
-    fn note(&mut self, failed: FailedPass) {
+    pub(crate) fn note(&mut self, failed: FailedPass) {
         let is_same = |known: &FailedPass| {
             (&known.repo, &known.pass, &known.reason)
                 == (&failed.repo, &failed.pass, &failed.reason)
@@ -170,7 +172,7 @@ impl InScan<'_> {
 }
 
 /// Whether the run was stopped, by its limit or by an outage, before the call was made.
-fn is_a_stop(failed: &FailedPass) -> bool {
+pub(crate) fn is_a_stop(failed: &FailedPass) -> bool {
     matches!(
         failed.class,
         FailureClass::SpendLimit | FailureClass::OutageStop

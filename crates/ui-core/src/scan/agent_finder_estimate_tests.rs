@@ -341,3 +341,22 @@ fn the_comparison_adds_the_longer_answers_and_its_own_calls() {
     }
     assert_eq!(estimate(&[]).with_comparison(&POOLED), estimate(&[]));
 }
+
+/// Tracing open questions is priced by the files, because the questions are not known before the
+/// run: 2.78 problems a file and 6 questions for each 100 of them, six to a call.
+#[test]
+fn tracing_adds_a_call_for_every_six_questions_expected() {
+    for (files, calls) in [(1, 1), (100, 3), (1_000, 28)] {
+        let off = estimate(&[piece("acme", files, 2_000)]);
+        let on = off.clone().with_open_questions(&POOLED);
+        assert_eq!((off.trace_calls, on.trace_calls), (0, calls));
+        let cost = calls as f64 * (1_500_000.0 * 0.2e-6 + 100_000.0 * 5e-6 + 18_000.0 * 20e-6);
+        assert!(close(on.trace_calls_usd, cost));
+        assert!(close(on.expected_usd, off.expected_usd + cost));
+        assert!(close(on.low_usd, on.expected_usd * AGENT_FINDER_LOW_FACTOR));
+        let two = sum_agent_finder(&[on.clone(), on]);
+        assert_eq!(two.trace_calls, 2 * calls);
+        assert!(close(two.trace_calls_usd, 2.0 * cost));
+    }
+    assert_eq!(estimate(&[]).with_open_questions(&POOLED), estimate(&[]));
+}

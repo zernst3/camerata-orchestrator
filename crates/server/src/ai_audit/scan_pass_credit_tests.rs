@@ -309,6 +309,7 @@ fn journal_run(repo: &tempfile::TempDir) -> Arc<crate::run_store::RunStore> {
             compare_app_and_server: false,
             app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
+            trace_open_questions: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey {
             audit_model: "claude-a".to_string(),

@@ -1,7 +1,8 @@
-//! The second look at the differences between an app and its server or its database (#1776): one
-//! more agent call over the code of every repository. What it is asked and what its answers are
-//! worth is settled by the comparison ([`crate::two_ends`]); this file only holds the conversation,
-//! its cost and its place in the run's checkpoint.
+//! One more agent call over the code of every repository: the second look at the differences between
+//! an app and its server or its database (#1776), and the tracing of the open questions
+//! ([`crate::trace_questions`]). What it is asked and what its answers are worth is settled by the
+//! step that asks ([`crate::two_ends`]); this file only holds the conversation, its cost and its
+//! place in the run's checkpoint.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -32,14 +33,67 @@ pub(crate) struct OfRun<'a> {
     pub meter: &'a Arc<UsageMeter>,
 }
 
+/// The names of a step whose calls these are, in the run: in its checkpoint, its costs, its notes and
+/// its failed parts.
+#[derive(Debug, Clone)]
+pub(crate) struct Call {
+    pub brief: &'static str,
+    /// Where the questions stand in the room.
+    pub sheet_path: &'static str,
+    /// The checkpoint a resume finds the stored answers under.
+    pub checkpoint: &'static str,
+    /// What the key of a stored answer begins with. The cost of a resume reads it.
+    pub key_start: &'static str,
+    /// As in "the app compared with its server".
+    pub what: String,
+    /// The same in "before the app was compared with its server".
+    pub before: String,
+    /// The call by one word, as in "the comparison".
+    pub noun: &'static str,
+    /// What one call holds several of, as in "differences".
+    pub items: &'static str,
+    /// What becomes of those that nobody answered.
+    pub unanswered: &'static str,
+    /// How many files a question is expected to lead to. The turn limit is built from it.
+    pub files_per_question: usize,
+}
+
+impl Call {
+    /// The second look of a comparison.
+    pub(crate) fn of_comparison(step: &Step) -> Self {
+        Self {
+            brief: step.brief,
+            sheet_path: SHEET_PATH,
+            checkpoint: step.checkpoint,
+            key_start: KEY_START,
+            what: format!("the app compared with {}", step.with),
+            before: format!("the app was compared with {}", step.with),
+            noun: "the comparison",
+            items: "differences",
+            unanswered: "Those without an answer are not confirmed.",
+            files_per_question: 5,
+        }
+    }
+
+    /// `what` at the start of a sentence.
+    fn capital(&self) -> String {
+        let mut letters = self.what.chars();
+        letters.next().map_or_else(String::new, |first| {
+            first.to_uppercase().collect::<String>() + letters.as_str()
+        })
+    }
+}
+
 /// One call of the reviewer.
 pub(crate) struct Look<'a> {
-    /// The comparison it is for.
-    pub step: &'a Step,
+    /// The step it is for.
+    pub call: &'a Call,
     /// The repositories, for the operator.
     pub repo: &'a str,
     /// The code of all of them, each in its own folder.
     pub files: &'a [(String, String)],
+    /// The room of `files`, when a step with several calls has built it already.
+    pub room: Option<&'a Room>,
     /// The questions.
     pub sheet: &'a str,
     pub questions: usize,
@@ -67,7 +121,9 @@ pub(crate) enum Looked {
 pub(crate) const FAILED_BEFORE: &str = "#failed";
 
 /// What the reason of a refused call begins with.
-const REFUSED: &str = "the model refused the comparison";
+fn refused_by_model(call: &Call) -> String {
+    format!("the model refused {}", call.noun)
+}
 
 /// Ask the reviewer, or read the answer an earlier attempt of the run paid for.
 ///
@@ -76,10 +132,10 @@ const REFUSED: &str = "the model refused the comparison";
 /// held for it. A stop at the spend limit, an outage, a rate limit and a refused key never count,
 /// because a resume finishes the call once they are over.
 pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
-    let digest = Sha256::digest(format!("{}\n{}", look.step.brief, look.sheet));
+    let digest = Sha256::digest(format!("{}\n{}", look.call.brief, look.sheet));
     let digest: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
-    let key = format!("{KEY_START}{digest}");
-    let checkpoint = crate::checkpoint::stage_checkpoint(look.step.checkpoint);
+    let key = format!("{}{digest}", look.call.key_start);
+    let checkpoint = crate::checkpoint::stage_checkpoint(look.call.checkpoint);
     let looked = ask(run, look, &key, checkpoint.as_ref()).await;
     let (Looked::Failed(failed)
     | Looked::Done {
@@ -103,17 +159,20 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         let line = super::checkpoint_line(&options, marker, &[], String::new());
         if let Err(e) = cp.record_absorbed(&line) {
             run.meter.record_note(format!(
-                "That the app compared with {} failed could not be written ({e}).",
-                look.step.with
+                "That {} failed could not be written ({e}).",
+                look.call.what
             ));
         }
         return looked;
     }
-    let refused = failed.reason.starts_with(REFUSED);
+    let refused = failed.reason.starts_with(&refused_by_model(look.call));
     run.meter.record_note(format!(
-        "The app compared with {}: the check of {} differences failed again on this resume and is \
-         given up. Those without an answer are not confirmed. {}",
-        look.step.with, look.questions, failed.reason
+        "{}: the check of {} {} failed again on this resume and is given up. {} {}",
+        look.call.capital(),
+        look.questions,
+        look.call.items,
+        look.call.unanswered,
+        failed.reason
     ));
     match looked {
         Looked::Done { room, runs, .. } => Looked::Done {
@@ -123,6 +182,16 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
         },
         _ => Looked::GivenUp { refused },
     }
+}
+
+/// The room of a call: every file, none of them owed.
+pub(crate) fn room_of(repo: &str, files: &[(String, String)]) -> Room {
+    let piece = Piece {
+        key: "compare".to_string(),
+        unit: repo.to_string(),
+        files: files.iter().map(|(p, _)| p.clone()).collect(),
+    };
+    Room::build(&piece, files, "No checklist applies to this call.\n").room
 }
 
 /// One try of [`second_look`], whose answer is stored under `key`.
@@ -137,9 +206,9 @@ async fn ask(
     let failed_pass = |reason: String, class, attempts| FailedPass {
         repo: look.repo.to_string(),
         pass: format!(
-            "{}, the app compared with {}",
+            "{}, {}",
             camerata_api_types::failed_part::AGENT_FINDER,
-            look.step.with
+            look.call.what
         ),
         reason,
         files_not_reviewed: 0,
@@ -154,19 +223,16 @@ async fn ask(
         runs,
         failed: None,
     };
-    let paths: Vec<String> = look.files.iter().map(|(p, _)| p.clone()).collect();
-    let piece = Piece {
-        key: "compare".to_string(),
-        unit: look.repo.to_string(),
-        files: paths.clone(),
+    let built = match look.room {
+        Some(room) => room.fresh(),
+        None => room_of(look.repo, look.files),
     };
-    let built = Room::build(&piece, look.files, "No checklist applies to this call.\n").room;
-    let sheet = (SHEET_PATH.to_string(), look.sheet.to_string());
+    let sheet = (look.call.sheet_path.to_string(), look.sheet.to_string());
     let room = match built.with_extra_files(&[sheet]) {
         Ok(room) => room,
         Err(e) => {
             return failed(
-                format!("the room of the comparison could not be built: {e}"),
+                format!("the room of {} could not be built: {e}", look.call.noun),
                 FailureClass::Content,
                 Vec::new(),
             )
@@ -201,9 +267,8 @@ async fn ask(
         };
         return failed(
             format!(
-                "NOT RUN: {why} before the app was compared with {}. This inspection is \
-                 incomplete.",
-                look.step.with
+                "NOT RUN: {why} before {}. This inspection is incomplete.",
+                look.call.before
             ),
             class,
             Vec::new(),
@@ -243,6 +308,7 @@ async fn ask(
         agent: &*agent,
         repo: look.repo,
         files: look.files,
+        links: None,
         selected: &[],
         corpus: &corpus,
         options: &options,
@@ -285,9 +351,7 @@ async fn ask(
             return failed(e.to_string(), class, attempts_of(&e));
         }
     };
-    let note = discarded
-        .as_ref()
-        .map(|d| d.note(&format!("the app compared with {}", look.step.with)));
+    let note = discarded.as_ref().map(|d| d.note(&look.call.what));
     if let Some(note) = &note {
         run.meter.record_note(note.clone());
     }
@@ -301,13 +365,12 @@ async fn ask(
             run.meter
                 .record_wasted(Stage::Finder, &response_of(&options, usage));
         }
+        let noun = look.call.noun;
         let why = match &stopped.stop {
-            AgentStop::TurnLimit(why) => format!("the comparison stopped at its turn limit: {why}"),
-            AgentStop::SpendLimit(why) => {
-                format!("the comparison stopped at its spend limit: {why}")
-            }
-            AgentStop::Refused(why) => format!("{REFUSED}: {why}"),
-            AgentStop::Failed(why) => format!("the comparison failed: {why}"),
+            AgentStop::TurnLimit(why) => format!("{noun} stopped at its turn limit: {why}"),
+            AgentStop::SpendLimit(why) => format!("{noun} stopped at its spend limit: {why}"),
+            AgentStop::Refused(why) => format!("{}: {why}", refused_by_model(look.call)),
+            AgentStop::Failed(why) => format!("{noun} failed: {why}"),
             AgentStop::Finished => String::new(),
         };
         let class = stop_class(&stopped.stop);
@@ -335,9 +398,8 @@ async fn ask(
             text,
         )) {
             run.meter.record_note(format!(
-                "The checkpoint of the app compared with {} could not be written ({e}); a resume \
-                 will ask again.",
-                look.step.with
+                "The checkpoint of {} could not be written ({e}); a resume will ask again.",
+                look.call.what
             ));
         }
     }
@@ -351,14 +413,14 @@ async fn converse(
     look: &Look<'_>,
     second: bool,
 ) -> anyhow::Result<Vec<AgentRun>> {
-    let limits = PieceLimits::for_piece(5 * look.questions, 1.0);
+    let limits = PieceLimits::for_piece(look.call.files_per_question * look.questions, 1.0);
     let stage = format!(
-        "Finder, the app compared with {}{}",
-        look.step.with,
+        "Finder, {}{}",
+        look.call.what,
         if second { SECOND_ATTEMPT } else { "" }
     );
-    let brief = look.step.brief;
-    let brief = format!("{brief}\n\nThe questions are in {SHEET_PATH}.");
+    let (brief, sheet) = (look.call.brief, look.call.sheet_path);
+    let brief = format!("{brief}\n\nThe questions are in {sheet}.");
     let first = shared.run_shown(&stage, room, &brief, &limits).await?;
     meter_turns(shared, &first);
     let mut runs = vec![first];

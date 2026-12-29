@@ -47,13 +47,15 @@ pub enum Feature {
     CompareAiTools,
     /// The count of the cookies and the browser storage that have only one end (#1808).
     CountStoredData,
+    /// The step that follows the open questions of an inspection to the code that supplies the value.
+    TraceOpenQuestions,
     /// The rules of the languages of [`crate::parked_languages`] in inspections.
     ParkedLanguages,
 }
 
 impl Feature {
     /// Every part.
-    pub const ALL: [Feature; 19] = [
+    pub const ALL: [Feature; 20] = [
         Feature::GovernedDevelopment,
         Feature::DesignCanvas,
         Feature::Routines,
@@ -72,6 +74,7 @@ impl Feature {
         Feature::CompareSchedules,
         Feature::CompareAiTools,
         Feature::CountStoredData,
+        Feature::TraceOpenQuestions,
         Feature::ParkedLanguages,
     ];
 
@@ -96,12 +99,13 @@ impl Feature {
             Feature::CompareSchedules => "compare_schedules",
             Feature::CompareAiTools => "compare_ai_tools",
             Feature::CountStoredData => "count_stored_data",
+            Feature::TraceOpenQuestions => "trace_open_questions",
             Feature::ParkedLanguages => "parked_languages",
         }
     }
 
     /// Whether the part is a step of an inspection and nothing a user opens: a comparison of two
-    /// ends of an app, or the rules of the parked languages.
+    /// ends of an app, the tracing of its open questions, or the rules of the parked languages.
     pub fn is_step_of_an_inspection(self) -> bool {
         matches!(
             self,
@@ -112,6 +116,7 @@ impl Feature {
                 | Feature::CompareSchedules
                 | Feature::CompareAiTools
                 | Feature::CountStoredData
+                | Feature::TraceOpenQuestions
                 | Feature::ParkedLanguages
         )
     }

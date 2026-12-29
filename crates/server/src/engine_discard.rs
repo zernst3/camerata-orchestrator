@@ -34,7 +34,9 @@
 //! 7. A setting the project's own version turns on by default, reported as missing
 //!    ([`VERSION_DEFAULT`]), or one whose version could not be determined
 //!    ([`VERSION_NOT_DETERMINED`]); see [`crate::version_defaults`].
-//! 8. The seal's safety net: a row that reached the seal as one of the above (a carried row from
+//! 8. A question the agent left open that was followed back, and every place that supplies the value
+//!    builds or checks it ([`TRACED_NO_FAULT`]); see [`crate::trace_questions`].
+//! 9. The seal's safety net: a row that reached the seal as one of the above (a carried row from
 //!    an older run, say) is moved aside the same way.
 
 use crate::onboard::Finding;
@@ -73,6 +75,11 @@ pub const VERSION_DEFAULT: &str =
 /// not be determined.
 pub const VERSION_NOT_DETERMINED: &str =
     "it could not be determined whether the version this project uses has the setting on by default";
+
+/// The agent of a part was not sure, and following the value back showed no fault. The row's text
+/// names every place that supplies the value.
+pub const TRACED_NO_FAULT: &str =
+    "settled by tracing: every place that supplies the value builds it itself or checks it";
 
 /// Mark `f` as thrown out by the engine, for `reason`.
 pub fn mark(f: &mut Finding, reason: &str) {

@@ -1951,6 +1951,19 @@ pub const AGENT_FINDER_COMPARISON_CALL: FinderTokens = FinderTokens {
 };
 /// How many counted lines of a repository one call of the second look is expected to serve.
 pub const AGENT_FINDER_LINES_PER_COMPARISON_CALL: usize = 10_000;
+/// One call that traces open questions. NOT fitted, because no recorded run has it on: calculated
+/// for six questions, each followed through about four files, in about twenty-five turns.
+pub const AGENT_FINDER_TRACE_CALL: FinderTokens = FinderTokens {
+    input: 0.0,
+    cache_read: 1_500_000.0,
+    cache_write: 100_000.0,
+    output: 18_000.0,
+};
+/// How many questions one such call is given (`camerata_server::trace_questions::PER_SHEET`).
+pub const AGENT_FINDER_QUESTIONS_PER_TRACE_CALL: usize = 6;
+/// How many open questions a run leaves for each problem it finds. Measured in one inspection of a
+/// mid-size monorepo: about 70 different questions, from 1,188 findings.
+pub const AGENT_FINDER_QUESTIONS_PER_PROBLEM: f64 = 0.06;
 /// The low end of the shown range, as a multiple of the expected figure.
 pub const AGENT_FINDER_LOW_FACTOR: f64 = 0.6;
 /// The high end of the shown range, as a multiple of the expected figure.
@@ -2068,6 +2081,10 @@ pub struct AgentFinderEstimate {
     /// The calls that compare the app with its database, for the differences the code shows now.
     pub database_calls: usize,
     pub database_calls_usd: f64,
+    /// The calls that trace the questions the pieces leave open, 0 while that is off
+    /// ([`Self::with_open_questions`]).
+    pub trace_calls: usize,
+    pub trace_calls_usd: f64,
     pub expected_usd: f64,
     pub low_usd: f64,
     pub high_usd: f64,
@@ -2114,6 +2131,8 @@ pub fn estimate_agent_finder(
         comparison_calls_usd: 0.0,
         database_calls: 0,
         database_calls_usd: 0.0,
+        trace_calls: 0,
+        trace_calls_usd: 0.0,
         expected_usd,
         low_usd: expected_usd * AGENT_FINDER_LOW_FACTOR,
         high_usd: expected_usd * AGENT_FINDER_HIGH_FACTOR,
@@ -2152,6 +2171,19 @@ impl AgentFinderEstimate {
         self.with_range()
     }
 
+    /// The same estimate for a run that also traces open questions. How many there are is not known
+    /// before the run, so they are taken from the problems the files are expected to have.
+    pub fn with_open_questions(mut self, pricing: &AgentFinderPricing<'_>) -> Self {
+        let files: usize = self.rows.iter().map(|r| r.files).sum();
+        let questions = files as f64 * RUN_FIT.sites_per_file * AGENT_FINDER_QUESTIONS_PER_PROBLEM;
+        self.trace_calls =
+            (questions / AGENT_FINDER_QUESTIONS_PER_TRACE_CALL as f64).ceil() as usize;
+        self.trace_calls_usd =
+            self.trace_calls as f64 * AGENT_FINDER_TRACE_CALL.usd(&pricing.prices);
+        self.expected_usd += self.trace_calls_usd;
+        self.with_range()
+    }
+
     fn with_range(mut self) -> Self {
         self.low_usd = self.expected_usd * AGENT_FINDER_LOW_FACTOR;
         self.high_usd = self.expected_usd * AGENT_FINDER_HIGH_FACTOR;
@@ -2169,6 +2201,8 @@ pub fn sum_agent_finder(parts: &[AgentFinderEstimate]) -> AgentFinderEstimate {
         comparison_calls_usd: parts.iter().map(|p| p.comparison_calls_usd).sum(),
         database_calls: parts.iter().map(|p| p.database_calls).sum(),
         database_calls_usd: parts.iter().map(|p| p.database_calls_usd).sum(),
+        trace_calls: parts.iter().map(|p| p.trace_calls).sum(),
+        trace_calls_usd: parts.iter().map(|p| p.trace_calls_usd).sum(),
         expected_usd: parts.iter().map(|p| p.expected_usd).sum(),
         low_usd: parts.iter().map(|p| p.low_usd).sum(),
         high_usd: parts.iter().map(|p| p.high_usd).sum(),

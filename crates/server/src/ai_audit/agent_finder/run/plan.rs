@@ -65,6 +65,7 @@ pub fn piece_figures(
     applies_to_routing: bool,
     rule_index: bool,
     app_server_lists: bool,
+    name_links: bool,
     model: &str,
 ) -> Vec<PieceFigures> {
     let mut model_files = crate::onboard::redact::files_for_model(files);
@@ -74,6 +75,7 @@ pub fn piece_figures(
     let units = pieces::units_for(repo, &model_files);
     let planned = pieces::plan_pieces(&units, &model_files, pieces::TARGET_BYTES, force_pieces);
     let guard_tokens = api_agent::context_guard_tokens(model);
+    let links = name_links.then(|| crate::name_links::NameLinks::read(&model_files));
     let mut out = Vec::new();
     for piece in planned {
         let pairs: Vec<(String, String)> = model_files
@@ -84,7 +86,7 @@ pub fn piece_figures(
         let list = checklist::build(&selected, corpus, &pairs, applies_to_routing)
             .with_rule_index(rule_index);
         let rendered = list.render();
-        let built = Room::build(&piece, &model_files, &rendered)
+        let built = Room::build_linked(&piece, &model_files, &rendered, links.as_ref())
             .room
             .with_left_out(left_out);
         // As the run does: if the room ever refused the rule files, the piece would be reviewed
@@ -93,7 +95,7 @@ pub fn piece_figures(
             Ok(room) => (rendered, room),
             Err(_) => {
                 let whole = list.with_rule_index(false).render();
-                let room = Room::build(&piece, &model_files, &whole).room;
+                let room = Room::build_linked(&piece, &model_files, &whole, links.as_ref()).room;
                 (whole, room.with_left_out(left_out))
             }
         };

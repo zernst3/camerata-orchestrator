@@ -73,6 +73,9 @@ pub struct FinderOptions {
     pub rule_index: bool,
     /// Whether the agents also list the calls and the addresses of their part (#1776).
     pub app_server_lists: bool,
+    /// Whether a part also shows the files that are linked to it by the name of an event, a queue,
+    /// a job or an address ([`crate::name_links`]). On in a run that traces its open questions.
+    pub name_links: bool,
     /// The day the inspection started, in UTC, which the briefs name. A resumed run has the day of
     /// its first start ([`crate::run_store::inspection_date::start_day_in_scope`]). `None` names
     /// no day.
@@ -93,6 +96,7 @@ impl FinderOptions {
             backend: "api".to_string(),
             rule_index: false,
             app_server_lists: false,
+            name_links: false,
             start_day: None,
             left_out: LeftOutNames::default(),
         }
@@ -438,7 +442,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
     )
     .with_rule_index(shared.options.rule_index);
     let left_out = &shared.options.left_out;
-    let built = Room::build(&piece, shared.files, &list.render());
+    let built = Room::build_linked(&piece, shared.files, &list.render(), shared.links);
     let not_served = built.not_served;
     // With the rule index on, each rule's text is its own file. The paths come from the
     // checklist (one file per rule, under the rules folder, never the same file twice) and every
@@ -464,7 +468,7 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
                 None => tracing::warn!("{note}"),
             }
             let list = list.with_rule_index(false);
-            let room = Room::build(&piece, shared.files, &list.render()).room;
+            let room = Room::build_linked(&piece, shared.files, &list.render(), shared.links).room;
             (list, room.with_left_out(left_out))
         }
     };
@@ -1375,10 +1379,14 @@ pub async fn find_repo(
                 .count(),
         );
     }
+    let links = options
+        .name_links
+        .then(|| crate::name_links::NameLinks::read(&model_files));
     let shared = Shared {
         agent,
         repo,
         files: &model_files,
+        links: links.as_ref(),
         selected: &selected,
         corpus,
         options,
@@ -2454,6 +2462,7 @@ fn options_for(
         },
         rule_index: controls.review.finder_rule_index,
         app_server_lists: controls.compares_app_and_server(),
+        name_links: controls.traces_open_questions(),
         start_day: crate::run_store::inspection_date::start_day_in_scope(),
         left_out: LeftOutNames::default(),
     }

@@ -38,6 +38,8 @@ mod pieces_tests;
 #[cfg(test)]
 mod reply_tests;
 #[cfg(test)]
+mod room_name_links_tests;
+#[cfg(test)]
 mod room_rule_files_tests;
 #[cfg(test)]
 mod room_tests;

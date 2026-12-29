@@ -859,6 +859,16 @@ pub fn build_agent_finder(
         )
         .ok();
     }
+    if total.trace_calls > 0 {
+        writeln!(
+            out,
+            "  tracing open questions is in the finder stage: {} more call(s) for about ${:.2}. How \
+             many questions stay open is not known before the run, so this part is calculated from \
+             the number of files",
+            total.trace_calls, total.trace_calls_usd
+        )
+        .ok();
+    }
     writeln!(
         out,
         "  the finder stage is not batched: each piece is a live conversation, so --batch does not apply to it"
@@ -943,11 +953,13 @@ pub(crate) fn agent_finder_checkpoint_plan(
     if total.pieces == 0 {
         return None;
     }
-    // The calls that compare the app with its server and its database follow the pieces too.
+    // The calls that compare the app with its server and its database follow the pieces too, and so
+    // do those that trace the open questions.
     let joints = total.joints_calls as f64
         * camerata_ui_core::scan::AGENT_FINDER_USD_PER_JOINTS_CALL
         + total.comparison_calls_usd
-        + total.database_calls_usd;
+        + total.database_calls_usd
+        + total.trace_calls_usd;
     let later = agent_later_stages(inputs);
     Some(crate::cost_checkpoint::CheckpointPlan {
         pieces: total.pieces,
@@ -1525,6 +1537,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             "claude-opus-5-5",
         );
         assert_eq!(figures.len(), table.len());
@@ -1610,6 +1623,29 @@ mod tests {
         let on = with(&wrong, true);
         assert!(on.text.contains(said), "{}", on.text);
         assert!(on.estimate_usd.unwrap() > with(&wrong, false).estimate_usd.unwrap());
+    }
+
+    /// Tracing open questions: a line, a higher figure, and its cost in the checkpoint's plan with
+    /// what follows the pieces, not in the price of a piece.
+    #[test]
+    fn tracing_open_questions_is_priced_and_planned_only_when_it_is_on() {
+        let repos = [code_repo("acme/api", 100, 60)];
+        let with = |on: bool| PreflightInputs {
+            compares: crate::preflight::Compares {
+                open_questions: on,
+                ..Default::default()
+            },
+            ..inputs(&repos, None)
+        };
+        let text = |on| build_agent_finder(&with(on), None, FINDER);
+        let said = "tracing open questions is in the finder stage: 3 more call(s) for about $";
+        assert!(!text(false).text.contains("tracing"));
+        assert!(text(true).text.contains(said), "{}", text(true).text);
+        assert!(text(true).estimate_usd > text(false).estimate_usd);
+        let plan = |on| agent_finder_checkpoint_plan(&with(on), None, FINDER).unwrap();
+        let (off, on) = (plan(false), plan(true));
+        assert!(on.joints_usd > off.joints_usd);
+        assert!((on.per_piece_usd - off.per_piece_usd).abs() < 1e-9);
     }
 
     #[test]
