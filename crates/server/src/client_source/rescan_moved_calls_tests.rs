@@ -8,7 +8,7 @@ use super::rescan_app_server_tests::{agent, let_the_groups_be_read, rows, told};
 use super::rescan_judgment_tests::*;
 use super::rescan_one_story_tests::*;
 use super::rescan_stopped_tests::{a_unit_of, a_unit_of_all};
-use super::rescan_tests::{inspect_in_full, rig};
+use super::rescan_tests::{inspect_in_full, rig, Rig};
 use crate::ai_audit::agent_finder::run::with_agent_override;
 use crate::app_server::stage::RULE;
 use crate::onboard::ScanReport;
@@ -40,6 +40,23 @@ fn places(report: &ScanReport, are_questions: bool) -> Vec<(String, usize)> {
 }
 
 async fn play(story: &Story<'_>) {
+    let (rig, mut still) = rescanned(story).await;
+    // Nobody can compare a call whose address the code doesn't show, so a full inspection has no row.
+    still.retain(|(path, line)| {
+        let text = std::fs::read_to_string(rig.fx.checkout.join(path)).unwrap();
+        !text.lines().nth(line - 1).unwrap().contains("(address(")
+    });
+    in_full(&rig, &still).await;
+}
+
+/// Where a full inspection of the changed code finds the differences.
+async fn in_full(rig: &Rig, places_now: &[(String, usize)]) {
+    with_agent_override(agent(), inspect_in_full(rig)).await;
+    assert_eq!(places(&latest(rig), false), places_now, "in full");
+}
+
+/// The story up to the rescan, and where the report asks then.
+async fn rescanned(story: &Story<'_>) -> (Rig, Vec<(String, usize)>) {
     let rig = rig();
     let dir = &rig.fx.checkout;
     for (path, text) in story.before {
@@ -94,14 +111,7 @@ async fn play(story: &Story<'_>) {
     let result = state.uow.get(&of_all).unwrap().retests.remove(0);
     let counts = (result.resolved.len(), result.not_rechecked.len());
     assert_eq!(counts, (gone, all.len() - gone), "the unit of all");
-
-    // Nobody can compare a call whose address the code doesn't show, so a full inspection has no row.
-    still.retain(|(path, line)| {
-        let text = std::fs::read_to_string(dir.join(path)).unwrap();
-        !text.lines().nth(line - 1).unwrap().contains("(address(")
-    });
-    with_agent_override(agent(), inspect_in_full(&rig)).await;
-    assert_eq!(places(&latest(&rig), false), still, "the full inspection");
+    (rig, still)
 }
 
 const REMIND: &str = "export const remind = () => api.post(\"/api/orders/remind\");\n";
@@ -308,4 +318,113 @@ async fn two_places_of_one_problem_go_to_two_calls() {
         now: &[Some((new, 1)), Some((api, 1))],
     })
     .await;
+}
+
+/// A second call of the same address that reads less, and fits.
+const IDS: &str =
+    "export const ids = () => api.get(\"/api/orders/late\").then(({ id }) => [id]);\n";
+/// The call of [`LATE`], which gives the whole answer on now. The lists don't show all names.
+const GIVES_ON: &str = "export const late = () => api.get(\"/api/orders/late\").then(give);\n";
+/// And with an address that isn't shown.
+const HIDDEN: &str =
+    "export const late = (id) => api.get(address(id)).then(({ id, due }) => [id, due]);\n";
+
+/// The call of the difference is written anew, so the rescan can't compare it. Another call with the same
+/// address was compared and fits. Nothing is mended, so the question stays, at the place `now`, and no
+/// unit says "gone". A full inspection can't see the difference any more.
+async fn the_other_call_settles_nothing(
+    before: &[(&str, &str)],
+    after: &[(&str, Option<&str>)],
+    now: (&str, usize),
+) {
+    let mut after = after.to_vec();
+    let server = format!("// The orders.\n{}", GIVES_NO_DUE.1);
+    after.push((GIVES_NO_DUE.0, Some(&server)));
+    // On the heap: one test plays three stories.
+    let (rig, _) = Box::pin(rescanned(&Story {
+        before,
+        found: &[("src/api.ts", 1)],
+        after: &after,
+        now: &[Some(now)],
+    }))
+    .await;
+    in_full(&rig, &[]).await;
+}
+
+/// The call goes to a new file, and the other one has a file of its own.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_call_of_another_file_settles_nothing() {
+    let ids = format!("{IDS}// Another line.\n");
+    the_other_call_settles_nothing(
+        &[("src/api.ts", LATE), ("src/ids.ts", IDS), GIVES_NO_DUE],
+        &[
+            ("src/api.ts", Some("export const page = 1;\n")),
+            ("src/late.ts", Some(GIVES_ON)),
+            ("src/ids.ts", Some(&ids)),
+        ],
+        ("src/ids.ts", 1),
+    )
+    .await;
+}
+
+/// Both calls stand in one file, and the one of the difference goes to a new file.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_call_that_is_left_in_the_file_settles_nothing() {
+    let both = format!("{LATE}{IDS}");
+    the_other_call_settles_nothing(
+        &[("src/api.ts", &both), GIVES_NO_DUE],
+        &[("src/api.ts", Some(IDS)), ("src/late.ts", Some(GIVES_ON))],
+        ("src/api.ts", 1),
+    )
+    .await;
+}
+
+/// The address isn't shown any more. The call stays in its file, with the other one beside it or in
+/// another file, or it goes to a new file.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn another_call_settles_nothing_when_the_address_is_not_shown() {
+    let (api, other, late) = ("src/api.ts", "src/ids.ts", "src/late.ts");
+    let both = format!("{LATE}{IDS}");
+    let hidden_beside = format!("{HIDDEN}{IDS}");
+    let ids = format!("{IDS}// Another line.\n");
+    let page = "export const page = 1;\n";
+    let apart = [(api, LATE), (other, IDS), GIVES_NO_DUE];
+    let together = [(api, both.as_str()), GIVES_NO_DUE];
+    let beside = [(api, Some(hidden_beside.as_str()))];
+    let in_place = [(api, Some(HIDDEN)), (other, Some(&ids))];
+    let moved = [(api, Some(page)), (other, Some(&ids)), (late, Some(HIDDEN))];
+    the_other_call_settles_nothing(&together, &beside, (api, 2)).await;
+    the_other_call_settles_nothing(&apart, &in_place, (other, 1)).await;
+    the_other_call_settles_nothing(&apart, &moved, (other, 1)).await;
+}
+
+/// The server is mended. The line of the call stays, and a new file has a call with the same address that
+/// can't be compared. Or the call goes to a new file as it was, and every call with the address fits.
+/// Then nobody is asked.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_mended_difference_goes_beside_another_call_with_the_same_address() {
+    let (api, ids, late) = ("src/api.ts", "src/ids.ts", "src/late.ts");
+    let page = "export const page = 1;\n";
+    let mended = GIVES_NO_DUE.1.replace("{ id }", "{ id, due }");
+    let stays = format!("// Another line.\n{LATE}");
+    let ids_too = format!("{IDS}// Another line.\n");
+    for after in [
+        [(api, Some(stays.as_str())), (late, Some(GIVES_ON))],
+        [(api, Some(page)), (late, Some(LATE))],
+    ] {
+        let mut after = after.to_vec();
+        after.push((ids, Some(&ids_too)));
+        after.push((GIVES_NO_DUE.0, Some(&mended)));
+        play(&Story {
+            before: &[(api, LATE), (ids, IDS), GIVES_NO_DUE],
+            found: &[(api, 1)],
+            after: &after,
+            now: &[None],
+        })
+        .await;
+    }
 }

@@ -28,16 +28,11 @@ fn row(title: &str) -> Finding {
     f
 }
 
-/// Where the row stands in these files, which all changed. `lists` is what the rescan listed.
-fn placed(f: &Finding, files: &[(&str, &str)], lists: Option<&AppServer>) -> Option<Finding> {
-    all_placed(std::slice::from_ref(f), files, lists).pop()
-}
-
-/// The same for rows of one inspection.
-fn all_placed(rows: &[Finding], files: &[(&str, &str)], lists: Option<&AppServer>) -> Vec<Finding> {
+/// These files, which all changed.
+fn of_files(files: &[(&str, &str)]) -> Earlier {
     let files = files.iter().map(|(p, t)| (p.to_string(), t.to_string()));
     let files: Vec<(String, String)> = files.collect();
-    let earlier = Earlier {
+    Earlier {
         changed: files.iter().map(|(path, _)| path.clone()).collect(),
         repo: Inspected {
             repo: "acme/app".to_string(),
@@ -47,8 +42,19 @@ fn all_placed(rows: &[Finding], files: &[(&str, &str)], lists: Option<&AppServer
         rows: Vec::new(),
         to_look_for: Vec::new(),
         not_read: HashSet::new(),
-    };
-    place::places(&earlier, rows.to_vec(), lists)
+    }
+}
+
+/// Where the row stands in these files, which all changed. `lists` is what the rescan listed.
+fn placed(f: &Finding, files: &[(&str, &str)], lists: Option<&AppServer>) -> Option<Finding> {
+    all_placed(std::slice::from_ref(f), files, lists).pop()
+}
+
+/// The same for rows of one inspection.
+fn all_placed(rows: &[Finding], files: &[(&str, &str)], lists: Option<&AppServer>) -> Vec<Finding> {
+    let earlier = of_files(files);
+    let found = place::places(&earlier, rows.to_vec(), lists);
+    found.into_iter().map(|(f, _)| f).collect()
 }
 
 const SAYS: &str = "The app calls an address the server does not have";
@@ -283,7 +289,7 @@ fn compared(entries: Vec<Entry>) -> AppServer {
 }
 
 fn is_settled(now: &AppServer) -> bool {
-    Compared::of(now).is_some_and(|now| now.has_settled(&row(SAYS)))
+    Compared::of(now).is_some_and(|now| now.has_settled(&row(SAYS), Own::Here))
 }
 
 const REMIND: &str = "/api/orders/{}/remind";
@@ -465,7 +471,10 @@ fn a_row_of_a_file_that_is_not_read_any_more_stays() {
         not_read: HashSet::from(["src/api.ts".to_string()]),
     };
     let lists = compared(Vec::new());
-    let rows = |earlier: &Earlier| place::places(earlier, vec![row(SAYS)], Some(&lists));
+    let rows = |earlier: &Earlier| {
+        let found = place::places(earlier, vec![row(SAYS)], Some(&lists));
+        found.into_iter().map(|(f, _)| f).collect::<Vec<_>>()
+    };
     assert_eq!(rows(&earlier), [row(SAYS)]);
     earlier.not_read.clear();
     assert_eq!(rows(&earlier), []);
@@ -564,12 +573,12 @@ fn only_the_server_that_the_row_names_settles_it() {
 
     // `row` has no closest address, so only its text names the server.
     let names_app = row(SAYS);
-    assert!(!now.has_settled(&names_app));
+    assert!(!now.has_settled(&names_app, Own::Here));
     let mut names_lib = names_app.clone();
     names_lib.detail = names_app
         .detail
         .replace("server in acme/app", "server in acme/lib");
-    assert!(now.has_settled(&names_lib));
+    assert!(now.has_settled(&names_lib, Own::Here));
     // With one, the row says it itself.
     let mut with_closest = |repo: &str| {
         names_lib.compared_with = Some(ComparedWith {
@@ -577,11 +586,14 @@ fn only_the_server_that_the_row_names_settles_it() {
             path: "src/server.js".to_string(),
             line: 1,
         });
-        now.has_settled(&names_lib)
+        now.has_settled(&names_lib, Own::Here)
     };
     assert!(!with_closest("acme/app"));
     assert!(with_closest("acme/lib"));
     names_lib.compared_with = None;
     names_lib.detail = names_app.detail.replace("The server in acme/app", "Nobody");
-    assert!(!now.has_settled(&names_lib), "the text names no server");
+    assert!(
+        !now.has_settled(&names_lib, Own::Here),
+        "the text names no server"
+    );
 }
