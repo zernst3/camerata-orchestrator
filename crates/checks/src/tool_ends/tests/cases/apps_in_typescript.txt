@@ -1866,3 +1866,686 @@ export async function answer(messages) {
 Can't tell whether both ends of `ping` (tools.ts:1) say the same: no code we read runs it, and it stands in no list the code writes out.
 Not read: a list of tools that the code does not show, in loop.ts:5.
 1 agree
+
+=== BAD another service only shows the name
+--- a/tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- a/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+
+--- b/tools.ts
+export const tools = [
+  { name: "list_orders", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- b/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "list_orders": return go(args.orderId);
+  }
+}
+
+--- b/show.ts
+import "./loop";
+export function label(block) {
+  if (block.type !== "tool_use") return "";
+  switch (block.name) {
+    case "refund_order": return "Giving back";
+  }
+}
+--- expected
+`refund_order` is described in a/tools.ts:3 and nothing runs it. a/loop.ts:11 runs another tool of its list.
+2 agree
+
+=== BAD the name stands in a table of another service
+--- a/tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- a/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+
+--- b/tools.ts
+export const tools = [
+  { name: "list_orders", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- b/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "list_orders": return go(args.orderId);
+  }
+}
+
+--- b/limits.ts
+import "./loop";
+export const limits = { refund_order: 5 };
+--- expected
+`refund_order` is described in a/tools.ts:3 and nothing runs it. a/loop.ts:11 runs another tool of its list.
+2 agree
+
+=== BAD a file of another service is broken
+--- a/tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- a/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+
+--- b/tools.ts
+export const tools = [
+  { name: "list_orders", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- b/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "list_orders": return go(args.orderId);
+  }
+}
+
+--- b/page.ts
+import "./loop";
+export const x = {{ (
+--- expected
+`refund_order` is described in a/tools.ts:3 and nothing runs it. a/loop.ts:11 runs another tool of its list.
+Not read: a part of the file could not be read, in b/page.ts:1.
+2 agree
+
+=== BAD another service hands the name on
+--- a/tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- a/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+
+--- b/tools.ts
+export const tools = [
+  { name: "list_orders", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- b/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "list_orders": return go(args.orderId);
+  }
+}
+
+--- b/more.ts
+import "./loop";
+export async function more(block) {
+  if (block.type === "tool_use") await other(block.name, block.input);
+}
+--- expected
+`refund_order` is described in a/tools.ts:3 and nothing runs it. a/loop.ts:11 runs another tool of its list.
+2 agree
+
+=== OPEN the same service hands the name on, in two files
+--- a/tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- a/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+
+--- a/more.ts
+import "./loop";
+export async function more(block) {
+  if (block.type === "tool_use") await other(block.name, block.input);
+}
+
+--- a/a.ts
+import "./loop";
+export async function more(block) {
+  if (block.type === "tool_use") await first(block.name, block.input);
+}
+--- expected
+Can't tell whether both ends of `refund_order` (a/tools.ts:3) say the same: the name goes to `first`, which is not read, in a/a.ts:3.
+1 agree
+
+=== OPEN the file with the description hands the name on as well
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+export async function more(block) {
+  if (block.type === "tool_use") await other(block.name, block.input);
+}
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+
+--- a.ts
+import "./loop";
+export async function more(block) {
+  if (block.type === "tool_use") await first(block.name, block.input);
+}
+--- expected
+Can't tell whether both ends of `refund_order` (tools.ts:3) say the same: the name goes to `other`, which is not read, in tools.ts:6.
+1 agree
+
+=== BAD two pieces of code need the same field
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId, args.person.x);
+  }
+}
+
+--- job.ts
+import { tools } from "./tools";
+import { client } from "./client";
+export async function again(messages) {
+  const response = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: tools });
+  for (const block of response.content) {
+    if (block.type === "tool_use") await run(block.name, block.input);
+  }
+}
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId, args.person.y);
+  }
+}
+--- expected
+`get_order` needs `person` in job.ts:11. Its description in tools.ts:2 has no such field.
+0 agree
+
+=== GOOD two descriptions of one tool, the same
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- more.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+import "./more";
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+--- expected
+1 agree
+
+=== OPEN two descriptions of one tool, and one has another field
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- more.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { person: { type: "string" } }, required: ["person"] } },
+];
+
+--- loop.ts
+import "./more";
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+--- expected
+Can't tell whether both ends of `get_order` (tools.ts:2) say the same: two descriptions with this name have different fields, and only one has `orderId`, which the code reads in loop.ts:12.
+0 agree
+
+=== BAD two descriptions of one tool, and the code reads a third field
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- more.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { person: { type: "string" } }, required: ["person"] } },
+];
+
+--- loop.ts
+import "./more";
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.page.x);
+  }
+}
+--- expected
+`get_order` needs `page` in loop.ts:12. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+0 agree
+
+=== OPEN the description may have more fields
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, additionalProperties: true, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId, args.person.x);
+  }
+}
+--- expected
+Can't tell whether both ends of `get_order` (tools.ts:2) say the same: the description may have more fields than the code shows, and the code reads `person` in loop.ts:11.
+0 agree
+
+=== OPEN the description may have more fields, and the code reads none of them
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, additionalProperties: true, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+--- expected
+Can't tell whether both ends of `get_order` (tools.ts:2) say the same: the description may have more fields than the code shows.
+0 agree
+
+=== OPEN a field is only handed on
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId, args.person);
+  }
+}
+--- expected
+Can't tell whether both ends of `get_order` (tools.ts:2) say the same: the code hands `person` on, which the description does not have, and may do without it, in loop.ts:11.
+0 agree
+
+=== BAD a field is handed on, and another is read by nobody
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.person);
+  }
+}
+--- expected
+`get_order` needs `person` in loop.ts:11. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+0 agree
+
+=== HELD a field is handed on under another spelling
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.order_id);
+  }
+}
+--- expected
+For a person to decide: `get_order` needs `order_id` in loop.ts:11. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read. The two names differ only in spelling.
+0 agree
+
+=== HELD a field with a default is read under another spelling
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.OrderID ?? 1);
+  }
+}
+--- expected
+For a person to decide: `get_order` reads `OrderID` in loop.ts:11. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read. The two names differ only in spelling.
+0 agree
+
+=== OPEN the code sets a field only on some ways
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order":
+      if (user) args.userId = user.id;
+      return go(args.orderId, args.userId);
+  }
+}
+--- expected
+Can't tell whether both ends of `get_order` (tools.ts:2) say the same: the code sets `userId` itself only on some ways, and the description does not have it, in loop.ts:13.
+0 agree
+
+=== HELD the code sets a field only on some ways, in another spelling
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order":
+      if (user) args.order_id = user.id;
+      return go(args.order_id);
+  }
+}
+--- expected
+For a person to decide: `get_order` reads `order_id` in loop.ts:13. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read. The two names differ only in spelling.
+0 agree
+
+=== LIKELY the code reads another field with a default
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.page ?? 1);
+  }
+}
+--- expected
+Likely a fault, for a person to check: `get_order` (tools.ts:2): the model must give `orderId`, and the code that runs the tool in loop.ts:11 never reads it.
+0 agree
+
+=== OPEN the code reads nothing
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go();
+  }
+}
+--- expected
+Can't tell whether both ends of `get_order` (tools.ts:2) say the same: the code asks for the name and never uses the arguments in loop.ts:11.
+0 agree
+
+=== GOOD a field that the model may leave out is read by nobody
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" }, note: {} }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+  }
+}
+--- expected
+1 agree
+
+=== HELD the field order2Id is described as order2_id
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { order2_id: { type: "string" } }, required: ["order2_id"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args["order2Id"].trim());
+  }
+}
+--- expected
+For a person to decide: `get_order` needs `order2Id` in loop.ts:11. Its description in tools.ts:2 has no such field, but `order2_id`, which the code does not read. The two names differ only in spelling.
+0 agree
+
+=== HELD the field orderID is described as orderId
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args["orderID"].trim());
+  }
+}
+--- expected
+For a person to decide: `get_order` needs `orderID` in loop.ts:11. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read. The two names differ only in spelling.
+0 agree
+
+=== HELD the field __order_id__ is described as orderId
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args["__order_id__"].trim());
+  }
+}
+--- expected
+For a person to decide: `get_order` needs `__order_id__` in loop.ts:11. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read. The two names differ only in spelling.
+0 agree
+
+=== HELD the field order.id is described as orderId
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args["order.id"].trim());
+  }
+}
+--- expected
+For a person to decide: `get_order` needs `order.id` in loop.ts:11. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read. The two names differ only in spelling.
+0 agree
+
+=== HELD the field ORDERID is described as order_id
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] } },
+];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args["ORDERID"].trim());
+  }
+}
+--- expected
+For a person to decide: `get_order` needs `ORDERID` in loop.ts:11. Its description in tools.ts:2 has no such field, but `order_id`, which the code does not read. The two names differ only in spelling.
+0 agree
+
+=== BAD the closest field is the one with most words in common
+--- tools.ts
+export const tools = [{ name: "get_order", description: "d", input_schema: { type: "object", properties: { "one": {}, "order_name": {}, "order_name_short": {}, "person": {} }, required: ["one"] } }];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.one, args.orderNameLong.trim());
+  }
+}
+--- expected
+`get_order` needs `orderNameLong` in loop.ts:11. Its description in tools.ts:1 has no such field, but `order_name`, which the code does not read.
+0 agree
+
+=== BAD of two fields that are as close, the first by name
+--- tools.ts
+export const tools = [{ name: "get_order", description: "d", input_schema: { type: "object", properties: { "one": {}, "name_b": {}, "name_a": {} }, required: ["one"] } }];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.one, args.nameC.trim());
+  }
+}
+--- expected
+`get_order` needs `nameC` in loop.ts:11. Its description in tools.ts:1 has no such field, but `name_a`, which the code does not read.
+0 agree
+
+=== BAD a number belongs to the word before it
+--- tools.ts
+export const tools = [{ name: "get_order", description: "d", input_schema: { type: "object", properties: { "one": {}, "line_2_name": {}, "line2": {} }, required: ["one"] } }];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.one, args.line2_text.trim());
+  }
+}
+--- expected
+`get_order` needs `line2_text` in loop.ts:11. Its description in tools.ts:1 has no such field, but `line2`, which the code does not read.
+0 agree
+
+=== BAD no field has a word in common
+--- tools.ts
+export const tools = [{ name: "get_order", description: "d", input_schema: { type: "object", properties: { "one": {}, "person": {}, "page": {} }, required: ["one"] } }];
+
+--- loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.one, args.total.trim());
+  }
+}
+--- expected
+`get_order` needs `total` in loop.ts:11. Its description in tools.ts:1 has no such field.
+0 agree
+
+=== BAD the code of a tool stands in another service than its description
+--- a/tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- a/ask.ts
+import { tools } from "./tools";
+import { client } from "./client";
+export async function answer(messages) {
+  const response = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: tools });
+  return response;
+}
+
+--- b/tools.ts
+export const tools = [
+  { name: "list_orders", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- b/loop.ts
+<LOOP>
+async function run(name, args) {
+  switch (name) {
+    case "list_orders": return go(args.orderId);
+  }
+}
+
+--- worker/run.ts
+export async function handle(block) {
+  if (block.type === "tool_use") return run(block.name, block.input);
+}
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.person.x);
+  }
+}
+
+--- expected
+`get_order` needs `person` in worker/run.ts:6. Its description in a/tools.ts:2 has no such field, but `orderId`, which the code does not read.
+`refund_order` is described in a/tools.ts:3 and nothing runs it. worker/run.ts:6 runs another tool of its list.
+1 agree
