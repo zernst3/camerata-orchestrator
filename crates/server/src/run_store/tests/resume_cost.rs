@@ -259,7 +259,9 @@ fn the_stored_figure_holds_the_finders_pieces_and_its_joints_call() {
     agent_finder(&store);
     store_finder_line(&store, "piece-1", "claude-a", Some(0.05));
     store_finder_line(&store, "piece-2", "claude-a", Some(0.05));
-    store_finder_line(&store, "joints", "claude-a", Some(0.02));
+    store_finder_line(&store, "joints", "claude-a", Some(0.01));
+    // Tracing open questions is a call beside the pieces, too.
+    store_finder_line(&store, "trace:ab12", "claude-a", Some(0.01));
 
     assert!((store.stored_usd() - 0.12).abs() < 1e-9);
     assert_eq!(

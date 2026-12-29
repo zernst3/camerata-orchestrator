@@ -83,6 +83,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("compare_app_and_server", Bool),
             ("app_and_server_nothing_to_compare", Bool),
             ("compare_app_and_database", Bool),
+            ("trace_open_questions", Bool),
         ],
     );
     // What a rescan was computed from: ids and commits of the inspected repository.

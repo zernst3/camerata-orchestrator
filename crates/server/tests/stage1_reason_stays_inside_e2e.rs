@@ -154,6 +154,7 @@ async fn surfaces() -> (Vec<(String, String)>, Vec<Finding>) {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        trace_open_questions: false,
         more_ends: Default::default(),
         operator_lines: Default::default(),
     });

@@ -990,6 +990,7 @@ fn capped_meter(cap: f64, hint: Option<f64>) -> UsageMeter {
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        trace_open_questions: false,
         more_ends: Default::default(),
         operator_lines: Default::default(),
     })

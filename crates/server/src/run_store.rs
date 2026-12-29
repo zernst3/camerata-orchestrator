@@ -81,7 +81,7 @@ mod resume_cost;
 mod resume_latest;
 pub mod rule_snapshot;
 pub mod store_only;
-mod tree_state;
+pub(crate) mod tree_state;
 
 pub use inspection_date::stamp_inspection_date;
 pub use resume_latest::resolve_run_to_resume;
@@ -336,6 +336,11 @@ pub struct ModelsRecord {
     /// Not part of [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_database`] keeps it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compare_app_and_database: bool,
+    /// Whether the run traces its open questions ([`crate::trace_questions`]). Written only when it
+    /// is on. Not part of [`Self::matches_for_resume`]: [`Self::hold_trace_open_questions`] keeps
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trace_open_questions: bool,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -386,6 +391,7 @@ impl ModelsRecord {
             compare_app_and_server: controls.compares_app_and_server(),
             app_and_server_nothing_to_compare: false,
             compare_app_and_database: controls.compare_app_and_database,
+            trace_open_questions: controls.traces_open_questions(),
         }
     }
 
@@ -509,6 +515,24 @@ impl ModelsRecord {
         (chosen != recorded).then(|| {
             format!(
                 "Comparing the app with its database stays {}, as this run started.",
+                if recorded { "on" } else { "off" }
+            )
+        })
+    }
+
+    /// Hold a resumed run to tracing its open questions, or not, as it started, and return the run
+    /// note when that differs from what the controls chose. The stored parts were read with the
+    /// files that belong to the setting, so a resume never mixes the two.
+    pub fn hold_trace_open_questions(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.trace_open_questions;
+        let differs = controls.traces_open_questions() != recorded;
+        controls.trace_open_questions = recorded;
+        differs.then(|| {
+            format!(
+                "Tracing the open questions stays {}, as this run started.",
                 if recorded { "on" } else { "off" }
             )
         })
@@ -2023,6 +2047,14 @@ impl RunStore {
         self.record().models.hold_compare_app_and_database(controls)
     }
 
+    /// [`ModelsRecord::hold_trace_open_questions`] for this run.
+    pub fn hold_trace_open_questions(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record().models.hold_trace_open_questions(controls)
+    }
+
     /// Save whether a run that compares the app with its server had something to compare (#1776), as
     /// its `report` says. A run with the comparison switched off keeps its record, and so does one
     /// whose record cannot be written now.
@@ -3354,7 +3386,8 @@ fn in_short(notes: Vec<String>) -> Vec<String> {
     for note in notes {
         let mut own = ["App and server", "App and database"]
             .into_iter()
-            .chain(crate::more_ends::STARTS);
+            .chain(crate::more_ends::STARTS)
+            .chain([crate::trace_questions::in_scan::LINES]);
         let Some(own) = own.find(|own| note.starts_with(own)) else {
             short.push(note);
             continue;

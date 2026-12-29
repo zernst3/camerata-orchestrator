@@ -62,6 +62,8 @@ pub(crate) const REVIEWER_WORDS_CAPTURES: &[&str] = &[
     // That the rule's text names the fault. The engine's row about a departing place is told apart
     // from such a fault, and a check's row that is one with it is no deviation either.
     FINDER_NAMED_FAULT_CAPTURE,
+    // What the reviewer left open, and what following it back showed.
+    crate::trace_questions::record::TRACED_CAPTURE,
 ];
 
 fn is_reviewers(f: &Finding) -> bool {

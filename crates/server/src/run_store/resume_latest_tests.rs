@@ -46,6 +46,7 @@ fn saved(id: &str, project: &str, origin: RunOrigin, status: RunStatus) -> RunRe
             compare_app_and_server: false,
             app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
+            trace_open_questions: false,
         },
         rules_fingerprint: "fp".to_string(),
         ai_scan_key: AiScanKey::new("m", Some("m"), &[]),

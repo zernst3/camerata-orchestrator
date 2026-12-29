@@ -1230,11 +1230,13 @@ fn an_em_dash_in_a_model_headline_never_reaches_the_flagged_here_note() {
 
 /// The four captures that are bookkeeping about a row. Written out as text here so a key dropped
 /// from the one shared list fails this test instead of passing it.
-const BOOKKEEPING_KEY_NAMES: [&str; 58] = [
+const BOOKKEEPING_KEY_NAMES: [&str; 59] = [
     // Whether the place of a question from an earlier inspection is known or a guess.
     "earlier-place",
     // And the line that it went to.
     "earlier-line",
+    // The question a row waited for, with its answer.
+    "traced-question",
     "fix-written-for",
     // What an advisory says of the patched version of its own package.
     "osv_affected_versions",

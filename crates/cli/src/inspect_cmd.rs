@@ -380,6 +380,8 @@ impl InspectArgs {
                 .on_in_environment(),
             compare_app_and_database: camerata_api_types::features::Feature::CompareAppAndDatabase
                 .on_in_environment(),
+            trace_open_questions: camerata_api_types::features::Feature::TraceOpenQuestions
+                .on_in_environment(),
             more_ends: camerata_server::more_ends::MoreEnds::from_env(),
             operator_lines: Default::default(),
         })
@@ -1440,6 +1442,9 @@ async fn run_inspect_pipeline_as(
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
         if let Some(line) = store.hold_compare_app_and_database(&mut controls) {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
+        if let Some(line) = store.hold_trace_open_questions(&mut controls) {
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
         // And the other comparisons of two ends (#1808).

@@ -76,6 +76,7 @@ fn cli_run(repo: &tempfile::TempDir) -> std::sync::Arc<rs::RunStore> {
             compare_app_and_server: false,
             app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
+            trace_open_questions: false,
         },
         ai_scan_key: camerata_server::scan_cache::AiScanKey::new("m", Some("m"), &[]),
         args: serde_json::Value::Null,

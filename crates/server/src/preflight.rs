@@ -716,6 +716,8 @@ pub fn agent_finder_estimate(
 pub struct Compares {
     pub app_and_server: bool,
     pub app_and_database: bool,
+    /// Tracing the open questions, which is no comparison but is paid beside them.
+    pub open_questions: bool,
 }
 
 impl Compares {
@@ -763,6 +765,9 @@ pub fn agent_finder_estimate_of(
         let differences = crate::app_database::differences_of(facts);
         let calls = differences.div_ceil(crate::two_ends::PER_SHEET);
         estimate = estimate.with_database_calls(calls, &pricing);
+    }
+    if compares.open_questions {
+        estimate = estimate.with_open_questions(&pricing);
     }
     estimate
 }
@@ -824,6 +829,7 @@ pub(crate) async fn onboard_preflight(
     let compares = Compares {
         app_and_server: Feature::CompareAppAndServer.on_in_environment(),
         app_and_database: Feature::CompareAppAndDatabase.on_in_environment(),
+        open_questions: Feature::TraceOpenQuestions.on_in_environment(),
     };
     // An exclusion list that cannot be used reads as an error on every repo: never as "nothing
     // is excluded", which would size and bill files the agreement leaves out.

@@ -1,0 +1,8 @@
+{
+  "name": "acme-files",
+  "private": true,
+  "dependencies": {
+    "inngest": "3.40.1",
+    "pg": "8.13.1"
+  }
+}

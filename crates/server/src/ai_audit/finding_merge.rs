@@ -956,6 +956,8 @@ pub(super) fn structural_objects(f: &Finding) -> std::collections::HashSet<Strin
 /// [`root_cause_credential_identities`], which is why they must be excluded here as well and not
 /// only while the merge stages run.
 pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
+    // The question this row waited for, and what the code said to it (the operator's only).
+    crate::trace_questions::record::TRACED_CAPTURE,
     // The place a copied fix text was written for: true of every copy of one row.
     crate::report_export::heading_fix::WRITTEN_FOR_CAPTURE,
     crate::onboard::PRODUCED_TIER_CAPTURE,

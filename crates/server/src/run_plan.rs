@@ -379,6 +379,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
                 controls.efficiency.applies_to_routing,
                 controls.review.finder_rule_index,
                 compares.app_and_server,
+                compares.open_questions,
                 &finder_model,
             );
             writeln!(out, " {}:", fact.repo).ok();

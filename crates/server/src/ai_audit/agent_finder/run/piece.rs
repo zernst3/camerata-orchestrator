@@ -31,6 +31,8 @@ pub(super) struct Shared<'a> {
     pub repo: &'a str,
     /// The repository's model-facing files: redacted, in path order.
     pub files: &'a [(String, String)],
+    /// The files that belong together by a name. `None` unless the run traces open questions.
+    pub links: Option<&'a crate::name_links::NameLinks>,
     pub selected: &'a [AuditRule],
     pub corpus: &'a camerata_rules::RuleSet,
     pub options: &'a FinderOptions,

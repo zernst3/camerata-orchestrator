@@ -124,6 +124,7 @@ fn models() -> ModelsRecord {
         compare_app_and_server: false,
         app_and_server_nothing_to_compare: false,
         compare_app_and_database: false,
+        trace_open_questions: false,
     }
 }
 
@@ -4640,6 +4641,28 @@ fn a_resume_keeps_the_comparison_of_app_and_database_the_run_started_with() {
     assert!(off.get("compare_app_and_database").is_none(), "{off}");
     let back: ModelsRecord = serde_json::from_value(off).unwrap();
     assert!(!back.compare_app_and_database);
+}
+
+/// A run that traces its open questions keeps doing so on a resume, and one that does not says
+/// nothing of it.
+#[test]
+fn a_resume_keeps_tracing_open_questions_as_the_run_started() {
+    let controls = |on| crate::cost_cap::RunControls {
+        finder: crate::ai_audit::agent_finder::FinderChoice::Agent,
+        trace_open_questions: on,
+        ..Default::default()
+    };
+    let started = |on| ModelsRecord::from_picks(None, None, &controls(on), "api", "parallel");
+    for (recorded, now) in [(true, false), (false, true), (true, true)] {
+        let mut c = controls(now);
+        let note = started(recorded).hold_trace_open_questions(&mut c);
+        assert_eq!(c.trace_open_questions, recorded);
+        assert_eq!(note.is_some(), recorded != now);
+    }
+    let off = serde_json::to_value(started(false)).unwrap();
+    assert!(off.get("trace_open_questions").is_none(), "{off}");
+    let back: ModelsRecord = serde_json::from_value(off).unwrap();
+    assert!(!back.trace_open_questions);
 }
 
 /// #1776: with the switch off a saved run says nothing about it, and an older one reads as off.

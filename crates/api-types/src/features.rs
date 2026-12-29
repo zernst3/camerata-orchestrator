@@ -47,6 +47,8 @@ pub enum Feature {
     CompareAiTools,
     /// The count of the cookies and the browser storage that have only one end (#1808).
     CountStoredData,
+    /// The step that follows the open questions of an inspection to the code that supplies the value.
+    TraceOpenQuestions,
     /// The rules of the languages of [`crate::parked_languages`] in inspections.
     ParkedLanguages,
     /// The inspection of changed code: the reviewer reads a chosen list of files (#264).
@@ -58,7 +60,7 @@ pub enum Feature {
 
 impl Feature {
     /// Every part.
-    pub const ALL: [Feature; 21] = [
+    pub const ALL: [Feature; 22] = [
         Feature::GovernedDevelopment,
         Feature::DesignCanvas,
         Feature::Routines,
@@ -77,6 +79,7 @@ impl Feature {
         Feature::CompareSchedules,
         Feature::CompareAiTools,
         Feature::CountStoredData,
+        Feature::TraceOpenQuestions,
         Feature::ParkedLanguages,
         Feature::InspectChangedCode,
         Feature::InspectionAfterFixes,
@@ -103,6 +106,7 @@ impl Feature {
             Feature::CompareSchedules => "compare_schedules",
             Feature::CompareAiTools => "compare_ai_tools",
             Feature::CountStoredData => "count_stored_data",
+            Feature::TraceOpenQuestions => "trace_open_questions",
             Feature::ParkedLanguages => "parked_languages",
             Feature::InspectChangedCode => "inspect_changed_code",
             Feature::InspectionAfterFixes => "inspection_after_fixes",
@@ -110,7 +114,8 @@ impl Feature {
     }
 
     /// Whether the part is a step of an inspection and nothing a user opens: a comparison of two
-    /// ends of an app, the rules of the parked languages, or an inspection that no screen offers yet.
+    /// ends of an app, the tracing of its open questions, the rules of the parked languages, or an
+    /// inspection that no screen offers yet.
     pub fn is_step_of_an_inspection(self) -> bool {
         matches!(
             self,
@@ -121,6 +126,7 @@ impl Feature {
                 | Feature::CompareSchedules
                 | Feature::CompareAiTools
                 | Feature::CountStoredData
+                | Feature::TraceOpenQuestions
                 | Feature::ParkedLanguages
                 | Feature::InspectChangedCode
                 | Feature::InspectionAfterFixes

@@ -138,6 +138,7 @@ pub(super) async fn ask(asking: &Asking<'_>, questions: &[Question]) -> Asked {
         halves: HashSet::new(),
         activity: super::super::FINDER_ACTIVITY.try_with(Clone::clone).ok(),
         scope: None,
+        links: None,
     };
     let sheets: Vec<Sheet<'_>> = to_ask
         .chunks(PER_SHEET)
@@ -227,7 +228,7 @@ impl<'a> Sheet<'a> {
             files: files.into_iter().collect(),
         };
         let none = "No checklist applies to this call.\n";
-        Room::build_serving(&piece, shared.files, none, Serves::EveryFile)
+        Room::build_serving(&piece, shared.files, none, Serves::EveryFile, None)
             .room
             .with_left_out(&shared.options.left_out)
             .with_extra_files(&[(SHEET_PATH.to_string(), self.text.clone())])

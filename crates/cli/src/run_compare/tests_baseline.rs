@@ -88,6 +88,11 @@ fn two_runs_with_other_settings_are_no_baseline() {
             json!(true),
             "app and database compared (off and on)",
         ),
+        (
+            "trace_open_questions",
+            json!(true),
+            "open questions traced (off and on)",
+        ),
     ] {
         refused(&other(key, value), &[named, "runs 1 and 2"]);
     }

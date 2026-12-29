@@ -141,6 +141,8 @@ pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;
 pub mod more_ends;
+/// Files that belong together through the name of an event, a queue, a job or an address.
+pub mod name_links;
 mod native_units;
 pub mod network_wait;
 pub mod note_only;
@@ -281,6 +283,8 @@ pub mod tool_phase;
 pub mod tool_provisioning;
 mod tool_row_groups;
 pub use tool_row_groups::settle_tool_causes;
+/// The step that follows open questions to the code that supplies the value.
+pub mod trace_questions;
 pub mod transcript;
 pub mod two_ends;
 pub mod uow;
@@ -3629,6 +3633,10 @@ pub(crate) async fn start_audit_job(
                         // And the one with its database.
                         if let Some(notice) = store.hold_compare_app_and_database(&mut run_controls)
                         {
+                            store.add_note(&notice);
+                        }
+                        // And the tracing of the open questions.
+                        if let Some(notice) = store.hold_trace_open_questions(&mut run_controls) {
                             store.add_note(&notice);
                         }
                         // And the other comparisons of two ends (#1808).

@@ -84,6 +84,7 @@ fn record(status: RunStatus) -> RunRecord {
             compare_app_and_server: false,
             app_and_server_nothing_to_compare: false,
             compare_app_and_database: false,
+            trace_open_questions: false,
         },
         rules_fingerprint: String::new(),
         ai_scan_key: Default::default(),

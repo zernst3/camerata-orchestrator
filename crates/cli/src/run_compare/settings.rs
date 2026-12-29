@@ -22,7 +22,7 @@
 //! `ModelsRecord` in `server/src/run_store.rs`
 //! - compared: `audit`, `calibration`, `fix`, `backend`, `mode`, `group_review`, `finder`,
 //!   `finder_model`, `finder_rule_index`, `compare_app_and_server`,
-//!   `app_and_server_nothing_to_compare`, `compare_app_and_database`
+//!   `app_and_server_nothing_to_compare`, `compare_app_and_database`, `trace_open_questions`
 //! - refused before when it differs (`check`): `scan_exclusions`
 //! - not compared, it says how the names are written and an empty name is unknown: `resolved`
 //!
@@ -234,6 +234,7 @@ pub fn settings(run: &LoadedRun) -> Vec<(&'static str, Recorded)> {
             },
         ),
         ("app and database compared", on(m.compare_app_and_database)),
+        ("open questions traced", on(m.trace_open_questions)),
         ("other comparisons", list(record.more_ends.names(), "none")),
         ("audit model", word(&m.audit)),
         ("calibration model", word(&m.calibration)),

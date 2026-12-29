@@ -212,6 +212,7 @@ async fn export_text(regeneration_down: bool) -> (String, Vec<camerata_server::o
         batch_highlight_budget: Default::default(),
         compare_app_and_server: false,
         compare_app_and_database: false,
+        trace_open_questions: false,
         more_ends: Default::default(),
         operator_lines: Default::default(),
     });

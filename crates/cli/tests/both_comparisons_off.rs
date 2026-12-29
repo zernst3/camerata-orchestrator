@@ -8,7 +8,8 @@
 //!
 //! `fixtures/comparisons-off-stored.txt` holds what the same runs store: the record with its
 //! estimate, and the key of every stored answer. It was written by the code without the comparisons
-//! of messages, settings, schedules, AI tools and stored data.
+//! of messages, settings, schedules, AI tools and stored data, and without the step that traces open
+//! questions.
 //!
 //! Times, random values and what the rule library alone decides are taken out first ([`steady`]), so
 //! a new rule does not change the file. When another change does, write it again with
@@ -26,7 +27,7 @@ use camerata::arch_proof::apps_root;
 use regex::Regex;
 use serde_json::Value;
 
-const SWITCHES: [&str; 7] = [
+const SWITCHES: [&str; 8] = [
     "CAMERATA_FEATURE_COMPARE_APP_AND_SERVER",
     "CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE",
     "CAMERATA_FEATURE_COMPARE_MESSAGES",
@@ -34,6 +35,7 @@ const SWITCHES: [&str; 7] = [
     "CAMERATA_FEATURE_COMPARE_SCHEDULES",
     "CAMERATA_FEATURE_COMPARE_AI_TOOLS",
     "CAMERATA_FEATURE_COUNT_STORED_DATA",
+    "CAMERATA_FEATURE_TRACE_OPEN_QUESTIONS",
 ];
 /// The rules of the comparisons; the five of #1808 have none. What the report says of every other rule is the library's.
 const RULES: [&str; 2] = ["ARCH-APP-SERVER-AGREE-1", "ARCH-APP-DATABASE-AGREE-1"];

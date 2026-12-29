@@ -430,6 +430,7 @@ pub(super) async fn run_joints(
         shared.files,
         "No checklist applies to this call.\n",
         super::scope::serves(shared),
+        None,
     );
     let room = built
         .room

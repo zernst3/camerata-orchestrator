@@ -418,6 +418,7 @@ fn a_resume_of_a_run_saved_on_a_subfolder_with_no_key_names_the_root() {
                 compare_app_and_server: false,
                 app_and_server_nothing_to_compare: false,
                 compare_app_and_database: false,
+                trace_open_questions: false,
             },
             ai_scan_key: Default::default(),
             args: serde_json::to_value(&saved).unwrap(),

@@ -486,6 +486,33 @@ enum Command {
         internal: bool,
     },
 
+    /// Trace the questions a finished, saved run left open, and only them: where does the value come
+    /// from, and is the finding a fault? Prints each question with the places that supply the value,
+    /// the answer and the old and new severity. Paid: prints the estimate first and refuses without
+    /// `--max-cost-usd`. The saved run is not changed. Exit 0 every question was asked, 1 a call
+    /// failed, 2 refused. See `docs/TECHNICAL.md`, "Open questions are traced".
+    TraceQuestions {
+        /// The run to read.
+        #[arg(long, value_name = "RUN-ID")]
+        run: String,
+        /// `api` (default) or `cli`, as for `inspect`.
+        #[arg(long, default_value = "api", value_parser = parse_backend)]
+        backend: ProjectBackend,
+        /// The model to ask (default: the finder model of the saved run).
+        #[arg(long = "finder-model", value_name = "MODEL")]
+        finder_model: Option<String>,
+        /// The spend limit in US dollars. Without it only the number of questions and the estimate
+        /// are printed.
+        #[arg(long = "max-cost-usd", value_name = "USD")]
+        max_cost_usd: Option<f64>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Not a client engagement, as for `inspect`.
+        #[arg(long)]
+        internal: bool,
+    },
+
     /// W6 / I2: the PRE-FLIGHT INTEGRITY GATE. Evaluate a scan ledger written by
     /// `camerata inspect` and exit non-zero if anything that should have run did not —
     /// run this BEFORE paying for a graded sweep. Exit 0 pass, 1 fail, 2 the gate
@@ -1292,6 +1319,24 @@ async fn main() -> anyhow::Result<()> {
                 Box::pin(run(args, json)).await
             };
             std::process::exit(code);
+        }
+        Command::TraceQuestions {
+            run,
+            backend,
+            finder_model,
+            max_cost_usd,
+            json,
+            internal,
+        } => {
+            let args = camerata::trace_questions_cmd::TraceArgs {
+                run,
+                backend,
+                model: finder_model,
+                max_cost_usd,
+                json,
+                client_engagement: !internal,
+            };
+            std::process::exit(Box::pin(camerata::trace_questions_cmd::run(args)).await);
         }
         Command::IntegrityGate { ledger, profile } => {
             run_integrity_gate_cmd(IntegrityGateArgs { ledger, profile })
