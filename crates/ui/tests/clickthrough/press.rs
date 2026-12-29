@@ -59,6 +59,19 @@ fn mouse_event(
 }
 
 impl Stack {
+    /// Move the pointer to the page point (`x`, `y`) and press nothing. The caller reads what is
+    /// under it.
+    pub fn move_to(&self, x: f64, y: f64) {
+        self.tab
+            .move_mouse_to_point(Point { x, y })
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    self.with_chrome(format!("moving to ({x}, {y}) failed: {e}"))
+                )
+            });
+    }
+
     /// Drag with the left button from the page point `from` to `to`: press, move in steps, release.
     /// The caller says what is under `from` and reads what the drag did.
     pub fn drag(&self, from: (f64, f64), to: (f64, f64)) {

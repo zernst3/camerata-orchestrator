@@ -502,6 +502,20 @@ fn screen(state: TreeState, prompt: Option<TreePrompt>, focus: PaneFocus) -> Str
     .replace(GLOBAL_CSS, "")
 }
 
+/// The screen of a tree the test changed, with the table in focus.
+pub(super) fn screen_of(index: Rc<TreeIndex>, state: TreeState) -> String {
+    test_harness::render_props(
+        ScreenHarness,
+        ScreenProps {
+            index,
+            state,
+            prompt: None,
+            focus: PaneFocus::Cursor,
+        },
+    )
+    .replace(GLOBAL_CSS, "")
+}
+
 fn focused_on_a_node(with_edit: bool) -> (TreeState, String) {
     let ds = dataset_base();
     let node = ds
@@ -522,7 +536,10 @@ fn focused_on_a_node(with_edit: bool) -> (TreeState, String) {
 
 /// The table with every row of the group `node` read, its parents open, and the group in hand: a
 /// group with no row on the table is not on it either.
-fn on_the_group(tree: &camerata_api_types::review_view::TreeView, node: &str) -> TreeState {
+pub(super) fn on_the_group(
+    tree: &camerata_api_types::review_view::TreeView,
+    node: &str,
+) -> TreeState {
     let ds = dataset_base();
     let index = TreeIndex::new(tree);
     let mut state = TreeState::default();

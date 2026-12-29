@@ -753,7 +753,7 @@ fn NodeSide(
             if !node.flags.is_empty() {
                 div { class: "node-flags",
                     for (i, flag) in node.flags.iter().enumerate() {
-                        span { key: "{i}", class: "review-flag-chip", "{flag}" }
+                        span { key: "{i}", class: "review-flag-chip", title: "{camerata_api_types::triage_words::flag_hover(flag)}", "{flag}" }
                     }
                 }
             }
@@ -3896,6 +3896,7 @@ pub(crate) use review_table::{go_to_row, press_arrow, NOT_STORED};
 mod table_extras;
 mod table_scroll;
 pub(crate) use table_scroll::OPEN_AT_TABLE;
+mod word_help;
 mod writes;
 pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableLink};
 pub(in crate::cockpit) use writes::{run_to_the_end, run_to_the_end_of, LeftBehind, WritesOut};

@@ -7453,6 +7453,15 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   white-space: nowrap; overflow: visible; text-overflow: clip;
 }
 .table-widths-bar { margin: 0 0 4px; }
+/* What a word of the table means, shown while the word has the keyboard focus (`word_help.rs`). It
+   lies over the page, so nothing moves. The pointer gets the same text as the browser's own hover. */
+.review-table [data-word-help] { cursor: help; }
+.word-help-bubble {
+  position: fixed; z-index: 1000; max-width: min(360px, calc(100vw - 16px)); padding: 6px 8px;
+  background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); font-size: 12px; line-height: 1.35;
+  white-space: pre-line; pointer-events: none;
+}
 .review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 6px; }
 .review-tabs, .review-chips, .review-areas { display: flex; flex-wrap: wrap; gap: 4px; }
 .review-areas { flex: 1 1 100%; }

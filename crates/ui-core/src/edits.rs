@@ -1326,7 +1326,7 @@ pub fn head_chips(row: &SiteRow) -> Vec<Chip> {
         chips.push(Chip {
             class: "mark-edited",
             label: "\u{270e} added".to_string(),
-            tip: "The reviewer added this finding; the engine did not report it.".to_string(),
+            tip: camerata_api_types::triage_words::ADDED.to_string(),
         });
     }
     chips

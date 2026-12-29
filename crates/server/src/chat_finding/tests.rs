@@ -347,6 +347,27 @@ mod route {
         body["text"].as_str().unwrap_or_default()
     }
 
+    /// The route's text says what each word on the row means and names the flags of its group, so
+    /// "what does ? low mean" and "what is this flag" have an answer.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_words_on_the_row_are_in_the_text() {
+        use camerata_api_types::triage_words::{kind_word, Stage1Answer};
+        let rig = rig();
+        let keys = rig.inspect(&[("acme/app", "src/a.rs", 1)]);
+        let (status, body) = rig.focus(&keys[0]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let text = text_of(&body);
+        assert!(
+            text.contains(Stage1Answer::Unread.sentence()),
+            "Stage 1 did not read the row: {text}"
+        );
+        assert!(text.contains(kind_word("defect").1), "{text}");
+        assert!(
+            text.contains("Flags on the texts of the row's group"),
+            "{text}"
+        );
+    }
+
     /// With the operator's redaction flag OFF, a secret value in the cited file is still not in
     /// the code window the route answers.
     #[tokio::test(flavor = "current_thread")]

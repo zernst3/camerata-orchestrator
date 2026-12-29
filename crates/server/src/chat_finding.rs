@@ -12,7 +12,8 @@
 //! 5. a possible duplicate, the row it was merged into and the rows merged into it;
 //! 6. the earlier decisions on rows of the same rule;
 //! 7. a wide code window: the enclosing function or [`WINDOW_RADIUS`] lines either side,
-//!    whichever is larger, capped at [`WINDOW_CAP`] lines (owner answer 2026-11-30).
+//!    whichever is larger, capped at [`WINDOW_CAP`] lines (owner answer 2026-11-30);
+//! 8. what each word on the row means and the flags of the row's group ([`crate::chat_words`]).
 //!
 //! # Repository reads
 //!
@@ -397,6 +398,12 @@ pub(crate) async fn finding_route(
             "The latest inspection has no such row.",
         );
     };
+    // What the words on the row mean and the flags of its group, from the review the screen shows.
+    let words = crate::kept_review::review(&state, &id, &latest.id)
+        .and_then(|kept| kept.compose(|c| c.row_with_group_flags(&q.key)))
+        .map(|(row, groups)| crate::chat_words::words_section(&row, &groups))
+        .unwrap_or_default();
+    let text = format!("{text}{words}");
     // The WHOLE focused text goes through the model-input checkpoint with redaction forced on,
     // whatever the feature flag says: the row's text, evidence and fix, earlier decision reasons
     // and merged rows come from the overlay applied after the seal (a reviewer-added finding's

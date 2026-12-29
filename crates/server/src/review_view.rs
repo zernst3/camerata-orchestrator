@@ -51,6 +51,7 @@ use crate::review_tree::{KeyLink, LinkHow, PlaceNode, ReviewTree};
 
 mod lane;
 mod queue;
+mod row_words;
 mod rows;
 mod severity_bounds;
 mod tree;

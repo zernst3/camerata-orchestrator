@@ -1144,38 +1144,15 @@ pub(in crate::cockpit) fn ProcessGate(
 /// raised about a perfectly healthy row. Listing them also narrows the catch-all to what it
 /// should always have been: a tag this UI does not recognise.
 pub(in crate::cockpit) fn kind_chip_parts(tag: &str) -> (&'static str, &'static str, &'static str) {
-    match tag {
-        "convention_observed" => (
-            "kind-chip kind-informational",
-            "Convention observed",
-            "The codebase follows this convention and no place departs from it. \
-             Informational: there is nothing here to decide.",
-        ),
-        "no_convention" => (
-            "kind-chip kind-informational",
-            "No convention",
-            "The codebase is split with no clear majority. One informational row per rule.",
-        ),
-        "not_assessed" => (
-            "kind-chip kind-informational",
-            "Not assessed",
-            "The rule was armed but could not be evaluated. An honesty row: the scan cannot \
-             vouch for it either way.",
-        ),
-        "defect" => ("kind-chip kind-defect", "Defect", "An objective fault."),
-        "deviation" => (
-            "kind-chip kind-deviation",
-            "Deviation",
-            "A consistency violation against the convention this codebase itself \
-             predominantly follows. Same severity words as a defect, a different claim.",
-        ),
-        _ => (
-            "kind-chip kind-unspecified",
-            "Unspecified",
-            "PIPELINE BUG: this row reached the UI with no kind, which means an unmapped \
-             emission path. It is NOT a defect — it is a gap to fix upstream.",
-        ),
-    }
+    let class = match tag {
+        "convention_observed" | "no_convention" | "not_assessed" => "kind-chip kind-informational",
+        "defect" => "kind-chip kind-defect",
+        "deviation" => "kind-chip kind-deviation",
+        _ => "kind-chip kind-unspecified",
+    };
+    // The label and what it means are on the one list of the table's words.
+    let (label, sentence) = camerata_api_types::triage_words::kind_word(tag);
+    (class, label, sentence)
 }
 
 // ── THE RULE HUB (design §8) ─────────────────────────────────────────────────────────────
