@@ -27,7 +27,7 @@
 //! So sort and filter are not offered on these rows: the sites arrive in the server's fixed order
 //! (severity, path, line), which is the order the spec's Severity and File:line sorts give.
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::{LongText, RuleWords};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -459,7 +459,7 @@ pub(crate) fn TreeScreen(
                 }
                 if let TreeStatus::Failed(message) = &status {
                     div { class: "review-banner", role: "alert",
-                        span { class: "review-banner-msg", LongText { text: message.clone() } }
+                        span { class: "review-banner-msg", RuleWords { text: message.clone() } }
                         button { class: "btn-edit-sm", onclick: move |_| on_retry.call(()), "Retry" }
                     }
                 }
@@ -760,7 +760,7 @@ fn NodeSide(
                 p { class: "node-summary-none", "No summary for this node." }
             }
             if let Some(note) = stale_note {
-                p { class: "node-stale-note", LongText { text: note } }
+                p { class: "node-stale-note", RuleWords { text: note } }
             }
             for field in [
                 camerata_api_types::edits::EditField::WhyBusiness,
@@ -1102,7 +1102,7 @@ fn TreePromptView(
         TreePrompt::PlanFailed { message, .. } => rsx! {
             div { class: "queue-reason-prompt",
                 super::esc::EscLayer { kind: Layer::Prompt, on_close: esc }
-                p { class: "batch-error", role: "alert", LongText { text: message } }
+                p { class: "batch-error", role: "alert", RuleWords { text: message } }
                 div { class: "queue-prompt-actions",
                     button { class: "btn-edit-sm queue-prompt-cancel", onclick: move |_| on_cancel.call(Closed::ByCancel), "Close" }
                 }
@@ -1134,7 +1134,7 @@ fn TreePromptView(
                     }
                     ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
                     if let Some(error) = error {
-                        p { class: "batch-error", role: "alert", LongText { text: error } }
+                        p { class: "batch-error", role: "alert", RuleWords { text: error } }
                     }
                     PromptButtons { commit_disabled: plan.is_empty(), on_commit, on_cancel }
                 }
@@ -1166,7 +1166,7 @@ fn TreePromptView(
                 label { class: "rule-modal-label", "Why the model's summary was wrong (required)" }
                 ReasonField { reason, placeholder: "why (recorded with the edit)", on_reason, on_commit, on_cancel }
                 if let Some(error) = error {
-                    p { class: "batch-error", role: "alert", LongText { text: error } }
+                    p { class: "batch-error", role: "alert", RuleWords { text: error } }
                 }
                 PromptButtons { commit_disabled: false, on_commit, on_cancel }
             }
@@ -1197,7 +1197,7 @@ fn TreePromptView(
                 label { class: "rule-modal-label", "Why the text was wrong (required)" }
                 ReasonField { reason, placeholder: "why (recorded with the edit)", on_reason, on_commit, on_cancel }
                 if let Some(error) = error {
-                    p { class: "batch-error", role: "alert", LongText { text: error } }
+                    p { class: "batch-error", role: "alert", RuleWords { text: error } }
                 }
                 PromptButtons { commit_disabled: false, on_commit, on_cancel }
             }
@@ -1213,7 +1213,7 @@ fn TreePromptView(
                 label { class: "rule-modal-label", "Reason for \u{201c}{state.label()}\u{201d} on 1 site (required)" }
                 ReasonField { reason, placeholder: "why (the export reads this)", on_reason, on_commit, on_cancel }
                 if let Some(error) = error {
-                    p { class: "batch-error", role: "alert", LongText { text: error } }
+                    p { class: "batch-error", role: "alert", RuleWords { text: error } }
                 }
                 PromptButtons { commit_disabled: false, on_commit, on_cancel }
             }

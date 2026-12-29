@@ -1,6 +1,6 @@
 //! The line over every screen that says why there is no server and what to do.
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use camerata_ui::app_folder::AppFolder;
@@ -206,7 +206,7 @@ pub fn ServerLine() -> Element {
     };
     rsx! {
         div { class: "server-line", role: "alert",
-            span { LongText { text: text } }
+            span { RuleWords { text: text } }
             if start_again {
                 button {
                     class: "btn-edit-sm",

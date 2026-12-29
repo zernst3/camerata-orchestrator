@@ -6,7 +6,7 @@
 //! The gate itself stays mechanical in `release_gate.rs`; this only mirrors it. The count and the
 //! set of held rows come only from `ExportGateView`: nothing is recomputed here.
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use std::collections::{BTreeSet, HashSet};
 
 use camerata_api_types::review_view::{ExportGateView, TreeView};
@@ -202,7 +202,7 @@ pub(crate) fn ExportGate(
         IncompleteRun { reasons: incomplete }
         // The reason ends the sentence: a trailing period of its own would print twice.
         if let Some(why) = tree_error.as_deref().map(|w| w.trim_end_matches('.')) {
-            p { class: "held-work-unread", "The held work could not be read: " LongText { text: format!("{why}.") } }
+            p { class: "held-work-unread", "The held work could not be read: " RuleWords { text: format!("{why}.") } }
         } else if let Some(tree) = tree {
             HeldWorkTree { gate, tree, open: tree_open, on_open }
         }
@@ -229,7 +229,7 @@ fn IncompleteRun(reasons: Vec<String>) -> Element {
             }
             ul { class: "export-incomplete-reasons",
                 for r in reasons {
-                    li { class: "export-incomplete-reason", LongText { text: r } }
+                    li { class: "export-incomplete-reason", RuleWords { text: r } }
                 }
             }
         }
@@ -316,7 +316,7 @@ fn HeldTreeNode(
         return rsx! {
             li { class: "{class}", "data-site": "{camerata_ui_core::tree::dom_token(&node.id)}",
                 span { class: "held-tree-label", "{node.label}" }
-                span { class: "held-tree-reason", LongText { text: node.reason.clone() } }
+                span { class: "held-tree-reason", RuleWords { text: node.reason.clone() } }
                 if let Some(door) = door {
                     button {
                         class: "btn-edit-sm held-tree-go",

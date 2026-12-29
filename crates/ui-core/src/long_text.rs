@@ -41,15 +41,18 @@ pub struct Folded {
     pub lead: String,
     pub joint: Joint,
     pub rest: Vec<Paragraph>,
-    /// The words of the whole text.
-    pub words: usize,
+    /// The words of the whole text; `None` where they are not apart by blanks, as in Japanese.
+    pub words: Option<usize>,
 }
 
 /// What stands between the lead and the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Joint {
-    /// The end of a sentence or a line: the rest is a paragraph of its own.
+    /// The end of a sentence: the rest is a paragraph of its own.
     Sentence,
+    /// The end of a line inside a sentence: the rest is a paragraph of its own, and the lead says
+    /// that it goes on.
+    Line,
     /// A space inside a sentence: the rest goes on in the same line.
     Space,
     /// Nothing, inside one long word such as an address.
@@ -74,7 +77,7 @@ pub fn folded(text: &str) -> Option<Folded> {
         lead: lead.to_string(),
         joint,
         rest: paragraphs(rest),
-        words,
+        words: (text.chars().count() <= words * LONGEST_WORD).then_some(words),
     })
 }
 
@@ -101,8 +104,11 @@ pub fn words_in(text: &str) -> usize {
 }
 
 /// What the button of a closed text says.
-pub fn show_all_label(words: usize) -> String {
-    format!("Show all {} words", thousands(words))
+pub fn show_all_label(words: Option<usize>) -> String {
+    words.map_or_else(
+        || "Show all".to_string(),
+        |words| format!("Show all {} words", thousands(words)),
+    )
 }
 
 /// What the button of a closed list says.
@@ -125,13 +131,25 @@ fn thousands(n: usize) -> String {
     out
 }
 
+/// Fewer words than this say nothing alone ("Note.", "1."): the lead takes the next sentence along.
+const LEAD_AT_LEAST: usize = 4;
+/// The same for a text without blanks between its words.
+const LEAD_CHARS_AT_LEAST: usize = 24;
+
+/// What takes the sentence before it back: "This is safe. Unless the table is public."
+const TAKES_BACK: [&str; 4] = ["Unless", "Except", "But", "However"];
+
 /// The first sentence or line of `text`, what comes after it, and what stands between them.
 fn lead_of(text: &str) -> (&str, &str, Joint) {
-    let line = text.find('\n').unwrap_or(text.len());
-    let end = sentence_ends(&text[..line]).next().unwrap_or(line);
-    let first = &text[..end];
+    let end = lead_ends(text);
+    let first = text[..end].trim_end();
     if words_in(first) <= LEAD_WORDS && first.chars().count() <= LEAD_CHARS {
-        return (first.trim_end(), text[end..].trim_start(), Joint::Sentence);
+        let joint = if is_ended(first) {
+            Joint::Sentence
+        } else {
+            Joint::Line
+        };
+        return (first, after_gap(&text[end..]), joint);
     }
     let (mut at, mut words, mut inside) = (0, 0, false);
     for (n, (i, c)) in first.char_indices().enumerate() {
@@ -153,12 +171,57 @@ fn lead_of(text: &str) -> (&str, &str, Joint) {
         }
     }
     let rest = &text[at..];
-    let joint = if rest.starts_with(char::is_whitespace) {
-        Joint::Space
-    } else {
+    let gap = &rest[..rest.len() - rest.trim_start().len()];
+    let joint = if gap.contains('\n') {
+        Joint::Line
+    } else if gap.is_empty() {
         Joint::Nothing
+    } else {
+        Joint::Space
     };
-    (text[..at].trim_end(), rest.trim_start(), joint)
+    (text[..at].trim_end(), after_gap(rest), joint)
+}
+
+/// The first end of a sentence or a line that can stand alone.
+fn lead_ends(text: &str) -> usize {
+    // A block of code at the beginning belongs together.
+    let code_ends = text
+        .strip_prefix("```")
+        .and_then(|code| code.find("```"))
+        .map_or(0, |at| at + 2 * "```".len());
+    let lines = text.match_indices('\n').map(|(at, _)| at);
+    let mut ends: Vec<usize> = sentence_ends(text).chain(lines).collect();
+    ends.sort_unstable();
+    ends.into_iter()
+        .filter(|end| *end >= code_ends)
+        .find(|end| {
+            let lead = &text[..*end];
+            let says_something =
+                words_in(lead) >= LEAD_AT_LEAST || lead.chars().count() >= LEAD_CHARS_AT_LEAST;
+            says_something && !takes_back(&text[*end..])
+        })
+        .unwrap_or(text.len())
+}
+
+fn takes_back(next: &str) -> bool {
+    let next = next.trim_start();
+    TAKES_BACK.iter().any(|word| {
+        next.strip_prefix(word)
+            .is_some_and(|after| !after.starts_with(char::is_alphanumeric))
+    })
+}
+
+/// Whether `text` ends like a sentence, also inside quotes, brackets or a mark of emphasis.
+fn is_ended(text: &str) -> bool {
+    text.trim_end_matches(['"', '\'', ')', ']', '*', '_', '\u{201d}', '\u{2019}'])
+        .ends_with(['.', '!', '?', '\u{3002}', '\u{ff01}', '\u{ff1f}'])
+}
+
+/// `rest` without the blanks or line breaks it begins with. The indent of its first line stays.
+fn after_gap(rest: &str) -> &str {
+    let gap = rest.len() - rest.trim_start().len();
+    let from = rest[..gap].rfind('\n').map_or(gap, |at| at + 1);
+    &rest[from..]
 }
 
 /// `text` with prose that was wrapped by hand on one line again, so that the window wraps it. Other
@@ -174,7 +237,7 @@ fn unwrapped(text: &str) -> String {
             }
         })
         .collect();
-    blocks.join("\n\n").trim().to_string()
+    blocks.join("\n\n")
 }
 
 /// Whether the lines of `block` are one paragraph wrapped at a width: every line but the last is
@@ -231,9 +294,54 @@ fn blocks(text: &str) -> Vec<&str> {
     out
 }
 
-/// Where each sentence of `text` ends, but for the last: behind its full stop, outside of code.
+/// Short forms that are written with a full stop inside a sentence. Those of single letters
+/// ("e.g.", "U.S.") are known by that.
+const SHORT_FORMS: [&str; 17] = [
+    "vs", "etc", "cf", "approx", "resp", "incl", "excl", "inc", "ltd", "co", "corp", "dr", "mr",
+    "mrs", "ms", "fig", "ca",
+];
+
+/// Whether the full stop at the end of `text` belongs to a short form or to a number that counts:
+/// "1." at the beginning of a line, or after the sentence that ended at `last`.
+fn stops_no_sentence(text: &str, last: usize) -> bool {
+    let word = text
+        .rfind(|c: char| !c.is_alphanumeric())
+        .map_or(text, |at| {
+            &text[at + text[at..].chars().next().map_or(1, char::len_utf8)..]
+        });
+    let mut letters = word.chars();
+    let single = letters.next().is_some_and(char::is_alphabetic) && letters.next().is_none();
+    if single || SHORT_FORMS.contains(&word.to_lowercase().as_str()) {
+        return true;
+    }
+    let before = &text[..text.len() - word.len()];
+    let begins =
+        before.trim_end().len() <= last || before.trim_end_matches([' ', '\t']).ends_with('\n');
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_digit()) && begins
+}
+
+/// Whether `text` begins with a number that counts, such as "2. Then".
+fn counts(text: &str) -> bool {
+    let after = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    (1..=2).contains(&(text.len() - after.len())) && after.starts_with(". ")
+}
+
+/// Where the link that begins at the start of `text` ends: `[words](address)`.
+fn link_ends(text: &str) -> Option<usize> {
+    let line = text.lines().next().unwrap_or_default();
+    let words = line.find("](")?;
+    if line[1..words].contains('[') {
+        return None;
+    }
+    Some(words + line[words..].find(')')?)
+}
+
+/// Where each sentence of `text` ends, but for the last: behind its full stop, outside of code and
+/// links.
 fn sentence_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
     let mut in_code = false;
+    let mut link = 0;
+    let mut last = 0;
     let mut chars = text.char_indices();
     std::iter::from_fn(move || {
         for (i, c) in chars.by_ref() {
@@ -241,7 +349,13 @@ fn sentence_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
                 in_code = !in_code;
                 continue;
             }
-            if in_code || !matches!(c, '.' | '!' | '?') {
+            if c == '[' && !in_code && i >= link {
+                link = link_ends(&text[i..]).map_or(link, |end| i + end);
+            }
+            if in_code || i < link || !matches!(c, '.' | '!' | '?') {
+                continue;
+            }
+            if c == '.' && stops_no_sentence(&text[..i], last) {
                 continue;
             }
             let end = i + c.len_utf8();
@@ -251,8 +365,10 @@ fn sentence_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
             let starts = next
                 .chars()
                 .next()
-                .is_some_and(|n| n.is_uppercase() || matches!(n, '`' | '"' | '\'' | '('));
+                .is_some_and(|n| n.is_uppercase() || matches!(n, '`' | '"' | '\'' | '('))
+                || counts(next);
             if spaced && starts {
+                last = end;
                 return Some(end);
             }
         }

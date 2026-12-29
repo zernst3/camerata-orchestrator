@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use camerata_api_types::review_view::{SiteRow, TreeNodeView};
 use camerata_ui_core::tree::facets::{facets, Facets};
 use camerata_ui_core::tree::loaded::Kept;
@@ -639,7 +639,7 @@ fn GroupHeaderLine(
             if let Some(message) = failed {
                 span { class: "sites-error",
                     "Could not read the sites: "
-                    LongText { text: message }
+                    RuleWords { text: message }
                     " "
                     button {
                         class: "btn-edit-sm",

@@ -13,7 +13,7 @@ use super::scan::{
     AuditJob, NotStarted, PollAnswer, ResumePlanView, RESUME_CONFIRM_CONTROL,
     RUN_WHAT_REMAINS_CONTROL,
 };
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_ui_core::saved_inspections::{Offer, SavedInspection, SavedInspections, StateFolder};
 use dioxus::prelude::*;
@@ -222,7 +222,7 @@ fn StartAgainOnThisBuild(
             "Start again on this build"
         }
         if let Some(why) = refusal() {
-            p { class: "src-refusal scan-start-again-refusal", LongText { text: why } }
+            p { class: "src-refusal scan-start-again-refusal", RuleWords { text: why } }
         }
     }
 }
@@ -323,7 +323,7 @@ pub(super) fn RunDeleteSource(
                     p { class: "onboard-gate-hint saved-run-delete-result", "{line}" }
                 },
                 Some(Err(why)) => rsx! {
-                    p { class: "src-refusal saved-run-delete-refusal", LongText { text: why } }
+                    p { class: "src-refusal saved-run-delete-refusal", RuleWords { text: why } }
                 },
                 None => rsx! {},
             }
@@ -400,14 +400,14 @@ pub(super) fn SavedInspectionsPanel(
                     span { class: "onboard-gate-dot" }
                     div {
                         p { class: "onboard-gate-h", "{offered.headline()}" }
-                        p { class: "onboard-gate-b", LongText { text: offered.summary() } }
+                        p { class: "onboard-gate-b", RuleWords { text: offered.summary() } }
                         if let Some(line) = offered.started_on_line() {
                             p { class: "onboard-gate-hint saved-inspection-build", "{line}" }
                         }
                         if !offered.reasons.is_empty() {
                             ul { class: "saved-inspection-reasons",
                                 for (i , why) in offered.reasons.iter().enumerate() {
-                                    li { key: "{i}", LongText { text: why.to_string() } }
+                                    li { key: "{i}", RuleWords { text: why.to_string() } }
                                 }
                             }
                         }
@@ -433,7 +433,7 @@ pub(super) fn SavedInspectionsPanel(
                             {plan_block(&offered.id)}
                         }
                         if let Some(why) = error {
-                            p { class: "onboard-gate-b scan-resume-refusal", LongText { text: why } }
+                            p { class: "onboard-gate-b scan-resume-refusal", RuleWords { text: why } }
                         }
                     }
                 }

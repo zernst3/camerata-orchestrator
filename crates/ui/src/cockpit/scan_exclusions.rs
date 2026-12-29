@@ -3,7 +3,7 @@
 //! bills exactly the files the list does not name, so this field is where a quote's agreement
 //! about seed data or a vendored export is recorded.
 
-use crate::cockpit::long_text::{LongList, LongText};
+use crate::cockpit::long_text::{LongList, RuleWords};
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
@@ -316,7 +316,7 @@ pub(super) fn ScanExclusionsEditor(
                 }
             }
             if let Some(why) = error() {
-                p { class: "review-settings-bad", role: "alert", LongText { text: why } }
+                p { class: "review-settings-bad", role: "alert", RuleWords { text: why } }
             }
         }
     }

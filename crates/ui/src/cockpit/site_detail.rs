@@ -17,7 +17,7 @@
 //! (the lane owns the decision keys and the undo of a decision); the detail draws the buttons,
 //! reports a press as [`DetailEvent::Decide`] and draws the lane's prompt as its `children`.
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::{LongText, RuleWords};
 use std::collections::BTreeSet;
 
 use camerata_api_types::decisions::Decision;
@@ -594,7 +594,7 @@ pub(crate) fn SiteDetailView(
             if let Some(text) = ack {
                 p { class: "site-detail-line site-detail-client",
                     span { class: "site-detail-label", "Client" }
-                    span { class: "site-detail-value", LongText { text: text } }
+                    span { class: "site-detail-value", RuleWords { text: text } }
                     if needs_ack {
                         button {
                             class: "btn-edit-sm",
@@ -708,7 +708,7 @@ pub(crate) fn SiteDetailView(
                 p {
                     class: if notice.warn { "site-detail-notice warn" } else { "site-detail-notice" },
                     role: if notice.warn { "alert" } else { "status" },
-                    LongText { text: notice.text }
+                    RuleWords { text: notice.text }
                 }
             }
             if let Some(text) = replaces {
@@ -1104,7 +1104,7 @@ fn FormFooter(
 ) -> Element {
     rsx! {
         if let Some(error) = error {
-            p { class: "batch-error site-detail-error", role: "alert", LongText { text: error } }
+            p { class: "batch-error site-detail-error", role: "alert", RuleWords { text: error } }
         }
         div { class: "queue-prompt-actions",
             button {
@@ -1346,7 +1346,7 @@ fn AddForm(draft: AddDraft, ctx: DetailContext, on_event: Callback<DetailEvent>)
             pre { class: "pane-snippet site-detail-snippet", "{code}" }
         },
         Snippet::Failed(why) => rsx! {
-            p { class: "site-detail-snippet-note warn", role: "alert", LongText { text: why.clone() } }
+            p { class: "site-detail-snippet-note warn", role: "alert", RuleWords { text: why.clone() } }
         },
     };
     rsx! {

@@ -14,7 +14,7 @@
 //! signal; ingesting tracker events (a PO answering a comment) into toasts is the
 //! next build (see docs/UI_BACKLOG.md) and rides the same provider `poll()`.
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -182,20 +182,19 @@ fn ToastCard(toast: Toast) -> Element {
     let mut list = use_context::<Signal<Vec<Toast>>>();
     let id = toast.id;
     let life = toast.life;
-    let mut being_read = use_signal(|| false);
+    // Nobody reads more than a few sentences in ten seconds: a long one waits for a dismiss.
+    let is_long = camerata_ui_core::long_text::folded(&toast.message).is_some();
     // A variable, so the mark reaches the renderer's edits (a test finds the control by it).
     let dismiss_mark = "toast-dismiss";
     // A timed toast auto-dismisses after the configured timer (default 10s), so the
     // user is never bombarded by a stream of updates. Spawned once on mount. A toast
     // that waits for a dismiss starts no timer at all.
     use_hook(move || {
-        if life == ToastLife::Timed {
+        if life == ToastLife::Timed && !is_long {
             let secs = toast_secs();
             spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
-                if !*being_read.peek() {
-                    list.write().retain(|t| t.id != id);
-                }
+                list.write().retain(|t| t.id != id);
             });
         }
     });
@@ -209,11 +208,7 @@ fn ToastCard(toast: Toast) -> Element {
         div { class: "{cls}",
             span { class: "toast-label", "{label}" }
             span { class: "toast-msg",
-                // Opened, it waits for a dismiss: nobody loses the text while reading it.
-                LongText {
-                    text: toast.message.clone(),
-                    on_open: move |()| being_read.set(true),
-                }
+                RuleWords { text: toast.message.clone() }
             }
             // A real button: in the tab order, and Enter or Space presses it.
             button {
@@ -744,6 +739,36 @@ mod tests {
         if let Err(why) = live_host_holding(&html, "a list to read") {
             panic!("the toast that waits for a dismiss is announced: {why}");
         }
+    }
+
+    const LONG_END: &str = "Set Rule index to Off and start again.";
+
+    fn host_with_a_long_one() -> Element {
+        use_context_provider(|| {
+            let long = "Nothing was read and no model was called. ".repeat(12);
+            Signal::new(vec![Toast {
+                message: format!("{long}{LONG_END}"),
+                ..toast(1, ToastLife::Timed)
+            }])
+        });
+        rsx! { ToastHost {} }
+    }
+
+    /// Review 1 of the walls of text: a long message is whole, and nobody has to read it in ten
+    /// seconds.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    #[serial_test::serial(process_env)]
+    async fn a_long_toast_is_whole_and_waits_for_a_dismiss() {
+        let _secs = camerata_test_env::EnvGuard::set("CAMERATA_UI_TOAST_SECS", "10");
+        let mut vdom = VirtualDom::new(host_with_a_long_one);
+        vdom.rebuild_in_place();
+        settle(&mut vdom).await;
+        tokio::time::advance(std::time::Duration::from_secs(60)).await;
+        settle(&mut vdom).await;
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains(LONG_END), "{html}");
+        assert!(!html.contains("Show all"), "{html}");
+        assert!(!html.contains("hidden"), "{html}");
     }
 
     fn toast(id: u64, life: ToastLife) -> Toast {

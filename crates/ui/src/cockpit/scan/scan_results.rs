@@ -1,7 +1,7 @@
 //! The scan results component.
 
 use super::*;
-use crate::cockpit::long_text::{FoldedBlock, LongList, LongText};
+use crate::cockpit::long_text::{FoldedBlock, LongList, LongText, RuleWords, WholeList};
 use crate::cockpit::settings_overlay::OpenTheSetting;
 use crate::cockpit::viewer::focus_first_there;
 use crate::delivery_notice::Delivery;
@@ -1462,7 +1462,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             div { class: "decisions-banner", role: "alert", span { "{UNSENT_DECISIONS}" } }
         }
         for text in gave_way() {
-            div { class: "decisions-error", role: "alert", LongText { text: text } }
+            div { class: "decisions-error", role: "alert", RuleWords { text: text } }
         }
         NotTakenLines { lines: sync_errors, desk }
         // Row-detail modal: hosted here, at the results-subtree root, so it is NOT a
@@ -1840,12 +1840,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 span { class: "compliance-warning-icon", "\u{26a0}" }
                                 div {
                                     p { class: "compliance-warning-title", "Compliance warning" }
-                                    p { class: "compliance-warning-text", LongText { text: note.clone() } }
+                                    p { class: "compliance-warning-text", RuleWords { text: note.clone() } }
                                 }
                             }
                         }
                         if let Some(rest) = other_notes {
-                            p { class: "scan-note", LongList { items: camerata_ui_core::long_text::notes_of(&rest) } }
+                            p { class: "scan-note", WholeList { items: camerata_ui_core::long_text::notes_of(&rest) } }
                         }
                     }
                 }
@@ -1978,7 +1978,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
             // apply, wire-CI) are all optional, so "Complete onboarding" is available here.
             div { class: "onboard-actionbar",
                 if let Some(reason) = save_error() {
-                    span { class: "onboard-save-error", role: "alert", "Draft not saved: " LongText { text: reason } }
+                    span { class: "onboard-save-error", role: "alert", "Draft not saved: " RuleWords { text: reason } }
                 } else if let Some(ts) = last_saved() {
                     span { class: "onboard-saved", "✓ Auto-saved at {ts}" }
                 }

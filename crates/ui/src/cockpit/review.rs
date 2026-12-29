@@ -19,7 +19,7 @@
 //! The timer observes decisions; it never writes one. `apply_rows` writes the dispositions and then
 //! tells the handle.
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -604,7 +604,7 @@ pub(super) fn RewriteAdvisoryPanel(state: PanelState) -> Element {
                     p { class: "section-hint", "{PANEL_LOADING}" }
                 },
                 PanelState::Unavailable(message) => rsx! {
-                    p { class: "section-hint", role: "status", LongText { text: message } }
+                    p { class: "section-hint", role: "status", RuleWords { text: message } }
                 },
                 PanelState::Ready(advisory) => {
                     let run = advisory.run_text();
@@ -614,7 +614,7 @@ pub(super) fn RewriteAdvisoryPanel(state: PanelState) -> Element {
                         p { class: "section-hint", "{run}" }
                         p { class: "rewrite-advisory-opening", strong { "{opening}" } }
                         for (i, line) in rest.into_iter().enumerate() {
-                            p { key: "{i}", class: "rewrite-advisory-line", LongText { text: line } }
+                            p { key: "{i}", class: "rewrite-advisory-line", RuleWords { text: line } }
                         }
                     }
                 }

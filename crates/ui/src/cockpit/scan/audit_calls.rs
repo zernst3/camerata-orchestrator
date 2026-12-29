@@ -1,7 +1,7 @@
 //! Audit start and rescan calls, the model list, the job polling and the deterministic progress block.
 
 use super::*;
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 
 /// A rule the user selected to audit against, carrying its per-repo binding. An empty
 /// `repos` means PROJECT-LEVEL (every repo); a non-empty `repos` scopes the rule to just
@@ -1436,7 +1436,7 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
                                     span { class: "det-tool-state", "{row.state}" }
                                 }
                                 if let Some(reason) = row.reason {
-                                    span { class: "det-tool-reason", LongText { text: reason } }
+                                    span { class: "det-tool-reason", RuleWords { text: reason } }
                                 }
                             }
                         }

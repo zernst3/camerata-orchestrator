@@ -1,5 +1,5 @@
 use super::*;
-use crate::cockpit::long_text::{LongList, LongText};
+use crate::cockpit::long_text::{LongList, LongText, RuleWords};
 
 /// One selectable option on a structured clarification (mirrors the server's
 /// `ClarifyOption`): a label + a benefit/drawback description.
@@ -650,7 +650,7 @@ pub(super) fn LiveRunPanel(run: RunView, uow_refresh: Signal<u32>) -> Element {
                 div { class: "run-terminal-failed",
                     span { class: "run-terminal-label", "Run failed" }
                     if !failure_reason.is_empty() {
-                        span { class: "run-terminal-reason", ": " LongText { text: failure_reason.to_string() } }
+                        span { class: "run-terminal-reason", ": " RuleWords { text: failure_reason.to_string() } }
                     }
                 }
             }

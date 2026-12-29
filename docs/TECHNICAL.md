@@ -14440,7 +14440,11 @@ page, the closed part with `hidden`, and `LongText` copies the text as it was st
 every text of the rule library through it and compares the words. `RuleRef` draws the id of a rule
 as a button when `provide_rule_reader` was called above it, and `RuleReaderWindow` shows that rule
 in the overlay frame (`cockpit/rule_reader.rs`). Give a new place that shows text from data one of
-these components.
+these components. What the app itself says (a refusal, a warning, an error, an offer, a notice) is
+drawn whole with `RuleWords`, and a list of it with `WholeList`: it says what to do, so it may not
+stand behind a press. The test `no_refusal_warning_or_error_of_the_app_is_folded` reads the sources
+for a line that breaks this. `Joint::Line` is a lead that ends at a line break inside a sentence; the
+screen puts "…" behind it.
 
 *The settings of an inspection.* They open in the one overlay frame (`cockpit/overlay.rs`), and nowhere
 else on the Inspection page (`cockpit/settings_overlay.rs`). `OnboardView` provides a `SettingsDoor`

@@ -7,7 +7,7 @@
 //! server's sentence appears directly under the control that was clicked. The sentence names the
 //! run and the way on; nothing else is sent, no run starts and the stage does not move.
 
-use crate::cockpit::long_text::LongText;
+use crate::cockpit::long_text::RuleWords;
 use dioxus::prelude::*;
 
 /// The `refused` value the server puts in a run refusal (`client_run_hold::REFUSED`).
@@ -49,7 +49,7 @@ pub(crate) fn RunHoldNotice(notice: String, control: String) -> Element {
             class: "delivery-notice run-hold-notice",
             role: "status",
             "data-control": "run-hold-notice:{control}",
-            p { class: "delivery-notice-text", LongText { text: notice } }
+            p { class: "delivery-notice-text", RuleWords { text: notice } }
         }
     }
 }

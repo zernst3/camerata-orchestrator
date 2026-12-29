@@ -65,7 +65,7 @@ fn joined(paragraphs: &[Paragraph]) -> String {
 fn whole(folded: &Folded) -> String {
     let glue = match folded.joint {
         Joint::Nothing => "",
-        Joint::Sentence | Joint::Space => " ",
+        Joint::Sentence | Joint::Line | Joint::Space => " ",
     };
     format!("{}{glue}{}", folded.lead, joined(&folded.rest))
 }
@@ -109,7 +109,7 @@ fn no_rule_text_is_a_wall_open_or_closed() {
                     "{id} {field}: the lead has {} words",
                     words_in(&folded.lead)
                 );
-                assert_eq!(folded.words, words_in(&text), "{id} {field}");
+                assert_eq!(folded.words, Some(words_in(&text)), "{id} {field}");
             }
         }
     }
@@ -231,7 +231,7 @@ fn prose_wrapped_by_hand_is_one_paragraph_and_a_list_is_not() {
         "short\nlines\nof a tool",
         "    let a = one_line_of_code_that_is_as_long_as_a_line_of_prose_would_be(and, more);\n}",
     ] {
-        assert_eq!(paragraphs(kept)[0].text, kept.trim(), "{kept}");
+        assert_eq!(paragraphs(kept)[0].text, kept.trim_end(), "{kept}");
     }
 }
 
@@ -278,9 +278,124 @@ fn ids_of_rules_are_found_and_nothing_else() {
 
 #[test]
 fn the_buttons_say_how_much_there_is() {
-    assert_eq!(show_all_label(1604), "Show all 1,604 words");
+    assert_eq!(show_all_label(Some(1604)), "Show all 1,604 words");
+    assert_eq!(show_all_label(None), "Show all");
     assert_eq!(show_all_items_label(57), "Show all 57");
     assert_eq!(show_all_items_label(1_234_567), "Show all 1,234,567");
     assert_eq!(shown_while_closed(7), 7);
     assert_eq!(shown_while_closed(8), 5);
+}
+
+/// `text` with enough behind it to be folded.
+fn lead(text: &str) -> (String, Joint) {
+    let long = format!("{text} {}", "And here it goes on for a while. ".repeat(30));
+    let folded = folded(&long).expect("long");
+    assert_eq!(squeezed(&whole(&folded)), squeezed(&long));
+    (folded.lead, folded.joint)
+}
+
+/// Review 1 of the walls of text: these read as complete sentences and were none.
+#[test]
+fn a_first_sentence_ends_at_its_own_end() {
+    for sentence in [
+        "1. Move the call to the server.",
+        "It breaks where the caller sends a list, e.g. Safari on a phone.",
+        "This is about speed vs. Size of the answer.",
+        "The U.S. Tax number is stored as text.",
+        "See [the guide. Part two](https://example.com/a) for how to do it.",
+        "Use Next.js 15. It has this.",
+    ] {
+        assert_eq!(
+            lead(sentence),
+            (sentence.to_string(), Joint::Sentence),
+            "{sentence}"
+        );
+    }
+}
+
+#[test]
+fn a_first_sentence_that_says_nothing_alone_takes_the_next_one_along() {
+    let taken_back = "This is safe for everyone here. Unless the table is public.";
+    for both in ["Note. The table is public.", taken_back] {
+        assert_eq!(lead(both), (both.to_string(), Joint::Sentence), "{both}");
+    }
+    // "Butter" is no "But".
+    assert_eq!(
+        lead("This is the first one. Butter is the second.").0,
+        "This is the first one."
+    );
+    // A bracket that never closes, and numbers in a line, swallow nothing.
+    assert_eq!(
+        lead("An array[ is opened here. Then it goes on.").0,
+        "An array[ is opened here."
+    );
+    assert_eq!(
+        sentences("First this is done. 2. Then that. It took 20. Not more."),
+        [
+            "First this is done.",
+            "2. Then that.",
+            "It took 20.",
+            "Not more."
+        ]
+    );
+}
+
+#[test]
+fn a_block_of_code_at_the_beginning_shows_as_one() {
+    let code = "```ts\nconst key = read();\n  send(key);\n```";
+    let text = format!("{code}\nThis sends it. {}", "It goes on. ".repeat(60));
+    let folded = folded(&text).expect("long");
+    assert_eq!(folded.lead, code);
+    assert_eq!(folded.joint, Joint::Line, "more comes");
+}
+
+/// The line ends, the sentence does not.
+#[test]
+fn a_first_line_that_ends_inside_a_sentence_says_that_it_goes_on() {
+    let text = format!(
+        "The signature is checked before\nthe body is read. {}",
+        "It goes on.\n".repeat(60)
+    );
+    let cut = folded(&text).expect("long");
+    assert_eq!(cut.lead, "The signature is checked before");
+    assert_eq!(cut.joint, Joint::Line);
+    assert!(cut.rest[0].text.starts_with("the body is read."));
+}
+
+#[test]
+fn code_that_is_indented_keeps_the_indent_of_its_first_line() {
+    let code = "    let first = 1 + 2 + 3;\n        let second = 2;\n".repeat(30);
+    let cut = folded(&code).expect("long");
+    assert_eq!(cut.lead, "    let first = 1 + 2 + 3;");
+    assert!(
+        cut.rest[0].text.starts_with("        let second"),
+        "{:?}",
+        cut.rest[0].text
+    );
+}
+
+/// "Show all 1 words" stood under a Japanese text.
+#[test]
+fn a_text_without_blanks_counts_no_words() {
+    let text = "\u{8a2d}\u{5b9a}\u{3092}\u{78ba}\u{8a8d}\u{3059}\u{308b}\u{3002}".repeat(100);
+    let cut = folded(&text).expect("long");
+    assert_eq!(cut.words, None);
+    assert_eq!(whole(&cut), text);
+}
+
+/// What stands closed in the rule library never looks finished when it is not.
+#[test]
+fn no_rule_text_looks_finished_before_its_sentence_is() {
+    for (id, field, text) in library() {
+        let Some(cut) = folded(&text) else { continue };
+        let lead = &cut.lead;
+        assert!(words_in(lead) >= LEAD_AT_LEAST, "{id} {field}: {lead}");
+        if cut.joint == Joint::Sentence {
+            assert!(is_ended(lead), "{id} {field}: {lead}");
+            assert!(
+                !lead.ends_with("e.g.") && !lead.ends_with("i.e.") && !lead.ends_with("vs."),
+                "{id} {field}: {lead}"
+            );
+        }
+    }
 }

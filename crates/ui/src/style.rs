@@ -1053,7 +1053,7 @@ html, body {
 .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 12px; line-height: 1.45; animation: toast-in .18s ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .toast-label { font-weight: 700; font-size: 10px; letter-spacing: .06em; padding: 2px 6px; border-radius: 5px; flex: none; margin-top: 1px; }
-.toast-msg { color: var(--ink); flex: 1; }
+.toast-msg { color: var(--ink); flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; }
 .toast-close { background: none; border: none; font-size: 17px; line-height: 1; color: var(--ink-faint); cursor: pointer; flex: none; width: 20px; height: 20px; border-radius: 5px; display: flex; align-items: center; justify-content: center; margin: -1px -3px 0 0; }
 .toast-close:hover { background: rgba(0,0,0,.08); color: var(--ink); }
 .toast.info { border-color: rgba(47,95,158,0.40); }
