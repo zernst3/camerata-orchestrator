@@ -1,0 +1,203 @@
+//! Classes of settings: `class Settings(BaseSettings)` reads one setting for each field, in
+//! capitals or not. <https://docs.pydantic.dev/latest/concepts/pydantic_settings/>
+
+use std::collections::BTreeSet;
+
+use super::need::need_of_value;
+use super::Reader;
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::At;
+use crate::extract::python_program::Value;
+use crate::setting_ends::form::Need;
+
+/// Classes that a class is made from, one after the other.
+const MAX_BASES: usize = 200;
+
+pub(super) fn read(reader: &mut Reader<'_, '_>) {
+    let classes: Vec<At> = reader.program.all("class_definition").collect();
+    for class in classes {
+        let (all, reads) = with_bases(reader, class);
+        if !reads {
+            continue;
+        }
+        let prefix = all.iter().find_map(|c| prefix(reader, *c));
+        let prefix = prefix.unwrap_or_default();
+        let mut seen = BTreeSet::new();
+        for class in all {
+            fields(reader, class, &prefix, &mut seen);
+        }
+    }
+}
+
+/// The class and those of the repository it is made from, and whether one of them reads settings.
+fn with_bases(reader: &Reader<'_, '_>, class: At) -> (Vec<At>, bool) {
+    let program = reader.program;
+    let mut all = vec![class];
+    let mut reads = false;
+    let mut next = 0;
+    while let Some(class) = all.get(next).copied().filter(|_| all.len() < MAX_BASES) {
+        next += 1;
+        let (Some(bases), Some(tree)) = (
+            program.child(class, "superclasses"),
+            program.tree(class.file),
+        ) else {
+            continue;
+        };
+        let bases = tree.children(bases.node);
+        for node in bases.filter(|n| !tree.is(*n, "keyword_argument")) {
+            match program.value(At { node, ..class }) {
+                Value::Code(base) if program.kind(base) == "class_definition" => {
+                    if !all.contains(&base) {
+                        all.push(base);
+                    }
+                }
+                Value::Outside(name) => {
+                    reads |= name.starts_with("pydantic") && name.ends_with(".BaseSettings");
+                }
+                // `from .base import *` may hide where it comes from.
+                _ => reads |= tree.text(node).ends_with("BaseSettings"),
+            }
+        }
+    }
+    (all, reads)
+}
+
+/// The statements of a class.
+fn body(reader: &Reader<'_, '_>, class: At) -> Vec<NodeId> {
+    let Some(tree) = reader.program.tree(class.file) else {
+        return Vec::new();
+    };
+    let body = tree.child(class.node, "body");
+    let statements = body.into_iter().flat_map(|body| tree.children(body));
+    // An assignment stands in a statement of its own.
+    statements
+        .map(|n| match tree.is(n, "expression_statement") {
+            true => tree.children(n).next().unwrap_or(n),
+            false => n,
+        })
+        .collect()
+}
+
+/// `env_prefix` in `model_config` or in `class Config`.
+fn prefix(reader: &Reader<'_, '_>, class: At) -> Option<String> {
+    let tree = reader.program.tree(class.file)?;
+    let here = |node| At { node, ..class };
+    for node in body(reader, class) {
+        if tree.is(node, "assignment") {
+            let is_config = tree.child(node, "left").map(|n| tree.text(n)) == Some("model_config");
+            let Some(value) = tree.child(node, "right").filter(|_| is_config) else {
+                continue;
+            };
+            let given = reader.program.arguments(here(value));
+            if let Some(argument) = given.iter().find(|a| a.name == Some("env_prefix")) {
+                return reader.program.text(here(argument.value));
+            }
+            for pair in tree.children(value).filter(|n| tree.is(*n, "pair")) {
+                let key = tree.child(pair, "key").map(here)?;
+                if reader.program.text(key).as_deref() == Some("env_prefix") {
+                    return reader.program.text(here(tree.child(pair, "value")?));
+                }
+            }
+        } else if tree.is(node, "class_definition")
+            && tree.child(node, "name").map(|n| tree.text(n)) == Some("Config")
+        {
+            for inner in body(reader, here(node)) {
+                if tree.child(inner, "left").map(|n| tree.text(n)) == Some("env_prefix") {
+                    return reader.program.text(here(tree.child(inner, "right")?));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn fields(reader: &mut Reader<'_, '_>, class: At, prefix: &str, seen: &mut BTreeSet<String>) {
+    let program = reader.program;
+    let Some(tree) = program.tree(class.file) else {
+        return;
+    };
+    for node in body(reader, class) {
+        if !tree.is(node, "assignment") {
+            continue;
+        }
+        let (Some(name), Some(kind)) = (tree.child(node, "left"), tree.child(node, "type")) else {
+            continue;
+        };
+        let name = tree.text(name);
+        if name.starts_with('_') || tree.text(kind).contains("ClassVar") {
+            continue;
+        }
+        // A class says it first, before what it is made from.
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        let value = tree.child(node, "right");
+        let mut names = vec![format!("{prefix}{name}").to_ascii_uppercase()];
+        let need = match value {
+            None => Need::ToStart,
+            Some(value) if is_field(tree.text(value)) => {
+                let field = At {
+                    node: value,
+                    ..class
+                };
+                let own = own_names(reader, field);
+                if !own.is_empty() {
+                    names = own;
+                }
+                of_field(reader, field)
+            }
+            Some(value) => need_of_value(tree, value),
+        };
+        // With several names each one will do.
+        let need = if names.len() > 1 {
+            need.min(Need::Needed)
+        } else {
+            need
+        };
+        for name in names {
+            reader.found(&name, At { node, ..class }, need);
+        }
+    }
+}
+
+fn is_field(text: &str) -> bool {
+    text.starts_with("Field(") || text.starts_with("pydantic.Field(")
+}
+
+/// The names that `Field(..)` gives in place of the field's own.
+fn own_names(reader: &Reader<'_, '_>, field: At) -> Vec<String> {
+    let Some(tree) = reader.program.tree(field.file) else {
+        return Vec::new();
+    };
+    let given = reader.program.arguments(field);
+    let named = |name| given.iter().find(|a| a.name == Some(name));
+    let Some(own) = ["validation_alias", "alias", "env"]
+        .into_iter()
+        .find_map(named)
+    else {
+        return Vec::new();
+    };
+    tree.subtree(own.value)
+        .filter(|n| tree.is(*n, "string"))
+        .filter_map(|node| reader.program.text(At { node, ..field }))
+        .map(|name| name.to_ascii_uppercase())
+        .collect()
+}
+
+/// What `Field(..)` says about a missing setting.
+fn of_field(reader: &Reader<'_, '_>, field: At) -> Need {
+    let Some(tree) = reader.program.tree(field.file) else {
+        return Need::Needed;
+    };
+    let given = reader.program.arguments(field);
+    if given.iter().any(|a| a.name == Some("default_factory")) {
+        return Need::CanDoWithout;
+    }
+    let default = given
+        .iter()
+        .find(|a| matches!(a.name, None | Some("default")));
+    match default {
+        Some(default) if tree.text(default.value) != "..." => need_of_value(tree, default.value),
+        _ => Need::ToStart,
+    }
+}

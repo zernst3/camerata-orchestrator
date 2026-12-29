@@ -14,16 +14,25 @@ impl Comparison {
         }
         let numbers = format!(
             "Names the code reads: {}. Agree: {}, set by a tool: {}, not needed: {}, \
-             another spelling: {}, nobody can tell: {}, without an example file: {}.",
+             another spelling: {}, missing: {}, nobody can tell: {}, left out of the example \
+             file: {}, without an example file: {}.",
             self.names,
             self.agree,
             self.given,
             self.not_needed,
             self.other_names.len(),
+            self.missing.len(),
             self.not_compared.len(),
+            self.left_out.len(),
             self.not_stated,
         );
         let pairs = self.other_names.iter().map(sentence);
+        let missing = self.missing.iter().map(|missing| {
+            let at = listed(missing.at.iter().map(spot));
+            let name = missing.name.as_str();
+            format!("The code needs `{name}` in {at}: {}.", missing.words())
+        });
+        let pairs = pairs.chain(missing);
         let notes = notes.iter().map(crate::ends_notes::Note::line);
         std::iter::once(numbers).chain(pairs).chain(notes).collect()
     }

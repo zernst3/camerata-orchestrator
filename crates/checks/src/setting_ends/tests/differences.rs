@@ -79,7 +79,7 @@ fn where_more_than_one_pair_fits_nothing_is_certain() {
 #[test]
 fn a_partner_that_something_uses_is_none() {
     let example = ("config/.env.example", "API_MAIL_KEY=\n");
-    let nothing = open("nothing in the files sets it, and a host may");
+    let nothing = ["left out: MAIL_API_KEY: nothing in the files sets it, and a host may"];
     for user in [
         ("src/other.ts", "send(process.env.API_MAIL_KEY!);"),
         ("src/other.ts", "send(config.get('API_MAIL_KEY'));"),
@@ -123,16 +123,16 @@ fn a_name_that_only_an_example_has_is_listed_and_is_no_difference() {
     assert_eq!(listed, [("PORT", 1), ("ANALYTICS_ID", 2)]);
 }
 
-/// It was "can't tell" before the third review: then an ordinary mistake such as `STRIPE_SECRET` for
-/// `STRIPE_SECRET_KEY` was never a difference.
+/// It was "can't tell" before the third review, and waited for a person until the files were looked
+/// through for everything that could use the other name.
 #[test]
-fn the_only_similar_name_is_held_and_names_both_places() {
+fn the_only_similar_name_is_certain_and_names_both_places() {
     let found = app(SEND, &[("config/.env.example", "MAIL_KEY=\n")]);
     assert_eq!(
         lines(&found),
         ["other name: MAIL_API_KEY @ src/app.ts:1 and MAIL_KEY @ config/.env.example:1"]
     );
-    assert!(found.other_names[0].is_held());
+    assert!(!found.other_names[0].is_held());
 }
 
 /// What the operator reads: names and places, and never what stands behind a name.
@@ -152,11 +152,11 @@ fn the_operator_reads_the_numbers_and_each_pair_of_names() {
     assert_eq!(
         lines[0],
         "Names the code reads: 2. Agree: 1, set by a tool: 0, not needed: 0, another \
-         spelling: 1, nobody can tell: 0, without an example file: 0."
+         spelling: 1, missing: 0, nobody can tell: 0, left out of the example file: 0, without an example file: 0."
     );
     assert!(
         lines[1].starts_with(
-            "For a person to decide: The code reads `MAIL_KEY` in src/a.ts:2, and `MAIL_API_KEY` \
+            "The code reads `MAIL_KEY` in src/a.ts:2, and `MAIL_API_KEY` \
              stands in .env.example:2: "
         ),
         "{lines:?}"

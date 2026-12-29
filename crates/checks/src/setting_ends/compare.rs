@@ -1,17 +1,19 @@
 //! The comparison. It sees the form and nothing else.
 //!
-//! That nothing sets a name is no fault, because a host keeps settings outside the files. What the
-//! files show by themselves is another spelling: the example names one that no file uses, and the
-//! code reads the other. A package may read the first by itself, so a person decides.
+//! That nothing sets a name is no fault by itself, because a host keeps settings outside the files.
+//! Two things the files show by themselves. The example names one spelling, which no file uses, and
+//! the code reads another. Or the program can't start without a setting that the example leaves out.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::form::{
-    Comparison, Ends, Kind, Near, Need, NotCompared, OtherName, Read, Set, SettingName, Why,
+    Comparison, Ends, Kind, Missing, Near, Need, NotCompared, NotRead, OtherName, Read, Set,
+    SettingName, Why,
 };
 use super::names::near;
 use crate::client_server::server::packages::within;
 use crate::client_server::Place;
+use crate::extract::resolver::directory_of;
 
 /// What comes out for one name of one package.
 enum Outcome<'e> {
@@ -21,6 +23,9 @@ enum Outcome<'e> {
     /// Nothing sets it, and the code can do without it.
     NotNeeded,
     Other(Near, &'e Set),
+    /// The code can't do without it, and the example file, which should name it, doesn't.
+    Missing(bool),
+    LeftOut(Why),
     Not(Why, Option<&'e Set>),
     /// No file would name the settings of the package, so nothing follows from that.
     NotStated,
@@ -57,6 +62,18 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                 set_at: set.place.clone(),
                 kind: set.kind,
                 near,
+                may_read: ends.may_read.get(&set.name).copied(),
+            }),
+            Outcome::Missing(to_start) => found.missing.push(Missing {
+                name: (*name).clone(),
+                at,
+                to_start,
+            }),
+            Outcome::LeftOut(why) => found.left_out.push(NotCompared {
+                name: (*name).clone(),
+                why,
+                at,
+                similar: None,
             }),
             Outcome::Not(why, similar) => found.not_compared.push(NotCompared {
                 name: (*name).clone(),
@@ -86,6 +103,36 @@ struct Look<'e> {
     unused: Vec<&'e Set>,
     /// Names a package reads and its example does not have.
     unset: Vec<(&'e str, &'e SettingName)>,
+    /// Packages whose example names nearly every setting the code uses.
+    complete: BTreeSet<&'e str>,
+}
+
+/// Whether the code at a place sets settings whose names nobody sees.
+fn sets_more(place: &NotRead) -> bool {
+    place.why == Why::WritesNotShown
+}
+
+/// Folders of what a person or a build starts by hand: no part of the app that is set up.
+const BESIDE_THE_APP: [&str; 14] = [
+    "bench",
+    "benchmarks",
+    "ci",
+    "demo",
+    "docs",
+    "e2e",
+    "example",
+    "examples",
+    "hack",
+    "release",
+    "samples",
+    "script",
+    "scripts",
+    "tools",
+];
+
+fn is_beside(place: &Place) -> bool {
+    let folders = directory_of(&place.file);
+    place.file.starts_with(".github/") || folders.split('/').any(|f| BESIDE_THE_APP.contains(&f))
 }
 
 impl<'e> Look<'e> {
@@ -101,7 +148,23 @@ impl<'e> Look<'e> {
             .collect();
         let read: BTreeSet<&SettingName> = ends.reads.iter().map(|r| &r.name).collect();
         let is_used = |s: &&Set| read.contains(&s.name) || ends.used.contains(&s.name);
+        // For each package: the settings the code uses as they are, and those the example names.
+        let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        for ((unit, name), reads) in by_name {
+            if reads
+                .iter()
+                .any(|r| r.need >= Need::Needed && !is_beside(&r.place))
+            {
+                let (all, named) = counts.entry(unit).or_default();
+                *all += 1;
+                *named += usize::from(examples.contains(&(*unit, *name)));
+            }
+        }
+        // One in ten may be left out.
+        let is_complete = |(all, named): (usize, usize)| named >= 8 && named * 10 >= all * 9;
+        let complete = counts.into_iter().filter(|(_, c)| is_complete(*c));
         Look {
+            complete: complete.map(|(unit, _)| unit).collect(),
             ends,
             files_whole,
             set_by_code: of(Kind::Code).map(|s| &s.name).collect(),
@@ -129,16 +192,8 @@ impl<'e> Look<'e> {
         let Some((near, set, is_only)) = self.partner(unit, name) else {
             return if by_code {
                 Outcome::Agree
-            } else if reads.iter().all(|r| r.need != Need::Needed) {
-                Outcome::NotNeeded
-            } else if self.ends.elsewhere.contains(name) {
-                Outcome::Not(Why::SetElsewhere, None)
-            } else if !self.ends.described.contains(unit) {
-                Outcome::NotStated
-            } else if self.examples.iter().any(|(_, n)| *n == name) {
-                Outcome::Not(Why::OnlyElsewhere, None)
             } else {
-                Outcome::Not(Why::NothingSetsIt, None)
+                self.without_partner(unit, name, reads)
             };
         };
         let doubt = if !is_only {
@@ -147,7 +202,10 @@ impl<'e> Look<'e> {
             Some(Why::ListCutOff)
         } else if by_code || self.ends.elsewhere.contains(name) {
             Some(Why::SetElsewhere)
-        } else if !self.ends.not_read.is_empty() {
+        } else if self.ends.any_name
+            || self.ends.put_together.contains(&set.name)
+            || self.ends.not_read.iter().any(sets_more)
+        {
             Some(Why::NamesHidden)
         } else {
             None
@@ -155,6 +213,46 @@ impl<'e> Look<'e> {
         match doubt {
             Some(why) => Outcome::Not(why, Some(set)),
             None => Outcome::Other(near, set),
+        }
+    }
+
+    /// Nothing sets the name, and no example file names one like it.
+    fn without_partner(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
+        let need = reads.iter().map(|r| r.need).max();
+        let need = need.unwrap_or(Need::CanDoWithout);
+        if need < Need::Needed {
+            return Outcome::NotNeeded;
+        }
+        if self.ends.elsewhere.contains(name) {
+            return match need {
+                Need::Needed => Outcome::LeftOut(Why::SetElsewhere),
+                _ => Outcome::Not(Why::SetElsewhere, None),
+            };
+        }
+        if !self.ends.described.contains(unit) {
+            return Outcome::NotStated;
+        }
+        if self.examples.iter().any(|(_, n)| *n == name) {
+            return match need {
+                Need::Needed => Outcome::LeftOut(Why::OnlyElsewhere),
+                _ => Outcome::Not(Why::OnlyElsewhere, None),
+            };
+        }
+        let has_example = self.examples.iter().any(|(u, _)| *u == unit);
+        let stops = reads.iter().filter(|r| !is_beside(&r.place));
+        let stops = stops.map(|r| r.need).max().filter(|n| *n >= Need::Must);
+        let is_sure = match stops {
+            None => return Outcome::LeftOut(Why::NothingSetsIt),
+            Some(need) => need == Need::ToStart || self.complete.contains(unit),
+        };
+        if !has_example || !is_sure {
+            Outcome::Not(Why::StopsSomewhere, None)
+        } else if !self.files_whole {
+            Outcome::Not(Why::ListCutOff, None)
+        } else if self.ends.not_read.iter().any(sets_more) {
+            Outcome::Not(Why::WritesNotShown, None)
+        } else {
+            Outcome::Missing(stops == Some(Need::ToStart))
         }
     }
 
@@ -174,12 +272,14 @@ impl<'e> Look<'e> {
             }
         }
         let (near, set) = fits.values().min_by_key(|(near, _)| *near).copied()?;
+        // One that is nearer than all others is the one.
+        let fitting = fits.values().filter(|(n, _)| *n <= near).count();
         let others = self
             .unset
             .iter()
-            .filter(|(u, n)| *u == unit && is_near(n, &set.name).is_some())
+            .filter(|(u, n)| *u == unit && is_near(n, &set.name).is_some_and(|n| n <= near))
             .count();
-        let is_only = fits.len() == 1 && others == 1 && set.unit == unit;
+        let is_only = fitting == 1 && others == 1 && set.unit == unit;
         Some((near, set, is_only))
     }
 }

@@ -6,8 +6,9 @@ use std::collections::HashMap;
 
 use super::form::{Ends, Kind, Need, NotRead, Read, Set, SettingName, Why};
 use super::schema::{self, Field};
+use super::stops;
 use super::tools::Tools;
-use super::without::{can_do_without, is_value};
+use super::without::is_value;
 use super::writes::{self, Write};
 use crate::client_server::server::packages::Packages;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
@@ -87,13 +88,13 @@ impl<'s> Reader<'_, 's> {
             if path.as_slice() == ["import", "meta", "env"])
     }
 
-    /// Whether the code around `at` can do without what it reads.
-    fn is_spare(&self, at: At) -> bool {
+    /// What the code around `at` does without what it reads.
+    fn need(&self, at: At) -> Need {
         let module = self.program.module(at.file);
-        module.is_some_and(|m| can_do_without(m, at.node))
+        module.map_or(Need::Needed, |m| stops::need(m, at.node))
     }
 
-    fn found(&mut self, name: &str, at: At, is_spare: bool, in_build: bool) {
+    fn found(&mut self, name: &str, at: At, need: Need, in_build: bool) {
         // A name in another form is not compared: an example file writes capitals.
         let Some(name) = SettingName::read(name) else {
             return;
@@ -103,12 +104,9 @@ impl<'s> Reader<'_, 's> {
         let is_shared = module.is_none_or(|m| !m.exports.is_empty() || !m.star_exports.is_empty());
         let is_given = (self.tools).set(name.as_str(), in_build, (path, &unit), is_shared);
         self.ends.reads.push(Read {
-            need: if is_given {
-                Need::Given
-            } else if is_spare {
-                Need::CanDoWithout
-            } else {
-                Need::Needed
+            need: match is_given {
+                true => Need::Given,
+                false => need,
             },
             unit,
             place: Place::of(self.program, at),
@@ -171,8 +169,8 @@ impl<'s> Reader<'_, 's> {
                             if writes::is_target(self.program, here(node)) {
                                 self.written(vec![Write::Name(key, here(node))]);
                             } else if !schema::is_listed(self.program, here(node), key) {
-                                let is_spare = self.is_spare(here(node));
-                                self.found(key, here(node), is_spare, self.is_build(here(object)));
+                                let need = self.need(here(node));
+                                self.found(key, here(node), need, self.is_build(here(object)));
                             }
                         } else if self.is_other_env(here(object)) {
                             self.hidden(here(node), Why::FormNotRead);
@@ -212,7 +210,12 @@ impl<'s> Reader<'_, 's> {
                     let sides = (tree.child(node, "left"), tree.child(node, "right"));
                     if let (true, (Some(left), Some(right))) = (is_in, sides) {
                         if self.is_env(here(right)) && tree.is(left, "string") {
-                            self.found(plain_key(tree.text(left)), here(node), true, false);
+                            self.found(
+                                plain_key(tree.text(left)),
+                                here(node),
+                                Need::CanDoWithout,
+                                false,
+                            );
                         }
                     }
                 }
@@ -295,7 +298,7 @@ impl<'s> Reader<'_, 's> {
                 schema::is_create_env(self.program, call)
                     || match schema::of_parse(self.program, call) {
                         Some(fields) => {
-                            self.fields(fields);
+                            self.fields(fields, call);
                             true
                         }
                         None => false,
@@ -308,16 +311,26 @@ impl<'s> Reader<'_, 's> {
         }
     }
 
-    fn fields(&mut self, fields: Vec<Field<'s>>) {
+    /// The fields of a schema that `call` holds against all settings.
+    fn fields(&mut self, fields: Vec<Field<'s>>, call: At) {
+        let module = self.program.module(call.file);
+        let missing = match module.is_some_and(|m| stops::runs_at_start(m, call.node)) {
+            true => Need::ToStart,
+            false => Need::Must,
+        };
         for field in fields {
-            self.found(field.name, field.at, field.can_be_missing, false);
+            let need = match field.can_be_missing {
+                true => Need::CanDoWithout,
+                false => missing,
+            };
+            self.found(field.name, field.at, need, false);
         }
     }
 
     fn call(&mut self, call: At) {
         if schema::is_create_env(self.program, call) {
             match schema::of_create_env(self.program, call) {
-                Some(fields) => self.fields(fields),
+                Some(fields) => self.fields(fields, call),
                 None => self.hidden(call, Why::NameNotShown),
             }
             return;
@@ -367,7 +380,7 @@ impl<'s> Reader<'_, 's> {
                 if is_written {
                     self.written(vec![Write::Name(name, at)]);
                 } else {
-                    self.found(name, at, self.is_spare(at), in_build);
+                    self.found(name, at, self.need(at), in_build);
                 }
             }
             _ if is_written => self.written(vec![Write::Any(at)]),
@@ -412,7 +425,13 @@ impl<'s> Reader<'_, 's> {
             };
             let is_spare = own.is_some_and(|value| is_value(module, value));
             match name {
-                Some(name) => self.found(name, here(member), is_spare, in_build),
+                Some(name) => {
+                    let need = match is_spare {
+                        true => Need::CanDoWithout,
+                        false => Need::Needed,
+                    };
+                    self.found(name, here(member), need, in_build);
+                }
                 None => self.hidden(here(member), Why::NameNotShown),
             }
         }
@@ -436,12 +455,7 @@ impl<'s> Reader<'_, 's> {
                     .map(|a| program.value(At { file, node: *a }));
                 match name {
                     Some(Value::Code(text)) if program.kind(text) == "string" => {
-                        self.found(
-                            plain_key(program.text(text)),
-                            call,
-                            self.is_spare(call),
-                            false,
-                        );
+                        self.found(plain_key(program.text(text)), call, self.need(call), false);
                     }
                     _ => self.hidden(call, Why::NameNotShown),
                 }

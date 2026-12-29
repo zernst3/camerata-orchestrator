@@ -28,7 +28,7 @@ fn reads(name: &str, path: &str, uses: &str, more: &[(&str, &str)]) -> Compariso
 }
 
 fn open(name: &str, why: &str) -> Vec<String> {
-    vec![format!("not compared: {name}: {why}")]
+    vec![format!("left out: {name}: {why}")]
 }
 
 #[test]
@@ -224,6 +224,10 @@ fn an_empty_text_is_no_value_to_go_on_with() {
             "import {{ z }} from 'zod'; z.object({{ MAIL_KEY: z.string().default({value}) }}).parse(process.env);"
         );
         let found = compared(&[EXAMPLE, ("src/a.ts", &code)]);
-        assert_eq!(lines(&found), open("MAIL_KEY", NOTHING), "{value}");
+        assert_eq!(
+            lines(&found),
+            ["missing: MAIL_KEY @ src/a.ts:1, to start"],
+            "{value}"
+        );
     }
 }

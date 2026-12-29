@@ -1,6 +1,6 @@
 //! The one form of both ends. It names no framework and holds no value.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::client_server::Place;
 use crate::ends_notes::{grouped, Note};
@@ -40,8 +40,12 @@ pub enum Need {
     Given,
     /// It takes another value, or the setting only switches something.
     CanDoWithout,
-    /// It uses the setting as it is.
+    /// It uses the setting as it is. What happens without it is not shown.
     Needed,
+    /// It stops without the setting, somewhere on its way.
+    Must,
+    /// It doesn't start without the setting.
+    ToStart,
 }
 
 /// How near two names are.
@@ -106,6 +110,12 @@ pub struct Ends {
     pub elsewhere: BTreeSet<SettingName>,
     /// Names that stand as a word in any code or any other file that may use them.
     pub used: BTreeSet<SettingName>,
+    /// Names that some code may put together out of parts: `f"MAIL_{key}"`.
+    pub put_together: BTreeSet<SettingName>,
+    /// Names of an example file that something else than the code may read.
+    pub may_read: BTreeMap<SettingName, MayRead>,
+    /// Code whose names stand nowhere as a word may use any.
+    pub any_name: bool,
 }
 
 /// Why something is not compared.
@@ -118,6 +128,7 @@ pub enum Why {
     FormNotRead,
     ValueNotClosed,
     NothingSetsIt,
+    StopsSomewhere,
     OnlyElsewhere,
     SetElsewhere,
     SimilarName,
@@ -136,6 +147,9 @@ impl Why {
             Why::FormNotRead => "settings are read in a form that is not read yet",
             Why::ValueNotClosed => "a value in the example file has no end",
             Why::NothingSetsIt => "nothing in the files sets it, and a host may",
+            Why::StopsSomewhere => {
+                "a part of the code stops without it, and the example file doesn't name it"
+            }
             Why::OnlyElsewhere => "only an example file of another part of the repo names it",
             Why::SetElsewhere => "the code or another file may set it",
             Why::SimilarName => {
@@ -157,25 +171,64 @@ pub struct OtherName {
     pub set_at: Place,
     pub kind: Kind,
     pub near: Near,
+    /// What else may read the name in the example file.
+    pub may_read: Option<MayRead>,
 }
 
 impl OtherName {
-    /// Every difference waits for a person: what an installed package reads by itself, the files
-    /// do not show.
+    /// Whether a person has to decide.
     pub fn is_held(&self) -> bool {
-        true
+        self.may_read.is_some()
     }
 
+    pub fn words(&self) -> String {
+        let how = match self.near {
+            Near::Spelling => "another spelling",
+            Near::Similar => "a similar setting",
+        };
+        let may = self.may_read.map_or("", MayRead::words);
+        format!("the example file names {how}, and no file we read uses it{may}")
+    }
+}
+
+/// What may read a setting though no code of the app names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MayRead {
+    /// An installed package.
+    Package,
+    /// A program in an image that gets the whole file of settings.
+    Image,
+    /// A page has a sentence about the setting.
+    Page,
+}
+
+impl MayRead {
+    fn words(self) -> &'static str {
+        match self {
+            MayRead::Package => "; an installed package may read it by itself",
+            MayRead::Image => "; an image that gets the whole file may read it by itself",
+            MayRead::Page => "; a page of the repo has a sentence about it",
+        }
+    }
+}
+
+/// A setting that the code can't do without, that no file sets and the example file of its package
+/// doesn't name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missing {
+    pub name: SettingName,
+    pub at: Vec<Place>,
+    /// The program doesn't start without it. Otherwise the example file names nearly all others.
+    pub to_start: bool,
+}
+
+impl Missing {
     pub fn words(&self) -> &'static str {
-        match self.near {
-            Near::Spelling => {
-                "the example file names another spelling, and no file we read uses it; an \
-                 installed package may read it by itself"
-            }
-            Near::Similar => {
-                "the example file names a similar setting, and no file we read uses it; an \
-                 installed package may read it by itself"
-            }
+        match self.to_start {
+            true => "the program stops without it as soon as this file is loaded, and no file sets it or \
+                 names it in an example",
+            false => "the code stops there without it, no file sets it, and the example file, which names \
+                 nearly every other setting, doesn't name it",
         }
     }
 }
@@ -200,7 +253,11 @@ pub struct Comparison {
     /// Names nothing sets and the code can do without.
     pub not_needed: usize,
     pub other_names: Vec<OtherName>,
+    pub missing: Vec<Missing>,
     pub not_compared: Vec<NotCompared>,
+    /// Names the example file leaves out, and nothing shows that the code stops without them. That
+    /// is known, and seldom a fault: most example files name only what a person has to set.
+    pub left_out: Vec<NotCompared>,
     /// Names of a package without a file that would name its settings: nothing is said of them.
     pub not_stated: usize,
     /// What an example file names and no file that is read uses. No fault by itself: a framework
@@ -212,7 +269,11 @@ pub struct Comparison {
 impl Comparison {
     /// What could not be said, one line for each cause.
     pub fn notes(&self) -> Vec<Note> {
-        let open = self.not_compared.iter().map(|n| (n.why, n.at.first()));
+        let open = self
+            .not_compared
+            .iter()
+            .chain(&self.left_out)
+            .map(|n| (n.why, n.at.first()));
         let open = open.filter_map(|(why, at)| Some((why.words(), at?.clone())));
         let not_read = self
             .not_read

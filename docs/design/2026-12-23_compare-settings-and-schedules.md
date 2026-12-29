@@ -148,3 +148,37 @@ The two switches are off by default and independent. Off is tested: no prompt te
 2. **A YAML parser?** I recommend `saphyr-parser` (0.4.1, MIT or Apache-2.0), which gives places. Without one, YAML files count as not read; slices 1 to 4 don't need it.
 3. **Is a low row for missing lines worth showing to a client,** or does it stay with the operator? I would show it.
 4. **Can `Ends` mark a place as "name only"?** The question to the reviewer then gives the file, line and name, never the line's text, and doesn't ask to open the file. The reviewer reads only the code's side.
+
+## 7. Until it is usable: the author's rounds (from 2026-12-29)
+
+Measured with `ends_count` on 170 published packages of apps from PyPI and npm, 10 of them looked at
+while working ("practice"), 160 only counted ("held out"). Cloning other repositories from GitHub is
+not possible in the session where this was written, because its access covers this repository only.
+Published packages often leave out compose files and workflows, so the numbers for apps in a full
+checkout have to come from the review.
+
+The author planted 32 faults, each with a correct look-alike: 20 for settings, 12 for schedules.
+
+| Step | Names read | Agree | Certain | Held | Can't tell | Left out | Planted settings: certain, open, silent | Planted schedules |
+|---|---|---|---|---|---|---|---|---|
+| Before | 763 | 360 | 0 | 0 | 209 | not counted | 0, 10, 10 | 2, 0, 10 |
+| Python is read | 5315 | 1722 | 0 | 0 | 1278 | not counted | 0, 14, 6 | 2, 0, 10 |
+| Certain differences | 5315 | 1709 | 1 | 0 | 91 | a line of its own | 5, 9, 6 | 2, 0, 10 |
+
+The one certain row on an unchanged app is true: old code reads a name with a prefix that the example
+file doesn't have, and nothing uses the name in the example.
+
+What changed:
+
+- **Python is read**: `os.environ`, `getenv`, a copy or a parameter that holds them, helpers that get the
+  name, `django-environ`, `environs`, `decouple`, `dj_database_url`, Starlette's `Config` and settings
+  classes of pydantic.
+- **Another name is certain** when the example names exactly one like it that nothing in the repository
+  uses. It waits for a person when something else may read that name: an installed package, a program
+  in an image that gets the whole file, or a sentence on a page. It is "can't tell" when code sets
+  settings without showing their names, or puts together a name that would fit.
+- **A missing setting is certain** when the program stops as soon as the file is loaded and nothing
+  names the setting, or when the example names at least eight settings and nine in ten of those used.
+- **Left out of the example file** is a group of its own. The code goes on without such a setting as far
+  as the files show, and most example files name only what a person has to set. It is one grouped note
+  and a number, and no longer one "can't tell" for each name.

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
-use camerata_checks::ends_files::{is_env_file, may_hold_code};
+use camerata_checks::ends_files::{is_env_file, may_hold_code, may_name_something};
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::message_ends::{self, Like, Outcome, Reason, Side};
 use camerata_checks::stored_ends::form::{Act, NotCounted};
@@ -152,13 +152,18 @@ pub(super) fn in_folder(check: Check, folder: &Folder) -> Counts {
 
 fn settings(view: &RepoView<'_>, folder: &Folder) -> Counts {
     let ends = setting_ends::read(view);
-    let found = setting_ends::compare::compare(&ends, folder.not_given.is_empty());
+    // An image or a translation that was not read may name no setting.
+    let mut missing = folder.not_given.iter().map(|(path, _)| path);
+    let whole = !missing.any(|path| may_name_something(path));
+    let found = setting_ends::compare::compare(&ends, whole);
     let mut counts = Counts {
         sides: BTreeMap::from([("reads", ends.reads.len()), ("sets", ends.sets.len())]),
         basis: "Names count once per package. Names without an example file appear separately.",
         agree: found.agree,
         no_other_end: found.given + found.not_needed,
         extra: BTreeMap::from([
+            ("left out of the example file", found.left_out.len()),
+            ("missing", found.missing.len()),
             ("names", found.names),
             ("set by a tool", found.given),
             ("not needed", found.not_needed),
@@ -172,8 +177,12 @@ fn settings(view: &RepoView<'_>, folder: &Folder) -> Counts {
     for open in &found.not_compared {
         counts.open(open.why.words());
     }
-    counts.lines(found.lines().into_iter().skip(1), found.other_names.len());
-    add_missing(&mut counts, folder, |_| true);
+    for _ in &found.missing {
+        counts.difference(false);
+    }
+    let rows = found.other_names.len() + found.missing.len();
+    counts.lines(found.lines().into_iter().skip(1), rows);
+    add_missing(&mut counts, folder, may_name_something);
     counts
 }
 

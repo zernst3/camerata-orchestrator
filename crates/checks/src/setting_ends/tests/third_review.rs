@@ -18,7 +18,33 @@ fn counts(found: &Comparison) -> (usize, usize, usize, Vec<String>) {
 }
 
 #[test]
-fn the_only_similar_pair_is_held_for_a_person() {
+fn the_name_in_the_example_is_held_when_an_installed_package_may_read_it() {
+    let package = |name| format!(r#"{{"dependencies":{{"{name}":"1"}}}}"#);
+    for (name, is_held) in [("resend", true), ("stripe", false)] {
+        let found = compared(&[
+            ("package.json", &package(name)),
+            (".env.example", "RESEND_KEY=\nRESEND_API_URL=\n"),
+            ("src/app.ts", "go(process.env.RESEND_KEYS!);"),
+        ]);
+        let [other] = found.other_names.as_slice() else {
+            panic!("{name}: {found:#?}");
+        };
+        assert_eq!(other.is_held(), is_held, "{name}");
+        let says_so = other
+            .words()
+            .contains("an installed package may read it by itself");
+        assert_eq!(says_so, is_held, "{name}");
+    }
+    let found = compared(&[
+        ("requirements.txt", "gunicorn==23.0\nresend>=2\n"),
+        (".env.example", "RESEND_KEY=\n"),
+        ("app.py", "import os\nkey = os.environ['RESEND_KEYS']\n"),
+    ]);
+    assert!(found.other_names[0].is_held(), "{found:#?}");
+}
+
+#[test]
+fn the_only_similar_pair_is_certain() {
     for (read, set) in [
         ("STRIPE_SECRET_KEY", "STRIPE_SECRET"),
         ("SMTP_PASSWORD", "SMTP_PASS"),
@@ -30,7 +56,8 @@ fn the_only_similar_pair_is_held_for_a_person() {
         let [other] = found.other_names.as_slice() else {
             panic!("{read}: {found:#?}");
         };
-        assert!(other.is_held() && other.near == Near::Similar);
+        assert!(other.near == Near::Similar);
+        assert!(!other.is_held());
         assert!(
             other.words().contains("a similar setting"),
             "{}",
@@ -92,7 +119,7 @@ fn a_file_that_runs_the_app_sets_its_settings() {
 
 #[test]
 fn a_file_that_only_hands_it_on_or_runs_something_else_leaves_it_open() {
-    let maybe = ["not compared: A_URL: the code or another file may set it"];
+    let maybe = ["left out: A_URL: the code or another file may set it"];
     for (path, text) in [
         // It comes from outside, and nothing here sets it.
         (
@@ -164,16 +191,16 @@ fn a_name_the_code_uses_as_it_is_stays_open() {
         "go(process.env.PAGE_SIZE ? 1 : fail());",
         "go(process.env.PAGE_SIZE === given);",
         "go(process.env.PAGE_SIZE.split(',') ?? []);",
-        "if (!process.env.PAGE_SIZE) throw new Error('missing');",
         // One place can do without it, and the other one can't.
         "go(process.env.PAGE_SIZE ?? '20'); go(process.env.PAGE_SIZE!);",
         "const { PAGE_SIZE } = process.env; go(PAGE_SIZE);",
-        "import { z } from 'zod'; z.object({ PAGE_SIZE: z.string() }).parse(process.env);",
-        "import { z } from 'zod'; import { createEnv } from '@t3-oss/env-nextjs';
-         createEnv({ server: { PAGE_SIZE: z.string() }, runtimeEnv: { PAGE_SIZE: process.env.PAGE_SIZE } });",
     ] {
         let found = with("SHOP_URL=\n", code);
-        assert_eq!(lines(&found), [format!("not compared: PAGE_SIZE: {NOTHING}")], "{code}");
+        assert_eq!(
+            lines(&found),
+            [format!("left out: PAGE_SIZE: {NOTHING}")],
+            "{code}"
+        );
     }
 }
 
@@ -211,7 +238,7 @@ fn a_tool_sets_its_own_names() {
         "AWS_REGION",
     ] {
         let found = with("SHOP_URL=\n", &format!("go(process.env.{name}!);"));
-        assert_eq!(found.not_compared.len(), 1, "{name}");
+        assert_eq!(found.left_out.len(), 1, "{name}");
     }
 }
 
@@ -231,7 +258,7 @@ fn a_name_that_another_language_reads_in_small_letters_is_read() {
         let found = compared(&[example, app, user]);
         assert_eq!(
             lines(&found),
-            [format!("not compared: REDIS_URL: {NOTHING}")],
+            [format!("left out: REDIS_URL: {NOTHING}")],
             "{user:?}"
         );
         assert!(found.set_and_not_used.is_empty(), "{user:?}");

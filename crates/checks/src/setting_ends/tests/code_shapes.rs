@@ -91,12 +91,8 @@ fn a_read_without_a_name_is_said() {
 #[test]
 fn a_file_type_that_is_not_read_is_said_when_it_reads_settings() {
     for (path, code) in [
-        ("jobs/a.py", "import os\nkey = os.environ['X']"),
-        ("jobs/a.py", "key = os.getenv('X')"),
-        (
-            "jobs/a.py",
-            "class Settings(BaseSettings):\n    mail_key: str",
-        ),
+        ("jobs/a.py", "from dynaconf import Dynaconf\nk = Dynaconf()"),
+        ("jobs/a.py", "app.config.from_prefixed_env()"),
         ("src/a.vue", "<script>send(import.meta.env.VITE_X)</script>"),
         (
             "src/a.svelte",
@@ -116,12 +112,12 @@ fn a_file_type_that_is_not_read_is_said_when_it_reads_settings() {
         let files = owned(&[(path, code)]);
         assert!(read(&view(&files)).not_read.is_empty(), "{path}");
     }
-    // `api_mail_key` of a settings class reads `API_MAIL_KEY`, which no search for the word shows.
+    // This tool puts a start in front of every name, which no search for the word shows.
     let more = [
         ("config/.env.example", "API_MAIL_KEY=\n"),
         (
             "jobs/a.py",
-            "class Settings(BaseSettings):\n    mail_key: str",
+            "from dynaconf import Dynaconf\nsettings = Dynaconf()",
         ),
     ];
     assert_eq!(

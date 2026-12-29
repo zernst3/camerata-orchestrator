@@ -8,6 +8,7 @@
 //! |---|---|
 //! | [`example_file`] | the names in `.env.example` and files like it |
 //! | [`code`] | `process.env`, `import.meta.env`, `Bun.env` and `Deno.env` in JavaScript and TypeScript: what reads a setting |
+//! | [`python`] | `os.environ`, `os.getenv`, the packages that read settings, and classes of settings in Python |
 //! | [`writes`] | the same code where it sets one, for itself or for a program it starts |
 //! | [`schema`] | the fields of a zod schema that the whole environment is handed to |
 //! | [`unread_forms`] | which files read settings in a form no reader knows yet |
@@ -39,10 +40,13 @@ mod deployment;
 mod example_file;
 pub mod form;
 mod lines;
+mod may_read;
 mod mentions;
 mod names;
 mod programs;
+mod python;
 mod schema;
+mod stops;
 mod tools;
 mod unread_forms;
 mod without;
@@ -68,9 +72,11 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     let programs = programs::Programs::read(repo.files, &packages);
     let tools = tools::Tools::read(repo.files, &packages, &programs);
     code::read(repo.files, &packages, &tools, &mut ends);
+    python::read(repo.files, &packages, &mut ends);
     unread_forms::read(repo.files, &mut ends);
     example_file::read(repo.files, &packages, &mut ends);
     programs.set(&mut ends);
     mentions::read(repo.files, &packages, &mut ends);
+    may_read::read(repo.files, &packages, &mut ends);
     ends
 }

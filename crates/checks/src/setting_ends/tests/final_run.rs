@@ -20,7 +20,7 @@ fn agrees(more: &[(&str, &str)]) -> bool {
     let found = compared(&files);
     assert_eq!(found.names, 1);
     if found.agree == 0 {
-        assert_eq!(lines(&found), [format!("not compared: A_URL: {MAYBE}")]);
+        assert_eq!(lines(&found), [format!("left out: A_URL: {MAYBE}")]);
     }
     found.agree == 1
 }
@@ -162,10 +162,7 @@ fn vercel_gives_its_names_only_where_nothing_else_may_run_the_code() {
         files.extend_from_slice(more);
         let found = compared(&files);
         if found.given == 0 {
-            assert_eq!(
-                lines(&found),
-                [format!("not compared: VERCEL_URL: {NOTHING}")]
-            );
+            assert_eq!(lines(&found), [format!("left out: VERCEL_URL: {NOTHING}")]);
         }
         found.given == 1
     };
@@ -236,7 +233,7 @@ fn a_yes_or_no_from_a_setting_that_nothing_sets_gets_a_line() {
         let found = compared(&[(".env.example", "A_URL=\n"), ("a.ts", code)]);
         assert_eq!(
             lines(&found),
-            [format!("not compared: STRIPE_KEY: {NOTHING}")],
+            [format!("left out: STRIPE_KEY: {NOTHING}")],
             "{code}"
         );
     }

@@ -2,8 +2,7 @@ use super::super::super::schedule_ends::tests::proof_apps::proof_app;
 use super::{app, compared, lines, owned, view, SEND, SILENT};
 use crate::setting_ends::in_repo;
 
-const NOTHING: [&str; 1] =
-    ["not compared: MAIL_API_KEY: nothing in the files sets it, and a host may"];
+const NOTHING: [&str; 1] = ["left out: MAIL_API_KEY: nothing in the files sets it, and a host may"];
 
 #[test]
 fn a_name_that_nothing_sets_or_that_another_file_names_is_open() {
@@ -25,7 +24,7 @@ fn a_name_that_nothing_sets_or_that_another_file_names_is_open() {
     ] {
         assert_eq!(
             lines(&app(SEND, &[other])),
-            ["not compared: MAIL_API_KEY: the code or another file may set it"],
+            ["left out: MAIL_API_KEY: the code or another file may set it"],
             "{other:?}"
         );
     }

@@ -27,7 +27,7 @@ fn beside(more: &[(&str, &str)]) -> Vec<String> {
 
 fn faults(files: &[(&str, &str)]) -> Vec<String> {
     let mut found = lines(&compared(files));
-    found.retain(|line| !line.starts_with("not compared"));
+    found.retain(|line| !line.starts_with("not compared") && !line.starts_with("left out"));
     found
 }
 
@@ -41,7 +41,7 @@ fn nothing_sets_it_is_never_a_difference() {
         assert_eq!(
             lines(&found),
             [format!(
-                "not compared: {name}: nothing in the files sets it, and a host may"
+                "left out: {name}: nothing in the files sets it, and a host may"
             )]
         );
     }
@@ -104,7 +104,6 @@ fn a_write_without_a_name_leaves_every_other_spelling_open() {
         "import { Worker } from 'worker_threads'; new Worker('a.js', { env: load() });",
         "export default { define: load() };",
         "export default { define: { 'process.env': load() } };",
-        "load(process.env);",
     ] {
         assert_eq!(all(&[("src/start.ts", code)]), HIDDEN, "{code}");
     }
@@ -137,7 +136,7 @@ fn a_start_script_or_another_file_that_may_set_it_leaves_it_open() {
 }
 
 #[test]
-fn a_form_that_is_not_read_is_named_and_leaves_it_open() {
+fn a_form_that_is_not_read_is_named_and_hides_only_names_it_may_make() {
     for (path, code) in [
         (
             "src/a.ts",
@@ -161,11 +160,6 @@ fn a_form_that_is_not_read_is_named_and_leaves_it_open() {
             "export default { fetch(request, env) { return go(env.MAIL_KEY); } };",
         ),
         ("main.go", "key := os.Getenv(name)"),
-        ("main.go", "key := viper.GetString(name)"),
-        (
-            "jobs/a.py",
-            "class Settings(BaseSettings):\n    redis_uri: str",
-        ),
     ] {
         let mut files = vec![SHOP, ("src/app.ts", CODE)];
         files.push((path, code));
@@ -174,8 +168,25 @@ fn a_form_that_is_not_read_is_named_and_leaves_it_open() {
             found.not_read.iter().any(|n| n.place.file == path),
             "{path}: {code}"
         );
-        assert_eq!(beside(&[(path, code)]), SILENT, "{path}: {code}");
+        // The other spelling stands nowhere, so this part doesn't use it either.
+        assert_eq!(beside(&[(path, code)]), FOUND, "{path}: {code}");
     }
+    for (path, code) in [
+        ("jobs/a.py", "app.config.from_prefixed_env()"),
+        ("main.go", "key := viper.GetString(name)"),
+        ("jobs/a.py", "from dynaconf import Dynaconf"),
+        ("jobs/a.py", "key = os.environ[name.upper()]"),
+        ("src/a.ts", "go(process.env[name.toUpperCase()]);"),
+        ("src/a.ts", "go(process.env[`REDIS_${kind}`]);"),
+        ("src/a.ts", "go(process.env['REDIS_' + kind]);"),
+        ("jobs/a.py", "key = os.environ[f'{kind}_URI']"),
+    ] {
+        assert_eq!(all(&[(path, code)]), HIDDEN, "{path}: {code}");
+    }
+    let other = "go(process.env[`MAIL_${kind}`]);";
+    assert_eq!(beside(&[("src/a.ts", other)]), FOUND);
+    let in_class = "class Settings(BaseSettings):\n    redis_uri: str";
+    assert_eq!(beside(&[("jobs/a.py", in_class)]), SILENT);
 }
 
 #[test]

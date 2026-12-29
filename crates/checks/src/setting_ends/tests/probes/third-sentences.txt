@@ -29,7 +29,7 @@ CACHE_URI=
 `CACHE_URI` is read by the proxy in front.
 --- src/a.ts
 export const c = process.env.CACHE_URL;
-=== GOOD S4 a plain case
+=== BAD S4 a plain case
 --- package.json
 {"name":"a"}
 --- .env.example

@@ -49,6 +49,60 @@ const VERCEL: [&str; 9] = [
     "VERCEL_URL",
 ];
 
+/// What the system, the shell or a terminal sets for every program: no app asks a person for it.
+const OF_SYSTEM: &[&str] = &[
+    "APPDATA",
+    "COLORTERM",
+    "COLUMNS",
+    "COMPUTERNAME",
+    "COMSPEC",
+    "CONDA_PREFIX",
+    "DISPLAY",
+    "EDITOR",
+    "FORCE_COLOR",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "HOSTNAME",
+    "INIT_CWD",
+    "KUBERNETES_SERVICE_HOST",
+    "LANG",
+    "LC_ALL",
+    "LINES",
+    "LOCALAPPDATA",
+    "LOGNAME",
+    "NO_COLOR",
+    "PAGER",
+    "PATH",
+    "PATHEXT",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PWD",
+    "PYTEST_CURRENT_TEST",
+    "PYTHONPATH",
+    "SHELL",
+    "SYSTEMROOT",
+    "TEMP",
+    "TERM",
+    "TERM_PROGRAM",
+    "TMP",
+    "TMPDIR",
+    "TZ",
+    "USER",
+    "USERNAME",
+    "USERPROFILE",
+    "VIRTUAL_ENV",
+    "VISUAL",
+    "WAYLAND_DISPLAY",
+    "WINDIR",
+];
+
+/// Whether the system sets `name`.
+pub(super) fn of_system(name: &str) -> bool {
+    let has_start = |start| name.starts_with(start);
+    OF_SYSTEM.contains(&name) || ["XDG_", "SSH_"].into_iter().any(has_start)
+}
+
 /// Packages that build with Vite, itself among them.
 const ON_VITE: [&str; 4] = ["@sveltejs/kit", "astro", "nuxt", "vite"];
 /// What starts a file of JavaScript or TypeScript.
@@ -203,7 +257,8 @@ impl Tools {
         let is_started = self.started.contains(path);
         let is_framed = !is_started && !self.in_build.contains(path);
         let (next, vite) = (self.next.contains(unit), self.vite.contains(unit));
-        (NEXT.contains(&name) && is_framed && (next || (vite && name == "NODE_ENV")))
+        of_system(name)
+            || (NEXT.contains(&name) && is_framed && (next || (vite && name == "NODE_ENV")))
             || (in_build && VITE.contains(&name) && is_framed && vite)
             || (VERCEL.contains(&name) && !is_started && self.vercel.contains(unit))
             || (GITHUB_ACTIONS.contains(&name) && !is_shared && self.in_workflow.contains(path))

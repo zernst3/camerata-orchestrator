@@ -5,7 +5,9 @@ mod differences;
 mod example_files;
 mod final_run;
 mod last_look;
+mod missing;
 mod probes;
+mod python;
 mod review;
 mod second_review;
 mod silent;
@@ -44,7 +46,9 @@ pub(super) fn compared_in(files: &[(&str, &str)], files_whole: bool) -> Comparis
             + found.given
             + found.not_needed
             + found.other_names.len()
+            + found.missing.len()
             + found.not_compared.len()
+            + found.left_out.len()
             + found.not_stated,
         "every name of a package is counted once: {found:#?}"
     );
@@ -67,7 +71,14 @@ pub(super) fn lines(found: &Comparison) -> Vec<String> {
         .not_compared
         .iter()
         .map(|n| format!("not compared: {}: {}", n.name.as_str(), n.why.words()));
-    other.chain(open).collect()
+    let missing = found.missing.iter().map(|m| {
+        let how = if m.to_start { "to start" } else { "somewhere" };
+        format!("missing: {} @ {}, {how}", m.name.as_str(), spot(&m.at[0]))
+    });
+    let left_out = found.left_out.iter();
+    let left_out = left_out.map(|n| format!("left out: {}: {}", n.name.as_str(), n.why.words()));
+    let all = other.chain(missing).chain(open).chain(left_out);
+    all.collect()
 }
 
 /// An app that reads `code` beside two settings the example names, with `more` files.
