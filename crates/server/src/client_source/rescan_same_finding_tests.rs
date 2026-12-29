@@ -46,7 +46,11 @@ enum Unit {
 use Unit::{Gone, NotRechecked, StillThere};
 
 fn name_of(f: &Finding) -> &'static str {
-    let names = [("due", "reads `due` from"), ("total", "reads `total` from")];
+    let names = [
+        ("due", "reads `due` from"),
+        ("total", "reads `total` from"),
+        ("due and total", "reads `due`, `total` from"),
+    ];
     let mut names = names.iter().filter(|(_, said)| f.detail.contains(said));
     names.next().expect("a name that is read").0
 }
@@ -201,6 +205,32 @@ async fn a_question_goes_when_the_rescan_finds_the_same_difference_on_its_line()
     ];
     let now = [(MORE, 1, "due", FOUND)];
     story.change(&after, &now, &[NotRechecked]).await;
+}
+
+/// One finding says two names. One commit mends one of them and touches the server, or takes the address of
+/// the server to another file and writes the call anew. The rescan finds what is left itself, in other
+/// words. The unit doesn't say that it is gone.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_difference_that_is_mended_in_part_is_still_there() {
+    let both = READS_DUE.replace("id, due", "id, due, total");
+    let anew = both.replace("late =", "of =");
+    let server = commented(GIVES_ID);
+    for (after, name) in [
+        (vec![(API, READS_DUE), (SERVER, server.as_str())], "due"),
+        (
+            vec![
+                (API, anew.as_str()),
+                (SERVER, EMPTY),
+                ("src/late.js", GIVES_ID),
+            ],
+            "due and total",
+        ),
+    ] {
+        let found = [(API, 1, "due and total", FOUND)];
+        let story = Story::of(&[(API, &both), (SERVER, GIVES_ID)], &found).await;
+        Box::pin(story.change(&after, &[(API, 1, name, FOUND)], &[StillThere])).await;
+    }
 }
 
 /// The page reads the name, and the call stands in another file, which this rescan did not read. The page

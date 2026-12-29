@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use camerata_api_types::app_server::{AppServer, Call, Entry, Place, RepoLists, Saved};
+use camerata_api_types::app_server::{AppServer, Call, Entry, Place, RepoLists, Saved, What};
 
 use crate::ai_audit::agent_finder::reply::{
     FINDER_FIX_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_SURE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
@@ -294,6 +294,44 @@ fn say_the_same(a: &Finding, b: &Finding) -> bool {
 /// here.
 pub(crate) fn asks_about(f: &Finding, earlier: &Finding) -> bool {
     f.repo.eq_ignore_ascii_case(&earlier.repo) && say_the_same(f, earlier)
+}
+
+/// Whether the row `f` can be what is left of the difference that the row `earlier` reported: the same call
+/// and the same server, and at least one of the names. One commit can mend one name of two, or move the
+/// address of the server to another file, and the rest is found in other words.
+pub(crate) fn can_be_left_of(f: &Finding, earlier: &Finding) -> bool {
+    let is_same_call = called_by(f).is_some_and(|called| called_by(earlier) == Some(called));
+    let is_same_server = server_of(f).is_some_and(|server| server_of(earlier) == Some(server));
+    let has_one_of = |names: &[&str], of: &[&str]| {
+        names.is_empty() && of.is_empty() || names.iter().any(|name| of.contains(name))
+    };
+    f.repo.eq_ignore_ascii_case(&earlier.repo)
+        && is_same_call
+        && is_same_server
+        && match (differs_in(f), differs_in(earlier)) {
+            (Some((what, names)), Some((then, of))) => what == then && has_one_of(&names, &of),
+            _ => false,
+        }
+}
+
+/// In what the two sides of a row differ, and the names that it is about ([`super::rows::as_problem`]). A
+/// row about the address or the method has none.
+fn differs_in(f: &Finding) -> Option<(What, Vec<&str>)> {
+    let said = said_first(f);
+    if said.contains(" has no such address") {
+        return Some((What::MissingAddress, Vec::new()));
+    }
+    if said.contains(" answers only ") {
+        return Some((What::WrongMethod, Vec::new()));
+    }
+    let between = |begin: &str, end: &str| Some(said.split_once(begin)?.1.split_once(end)?.0);
+    let sent = || between("` without ", ". For this").or_else(|| between(" asks for ", ". "));
+    let (what, names) = match between("` and reads ", " from the answer.") {
+        Some(read) => (What::NotGiven, read),
+        None => (What::NotSent, sent()?),
+    };
+    let names = names.split(", ").map(|name| name.trim_matches('`'));
+    Some((what, names.collect()))
 }
 
 /// Add the `earlier` rows of all repositories to the report as questions, after the comparison of this

@@ -311,6 +311,10 @@ the question, any question in the file keeps the unit's finding open (`remediati
 
 The rescan can also find the difference itself on a line that was written anew. A row with the same words, which
 no other place of the earlier inspection accounts for, says "still open", and "moved" when it is in another file.
+When there is none in the same words, a row about what is left of the difference says so too: the same call, the
+same server and at least one of the names (`earlier::can_be_left_of`). One commit can mend one name of two, or take
+the server's address to another file, and then the rescan finds the rest in other words. Two findings can stand on
+one line of code. A unit about that line is about both.
 When that row took in a question whose place is a guess, nobody knows which place it stands for, and the unit says
 "not rechecked".
 
@@ -325,9 +329,10 @@ problem goes without a word.
 | A question and the lists (`has_settled`, `Own`) | method, address, server, and the line in its file or every call that can be it | **Repaired** for a name that is read elsewhere and for a line that several rows quoted |
 | The place of a row, known or a guess (`is_known`) | see the list above | **Repaired** for a line without the address and for a line in another file |
 | A question and its earlier row, for a unit (`asks_about`) | repository and explanation, then the number of places in the file | A second place with the same words is counted |
-| A unit and a row found on another line (`found_anew`) | the same, and the places that the earlier inspection had | **Repaired.** The unit said "gone" |
+| A unit and a row found on another line (`found_anew`) | the same words, else the same call, server and one of the names, and the places that the earlier inspection had | **Repaired.** The unit said "gone". It asks every earlier row of the line. What can still say "gone" is in point 15 |
 | A unit and a row in general (`retest_verdict`) | rule and line of code | Errs towards "still open". For a line written anew see point 15 |
 | A decision and a row (`key_parts`, `site_keys_of`) | repository, file, rule, line of code, and which of several | **Repaired** for a question that moved. For all rules see point 18 |
+| A decision, an edit or an engine check of an earlier run and a row of this one (`repeatability.rs`, `is_same_site`) | repository, file, rule and at most five lines between them | A decision or an edit is only shown as waiting. An engine check that said "No" holds a row back for longer |
 | Two questions that became one (`leave_one_of_each`) | file, line and the whole text | Nothing differs that a person could read |
 | Two rows that ask for one place (`Taken`) | place and explanation | It only sends the second row to another place |
 | Rows of the two comparisons (`is_one_problem`) | kind of problem, repositories, method, address, names, place at the server | Another name is another problem |
@@ -419,7 +424,9 @@ group, so no decision moves.
       address, so every call with the address counts. When the server is mended and another changed file has a
       call with an address that isn't shown, the question stays.
     - One question more when the call was written anew, another call has the address and the server is mended in
-      a later commit. The place is a guess then, so the question stays until the next full inspection.
+      a later commit. The place is a guess then, so the question stays until the next full inspection. The
+      same holds when the call moved word for word to another file, because a second call can begin with the
+      same line.
     - A question can stand at a call that doesn't have the problem. When the call went to a new file and
       another changed file has a call with the same address, the file name decides, also when the line in the
       new file still reads the name. A call that reads the names of the row should come first.
@@ -430,8 +437,15 @@ group, so no decision moves.
       call with the same problem is taken out in the same commit, and it is written anew on the way. The
       number of places there is the same as before. The report still asks about the call, and the unit of the
       other row says "not rechecked".
-    - A unit of any other rule says "gone" when its line was written anew and the problem is still there. The
-      report has the row. The unit compares the rule and the line of code.
+    - A unit can say "gone" when its line was written anew and the problem is still there. The report has the
+      row. For any other rule the unit compares the rule and the line of code. For this comparison it also
+      knows the row by its words, or by the call, the server and one of the names. It doesn't when the method or
+      the address of the call changed too, or when the difference is of another kind now: the server has the
+      address since, and lacks a name, for example.
+    - A unit can say "still open" after a real repair, when another call has the same fault or a part of it.
+      Nobody can tell that from a call that moved. It takes one of these: the file of the other call gets
+      another name in the same commit, the other call stands in the same file and its line is written anew in
+      the same commit, or a later commit brings a new call with the fault.
     - A row about several calls stays when all of them go in one commit. It then stands at the old line of
       the next call. Looking for each of the calls in the lists would settle it.
     - When a name is read in another file than the one with the call, the row stands where the name is read.
@@ -444,4 +458,11 @@ group, so no decision moves.
     that says nobody has compared the two places again.
 18. **A decision can go to another place with the same line of code.** When a file has the same line twice
     under one rule and the first one goes, the second one is the first now and takes its decision over. That
-    holds for every rule and for full inspections too.
+    holds for every rule and for full inspections too. It happens with two findings on one line too. Two questions
+    in the same words can as well: when the one with the decision is gone and the other one goes to the same
+    line of code later, it has the same key. That takes several commits.
+19. **A decision on a question that moved has to be made again** when a rescan or a full inspection finds the
+    difference itself. That row has the usual key, made of its line of code, and the question had one with its
+    words in it. The earlier decision is shown as waiting when the row is at most five lines away, and not at all
+    when more lines came in above. No row is hidden by that. With one key for both, a question could hide behind
+    the decision on another finding.
