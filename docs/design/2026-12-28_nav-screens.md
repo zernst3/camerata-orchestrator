@@ -38,6 +38,7 @@
 - **Pictures.** See "Pictures" below: the new ones have to be approved on a Mac.
 - **Points of review 3 for later.** Someone who leaves Settings between **Save** and the answer can find "Not saved yet." on a value that was saved; saving again puts it right. The summary for the client is dropped when the server never said which inspection was the latest. In Limits the line "Not saved yet." is far below the first fields. The gallery has no state of the projects list with and without a match.
 - **Points of review 4 for later.** After **Change the client name** the old refusal stays under the export button until the next export. The two gears have the same name and open different places, until D2. The gear at the top does not say that the settings hold something that is not saved.
+- **Points of review 5 for later.** Settings that open again while a very slow change is on its way (more than 5 seconds) show the old value until they open the next time. While **Start inspection** waits for a change, nothing says so. The message for a client name that did not reach the server ends with the raw error text.
 - **#1180** (repositories and rules leave the Inspection), so no entry of the menu is ever closed yet.
 
 ## Choices

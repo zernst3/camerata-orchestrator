@@ -139,6 +139,7 @@ async fn what_was_typed_in_the_settings_is_there_when_they_open_again() {
 }
 
 const GEAR: &str = "the-gear";
+const OTHER_PROJECT: &str = "the-other-project";
 
 /// The settings over a page that says the project as it knows it, and the toasts.
 fn settings_and_page() -> Element {
@@ -161,6 +162,16 @@ fn settings_and_page() -> Element {
             "data-control": GEAR,
             onclick: move |_| door.open(SettingsPlace::Top, GEAR),
             "Settings"
+        }
+        button {
+            "data-control": OTHER_PROJECT,
+            onclick: move |_| {
+                let mut other = every_change()[0].stored["project"].clone();
+                other["id"] = json!("p-2");
+                other["review"]["finder"] = json!("agent");
+                project.set(Some(serde_json::from_value(other).expect("a project")));
+            },
+            "Another project"
         }
         p { "The page knows: {knows}." }
         for toast in toasts.read().iter() {
@@ -254,6 +265,8 @@ fn every_change() -> Vec<Change> {
 /// The server, and the address of it that the app has for as long as this is there.
 type Slow = (wiremock::MockServer, camerata_test_env::EnvGuard);
 
+const SLOW: Duration = Duration::from_millis(700);
+
 /// The settings over a server that answers `change` with `answer`, long after it was made.
 async fn made_just_before_back(change: &Change, answer: &Value) -> (Slow, Screen) {
     let (server, _) = stub_server("agent", Sizes::Back).await;
@@ -262,7 +275,7 @@ async fn made_just_before_back(change: &Change, answer: &Value) -> (Slow, Screen
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(answer)
-                .set_delay(Duration::from_millis(700)),
+                .set_delay(SLOW),
         )
         .with_priority(1)
         .mount(&server)
@@ -302,6 +315,21 @@ async fn a_change_made_just_before_back_is_stored_and_the_page_hears_of_it() {
         let sent = server.received_requests().await.expect("recorded");
         let sent = sent.iter().filter(|r| r.method.as_str() == "POST");
         assert_eq!(sent.count(), 1, "{} is sent once", change.route);
+    }
+}
+
+/// The answer to a change of one project comes when another one is open: the page goes on showing
+/// that one, and none of the change reaches it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_change_that_is_stored_after_another_project_opened_does_not_reach_that_one() {
+    const OTHER: &str = "The page knows: Agent Api true .";
+    for change in every_change() {
+        let (_slow, mut screen) = made_just_before_back(&change, &change.stored).await;
+        screen.click_control(OTHER_PROJECT);
+        screen.pump(1500).await;
+        let text = visible_text(&screen.html());
+        assert!(text.contains(OTHER), "{}: {text}", change.route);
     }
 }
 
@@ -370,7 +398,7 @@ async fn a_changed_setting_makes_the_open_preflight_an_old_one() {
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let mut screen = Screen::mount(rules_proposed);
+    let mut screen = Screen::mount(rules_and_writes);
     screen.pump(900).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
@@ -388,4 +416,65 @@ async fn a_changed_setting_makes_the_open_preflight_an_old_one() {
     let sent = server.received_requests().await.expect("recorded");
     let started = |r: &&wiremock::Request| r.url.path().ends_with("/audit/start");
     assert_eq!(sent.iter().filter(started).count(), 0);
+}
+
+/// The inspection screen with rules proposed, and the writes on their way as the app keeps them.
+fn rules_and_writes() -> Element {
+    use_context_provider(WritesOut::default);
+    rules_proposed()
+}
+
+/// **Inspect** and **Start** wait for a change that is on its way: nothing is planned or started with
+/// the setting that was just changed.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn inspect_and_start_wait_for_a_change_that_is_on_its_way() {
+    async fn sent(server: &wiremock::MockServer, ending: &str) -> usize {
+        let all = server.received_requests().await.expect("recorded");
+        all.iter()
+            .filter(|r| r.url.path().ends_with(ending))
+            .count()
+    }
+    async fn change_and_back(screen: &mut Screen) {
+        open_settings(screen).await;
+        screen.pick("is-model-finder", "engine");
+        screen.pump(20).await;
+        close_settings(screen).await;
+    }
+    let change = &every_change()[0];
+    for start in [false, true] {
+        let (server, _) = stub_server("agent", Sizes::Back).await;
+        mount_plan(&server, plan(None)).await;
+        Mock::given(method("POST"))
+            .and(path("/api/projects/p-1/step-models"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(&change.stored)
+                    .set_delay(Duration::from_millis(450)),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut screen = Screen::mount(rules_and_writes);
+        screen.pump(900).await;
+        if start {
+            screen.click_tour("run-inspection");
+            screen.pump(1500).await;
+            change_and_back(&mut screen).await;
+            screen.click("preflight-start");
+            screen.pump(2000).await;
+            assert_eq!(sent(&server, "/audit/start").await, 0);
+            let text = visible_text(&screen.html());
+            assert!(text.contains("The choices for this run changed."), "{text}");
+        } else {
+            change_and_back(&mut screen).await;
+            screen.click_tour("run-inspection");
+            screen.pump(80).await;
+            assert_eq!(sent(&server, "/step-models").await, 1);
+            assert_eq!(sent(&server, "/onboard/plan").await, 0, "it waits");
+            screen.pump(2000).await;
+            assert_eq!(sent(&server, "/onboard/plan").await, 1);
+        }
+    }
 }
