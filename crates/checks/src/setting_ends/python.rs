@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use self::need::{at_start, default_of, need_at, stops_in};
 use super::form::{Ends, Kind, Need, NotRead, Read, Set, SettingName, Why};
+use super::mentions::loads_env_file;
 use super::tools::of_system;
 use crate::client_server::server::packages::Packages;
 use crate::client_server::syntax::At;
@@ -277,6 +278,16 @@ impl<'s> Reader<'_, 's> {
             return;
         };
         let given = self.program.arguments(call);
+        // `click.option(.., envvar="NAME")`, and the same of `typer`.
+        for named in given.iter().filter(|a| a.name == Some("envvar")) {
+            let at = At {
+                node: named.value,
+                ..call
+            };
+            if let Key::Name(name) = self.key(at) {
+                self.found(&name, at, Need::CanDoWithout);
+            }
+        }
         let first = given
             .iter()
             .find(|a| a.star == Star::None && matches!(a.name, None | Some("key")))
@@ -330,7 +341,7 @@ impl<'s> Reader<'_, 's> {
             }
             ("setdefault", Some(key)) => match self.key(key) {
                 Key::Name(name) => self.set(&name, call),
-                _ => self.hidden(call, Why::WritesNotShown),
+                _ => self.sets_more(call),
             },
             ("update", _) => {
                 given
@@ -343,7 +354,7 @@ impl<'s> Reader<'_, 's> {
                         Value::Code(code) if self.program.kind(code) == "dictionary" => {
                             self.keys_of(code);
                         }
-                        _ => self.hidden(call, Why::WritesNotShown),
+                        _ => self.sets_more(call),
                     }
                 }
             }
@@ -369,7 +380,7 @@ impl<'s> Reader<'_, 's> {
             "assignment" | "augmented_assignment" if tree.child(up, "left") == Some(item.node) => {
                 match self.key(key) {
                     Key::Name(name) => self.set(&name, item),
-                    _ => self.hidden(item, Why::WritesNotShown),
+                    _ => self.sets_more(item),
                 }
             }
             "delete_statement" => {}
@@ -377,6 +388,17 @@ impl<'s> Reader<'_, 's> {
                 let need = need_at(self.program, item, Some(Need::Must));
                 self.read_as(key, item, need, MAX_HELPERS);
             }
+        }
+    }
+
+    /// Settings without a name at `at`. Those of a `.env` file that the code reads itself are no
+    /// more than what the example file shows.
+    fn sets_more(&mut self, at: At) {
+        let Some(tree) = self.program.tree(at.file) else {
+            return;
+        };
+        if !loads_env_file(tree.text(tree.scope(at.node))) {
+            self.hidden(at, Why::WritesNotShown);
         }
     }
 
@@ -412,7 +434,7 @@ impl<'s> Reader<'_, 's> {
         for key in pairs.filter_map(|pair| tree.child(pair, "key")) {
             match self.key(At { node: key, ..dict }) {
                 Key::Name(name) => self.set(&name, At { node: key, ..dict }),
-                _ => self.hidden(dict, Why::WritesNotShown),
+                _ => self.sets_more(dict),
             }
         }
     }

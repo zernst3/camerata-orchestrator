@@ -28,14 +28,16 @@ const NO_CODE: &[&str] = &[
 ];
 
 /// Files that name nothing a comparison looks for: pictures, sound, fonts, archives, styles,
-/// documents and what a package manager writes.
+/// documents, built programs, stores and what a package manager writes.
 const NAMES_NOTHING: &[&str] = &[
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".icns", ".bmp", ".tif", ".tiff",
     ".svg", ".psd", ".ai", ".fig", ".sketch", ".mp3", ".mp4", ".m4a", ".mov", ".webm", ".wav",
     ".ogg", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".zip", ".gz", ".tgz", ".tar", ".7z",
     ".jar", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".tsv", ".md",
     ".mdx", ".rst", ".txt", ".css", ".scss", ".sass", ".less", ".styl", ".lock", ".map", ".snap",
-    ".crt", ".cer", ".der", ".p12", ".pfx", ".gitkeep", ".keep",
+    ".crt", ".cer", ".der", ".p12", ".pfx", ".gitkeep", ".keep", ".mo", ".pyc", ".pyd", ".so",
+    ".dll", ".dylib", ".exe", ".wasm", ".whl", ".dxt", ".mcpb", ".vsix", ".db", ".sqlite",
+    ".sqlite3", ".parquet", ".npy", ".npz", ".pkl", ".onnx", ".bin", ".heic", ".flac", ".mkv",
 ];
 
 /// The same for files known by their whole name.
@@ -97,6 +99,7 @@ mod tests {
             (".environment.ts", true, true),
             ("package-lock.json", false, false),
             ("public/logo.PNG", false, false),
+            ("locale/es/LC_MESSAGES/django.mo", false, false),
             ("docs/a.md", false, false),
             ("LICENSE", false, false),
             ("app/style.css", false, false),

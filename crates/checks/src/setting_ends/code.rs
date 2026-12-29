@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::form::{Ends, Kind, Need, NotRead, Read, Set, SettingName, Why};
+use super::mentions::loads_env_file;
 use super::schema::{self, Field};
 use super::stops;
 use super::tools::Tools;
@@ -132,7 +133,18 @@ impl<'s> Reader<'_, 's> {
                         });
                     }
                 }
-                Write::Any(at) => self.hidden(at, Why::WritesNotShown),
+                Write::Any(at) => {
+                    // Those of a `.env` file that the code reads itself are no more than what the
+                    // example file shows.
+                    let module = self.program.module(at.file);
+                    let scope = module.map(|m| {
+                        let function = m.function_of(at.node).unwrap_or(m.tree.root());
+                        m.tree.text(function)
+                    });
+                    if !scope.is_some_and(loads_env_file) {
+                        self.hidden(at, Why::WritesNotShown);
+                    }
+                }
             }
         }
     }

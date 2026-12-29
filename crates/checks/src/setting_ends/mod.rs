@@ -14,6 +14,12 @@
 //! | [`unread_forms`] | which files read settings in a form no reader knows yet |
 //! | [`mentions`] | names that stand as a word in any other file |
 //! | [`programs`] | which programs may run the code of a package, and what each is given |
+//! | [`may_read`] | names in an example that something else than the code may read |
+//! | [`pages`] | the settings a README lists |
+//! | [`workflows`] | what a workflow gives the code that it runs |
+//! | [`installed`] | the packages in the manifests |
+//! | [`parts`] | names that the code puts together while it runs |
+//! | [`stops`] | whether a program stops without a setting as soon as a file is loaded |
 //! | [`names`] | when two names are nearly one |
 //!
 //! # Never a value
@@ -23,11 +29,12 @@
 //!
 //! # The rule when in doubt
 //!
-//! Hosts keep settings outside the files, so "nothing sets it" is never a fault, and is only said
-//! beside a file that would name it. Whatever is not read may use or set any name, and leaves every
-//! other spelling open. A package may read a setting by itself, so every difference waits for a
-//! person. Every name of a package is counted once: names = agree + given + not needed + other
-//! names + not compared + not stated.
+//! Hosts keep settings outside the files, so "nothing sets it" alone is no fault. It is one when the
+//! program can't start without the setting, or when the example names nearly all others. Another
+//! spelling is certain when nothing uses the name in the example. It waits for a person when a
+//! package, an image or a page may explain it, and code that may use or set any name leaves it open.
+//! Every name of a package is counted once: names = agree + given + not needed + other names +
+//! missing + not compared + left out + not stated.
 //!
 //! # The switch
 //!
@@ -39,10 +46,13 @@ pub mod compare;
 mod deployment;
 mod example_file;
 pub mod form;
+mod installed;
 mod lines;
 mod may_read;
 mod mentions;
 mod names;
+mod pages;
+mod parts;
 mod programs;
 mod python;
 mod schema;
@@ -50,6 +60,7 @@ mod stops;
 mod tools;
 mod unread_forms;
 mod without;
+mod workflows;
 mod writes;
 
 #[cfg(test)]
@@ -75,7 +86,9 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     python::read(repo.files, &packages, &mut ends);
     unread_forms::read(repo.files, &mut ends);
     example_file::read(repo.files, &packages, &mut ends);
+    pages::read(repo.files, &packages, &mut ends);
     programs.set(&mut ends);
+    workflows::read(repo.files, &packages, &mut ends);
     mentions::read(repo.files, &packages, &mut ends);
     may_read::read(repo.files, &packages, &mut ends);
     ends

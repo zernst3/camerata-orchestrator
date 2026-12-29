@@ -52,7 +52,7 @@ fn with_bases(reader: &Reader<'_, '_>, class: At) -> (Vec<At>, bool) {
                     }
                 }
                 Value::Outside(name) => {
-                    reads |= name.starts_with("pydantic") && name.ends_with(".BaseSettings");
+                    reads |= name.ends_with("BaseSettings");
                 }
                 // `from .base import *` may hide where it comes from.
                 _ => reads |= tree.text(node).ends_with("BaseSettings"),

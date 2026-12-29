@@ -92,7 +92,9 @@ fn code_that_sets_a_setting_leaves_the_other_spelling_open() {
 }
 
 #[test]
-fn a_write_without_a_name_leaves_every_other_spelling_open() {
+fn a_write_without_a_name_uses_no_name_of_the_example() {
+    // It was "can't tell": such code may set the name that is read. It doesn't read the other one,
+    // and that is what the row says: the name in the example is used by nothing.
     for code in [
         "for (const [k, v] of all) process.env[k] = v;",
         "Object.assign(process.env, load());",
@@ -105,7 +107,7 @@ fn a_write_without_a_name_leaves_every_other_spelling_open() {
         "export default { define: load() };",
         "export default { define: { 'process.env': load() } };",
     ] {
-        assert_eq!(all(&[("src/start.ts", code)]), HIDDEN, "{code}");
+        assert_eq!(all(&[("src/start.ts", code)]), FOUND, "{code}");
     }
 }
 

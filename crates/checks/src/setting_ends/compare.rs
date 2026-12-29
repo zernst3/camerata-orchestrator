@@ -45,7 +45,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
     let mut found = Comparison {
         names: by_name.len(),
         not_read: ends.not_read.clone(),
-        set_and_not_used: look.unused.iter().map(|s| (*s).clone()).collect(),
+        set_and_not_used: look.unused_examples(),
         ..Comparison::default()
     };
     for ((unit, name), reads) in &by_name {
@@ -99,17 +99,19 @@ struct Look<'e> {
     set_by_code: BTreeSet<&'e SettingName>,
     /// What a compose file, `fly.toml` or a `Dockerfile` gives the app of a package.
     deployed: BTreeSet<(&'e str, &'e SettingName)>,
-    /// What an example names and nothing uses.
+    /// What a file names or sets for the app and nothing uses.
     unused: Vec<&'e Set>,
     /// Names a package reads and its example does not have.
     unset: Vec<(&'e str, &'e SettingName)>,
+    /// The names on the pages.
+    on_page: BTreeSet<&'e SettingName>,
     /// Packages whose example names nearly every setting the code uses.
     complete: BTreeSet<&'e str>,
 }
 
 /// Whether the code at a place sets settings whose names nobody sees.
 fn sets_more(place: &NotRead) -> bool {
-    place.why == Why::WritesNotShown
+    place.why == Why::WritesNotShown && !is_beside(&place.place)
 }
 
 /// Folders of what a person or a build starts by hand: no part of the app that is set up.
@@ -136,14 +138,28 @@ fn is_beside(place: &Place) -> bool {
 }
 
 impl<'e> Look<'e> {
+    /// What an example names and nothing uses.
+    fn unused_examples(&self) -> Vec<Set> {
+        let is_example = |s: &&&Set| matches!(s.kind, Kind::Example | Kind::EnvFile);
+        self.unused
+            .iter()
+            .filter(is_example)
+            .map(|s| (*s).clone())
+            .collect()
+    }
+
     fn new(
         ends: &'e Ends,
         by_name: &BTreeMap<(&'e str, &'e SettingName), Vec<&'e Read>>,
         files_whole: bool,
     ) -> Self {
         let of = |kind| ends.sets.iter().filter(move |s| s.kind == kind);
+        let with_file = of(Kind::Example).chain(of(Kind::EnvFile));
+        let with_file: BTreeSet<&str> = with_file.map(|s| s.unit.as_str()).collect();
         let examples: BTreeSet<(&str, &SettingName)> = of(Kind::Example)
             .chain(of(Kind::ExampleComment))
+            .chain(of(Kind::EnvFile))
+            .chain(of(Kind::Page).filter(|s| !with_file.contains(s.unit.as_str())))
             .map(|s| (s.unit.as_str(), &s.name))
             .collect();
         let read: BTreeSet<&SettingName> = ends.reads.iter().map(|r| &r.name).collect();
@@ -167,11 +183,16 @@ impl<'e> Look<'e> {
             complete: complete.map(|(unit, _)| unit).collect(),
             ends,
             files_whole,
+            on_page: of(Kind::Page).map(|s| &s.name).collect(),
             set_by_code: of(Kind::Code).map(|s| &s.name).collect(),
             deployed: of(Kind::Deployment)
                 .map(|s| (s.unit.as_str(), &s.name))
                 .collect(),
-            unused: of(Kind::Example).filter(|s| !is_used(s)).collect(),
+            unused: ends
+                .sets
+                .iter()
+                .filter(|s| !matches!(s.kind, Kind::Code | Kind::ExampleComment) && !is_used(s))
+                .collect(),
             unset: by_name
                 .iter()
                 .filter(|(key, reads)| !examples.contains(*key) && !is_given(reads))
@@ -189,7 +210,12 @@ impl<'e> Look<'e> {
             return Outcome::Given;
         }
         let by_code = self.set_by_code.contains(name);
-        let Some((near, set, is_only)) = self.partner(unit, name) else {
+        let need = reads.iter().map(|r| r.need).max();
+        let need = need.unwrap_or(Need::CanDoWithout);
+        // A setting the code can do without may well have a sister in the example.
+        let partner = self.partner(unit, name);
+        let partner = partner.filter(|(n, _, _)| *n != Near::SameEnds || need >= Need::Needed);
+        let Some((near, set, is_only)) = partner else {
             return if by_code {
                 Outcome::Agree
             } else {
@@ -202,10 +228,7 @@ impl<'e> Look<'e> {
             Some(Why::ListCutOff)
         } else if by_code || self.ends.elsewhere.contains(name) {
             Some(Why::SetElsewhere)
-        } else if self.ends.any_name
-            || self.ends.put_together.contains(&set.name)
-            || self.ends.not_read.iter().any(sets_more)
-        {
+        } else if self.ends.any_name || self.ends.put_together.contains(&set.name) {
             Some(Why::NamesHidden)
         } else {
             None
@@ -266,6 +289,9 @@ impl<'e> Look<'e> {
             .unused
             .iter()
             .filter(|s| within(unit, &s.unit) || s.unit == unit)
+            // A page that names both means two settings.
+            .filter(|s| s.kind != Kind::Page || !self.on_page.contains(name))
+            .filter(|s| !self.ends.used_by_tests.contains(&s.name))
         {
             if let Some(near) = is_near(name, &set.name) {
                 fits.entry(&set.name).or_insert((near, set));

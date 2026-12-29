@@ -4,118 +4,56 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::form::{Ends, MayRead, SettingName};
+use super::deployment::compose;
+use super::form::{Ends, Kind, MayRead, SettingName};
+use super::installed;
 use super::programs::is_compose;
 use crate::client_server::server::packages::Packages;
 use crate::ends_shared::holds_word;
 
-/// The start of a name (with `_` at the end) or the whole of it, and what the package that reads it
-/// has in its own name. Looked up in the code of the newest packages on PyPI and npm, 2026-12-29:
-/// `stripe`, `supabase`, `redis` and `nodemailer` read no setting of an app.
-const READ_BY: &[(&str, &[&str])] = &[
-    ("ALGOLIA_API_KEY", &["algoliasearch"]),
-    ("ALGOLIA_APP_ID", &["algoliasearch"]),
-    ("ANTHROPIC_", &["anthropic"]),
-    ("AUTH_", &["next-auth", "@auth/", "better-auth"]),
-    ("AWS_", &["aws", "boto"]),
-    ("AZURE_", &["azure", "openai"]),
-    ("BETTER_AUTH_", &["better-auth"]),
-    ("BLOB_", &["@vercel/blob"]),
-    ("CELERY_", &["celery"]),
-    ("CLERK_", &["clerk"]),
-    ("CLOUDINARY_", &["cloudinary"]),
-    ("COHERE_API_KEY", &["cohere"]),
-    ("CO_API_KEY", &["cohere"]),
-    ("DATABASE_URL", &["prisma", "better-auth"]),
-    ("DISCORD_TOKEN", &["discord.js"]),
-    ("DJANGO_SETTINGS_MODULE", &["django"]),
-    ("DJANGO_SUPERUSER_", &["django"]),
-    ("FLASK_", &["flask"]),
-    ("FORWARDED_ALLOW_IPS", &["gunicorn", "uvicorn"]),
-    ("GCLOUD_PROJECT", &["google", "firebase"]),
-    ("GEMINI_API_KEY", &["genai", "langsmith"]),
-    ("GOOGLE_API_KEY", &["genai", "google"]),
-    ("GOOGLE_APPLICATION_CREDENTIALS", &["google", "firebase"]),
-    ("GOOGLE_CLOUD_", &["google", "genai", "firebase", "openai"]),
-    ("GOOGLE_GENAI_", &["genai"]),
-    ("GOOGLE_GENERATIVE_AI_API_KEY", &["@ai-sdk/google"]),
-    ("GROQ_", &["groq"]),
-    ("GUNICORN_", &["gunicorn"]),
-    ("HF_", &["huggingface", "transformers", "datasets"]),
-    ("KV_", &["@vercel/kv", "@upstash/redis"]),
-    ("LANGCHAIN_", &["langchain", "langsmith", "langgraph"]),
-    ("LANGFUSE_", &["langfuse"]),
-    ("LANGSMITH_", &["langchain", "langsmith", "langgraph"]),
-    ("LITELLM_", &["litellm"]),
-    ("LOGFIRE_", &["logfire"]),
-    ("MISTRAL_API_KEY", &["mistral"]),
-    ("NEXTAUTH_", &["next-auth"]),
-    ("NEXT_PUBLIC_CLERK_", &["clerk"]),
-    ("NUXT_", &["nuxt"]),
-    ("OLLAMA_", &["ollama"]),
-    ("OPENAI_", &["openai"]),
-    (
-        "OTEL_",
-        &["opentelemetry", "logfire", "langfuse", "langsmith"],
-    ),
-    ("PG", &["pg", "postgres", "psycopg", "asyncpg", "django"]),
-    ("PINECONE_", &["pinecone"]),
-    ("POSTGRES_URL", &["@vercel/postgres"]),
-    ("REPLICATE_", &["replicate"]),
-    ("RESEND_", &["resend"]),
-    ("SENDGRID_API_KEY", &["sendgrid"]),
-    ("SENTRY_", &["sentry"]),
-    ("SLACK_", &["slack-bolt", "slack_bolt"]),
-    ("TAVILY_", &["tavily"]),
-    ("TOGETHER_", &["together"]),
-    ("TURBO_", &["turbo"]),
-    ("TWILIO_", &["twilio", "sendgrid"]),
-    ("UPSTASH_", &["upstash"]),
-    ("UVICORN_", &["uvicorn"]),
-    ("WEB_CONCURRENCY", &["uvicorn", "gunicorn"]),
-];
+/// What each known package reads, one package in each line.
+const KNOWN: &str = include_str!("package_settings.txt");
 
-/// Whether the file at `path` lists packages of Python.
-fn lists_packages(path: &str) -> bool {
-    let file = path.rsplit('/').next().unwrap_or(path);
-    matches!(
-        file,
-        "pyproject.toml" | "setup.py" | "setup.cfg" | "Pipfile"
-    ) || (file.starts_with("requirements") && file.ends_with(".txt"))
-        || (path.contains("requirements/") && file.ends_with(".txt"))
+/// Whether `name` is what the table calls `row`: the same name, or one of a family such as
+/// `@azure/*` and `SENTRY_*`.
+fn is_it(row: &str, name: &str) -> bool {
+    match row.strip_suffix('*') {
+        Some(start) => name.starts_with(start),
+        None => row == name,
+    }
 }
 
-/// Packages that read no setting of an app, though a setting often has their name.
-const READ_NONE: [&str; 11] = [
-    "allauth",
-    "discord.py",
-    "ioredis",
-    "mongoose",
-    "nodemailer",
-    "python-telegram-bot",
-    "redis",
-    "sqlalchemy",
-    "stripe",
-    "supabase",
-    "telegram",
+/// Words in the names of packages that settings of any app begin with too.
+const EVERYDAY: [&str; 24] = [
+    "admin", "auth", "cache", "client", "config", "core", "data", "database", "email", "http",
+    "logging", "mail", "password", "public", "secret", "server", "service", "session", "site",
+    "smtp", "storage", "token", "user", "worker",
 ];
 
-/// The packages the repository uses, in small letters.
-fn used(files: &[(String, String)], packages: &Packages) -> BTreeSet<String> {
-    let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | '/');
-    let of_python = files.iter().filter(|(path, _)| lists_packages(path));
-    let of_python = of_python.flat_map(|(_, text)| text.split(|c| !is_part(c)));
-    let of_node = packages.all().iter();
-    let of_node = of_node.flat_map(|p| p.uses.iter().map(String::as_str));
-    of_node
-        .chain(of_python)
-        .map(str::to_ascii_lowercase)
-        .collect()
-}
-
-/// Whether a compose file hands a whole file of settings to a program in an image.
-fn hands_to_image((path, text): &(String, String)) -> bool {
-    is_compose(path) && text.contains("env_file") && text.contains("image:")
+/// The words in the names of images that a compose file hands a whole file of settings to. An image
+/// of `postgres` reads `POSTGRES_PASSWORD`, and nothing of a payment service.
+fn images_with_file((path, text): &(String, String)) -> Vec<String> {
+    if !is_compose(path) || !text.contains("env_file") {
+        return Vec::new();
+    }
+    let services = compose(text).0.into_iter();
+    let services = services.filter(|s| s.context.is_none() && s.takes_file);
+    let mut images: Vec<&str> = services.filter_map(|s| s.image).collect();
+    // A service in braces: `{ image: acme/cache, env_file: .env }`.
+    let in_braces = text.lines().filter(|line| line.contains("env_file"));
+    images
+        .extend(in_braces.filter_map(|line| line.split("image:").nth(1)?.split([',', '}']).next()));
+    let words = images
+        .iter()
+        .flat_map(|image| image.split(|c: char| !c.is_ascii_alphanumeric()));
+    let mut words: Vec<String> = words.map(str::to_ascii_uppercase).collect();
+    if words
+        .iter()
+        .any(|w| w.starts_with("POSTGRES") || w == "PGVECTOR")
+    {
+        words.extend(["PG", "POSTGRES"].map(str::to_string));
+    }
+    words
 }
 
 /// Whether a line of a page says something about `name`, more than its place in a list.
@@ -128,39 +66,43 @@ fn is_told(line: &str, name: &str) -> bool {
 }
 
 pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
-    let used = used(files, packages);
-    let has = |signs: &[&str]| used.iter().any(|n| signs.iter().any(|s| n.contains(s)));
-    let known = READ_BY.iter().filter(|(_, signs)| has(signs));
-    let known: Vec<&str> = known.map(|(start, _)| *start).collect();
-    // `MLFLOW_TRACKING_URI` beside a package `mlflow`, which the table above doesn't know.
-    let others = used
+    let used = installed::read(files, packages);
+    let mut read_by_known: Vec<&str> = Vec::new();
+    let mut unknown: BTreeSet<&str> = used.iter().map(String::as_str).collect();
+    for row in KNOWN.lines().filter(|row| !row.starts_with('#')) {
+        let mut words = row.split(' ');
+        let package = words.next().unwrap_or_default();
+        if used.iter().any(|name| is_it(package, name)) {
+            read_by_known.extend(words);
+            unknown.retain(|name| !is_it(package, name));
+        }
+    }
+    // `ACME_TRACKING_URI` beside a package `acme`, which the table doesn't know.
+    let words: BTreeSet<&str> = unknown
         .iter()
-        .filter(|name| !READ_NONE.iter().any(|none| name.contains(none)));
-    let words: BTreeSet<&str> = others
         .flat_map(|name| name.split(|c: char| !c.is_ascii_alphanumeric()))
-        .filter(|word| word.len() >= 4)
+        .filter(|word| word.len() >= 4 && !EVERYDAY.contains(word))
         .collect();
     let of_a_package = |name: &str| {
         let first = name.split('_').next().unwrap_or(name).to_ascii_lowercase();
-        words.contains(first.as_str())
-            || known.iter().any(|start| {
-                let is_start = start.ends_with('_') || *start == "PG";
-                (is_start && name.starts_with(start)) || name == *start
-            })
+        words.contains(first.as_str()) || read_by_known.iter().any(|row| is_it(row, name))
     };
-    let in_image = files.iter().any(hands_to_image);
+    let images: BTreeSet<String> = files.iter().flat_map(images_with_file).collect();
+    let in_image = |name: &str| images.contains(name.split('_').next().unwrap_or(name));
     let pages = files.iter().filter(|(path, _)| path.ends_with(".md"));
     let pages: Vec<&str> = pages.map(|(_, text)| text.as_str()).collect();
     let told = |name: &str| {
         let mut with = pages.iter().filter(|text| text.contains(name));
         with.any(|text| text.lines().any(|line| is_told(line, name)))
     };
-    let names: BTreeSet<&SettingName> = ends.sets.iter().map(|s| &s.name).collect();
+    // What only the page itself lists is told there too.
+    let names = ends.sets.iter().filter(|s| s.kind != Kind::Code);
+    let names: BTreeSet<&SettingName> = names.map(|s| &s.name).collect();
     let mut found = BTreeMap::new();
     for name in names {
         let may = match name.as_str() {
             name if of_a_package(name) => MayRead::Package,
-            _ if in_image => MayRead::Image,
+            name if in_image(name) => MayRead::Image,
             name if told(name) => MayRead::Page,
             _ => continue,
         };

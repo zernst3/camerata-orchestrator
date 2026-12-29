@@ -26,32 +26,50 @@ pub(super) fn is_example(path: &str) -> bool {
         })
 }
 
+/// Whether the file at `path` gives settings their values: `.env`, `.env.local`, `docker-compose.env`.
+pub(super) fn is_env_file(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    !is_example(path) && (file.starts_with(".env") || file.ends_with(".env"))
+}
+
 pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
-    for (path, text) in files {
-        if !is_example(path) || skipped(path) {
-            continue;
-        }
-        let unit = packages.folder_of(path).to_string();
-        ends.described.insert(unit.clone());
-        let (names, whole) = names(text);
-        for (name, line, kind) in names {
-            ends.sets.push(Set {
-                name,
-                kind,
-                unit: unit.clone(),
-                place: at(path, line),
-            });
-        }
-        if let Err(line) = whole {
-            ends.not_read.push(NotRead {
-                place: at(path, line),
-                why: Why::ValueNotClosed,
-            });
+    let own = files.iter().filter(|(path, _)| !skipped(path));
+    for (path, text) in own.clone().filter(|(path, _)| is_example(path)) {
+        file(path, text, Kind::Example, packages, ends);
+    }
+    // A file with values that is in the repository shows what to set where no example does.
+    let with_example = ends.described.clone();
+    for (path, text) in own.filter(|(path, _)| is_env_file(path)) {
+        if !with_example.contains(packages.folder_of(path)) {
+            file(path, text, Kind::EnvFile, packages, ends);
         }
     }
 }
 
-fn at(path: &str, line: usize) -> Place {
+fn file(path: &str, text: &str, kind: Kind, packages: &Packages, ends: &mut Ends) {
+    let unit = packages.folder_of(path).to_string();
+    ends.described.insert(unit.clone());
+    let (names, whole) = names(text);
+    for (name, line, named) in names {
+        ends.sets.push(Set {
+            name,
+            kind: match named {
+                Kind::Example => kind,
+                other => other,
+            },
+            unit: unit.clone(),
+            place: at(path, line),
+        });
+    }
+    if let Err(line) = whole {
+        ends.not_read.push(NotRead {
+            place: at(path, line),
+            why: Why::ValueNotClosed,
+        });
+    }
+}
+
+pub(super) fn at(path: &str, line: usize) -> Place {
     let line = u32::try_from(line).unwrap_or(u32::MAX);
     Place {
         file: path.to_string(),
@@ -85,8 +103,12 @@ fn names(text: &str) -> (Vec<Named>, Result<(), usize>) {
         if value.starts_with('=') {
             continue;
         }
-        if let Some(name) = SettingName::read(name.trim_end()) {
+        let name = name.trim_end();
+        if let Some(name) = SettingName::read(name) {
             found.push((name, i + 1, Kind::Example));
+        } else if let Some(name) = in_small(name) {
+            // A class of settings reads it in any letters.
+            found.push((name, i + 1, Kind::ExampleComment));
         }
         let value = value.trim_start();
         let end = match value.chars().next() {
@@ -104,6 +126,16 @@ fn names(text: &str) -> (Vec<Named>, Result<(), usize>) {
         }
     }
     (found, Ok(()))
+}
+
+/// The setting that a name in small letters means: `mail_key=x`.
+fn in_small(name: &str) -> Option<SettingName> {
+    let is_small = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+    let name = name
+        .bytes()
+        .all(is_small)
+        .then(|| name.to_ascii_uppercase())?;
+    SettingName::read(&name)
 }
 
 enum End {

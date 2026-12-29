@@ -1,6 +1,20 @@
-//! When two names are nearly one. No list of names or of words: what a word means is not known.
+//! When two names are nearly one. What a word means is not known, but for a few short forms.
 
 use super::form::Near;
+
+/// Words that name one thing in settings, long and short.
+const SAME_WORDS: [&[&str]; 7] = [
+    &["DATABASE", "DB", "PG", "POSTGRES", "POSTGRESQL"],
+    &["GH", "GITHUB"],
+    &["MANAGEMENT", "MGMT"],
+    &["PASSWD", "PASSWORD", "PWD"],
+    &["SERVICE", "SVC"],
+    &["TELEGRAM", "TG"],
+    &["USER", "USERNAME", "USR"],
+];
+
+/// Words that say which key of a service it is. `PUBLIC` is another key beside the secret one.
+const KINDS_OF_KEY: [&str; 6] = ["ACCESS", "API", "AUTH", "PRIVATE", "SECRET", "SERVER"];
 
 pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     let words = |name: &'_ str| -> Vec<String> {
@@ -20,7 +34,11 @@ pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     if a_words.len() == b_words.len() {
         let mut differ = a_words.iter().zip(&b_words).filter(|(x, y)| x != y);
         if let (Some((x, y)), None) = (differ.next(), differ.next()) {
-            return of_words(x, y);
+            let is_inside = a_words.len() >= 3 && a_words[0] == b_words[0];
+            let is_kind = |word: &String| KINDS_OF_KEY.contains(&word.as_str());
+            let has_same_ends =
+                is_inside && a_words.last() == b_words.last() && is_kind(x) && is_kind(y);
+            return of_words(x, y).or_else(|| has_same_ends.then_some(Near::SameEnds));
         }
     }
     a_words.sort_unstable();
@@ -47,6 +65,10 @@ fn of_words(a: &str, b: &str) -> Option<Near> {
     crate::ends_stop::look();
     if matches!((a, b), ("URL", "URI") | ("URI", "URL")) {
         return Some(Near::Spelling);
+    }
+    let is_one = |words: &&[&str]| words.contains(&a) && words.contains(&b);
+    if SAME_WORDS.iter().any(is_one) {
+        return Some(Near::Similar);
     }
     if a.strip_suffix('S') == Some(b) || b.strip_suffix('S') == Some(a) {
         return Some(Near::Similar);

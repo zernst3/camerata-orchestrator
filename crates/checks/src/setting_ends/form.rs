@@ -57,6 +57,8 @@ pub enum Near {
     /// One has a word or two more, a plural, or a word cut short. It may be a setting of its own,
     /// as `AWS_REGION` is beside `AWS_S3_REGION`.
     Similar,
+    /// The first and the last word are the same: `SHOP_API_KEY` and `SHOP_SECRET_KEY`.
+    SameEnds,
 }
 
 /// One place where the code reads a setting.
@@ -76,8 +78,14 @@ pub enum Kind {
     Example,
     /// A line of such a file that is commented out: it names the setting, and asks for nothing.
     ExampleComment,
+    /// A committed file with values, in a package without an example.
+    EnvFile,
+    /// The list of a README, in a package without an example.
+    Page,
     /// A file that runs the app and gives it a value.
     Deployment,
+    /// A workflow, for the code of the repository that it runs.
+    Workflow,
     /// The code itself, for itself or for a program it starts.
     Code,
 }
@@ -110,6 +118,8 @@ pub struct Ends {
     pub elsewhere: BTreeSet<SettingName>,
     /// Names that stand as a word in any code or any other file that may use them.
     pub used: BTreeSet<SettingName>,
+    /// Names that only test code uses.
+    pub used_by_tests: BTreeSet<SettingName>,
     /// Names that some code may put together out of parts: `f"MAIL_{key}"`.
     pub put_together: BTreeSet<SettingName>,
     /// Names of an example file that something else than the code may read.
@@ -185,9 +195,17 @@ impl OtherName {
         let how = match self.near {
             Near::Spelling => "another spelling",
             Near::Similar => "a similar setting",
+            Near::SameEnds => "a setting that begins and ends the same",
+        };
+        let what = match self.kind {
+            Kind::Page => "the list on the page",
+            Kind::EnvFile => "the file with the settings",
+            Kind::Deployment => "the file that runs the app",
+            Kind::Workflow => "the workflow",
+            Kind::Example | Kind::ExampleComment | Kind::Code => "the example file",
         };
         let may = self.may_read.map_or("", MayRead::words);
-        format!("the example file names {how}, and no file we read uses it{may}")
+        format!("{what} names {how}, and no file we read uses it{may}")
     }
 }
 

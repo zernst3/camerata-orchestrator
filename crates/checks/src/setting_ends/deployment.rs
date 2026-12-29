@@ -26,6 +26,8 @@ pub(super) struct Service<'t> {
     /// Folders of the repository that it sees while it runs.
     pub(super) mounts: Vec<&'t str>,
     pub(super) names: Vec<Named<'t>>,
+    /// It gets a whole file of settings.
+    pub(super) takes_file: bool,
 }
 
 /// The services of a compose file, and whether what each one builds could be read. Read by lines:
@@ -83,6 +85,7 @@ pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
             (["services", _], Some(service)) if key == "build" && !value.is_empty() => {
                 service.context = Some(written);
             }
+            (["services", _], Some(service)) if key == "env_file" => service.takes_file = true,
             (["services", _], Some(service)) if key == "image" => service.image = Some(written),
             (["services", _, "build"], Some(service)) => match key {
                 "context" => service.context = Some(written),

@@ -164,6 +164,7 @@ The author planted 32 faults, each with a correct look-alike: 20 for settings, 1
 | Before | 763 | 360 | 0 | 0 | 209 | not counted | 0, 10, 10 | 2, 0, 10 |
 | Python is read | 5315 | 1722 | 0 | 0 | 1278 | not counted | 0, 14, 6 | 2, 0, 10 |
 | Certain differences | 5315 | 1709 | 1 | 0 | 91 | a line of its own | 5, 9, 6 | 2, 0, 10 |
+| Every place that names a setting | 5320 | 1795 | 1 | 0 | 55 | 2202 | 16, 2, 2 | 2, 0, 10 |
 
 The one certain row on an unchanged app is true: old code reads a name with a prefix that the example
 file doesn't have, and nothing uses the name in the example.
@@ -182,3 +183,25 @@ What changed:
 - **Left out of the example file** is a group of its own. The code goes on without such a setting as far
   as the files show, and most example files name only what a person has to set. It is one grouped note
   and a number, and no longer one "can't tell" for each name.
+- **Every place that names a setting is an end**: a committed file with values, the list of a README (three
+  names or more), a compose file, and a workflow that runs the file which reads the setting. A name in
+  one of them that nothing uses is another name just like one in the example file.
+- **A variable with the same name is no use of the setting.** `REDIS_URI = REDIS_URL` in the code, a line
+  that only sets it, and a comment don't count. Before, they hid the difference without a word. A name
+  that only tests use is no other spelling, and is still said as unused.
+- **What a package reads is known by name.** `package_settings.txt` lists, for 332 common packages, the
+  settings their published code reads. Only a package that isn't in the list holds every name that
+  begins with a word of its own. The list grows old: a package that starts to read a new setting would
+  make a wrong row possible until the list is made again.
+- **Code that sets settings without showing their names** leaves open whether a name is missing. It doesn't
+  leave open another spelling: such code may set the name that is read, and still nothing uses the one
+  that stands in the example.
+- `ends_files.rs`, which the comparisons share, knows more endings of files that hold no text (`.mo`, `.so`,
+  `.whl` and others). They counted as a list of files that was cut off.
+
+The four planted faults for settings that are not certain: one is needed in code beside a program that
+sets settings from a file of the user, and one is set in a Makefile (both "can't tell", with that
+reason). One name in the example is one letter off, and the code goes on without it (said as "an example
+file names it, and no file we read uses it", which the count takes for silent because the unchanged app has
+such a note too). One optional setting is left out of the example, and says so only in the number of
+settings left out.

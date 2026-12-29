@@ -20,11 +20,19 @@ fn counts(found: &Comparison) -> (usize, usize, usize, Vec<String>) {
 #[test]
 fn the_name_in_the_example_is_held_when_an_installed_package_may_read_it() {
     let package = |name| format!(r#"{{"dependencies":{{"{name}":"1"}}}}"#);
-    for (name, is_held) in [("resend", true), ("stripe", false)] {
+    for (name, set, is_held) in [
+        ("resend", "RESEND_API_KEY", true),
+        // The table knows that this package reads no name like that.
+        ("resend", "RESEND_MAIN_KEY", false),
+        ("stripe", "RESEND_API_KEY", false),
+        ("@acme/mail", "ACME_MAIN_KEY", true),
+        ("@azure/identity", "AZURE_MAIN_KEY", true),
+    ] {
+        let code = format!("go(process.env.{set}S!);");
         let found = compared(&[
             ("package.json", &package(name)),
-            (".env.example", "RESEND_KEY=\nRESEND_API_URL=\n"),
-            ("src/app.ts", "go(process.env.RESEND_KEYS!);"),
+            (".env.example", &format!("{set}=\n")),
+            ("src/app.ts", &code),
         ]);
         let [other] = found.other_names.as_slice() else {
             panic!("{name}: {found:#?}");
@@ -37,8 +45,8 @@ fn the_name_in_the_example_is_held_when_an_installed_package_may_read_it() {
     }
     let found = compared(&[
         ("requirements.txt", "gunicorn==23.0\nresend>=2\n"),
-        (".env.example", "RESEND_KEY=\n"),
-        ("app.py", "import os\nkey = os.environ['RESEND_KEYS']\n"),
+        (".env.example", "RESEND_API_KEY=\n"),
+        ("app.py", "import os\nkey = os.environ['RESEND_API_KEYS']\n"),
     ]);
     assert!(found.other_names[0].is_held(), "{found:#?}");
 }

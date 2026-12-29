@@ -1,0 +1,47 @@
+//! The settings that a README lists: rows of a table, points of a list and lines with `NAME=`. In
+//! a package with an example file they only show a name that nothing uses.
+
+use super::example_file::at;
+use super::form::{Ends, Kind, Set, SettingName};
+use crate::client_server::server::packages::Packages;
+use crate::model_calls::skipped;
+
+/// Names that a page lists. Fewer may be an example of something else.
+const MIN_NAMES: usize = 3;
+
+pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
+    let is_readme = |path: &str| {
+        let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+        file.starts_with("readme") && !skipped(path)
+    };
+    for (path, text) in files.iter().filter(|(path, _)| is_readme(path)) {
+        let unit = packages.folder_of(path).to_string();
+        let names = text.lines().zip(1..);
+        let names = names.filter_map(|(line, i)| Some((listed(line)?, i)));
+        let names: Vec<(SettingName, usize)> = names.collect();
+        if names.len() < MIN_NAMES {
+            continue;
+        }
+        ends.sets.extend(names.into_iter().map(|(name, line)| Set {
+            name,
+            kind: Kind::Page,
+            unit: unit.clone(),
+            place: at(path, line),
+        }));
+    }
+}
+
+/// The setting that a line of a list names at its start.
+fn listed(line: &str) -> Option<SettingName> {
+    let line = line.trim_start();
+    let entry = line.strip_prefix(['|', '-', '*', '+']).unwrap_or(line);
+    let is_entry = entry.len() < line.len();
+    let entry = entry.trim_start_matches([' ', '*', '`']);
+    let entry = entry.strip_prefix("export ").unwrap_or(entry);
+    let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+    let end = entry.find(|c| !is_part(c)).unwrap_or(entry.len());
+    let (name, after) = entry.split_at(end);
+    // One word may be a title: `| ID | ..`.
+    let is_set = after.starts_with('=') && !after.starts_with("==");
+    (name.contains('_') && (is_entry || is_set)).then(|| SettingName::read(name))?
+}
