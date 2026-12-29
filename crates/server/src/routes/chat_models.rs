@@ -248,7 +248,7 @@ pub(crate) struct ChatTurn {
     pub content: String,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Default)]
 pub(crate) struct ChatReq {
     pub(crate) prompt: String,
     #[serde(default)]
@@ -265,6 +265,103 @@ pub(crate) struct ChatReq {
     /// Back-compat: omitted or null → treated as empty (same as before this fix).
     #[serde(default)]
     pub(crate) history: Vec<ChatTurn>,
+    /// Where `system`'s parts end. Absent = the whole of it is the same for every question.
+    #[serde(default)]
+    pub(crate) ends: Option<ContextEnds>,
+    /// The same question built on what the last answer about the row was given. The server sends
+    /// it instead of `system` when that costs less.
+    #[serde(default)]
+    pub(crate) continued: Option<ContextText>,
+    /// Nothing will ask with this `system` again (a turn's summary).
+    #[serde(default)]
+    pub(crate) once: bool,
+}
+
+/// Byte offsets into a context's text: `[..stable]` is the same for every question,
+/// `[stable..shared]` for every question about the same row, the rest is this question's own.
+#[derive(serde::Deserialize, Clone, Copy, Debug)]
+pub(crate) struct ContextEnds {
+    pub stable: usize,
+    pub shared: usize,
+}
+
+#[derive(serde::Deserialize, Clone, Debug)]
+pub(crate) struct ContextText {
+    pub system: String,
+    pub ends: ContextEnds,
+}
+
+/// What the chat answers: the model's reply, and which of the two contexts it was given.
+#[derive(serde::Serialize)]
+pub(crate) struct ChatReply {
+    #[serde(flatten)]
+    pub(crate) reply: crate::llm::LlmResponse,
+    /// The reply answers `continued`, not `system`.
+    pub(crate) continued: bool,
+}
+
+/// Split a context's text at its ends, with the app's own note after the stable part. Ends that do
+/// not fit the text (out of order, past its end, inside a character) are not used: the whole text
+/// is then one part, as for a caller that gives none.
+fn layout_of(
+    system: &str,
+    ends: Option<ContextEnds>,
+    note: Option<&str>,
+) -> crate::chat_cache::Layout {
+    let parts = ends.and_then(|e| {
+        let stable = system.get(..e.stable)?;
+        let shared = system.get(e.stable..e.shared)?;
+        Some((stable, shared, system.get(e.shared..)?))
+    });
+    let (stable, shared, own) = parts.unwrap_or((system, "", ""));
+    let stable = match note {
+        Some(note) if stable.is_empty() => note.to_string(),
+        Some(note) if parts.is_some() => format!("{stable}\n{note}\n"),
+        Some(note) => format!("{stable}\n\n{note}"),
+        None => stable.to_string(),
+    };
+    crate::chat_cache::Layout {
+        stable,
+        shared: shared.to_string(),
+        own: own.to_string(),
+    }
+}
+
+/// The request for the model: stable text first, then the row's, then this question's own, the
+/// earlier messages and the question. On the API the row's part is a marked block of the user
+/// message; the command line can mark no part of that message, so there it stands in the system
+/// prompt.
+fn chat_request(
+    carrier: crate::chat_cache::Carrier,
+    layout: &crate::chat_cache::Layout,
+    cache: crate::llm::PromptCache,
+    rendered: &str,
+    has_history: bool,
+) -> crate::llm::LlmRequest {
+    let (system, shared) = if carrier == crate::chat_cache::Carrier::Cli {
+        (format!("{}{}", layout.stable, layout.shared), "")
+    } else {
+        (layout.stable.clone(), layout.shared.as_str())
+    };
+    let prompt = if shared.is_empty() && layout.own.is_empty() {
+        rendered.to_string()
+    } else {
+        // The question is named as such, so it is not read as part of the last piece.
+        let head = if has_history {
+            ""
+        } else {
+            "User's new message:\n"
+        };
+        format!("{shared}{}\n{head}{rendered}", layout.own)
+    };
+    let mut r = crate::llm::LlmRequest::new(prompt).with_prompt_cache(cache);
+    if !shared.is_empty() && matches!(cache, crate::llm::PromptCache::Keep(_)) {
+        r = r.with_cache_breakpoints([shared.len()]);
+    }
+    if !system.is_empty() {
+        r = r.with_system(system);
+    }
+    r
 }
 
 /// Maximum number of prior turns to embed in the prompt. Oldest turns beyond this limit
@@ -428,7 +525,11 @@ pub(crate) fn chat_lock(
         None => None,
     };
     if project.is_none() {
-        if let Some(header) = req.system.as_deref().and_then(project_header) {
+        let texts = [
+            req.system.as_deref(),
+            req.continued.as_ref().map(|c| c.system.as_str()),
+        ];
+        if let Some(header) = texts.into_iter().flatten().find_map(project_header) {
             return Err(backend_refused(format!(
                 "This chat request carries project data ({header}) but names no project, so \
                  the client-engagement lock cannot be checked. Nothing was sent to a model."
@@ -449,13 +550,14 @@ pub(crate) fn chat_lock(
 ///
 /// When `history` is present in the request body, prior turns are embedded into the
 /// prompt text as a transcript block before the new message (see `render_chat_prompt`).
-/// The grounding system prompt (`system`) is passed through unchanged so all four
-/// context layers remain intact. An empty or absent `history` behaves exactly as before
-/// this fix (back-compat: the single-prompt path is unaffected).
+/// The context (`system`) reaches the model whole, in the parts the caller names (`ends`), and
+/// [`crate::chat_cache`] decides by price what the prompt cache keeps. An empty or absent
+/// `history` behaves exactly as before this fix (back-compat: the single-prompt path is
+/// unaffected).
 pub(crate) async fn chat(
     State(state): State<AppState>,
     Json(req): Json<ChatReq>,
-) -> Result<Json<crate::llm::LlmResponse>, AppError> {
+) -> Result<Json<ChatReply>, AppError> {
     // Precedence: explicit per-request model (the chat box) > the named project's Chat model role
     // (#454) > app-level `chat_model` setting > DEFAULT_MODEL floor.
     let project_chat_model = req
@@ -477,8 +579,35 @@ pub(crate) async fn chat(
     let chat_llm = chat_lock(&state, &req, &model)?;
     // Embed history into the prompt when prior turns exist; otherwise use the bare prompt.
     let full_prompt = render_chat_prompt(&req.history, &req.prompt);
+    let carrier = chat_carrier(&state, &chat_llm, &model);
+    // The assistant is told which parts are off, so it never offers one.
+    let note = crate::feature_gate::assistant_note(&state.feature_flags);
+    let fresh = layout_of(
+        req.system.as_deref().unwrap_or_default(),
+        req.ends,
+        note.as_deref(),
+    );
+    let continued = req
+        .continued
+        .as_ref()
+        .map(|c| layout_of(&c.system, Some(c.ends), note.as_deref()));
+    let started = std::time::Instant::now();
+    let plan = crate::chat_cache::plan(
+        &state.chat_cache,
+        started,
+        carrier,
+        &model,
+        &fresh,
+        continued.as_ref(),
+        &full_prompt,
+        req.once,
+    );
+    let (sent, text) = match (&continued, &req.continued) {
+        (Some(layout), Some(c)) if plan.continued => (layout, Some(c.system.as_str())),
+        _ => (&fresh, req.system.as_deref()),
+    };
     // The per-question input limit (#454): refused before any model is called.
-    let estimated = estimated_input_tokens(req.system.as_deref(), &full_prompt);
+    let estimated = estimated_input_tokens(text, &full_prompt);
     if let Some(why) = chat_input_cap_refusal(estimated, state.settings.chat_input_token_cap()) {
         return Err(AppError::with_status(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -494,19 +623,43 @@ pub(crate) async fn chat(
         &state.settings.provider_policy(),
     )
     .map_err(AppError)?;
-    let mut r = crate::llm::LlmRequest::new(full_prompt).with_model(model);
-    // The assistant is told which parts are off, so it never offers one.
-    let system = match (
-        req.system,
-        crate::feature_gate::assistant_note(&state.feature_flags),
-    ) {
-        (Some(system), Some(note)) => Some(format!("{system}\n\n{note}")),
-        (system, note) => system.or(note),
-    };
-    if let Some(system) = system {
-        r = r.with_system(system);
+    let has_history = !req.history.is_empty();
+    let request = chat_request(carrier, sent, plan.cache, &full_prompt, has_history);
+    let reply = completer
+        .complete(request.with_model(model.clone()))
+        .await?;
+    state
+        .chat_cache
+        .note(carrier, &model, sent, plan.cache, started);
+    Ok(Json(ChatReply {
+        reply,
+        continued: plan.continued,
+    }))
+}
+
+#[cfg(test)]
+#[path = "chat_layout_tests.rs"]
+mod chat_layout_tests;
+
+/// How a chat request for `model` reaches it, as [`crate::llm::build_completer`] decides.
+fn chat_carrier(
+    state: &AppState,
+    llm: &crate::llm::Llm,
+    model: &str,
+) -> crate::chat_cache::Carrier {
+    use crate::chat_cache::Carrier;
+    let other = state
+        .model_registry
+        .all_entries()
+        .iter()
+        .any(|e| e.id == model && e.provider == "openrouter");
+    if other {
+        Carrier::Other
+    } else if llm.runs_on_cli() {
+        Carrier::Cli
+    } else {
+        Carrier::Api
     }
-    Ok(Json(completer.complete(r).await?))
 }
 
 /// `GET /api/usage` — the cumulative, session-wide LLM usage snapshot for the cockpit's

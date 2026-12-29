@@ -537,7 +537,7 @@ fn chat_req(project_id: Option<&str>, system: Option<&str>) -> ChatReq {
         model: String::new(),
         system: system.map(str::to_string),
         project_id: project_id.map(str::to_string),
-        history: Vec::new(),
+        ..ChatReq::default()
     }
 }
 
@@ -609,6 +609,39 @@ async fn a_phase_chat_without_a_project_id_is_refused_while_a_client_project_is_
     let named = chat_req(Some(&p.id), Some("=== STORY ===\nS-1\n"));
     let err = chat_lock(&state, &named, "").expect_err("client on cli");
     assert!(err.err.to_string().contains("`cli` backend"));
+}
+
+/// The second context a further question carries is held to the same lock as the first: project
+/// text cannot ride in it past a request that names no project.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn project_text_in_the_continued_context_is_refused_like_in_the_first() {
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    state
+        .settings
+        .set_chat_backend(crate::project::ProjectBackend::Cli);
+    let resp = router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/chat")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "prompt": "hi",
+                        "system": "You are the project assistant.",
+                        "continued": {
+                            "system": "You are.\n=== inspection:1.0-x (Inspection results) ===\nrow\n",
+                            "ends": { "stable": 9, "shared": 9 },
+                        },
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
 }
 
 /// With no project id, ONLY the piece headers of the shipped docs and the rules catalog are

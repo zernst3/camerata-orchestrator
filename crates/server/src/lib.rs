@@ -51,6 +51,7 @@ pub mod app_server;
 pub mod arm;
 pub mod auto_fire;
 pub mod body_limit;
+mod chat_cache;
 mod chat_finding;
 mod chat_review_context;
 pub mod checkpoint;
@@ -428,6 +429,9 @@ pub struct AppState {
     /// folds into this; the `/api/usage` endpoint snapshots it for the cockpit's persistent
     /// usage meter. Provider-agnostic: keys off the vendor-neutral `LlmResponse` usage fields.
     pub usage_ledger: Arc<crate::usage_ledger::UsageLedger>,
+    /// What the chat sent lately, by digest, so its next request knows what the prompt cache
+    /// still holds ([`crate::chat_cache`]). In memory only.
+    pub(crate) chat_cache: crate::chat_cache::ChatCacheMemory,
     /// Optional append-only enforcement-catch ledger (SQLite). Captures every Layer-1
     /// gate deny, Layer-2 bounce, and floor audit catch for external SQL analytics
     /// (prevented-merges dataset). Write-only in app code; fail-soft: if it can't be
@@ -542,6 +546,7 @@ impl AppState {
                 crate::feature_flags::FeatureFlags::default()
             },
             usage_ledger,
+            chat_cache: crate::chat_cache::ChatCacheMemory::default(),
             // Tests and in-process runs start without a ledger (no-op; fail-soft).
             enforcement_ledger: crate::enforcement_ledger::EnforcementLedger::none(),
             // Tests and in-process runs start without a governance log (no-op; fail-soft).
