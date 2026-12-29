@@ -10,7 +10,7 @@ const ENDED: [&str; 3] = ["done", "failed", "cancelled"];
 /// What inspection `job` does, with **Stop inspection**. Nothing once it is over, which `on_over`
 /// hears: the results of its project take its report. `elsewhere`: the project is not the open one.
 #[component]
-pub(super) fn RunningInspection(
+pub(in crate::cockpit) fn RunningInspection(
     job: AuditJob,
     elsewhere: bool,
     on_over: EventHandler<AuditJob>,
@@ -21,6 +21,8 @@ pub(super) fn RunningInspection(
     use_future(move || {
         let job = followed.clone();
         async move {
+            // The Bombe runs while an inspection does.
+            let _guard = crate::loading::LoadingGuard::new();
             let mut misses = 0;
             loop {
                 match job.poll().await {
@@ -88,7 +90,7 @@ pub(super) fn RunningInspection(
 
 /// What shows while the start of an inspection waits for its answer. There is no job to stop yet.
 #[component]
-pub(super) fn StartingInspection() -> Element {
+pub(in crate::cockpit) fn StartingInspection() -> Element {
     rsx! {
         div { class: "audit-thinking",
             span { class: "audit-thinking-label", "Camerata is starting the inspection\u{2026}" }

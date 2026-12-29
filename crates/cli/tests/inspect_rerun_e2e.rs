@@ -575,7 +575,9 @@ fn a_saved_run_with_a_bookkeeping_defect_passes_on_a_newer_build_with_zero_model
                             standard += 1;
                         }
                     }
-                    walk.extend(m.values());
+                    // The ledger keeps the AI review's rows that a check's row took in, as they
+                    // were before the fix stage, for the next rescan. Nothing ships them.
+                    walk.extend(m.iter().filter(|(k, _)| *k != "joined").map(|(_, v)| v));
                 }
                 Value::Array(a) => walk.extend(a.iter()),
                 _ => {}

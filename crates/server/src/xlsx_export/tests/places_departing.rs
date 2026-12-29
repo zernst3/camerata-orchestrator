@@ -193,6 +193,7 @@ fn the_note_on_a_default_counts_the_places_that_use_another_accepted_way() {
 fn the_note_on_a_chosen_way_adds_nothing() {
     use camerata_api_types::audit::StandardSource;
     let text = super::standard_note(
+        false,
         Some(StandardSource::EarlierChoice),
         "One way",
         3,

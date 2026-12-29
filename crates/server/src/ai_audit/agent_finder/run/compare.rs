@@ -399,9 +399,12 @@ fn again(lacking: &[String]) -> String {
     text
 }
 
+/// The part of the inspection that the rows of a comparison name.
+pub(crate) const PIECE: &str = "compare";
+
 /// The rows of problems the comparison wrote, built like the ones an agent wrote.
 pub(crate) fn rows_of(repo: &str, problems: &[Problem], adopted: &HashSet<String>) -> Vec<Finding> {
     let none = std::collections::BTreeMap::new();
-    let (rows, _) = reply::to_findings(repo, "compare", problems, &none, adopted);
+    let (rows, _) = reply::to_findings(repo, PIECE, problems, &none, adopted);
     super::rating::apply_agent_rating(rows, problems)
 }

@@ -57,13 +57,24 @@ impl AsOf {
         let Some(at) = newest_first.iter().position(|e| e.id == entry_id) else {
             return Ok(None);
         };
-        let Some(next) = at.checked_sub(1).and_then(|i| newest_first.get(i)) else {
+        let newer = newest_first.iter().take(at).rev();
+        let Some(next) = newer.clone().next() else {
             return Ok(None);
         };
-        let moment = next.recorded_at.as_ref().unwrap_or(&next.finished_at);
-        let asof = Self {
-            cutoff: parse("later inspection", moment)?,
+        let cutoff = match &next.recorded_at {
+            Some(moment) => parse("later inspection", moment)?,
+            // Not known. The inspection that replaced this one need not be the next in the list: one
+            // that was stopped stands before it, with the end it had itself. So the earliest end of
+            // all that could have done it counts.
+            None => {
+                let mut earliest = parse("later inspection", &next.finished_at)?;
+                for e in newer.take_while(|e| e.recorded_at.is_none()) {
+                    earliest = earliest.min(parse("later inspection", &e.finished_at)?);
+                }
+                earliest
+            }
         };
+        let asof = Self { cutoff };
         let decisions = state.decisions.list(project_id);
         let edits = state.edits.list(project_id);
         let added = state.edits.added(project_id);

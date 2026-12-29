@@ -158,7 +158,7 @@ pub(crate) use run_choices::*;
 pub(crate) use run_figures_panel::*;
 pub(in crate::cockpit) use running_export::Exports;
 use running_export::{export_and_tell, ExportProgressNote, ExportState};
-use running_inspection::*;
+pub(in crate::cockpit) use running_inspection::*;
 pub use scan_results::*;
 pub(super) use start_panel::*;
 pub(super) use wire::*;

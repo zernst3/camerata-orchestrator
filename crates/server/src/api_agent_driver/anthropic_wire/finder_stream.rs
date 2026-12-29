@@ -21,7 +21,9 @@
 //!
 //! A reply that reached its token limit in the middle of a tool call is no bad reply: the call is
 //! kept without its input, the stop reason says `max_tokens`, and the finder drops the call and
-//! asks the model to go on, as it does for a plain reply that was cut off.
+//! asks the model to go on, as it does for a plain reply that was cut off. A reply that filled the
+//! model's context window (`model_context_window_exceeded`) is kept the same way, and the finder
+//! ends the part on it: there is no room to go on.
 
 use std::collections::HashMap;
 
@@ -32,7 +34,7 @@ use super::{
     anthropic_messages_url, finder_http_client, reply_from_message, AnthropicPostError,
     ANTHROPIC_VERSION,
 };
-use crate::llm::LlmResponse;
+use crate::llm::{LlmResponse, WINDOW_FULL_STOP};
 
 /// Why the next chunk of a body did not come.
 #[derive(Debug)]
@@ -423,12 +425,13 @@ impl MessageFold {
         let unread = self.cut_input.or_else(|| {
             (!self.inputs.is_empty()).then(|| "a tool call was never closed".to_string())
         });
-        // Cut off at the token limit or refused by the provider, the call keeps the empty input its
+        // Cut off at the token limit or at the end of the context window, or refused by the
+        // provider, the call keeps the empty input its
         // block started with: the caller reads the stop reason first and never runs a call of such
-        // a reply. Neither is damaged, so neither may be asked for again as it is.
+        // a reply. None of them is damaged, so none may be asked for again as it is.
         let ended_early = matches!(
             message["stop_reason"].as_str(),
-            Some("max_tokens" | "refusal")
+            Some("max_tokens" | WINDOW_FULL_STOP | "refusal")
         );
         if let Some(why) = unread.filter(|_| !ended_early) {
             let stop = message["stop_reason"].as_str().unwrap_or("none");

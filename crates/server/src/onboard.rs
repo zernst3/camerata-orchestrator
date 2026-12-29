@@ -30,6 +30,7 @@ pub mod finding_context_batch;
 pub mod greenfield;
 pub mod left_out_names;
 mod not_reviewed_rows;
+mod one_way;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
 pub mod propose;
@@ -1467,6 +1468,18 @@ impl ScanReport {
             && !self.ledger.is_cost_capped()
             && !self.ledger.is_outage_stopped()
             && self.repos_not_inspected.is_empty()
+    }
+
+    /// Whether the AI review reviewed something: it asked a model, or it had nothing to ask
+    /// because no file changed since the inspection whose review it carries on (#1839). `None` as
+    /// the audit model alone cannot say which. An inspection with the AI review off or blocked
+    /// carries nothing on, so it is neither.
+    pub fn ai_review_ran_or_had_no_file_to_read(&self) -> bool {
+        let every_file_is_carried = self.ledger.incremental().is_some_and(|c| {
+            // A repository that is read in full counts in the files alone.
+            c.changed == 0 && c.carried_files >= self.ledger.input().files_scanned
+        });
+        self.provenance.audit_model.is_some() || every_file_is_carried
     }
 
     /// Why this inspection is not a complete run, in plain words for the operator; empty when it
@@ -2989,6 +3002,10 @@ pub async fn audit_repos_with_llm_controlled(
     // H11: what the incremental run re-audited and carried forward, summed over every repo, for
     // the one `IncrementalCarry` record the exporters read.
     let mut incremental_carry = crate::scan_cache::CarryTally::default();
+    // #1839: what the earlier inspection found between an app and its server, for a rescan to ask.
+    let mut earlier_differences: Vec<crate::app_server::earlier::Earlier> = Vec::new();
+    // How many of them the report still asks about.
+    let mut earlier_questions = 0;
     // Producer and carried-from marks held aside while the merge stages run (see
     // [`BookkeepingCaptures`]), restored once the whole scan's rows are final.
     let mut bookkeeping = BookkeepingCaptures::default();
@@ -3985,6 +4002,8 @@ pub async fn audit_repos_with_llm_controlled(
                 // file set as repo-map context (cheap symbol list) so cross-file rules keep
                 // their architectural view even when only changed bodies are sent.
                 let part = crate::scan_cache::partition(effective_prior, spec, &files);
+                // The way chosen for each rule with options, for the repository as a whole.
+                let mut ways_chosen: Vec<crate::ai_audit::RuleRecommendation> = Vec::new();
                 if let (Some(prior), None) = (incremental_prior, effective_prior) {
                     // The prior matched on schema, rule selection and AI coverage, so what
                     // differs is the question it answered (model, prompt, rule wording).
@@ -4100,12 +4119,31 @@ pub async fn audit_repos_with_llm_controlled(
                     let prior_commit = effective_prior.and_then(|m| m.commits.get(spec)).cloned();
                     let mut carried = part.carried.clone();
                     crate::scan_cache::mark_carried(&mut carried, prior_commit.as_deref());
+                    // The rules that settle a severity are code, not a question to the model, so a
+                    // kept row takes what they give it today (#1839).
+                    let counted = effective_prior
+                        .and_then(|m| m.conventions_of(spec))
+                        .unwrap_or_default();
+                    let mut settled =
+                        crate::ai_audit::settle_kept_rows(&mut carried, corpus, counted);
                     incremental_carry.add_repo(
                         part.changed.len(),
                         part.unchanged_count,
                         carried.len(),
-                        prior_commit,
+                        prior_commit.clone(),
                     );
+                    if !part.compared.is_empty() {
+                        let mut rows = part.compared.clone();
+                        crate::scan_cache::mark_carried(&mut rows, prior_commit.as_deref());
+                        earlier_differences.push(crate::app_server::earlier::Earlier {
+                            repo: crate::two_ends::in_scan::Inspected {
+                                repo: spec.to_string(),
+                                files: files.clone(),
+                                root: repo_root_for_history.clone(),
+                            },
+                            rows,
+                        });
+                    }
                     ai_for_repo = carried.clone();
                     // #1798: the rows that name no file, and what was made of each rule.
                     let mut about_the_repo = part.about_the_repo.clone();
@@ -4115,7 +4153,18 @@ pub async fn audit_repos_with_llm_controlled(
                             .and_then(|m| m.commits.get(spec))
                             .map(String::as_str),
                     );
+                    settled +=
+                        crate::ai_audit::settle_kept_rows(&mut about_the_repo, corpus, counted);
+                    if settled > 0 {
+                        let findings = if settled == 1 { "finding" } else { "findings" };
+                        notes.push(format!(
+                            "{spec}: {settled} {findings} kept from the earlier inspection took \
+                             the severity that today's rules give"
+                        ));
+                    }
                     let earlier = earlier_rules::EarlierRules::of(effective_prior, spec, &part);
+                    // #1839: what was counted of each rule's ways.
+                    let ways = one_way::EarlierWays::of(effective_prior, spec, &files, &part);
                     if let Some((jstore, jid)) = job {
                         // Carried findings are real results for this run — surface them in the
                         // live preview alongside the floor.
@@ -4136,17 +4185,56 @@ pub async fn audit_repos_with_llm_controlled(
                         // left to default-"clean" via mere selection. #1798: a rule that was not
                         // clean, did not apply or was checked on part of the code stays that.
                         if let Some(earlier) = &earlier {
+                            // A file can be gone, which can change what is said of a way.
+                            let mut about_the_ways = Vec::new();
+                            if let Some(ways) = &ways {
+                                all_conventions.extend(ways.join(
+                                    corpus,
+                                    Vec::new(),
+                                    one_way::Rows {
+                                        fresh: &mut about_the_ways,
+                                        kept: &mut ai_for_repo,
+                                        about_the_repo: &mut about_the_repo,
+                                    },
+                                ));
+                            }
                             ai_for_repo.extend(about_the_repo);
+                            for f in &mut about_the_ways {
+                                f.captures
+                                    .insert(PRODUCED_TIER_CAPTURE.to_string(), "semantic".into());
+                            }
+                            ai_for_repo.extend(about_the_ways);
                             earlier.keep(&mut pipeline_ledger, &semantic, &ai_for_repo);
+                            earlier_rules::note_files_checked(
+                                &mut pipeline_ledger,
+                                spec,
+                                &crate::scan_routing::audit_rules(&semantic, corpus),
+                                controls.efficiency.applies_to_routing,
+                                &files,
+                                &part.changed,
+                                Some(earlier),
+                            );
+                            if let Some(ways) = &ways {
+                                ways_chosen = ways.recommendations(
+                                    Vec::new(),
+                                    &records_of(&all_conventions, spec),
+                                    &ai_for_repo,
+                                );
+                            }
                         } else {
-                            // No file at all in the repository.
+                            // No file at all in the repository: nothing was checked, and nothing
+                            // may read as clean.
+                            notes.push(format!(
+                                "{spec}: no file could be read, so the AI review checked no rule \
+                                 there"
+                            ));
                             for (rid, _) in &semantic {
                                 pipeline_ledger.record_rule(
                                     spec,
                                     rid.clone(),
                                     crate::scan_ledger::RuleTier::Semantic,
-                                    true,
-                                    None,
+                                    false,
+                                    Some(crate::scan_ledger::NO_READABLE_FILE_REASON.to_string()),
                                     0,
                                     0,
                                 );
@@ -4242,6 +4330,22 @@ pub async fn audit_repos_with_llm_controlled(
                                 ai_findings = kept;
                                 pipeline_ledger.record_discarded(&thrown_out);
                                 all_discarded.extend(thrown_out);
+                                let mut records = finder_extras
+                                    .as_mut()
+                                    .map(|extras| std::mem::take(&mut extras.conventions))
+                                    .unwrap_or_default();
+                                if let Some(ways) = &ways {
+                                    records = ways.join(
+                                        corpus,
+                                        records,
+                                        one_way::Rows {
+                                            fresh: &mut ai_findings,
+                                            kept: &mut ai_for_repo,
+                                            about_the_repo: &mut about_the_repo,
+                                        },
+                                    );
+                                }
+                                all_conventions.extend(records);
                                 // H12: whoever the rule id belongs to, these came from the model.
                                 for f in &mut ai_findings {
                                     f.captures
@@ -4374,7 +4478,6 @@ pub async fn audit_repos_with_llm_controlled(
                                 // complete (a rule with no answer, a file nobody reviewed): marked
                                 // partial now that their entries exist, so none reads clean.
                                 if let Some(extras) = &finder_extras {
-                                    all_conventions.extend(extras.conventions.iter().cloned());
                                     extras.note_after_rules(&mut pipeline_ledger, spec);
                                     for note in &extras.notes {
                                         meter.record_note(format!("{spec}: {note}"));
@@ -4393,51 +4496,6 @@ pub async fn audit_repos_with_llm_controlled(
                                         extras.problems_total, extras.problems_without_rule
                                     ));
                                 }
-                                // H10: a rule whose scope held back part of the files says so. The
-                                // routing is recomputed here from the same rules and files the
-                                // audit was handed; `audit_repo` is not changed to report it.
-                                let route_plan = crate::scan_routing::plan_routes(
-                                    &audit_rules,
-                                    &part.changed,
-                                    controls.efficiency.applies_to_routing,
-                                );
-                                for group in &route_plan.groups {
-                                    let kind = match group.scope {
-                                        crate::scan_routing::Scope::Language(_)
-                                        | crate::scan_routing::Scope::Languages { .. } => {
-                                            "language"
-                                        }
-                                        crate::scan_routing::Scope::Declared { .. } => "declared",
-                                        crate::scan_routing::Scope::All
-                                        | crate::scan_routing::Scope::AllWith(_) => continue,
-                                    };
-                                    let evaluated = crate::scan_routing::files_in_scope(
-                                        &part.changed,
-                                        &group.scope,
-                                    )
-                                    .len();
-                                    // A group with no file was not run (it is recorded as not
-                                    // assessed). A group that saw every file counts too: the
-                                    // ledger sums over repos, so another repo's subset is judged
-                                    // against the whole.
-                                    if evaluated == 0 {
-                                        continue;
-                                    }
-                                    // On an incremental run the audit is handed only the changed
-                                    // files, so the count is over those, and the ledger says so.
-                                    let changed_files_only =
-                                        effective_prior.is_some() && part.unchanged_count > 0;
-                                    for rule in &group.rules {
-                                        pipeline_ledger.note_scope_subset(
-                                            &rule.id,
-                                            spec,
-                                            evaluated,
-                                            part.changed.len(),
-                                            kind,
-                                            changed_files_only,
-                                        );
-                                    }
-                                }
                                 if let Some(earlier) = &earlier {
                                     earlier.join(
                                         &mut pipeline_ledger,
@@ -4447,12 +4505,27 @@ pub async fn audit_repos_with_llm_controlled(
                                         about_the_repo,
                                     );
                                 }
+                                // H10: a rule whose scope held back part of the files says so. The
+                                // routing is recomputed there from the same rules and files the
+                                // audit was handed; `audit_repo` is not changed to report it.
+                                earlier_rules::note_files_checked(
+                                    &mut pipeline_ledger,
+                                    spec,
+                                    &audit_rules,
+                                    controls.efficiency.applies_to_routing,
+                                    &files,
+                                    &part.changed,
+                                    earlier.as_ref(),
+                                );
                                 ai_for_repo.extend(ai_findings);
-                                for mut rec in repo_recs {
-                                    rec.repo = spec.to_string();
-                                    recommendations
-                                        .insert((rec.rule_id.clone(), spec.to_string()), rec);
-                                }
+                                ways_chosen = match &ways {
+                                    Some(ways) => ways.recommendations(
+                                        repo_recs,
+                                        &records_of(&all_conventions, spec),
+                                        &ai_for_repo,
+                                    ),
+                                    None => repo_recs,
+                                };
                                 // W6: a sub-pass (e.g. alternative recommendations) can fail
                                 // without failing the whole audit_repo call — never let that
                                 // be silent. Accumulated across every repo into the report.
@@ -4577,8 +4650,19 @@ pub async fn audit_repos_with_llm_controlled(
                     .last()
                     .filter(|r| !r.dirty)
                     .and_then(|r| r.sha.as_deref());
+                let counted = records_of(&all_conventions, spec);
+                if counted.iter().any(|c| c.places_recorded) {
+                    manifest_builder.record_conventions(spec, counted);
+                }
                 if let Some(sha) = commit {
                     manifest_builder.record_commit(spec, sha);
+                }
+                for rec in &mut ways_chosen {
+                    rec.repo = spec.to_string();
+                }
+                manifest_builder.record_recommendations(spec, ways_chosen.clone());
+                for rec in ways_chosen {
+                    recommendations.insert((rec.rule_id.clone(), spec.to_string()), rec);
                 }
                 if let Some(lists) = &mut app_server {
                     let unchanged = files.len().saturating_sub(part.changed.len());
@@ -4660,11 +4744,13 @@ pub async fn audit_repos_with_llm_controlled(
                 //
                 // Ledger: `collapse-identical` reconciles `rows_in == rows_out + collapsed`;
                 // `group` reconciles `rows_in == rows_out` with nothing to account for.
+                let before = crate::scan_ledger::BeforeCollapse::of(&repo_findings);
                 bookkeeping.take(&mut repo_findings);
                 let tool_map = crate::review_tree::ToolMap::from_corpus(corpus);
                 let rows_in = repo_findings.len();
                 let collapse =
                     crate::review_tree::collapse_identical_in(repo_findings, &tool_map, &files);
+                pipeline_ledger.record_joined(before.joined(&collapse));
                 let acc = collapse.accounting();
                 let rows_out = collapse.rows.len();
                 pipeline_ledger.record_stage_for_repo(
@@ -4810,6 +4896,7 @@ pub async fn audit_repos_with_llm_controlled(
                 soc2_enabled,
             )
             .await;
+            all_failed_passes.extend(dr.failed_passes(spec));
             per_repo.push(dr);
         }
         Some(merge_deep_reports(per_repo))
@@ -4824,7 +4911,11 @@ pub async fn audit_repos_with_llm_controlled(
     // The app against its server and its database (#1776), once every repository was reviewed. Like
     // every stage that spans repositories the reviewer does not start while a part is missing: what
     // stands there would be reported as not in the code.
-    if app_server.is_some() || app_database.is_some() {
+    // When every file was read again, the comparison has seen all there is.
+    if !incremental_carry.is_partial() {
+        earlier_differences.clear();
+    }
+    if app_server.is_some() || app_database.is_some() || !earlier_differences.is_empty() {
         let mut so_far = build_report(repos_ok.clone(), Vec::new(), 0, Vec::new());
         so_far.failed_passes.clone_from(&all_failed_passes);
         so_far.repos_not_inspected.clone_from(&repos_not_inspected);
@@ -4868,6 +4959,8 @@ pub async fn audit_repos_with_llm_controlled(
                 .await;
             }
         }
+        earlier_questions =
+            crate::app_server::earlier::add(earlier_differences, app_server.as_ref(), &mut in_scan);
     }
     if more_ends.messages {
         let all_read = repos_not_inspected.is_empty();
@@ -4979,7 +5072,8 @@ pub async fn audit_repos_with_llm_controlled(
     }
     report.ledger.record_parked_rules(parked_rules);
     report.ledger.record_conventions(conventions_block);
-    if let Some(carry) = incremental_carry.finish() {
+    if let Some(mut carry) = incremental_carry.finish() {
+        carry.carried_findings += earlier_questions;
         report.ledger.record_incremental(carry);
     }
     // The question this scan's AI findings answered, kept on the (persisted) inspection so the
@@ -5139,6 +5233,17 @@ pub async fn audit_repos_with_llm_controlled(
             .with_clone_verdicts(clone_verdicts)
             .finish(),
     )
+}
+
+/// The convention records of `repo` among `all`.
+fn records_of(
+    all: &[camerata_api_types::audit::RuleConvention],
+    repo: &str,
+) -> Vec<camerata_api_types::audit::RuleConvention> {
+    all.iter()
+        .filter(|c| c.repo.eq_ignore_ascii_case(repo))
+        .cloned()
+        .collect()
 }
 
 /// What the run's meter learned about its spend, folded into the scan's ledger, failed parts and

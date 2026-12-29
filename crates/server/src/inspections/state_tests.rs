@@ -262,3 +262,76 @@ fn a_secret_in_an_amended_report_never_reaches_the_inspection_file_either() {
     let on_disk = std::fs::read_to_string(state.inspections().file_for("p").unwrap()).unwrap();
     assert!(secret.value.lines().all(|line| !on_disk.contains(line)));
 }
+
+/// The project's inspections as the store has them, newest first, by when each started.
+fn started(state: &AppState) -> Vec<String> {
+    let all = state.inspections().list("p");
+    all.into_iter().map(|e| e.started_at).collect()
+}
+
+/// An inspection the person stopped is saved and can be opened. It never takes the place of a
+/// finished one, whose results, draft and exports stay what the screens show.
+#[test]
+fn a_stopped_inspection_never_takes_the_place_of_a_finished_one() {
+    let (one, two, three) = (
+        "2026-10-24T10:00:00Z",
+        "2026-10-25T10:00:00Z",
+        "2026-10-26T10:00:00Z",
+    );
+    let report = |run: &str, at: &str, partial: bool| {
+        let mut report = real_report("a/b", "abc", at);
+        report.run_id = Some(run.to_string());
+        report.ai_error = partial.then(|| "the inspection was stopped".to_string());
+        report
+    };
+    let shown = |state: &AppState| state.get_last_scan("p").unwrap().run_id.unwrap();
+    let tmp = TempDir::new().unwrap();
+    let state = AppState::from_data_dir(tmp.path());
+
+    // With no finished inspection there is nothing to protect: what was found is shown, with what
+    // is missing.
+    state.set_stopped_scan("p", report("r1", one, true), InspectionKind::Full);
+    assert_eq!(shown(&state), "r1");
+    state.set_stopped_scan("p", report("r2", two, true), InspectionKind::Full);
+    assert_eq!(shown(&state), "r2");
+
+    state.set_last_scan("p".to_string(), report("r3", two, false));
+    let finished = state.inspections().latest("p").unwrap();
+    state.set_stopped_scan("p", report("r4", three, true), InspectionKind::Full);
+    // One that was stopped too late to miss anything, and older than the finished one.
+    state.set_stopped_scan("p", report("r5", one, false), InspectionKind::Full);
+    for state in [&state, &AppState::from_data_dir(tmp.path())] {
+        assert_eq!(shown(state), "r3");
+        assert_eq!(state.inspections().latest("p").unwrap().id, finished.id);
+        assert_eq!(started(state), [two, one, three, two, one]);
+        // It was replaced at the moment the finished one came.
+        let stopped = state.inspections().find_run("r4").unwrap();
+        assert_eq!(stopped.recorded_at, finished.recorded_at);
+    }
+    // What a stop came too late for takes its place as any finished one, unless a newer finished
+    // one is there.
+    let missed_nothing = |report| state.missed_nothing(Some("p"), &report);
+    assert!(missed_nothing(report("r6", three, false)));
+    assert!(!missed_nothing(report("r6", three, true)));
+    assert!(!missed_nothing(report("r6", one, false)));
+    // The next finished one is the latest again, stopped or not.
+    state.set_stopped_scan("p", report("r6", three, false), InspectionKind::Full);
+    assert_eq!(shown(&state), "r6");
+}
+
+/// Without a folder to write to, an inspection has no saved run and so no run id. Two of them are
+/// still two inspections.
+#[test]
+fn a_stopped_inspection_without_a_saved_run_is_not_taken_for_the_finished_one() {
+    let state = AppState::from_data_dir(TempDir::new().unwrap().path());
+    let finished = real_report("a/b", "abc", "2026-10-24T10:00:00Z");
+    assert!(finished.run_id.is_none());
+    state.set_last_scan("p".to_string(), finished);
+    let mut stopped = real_report("a/b", "abc", "2026-10-25T10:00:00Z");
+    stopped.ai_error = Some("the inspection was stopped".to_string());
+    state.set_stopped_scan("p", stopped, InspectionKind::Full);
+    assert_eq!(state.inspections().list("p").len(), 2);
+    let shown = state.get_last_scan("p").unwrap();
+    assert_eq!(shown.provenance.started_at, "2026-10-24T10:00:00Z");
+    assert!(shown.ai_error.is_none());
+}

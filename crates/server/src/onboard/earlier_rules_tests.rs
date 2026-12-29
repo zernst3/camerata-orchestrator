@@ -187,6 +187,31 @@ fn a_problem_of_the_repository_is_not_lost_to_another_one_of_the_same_rule() {
     assert_eq!(found(&ledger, RULE), 1);
 }
 
+/// The same words, rated higher in the files read again: the earlier row stays, with the higher
+/// severity. A lower one changes nothing.
+#[test]
+fn one_problem_rated_twice_keeps_the_higher_severity() {
+    let about = |severity: &str| Finding {
+        snippet: "no test runs".to_string(),
+        severity: severity.to_string(),
+        ..row(RULE, "", None)
+    };
+    for (before, now, after) in [
+        ("medium", "high", "high"),
+        ("high", "medium", "high"),
+        ("low", "low", "low"),
+    ] {
+        let earlier = Earlier::with(&[about(before)]);
+        let whole = vec![about(before)];
+        let (ledger, rows) = joined(&earlier, vec![about(now)], Vec::new(), whole);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].severity, after, "{before} then {now}");
+        assert_eq!(found(&ledger, RULE), 1);
+        let said = crate::severity_bounds::recorded_adjustments(&rows[0]);
+        assert_eq!(said.is_empty(), before == after, "{said:?}");
+    }
+}
+
 /// Nothing is left of the way the repository followed, whether or not a file was read again.
 #[test]
 fn a_way_without_its_row_is_open() {

@@ -1347,7 +1347,7 @@ pub(crate) fn name_by_what_is_left(
         let Some(members) = rows.get(node.id.as_str()) else {
             continue;
         };
-        if crate::report_export::overlay::is_named_by_a_split(&node.id)
+        if crate::report_export::overlay::splits::is_named_by_a_split(&node.id)
             || !WRITTEN_BY_THE_ENGINE
                 .iter()
                 .any(|start| node.label.starts_with(start))

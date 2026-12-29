@@ -79,7 +79,7 @@ pub(crate) async fn post_diagnostic_bundle(
         .and_then(|pid| report_of_run(&state, pid, &id));
     let ledger = report
         .as_ref()
-        .and_then(|r| serde_json::to_value(&r.ledger).ok());
+        .and_then(|r| serde_json::to_value(r.ledger.without_joined_rows()).ok());
     let failures = report
         .as_ref()
         .and_then(|r| serde_json::to_value(crate::failure_report::build(r)).ok());

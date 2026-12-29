@@ -853,6 +853,11 @@ pub struct ScanLedger {
     /// `None` for a full scan.
     #[serde(default)]
     incremental: Option<IncrementalCarry>,
+    /// #1839: the AI review's rows that a check's row took in, for the next "Rescan changes".
+    /// Operator only. Empty for a ledger written before they were kept: the rescan then has the
+    /// files with such rows read again.
+    #[serde(default, skip_serializing_if = "JoinedRows::is_empty")]
+    joined: JoinedRows,
     /// Waivers and baseline entries an older ledger counted, before the count was kept for each
     /// repository. New ledgers leave it at zero and use `client_suppression_totals`.
     #[serde(default)]
@@ -1241,6 +1246,10 @@ pub struct IncrementalCarry {
     /// more than a guess, and a rescan of it does not carry it on.
     #[serde(default)]
     pub judgments_carried: bool,
+    /// #1839: the places counted for each way of a rule came along too. False on a run saved
+    /// before they did: its records count the files read again only.
+    #[serde(default)]
+    pub conventions_carried: bool,
 }
 
 /// One rule's convention accounting: the finder rows citing it, split into three parts that add
@@ -4200,6 +4209,12 @@ pub(crate) fn is_out_of_scope_skip(reason: Option<&str>) -> bool {
             == crate::integrity_gate::SkipClass::NotApplicableToStack
 }
 
+/// Why the AI review checked no rule in a repository without a single file it could read: an empty
+/// one, or one where every file was left out. Not one of the reasons [`is_out_of_scope_skip`]
+/// knows: nobody saw what the repository holds, so the rule is "not checked" there.
+pub const NO_READABLE_FILE_REASON: &str =
+    "not checked: this repository has no file that the inspection could read";
+
 /// The start of the skip reason written when a repo's whole AI review failed. The error text
 /// follows it, and is never read for meaning.
 pub const AI_AUDIT_FAILED_MARKER: &str = "AI/semantic audit pass failed for this repo";
@@ -4496,7 +4511,9 @@ fn merge_rule_entries(
 }
 
 mod carried;
+mod joined;
 pub use carried::{CarriedJudgment, CarriedOpen, RuleJudgment};
+pub(crate) use joined::{BeforeCollapse, JoinedRows};
 
 #[cfg(test)]
 mod scope_tests;
@@ -4757,6 +4774,7 @@ mod tests {
              and no matching files were found"
         );
         assert!(!is_out_of_scope_skip(Some(&failure)));
+        assert!(!is_out_of_scope_skip(Some(NO_READABLE_FILE_REASON)));
         let mut ledger = ScanLedger::new();
         ran(&mut ledger, "acme/one", 0);
         not_run(&mut ledger, "acme/two", &failure);

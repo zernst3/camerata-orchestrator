@@ -84,6 +84,24 @@ fn a_reply_that_cannot_be_read_is_asked_for_once_more() {
     }
 }
 
+/// Lost connections are counted on their own: whatever came before it, a damaged reply is asked for
+/// once more, and it takes no wait away from the network.
+#[test]
+fn lost_connections_and_damaged_replies_do_not_use_up_each_others_repeats() {
+    let lost = failure(RetryReason::Network);
+    for of_a_reply in [RetryReason::UnreadableReply, RetryReason::StreamStall] {
+        let damaged = failure(of_a_reply);
+        for policy in [RetryPolicy::ENGINE, RetryPolicy::AGENT_FINDER] {
+            let (w, why) = waits(&policy, &[lost, lost, damaged, lost, damaged], 0);
+            assert_eq!(w.len(), 4, "{of_a_reply:?}: {w:?}");
+            assert_eq!(why, Some(GiveUp::ScheduleSpent));
+            // Three waits for the network, as without the damaged reply.
+            let (w, _) = waits(&policy, &[damaged, lost, lost, lost, lost], 0);
+            assert_eq!(w.len(), 4, "{of_a_reply:?}: {w:?}");
+        }
+    }
+}
+
 #[test]
 fn no_policy_retries_a_status_waiting_cannot_fix() {
     for policy in [

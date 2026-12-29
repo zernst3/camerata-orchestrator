@@ -474,6 +474,11 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             2,
             "{name}: two Reviewer decisions Glossary rows"
         );
+        // #1839: one Glossary row for the result that is neither found nor clean.
+        let before_not_clean = rows.len();
+        let not_clean = crate::xlsx_export::vocabulary::NOTHING_TO_REPORT_NOT_CLEAN;
+        rows.retain(|r| r[0] != serde_json::json!(["A", not_clean]));
+        assert_eq!(before_not_clean - rows.len(), 1, "{name}: its Glossary row");
         // One for a row the reviewer edited and did not decide.
         let before_edited = rows.len();
         let edited = crate::xlsx_export::vocabulary::EDITED_NOT_DECIDED;
@@ -508,10 +513,10 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .expect("a number");
         assert_eq!(
             n,
-            before_count + 1 + 2 + 2 + 1 + diagram_rows,
+            before_count + 1 + 2 + 2 + 1 + 1 + diagram_rows,
             "{name}: the Glossary row count on Start here"
         );
-        count[2][1] = Value::String((n - 1 - 2 - 2 - 1 - diagram_rows).to_string());
+        count[2][1] = Value::String((n - 1 - 2 - 2 - 1 - 1 - diagram_rows).to_string());
 
         // The workbook's Start here sheet gains the section's rows; every other row and sheet
         // is as it was.

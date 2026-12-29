@@ -373,7 +373,7 @@ pub(crate) const OPEN_QUESTION_RULE: &str = "AI-OPEN-QUESTION";
 /// Whether the row only asks or doubts: an open question, or a problem its agent marked as unsure.
 /// Its text says "if" and "whether", so words such as "without a login" in it assert nothing. A
 /// row that took in one that asserts the same thing no longer only asks.
-fn only_asks(f: &Finding) -> bool {
+pub(super) fn only_asks(f: &Finding) -> bool {
     use super::agent_finder::reply::{FINDER_SURE_CAPTURE, FINDER_SURE_TWIN_CAPTURE};
     let unsure = f
         .captures

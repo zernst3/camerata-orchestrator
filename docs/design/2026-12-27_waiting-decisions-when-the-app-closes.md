@@ -12,9 +12,11 @@ What makes it rare: the app starts its server again when it ends (`crates/ui/src
 
 ## A second way to the same loss
 
-After a restart the saved draft has the only copy of a decision that waits. **Start over** in the project dialog clears that draft before anything has read it, and the dialog says "your decisions stay". This was found by reading the code, not by running it. While the app stays open it cannot happen: the app keeps what waits by project.
+After a restart the saved draft has the only copy of a decision that waits. **Start over** in the project dialog clears that draft before anything has read it, so the decision is lost. This was found by reading the code, not by running it. While the app stays open it cannot happen: the app keeps what waits by project.
 
-A file of the app's own (B below) closes this too. Without it, **Start over** would have to read what waits in the draft and send it before it clears the draft, or say that it is lost.
+The dialog says so now. Decisions stay, with one exception: one that could not be saved before Camerata was last closed is only in the draft, and to keep it the person continues first. The loss itself is still possible.
+
+A file of the app's own (B below) closes this too, and then the exception can go from the dialog. Without it, **Start over** would have to read what waits in the draft and send it before it clears the draft.
 
 ## The choice
 

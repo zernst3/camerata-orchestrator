@@ -915,6 +915,26 @@ pub(super) async fn run_security_passes(
     (findings, proposed, requested, ok, failures)
 }
 
+impl DeepReport {
+    /// The lenses that failed on `repo`, in part or in full, as failed parts of the inspection: a
+    /// lens that failed makes the inspection incomplete, as every other part does.
+    pub(crate) fn failed_passes(&self, repo: &str) -> Vec<FailedPass> {
+        let failed = self.lenses.iter().filter_map(|lens| {
+            Some(FailedPass {
+                repo: repo.to_string(),
+                pass: lens.title.clone(),
+                reason: lens.error.clone()?,
+                files_not_reviewed: 0,
+                class: FailureClass::default(),
+                files: Vec::new(),
+                attempts: Vec::new(),
+                scope_note: false,
+            })
+        });
+        failed.collect()
+    }
+}
+
 /// Run the full DEEP COMPLIANCE & SECURITY tier (#55) over one repo's files: the three lenses
 /// (SOC-2 gap analysis, deep security audit, threat model), each on the selected/Opus model.
 /// ADDITIVE and OPT-IN — only called when the audit request set `deep`; the standard scan is

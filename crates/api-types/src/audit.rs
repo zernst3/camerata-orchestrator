@@ -263,6 +263,10 @@ pub struct ConventionObservedKind {
     pub checked_places: Option<usize>,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 fn no_places(n: &usize) -> bool {
     *n == 0
 }
@@ -419,7 +423,7 @@ pub struct CensusPlace {
     pub status: PlaceStatus,
 }
 
-/// One option of a rule with its honest total and up to ten recorded places.
+/// One option of a rule with its honest total and its recorded places.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct OptionCensus {
     pub option_id: String,
@@ -429,7 +433,8 @@ pub struct OptionCensus {
     /// The honest total, which may exceed the places listed.
     #[serde(default)]
     pub count: Option<usize>,
-    /// At most ten.
+    /// At most ten from one inspection. After a rescan, those of the unchanged files and those of
+    /// the files read again.
     #[serde(default)]
     pub places: Vec<CensusPlace>,
 }
@@ -505,6 +510,14 @@ pub struct RuleConvention {
     /// False on an old report: the overlay says the places were not recorded.
     #[serde(default)]
     pub places_recorded: bool,
+    /// Only the files that rescans read are counted: the inspection before them recorded no
+    /// places, so nobody knows what the rest of the code does.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_again_only: bool,
+    /// Some of the counts are those of an earlier inspection and can be too high: files changed
+    /// since, and not every counted place is listed. Nothing may state them as today's.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub counted_earlier: bool,
     #[serde(default)]
     pub options: Vec<OptionCensus>,
     #[serde(default)]
@@ -928,8 +941,7 @@ mod tests {
                 option_basis: OptionBasis::OnlyOther,
                 status: PlaceStatus::Conforms,
             }],
-            note_only: false,
-            wrong_way_severity: None,
+            ..RuleConvention::default()
         };
         let v = serde_json::to_value(&rc).unwrap();
         assert_eq!(v["standard"]["source"], "observed");

@@ -970,6 +970,15 @@ fn is_semantic(report: &ScanReport, rule_id: &str) -> bool {
     }
 }
 
+/// Whether `f` is only the question whether an earlier difference between the app and its server
+/// is still so. The retest did not compare the two places, so nothing is known of them.
+fn only_asks_about_earlier(f: &Finding) -> bool {
+    use crate::ai_audit::agent_finder::reply::FINDER_UNSURE_WHY_CAPTURE;
+    use crate::app_server::earlier::{is_of_the_comparison, UNSURE_WHY};
+    let why = f.captures.get(FINDER_UNSURE_WHY_CAPTURE);
+    is_of_the_comparison(f) && why.is_some_and(|why| why == UNSURE_WHY)
+}
+
 /// The retest's verdict on each of `source`'s findings.
 ///
 /// A finding is present when the retest report has one in the same repository and file for the
@@ -979,7 +988,8 @@ fn is_semantic(report: &ScanReport, rule_id: &str) -> bool {
 /// under the same rule and fingerprint in another file is still present, moved: a rename is not a
 /// fix. A finding in a repository the retest did not cover is neither resolved nor open. When
 /// the retest's AI review did not finish, an absent semantic-tier finding is not rechecked
-/// rather than resolved.
+/// rather than resolved. A finding that the retest only asks about ([`only_asks_about_earlier`]),
+/// at its place, in another file or on a line written anew, is not rechecked either.
 pub(crate) fn retest_verdict(
     source: &FindingsSource,
     report: &ScanReport,
@@ -989,8 +999,12 @@ pub(crate) fn retest_verdict(
         ai_incomplete: ai_review_incomplete(report),
         ..Verdict::default()
     };
+    let (questions, rows): (Vec<&Finding>, Vec<&Finding>) = report
+        .findings
+        .iter()
+        .partition(|f| only_asks_about_earlier(f));
     let mut by_file: HashMap<(String, &str), Vec<&Finding>> = HashMap::new();
-    for f in &report.findings {
+    for &f in &rows {
         by_file
             .entry((f.repo.to_ascii_lowercase(), f.path.as_str()))
             .or_default()
@@ -1012,6 +1026,18 @@ pub(crate) fn retest_verdict(
                 && o.path == path
         })
     };
+    // The question about `sf`, or one on another line of its file that can be about it and is about
+    // none of the others.
+    let is_asked = |sf: &SourceFinding| {
+        questions.iter().any(|f| {
+            f.repo.eq_ignore_ascii_case(&sf.repo)
+                && (matches_rule(f, sf)
+                    || f.path == sf.path
+                        && camerata_rules::merged_ids::same_rule(&f.rule_id, &sf.rule_id)
+                        && crate::app_server::earlier::may_be_about(f, &sf.snippet)
+                        && !source.findings.iter().any(|o| matches_rule(f, o)))
+        })
+    };
     for sf in &source.findings {
         if !covered_repos
             .iter()
@@ -1027,8 +1053,7 @@ pub(crate) fn retest_verdict(
             verdict.still_open.push(sf.fingerprint.clone());
             continue;
         }
-        let moved_to = report
-            .findings
+        let moved_to = rows
             .iter()
             .filter(|f| f.repo.eq_ignore_ascii_case(&sf.repo) && f.path != sf.path)
             .filter(|f| matches_rule(f, sf) && !recorded_here(sf, &f.path))
@@ -1039,7 +1064,7 @@ pub(crate) fn retest_verdict(
             verdict
                 .moved
                 .insert(sf.fingerprint.clone(), path.to_string());
-        } else if verdict.ai_incomplete && is_semantic(report, &sf.rule_id) {
+        } else if is_asked(sf) || verdict.ai_incomplete && is_semantic(report, &sf.rule_id) {
             verdict.not_rechecked.push(sf.fingerprint.clone());
         } else {
             verdict.resolved.push(sf.fingerprint.clone());
@@ -1414,6 +1439,96 @@ mod tests {
         let v = retest_verdict(&src, &report, &["acme/api".to_string()]);
         assert!(v.resolved.is_empty(), "{:?}", v.resolved);
         assert_eq!(v.still_open, vec![secondary.fingerprint]);
+    }
+
+    /// A question about an earlier difference between the app and its server says that nobody looked:
+    /// the finding is neither present nor gone, wherever its call stands now. One whose call is gone,
+    /// beside a question about another one, is gone.
+    #[test]
+    fn retest_verdict_does_not_claim_what_the_retest_only_asks() {
+        use crate::ai_audit::agent_finder::reply::{
+            FINDER_PIECE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
+        };
+        use crate::ai_audit::agent_finder::run::compare::PIECE;
+        use crate::app_server::{earlier::UNSURE_WHY, stage::RULE};
+        let asked = |path: &str, line: &str| {
+            let mut f = finding(RULE, path, 7, line);
+            for (name, value) in [
+                (FINDER_PIECE_CAPTURE, PIECE),
+                (FINDER_UNSURE_WHY_CAPTURE, UNSURE_WHY),
+            ] {
+                f.captures.insert(name.to_string(), value.to_string());
+            }
+            f
+        };
+        let call = sf(RULE, "src/api.ts", 7, "post(a)");
+        let other = sf(RULE, "src/api.ts", 9, "post(b)");
+        let of = |unit: &[&SourceFinding], rows: Vec<Finding>| {
+            let source = source_with(unit.iter().map(|&f| f.clone()).collect(), &[RULE]);
+            let v = retest_verdict(&source, &report_with(rows), &["acme/api".to_string()]);
+            assert!(v.moved.is_empty(), "{:?}", v.moved);
+            (v.resolved, v.still_open, v.not_rechecked)
+        };
+        let fp = |f: &SourceFinding| vec![f.fingerprint.clone()];
+        let none = Vec::<String>::new;
+        for (path, line) in [
+            ("src/api.ts", "post(a)"),
+            ("src/api.ts", "post(a, {})"),
+            ("src/calls.ts", "post(a)"),
+        ] {
+            let got = of(&[&call], vec![asked(path, line)]);
+            assert_eq!(got, (none(), none(), fp(&call)), "{path} {line}");
+        }
+        let got = of(&[&call, &other], vec![asked("src/api.ts", "post(b)")]);
+        assert_eq!(got, (fp(&call), none(), fp(&other)));
+        // The retest found it itself: that is no question.
+        let found = finding(RULE, "src/api.ts", 7, "post(a)");
+        let got = of(&[&call], vec![found, asked("src/calls.ts", "post(a)")]);
+        assert_eq!(got, (none(), fp(&call), none()));
+    }
+
+    /// A question on another line of the file is about a finding only when it can be: the line that the
+    /// unit recorded has the end of the address that the question names, or it shows no address.
+    #[test]
+    fn retest_verdict_takes_no_question_about_another_call_for_the_findings_own() {
+        use crate::ai_audit::agent_finder::reply::{
+            FINDER_PIECE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
+        };
+        use crate::ai_audit::agent_finder::run::compare::PIECE;
+        use crate::app_server::{earlier::UNSURE_WHY, stage::RULE};
+        const REMIND: &str = "api.post(\"/api/orders/remind\");";
+        let asked = |called: &str, line: &str| {
+            let mut f = finding(RULE, "src/api.ts", 9, line);
+            let sep = crate::ai_audit::HEADLINE_SEP;
+            f.detail =
+                format!("The app may call it{sep}The app calls `{called}`. It is not there.");
+            for (name, value) in [
+                (FINDER_PIECE_CAPTURE, PIECE),
+                (FINDER_UNSURE_WHY_CAPTURE, UNSURE_WHY),
+            ] {
+                f.captures.insert(name.to_string(), value.to_string());
+            }
+            f
+        };
+        let late = asked("PUT /api/orders/late", "api.put(\"/api/orders/late\");");
+        let anew = asked("POST /api/orders/remind", "\"/api/orders/remind\",");
+        for (recorded, question, is_gone) in [
+            (REMIND, &late, true),
+            (REMIND, &anew, false),
+            ("api.post(\"/api/orders/reminders\");", &anew, true),
+            ("api.post(address);", &late, false),
+            ("api.post(`${base}/orders/remind`);", &late, false),
+        ] {
+            let own = sf(RULE, "src/api.ts", 7, recorded);
+            let source = source_with(vec![own.clone()], &[RULE]);
+            let report = report_with(vec![question.clone()]);
+            let v = retest_verdict(&source, &report, &["acme/api".to_string()]);
+            let got = match is_gone {
+                true => (v.resolved, v.not_rechecked),
+                false => (v.not_rechecked, v.resolved),
+            };
+            assert_eq!(got, (vec![own.fingerprint], vec![]), "{recorded}");
+        }
     }
 
     fn delta_entry(report: ScanReport, repos: &[&str], rules_fp: &str) -> InspectionEntry {

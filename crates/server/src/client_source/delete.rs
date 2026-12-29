@@ -17,7 +17,7 @@ use super::records::{
     format_bytes, group_thousands, now_rfc3339, residual_other_projects, DeletionRecord,
     PurgeOutcome, PurgedItem, PurgedKind, RecordNotSaved, RetriedItem, METHOD_SENTENCE,
     RESIDUAL_BACKUPS, RESIDUAL_EXCERPTS, RESIDUAL_MODEL_SESSIONS, RESIDUAL_MOVED_CHECKOUT,
-    RESIDUAL_UNCOMMITTED, RESIDUAL_UNRECORDED_SESSIONS, RESIDUAL_UNTRACKED_SESSIONS,
+    RESIDUAL_UNCOMMITTED, RESIDUAL_UNRECORDED_SESSIONS, RESIDUAL_UNTRACKED_SESSIONS, RESIDUAL_WAYS,
 };
 use super::status::{inspected_entry, project_and_repo, source_status, RepoSourceStatus};
 use super::Refusal;
@@ -419,7 +419,9 @@ fn residual_sentences(
     req: &DeleteRequest,
     had_recorded_sessions: bool,
 ) -> Vec<String> {
-    let mut residuals = vec![RESIDUAL_BACKUPS.to_string(), RESIDUAL_EXCERPTS.to_string()];
+    let mut residuals = [RESIDUAL_BACKUPS, RESIDUAL_EXCERPTS, RESIDUAL_WAYS]
+        .map(String::from)
+        .to_vec();
     if had_recorded_sessions {
         residuals.push(RESIDUAL_MODEL_SESSIONS.to_string());
     }
