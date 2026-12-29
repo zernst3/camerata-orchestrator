@@ -1,9 +1,9 @@
-Head: 3dba360c56c8ab59062a5381060683cd33ec6627
-VERDICT: open (written before the author's "ready" commit; no must-fix so far)
+Head: 54a002cfa525054b23fdb946c1c95748450b8c81
+VERDICT: APPROVE
 
 # After the fixes joined: first review
 
-An independent review of the join of the inspection after the fixes (with the inspection of changed code) and the newest rescan and run work. Parents: fac8e214e and 1b01cc3aa.
+An independent review of the join of the inspection after the fixes (with the inspection of changed code) and the newest rescan and run work. Parents: fac8e214e and 1b01cc3aa. The tests ran on 3dba360c5 and, for the comparison with the features off, on f0669bda4. Between f0669bda4 and 3dba360c5 only tests and a document changed, and up to the head only one comment and the design page.
 
 ## Must-fixes
 
@@ -21,6 +21,8 @@ None.
 
 ## Later
 
+The head has taken up all four: point 4 is corrected, and points 1 to 3 are written down in `docs/design/after-fixes-joined.md` as duties of the start of such a run (#420). They stay open until that is built.
+
 1. **"The changed code shows no new ones" doesn't know that two ends were not compared.** A run over chosen files leaves out the comparison of the app with its server (`run/scoped.rs`, `app_server_lists: false`) and with its database, and nothing in the evidence says so. A fix that renames a route can break a call in a file that didn't change. Smallest repair, with the start of such a run (#420): when the original inspection compared them, name `ARCH-APP-SERVER-AGREE-1` and `ARCH-APP-DATABASE-AGREE-1` in `RulesUsed.changed`. The sentence is then not given.
 2. **"Read in full" says nothing about the output.** When a part's output can't be read twice, or the part fails after reading, its files are still `Read::InFull` (`run/scoped.rs`, `files_read`). The run names them in `failed` and isn't complete. Whoever turns this into evidence (#420) has to count the files of a failed part as not read. A test for that belongs to it.
 3. **The limit over several starts depends on the caller.** The meter takes resumed costs off again and expects the whole stored spend up front (`RunControls::stored_spend_usd`), as in a full inspection. A caller of `run_scoped` that gives a folder and not this sum gets a fresh limit at each start.
@@ -30,5 +32,6 @@ None.
 
 - 14 guards of the join were switched off one by one: the second end, the two refusals, the day in the questions, the unused attempts (new, resumed, between the parts, stopped twice), the places that name the earlier inspection and their check, the rows kept only for a client's package. Each makes at least one test fail.
 - Server tests: 11,208 pass. Six fail in this container, the same six on the base. Four need what the container lacks, and two failed only because the check made each package twice; alone they pass.
-- `cargo fmt --check` and clippy with warnings as errors on the server and `api-types` are clean.
-- Not run: a real model, `cargo-mutants`, the app's screens (there are none for this yet).
+- Command line and `api-types`: all 1,285 tests pass.
+- `cargo fmt --check` (on the head) and clippy with warnings as errors on the server and `api-types` are clean.
+- Not run: a real model, `cargo-mutants`, the app's screens (there are none for this yet), the UI crates' tests and the server's integration tests (the author names them as passed).
