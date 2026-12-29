@@ -235,8 +235,18 @@ fn is_call(call: &Call, method: &str, address: &str) -> bool {
 /// The method and the address that the text of a row says the app calls ([`super::rows::as_problem`]).
 /// `None` when it names no method.
 fn called_by(f: &Finding) -> Option<(&str, &str)> {
+    let (method, address) = called(f)?;
+    Some((method?, address))
+}
+
+/// The same, also when the code doesn't show the method.
+fn called(f: &Finding) -> Option<(Option<&str>, &str)> {
     let (_, called) = title_and_explanation(f).1.split_once("The app calls `")?;
-    called.split_once('`')?.0.split_once(' ')
+    let called = called.split_once('`')?.0;
+    Some(match called.split_once(' ') {
+        Some((method, address)) => (Some(method), address),
+        None => (None, called),
+    })
 }
 
 /// The repository of the server that a row names: beside its own place or, when no address of the
@@ -298,9 +308,15 @@ pub(crate) fn asks_about(f: &Finding, earlier: &Finding) -> bool {
 
 /// Whether the row `f` can be what is left of the difference that the row `earlier` reported: the same call
 /// and the same server, and at least one of the names. One commit can mend one name of two, or move the
-/// address of the server to another file, and the rest is found in other words.
+/// address of the server to another file, and the rest is found in other words. A method that only one of
+/// the rows knows says nothing.
 pub(crate) fn can_be_left_of(f: &Finding, earlier: &Finding) -> bool {
-    let is_same_call = called_by(f).is_some_and(|called| called_by(earlier) == Some(called));
+    let is_same_call = match (called(f), called(earlier)) {
+        (Some((method, address)), Some((then, before))) => {
+            address == before && (method == then || method.is_none() || then.is_none())
+        }
+        _ => false,
+    };
     let is_same_server = server_of(f).is_some_and(|server| server_of(earlier) == Some(server));
     let has_one_of = |names: &[&str], of: &[&str]| {
         names.is_empty() && of.is_empty() || names.iter().any(|name| of.contains(name))

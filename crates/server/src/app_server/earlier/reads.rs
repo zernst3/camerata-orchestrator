@@ -35,16 +35,32 @@ fn is_taken_out(spot: &Spot<'_>, name: &str) -> bool {
         let (before, behind) = (&spot.text[..at], &spot.text[at + name.len()..]);
         let is_whole = !behind.starts_with(is_of_a_word);
         // `{ due`, `, due`: neither a value nor the end of a longer word.
-        is_whole && before.trim_end().ends_with(['{', ',']) && is_in_a_pattern(spot.text, at)
+        let is_a_name = [before, before_a_comment(before)]
+            .iter()
+            .any(|before| before.trim_end().ends_with(['{', ',']));
+        is_whole && is_a_name && is_in_a_pattern(spot.text, at)
     })
 }
 
-/// Whether the innermost braces around `at` are the pattern of an assignment, a loop or a function.
+/// What stands before the comment that `before` ends with, on its last line that isn't empty.
+fn before_a_comment(before: &str) -> &str {
+    let before = before.trim_end();
+    let begin = match before.ends_with("*/") {
+        true => before.rfind("/*"),
+        false => {
+            let line = before.rfind('\n').map_or(0, |at| at + 1);
+            before[line..].find("//").map(|at| line + at)
+        }
+    };
+    begin.map_or(before, |at| &before[..at])
+}
+
+/// Whether the innermost braces around `at` are the pattern of an assignment, a loop or a function, or stand
+/// in one.
 fn is_in_a_pattern(text: &str, at: usize) -> bool {
-    let mut at = at;
+    let mut around_it = around(text, at).filter(|(open, _)| is_at(text, *open, "{"));
     loop {
-        let Some((open, close)) = around(text, at).filter(|(open, _)| is_at(text, *open, "{"))
-        else {
+        let Some((open, close)) = around_it.filter(|(open, _)| !is_at(text, *open, "(")) else {
             return false;
         };
         let (before, behind) = (text[..open].trim_end(), text[close + 1..].trim_start());
@@ -52,15 +68,23 @@ fn is_in_a_pattern(text: &str, at: usize) -> bool {
             behind.starts_with('=') && !behind.starts_with("==") && !behind.starts_with("=>");
         // `const order: { due: string } = load();` is a type.
         let is_a_type = before.ends_with(':');
-        if !is_a_type && (is_assigned || behind.starts_with("of ")) || is_a_parameter(text, open) {
+        let is_taken = is_assigned || behind.starts_with("of ") || is_declared(before);
+        if !is_a_type && is_taken || is_a_parameter(text, open) {
             return true;
         }
-        // `{ customer: { due } }`
-        if !behind.starts_with(['}', ',']) {
+        // `{ customer: { due } }` and `[{ due }]`
+        if !behind.starts_with(['}', ']', ',']) {
             return false;
         }
-        at = open;
+        around_it = around(text, open);
     }
+}
+
+/// Whether `before` ends with the word that declares names. The type can stand behind the pattern then:
+/// `const { due }: Order = order`.
+fn is_declared(before: &str) -> bool {
+    let word = before.rsplit(|c| !is_of_a_word(c)).next();
+    word.is_some_and(|word| ["const", "let", "var"].contains(&word))
 }
 
 /// Whether the braces that open at `open` stand among the parameters of a function.
