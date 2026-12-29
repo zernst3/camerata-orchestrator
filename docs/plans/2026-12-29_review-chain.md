@@ -47,6 +47,9 @@ this page and from the branches. Don't wait for a message. This page is updated 
 | Landing train 1229 b | `integrate/landing-train-1229` at `436a2a49b` | "Review: three comparisons", `claude/review-three-comparisons` | asked |
 | Next batch | `claude/next-batch-1229` | the same, `next-batch-1229.md` | ready |
 
+**The comparison checks** (AI tools, messages, settings, app against database) have their own page with their own
+rules: `docs/plans/2026-12-29_comparisons-until-usable.md`. They are worked on until they are usable.
+
 ## What to look at, piece by piece
 
 - **Trace open questions:** only what the code can follow to a known good end clears a finding. Unknown stays open.
