@@ -57,3 +57,32 @@ Nothing.
 ## Where this is
 
 This session may push only to `claude/laughing-gates-9m24gu`. Its reviews are there, not on `claude/usable-review-a`.
+
+## An early look at the unfinished version, before the first marker
+
+Not a review and no verdict: a measurement at `de569bdd0e050c5fc11259e3ee698559e7a67cba`, first set of apps.
+
+| | Start | Early look |
+|---|---|---|
+| Tools: planted, reported for certain | 0 of 24 | 5 of 24 |
+| Tools: planted, can't tell | 24 | 19 |
+| Stored data: certain, only in a note, passed over (6 planted) | 0, 4, 2 | 0, 4, 2 |
+| Correct look-alikes reported | 0 of 23 | 0 of 23 |
+| False reports on the unchanged apps | 0 | 0 |
+| Tools: can't tell on the unchanged apps | 41 in 6 apps | 75 in 6 apps (17, 20, 4, 2, 0, 32) |
+| Stored data: can't tell on the unchanged apps | 28 in 4 apps | 28 in 4 apps |
+
+The five certain ones are right, and each names the field or the tool that differs. They come from the package `ai`.
+The "can't tell" went up because tools are read now that no line spoke of before. That is progress, not a step back.
+
+**In four apps one single place stops nearly all tools.** 72 of the 75 come from four places:
+
+1. **32, one app (Python):** the tools and their functions are found, but no call shows which parameter of the function
+   gets the arguments. The class or function that holds the registered tool passes them on, once for all.
+2. **20, one app:** the arguments go on in a loop that is not followed.
+3. **16, one app:** the list of descriptions goes on through another module.
+4. **4, one app:** the name of the called tool goes into a map that is made from the list of tools.
+5. **3, two apps:** a tool without code whose code stands in another table; a description that takes a finished schema
+   from a package; the arguments go to a list that only keeps a record of them.
+
+**Stored data** has not moved yet: its two causes of the start (what stands inside a value; a key with one end) stay.
