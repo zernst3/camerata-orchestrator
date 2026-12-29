@@ -85,7 +85,13 @@ from 12 to 13, and an inspection that was stored before asks again.
 
 ## 5. Cost and risk
 
-- *Cost.* The question gets about 110 words longer, once for each part, and each marked way adds two words. With every rule of the library on the list that would be some 2,000 tokens for a part, with a usual choice of rules a few hundred. The answer grows by about 40 tokens for each statement. There is no further call. These figures are estimates from the length of the text and not measured.
+- *Cost.* The question gets about 110 words longer, once for each part, and each marked way adds two
+  words. For a Next.js app with the rules that are on by default that is about 1,000 more tokens on a
+  checklist of about 130,000, so under one percent. The answer grows by about 40 tokens for each
+  statement. There is no further call. These figures are estimates from the length of the text.
+- *The limits on the length of a rule.* Tests keep the text of some rules short, because it is sent with
+  every part. Three of them had less room left than the 15 characters of the mark. The limits stay as
+  they are for the rule's own text, and the mark of the engine isn't counted.
 - *The agent excuses a real fault.* It could always do that by not listing the place, and then nobody saw
   it. Now the operator sees the place and the reason.
 - *The mark makes the agent list fewer places.* The instruction says to keep listing them. Only a

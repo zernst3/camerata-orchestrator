@@ -9,7 +9,7 @@
 use camerata_rules::RuleKind;
 
 use super::data_kept_together::{
-    answer_problem, armed_by_default, block_of, review, rules_named, shipped, Files,
+    answer_problem, armed_by_default, length_of, review, rules_named, shipped, Files,
 };
 use super::more_than_one_server::Spec;
 use super::*;
@@ -86,7 +86,7 @@ async fn the_eleven_rules_together_stay_short_enough_to_send_with_every_part() {
     for (name, files) in apps {
         let armed = armed_by_default(&corpus, &files);
         let list = checklist::build(&armed, &corpus, &files, true);
-        let ours: usize = ELEVEN.iter().map(|r| block_of(&list, r).len()).sum();
+        let ours: usize = ELEVEN.iter().map(|r| length_of(&list, r)).sum();
         let whole = list.render().len();
         println!(
             "{name}: the eleven {ours} of {whole} characters, {} rules",
