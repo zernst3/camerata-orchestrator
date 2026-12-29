@@ -153,6 +153,12 @@ mod projects_home_delivery_click_tests;
 mod import_toast_tests;
 
 #[cfg(test)]
+mod governed_buttons_tests;
+
+#[cfg(test)]
+mod review_buttons_tests;
+
+#[cfg(test)]
 mod continue_restore_tests;
 
 #[cfg(test)]

@@ -257,3 +257,51 @@ async fn an_earlier_inspection_opens_read_only() {
     );
     assert!(html.contains("Earlier inspection, read only"), "{html}");
 }
+
+/// The search, the two choices, Clear and Previous: each asks the server for just what it says,
+/// and a new choice starts on the first page.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn each_filter_asks_the_server_for_what_it_says() {
+    let server = MockServer::start().await;
+    // Every answer is the second page of three, so that both ways lead on.
+    serve_list(&server, page_json(three(), 60, 2, 3)).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = crate::click_harness::Mounted::mount_app(screen);
+    page.until("the list", |html| html.contains("Page 2 of 3"))
+        .await;
+    // Open of the three rows, then Previous and Next; Clear is drawn last, with the first choice.
+    let (previous, next, clear) = (3, 4, 5);
+    assert_eq!(page.listening("click"), clear);
+    for (event, n, value, asked) in [
+        ("click", next, "", "page=3"),
+        ("click", previous, "", ""),
+        ("click", next, "", "page=3"),
+        ("change", 0, "stopped", "state=stopped"),
+        ("change", 1, "acme/web", "state=stopped&repo=acme%2Fweb"),
+        ("click", next, "", "state=stopped&repo=acme%2Fweb&page=3"),
+        ("input", 0, "acme", "q=acme&state=stopped&repo=acme%2Fweb"),
+        ("change", 0, "", "q=acme&repo=acme%2Fweb"),
+        ("change", 1, "", "q=acme"),
+        ("click", clear, "", ""),
+    ] {
+        let before = asked_for(&server).await.len();
+        page.send_nth(event, n, value);
+        for _ in 0..80 {
+            page.pump(20).await;
+            if asked_for(&server).await.len() > before {
+                break;
+            }
+        }
+        let after = asked_for(&server).await;
+        assert_eq!(after[before..], [asked.to_string()], "{event} {n} {value}");
+    }
+}
+
+/// The filters of every list the page has asked for.
+async fn asked_for(server: &MockServer) -> Vec<String> {
+    let all = server.received_requests().await.unwrap_or_default();
+    all.iter()
+        .map(|r| r.url.query().unwrap_or_default().to_string())
+        .collect()
+}

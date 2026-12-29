@@ -106,4 +106,42 @@ mod tests {
         assert!(several.contains("Patterns across services"), "{several}");
         assert_eq!(several.matches("id=\"review-open\"").count(), 1);
     }
+
+    thread_local! {
+        static PICKED: std::cell::RefCell<Vec<InspectionView>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn picked() -> Vec<InspectionView> {
+        PICKED.with(|p| std::mem::take(&mut *p.borrow_mut()))
+    }
+
+    fn row() -> Element {
+        rsx! {
+            ViewButtons {
+                shown: None,
+                counts: ViewCounts { queue: 4, ..ViewCounts::default() },
+                n_unspecified: 0,
+                on_pick: Callback::new(|view| PICKED.with(|p| p.borrow_mut().push(view))),
+            }
+        }
+    }
+
+    /// A digit on the row picks the view whose button names it; one without a button does nothing.
+    #[test]
+    fn a_digit_on_the_row_picks_the_view_with_that_digit() {
+        let page = crate::click_harness::Mounted::mount_app(row);
+        for n in 0..page.listening("click") {
+            page.send_nth("click", n, "");
+        }
+        let by_click = picked();
+        assert_eq!(by_click.len(), 5, "no patterns with one repository");
+        for key in ["1", "2", "3", "4", "5"] {
+            page.send_nth("keydown", 0, key);
+        }
+        assert_eq!(picked(), by_click);
+        for key in ["6", "7", "a", "Enter"] {
+            page.send_nth("keydown", 0, key);
+        }
+        assert_eq!(picked(), Vec::new());
+    }
 }
