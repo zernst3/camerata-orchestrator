@@ -121,10 +121,10 @@ pub fn tree_command(
     }
     match (key.to_ascii_lowercase().as_str(), at) {
         ("e", CursorKind::Node) => Some(TreeCommand::EditSummary),
-        ("e" | "m" | "a" | "u", CursorKind::Site | CursorKind::OutlierSite) => {
+        ("e" | "m" | "a" | "u" | "d", CursorKind::Site | CursorKind::OutlierSite) => {
             crate::edits::detail_key(key).map(TreeCommand::Detail)
         }
-        ("e" | "m" | "a" | "u", CursorKind::LeftSite) => Some(TreeCommand::RowLeft),
+        ("e" | "m" | "a" | "u" | "d", CursorKind::LeftSite) => Some(TreeCommand::RowLeft),
         ("o", CursorKind::Site | CursorKind::OutlierSite) => Some(TreeCommand::OpenCode),
         ("b", CursorKind::Node | CursorKind::Site | CursorKind::OutlierSite) => {
             Some(TreeCommand::OpenStack)
@@ -139,7 +139,7 @@ pub fn tree_command(
 /// names, so what the page claims and what the handler does cannot drift apart. Tab, Escape and
 /// every key not in the map are never in it.
 pub fn claimed_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
-    const CANDIDATES: [&str; 26] = [
+    const CANDIDATES: [&str; 28] = [
         "ArrowDown",
         "ArrowUp",
         "ArrowRight",
@@ -158,12 +158,14 @@ pub fn claimed_keys(focus: PaneFocus, at: CursorKind) -> Vec<String> {
         "m",
         "a",
         "u",
+        "d",
         "o",
         "b",
         "E",
         "M",
         "A",
         "U",
+        "D",
         "O",
         "B",
     ];
@@ -205,10 +207,10 @@ pub fn tree_keys_armed(focus: PaneFocus) -> bool {
 }
 
 /// The indicator's text. It names only keys that act: O (code) and B (stack) open the viewer and
-/// the stacked view, and E, M, A and U open the site detail's forms.
+/// the stacked view, and D, E, M, A and U open the site detail's forms.
 pub fn keys_hint(armed: bool, prompt_open: bool) -> &'static str {
     if armed {
-        "Keys: \u{2191}\u{2193} move \u{b7} \u{2192} open \u{b7} \u{2190} close \u{b7} Enter into the sites \u{b7} C I F T decide \u{b7} Space tick an outlier \u{b7} E edit (a node's summary, or a site's field then H D X T S R K G) \u{b7} M merge \u{b7} A add \u{b7} U split \u{b7} O code \u{b7} B stack \u{b7} S settings"
+        "Keys: \u{2191}\u{2193} move \u{b7} \u{2192} open \u{b7} \u{2190} close \u{b7} Enter into the sites \u{b7} C I F T decide \u{b7} D depends on a check \u{b7} Space tick an outlier \u{b7} E edit (a node's summary, or a site's field then H D X T S R K G) \u{b7} M merge \u{b7} A add \u{b7} U split \u{b7} O code \u{b7} B stack \u{b7} S settings"
     } else if prompt_open {
         "Keys are off while you type. Enter commits, Esc cancels."
     } else {
@@ -457,6 +459,7 @@ mod tests {
             assert_eq!(on("m"), Some(TreeCommand::Detail(DetailKey::Merge)));
             assert_eq!(on("a"), Some(TreeCommand::Detail(DetailKey::Add)));
             assert_eq!(on("u"), Some(TreeCommand::Detail(DetailKey::Split)));
+            assert_eq!(on("d"), Some(TreeCommand::Detail(DetailKey::Check)));
         }
     }
 
@@ -465,12 +468,12 @@ mod tests {
         let on = |key, at| press(PaneFocus::Cursor, key, at);
         // On a node `E` is still the summary; merge, add and split are a site's.
         assert_eq!(on("e", CursorKind::Node), Some(TreeCommand::EditSummary));
-        for key in ["m", "a", "u"] {
+        for key in ["m", "a", "u", "d"] {
             assert_eq!(on(key, CursorKind::Node), None, "{key}");
             assert_eq!(on(key, CursorKind::None), None, "{key}");
         }
         // Not armed, nothing fires; a held modifier claims the press (Cmd-A is select all).
-        for key in ["e", "m", "a", "u"] {
+        for key in ["e", "m", "a", "u", "d"] {
             assert_eq!(press(PaneFocus::ReasonPrompt, key, CursorKind::Site), None);
             let meta = KeyMods {
                 meta: true,
@@ -497,7 +500,15 @@ mod tests {
     fn the_armed_hint_advertises_the_code_viewer_the_stack_and_the_detail_keys() {
         // WO10 left O and B out of the hint while they did nothing; the host wires them now.
         let hint = keys_hint(true, false);
-        for want in ["O code", "B stack", "E edit", "M merge", "A add", "U split"] {
+        for want in [
+            "O code",
+            "B stack",
+            "E edit",
+            "M merge",
+            "A add",
+            "U split",
+            "D depends on a check",
+        ] {
             assert!(hint.contains(want), "{want}: {hint}");
         }
         // Every key it names resolves to a command somewhere.

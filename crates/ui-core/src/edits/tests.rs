@@ -222,12 +222,13 @@ fn the_chord_letters_are_unique_and_the_spec_ones_are_kept() {
 }
 
 #[test]
-fn the_detail_keys_are_e_m_a_and_u_in_either_case() {
+fn the_detail_keys_are_e_m_a_u_and_d_in_either_case() {
     assert_eq!(detail_key("e"), Some(DetailKey::Edit));
     assert_eq!(detail_key("E"), Some(DetailKey::Edit));
     assert_eq!(detail_key("m"), Some(DetailKey::Merge));
     assert_eq!(detail_key("a"), Some(DetailKey::Add));
     assert_eq!(detail_key("u"), Some(DetailKey::Split));
+    assert_eq!(detail_key("D"), Some(DetailKey::Check));
     assert_eq!(detail_key("c"), None);
     assert_eq!(detail_key("Enter"), None);
 }

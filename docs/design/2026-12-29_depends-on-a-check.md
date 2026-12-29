@@ -1,6 +1,6 @@
 # Depends on a check
 
-Status: design, not built. Building starts after the owner has answered the list below.
+Status: approved on 28 December 2026. The owner agreed to all eight choices below as recommended, to every client sentence (a to m) under "Words the client reads" and to the three ready questions with their ways to check and answers. It is being built in three steps, see "Order of work".
 
 Pictures: [`depends-on-a-check-mockup/index.html`](depends-on-a-check-mockup/index.html). Every name and line of code in them is invented.
 
@@ -20,6 +20,8 @@ Today the person can confirm, rule out or change the severity. None of these say
 - **First steps.** A: a button that puts a reviewer's note into Detail, and the form writing ordinary text. B: find and open, two rounds per question. Neither changes a saved file or the client package's format.
 
 ## Choices for the owner
+
+Answered on 28 December 2026: each one as recommended. Choice 7 starts with two rounds and four look-ups. Three rounds and six look-ups come later.
 
 | # | Question | Recommendation | What happens with each answer |
 |---|---|---|---|
@@ -143,7 +145,7 @@ The reviewer's name, the time and the stored notes stay out, as today.
 
 ### Words the client reads
 
-All proposed. Each one needs the owner's yes.
+All approved on 28 December 2026. They are used word for word. A new or changed sentence needs a new yes.
 
 | # | Place | Sentence |
 |---|---|---|
@@ -161,7 +163,7 @@ All proposed. Each one needs the owner's yes.
 | l | PDF, under the list in Next steps | The sheet All problems says how to check each one. |
 | m | Fix plan and Tasks | {n} of {m} places depend on a check |
 
-The three ready questions with their ways to check and their answers are client sentences too, once the person saves them. They need the same yes.
+The three ready questions with their ways to check and their answers are client sentences too, once the person saves them. They got the same yes.
 
 The first step needs only f, g, i, k and the ready questions.
 

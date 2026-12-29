@@ -92,6 +92,8 @@ pub mod app_database;
 pub mod app_server;
 pub mod areas;
 pub mod audit;
+pub mod certificate_words;
+pub mod checks;
 pub mod claude_cli;
 pub mod cost_checkpoint;
 pub mod credentials;

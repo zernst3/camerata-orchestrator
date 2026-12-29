@@ -21,19 +21,20 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::decisions::Decision;
 use camerata_api_types::edits::{Edit, EditField, FindingAdded};
-use camerata_api_types::review::PossibleFalsePositive;
+use camerata_api_types::review::{FpReason, PossibleFalsePositive};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui_core::edits::anchor::{Leaving, PaneMemory};
 use camerata_ui_core::edits::{
     ack_detail, ack_line, ack_state, added_message, added_outcome, chord_hint, chord_letter,
     commit, control_for, decision_line, duplicate_entries, edit_tip, field_label, field_state,
-    flagged_by_line, head_chips, held_line, is_thrown_out, merge_candidate_total, merge_candidates,
-    merge_shown_line, possible_false_positive_lines, reapply_decision_request,
+    finder_note, flagged_by_line, head_chips, held_line, is_thrown_out, merge_candidate_total,
+    merge_candidates, merge_shown_line, possible_false_positive_lines, reapply_decision_request,
     reapply_done_message, reduce, review_level_text, severity_bounds_note, severity_note,
-    snippet_at_line, split_choice_from_value, split_option_value, stage1_line, stage2_line,
-    stale_edit_line, stale_edit_tip, AckState, AddDraft, AddField, AddedOutcome, Control,
-    DetailAction, DetailContext, DetailMode, DetailUndo, DetailWrite, FieldState, LineAction,
-    LineTone, Snippet, SplitChoice, ThrowOutChoice, UndoAction, SPLIT_NEW_VALUE,
+    snippet_at_line, split_choice_from_value, split_option_value, stage1_line, stage1_note,
+    stage2_line, stage2_note, stale_edit_line, stale_edit_tip, AckState, AddDraft, AddField,
+    AddedOutcome, Control, DetailAction, DetailContext, DetailMode, DetailUndo, DetailWrite,
+    FieldState, LineAction, LineTone, Snippet, SplitChoice, ThrowOutChoice, UndoAction,
+    SPLIT_NEW_VALUE,
 };
 use camerata_ui_core::tree::{file_line, is_outlier, kind_tag_of, severity_badge, severity_label};
 use camerata_ui_core::triage::TriageState;
@@ -433,12 +434,18 @@ pub(crate) fn SiteDetailView(
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Stage 1" }
                     span { class: "site-detail-value", "{text}" }
+                    if let Some(note) = stage1_note(&row).filter(|_| !thrown_out) {
+                        check_form::UseNoteButton { note, on_event }
+                    }
                 }
             }
             if let Some(text) = stage2 {
                 p { class: "site-detail-line",
                     span { class: "site-detail-label", "Stage 2" }
                     span { class: "site-detail-value", "{text}" }
+                    if let Some(note) = stage2_note(&row).filter(|_| !thrown_out) {
+                        check_form::UseNoteButton { note, on_event }
+                    }
                 }
             }
             if let Some(text) = flagged {
@@ -523,6 +530,12 @@ pub(crate) fn SiteDetailView(
                                 li { key: "{label}",
                                     span { class: "site-detail-fp-label", "{label}." }
                                     " {sentence}"
+                                    if label == FpReason::FinderUnsure.label() && !thrown_out {
+                                        if let Some(note) = finder_note(&row) {
+                                            " "
+                                            check_form::UseNoteButton { note, on_event }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -622,6 +635,10 @@ pub(crate) fn SiteDetailView(
                 ThrowOutForm { draft, on_event }
             }
 
+            if let DetailMode::Check(draft) = mode.clone() {
+                check_form::CheckForm { draft: *draft, on_event }
+            }
+
             {children}
 
             if thrown_out {
@@ -660,6 +677,7 @@ pub(crate) fn SiteDetailView(
                             "{state.label()}"
                         }
                     }
+                    check_form::CheckButton { row: row.clone(), on_event }
                     if let Some(now) = debt_now {
                         button {
                             class: "btn-edit-sm",
@@ -1455,8 +1473,8 @@ pub(crate) struct DetailCtl {
 /// the timer records (`timing::times_decision`); nothing for an edit, an added finding, an
 /// acknowledgement or a put-back.
 pub(crate) fn timed_decision(posted: &Posted, row: &SiteRow) -> Option<DetailTimed> {
-    match posted {
-        Posted::Decision(d) if camerata_ui_core::tree::timing::times_decision(&d.state) => {
+    match posted.decision() {
+        Some(d) if camerata_ui_core::tree::timing::times_decision(&d.state) => {
             Some(DetailTimed::Decided(Box::new(row.clone())))
         }
         _ => None,
@@ -1577,7 +1595,7 @@ impl DetailCtl {
         }
     }
 
-    /// `E`, `M`, `A` or `U` on a focused site.
+    /// `E`, `M`, `A`, `U` or `D` on a focused site.
     pub(crate) fn open(
         &self,
         key: camerata_ui_core::edits::DetailKey,
@@ -1590,6 +1608,7 @@ impl DetailCtl {
             DetailKey::Merge => DetailAction::BeginMerge,
             DetailKey::Add => DetailAction::BeginAdd,
             DetailKey::Split => DetailAction::BeginSplit,
+            DetailKey::Check => DetailAction::BeginCheck,
         };
         self.form(action, row, ctx);
     }
@@ -1614,6 +1633,14 @@ impl DetailCtl {
 
     fn form(&self, action: DetailAction, row: &SiteRow, ctx: &DetailContext) {
         let mut mode = self.mode;
+        // `D` on a row a check cannot settle: the words of the button that is off there.
+        if action == DetailAction::BeginCheck {
+            if let Some(text) = camerata_ui_core::depends_on_check::refused(row) {
+                let mut notice = self.notice;
+                notice.set(Some(DetailNotice { warn: true, text }));
+                return;
+            }
+        }
         let next = reduce(mode.peek().clone(), &action, row, ctx);
         let opened_snippet = matches!(&next, DetailMode::Add(_));
         mode.set(next);
@@ -1625,6 +1652,8 @@ impl DetailCtl {
                 | DetailAction::BeginMerge
                 | DetailAction::BeginSplit
                 | DetailAction::BeginEdit(_)
+                | DetailAction::BeginCheck
+                | DetailAction::UseNote(_)
         ) {
             notice.set(None);
         }
@@ -1692,8 +1721,8 @@ impl DetailCtl {
                 Ok(posted) => {
                     let mut outcome = after_write(&write, &posted);
                     // A merge over a stale decision replaces it (#798): the bar says so.
-                    if let (Posted::Decision(d), Some((_, message))) =
-                        (&posted, outcome.undo.as_mut())
+                    if let (Some(d), Some((_, message))) =
+                        (posted.decision(), outcome.undo.as_mut())
                     {
                         if let Some(note) =
                             camerata_ui_core::edits::replaces::recorded_note(Some(&before), d)
@@ -1715,7 +1744,10 @@ impl DetailCtl {
                 Err(message) => {
                     // The row's stale decision changed since it was read (a merge over it): the
                     // lane reads the row again so the next try sends what it is now (#798).
-                    if camerata_ui_core::edits::replaces::read_again_after(&message) {
+                    // A check writes several records, and any of them may have gone through.
+                    if camerata_ui_core::edits::replaces::read_again_after(&message)
+                        || matches!(write, DetailWrite::Check(_))
+                    {
                         this.on_changed.call(());
                     }
                     let mut mode = this.mode;
@@ -1841,6 +1873,9 @@ impl DetailCtl {
                         true => e.message,
                         false => camerata_ui_core::decisions::undo_refused(&e.message),
                     })
+                }
+                UndoAction::TakeBack { decision, edits } => {
+                    check_form::take_back(&*writes, &decision, &edits).await
                 }
             }
         };
@@ -2041,8 +2076,20 @@ pub(crate) async fn post_rulings(
 pub(crate) enum Posted {
     Edit(Edit),
     Decision(Decision),
+    Check(Box<CheckPosted>),
     Added(FindingAdded),
     Acked,
+}
+
+impl Posted {
+    /// The decision it wrote on the row, if it wrote one.
+    fn decision(&self) -> Option<&Decision> {
+        match self {
+            Self::Decision(d) => Some(d),
+            Self::Check(c) => Some(&c.decision),
+            Self::Edit(_) | Self::Added(_) | Self::Acked => None,
+        }
+    }
 }
 
 /// Post `write`. A refusal comes back in the server's words.
@@ -2061,6 +2108,9 @@ pub(crate) async fn run_write(
             .await
             .map(|r| Posted::Decision(r.decision))
             .map_err(|e| e.message),
+        DetailWrite::Check(check) => check_form::write_check(writes, *check)
+            .await
+            .map(|done| Posted::Check(Box::new(done))),
         DetailWrite::Add(req) => writes
             .add_finding(req)
             .await
@@ -2098,6 +2148,16 @@ pub(crate) fn after_write(write: &DetailWrite, posted: &Posted) -> Outcome {
         },
         (DetailWrite::Decision { done, .. }, Posted::Decision(d)) => Outcome {
             undo: Some((UndoAction::RevokeDecision(d.id.clone()), done.clone())),
+            notice: None,
+        },
+        (DetailWrite::Check(check), Posted::Check(posted)) => Outcome {
+            undo: Some((
+                UndoAction::TakeBack {
+                    decision: posted.decision.id.clone(),
+                    edits: posted.edits.clone(),
+                },
+                check.done.clone(),
+            )),
             notice: None,
         },
         (DetailWrite::Add(_), Posted::Added(done)) => {
@@ -2197,7 +2257,9 @@ pub(crate) async fn discard_stale_decision(
     })
 }
 
+pub(crate) mod check_form;
 pub(crate) mod code_bridge;
+use check_form::CheckPosted;
 
 #[cfg(test)]
 mod tests;

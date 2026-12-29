@@ -7844,6 +7844,18 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-actions { margin-top: 6px; }
 .site-detail-form { margin: 6px 0; }
 .site-detail-input { width: 100%; box-sizing: border-box; font-family: inherit; }
+/* The form "Depends on a check": a row of ready questions, the texts, one line for each answer. */
+.site-detail-check-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.site-detail-check-proposed { color: var(--warning-color); font-size: 12px; }
+.site-detail-check-ready, .site-detail-check-until { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.site-detail-check-form [aria-pressed="true"] { border-color: var(--accent); font-weight: 600; }
+.site-detail-check-from, .site-detail-check-so-far { margin: 2px 0 6px; color: var(--ink-faint); font-size: 12px; }
+.site-detail-check-so-far { color: var(--warning-color); }
+.site-detail-check-answer { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.site-detail-check-answer > input { flex: 1 1 160px; min-width: 0; }
+.site-detail-check-answer > select { flex: 0 0 auto; }
+.site-detail-check-add { margin: 0 0 6px; align-self: flex-start; }
+.site-detail-use-note { flex: 0 0 auto; }
 .site-detail-error { margin: 4px 0; }
 .site-detail-grid {
   display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 8px; align-items: center; margin: 4px 0;

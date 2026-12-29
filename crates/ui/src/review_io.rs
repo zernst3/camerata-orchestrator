@@ -704,6 +704,9 @@ pub struct RecordingWrites {
     pub refuse_after: RefCell<Option<usize>>,
     /// The words of the `refuse_after` refusal; "The place was refused." when unset.
     pub refuse_after_message: RefCell<Option<String>>,
+    /// The one write that comes after this many have been logged is refused, and those after it go
+    /// through again (what a commit does about its earlier writes).
+    pub refuse_one_after: Cell<Option<usize>>,
     /// The rows a group decision it records says kept their own decision.
     pub kept_own: RefCell<Vec<String>>,
     /// How many rows a group decision it records says replaced a stale decision (#798). A site
@@ -738,6 +741,10 @@ impl RecordingWrites {
         }
         if let Some(m) = self.refuse.borrow().as_ref() {
             return Some(ReviewSourceError::refused(m.clone()));
+        }
+        if self.refuse_one_after.get() == Some(self.log.borrow().len()) {
+            self.refuse_one_after.set(None);
+            return Some(ReviewSourceError::refused("This write was refused."));
         }
         self.refuse_after
             .borrow()

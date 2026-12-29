@@ -1024,6 +1024,7 @@ async fn an_edit_button_opens_that_fields_form_and_enter_commits_while_esc_cance
         DetailEvent::OpenStack,
         DetailEvent::Form(DetailAction::BeginMerge),
         DetailEvent::Form(DetailAction::BeginAdd),
+        DetailEvent::Form(DetailAction::BeginCheck),
         DetailEvent::Decide(TriageState::Confirmed),
         DetailEvent::Decide(TriageState::Ignored),
         DetailEvent::Decide(TriageState::TechDebt),
@@ -1405,12 +1406,14 @@ fn the_chord_and_the_forms_follow_the_pure_reducer() {
         (DetailKey::Merge, "Merge"),
         (DetailKey::Add, "Add"),
         (DetailKey::Split, "Split"),
+        (DetailKey::Check, "Check"),
     ] {
         let action = match key {
             DetailKey::Merge => DetailAction::BeginMerge,
             DetailKey::Add => DetailAction::BeginAdd,
             DetailKey::Split => DetailAction::BeginSplit,
             DetailKey::Edit => DetailAction::PickField,
+            DetailKey::Check => DetailAction::BeginCheck,
         };
         let m = camerata_ui_core::edits::reduce(DetailMode::Viewing, &action, &row, &ctx());
         assert!(format!("{m:?}").starts_with(want), "{key:?}: {m:?}");
@@ -1868,3 +1871,5 @@ fn the_details_decisions_feed_the_review_timer_and_only_their_own_undo_takes_the
     assert_eq!(timed_undone(Some(&remembered), 2_000), None, "another bar");
     assert_eq!(timed_undone(None, 1_000), None);
 }
+
+mod check;

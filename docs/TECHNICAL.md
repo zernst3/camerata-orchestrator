@@ -10051,6 +10051,31 @@ node.
 
 ---
 
+### Depends on a check
+
+Design: `docs/design/2026-12-29_depends-on-a-check.md`. The words and the rules of a check are in
+`crates/api-types/src/checks.rs`: the question, its two or three answers, what is refused
+(`CheckQuestion::problem`) and the sentences a client reads. The owner approved those sentences, so
+they stand there once and the form and the exports share them. The form itself is
+`crates/ui-core/src/depends_on_check.rs`: the ready question for a row (`ReadyQuestion::for_row`), the
+first text from what the inspection stored (no AI call), what a press does to it and what Save sends
+(`check_write`). `refused` says why a row takes no check: thrown out, merged or held for a reason that
+`HoldReason::needs_own_decision` does not cover.
+
+The words that would make a file sound like a certificate are refused while they are typed
+(`crates/api-types/src/certificate_words.rs`). The screens don't link the rules crate, so this is a copy of
+the forms in `FRAMEWORK_CLAIM_WORDS`, and a test in the rules crate holds the two together.
+
+Save writes ordinary records that every version reads: an edit of the Detail, an edit of the severity
+when another one counts now and a Confirmed on this row only. `write_check` in
+`crates/ui/src/cockpit/site_detail/check_form.rs` posts them one after the other, the Confirmed last. A
+refusal discards the earlier edits, the newest first. The undo (`UndoAction::TakeBack`) revokes the
+Confirmed first. If somebody decided the row since, that is refused and the texts stay too.
+
+**Use in Detail** opens the ordinary edit form of the Detail with the note below the text
+(`DetailAction::UseNote`). The notes are the reviewers' words without their grades (`stage1_note`,
+`stage2_note` and `finder_note` in `crates/ui-core/src/edits.rs`).
+
 ### The detail's undo bar and Reapply (#779)
 
 `crates/ui/src/cockpit/site_detail.rs`. **Reapply** on a stale decision posts a new decision with the

@@ -19,6 +19,7 @@ pub mod decision_memory;
 pub mod decision_queue;
 pub mod decision_sync;
 pub mod decisions;
+pub mod depends_on_check;
 pub mod designs;
 pub mod edits;
 pub mod engine_check;
