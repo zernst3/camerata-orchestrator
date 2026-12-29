@@ -241,8 +241,9 @@ fn place_of(f: &Finding, files: &[(&str, &str)], calls: Vec<Entry>) -> (String, 
     (there.path, there.line, is_a_guess)
 }
 
-/// The place of a row is known on its own line, in its own file or in another one, and at the only call
-/// that it can be. In any other case it is a guess.
+/// The place of a row is known on its own line in its own file, and at the only call that it can be. In
+/// any other case it is a guess, also on a line like its own in another file: a second call can begin with
+/// the same words.
 #[test]
 fn a_place_that_nobody_can_tell_is_a_guess() {
     let own = || Some(Base::SameOrigin);
@@ -259,7 +260,7 @@ fn a_place_that_nobody_can_tell_is_a_guess() {
     );
     assert_eq!(stays, at(API, false));
     let moved = [(API, page), (NEW, anew), (OTHER, line)];
-    assert_eq!(place_of(&f, &moved, two()), at(OTHER, false));
+    assert_eq!(place_of(&f, &moved, two()), at(OTHER, true));
     let one = place_of(&f, &[(API, page), (NEW, anew)], vec![call(NEW, 1)]);
     assert_eq!(one, at(NEW, false));
 
@@ -275,6 +276,80 @@ fn a_place_that_nobody_can_tell_is_a_guess() {
         place_of(&f, &beside, vec![call(API, 1), hidden()]),
         at(API, true)
     );
+}
+
+/// The address stands on a line of its own, and two calls begin with the same `await api.post(`. The line
+/// doesn't show which of them it is. The first one went away and can't be compared.
+#[test]
+fn a_quoted_line_without_the_address_makes_no_place_known() {
+    let own = || Some(Base::SameOrigin);
+    let call = |path: &str, line: usize| entry_in(path, own(), line, "POST", REMIND);
+    let begins = "await api.post(";
+    let f = row_at(API, 1, begins);
+    let text = format!("{begins}\n  `/api/orders/${{id}}/remind`,\n);\n");
+    let page = "export const page = 1;\n";
+    let calls = |path: &str| vec![call(path, 1), hidden(call(NEW, 1))];
+    let at = |path: &str| (path.to_string(), 1, true);
+    let away = [(API, page), (OTHER, text.as_str()), (NEW, "send(1);\n")];
+    assert_eq!(place_of(&f, &away, calls(OTHER)), at(OTHER));
+    let beside = [(API, text.as_str()), (NEW, "send(1);\n")];
+    assert_eq!(place_of(&f, &beside, calls(API)), at(API));
+    // The only call with the address is the one.
+    let (_, _, is_a_guess) = place_of(&f, &beside, vec![call(API, 1)]);
+    assert!(!is_a_guess);
+}
+
+/// Two rows quoted one line, word for word, at two places of a file, and only one such line is left. It
+/// is known of neither that it is its own.
+#[test]
+fn a_line_that_two_rows_quoted_is_known_of_neither_when_one_is_left() {
+    let own = || Some(Base::SameOrigin);
+    let call = |path: &str, line: usize| entry_in(path, own(), line, "POST", REMIND);
+    let line = "api.post(`/api/orders/${id}/remind`, {";
+    let mut other = row_at(API, 5, line);
+    other.detail += " It asks for more.";
+    let rows = [row_at(API, 1, line), other];
+    let of = |text: &str, calls: Vec<Entry>| {
+        let calls = calls.into_iter().chain([entry(None, 1, "POST", REMIND)]);
+        let lists = compared(calls.collect());
+        let files = [(API, text), (NEW, "send(1);\n")];
+        let found = place::places(&of_files(&files), rows.to_vec(), Some(&lists));
+        let now = Compared::of(&lists).unwrap();
+        let found = found.iter();
+        found
+            .map(|(f, own)| (f.line, is_a_guess(f), now.has_settled(f, *own)))
+            .collect::<Vec<_>>()
+    };
+    let both = format!("{line}\n\n\n\n{line}\n");
+    let two = vec![call(API, 1), call(API, 5), hidden(call(NEW, 1))];
+    assert_eq!(of(&both, two), [(1, false, true), (5, false, true)]);
+    let one = vec![call(API, 1), hidden(call(NEW, 1))];
+    assert_eq!(
+        of(&format!("{line}\n"), one),
+        [(1, true, false), (1, true, false)]
+    );
+    // Every call that they can be was compared, so nobody has to know which one it is.
+    let settled = of(&format!("{line}\n"), vec![call(API, 1)]);
+    assert!(settled.iter().all(|(_, _, settled)| *settled));
+}
+
+/// The links to other rows and the lines that a row names change without the difference.
+#[test]
+fn two_rows_say_the_same_when_only_a_line_or_a_link_differs() {
+    let of = |said: &str| {
+        let mut f = row(SAYS);
+        f.detail = format!("{SAYS}{HEADLINE_SEP}{said}");
+        f
+    };
+    let link =
+        "See also \"A title\" in acme/app (`src/a.ts`, line 4): the two may be about the same.";
+    let own = of("It reads `due`. The server (`src/server.js`, line 3) does not send it.");
+    let same = of(&format!(
+        "It reads `due`. The server (`src/server.js`, line 12) does not send it. {link}"
+    ));
+    let other = of("It reads `total`. The server (`src/server.js`, line 3) does not send it.");
+    assert!(say_the_same(&own, &same) && say_the_same(&as_question(own.clone()), &same));
+    assert!(!say_the_same(&own, &other));
 }
 
 /// A guess stays one, whatever the next rescans read: also when a call stands on its line and when the
@@ -303,7 +378,7 @@ fn nothing_but_a_full_inspection_settles_a_guess() {
         assert_eq!(is_a_guess(&there), is_a_guess(f));
         let now = Compared::of(&lists).unwrap();
         // The same when its own file didn't change.
-        let stayed = place::own_call(&earlier, f, Some(&lists));
+        let (_, stayed) = place::stayed(&earlier, f.clone(), Some(&lists));
         now.has_settled(&there, own) || now.has_settled(f, stayed)
     };
     let known = as_question(row_at(API, 1, line));

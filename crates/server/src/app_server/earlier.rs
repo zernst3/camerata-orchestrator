@@ -23,6 +23,7 @@ use crate::ai_audit::agent_finder::run::compare::PIECE;
 use crate::ai_audit::{title_and_explanation, HEADLINE_SEP};
 use crate::onboard::Finding;
 use crate::two_ends::in_scan::{InScan, Inspected};
+use crate::two_ends::rows::{MAY_BE_THE_SAME, SEE_ALSO};
 
 use super::pair;
 use super::rows::asking_title;
@@ -46,6 +47,11 @@ pub(crate) const PLACE_CAPTURE: &str = "earlier-place";
 const KNOWN: &str = "known";
 const GUESS: &str = "guess";
 
+/// What the key of a question is made of when it stands on another line of code than before: that line
+/// and what the question says ([`note_its_line`]). Another finding can have stood there, and what a person
+/// decided of it hangs on the file, the rule and the line alone. A bookkeeping key too.
+pub(crate) const LINE_CAPTURE: &str = "earlier-line";
+
 /// Whether nobody knows where the call of `f` stands now. A question without the note was saved before
 /// there was one, and then nobody can say.
 fn is_a_guess(f: &Finding) -> bool {
@@ -55,6 +61,22 @@ fn is_a_guess(f: &Finding) -> bool {
             let why = f.captures.get(FINDER_UNSURE_WHY_CAPTURE);
             why.is_some_and(|why| why == UNSURE_WHY)
         }
+    }
+}
+
+/// Whether the row `f` stands at a guess, also one that this inspection found itself: then it is about an
+/// earlier finding too, and nobody knows which of its places that one had.
+pub(crate) fn stands_at_a_guess(f: &Finding) -> bool {
+    f.captures
+        .get(PLACE_CAPTURE)
+        .is_some_and(|place| place == GUESS)
+}
+
+/// Give the question `there` a key of its own when it doesn't stand on the line of `f` any more.
+fn note_its_line(f: &Finding, there: &mut Finding) {
+    if (&there.path, there.snippet.trim()) != (&f.path, f.snippet.trim()) {
+        let line = format!("{}\n{}", there.snippet.trim(), said_first(f));
+        there.captures.insert(LINE_CAPTURE.to_string(), line);
     }
 }
 
@@ -112,14 +134,17 @@ fn as_question(mut f: Finding) -> Finding {
     f
 }
 
-/// Whether this inspection found the difference of the question `f` itself. When the place of the question
-/// is a guess, the row that was found stands for both, and the note goes to it.
+/// Whether this inspection found the difference of the question `f` itself: a row at its place that says
+/// the same. The place and the title are not enough. Two calls of one address can each read a name that
+/// the server doesn't send, and the title is one for both. When the place of the question is a guess, the
+/// row that was found stands for both, and the note goes to it.
 fn is_found_again(f: &Finding, findings: &mut [Finding]) -> bool {
     let title = title_and_explanation(f).0;
     let found = findings.iter_mut().find(|now| {
         is_of_the_comparison(now)
             && (&now.repo, &now.path, now.line) == (&f.repo, &f.path, f.line)
             && asking_title(title_and_explanation(now).0) == title
+            && say_the_same(now, f)
     });
     let is_found = found.is_some();
     if let Some(found) = found.filter(|_| is_a_guess(f)) {
@@ -245,10 +270,30 @@ fn said_first(f: &Finding) -> &str {
     found.split_once(NOT_AGAIN).map_or(found, |(f, _)| f).trim()
 }
 
-/// Whether the question `f` is about the difference that the row `earlier` reported. The question holds
-/// the words of that row, so the line where it stands says nothing here.
+/// Whether two rows tell of one difference. The lines that they name move without it, and so do the other
+/// rows that they point to.
+fn say_the_same(a: &Finding, b: &Finding) -> bool {
+    let what = |f: &Finding| {
+        let mut said = said_first(f).to_string();
+        while let Some((before, link)) = said.split_once(SEE_ALSO) {
+            let behind = link.split_once(MAY_BE_THE_SAME).map_or("", |(_, b)| b);
+            said = format!("{before}{behind}");
+        }
+        let mut parts = said.split("`, line ");
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |said, part| {
+            let behind = part.trim_start_matches(|c: char| c.is_ascii_digit());
+            format!("{said}`, line{behind}")
+        })
+    };
+    what(a) == what(b)
+}
+
+/// Whether the row `f` is about the difference that the row `earlier` reported. A question holds the words
+/// of that row, and the rescan finds it again in the same words, so the line where it stands says nothing
+/// here.
 pub(crate) fn asks_about(f: &Finding, earlier: &Finding) -> bool {
-    f.repo.eq_ignore_ascii_case(&earlier.repo) && said_first(f) == said_first(earlier)
+    f.repo.eq_ignore_ascii_case(&earlier.repo) && say_the_same(f, earlier)
 }
 
 /// Add the `earlier` rows of all repositories to the report as questions, after the comparison of this
@@ -268,10 +313,8 @@ pub(crate) fn add(earlier: Vec<Earlier>, now: Option<&AppServer>, scan: &mut InS
     for mut earlier in earlier {
         let looked_for = std::mem::take(&mut earlier.to_look_for);
         let found = place::places(&earlier, looked_for, now);
-        let stayed = std::mem::take(&mut earlier.rows).into_iter().map(|f| {
-            let own = place::own_call(&earlier, &f, now);
-            (f, own)
-        });
+        let stayed = std::mem::take(&mut earlier.rows).into_iter();
+        let stayed = stayed.map(|f| place::stayed(&earlier, f, now));
         let rows = stayed.chain(found).filter(|row| !is_settled(row));
         let mut rows: Vec<Finding> = rows.map(|(f, _)| as_question(f)).collect();
         rows.retain(|f| !is_found_again(f, scan.findings));
