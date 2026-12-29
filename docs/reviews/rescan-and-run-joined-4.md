@@ -74,7 +74,7 @@ The same happens when two files with one such call each become one new file and 
 - **Must-fix 1 of the last review:** a call or a reading line that moves is found in its new file, as it was or written anew, and also after a second move in a second rescan.
 - **Must-fix 2:** the unit compares the words and not the line. Two calls with one last word stay apart.
 - **Must-fix 3:** a row about a name is looked for by the name, whatever link was on its line.
-- **What is gone goes.** The call is taken out, its whole file is deleted, the server is mended in the commit that moves the call, or the call gets an address that the server has: no question is left, and the unit says "gone".
+- **What is gone goes.** Four cases: the call is taken out, its whole file is deleted, the server is mended in the commit that moves the call and the call gets an address that the server has. No question is left in any of them, and the unit says "gone".
 - **A file that is left out now** keeps its question.
 - **A row about several calls** goes on to the next one when the first is gone.
 
@@ -89,5 +89,5 @@ The same happens when two files with one such call each become one new file and 
 - **Two checks of `places`** for cases 3 and 4, with lists written by hand.
 - **Trial fixes for all four cases.** They change the results of these cases and of no other story.
 - **Server tests:** 559 passed and none failed on this head (rescan, app and server, units, stop and resume, cockpit, comparison and cache).
-- **Still running:** the same tests with the trial fixes, after I made the one for case 4 smaller. The result comes with the next commit of this file. The four cases themselves don't depend on it.
+- **The same with the trial fixes:** 303 passed and none failed (rescan, earlier rows, units and cache).
 - **Not run:** a real model, the desktop app and the whole test suite.
