@@ -8,11 +8,12 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+use super::asked::is_asked_before;
 use super::checkers::{is_a_message, is_a_public_key, throws_for_a_signature};
 use super::helpers::Checks;
 use super::made::{calls_in, given, regex, root_of, values, As, Call, Given};
 use super::origin::{covers, is_a_setting, is_known, is_loud};
-use super::settings::{is_asked_before, read_by_name, SETTINGS};
+use super::settings::{read_by_name, SETTINGS};
 use super::source::{parts, words, Function, Source};
 
 /// Names and functions that stand for one another are followed so far.

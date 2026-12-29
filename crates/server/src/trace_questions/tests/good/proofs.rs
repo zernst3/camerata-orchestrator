@@ -132,7 +132,7 @@ pub(super) fn signatures() -> Vec<Good> {
                 with(
                     signed("a shared key that a file two steps away asks for", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
                     "src/sign.ts",
-                    "import { log } from '@/log';\nexport function checkSignature(req) {\n  log('asked');\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+                    "import {\n  log,\n} from '@/log';\nexport function checkSignature(req) {\n  log('asked');\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
                 ),
                 "src/log.ts",
                 "require('./env');\nexport const log = (line) => console.log(line);\n",
@@ -142,6 +142,33 @@ pub(super) fn signatures() -> Vec<Good> {
         ),
         "tsconfig.json",
         "{ \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@/*\": [\"src/*\"] } } }",
+        ),
+        with(
+            with(
+                signed("a shared key with a schema that has a name", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
+                "src/sign.ts",
+                "import { env } from './env';\nconst name = env.NAME;\nexport function checkSignature(req) {\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+            ),
+            "src/env.ts",
+            "const schema = z.object({\n  NAME: z.string(),\n  HOOK_SECRET: z.string().min(9),\n});\nexport const env = schema.parse(process.env);\n",
+        ),
+        with(
+            with(
+                signed("a shared key with an answer that is looked at", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
+                "src/sign.ts",
+                "import './env';\nexport function checkSignature(req) {\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+            ),
+            "src/env.ts",
+            "const schema = z.object({ HOOK_SECRET: z.string().nonempty() });\nconst env = schema.safeParse(process.env);\nif (!env.success) {\n  throw new Error('not set');\n}\n",
+        ),
+        with(
+            with(
+                signed("a shared key with settings of a package", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
+                "src/sign.ts",
+                "import { env } from './env';\nenv.load();\nexport function checkSignature(req) {\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+            ),
+            "src/env.ts",
+            "export const env = createEnv({\n  server: { HOOK_SECRET: z.string().min(1) },\n  runtimeEnv: process.env,\n});\n",
         ),
         with(
             signed(
