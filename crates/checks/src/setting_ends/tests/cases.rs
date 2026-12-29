@@ -3,9 +3,9 @@
 //! say. What is known to be wrong stands under "Wrong today", with what is true.
 
 use super::{compared, lines, owned, view};
-use crate::ends_shared::{assert_apps, assert_rows, spot};
+use crate::ends_shared::{assert_apps, assert_rows, spot, word_for};
 use crate::setting_ends::example_file::is_example;
-use crate::setting_ends::form::{Ends, Kind, Near, Need};
+use crate::setting_ends::form::{Ends, Kind};
 use crate::setting_ends::names::near;
 use crate::setting_ends::read;
 
@@ -26,11 +26,8 @@ fn listed(all: Vec<String>) -> String {
 fn in_code(code: &str) -> String {
     let ends = ends(&[("src/a.ts", code)]);
     let reads = ends.reads.iter().map(|read| {
-        let sign = match read.need {
-            Need::Needed => "",
-            Need::CanDoWithout => "?",
-            Need::Given => "!",
-        };
+        let signs = [("Needed", ""), ("CanDoWithout", "?"), ("Given", "!")];
+        let sign = word_for(read.need, &signs);
         format!("{}{sign}", read.name.as_str())
     });
     let sets = ends
@@ -68,12 +65,8 @@ fn names_that_are_nearly_one() {
     assert_rows(include_str!("cases/names.txt"), |names| {
         let (a, b) = names.split_once(' ').expect("two names");
         assert_eq!(near(a, b), near(b, a), "{names}");
-        let near = match near(a, b) {
-            Some(Near::Spelling) => "spelling",
-            Some(Near::Similar) => "similar",
-            None => "-",
-        };
-        near.to_string()
+        let words = [("Spelling", "spelling"), ("Similar", "similar")];
+        near(a, b).map_or("-".to_string(), |near| word_for(near, &words))
     });
 }
 

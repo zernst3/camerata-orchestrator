@@ -6,9 +6,15 @@ use std::fmt::Display;
 
 use super::{repo, Seen};
 use crate::client_server::Place;
-use crate::ends_shared::{assert_apps, assert_rows, made_up_apps};
-use crate::message_ends::compare::{Kind, Like, Outcome, Reason, Silence};
+use crate::ends_shared::{assert_apps, assert_rows, made_up_apps, word_for};
+use crate::message_ends::compare::{Like, Outcome, Reason};
 use crate::message_ends::form::{End, OtherEnd, Side};
+
+/// Why nothing is said of an end.
+const SILENT: [(&str, &str); 2] = [
+    ("TheLibrary", "of the library"),
+    ("SameHandler", "an old name"),
+];
 
 /// The start of a reason, enough to tell which one it is.
 fn start(reason: &str) -> String {
@@ -53,16 +59,18 @@ fn in_short(files: &[(&str, &str)]) -> String {
     };
     let differs = |of: usize| {
         let one = &found.differences[of];
-        let mut said = match one.kind {
-            Kind::NobodyReceives => "nobody receives it".to_string(),
-            Kind::NobodySends => "nobody sends it".to_string(),
-        };
+        let kinds = [
+            ("NobodyReceives", "nobody receives it"),
+            ("NobodySends", "nobody sends it"),
+        ];
+        let mut said = word_for(one.kind, &kinds);
         if let Some(alike) = &one.alike {
-            let why = match alike.why {
-                Like::SameSide => "on the same side",
-                Like::Spelling => "nearly the name of",
-                Like::NotStarted => "not started",
-            };
+            let whys = [
+                ("SameSide", "on the same side"),
+                ("Spelling", "nearly the name of"),
+                ("NotStarted", "not started"),
+            ];
+            let why = word_for(alike.why, &whys);
             said += &format!(", {why} {}", spots(&alike.ends));
         }
         let texts = [("told in", &one.told), ("text in", &one.beside)];
@@ -75,8 +83,7 @@ fn in_short(files: &[(&str, &str)]) -> String {
     };
     let became = |end: &End, outcome: &Outcome| match outcome {
         Outcome::Met => "met".to_string(),
-        Outcome::Silent(Silence::TheLibrary) => "of the library".to_string(),
-        Outcome::Silent(Silence::SameHandler) => "an old name".to_string(),
+        Outcome::Silent(why) => word_for(why, &SILENT),
         Outcome::Differs(of) => differs(*of),
         Outcome::NotCompared(Reason::NotRead { place, why, .. }) => {
             format!("can't tell, {} ({})", start(why), at(place))
@@ -130,8 +137,9 @@ fn in_a_row(files: &[(&str, &str)]) -> String {
     };
     let became = |at: usize, outcome: &Outcome| match outcome {
         Outcome::Met => String::new(),
-        Outcome::Silent(Silence::TheLibrary) => " of the library".to_string(),
-        Outcome::Silent(Silence::SameHandler) => " old".to_string(),
+        Outcome::Silent(why) => {
+            format!(" {}", word_for(why, &SILENT).replace("an old name", "old"))
+        }
         Outcome::Differs(of) => match &found.differences[*of].alike {
             Some(alike) if alike.why == Like::Spelling => {
                 format!(" alone ~{}", name(alike.ends[0]))
