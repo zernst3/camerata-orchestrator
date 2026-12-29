@@ -75,19 +75,6 @@ async fn each_row_of_a_question_keeps_the_limits_of_its_own_rule() {
 }
 
 #[tokio::test]
-async fn a_row_the_answer_is_not_about_stays_open() {
-    let other = "export const log = (event) => console.log(event);\n";
-    let files: Files<'_> = &[FILES[0], FILES[1], ("src/log.ts", other)];
-    let mut second = open_row();
-    second.path = "src/log.ts".to_string();
-    let answer = fault(&[unsafe_one("1-shop/web/again.ts")], "high");
-    let after = run(files, vec![open_row(), second.clone()], says(&[answer])).await;
-    assert_eq!(after.lines.len(), 1);
-    assert_eq!(after.findings[0].severity, "high");
-    assert_eq!(after.findings[1], second);
-}
-
-#[tokio::test]
 async fn a_row_that_another_source_reported_without_a_doubt_is_never_no_fault() {
     let files: Files<'_> = &[(JOB, JOB_CODE), ("web/finish.ts", SAFE_CODE)];
     let mut row = open_row();

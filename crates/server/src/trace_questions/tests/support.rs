@@ -182,6 +182,11 @@ impl After {
             .expect("nothing settled")
     }
 
+    /// What is noted at the row that was thrown out.
+    pub fn traced_away(&self) -> Traced {
+        Traced::of(&self.discarded[0]).expect("a record")
+    }
+
     pub fn traced(&self) -> &Traced {
         self.lines[0].rows[0].traced.as_ref().expect("settled")
     }

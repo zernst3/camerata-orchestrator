@@ -23,6 +23,7 @@ pub mod answers;
 pub(crate) mod apply;
 mod column_changes;
 mod columns;
+mod definitions;
 pub(crate) mod in_scan;
 pub mod judge;
 mod origin;
@@ -37,6 +38,7 @@ mod source;
 pub mod suppliers;
 #[cfg(test)]
 mod tests;
+mod ties;
 mod wording;
 
 use std::collections::HashMap;

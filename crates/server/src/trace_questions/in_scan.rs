@@ -288,12 +288,9 @@ fn settle_rows(
                     if let (Some(other), true, true) = (same_as, is_fault, super::is_a_lead(f)) {
                         reported.push((lines.len(), rows.len(), row, other, settled));
                     } else {
-                        let repo = judge.code.iter().find(|c| c.repo == f.repo);
-                        let path = repo.map_or_else(|| f.path.clone(), |c| c.in_room(&f.path));
-                        let of = in_scan.corpus;
+                        let (code, of) = (judge.code, in_scan.corpus);
                         let open = (question.open.as_str(), disagrees.unwrap_or_default());
-                        if let Applied::Left(why) = apply::apply(f, &path, open, settled, judge, of)
-                        {
+                        if let Applied::Left(why) = apply::apply(f, open, settled, code, of) {
                             line.left = Some(why.to_string());
                         }
                         after(&mut line, f);

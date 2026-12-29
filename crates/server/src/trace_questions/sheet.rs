@@ -139,6 +139,7 @@ pub fn sheet(
                 row: Row {
                     path,
                     line: f.line.max(1),
+                    place: number(row_at + 1),
                     severity: f.severity.clone(),
                     is_lead,
                     others: beside.iter().map(|(n, _)| *n).collect(),

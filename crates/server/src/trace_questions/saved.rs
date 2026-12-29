@@ -242,6 +242,12 @@ impl SavedQuestion {
                 "   {} {}:{} {}: {} -> {now}\n",
                 row.repo, row.path, row.line, row.rule, row.before
             ));
+            if let Some(tie) = row.traced.as_ref().and_then(|t| t.tied_by.as_ref()) {
+                out.push_str(&format!(
+                    "      tied to the answer at {}:{}: {}\n",
+                    tie.path, tie.line, tie.quote
+                ));
+            }
             if let Some(why) = &row.left {
                 out.push_str(&format!("      still open: {}\n", one_line(why)));
             }
@@ -275,6 +281,12 @@ fn answer_of(traced: &Traced) -> String {
         Outcome::CannotTell => "the code doesn't tell",
     };
     out.push_str(&format!("   answer: {answer}: {}\n", traced.why));
+    for at in &traced.shown_by {
+        out.push_str(&format!(
+            "   the code that decides it: {} {}:{}: {}\n",
+            at.repo, at.path, at.line, at.quote
+        ));
+    }
     if let Some(lowered) = &traced.lowered {
         out.push_str(&format!(
             "   rated lower: \"{}\" can't happen, by {} {}:{}: {}\n",

@@ -136,6 +136,36 @@ pub struct NotThrough {
     pub why: String,
 }
 
+/// How a place whose file does not have the name the answer followed belongs to the answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Tie {
+    /// The number of the place.
+    pub place: u32,
+    /// The name that stands at both ends, in the spelling of the place's file.
+    pub name: String,
+    /// Where it stands in the file of the place.
+    pub line: usize,
+    #[serde(default)]
+    pub quote: String,
+    /// Where it stands in the code the answer is about, when the answer quotes no such line yet.
+    #[serde(default)]
+    pub to: Option<Quoted>,
+    #[serde(default)]
+    pub how: String,
+}
+
+/// What a question asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asks {
+    /// What a function does. Its definition answers that, whoever calls it.
+    Code,
+    /// Where a value comes from.
+    #[default]
+    #[serde(other)]
+    Value,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum YesNo {
@@ -206,6 +236,14 @@ pub struct Answer {
     /// The places of the question it is about. Empty is all that have no answer of their own.
     #[serde(default)]
     pub places: Vec<u32>,
+    #[serde(default)]
+    pub asks: Asks,
+    /// For a question about what code does: the functions that show it.
+    #[serde(default)]
+    pub shown_by: Vec<Quoted>,
+    /// For the places in files that do not have the first name of `reached_by`.
+    #[serde(default)]
+    pub ties: Vec<Tie>,
     /// The value that was followed.
     #[serde(default)]
     pub value: String,
@@ -241,6 +279,17 @@ pub struct Answer {
     pub same_as: Option<u32>,
     #[serde(default)]
     pub disagrees: Vec<Disagrees>,
+}
+
+impl Answer {
+    /// The code the answer rests on: the suppliers with what stands in between, and the functions.
+    pub fn quoted(&self) -> impl Iterator<Item = &Quoted> {
+        let suppliers = self.suppliers.iter().flat_map(|s| {
+            let between = s.between.iter().map(|b| &b.at);
+            std::iter::once(&s.at).chain(between)
+        });
+        suppliers.chain(&self.shown_by)
+    }
 }
 
 /// More places than this no question has numbers for.

@@ -11,10 +11,10 @@
 //! A row that only asks (a lead) and turns out to be a problem gets words of its own, or gives what
 //! was found to the row that already reports it ([`already_reported`]).
 
-use super::answers::{BarrierKind, Verdict};
-use super::judge::{rank, Judge, Settled};
+use super::answers::{Asks, BarrierKind, Quoted, Verdict};
+use super::judge::{rank, Settled};
 use super::record::{
-    Between, Check, CheckAnswer, Disagrees, Lowered, Outcome, RuledOut, SuppliedAt, Traced,
+    Between, Check, CheckAnswer, CodeAt, Disagrees, Lowered, Outcome, SuppliedAt, TiedBy, Traced,
 };
 use crate::ai_audit::agent_finder::reply::{
     FINDER_SURE_CAPTURE, FINDER_SURE_TWIN_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
@@ -32,21 +32,17 @@ pub enum Applied {
     Left(&'static str),
 }
 
-/// Put what was settled onto one row. `path` is the row's file in the agent's room.
+/// Put what was settled onto one row.
 pub(crate) fn apply(
     f: &mut Finding,
-    path: &str,
     (question, disagrees_with): (&str, Vec<Disagrees>),
     settled: &Settled,
-    judge: &Judge<'_>,
+    code: &[RepoCode],
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Applied {
     let answer = &settled.answer;
-    if !answer.reached_by.is_empty() && !judge.is_about(path, &answer.reached_by) {
-        return Applied::Left("its file does not have the name the answer followed");
-    }
     let before = f.severity.clone();
-    let mut traced = record_of(question, settled, &before, judge.code);
+    let mut traced = record_of(question, settled, &before, code);
     traced.disagrees_with = disagrees_with;
     let is_lead = super::is_a_lead(f);
     match answer.answer {
@@ -77,7 +73,7 @@ pub(crate) fn apply(
                 .rating
                 .as_ref()
                 .filter(|_| is_proven)
-                .map(|rating| lowered_by(rating, judge.code));
+                .map(|rating| lowered_by(rating, code));
             if !is_lead {
                 traced.text_before = super::wording::settle(f, question, answer, is_proven);
             }
@@ -230,6 +226,19 @@ fn record_of(question: &str, settled: &Settled, before: &str, code: &[RepoCode])
     };
     // Code stays as it is written, on one line and without a secret.
     let code_line = |quote: &str| crate::two_ends::own_words(&crate::name_links::cut(quote, 300));
+    let quoted = |all: &[Quoted]| -> Vec<CodeAt> {
+        let all = all.iter().map(|at| {
+            let (repo, path) = own(&at.path);
+            CodeAt {
+                repo,
+                path,
+                line: at.line,
+                quote: code_line(&at.quote),
+            }
+        });
+        all.collect()
+    };
+    let asks_code = answer.asks == Asks::Code;
     let suppliers = answer.suppliers.iter().map(|s| {
         let (repo, path) = own(&s.at.path);
         SuppliedAt {
@@ -295,23 +304,18 @@ fn record_of(question: &str, settled: &Settled, before: &str, code: &[RepoCode])
                 })
                 .collect(),
         }),
+        shown_by: quoted(if asks_code { &answer.shown_by } else { &[] }),
         lowered: None,
-        ruled_out: settled
-            .ruled_out
-            .iter()
-            .map(|at| {
-                let (repo, path) = own(&at.path);
-                RuledOut {
-                    repo,
-                    path,
-                    line: at.line,
-                    quote: code_line(&at.quote),
-                }
-            })
-            .collect(),
+        ruled_out: quoted(&settled.ruled_out),
         keeps_rating: None,
         text_before: None,
         disagrees_with: Vec::new(),
+        tied_by: settled.tie.as_ref().map(|(path, tie)| TiedBy {
+            how: words(&tie.how),
+            path: own(path).1,
+            line: tie.line,
+            quote: code_line(&tie.quote),
+        }),
     }
 }
 
@@ -367,7 +371,21 @@ fn came_from(traced: &Traced, repo: &str) -> String {
         named.push(format!("{more} more places"));
     }
     if named.is_empty() {
-        return String::new();
+        let shown = traced.shown_by.iter().take(MOST_NAMED).map(|at| {
+            let of = match at.repo == repo || at.repo.is_empty() {
+                true => String::new(),
+                false => format!(" in {}", at.repo),
+            };
+            format!("{}:{}{of}", at.path, at.line)
+        });
+        let shown: Vec<String> = shown.collect();
+        return match shown.is_empty() {
+            true => String::new(),
+            false => format!(
+                "The code that decides it stands at {}.",
+                shown.join(" and ")
+            ),
+        };
     }
     format!("The value comes {}.", named.join("; "))
 }

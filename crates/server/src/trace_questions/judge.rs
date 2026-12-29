@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::answers::{
-    Answer, BarrierKind, By, From, Hop, Possible, Quoted, Supplier, Verdict, YesNo,
+    Answer, Asks, BarrierKind, By, From, Hop, Possible, Quoted, Supplier, Tie, Verdict, YesNo,
 };
 use super::columns;
 use super::source::{squeezed, Source};
@@ -29,6 +29,9 @@ pub struct Settled {
     pub nobody: bool,
     /// The code that ruled the finding out for the second reader, when one was asked.
     pub ruled_out: Vec<Quoted>,
+    /// How the place belongs to the answer when its own file does not have the name, with the path
+    /// of that file.
+    pub tie: Option<(String, Tie)>,
 }
 
 /// How a question ended after the last word of the agent.
@@ -62,6 +65,8 @@ pub struct Row {
     /// The path in the agent's room.
     pub path: String,
     pub line: usize,
+    /// Its number among the places of the question.
+    pub place: u32,
     pub severity: String,
     /// Nobody reported it as a problem yet: it is a place to look at.
     pub is_lead: bool,
@@ -98,11 +103,16 @@ struct Lacks {
 impl Judge<'_> {
     /// What the answer still lacks, in words for the agent. Empty when nothing is to be asked again.
     pub fn lacking(&self, answer: &Answer, rows: &[&Row]) -> Vec<String> {
+        let n = answer.n;
         let lacks = self.look(answer, rows);
         let all = lacks.fatal.into_iter().chain(lacks.incomplete);
         let all = all.chain(lacks.rating).chain(lacks.ask);
-        all.map(|lack| format!("question {}: {lack}", answer.n))
-            .collect()
+        let all = all.map(|lack| format!("question {n}: {lack}"));
+        let of_rows = rows.iter().filter_map(|row| {
+            let why = self.tied(answer, row).err()?;
+            Some(format!("question {n}, place {}: {why}", row.place))
+        });
+        all.chain(of_rows).collect()
     }
 
     /// What the answer settles for one row, once nobody is asked again.
@@ -118,13 +128,17 @@ impl Judge<'_> {
         };
         match why_not {
             Some(why) => Ended::Open(why.clone()),
-            None => Ended::Settled(Box::new(Settled {
-                answer: answer.clone(),
-                complete,
-                keeps_rating: lacks.rating.first().cloned(),
-                nobody: self.finds_nobody(answer),
-                ruled_out: Vec::new(),
-            })),
+            None => match self.tied(answer, row) {
+                Err(why) => Ended::Open(why),
+                Ok(tie) => Ended::Settled(Box::new(Settled {
+                    answer: answer.clone(),
+                    complete,
+                    keeps_rating: lacks.rating.first().cloned(),
+                    nobody: self.finds_nobody(answer),
+                    ruled_out: Vec::new(),
+                    tie: tie.map(|tie| (row.path.clone(), tie)),
+                })),
+            },
         }
     }
 
@@ -139,11 +153,7 @@ impl Judge<'_> {
         if answer.why.trim().is_empty() {
             lacks.fatal.push("`why` is missing".to_string());
         }
-        let quoted = answer.suppliers.iter().flat_map(|s| {
-            let between = s.between.iter().map(|b| &b.at);
-            std::iter::once(&s.at).chain(between)
-        });
-        for place in quoted {
+        for place in answer.quoted() {
             if let Err(why) = self.holds(place) {
                 lacks.fatal.push(why);
             }
@@ -160,7 +170,8 @@ impl Judge<'_> {
     }
 
     fn fault(&self, answer: &Answer, rows: &[&Row], lacks: &mut Lacks) {
-        if answer.suppliers.is_empty() {
+        let shows_code = answer.asks == Asks::Code && !answer.shown_by.is_empty();
+        if answer.suppliers.is_empty() && !shows_code {
             let why = "a fault needs at least one place in `suppliers` that puts the value in";
             lacks.fatal.push(why.to_string());
         }
@@ -175,11 +186,14 @@ impl Judge<'_> {
                     self.ask_for_the_rating(answer, rows, lacks);
                     return;
                 }
-                lacks.incomplete.extend(self.may_be_lower(answer, rows));
-                lacks
-                    .incomplete
-                    .extend(columns::lacking(self, answer, rows));
-                self.left_out(answer, rows, lacks);
+                if answer.asks == Asks::Code {
+                    lacks.incomplete.extend(self.not_defined(answer, rows));
+                } else {
+                    lacks.incomplete.extend(self.may_be_lower(answer, rows));
+                    let columns = columns::lacking(self, answer, rows);
+                    lacks.incomplete.extend(columns);
+                    self.left_out(answer, rows, lacks);
+                }
                 // Nobody rated a lead by a rule.
                 for row in lower.iter().filter(|row| !row.is_lead) {
                     let given = answer.severity.as_deref().unwrap_or_default().trim();
@@ -209,6 +223,10 @@ impl Judge<'_> {
     }
 
     fn no_fault(&self, answer: &Answer, rows: &[&Row], lacks: &mut Lacks) {
+        if answer.asks == Asks::Code {
+            lacks.fatal.extend(self.not_defined(answer, rows));
+            return;
+        }
         if answer.suppliers.is_empty() {
             let why =
                 "no fault needs every place that supplies the value in `suppliers`; when the \
@@ -489,7 +507,7 @@ impl Judge<'_> {
 
     /// Whether the row at `path` is about the value the answer followed: its file has the first
     /// name of the way back.
-    pub fn is_about(&self, path: &str, hops: &[Hop]) -> bool {
+    pub(super) fn is_about(&self, path: &str, hops: &[Hop]) -> bool {
         hops.first()
             .is_some_and(|first| self.suppliers.has_name(path, first))
     }

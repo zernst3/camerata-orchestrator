@@ -25,13 +25,14 @@ struct Row {
     text: String,
 }
 
+/// The letters of a name without case and signs: `orderNumber` and `order_number` are one.
 pub(super) fn plain(text: &str) -> String {
     let letters = text.chars().filter(|c| c.is_alphanumeric());
     letters.flat_map(char::to_lowercase).collect()
 }
 
 /// The names such as `orderNumber` and `order_number` in a text, each without case and signs.
-fn names(text: &str) -> BTreeSet<String> {
+pub(super) fn names(text: &str) -> BTreeSet<String> {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|word| {
             let inner = word.trim_matches('_');

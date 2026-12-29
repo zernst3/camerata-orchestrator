@@ -47,6 +47,15 @@ pub struct Between {
     pub quote: String,
 }
 
+/// Why an answer holds for a place whose file does not have the name that was followed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TiedBy {
+    pub how: String,
+    pub path: String,
+    pub line: usize,
+    pub quote: String,
+}
+
 /// One possible outcome of the check a person makes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckAnswer {
@@ -77,9 +86,9 @@ pub struct Disagrees {
     pub why: String,
 }
 
-/// Code that a second reader names against the finding.
+/// Code that an answer names, as it stands there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RuledOut {
+pub struct CodeAt {
     pub repo: String,
     pub path: String,
     pub line: usize,
@@ -121,9 +130,12 @@ pub struct Traced {
     pub severity_before: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lowered: Option<Lowered>,
+    /// The functions a question about what code does was answered from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown_by: Vec<CodeAt>,
     /// The code that rules the finding out for a second reader, who did not see the first answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ruled_out: Vec<RuledOut>,
+    pub ruled_out: Vec<CodeAt>,
     /// The answer gave a lower rating without the proof for it, and why the old one stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeps_rating: Option<String>,
@@ -134,6 +146,8 @@ pub struct Traced {
     pub check: Option<Check>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disagrees_with: Vec<Disagrees>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tied_by: Option<TiedBy>,
 }
 
 impl Traced {
