@@ -119,6 +119,9 @@ struct File<'t> {
     stars: Vec<String>,
 }
 
+/// The file of a node, and where it starts.
+type Start = (usize, usize);
+
 struct Walk<'t> {
     repo: &'t str,
     /// All files, also those that are not looked at.
@@ -145,7 +148,7 @@ struct Walk<'t> {
     /// The parts that were read, by file.
     read: Vec<Vec<(usize, usize)>>,
     /// The calls of helpers that were passed on the way to a call further out.
-    passed: RefCell<HashMap<(usize, usize), Vec<(usize, usize)>>>,
+    passed: RefCell<HashMap<Start, Vec<Start>>>,
     /// The constants a name was read from, by their file and their first and last byte.
     constants: BTreeMap<(usize, usize, usize), Constant>,
 }

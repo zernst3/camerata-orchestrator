@@ -61,7 +61,7 @@ A difference needs two things: no "not read" may hide the other end, and the sam
 
 **Not compared, with the reason:** a name that also stands in another text; everything a library could serve when a use of one of its packages isn't followed (`class Mail extends bullmq.Worker`, `WorkerPro`, a class with `@Processor` that has no `process` of its own); a name built at run time that could fit; a name that a helper gets from its callers, when an unread file, a skipped folder or another repository mentions the helper; the same for the connection itself; a message on one of several channels that are handed to one function or class, because only its callers know which goes where; the other side has no end in the code at all; the client goes somewhere the reader can't follow; the processor is a file path that can't be found; database changes in Supabase Realtime (the database sends them, and its list of tables can be changed in the console); an Inngest function that also runs on a schedule or is started directly by another one; an Inngest event whose first word (`stripe/`) no sender in the code uses, because a webhook set up at Inngest may send it; a file that wasn't given; a limit. With several servers on one road, a name must be missing on all of them.
 
-**Only a note:** Pusher, plain web sockets, Bull and server-sent events have no reader. Where the code uses them, the results say that their messages are not read. This list decides no result.
+**Only a note:** Pusher, Bull and server-sent events have no reader. Where the code uses them, the results say that their messages are not read. This list decides no result.
 
 **What a person reads:** the rows, and one line for each cause of "can't tell", never one for each message: the cause, its file, the number of messages behind it and the places. Two differences that look like each other's other half are one row. `notes()` gives the causes and `Comparison::rows()` the number of rows. A note is never a row.
 
@@ -120,8 +120,9 @@ From 2026-12-29 on this check is measured on real open source apps and repaired 
 | 1, connections and names | 10 | 22 | 7 | 2 | 13 | 0 of 14 | 0 | 15 on 5 apps, the other 5 use what isn't read yet |
 | 2, fields inside a message (Socket.IO) | the 5 with Socket.IO | 14 | 14 | 0 | 0 | 0 of 6 | 0 | 20 on 5 apps |
 | 3, Celery tasks | the 4 with Celery | 5 | 5 | 0 | 0 | 0 of 2 | 0 | 4 on 4 apps |
+| 4, plain web sockets | 10 | 28 | 26 | 1 | 1 | 0 of 15 | 0 | 16 on 10 apps |
 
-Rounds 1 and 2 also report 7 places in the unchanged apps. Each was checked by hand and is a real fault of the app: a message that only one end has left, a field that no sender gives, an object where a list is needed.
+From round 1 on the check also reports 7 places in the unchanged apps. Each was checked by hand and is a real fault of the app: a message that only one end has left, a field that no sender gives, an object where a list is needed.
 
 **Why connections came before fields.** In round 0 nearly every open end hung on a connection that wasn't followed. A field can only be compared for two ends that met, so fields would have found nothing. The 13 faults still without a word are in fields, in Celery, in plain web sockets and in window events.
 
@@ -146,6 +147,15 @@ Rounds 1 and 2 also report 7 places in the unchanged apps. Each was checked by h
 Everything else gets one of two lines: a sender leaves the field out and the code goes on without it, or the code doesn't show whether it is sent. A field whose use depends on another field of the same message (`if (msg.kind === "a")`) is no fault when some sender gives it.
 
 **Celery (round 3).** Each function with `@app.task` or `@shared_task` is a receiver. `.delay`, `.apply_async`, `.s`, `.si`, `signature`, `send_task` and the entries of a schedule are senders. A difference is a name that no task has, a value that is missing, one too many, or one given by a name the function doesn't take. A task that nobody starts is right: a schedule in a database or a person may start it. A start of which the code doesn't show the task gets one line. Two more apps that nobody had looked at (267 pairs) have no false report. RQ, Dramatiq, Huey, arq, Kafka and RabbitMQ in Python are named as not read.
+
+**Plain web sockets (round 4).** Without a library the name of a message is one of its fields: `type`, `event`, `action`, `op`, `kind`, `cmd` and a few more. A sender is `socket.send(JSON.stringify({ type: "paid", ... }))`, or `send_json` in FastAPI, Starlette, aiohttp, Channels, Tornado and `websockets`. A receiver is a branch on that field: `switch`, `if`, `match`, a list, a table of handlers. Both are followed through helpers, and in Python through a queue (`put_nowait` here, `get` there). Fields are compared for each name on its own. What it says and what it doesn't:
+
+1. A name without its other end, and a field that is missing or has another name, are differences as with Socket.IO.
+2. Messages without such a field aren't compared. One line names their files.
+3. An app can have connections to several programs. When the other side of a file has none of its names, the code doesn't show the program at the other end, and one line says so.
+4. A connection that code out of sight may use stays open, but only that one and not every connection of the app.
+
+The fault that is "can't tell" is a renamed branch where the page also hands unknown names on. The one without a word is a window event, which comes next. The other practice apps carry no planted faults. In the 20 of them that have messages the check reports two differences, both real: events that this version of the library no longer gives to a socket.
 
 ## For the owner
 

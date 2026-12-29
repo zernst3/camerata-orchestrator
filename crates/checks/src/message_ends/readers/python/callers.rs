@@ -264,7 +264,7 @@ impl<'t> Walk<'t> {
         let queue = self.queue_of(at, value)?;
         let mut found = Vec::new();
         let mut complete = true;
-        for (at, file) in self.files.iter().enumerate() {
+        for (other, file) in self.files.iter().enumerate() {
             for node in file.names.get(queue).into_iter().flatten() {
                 let object = match file.up(*node) {
                     Some(up) if up.child_by_field_name("attribute") == Some(*node) => up,
@@ -277,23 +277,40 @@ impl<'t> Walk<'t> {
                     continue;
                 };
                 let key = method.child_by_field_name("attribute");
-                let put = file.up(method).filter(|call| call.kind() == "call");
                 let is_put = matches!(
                     key.map(|key| file.text(key)),
-                    Some("put" | "put_nowait" | "append" | "appendleft")
+                    Some("put" | "put_nowait" | "append" | "appendleft" | "extend")
                 );
-                let Some(put) = put.filter(|_| is_put) else {
+                if !is_put {
                     continue;
-                };
-                match Arguments::of(file, put).plain.first() {
-                    Some(item) if item.kind() == "tuple" => {
-                        found.push((at, put, named_children(*item)));
+                }
+                // Another file may have another queue of this name, or fill this one.
+                let put = self.put_into(other, method).filter(|_| other == at);
+                match put {
+                    Some((put, item)) if item.kind() == "tuple" => {
+                        found.push((at, put, named_children(item)));
                     }
                     _ => complete = false,
                 }
             }
         }
         (!found.is_empty()).then_some((found, complete))
+    }
+
+    /// The call that puts something into a queue, and what: `queue.put(item)`, and
+    /// `loop.call_soon_threadsafe(queue.put_nowait, item)`.
+    fn put_into(&self, at: usize, method: Node<'t>) -> Option<(Node<'t>, Node<'t>)> {
+        let file = &self.files[at];
+        let up = file.up(method)?;
+        if up.kind() == "call" {
+            return Some((up, *Arguments::of(file, up).plain.first()?));
+        }
+        let call = file.up(up).filter(|call| call.kind() == "call")?;
+        let function = call.child_by_field_name("function")?;
+        let name = file.text(function.child_by_field_name("attribute")?);
+        let plain = Arguments::of(file, call).plain;
+        let is_it = matches!(name, "call_soon_threadsafe" | "call_soon");
+        (is_it && plain.first() == Some(&method)).then_some((call, *plain.get(1)?))
     }
 
     /// `messages` of `await self.messages.get()`.

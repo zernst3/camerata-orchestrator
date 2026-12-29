@@ -12,6 +12,8 @@ use crate::message_ends::readers::web_socket::{no_name, NOT_COMPARED, TO_APP, TO
 
 /// Names for names, helpers around helpers.
 const MAX_DEPTH: usize = 5;
+/// The messages of one place that sends.
+const MAX_MESSAGES: usize = 500;
 /// How often the files are looked for that call what was found.
 const MAX_ROUNDS: usize = 3;
 const SEES_EVERY: &str = "a function that sees every message may handle it";
@@ -265,7 +267,7 @@ impl<'t> Walk<'t> {
             let values = all.filter_map(|name| {
                 let up = file.up(*name).filter(|up| up.kind() == "attribute")?;
                 let of = file.up(up).filter(|of| of.kind() == "assignment")?;
-                (of.child_by_field_name("left") == Some(up)).then(|| of)?;
+                (of.child_by_field_name("left") == Some(up)).then_some(of)?;
                 of.child_by_field_name("right")
             });
             let mut found = values.filter_map(|value| match value.kind() {
@@ -373,6 +375,15 @@ impl<'t> Walk<'t> {
                 return;
             }
         }
+        // Several ways lead to the same message.
+        let mut known = HashSet::new();
+        messages.retain(|message| {
+            let start = |(at, node): In<'t>| (at, node.start_byte());
+            known.insert(match message.object {
+                Some(object) => (Some(start(object)), message.by.map(start)),
+                None => (None, self.is_text(message.whole).then_some((0, 0))),
+            })
+        });
         let (end, proven) = self.end_of(at, object);
         let road = match end {
             At::App => TO_SERVER,
@@ -400,10 +411,10 @@ impl<'t> Walk<'t> {
             }
             for (key, name, by) in names {
                 let by = by.or(message.by);
-                let shape = self.shape(message.whole, by, MAX_DEPTH);
+                let shape = self.shape(message.whole, by, fields::MAX_DEPTH);
                 // The names of others hold it, or it is filled on the way.
                 let shape = match shape {
-                    Shape::Unknown => self.shape(object, by, MAX_DEPTH),
+                    Shape::Unknown => self.shape(object, by, fields::MAX_DEPTH),
                     shape => shape,
                 };
                 let channel = key.map_or_else(Pattern::open, Pattern::text);
@@ -431,6 +442,13 @@ impl<'t> Walk<'t> {
             whole: (at, node),
             by,
         };
+        // Each helper on the way can multiply them. The last one says that there are more.
+        if found.len() >= MAX_MESSAGES {
+            if found.len() == MAX_MESSAGES {
+                found.push(not_shown);
+            }
+            return;
+        }
         let Some(left) = left.checked_sub(1) else {
             return found.push(not_shown);
         };
@@ -560,7 +578,7 @@ impl<'t> Walk<'t> {
             }
         }
         if found.is_empty() {
-            let is_open = match self.shape(message.whole, message.by, MAX_DEPTH) {
+            let is_open = match self.shape(message.whole, message.by, fields::MAX_DEPTH) {
                 Shape::Fields(fields) => {
                     fields.open || KEYS.iter().any(|key| fields.all.contains_key(*key))
                 }

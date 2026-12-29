@@ -225,3 +225,115 @@ fn a_python_server_that_does_not_show_its_messages() {
     assert_eq!(seen.differences(), Vec::<String>::new());
     assert!(!seen.notes().is_empty());
 }
+
+/// A server that puts its messages into a queue, and one place that sends them.
+fn queued(put: &str, send: &str) -> String {
+    format!(
+        "from fastapi import FastAPI, WebSocket\nimport asyncio\napp = FastAPI()\nclass Hub:\n    def __init__(self, loop):\n        self.loop = loop\n        self.waiting = asyncio.Queue()\n        self.sockets = {{}}\n    def tell(self, kind, data, who=None):\n        {put}\n    async def pump(self):\n        while True:\n            item = await self.waiting.get()\n            await self.pass_on(*item)\n    async def pass_on(self, kind, data, who=None):\n        message = {{\"type\": kind, \"data\": data}}\n        for ws in self.sockets.values():\n            {send}\n    def paid(self):\n        self.tell(\"paid\", {{\"orderId\": 1}})\n    def sent(self):\n        self.tell(\"sent\", {{\"at\": 1}})\nasync def quiet(function, message):\n    try:\n        await function(message)\n    except RuntimeError:\n        pass\n"
+    )
+}
+
+#[test]
+fn messages_that_wait_in_a_queue_of_python() {
+    let page = TAKES
+        .replace("msg.orderId", "msg.data.orderId")
+        .replace("msg.at", "msg.data.at");
+    for (put, send) in [
+        (
+            "self.waiting.put_nowait((kind, data, who))",
+            "await ws.send_json(message)",
+        ),
+        (
+            "self.loop.call_soon_threadsafe(self.waiting.put_nowait, (kind, data, who))",
+            "await quiet(ws.send_json, message)",
+        ),
+    ] {
+        let server = queued(put, send);
+        println!("{server}");
+        right(&python(&server, &page));
+        // Another name, and another field, far from where it is sent.
+        let line = wrong(&python(
+            &server.replace("\"sent\"", "\"shipped\""),
+            &page.replace(
+                "    case \"sent\":\n      note(msg.data.at);\n      break;\n",
+                "",
+            ),
+        ));
+        assert!(line.contains("`shipped`"), "{line}");
+        let line = wrong(&python(
+            &server.replace("\"orderId\"", "\"order_id\""),
+            &page,
+        ));
+        assert!(line.contains("order_id"), "{line}");
+    }
+}
+
+#[test]
+fn a_queue_that_is_filled_out_of_sight_hides_nothing_and_accuses_nobody() {
+    let page = TAKES
+        .replace("msg.orderId", "msg.data.orderId")
+        .replace("msg.at", "msg.data.at");
+    let server = queued(
+        "self.waiting.put_nowait((kind, data, who))",
+        "await ws.send_json(message)",
+    );
+    let server = server.replace("self.tell(\"sent\", {\"at\": 1})", "pass");
+    // Something else puts whole items into it: one of them may be `sent`.
+    let server = format!("{server}def more(hub, item):\n    hub.waiting.put_nowait(item)\n");
+    let seen = python(&server, &page);
+    assert!(
+        seen.differences().is_empty(),
+        "{:?}",
+        seen.found.lines(&seen.lists)
+    );
+    assert_ne!(seen.notes(), Vec::<String>::new());
+}
+
+#[test]
+fn a_socket_that_stops_to_listen_receives_nothing() {
+    let stops = "function stop() {\n  socket.onopen = socket.onmessage = socket.onclose = null;\n  socket.onmessage = undefined;\n}";
+    let page = format!("{TAKES}\n{stops}");
+    right(&app(SENDS, &page));
+    wrong(&app(
+        &SENDS.replace("\"sent\"", "\"shipped\""),
+        &page.replace(
+            "    case \"sent\":\n      note(msg.at);\n      break;\n",
+            "",
+        ),
+    ));
+}
+
+#[test]
+fn a_connection_to_another_program_does_not_keep_this_one_open() {
+    let shop = format!("import {{ WebSocketServer }} from \"ws\";\nconst wss = new WebSocketServer({{ port: 1 }});\nwss.on(\"connection\", (socket) => {{\n{}\n}});\n", SENDS.replace("\"sent\"", "\"shipped\""));
+    let page = format!(
+        "const socket = new WebSocket(`ws://${{location.host}}/live`);\n{}\n",
+        TAKES.replace(
+            "    case \"sent\":\n      note(msg.at);\n      break;\n",
+            ""
+        )
+    );
+    // Markup that uses `prices` hides an end of that one, and none of the other.
+    let other = "export const prices = new WebSocket(\"wss://prices.example\");\nprices.onmessage = (event) => {\n  const msg = JSON.parse(event.data);\n  if (msg.type === \"tick\") draw(msg.price);\n};\n";
+    let unread = "<template><p @click=\"prices.send('x')\">{{ prices }}</p></template>\n";
+    let seen = repo(&[
+        ("server/live.ts", &shop),
+        ("web/live.ts", &page),
+        ("web/prices.ts", other),
+        ("web/Prices.astro.txt.hbs", unread),
+    ]);
+    let lines = seen.found.lines(&seen.lists);
+    assert_eq!(seen.differences().len(), 1, "{lines:#?}");
+}
+
+/// Two helpers with several callers each multiply the ways, and not the messages.
+#[test]
+fn a_message_that_many_ways_lead_to_counts_once() {
+    let ways = "    await one(ws, load(1))\n".repeat(12);
+    let server = format!("    await first(websocket)\n\n\nasync def first(ws):\n{ways}\n\nasync def one(ws, item):\n{}\n\nasync def two(ws, item):\n{}\n\nasync def three(ws, item):\n    await ws.send_json(item)\n", "    await two(ws, item)\n".repeat(12), "    await three(ws, item)\n".repeat(12));
+    let seen = python(&server, TAKES);
+    let sent = seen.lists.ends.iter();
+    let sent = sent.filter(|end| end.side == crate::message_ends::Side::Sends);
+    assert!(sent.count() <= 1);
+    assert_eq!(seen.differences(), Vec::<String>::new());
+}

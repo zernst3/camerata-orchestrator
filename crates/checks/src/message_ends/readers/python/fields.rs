@@ -8,7 +8,7 @@ use crate::message_ends::fields::{
 };
 
 /// Dictionaries in dictionaries, names for names, functions that give a value back.
-const MAX_DEPTH: usize = 6;
+pub(super) const MAX_DEPTH: usize = 12;
 /// Functions of the repository that a message goes on to, one after the other.
 const MAX_CALLS: usize = 4;
 /// Places looked at for one receiver. Past them the message goes on whole.
@@ -182,7 +182,10 @@ impl<'t> Walk<'t> {
                             | "info"
                             | "debug"
                     );
-                    fields.open |= !is_quiet;
+                    // `safely(socket.send_json, message)`
+                    let before = place.prev_named_sibling().map_or("", |b| file.text(b));
+                    let is_sent = before.contains(".send");
+                    fields.open |= !is_quiet && !is_sent;
                 }
                 _ => {}
             }
