@@ -8,6 +8,7 @@ mod address;
 mod callers;
 mod chain;
 mod client;
+mod clients;
 mod origin;
 mod other_places;
 mod query;
@@ -27,6 +28,7 @@ use camerata_api_types::app_database::{
 use self::address::{Addresses, Project};
 use self::chain::{chain, Chain, Link};
 use self::client::Client;
+use self::clients::Clients;
 use self::other_places::Signs;
 use self::query::Reading;
 use super::Reader;
@@ -74,9 +76,11 @@ impl Reader for SupabaseJs {
             other_places::by_text(files, &mut found);
         }
         let addresses = Addresses::read(&program, files);
+        let traced = Clients::new(&program);
         for (file, module) in program.files() {
             let asks = Asking {
                 program: &program,
+                traced: &traced,
                 module,
                 file,
                 addresses: &addresses,
@@ -104,6 +108,7 @@ fn whole_file(path: &str, reason: &str) -> NotRead {
 /// The queries of one file.
 struct Asking<'p, 's> {
     program: &'p Program<'s>,
+    traced: &'p Clients<'p, 's>,
     module: &'p Module<'s>,
     file: FileId,
     addresses: &'p Addresses,
@@ -127,7 +132,7 @@ impl<'s> Asking<'_, 's> {
                 self.member(method, *member, found);
             }
             for name in self.module.taken_as(method) {
-                for at in other_places::taken_out(self.program, self.here(*name), method) {
+                for at in other_places::taken_out(self.traced, self.here(*name), method) {
                     found
                         .queries_not_read
                         .push(self.not_read(at.node, reasons::TAKEN_OUT));
@@ -271,7 +276,7 @@ impl<'s> Asking<'_, 's> {
         let tree = &self.module.tree;
         let name = tree.is(object, "identifier").then(|| tree.text(object));
         let key = name.and_then(|name| self.module.key_of(name, object));
-        let look = || client::client(self.program, self.here(object));
+        let look = || client::client(self.traced, self.here(object));
         let Some(key) = key else {
             return look();
         };

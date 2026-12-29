@@ -4,6 +4,7 @@
 use camerata_api_types::app_database::{Hides, NotRead, Place, RepoDatabase};
 
 use super::chain::chain;
+use super::clients::Clients;
 use super::origin::{origin, package, From};
 use super::{client, reasons, STARTS};
 use crate::client_server::syntax::module::{Binding, Module};
@@ -188,7 +189,7 @@ fn is_called(line: &str, call: &str) -> bool {
 }
 
 /// The method of a client taken away from it: `const { from } = supabase`, `const ask = db.from`.
-pub(super) fn taken_out<'s>(program: &Program<'s>, at: At, method: &str) -> Vec<At> {
+pub(super) fn taken_out(program: &Clients<'_, '_>, at: At, method: &str) -> Vec<At> {
     let Some(module) = program.module(at.file) else {
         return Vec::new();
     };

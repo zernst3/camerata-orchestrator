@@ -4,6 +4,7 @@ use super::*;
 
 mod asks;
 mod clients;
+mod many_ways;
 
 const CLIENT: &str = "import { createClient } from \"@supabase/supabase-js\";
 const supabase = createClient(url, key);

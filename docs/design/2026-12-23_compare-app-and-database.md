@@ -111,3 +111,17 @@ Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent
 - **A difference of spelling alone** is held for a person's decision, as for app and server (fourth review), all of one database and one kind in one row (fifth look): wrong columns and wrong function arguments are two rows, and the row does not say that one place changes them all (last review). A decision about it is kept for exactly these queries, and a query that does something else with the name (an insert where there was a select) is another one. The database is the one that the query goes to or, when the code does not show it, each one that has the name in the other spelling.
 - **A trigger counts as it stands after the last migration** (last review): dropped or switched off it fills nothing, and when that can't be told the column stays open with the line that leaves it open. That includes a function that a script does not name, and a drop in a file outside the folder of the migrations, which may have run first or last.
 - **A confirmed difference keeps its own row**; `covered_by` links the two rows.
+
+## Measured on real apps
+
+The bar is in `docs/plans/2026-12-29_comparisons-until-usable.md`. Practice apps: eleven open source apps of eleven builders with migrations, cloned outside this repository. Apps 1 to 5 use Supabase, 6 to 9 Prisma, 10 and 11 Drizzle. In copies stand 33 planted faults of twelve kinds and 20 correct look-alikes of the same kinds, each with its expected answer written down before the first run. `cargo run --release -p camerata-checks --example ends_count -- --only app-database <folder>` counts.
+
+| Round | Faults for certain | Can't tell | Without a word | No result | False reports | "Can't tell" on the unchanged apps |
+|---|---|---|---|---|---|---|
+| 0, before any repair | 7 of 33 | 5 | 15 | 6 | 0 | 74 on nine apps, two gave no result |
+
+**Causes, most frequent first (round 0):**
+
+1. **Prisma and Drizzle are not read at all.** 15 faults in five apps went by, and no line said that nothing was compared.
+2. **Rows with a type of the live database** (`TablesInsert<"orders">`): "the code does not show all of its names", 59 times in app 1. The rule calls such queries correct.
+3. **Time.** Apps 2 and 11 took more than two minutes. The search for a client walked the same functions again on every way that led to them. Now each is looked up once: about 2 and 8 seconds, with the same answers. A test counts the look-ups.

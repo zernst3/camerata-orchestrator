@@ -4,8 +4,8 @@
 
 use camerata_api_types::app_database::DEFAULT_SCHEMA;
 
+use super::clients::{Asked, Clients};
 use crate::client_server::syntax::module::{is_class, is_function, Binding, Module, Origin, Param};
-use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Outside, Program, Value};
 use crate::client_server::text::{plain, Reader};
 
@@ -83,12 +83,16 @@ fn is_maker_of(outside: &Outside<'_>) -> bool {
 }
 
 /// The client that the expression at `at` is, if it is one.
-pub(super) fn client(program: &Program<'_>, at: At) -> Option<Client> {
-    trace(program, at, MAX_STEPS)
+pub(super) fn client(clients: &Clients<'_, '_>, at: At) -> Option<Client> {
+    trace(clients, at, MAX_STEPS)
 }
 
-fn trace<'s>(program: &Program<'s>, at: At, left: usize) -> Option<Client> {
+fn trace(program: &Clients<'_, '_>, at: At, left: usize) -> Option<Client> {
     let left = left.checked_sub(1)?;
+    program.once(Asked::Value(at, left), || traced(program, at, left))
+}
+
+fn traced<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> {
     let module = program.module(at.file)?;
     let tree = &module.tree;
     let node = module.bare(at.node);
@@ -118,7 +122,7 @@ fn trace<'s>(program: &Program<'s>, at: At, left: usize) -> Option<Client> {
     }
 }
 
-fn called<'s>(program: &Program<'s>, call: At, left: usize) -> Option<Client> {
+fn called<'s>(program: &Clients<'_, 's>, call: At, left: usize) -> Option<Client> {
     let module = program.module(call.file)?;
     let tree = &module.tree;
     let here = |node| At {
@@ -161,13 +165,13 @@ fn called<'s>(program: &Program<'s>, call: At, left: usize) -> Option<Client> {
 }
 
 /// The client that a function gives back.
-fn given_back(program: &Program<'_>, function: At, left: usize) -> Option<Client> {
+fn given_back(program: &Clients<'_, '_>, function: At, left: usize) -> Option<Client> {
     let returns = program.returns(function).into_iter();
     Client::one_of(returns.filter_map(|one| trace(program, one, left)))
 }
 
 /// A client with the schema of its options: `createClient(url, key, { db: { schema: "billing" } })`.
-fn made_with(program: &Program<'_>, module: &Module<'_>, call: At) -> Client {
+fn made_with(program: &Clients<'_, '_>, module: &Module<'_>, call: At) -> Client {
     let mut schema = Some(DEFAULT_SCHEMA.to_string());
     for argument in module.arguments(call.node) {
         let options = program.value(At {
@@ -205,7 +209,7 @@ pub(super) fn text(program: &Program<'_>, at: At) -> Option<String> {
     }
 }
 
-fn named<'s>(program: &Program<'s>, at: At, left: usize) -> Option<Client> {
+fn named<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> {
     let module = program.module(at.file)?;
     let name = module.tree.text(at.node);
     match module.binding(name, at.node) {
@@ -241,34 +245,26 @@ fn named<'s>(program: &Program<'s>, at: At, left: usize) -> Option<Client> {
 
 /// The client that a name of the file is given somewhere, when its declaration does not show it:
 /// `let client: SupabaseClient; client = createClient()`, `const [supabase] = useState(...)`.
-fn given_in(program: &Program<'_>, file: FileId, name: &str, left: usize) -> Option<Client> {
-    let module = program.module(file)?;
-    let tree = &module.tree;
-    let here = |node| At { file, node };
-    let is_name = |n: NodeId| tree.is(n, "identifier") && tree.text(n) == name;
-    let given = tree.subtree(tree.root()).filter_map(|node| {
-        let (target, value) = match tree.kind(node) {
-            "variable_declarator" => ("name", "value"),
-            "assignment_expression" | "augmented_assignment_expression" => ("left", "right"),
-            _ => return None,
-        };
-        let target = tree.child(node, target)?;
-        let is_it = is_name(target)
-            || (tree.is(target, "array_pattern")
-                && tree.children(target).next().is_some_and(is_name));
-        if !is_it {
-            return None;
-        }
-        // What makes it says more than its type.
-        let made = tree.child(node, value);
-        let made = made.and_then(|value| trace(program, here(value), left));
-        made.or_else(|| of_type(program, here(tree.child(node, "type")?), &[], left))
-    });
-    Client::one_of(given)
+fn given_in<'s>(
+    program: &Clients<'_, 's>,
+    file: FileId,
+    name: &'s str,
+    left: usize,
+) -> Option<Client> {
+    program.once(Asked::Name(file, name, left), || {
+        let names = program.names(file)?;
+        let given = names.given.get(name)?.iter().filter_map(|one| {
+            // What makes it says more than its type.
+            let here = |node| At { file, node };
+            let made = one.value.and_then(|v| trace(program, here(v), left));
+            made.or_else(|| of_type(program, here(one.typed?), &[], left))
+        });
+        Client::one_of(given)
+    })
 }
 
 /// `const { supabase } = useSession()`, `const { data: { client } } = ...`
-fn taken<'s>(program: &Program<'s>, from: At, path: &[&'s str], left: usize) -> Option<Client> {
+fn taken<'s>(program: &Clients<'_, 's>, from: At, path: &[&'s str], left: usize) -> Option<Client> {
     let left = left.checked_sub(1)?;
     let mut value = program.value(from);
     let at = match &value {
@@ -319,7 +315,7 @@ fn taken<'s>(program: &Program<'s>, from: At, path: &[&'s str], left: usize) -> 
     }
 }
 
-fn member<'s>(program: &Program<'s>, at: At, left: usize) -> Option<Client> {
+fn member<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> {
     let module = program.module(at.file)?;
     let tree = &module.tree;
     let here = |node| At {
@@ -353,7 +349,7 @@ fn member<'s>(program: &Program<'s>, at: At, left: usize) -> Option<Client> {
 
 /// A field of a class by its type: `private supabase: SupabaseClient`, also as a parameter of the
 /// constructor.
-fn field(program: &Program<'_>, class: At, key: &str, left: usize) -> Option<Client> {
+fn field(program: &Clients<'_, '_>, class: At, key: &str, left: usize) -> Option<Client> {
     let module = program.module(class.file)?;
     let tree = &module.tree;
     let nodes = tree.subtree_without(class.node, is_class);
@@ -379,7 +375,7 @@ fn field(program: &Program<'_>, class: At, key: &str, left: usize) -> Option<Cli
 
 /// A parameter by its type: `(supabase: SupabaseClient)`, `({ supabase }: Context)`.
 fn parameter<'s>(
-    program: &Program<'s>,
+    program: &Clients<'_, 's>,
     file: FileId,
     param: &Param<'s>,
     left: usize,
@@ -393,8 +389,16 @@ fn parameter<'s>(
 }
 
 /// Whether the type at `at`, or the member of it that `path` leads to, is a client.
-fn of_type(program: &Program<'_>, at: At, path: &[&str], left: usize) -> Option<Client> {
+fn of_type(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Option<Client> {
     let left = left.checked_sub(1)?;
+    let look = || type_at(program, at, path, left);
+    match path {
+        [] => program.once(Asked::Type(at, left), look),
+        _ => look(),
+    }
+}
+
+fn type_at(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Option<Client> {
     let module = program.module(at.file)?;
     let tree = &module.tree;
     let here = |node| At {
@@ -443,23 +447,8 @@ fn of_type(program: &Program<'_>, at: At, path: &[&str], left: usize) -> Option<
             }
             _ => (at.file, name),
         };
-        let declared = declared_type(program, file, name)?;
+        let node = *program.names(file)?.types.get(name)?;
+        let declared = At { file, node };
         (declared != at).then(|| of_type(program, declared, path, left))?
     })
-}
-
-/// Where the file says what a type is.
-fn declared_type(program: &Program<'_>, file: FileId, name: &str) -> Option<At> {
-    let tree = &program.module(file)?.tree;
-    let mut nodes = tree.subtree(tree.root());
-    let node = nodes.find_map(|n| {
-        let holds = match tree.kind(n) {
-            "type_alias_declaration" => "value",
-            "interface_declaration" => "body",
-            _ => return None,
-        };
-        let is_it = tree.child(n, "name").is_some_and(|c| tree.text(c) == name);
-        is_it.then(|| tree.child(n, holds)).flatten()
-    })?;
-    Some(At { file, node })
 }
