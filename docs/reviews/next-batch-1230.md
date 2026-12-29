@@ -26,6 +26,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | A text of its own for every place, and a place that the finder calls correct | Always wrong way 2 and Text per place 3. They stand on one branch and change the same lines, so they are one commit. The text per place is switched off | `f4cf8254b` and `247405ee7` | Eight, see below |
 | A tool that is only a name never goes without a word | Missing tests comparisons 3, the next round | `54e357496` | none |
 | What a check or a signature proves is followed and not read from its name | Trace open questions 5, the next round, still switched off | `eb5b70eef` | none |
+| The fixed text of a full inspection knows the passage on always wrong options | Written for this batch: a test of the train holds the exact text that the AI gets, and "Always wrong way" adds a passage to it. Without the passage the old values come back, so nothing else changed | not reviewed by another session yet | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -67,13 +68,27 @@ commits on this branch carry `[skip ci]` at their head, so CI hasn't run for it.
 
 ## What waits for an approval
 
-Looked at on December 29, 20:20 UTC.
+Looked at on December 29, 21:30 UTC.
 
 | Piece | State |
 |---|---|
-| Next rules drafts | 4 was CHANGES |
+| Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
 | Depends on a check 2 | CHANGES (`44c29087d`) |
+| Group decision stopped | 1 was CHANGES |
+| Messages | 1 was CHANGES |
 | Look up in the code | 1 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
 Navigation stays out: the owner tries it first.
+
+## For the owner
+
+1. **Next rules drafts.** Its new rule texts are patches that change nothing yet. But the four changes to the engine on
+   its branch take effect as soon as it is joined, and each moves severities. The one for point 6 narrows a decision you
+   made earlier: "without authentication" would no longer lift a plain redirect to high. The author's page says to take
+   that one out without your yes. So I joined nothing of it. Please answer the points of the table "For the owner" in
+   `docs/design/next-rules/round-3-proposals.md` on `claude/next-rules-drafts`. Then it is one more commit here.
+2. **Always wrong way has no switch of its own** as far as I can see. It changes the text that every inspection by the
+   agent finder is given, and a place that the finder calls correct with a proof gets no row. The questions on which more
+   rules should hold every place stand in `docs/reviews/always-wrong-way-2.md`. If you want to measure it first, this
+   batch has to land without it.
