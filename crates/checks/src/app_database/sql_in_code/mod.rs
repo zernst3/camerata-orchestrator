@@ -134,6 +134,13 @@ fn of_file(program: &Program<'_>, path: &str, found: &mut RepoDatabase) {
         return;
     };
     let tree = &module.tree;
+    let texts = tree.subtree(tree.root());
+    let texts = texts.filter(|n| tree.is(*n, "template_string"));
+    let with_rows = texts.filter(|n| tree.text(*n).to_ascii_lowercase().contains("with "));
+    let rows: BTreeSet<String> = with_rows
+        .filter_map(|node| text(program, At { file, node }, &mut MOST_PIECES.clone()))
+        .flat_map(|text| statement::named_rows(&text))
+        .collect();
     for call in &module.calls {
         let Some(callee) = tree.child(*call, "function") else {
             continue;
@@ -172,7 +179,12 @@ fn of_file(program: &Program<'_>, path: &str, found: &mut RepoDatabase) {
             line: lines(program, given).0,
             end_line: lines(program, given).1,
         };
-        for asked in statement::read(&written, is_part) {
+        // A piece may stand in a statement that is put together far from it.
+        let goes = match is_tag && !is_run(module, *call) {
+            true => SqlGoes::NotShown,
+            false => goes,
+        };
+        for asked in statement::read(&written, &rows, is_part) {
             let fields = |names: BTreeSet<String>| Fields {
                 names: names.into_iter().collect(),
                 all: true,
@@ -328,6 +340,25 @@ fn without_marks(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Whether a tagged text is run where it stands: `` await db.$queryRaw`...` ``,
+/// `` db.execute(sql`...`) ``.
+fn is_run(module: &Module<'_>, call: NodeId) -> bool {
+    let tree = &module.tree;
+    let callee = tree.child(call, "function");
+    let tag = callee
+        .and_then(|c| last_name(module, c))
+        .unwrap_or_default();
+    let up = tree.parent(call);
+    let outer = tree.parent(up);
+    let runs = tree.is(up, "arguments") && {
+        let of = tree
+            .child(outer, "function")
+            .and_then(|c| last_name(module, c));
+        of.is_some_and(|name| RUNS.contains(&name))
+    };
+    tag.starts_with('$') || tree.is(up, "await_expression") || runs
 }
 
 /// Whether the text goes into another one: `` sql`... ${sql`...`}` ``.

@@ -131,14 +131,28 @@ const ALWAYS_THERE: &[&str] = &[
 /// Functions with a `from` of their own: `extract(epoch from created_at)`.
 const WITH_FROM: &[&str] = &["extract", "substring", "trim", "overlay", "position"];
 
-/// What the statements of `text` ask for. `is_part`: the text goes into another statement, whose
-/// tables it does not show.
-pub(super) fn read(text: &str, is_part: bool) -> Vec<Asked> {
+/// The names that `with latest as (...)` gives its rows, anywhere in the text.
+pub(super) fn named_rows(text: &str) -> BTreeSet<String> {
+    let text = without_comments(text);
+    let mut statement = Statement {
+        all: &tokens(&text),
+        used: Vec::new(),
+        rows: BTreeSet::new(),
+        has_rows: false,
+        is_clear: true,
+    };
+    statement.named_rows();
+    statement.rows
+}
+
+/// What the statements of `text` ask for. `rows`: names that a statement around it gives to rows.
+/// `is_part`: the text goes into another statement, whose tables it does not show.
+pub(super) fn read(text: &str, rows: &BTreeSet<String>, is_part: bool) -> Vec<Asked> {
     let text = without_comments(text);
     let all = tokens(&text);
     let statements = all.split(|s| s.token == Token::Sign(';'));
     statements
-        .flat_map(|s| Statement::read(s, is_part))
+        .flat_map(|s| Statement::read(s, rows, is_part))
         .collect()
 }
 
@@ -228,12 +242,14 @@ struct Statement<'t> {
     used: Vec<Used>,
     /// Names of rows that are no table: a `WITH` query, a query in brackets, a function.
     rows: BTreeSet<String>,
+    /// Whether this statement gives such a name itself.
+    has_rows: bool,
     /// Whether every source of rows is a table that the text shows.
     is_clear: bool,
 }
 
 impl<'t> Statement<'t> {
-    fn read(all: &'t [Spanned], is_part: bool) -> Vec<Asked> {
+    fn read(all: &'t [Spanned], rows: &BTreeSet<String>, is_part: bool) -> Vec<Asked> {
         let first = all.iter().find(|s| s.token != Token::Sign('('));
         if !matches!(
             word(first),
@@ -244,12 +260,19 @@ impl<'t> Statement<'t> {
         let mut statement = Statement {
             all,
             used: Vec::new(),
-            rows: BTreeSet::new(),
+            // A column of one table alone is one also when another text names rows.
+            rows: rows.clone(),
+            has_rows: false,
             is_clear: !is_part,
         };
         statement.named_rows();
         statement.tables();
         statement.asked()
+    }
+
+    fn add_rows(&mut self, name: String) {
+        self.rows.insert(name);
+        self.has_rows = true;
     }
 
     fn at(&self, i: usize) -> Option<&'t Spanned> {
@@ -295,7 +318,7 @@ impl<'t> Statement<'t> {
             if let (true, true, Some(name)) =
                 (is_first, is_sign(self.at(at), '('), name(self.at(i)))
             {
-                self.rows.insert(name.to_string());
+                self.add_rows(name.to_string());
             }
         }
     }
@@ -315,7 +338,7 @@ impl<'t> Statement<'t> {
                 // `(select ...) as latest`
                 let at = i + 1 + usize::from(is_word(self.at(i + 1), "as"));
                 if let Some(name) = name(self.at(at)) {
-                    self.rows.insert(name.to_string());
+                    self.add_rows(name.to_string());
                 }
                 continue;
             }
@@ -385,7 +408,7 @@ impl<'t> Statement<'t> {
             let end = self.close(end) + 1;
             let end = end + usize::from(is_word(self.at(end), "as"));
             if let Some(name) = name(self.at(end)) {
-                self.rows.insert(name.to_string());
+                self.add_rows(name.to_string());
                 return Some(end + 1);
             }
             return Some(end);
@@ -404,7 +427,7 @@ impl<'t> Statement<'t> {
             || table.name.starts_with("sqlite_");
         if is_built || is_row || is_of_the_system {
             self.is_clear = false;
-            self.rows.insert(other.unwrap_or(&table.name).to_string());
+            self.add_rows(other.unwrap_or(&table.name).to_string());
             return Some(end);
         }
         self.used.push(Used {
@@ -503,7 +526,7 @@ impl<'t> Statement<'t> {
     /// Names without a table, where the whole statement is about one.
     fn alone(&self) -> Vec<&str> {
         let tables: BTreeSet<&Name> = self.used.iter().map(|u| &u.table).collect();
-        if !self.is_clear || tables.len() != 1 || !self.rows.is_empty() || !self.only_values() {
+        if !self.is_clear || tables.len() != 1 || self.has_rows || !self.only_values() {
             return Vec::new();
         }
         let mut given: BTreeSet<&str> = BTreeSet::new();
@@ -686,7 +709,10 @@ mod tests {
                 false => format!("{}: {reads} | {writes}", a.table),
             }
         };
-        read(text, false).into_iter().map(one).collect()
+        read(text, &BTreeSet::new(), false)
+            .into_iter()
+            .map(one)
+            .collect()
     }
 
     #[test]

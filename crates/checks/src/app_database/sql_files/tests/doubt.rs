@@ -253,3 +253,40 @@ fn tables_of_another_database_may_have_any_name() {
     let schema = migrated(&["import foreign schema public from server old into public;"]);
     assert_eq!(hidden(&schema), [&Hides::TablesAndFunctions]);
 }
+
+#[test]
+fn a_fixed_text_that_a_block_runs_is_read_like_a_file() {
+    let block = "do $do$ begin if x then execute $sql$ create schema jobs;
+        create table jobs.runs (id int, note text);
+        create function jobs.next() returns text language sql as $f$ select 'a' || '%' $f$;
+        $sql$; end if; end $do$;";
+    let schema = migrated(&["create table orders (id int);", block]);
+    let mut hidden = schema.not_read.iter();
+    assert!(hidden.all(|n| n.reason.contains("the extension")));
+    let runs = schema.tables.iter().find(|t| t.name.name == "runs");
+    assert_eq!(runs.map(|t| t.columns.len()), Some(2));
+}
+
+#[test]
+fn the_files_of_a_store_of_another_kind_are_left_out() {
+    let files = [
+        ("db/migrations/1_a.sql", "create table orders (id int);"),
+        (
+            "db/clickhouse/migrations/1_a.sql",
+            "create table events (id int);",
+        ),
+        (
+            "db/events/2_b.sql",
+            "create table more (id int) engine = MergeTree order by id;",
+        ),
+    ];
+    let files = files.map(|(p, t)| (p.to_string(), t.to_string()));
+    let found = SqlFiles.read(&files);
+    let names: Vec<String> = found
+        .schemas
+        .iter()
+        .flat_map(|s| &s.tables)
+        .map(|t| t.name.to_string())
+        .collect();
+    assert_eq!(names, ["orders"]);
+}

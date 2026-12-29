@@ -117,6 +117,17 @@ fn a_part_of_another_statement_names_no_column_alone() {
       db.$queryRaw`select o.id from orders o ${{Prisma.sql`select no from lines l where l.at > 1`}}`;");
     assert_eq!(
         asked(&[("src/a.ts", &code)]),
-        ["orders: id | ", "orders: id | ", "lines: at | "]
+        ["orders: id | ", "orders: id | ", "lines: at |  ?"]
+    );
+}
+
+#[test]
+fn rows_that_another_text_of_the_file_names_are_no_table() {
+    let code = format!("{PRISMA}const part = Prisma.sql`select v.id from views v join stats s on s.at = v.at`;
+      const other = Prisma.sql`select c.id from coupons c`;
+      db.$queryRaw`with stats as (select 1 as at) select o.id from orders o where o.id in (${{part}})`;");
+    assert_eq!(
+        asked(&[("src/a.ts", &code)]),
+        ["views: at id |  ?", "coupons: id |  ?", "orders: id | "]
     );
 }

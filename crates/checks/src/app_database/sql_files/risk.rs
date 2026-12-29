@@ -32,6 +32,17 @@ const RULES: &[&str] = &[
     "value",
 ];
 
+/// What has a name that no query asks for: `alter index a rename to b`.
+const NOT_ASKED: &[&str] = &[
+    "index",
+    "policy",
+    "publication",
+    "role",
+    "sequence",
+    "trigger",
+    "type",
+];
+
 /// What the code may make that no list has.
 pub(super) fn hides(code: &str) -> Hides {
     let code = code.to_lowercase();
@@ -93,8 +104,13 @@ const BETWEEN: &[&str] = &["if", "not", "exists", "column", "only"];
 fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
     let mut found = Vec::new();
     let mut rest = code;
+    // What the last `alter` is about.
+    let mut altered = "";
     while let Some((word, after)) = next_word(rest) {
         rest = after;
+        if word == "alter" {
+            altered = next_word(after).map_or("", |(kind, _)| kind);
+        }
         let kind = match word {
             "create" => match made(after) {
                 // Nobody says what it creates.
@@ -108,6 +124,7 @@ fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
             "add" if next_word(after).is_some_and(|(next, _)| !RULES.contains(&next)) => "column",
             // `rename constraint a to b` changes no name that a query asks for.
             "rename" if next_word(after).is_some_and(|(next, _)| next == "constraint") => continue,
+            "rename" if NOT_ASKED.contains(&altered) => continue,
             // `add %I uuid`: no word follows at all.
             "add" if after.trim_start().starts_with(['%', '\'']) => return None,
             "rename" | "inherit" | "import" => return None,
@@ -167,7 +184,11 @@ fn makes_something(code: &str) -> bool {
         }
         ("add", [what, ..]) => changes_a_table && !RULES.contains(what),
         ("rename", ["constraint", ..]) => false,
-        ("rename" | "inherit", _) => true,
+        ("rename", _) => {
+            let altered = said[..at].iter().rposition(|word| *word == "alter");
+            !altered.is_some_and(|alter| NOT_ASKED.contains(&said[alter + 1]))
+        }
+        ("inherit", _) => true,
         ("set", ["schema", ..]) | ("import", ["foreign", ..]) => true,
         _ => false,
     })
@@ -199,6 +220,8 @@ mod tests {
             (hides(rename), hidden_rules(rename)),
             (Hides::Nothing, None)
         );
+        let index = "execute format('alter index %I.%I rename to %I', s, a, b)";
+        assert_eq!(hides(index), Hides::Nothing);
         let any = "execute format('alter table %I add constraint %I unique (%I)', t, n, c)";
         assert_eq!(hides(any), Hides::Nothing);
         assert_eq!(hidden_rules(any), Some(Hides::Rules(Vec::new())));

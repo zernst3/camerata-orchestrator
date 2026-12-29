@@ -113,6 +113,24 @@ impl State {
             .retain(|r| !(is_it(r) && (clear || r.place.path == place.path)));
     }
 
+    /// The parts of a table that a file beside the migrations makes. Such a file is a copy or an
+    /// older state of them, so it brings nothing back that they took away. `None` for a whole
+    /// table that they dropped or renamed.
+    pub(super) fn without_removed(&self, name: &Name, parts: Vec<Part>) -> Option<Vec<Part>> {
+        if !self.is_loose {
+            return Some(parts);
+        }
+        let own: Vec<&Removed> = self.removed.iter().filter(|r| r.of == *name).collect();
+        if own.iter().any(|r| r.column.is_none()) {
+            return None;
+        }
+        let is_gone = |part: &Part| {
+            matches!(part, Part::Column(new)
+                if own.iter().any(|r| r.column.as_deref() == Some(new.name.as_str())))
+        };
+        Some(parts.into_iter().filter(|part| !is_gone(part)).collect())
+    }
+
     /// The table, as one that no file makes when it is not there.
     fn table(&mut self, name: &Name, place: &Place) -> &mut Table {
         self.tables.entry(name.clone()).or_insert_with(|| Table {
@@ -126,7 +144,13 @@ impl State {
     }
 
     pub(super) fn make_table(&mut self, name: &Name, place: &Place, not_whole: Option<&str>) {
-        self.is_back(name, None, place);
+        // A copy beside the migrations says nothing new of a table that they make.
+        let is_there = self.tables.get(name).is_some_and(|t| t.made);
+        let mut own = self.may_be_gone.iter();
+        let took_it = own.any(|r| r.of == *name && r.place.path == place.path);
+        if !(self.is_loose && is_there) || took_it {
+            self.is_back(name, None, place);
+        }
         let table = self.table(name, place);
         if !table.made {
             // What an earlier statement changed was in the table of somewhere else.

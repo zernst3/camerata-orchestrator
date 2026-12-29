@@ -298,3 +298,58 @@ fn a_client_from_a_script_of_the_page_is_read() {
         ["orders reads[id]"]
     );
 }
+
+/// One function gives every client its address, and checks the shape of what it gives.
+const KEYS: &str = "import { z } from 'zod';
+export function keys() {
+  return z.object({ url: z.string(), key: z.string() }).parse({
+    url: process.env.NEXT_PUBLIC_SUPABASE_URL, key: process.env.KEY });
+}";
+
+#[test]
+fn clients_whose_address_goes_through_a_check_are_the_own_ones() {
+    let browser = "import { createBrowserClient } from '@supabase/ssr';
+import { keys } from './keys';
+export function browser() { const all = keys(); return createBrowserClient(all.url, all.key); }";
+    let admin = "import { createClient } from '@supabase/supabase-js';
+import { keys } from './keys';
+export function admin() { const url = keys().url; return createClient(url, 'x'); }";
+    let code = "import { browser } from './browser';\nimport { admin } from './admin';
+browser().from('a').select('id');\nadmin().from('b').select('id');
+export class Api { constructor(private readonly client: SupabaseClient) {}
+  all() { return this.client.from('c').select('id'); } }
+import { SupabaseClient } from '@supabase/supabase-js';";
+    let found = read(&[
+        ("src/keys.ts", KEYS),
+        ("src/browser.ts", browser),
+        ("src/admin.ts", admin),
+        ("src/a.ts", code),
+    ]);
+    assert_eq!(found.queries.len(), 3);
+    assert!(
+        found.queries.iter().all(|q| q.open.is_empty()),
+        "{:?}",
+        found.queries
+    );
+}
+
+#[test]
+fn a_client_that_is_built_on_first_use_is_followed() {
+    let browser = "import { createBrowserClient } from '@supabase/ssr';
+export function browser<Schema = Database>() { return createBrowserClient<Schema>(url, key); }";
+    let hook = "import { useMemo } from 'react';\nimport { browser } from './browser';
+function lazy<Db>() {
+  return new Proxy({} as ReturnType<typeof browser<Db>>, { get(_t, key) { return browser()[key]; } });
+}
+export function useSupabase<Db = Database>() { return useMemo(() => lazy<Db>(), []); }";
+    let code = "import { useSupabase } from './hook';
+export function usePage() { const client = useSupabase(); return client.from('orders').select('id'); }";
+    assert_eq!(
+        found(&[
+            ("src/browser.ts", browser),
+            ("src/hook.ts", hook),
+            ("src/a.ts", code)
+        ]),
+        1
+    );
+}

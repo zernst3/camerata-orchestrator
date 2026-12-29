@@ -107,8 +107,20 @@ fn traced<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> 
     match tree.kind(node) {
         "call_expression" => called(program, here(node), left),
         "new_expression" => {
-            let maker = here(tree.child(node, "constructor")?);
-            is_maker(&program.value(maker)).then(|| made_with(program, module, here(node)))
+            let maker = tree.child(node, "constructor")?;
+            if tree.is(maker, "identifier") && tree.text(maker) == "Proxy" {
+                // `new Proxy({} as ReturnType<typeof getClient>, ...)` is what its first value is.
+                let first = *module.arguments(node).first()?;
+                let typed = tree
+                    .is(first, "as_expression")
+                    .then(|| tree.children(first).last());
+                return match typed.flatten() {
+                    Some(typed) => of_type(program, here(typed), &[], left),
+                    None => trace(program, here(first), left),
+                };
+            }
+            let maker = program.value(here(maker));
+            is_maker(&maker).then(|| made_with(program, module, here(node)))
         }
         "identifier" | "shorthand_property_identifier" => named(program, here(node), left),
         "member_expression" => member(program, here(node), left),
@@ -419,7 +431,11 @@ fn type_at(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Opt
     }
     tree.subtree(at.node).find_map(|node| {
         let kind = tree.kind(node);
-        let is_asked = tree.is(tree.parent(node), "type_query");
+        // `typeof getClient`, also as `typeof getClient<Schema>`
+        let up = tree.parent(node);
+        let with_type = tree.is(up, "instantiation_expression");
+        let up = if with_type { tree.parent(up) } else { up };
+        let is_asked = tree.is(up, "type_query");
         if kind != "type_identifier" && !(kind == "identifier" && is_asked) {
             return None;
         }

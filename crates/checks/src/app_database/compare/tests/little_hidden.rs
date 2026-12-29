@@ -72,7 +72,7 @@ fn a_function_that_runs_hides_what_it_makes_and_no_name_it_only_reads() {
 }
 
 #[test]
-fn an_old_copy_of_the_migrations_is_no_proof_that_a_column_is_back() {
+fn an_old_copy_of_the_migrations_brings_no_column_back() {
     let files = |last: &str, copy: &str| {
         vec![
             (
@@ -94,14 +94,14 @@ fn an_old_copy_of_the_migrations_is_no_proof_that_a_column_is_back() {
         )]))
     };
     let renamed = "alter table orders rename column note to text;";
-    let found = of(files(renamed, ORDERS));
-    assert!(differences(&found).is_empty());
-    assert!(reason(&found, "orders.note").contains("may be gone"));
+    let gone = ["column orders.note (renamed to text)"];
+    assert_eq!(differences(&of(files(renamed, ORDERS))), gone);
+    // A script that puts it back may have run last.
+    let back = of(files(renamed, "alter table orders add column note text;"));
+    assert!(differences(&back).is_empty());
+    assert!(reason(&back, "orders.note").contains("may be gone"));
     let nothing_taken = of(files("select 1;", ORDERS));
     assert!(nothing_taken.not_compared.is_empty());
     let other_copy = of(files(renamed, "create table notes (id int);"));
-    assert_eq!(
-        differences(&other_copy),
-        ["column orders.note (renamed to text)"]
-    );
+    assert_eq!(differences(&other_copy), gone);
 }

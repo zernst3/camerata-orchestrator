@@ -50,7 +50,10 @@ impl Reader for SqlFiles {
                 && (is_seed(path)
                     || (describes_the_database(path) && !tools::takes_back(path, has_refinery)))
         };
-        let sql: Vec<&File> = files.iter().filter(|(path, _)| counts(path)).collect();
+        let sql: Vec<&File> = files
+            .iter()
+            .filter(|(path, text)| counts(path) && !is_of_another_store(path, text))
+            .collect();
         let mut folders: Vec<String> = sql.iter().filter_map(|f| series(&f.0)).collect();
         folders.sort();
         folders.dedup();
@@ -225,6 +228,8 @@ impl One<'_> {
                 parts,
                 not_whole,
             } => {
+                let parts = state.without_removed(&name, parts);
+                let Some(parts) = parts else { return };
                 state.make_table(&name, place, not_whole);
                 state.change(&name, parts, place, self.sure, &mut line_of);
             }
@@ -338,6 +343,19 @@ impl One<'_> {
                 };
                 one.apply(state, schema);
             }
+            if let Some(fixed) = fixed(&statement.text) {
+                for inside in split_statements(fixed) {
+                    let one = One {
+                        text: &inside.text,
+                        place: self.place.clone(),
+                        lines: self.lines,
+                        sure: Sure::No,
+                        in_block: false,
+                    };
+                    one.apply(state, &mut schema.clone());
+                }
+                continue;
+            }
             if let Some(text) = built(statement, &block).filter(|_| runs.is_empty()) {
                 let why = "it is put together while the block runs";
                 state.not_read(self.place.clone(), why, risk::hides(text));
@@ -373,6 +391,22 @@ impl One<'_> {
             end_line: line,
         }
     }
+}
+
+/// The text of `execute $sql$ ... $sql$`, which holds whole statements and nothing that is put in.
+fn fixed(statement: &str) -> Option<&str> {
+    let start = statement.get(..7)?;
+    let text = statement[7..].trim_end_matches(';').trim();
+    let mark = text.strip_prefix('$')?;
+    let mark = &text[..mark.find('$')? + 2];
+    let inside = text.strip_prefix(mark)?.strip_suffix(mark)?;
+    (start.eq_ignore_ascii_case("execute") && !inside.contains(mark)).then_some(inside)
+}
+
+/// Whether the SQL is for a store of another kind than the one of the app.
+fn is_of_another_store(path: &str, text: &str) -> bool {
+    path.split('/').any(|part| part.contains("clickhouse"))
+        || text.to_ascii_lowercase().contains("mergetree")
 }
 
 /// Where the text stands that a statement of a block puts together and runs.
