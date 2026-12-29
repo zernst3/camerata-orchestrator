@@ -1046,7 +1046,13 @@ pub(crate) fn retest_verdict(
                 return false;
             }
             let from: Vec<&Finding> = made_from.iter().filter(|o| asks_about(f, o)).collect();
-            let is_here = from.iter().any(|o| o.path == f.path);
+            // One more place with these words than the file had: it came from another file.
+            let had = from.iter().filter(|o| o.path == f.path).count();
+            let in_same_words = |now: &&Finding| {
+                now.path == f.path && from.first().is_some_and(|o| asks_about(now, o))
+            };
+            let has = report.findings.iter().filter(in_same_words).count();
+            let is_here = had > 0 && has <= had;
             matches_rule(f, sf)
                 || match is_known && !from.is_empty() {
                     false => {
@@ -1585,6 +1591,50 @@ mod tests {
                 assert_eq!(got, (vec![fingerprint], vec![]), "{recorded}");
             }
         }
+    }
+
+    /// Two files have a row of one problem, in the same words. A question in the second file is about its
+    /// own row, and one more there than the file had rows is about the row of the first file.
+    #[test]
+    fn retest_verdict_counts_the_questions_of_one_problem_in_a_file() {
+        use crate::ai_audit::agent_finder::reply::{
+            FINDER_PIECE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
+        };
+        use crate::ai_audit::agent_finder::run::compare::PIECE;
+        use crate::app_server::{earlier::UNSURE_WHY, stage::RULE};
+        let found = |path: &str, line: usize, code: &str| {
+            let mut f = finding(RULE, path, line, code);
+            f.detail = "The app calls `POST /a`. It is not there.".to_string();
+            f.captures
+                .insert(FINDER_PIECE_CAPTURE.to_string(), PIECE.to_string());
+            f
+        };
+        let asked = |path: &str, line: usize, code: &str| {
+            let mut f = found(path, line, code);
+            f.captures.insert(
+                FINDER_UNSURE_WHY_CAPTURE.to_string(),
+                UNSURE_WHY.to_string(),
+            );
+            f
+        };
+        let made_from = [
+            found("src/api.ts", 1, "post(a)"),
+            found("src/other.ts", 1, "post(b)"),
+        ];
+        let first = sf(RULE, "src/api.ts", 1, "post(a)");
+        let second = sf(RULE, "src/other.ts", 1, "post(b)");
+        let source = source_with(vec![first.clone(), second.clone()], &[RULE]);
+        let gone = |rows: Vec<Finding>| {
+            let repos = ["acme/api".to_string()];
+            retest_verdict(&source, &made_from, &report_with(rows), &repos).resolved
+        };
+        let there = asked("src/other.ts", 2, "post(b, c)");
+        let moved = asked("src/other.ts", 1, "post(a, c)");
+        assert_eq!(gone(vec![there.clone()]), [first.fingerprint]);
+        assert_eq!(gone(vec![moved.clone(), there]), Vec::<String>::new());
+        // The retest found the place of the second file itself.
+        let again = found("src/other.ts", 2, "post(b)");
+        assert_eq!(gone(vec![moved, again]), Vec::<String>::new());
     }
 
     fn delta_entry(report: ScanReport, repos: &[&str], rules_fp: &str) -> InspectionEntry {

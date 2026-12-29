@@ -84,7 +84,7 @@ impl StandIn {
     /// And that lists each `api.post("/address")` as a call of the app and each
     /// `app.post("/address")` as an address of its server. A call goes to the app's own server or, with
     /// `API_URL` on its line, to the one that this setting names. The names in `({ due })` are what the
-    /// call reads and what the server gives.
+    /// call reads and what the server gives. The address of `api.post(address())` is not shown.
     pub(crate) fn and_listing_both_ends(mut self) -> Self {
         self.lists_both_ends = true;
         self
@@ -98,6 +98,7 @@ impl StandIn {
             for (i, line) in text.unwrap_or_default().lines().enumerate() {
                 // An address that stands in another file.
                 let line = line.replace("(paths.remind", "(\"/api/orders/remind\"");
+                let line = line.replace("(address(", "(\"/\"");
                 for (object, is_call) in [("api.", true), ("app.", false)] {
                     let Some((_, said)) = line.split_once(object) else {
                         continue;
@@ -105,7 +106,10 @@ impl StandIn {
                     let Some((method, said)) = said.split_once("(\"/") else {
                         continue;
                     };
-                    let address = said.split('"').next().unwrap_or_default();
+                    let address = match said.split('"').next().unwrap_or_default() {
+                        "" => serde_json::json!({"not_shown": "a helper makes it"}),
+                        address => serde_json::json!(format!("/{address}")),
+                    };
                     let names = said
                         .split_once("({ ")
                         .and_then(|(_, n)| n.split_once(" })"));
@@ -117,7 +121,7 @@ impl StandIn {
                         false => serde_json::json!("same_origin"),
                     };
                     let mut entry = serde_json::json!({
-                        "method": method.to_uppercase(), "address": format!("/{address}"),
+                        "method": method.to_uppercase(), "address": address,
                         "path": path, "line": i + 1, "end_line": i + 1,
                     });
                     let more = match is_call {
@@ -177,6 +181,7 @@ impl StandIn {
         };
         let found = calls.iter();
         let found: Vec<_> = found
+            .filter(|(_, call)| call["address"].is_string())
             .filter_map(|(_, call)| Some((call, differs(call)?)))
             .collect();
         assert!(!found.is_empty(), "a call that does not fit");

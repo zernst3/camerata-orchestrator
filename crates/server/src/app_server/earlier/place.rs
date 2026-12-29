@@ -4,10 +4,16 @@
 //! wherever it stands. Then come the quoted line and the words of the row, which can only guess. A row
 //! goes when neither says where it is, every file that changed gave a whole list, and no call there can
 //! be the one. In any other case the question stays.
+//!
+//! One problem with several places has a row for each, all in the same words. Each goes to a place of its
+//! own as long as there is one.
+
+use std::collections::HashSet;
 
 use camerata_api_types::app_server::{AppServer, Call, Entry, RepoLists, Saved};
 
-use super::{calls_of, Earlier};
+use super::reads::{holds_whole, reads};
+use super::{calls_of, said_first, Earlier};
 use crate::ai_audit::title_and_explanation;
 use crate::app_server::not_listed::holds_no_code;
 use crate::app_server::rows::about;
@@ -23,13 +29,51 @@ pub(super) fn places(
     lists: Option<&AppServer>,
 ) -> Vec<Finding> {
     let list = lists.and_then(|l| l.repos.get(&earlier.repo.repo).and_then(Saved::read));
-    let now = Now {
+    let mut now = Now {
         earlier,
         has_lists: lists.is_some(),
         list,
         is_whole: list.is_some_and(every_part_is_listed),
+        taken: HashSet::new(),
     };
-    rows.iter().filter_map(|f| now.place(f)).collect()
+    // The rows whose place is known best choose first.
+    let mut in_order: Vec<(usize, &Finding)> = rows.iter().enumerate().collect();
+    in_order.sort_by_key(|(_, f)| now.doubt(f));
+    let mut found: Vec<(usize, Finding)> = Vec::new();
+    for (at, f) in in_order {
+        if let Some(f) = now.place(f) {
+            now.taken.insert(Taken::by(&f, &f.path, f.line));
+            found.push((at, f));
+        }
+    }
+    found.sort_by_key(|(at, _)| *at);
+    found.into_iter().map(|(_, f)| f).collect()
+}
+
+/// A line of a file.
+pub(super) struct Spot<'t> {
+    pub path: &'t str,
+    pub text: &'t str,
+    pub number: usize,
+    pub line: &'t str,
+}
+
+/// A line that a row took, and the words of that row.
+#[derive(PartialEq, Eq, Hash)]
+struct Taken {
+    words: String,
+    path: String,
+    line: usize,
+}
+
+impl Taken {
+    fn by(f: &Finding, path: &str, line: usize) -> Self {
+        Taken {
+            words: said_first(f).to_string(),
+            path: path.to_string(),
+            line,
+        }
+    }
 }
 
 /// The files as they are now, and what the rescan listed in the changed ones.
@@ -39,9 +83,43 @@ struct Now<'a> {
     list: Option<&'a RepoLists>,
     /// Every changed file is in the list with all its calls.
     is_whole: bool,
+    /// Where the rows stand that were placed so far.
+    taken: HashSet<Taken>,
 }
 
 impl<'a> Now<'a> {
+    /// How little says where the row stands now: nothing when a call of its file is on the line it quotes,
+    /// then when its file has the call or the line.
+    fn doubt(&self, f: &Finding) -> u8 {
+        let text = self.text_of(&f.path).unwrap_or_default();
+        let called = Called::of(f);
+        let is_own = |c: &&Call| {
+            c.place.path == f.path && called.as_ref().is_some_and(|called| called.is(c))
+        };
+        let own: Vec<&Call> = self
+            .list
+            .into_iter()
+            .flat_map(calls_of)
+            .filter(is_own)
+            .collect();
+        let is_on_it = |c: &&Call| {
+            let code = c.place.line.checked_sub(1);
+            code.and_then(|at| text.lines().nth(at))
+                .is_some_and(|code| is_quoted(f, code))
+        };
+        match (own.iter().any(is_on_it), own.is_empty()) {
+            (true, _) => 0,
+            (false, false) => 1,
+            (false, true) if text.lines().any(|line| is_quoted(f, line)) => 2,
+            (false, true) => 3,
+        }
+    }
+
+    /// Whether a row with the same words has this line.
+    fn is_taken(&self, f: &Finding, path: &str, line: usize) -> bool {
+        self.taken.contains(&Taken::by(f, path, line))
+    }
+
     fn place(&self, f: &Finding) -> Option<Finding> {
         if self.earlier.not_read.contains(&f.path) {
             return Some(f.clone());
@@ -55,24 +133,22 @@ impl<'a> Now<'a> {
     /// The row at the line that reads one of its names. The lists don't hold these lines, so any file of
     /// the app with the name can be where the line went.
     fn reading(&self, f: &Finding) -> Option<Finding> {
-        let quoted = |line: &str| is_quoted(f, line);
         let read = names_read(f);
-        let reads_it = |line: &str| {
-            !takes_a_file_in(line) && read.iter().any(|name| entries::spells_name(line, name))
+        let quoted = |at: &Spot<'_>| is_quoted(f, at.line);
+        let reads_it =
+            |at: &Spot<'_>| !takes_a_file_in(at.line) && read.iter().any(|name| reads(at, name));
+        // `due: string` or `const due` can be anything.
+        let names_it = |at: &Spot<'_>| {
+            !takes_a_file_in(at.line) && read.iter().any(|name| entries::spells_name(at.line, name))
         };
-        // `order.due` reads it, and `due: string` or `const due` can be anything.
-        let is_of_it = |line: &str| {
-            let last = |name: &str| format!(".{}", name.rsplit('.').next().unwrap_or(name));
-            !takes_a_file_in(line) && read.iter().any(|name| holds_whole(line, &last(name)))
-        };
-        let any = |_: &str, _: usize| true;
-        let found = |is_it: &dyn Fn(&str) -> bool| {
-            self.nearest(f, is_it, &any)
-                .or_else(|| self.elsewhere(f, is_it, &any))
+        let found = |is_it: &dyn Fn(&Spot<'_>) -> bool| {
+            self.nearest(f, is_it).or_else(|| self.elsewhere(f, is_it))
         };
         found(&quoted)
-            .or_else(|| found(&is_of_it))
             .or_else(|| found(&reads_it))
+            .or_else(|| self.with_another_row(f, &|at| quoted(at) || reads_it(at)))
+            .or_else(|| found(&names_it))
+            .or_else(|| self.with_another_row(f, &names_it))
     }
 
     /// The row at its call.
@@ -80,12 +156,15 @@ impl<'a> Now<'a> {
         let is_there = self.text_of(&f.path).is_some();
         let called = Called::of(f);
         let calls = || self.list.into_iter().flat_map(calls_of);
-        let same: Vec<&Call> = match &called {
-            Some(called) => calls().filter(|c| called.is(c)).collect(),
-            None => Vec::new(),
-        };
-        let (own, others): (Vec<&Call>, Vec<&Call>) =
-            same.into_iter().partition(|c| c.place.path == f.path);
+        let is_same = |c: &&Call| called.as_ref().is_some_and(|called| called.is(c));
+        let can_be = |c: &&Call| called.as_ref().is_some_and(|called| called.can_be(c));
+        let same: Vec<&Call> = calls().filter(is_same).collect();
+        let is_free = |c: &&Call| !self.is_taken(f, &c.place.path, c.place.line);
+        let (own, others): (Vec<&Call>, Vec<&Call>) = same
+            .iter()
+            .copied()
+            .filter(is_free)
+            .partition(|c| c.place.path == f.path);
         if let Some(found) = self.at_a_call(f, &own) {
             return Some(found);
         }
@@ -94,41 +173,50 @@ impl<'a> Now<'a> {
         let names_it = |line: &str| {
             !takes_a_file_in(line) && end.as_deref().is_some_and(|end| holds_whole(line, end))
         };
-        let quoted = |line: &str| is_quoted(f, line);
-        let any = |_: &str, _: usize| true;
-        let free = |path: &str, line: usize| !self.is_another_entry(path, line, called.as_ref());
+        let quoted = |at: &Spot<'_>| is_quoted(f, at.line);
+        let is_no_other =
+            |at: &Spot<'_>| !self.is_another_entry(at.path, at.number, called.as_ref());
         let shows_the_address = names_it(f.snippet.trim());
         let quoted_here = || {
-            self.nearest(f, &quoted, &free)
-                .or_else(|| self.nearest(f, &quoted, &any))
+            self.nearest(f, &|at| quoted(at) && is_no_other(at))
+                .or_else(|| self.nearest(f, &quoted))
         };
-        if others.is_empty() || shows_the_address {
+        if same.is_empty() || shows_the_address {
             if let Some(found) = quoted_here() {
                 return Some(found);
             }
         }
-        if let Some(found) = self.at_a_call(f, &others).or_else(quoted_here) {
+        if let Some(found) = self.at_a_call(f, &others) {
+            return Some(found);
+        }
+        // Each call with the address has a row of the same words. This one's is gone when the lists show
+        // every call that it can be.
+        let is_shown = self.is_whole && !calls().any(|c| can_be(&c) && !is_same(&c));
+        if is_shown && !same.is_empty() {
+            return self.at_a_call(f, &same);
+        }
+        if let Some(found) = quoted_here() {
             return Some(found);
         }
 
-        let can_be = |c: &&Call| called.as_ref().is_some_and(|called| called.can_be(c));
         // A line without the address, as `api.post(`, is in many files.
-        let can_hold = |path: &str, line: usize| {
+        let can_hold = |at: &Spot<'_>| {
             shows_the_address
-                || free(path, line)
-                    && (!self.is_whole || calls().any(|c| c.place.path == path && can_be(&c)))
+                || is_no_other(at)
+                    && (!self.is_whole || calls().any(|c| c.place.path == at.path && can_be(&c)))
         };
+        let names_no_other = |at: &Spot<'_>| names_it(at.line) && is_no_other(at);
         let guessed = self
-            .elsewhere(f, &quoted, &can_hold)
-            .or_else(|| self.nearest(f, &names_it, &free))
+            .elsewhere(f, &|at| quoted(at) && can_hold(at))
+            .or_else(|| self.nearest(f, &names_no_other))
             .or_else(|| match self.is_whole {
                 true => None,
-                false => self.elsewhere(f, &names_it, &free),
+                false => self.elsewhere(f, &names_no_other),
             });
         if guessed.is_some() {
             return guessed;
         }
-        let possible: Vec<&Call> = calls().filter(can_be).collect();
+        let possible: Vec<&Call> = calls().filter(can_be).filter(is_free).collect();
         match (is_there, self.is_whole) {
             (true, true) => (!possible.is_empty()).then(|| f.clone()),
             (true, false) => Some(f.clone()),
@@ -172,25 +260,16 @@ impl<'a> Now<'a> {
         there.min_by(|(a, _), (b, _)| a.cmp(b)).map(|(_, f)| f)
     }
 
-    /// `f` at the nearest line of its own file that is it and that `may_be` allows.
-    fn nearest(
-        &self,
-        f: &Finding,
-        is_it: &dyn Fn(&str) -> bool,
-        may_be: &dyn Fn(&str, usize) -> bool,
-    ) -> Option<Finding> {
+    /// `f` at the nearest line of its own file that is it and that no row with the same words has.
+    fn nearest(&self, f: &Finding, is_it: &dyn Fn(&Spot<'_>) -> bool) -> Option<Finding> {
         let text = self.text_of(&f.path)?;
-        let line = nearest_line(f, text, &|n, line| is_it(line) && may_be(&f.path, n))?;
+        let is_free = |at: &Spot<'_>| !self.is_taken(f, at.path, at.number);
+        let line = nearest_line(f, &f.path, text, &|at| is_it(at) && is_free(at))?;
         Some(at_line(f, &f.path, text, line))
     }
 
     /// The same in another file of the app that changed or is new.
-    fn elsewhere(
-        &self,
-        f: &Finding,
-        is_it: &dyn Fn(&str) -> bool,
-        may_be: &dyn Fn(&str, usize) -> bool,
-    ) -> Option<Finding> {
+    fn elsewhere(&self, f: &Finding, is_it: &dyn Fn(&Spot<'_>) -> bool) -> Option<Finding> {
         let files = self.earlier.repo.files.iter();
         let mut changed = files.filter(|(path, _)| {
             *path != f.path
@@ -199,10 +278,18 @@ impl<'a> Now<'a> {
                 && !holds_no_code(path)
                 && !self.is_the_server(f, path)
         });
+        let is_free = |at: &Spot<'_>| !self.is_taken(f, at.path, at.number);
         changed.find_map(|(path, text)| {
-            let line = nearest_line(f, text, &|n, line| is_it(line) && may_be(path, n))?;
+            let line = nearest_line(f, path, text, &|at| is_it(at) && is_free(at))?;
             Some(at_line(f, path, text, line))
         })
+    }
+
+    /// `f` at a line of its own file that is it and that a row with the same words has.
+    fn with_another_row(&self, f: &Finding, is_it: &dyn Fn(&Spot<'_>) -> bool) -> Option<Finding> {
+        let text = self.text_of(&f.path)?;
+        let line = nearest_line(f, &f.path, text, is_it)?;
+        Some(at_line(f, &f.path, text, line))
     }
 
     /// Whether the file holds the server's side and no call of the app. It names the same addresses and
@@ -346,10 +433,21 @@ fn is_quoted(f: &Finding, line: &str) -> bool {
     !quoted.is_empty() && (line == quoted || is_redacted && redacted(line) == quoted)
 }
 
-fn nearest_line(f: &Finding, text: &str, is_it: &dyn Fn(usize, &str) -> bool) -> Option<usize> {
+fn nearest_line(
+    f: &Finding,
+    path: &str,
+    text: &str,
+    is_it: &dyn Fn(&Spot<'_>) -> bool,
+) -> Option<usize> {
     let there = (1usize..).zip(text.lines());
-    let there = there.filter(|(n, line)| is_it(*n, line));
-    there.map(|(n, _)| n).min_by_key(|n| n.abs_diff(f.line))
+    let there = there.map(|(number, line)| Spot {
+        path,
+        text,
+        number,
+        line,
+    });
+    let there = there.filter(|at| is_it(at));
+    there.map(|at| at.number).min_by_key(|n| n.abs_diff(f.line))
 }
 
 /// `f` at this line of the file, with the code that stands there.
@@ -382,12 +480,4 @@ fn end_of_its_address(f: &Finding) -> Option<String> {
     let called = about::addresses_in(title_and_explanation(f).1);
     let words = address::words(called.first()?).filter(|w| !fit::says_nothing(w));
     words.last().map(|word| format!("/{word}"))
-}
-
-/// Whether `end` stands in `line` and is not the beginning of a longer word.
-fn holds_whole(line: &str, end: &str) -> bool {
-    line.match_indices(end).any(|(at, _)| {
-        let behind = line[at + end.len()..].chars().next();
-        behind.is_none_or(|c| !c.is_alphanumeric() && c != '_')
-    })
 }

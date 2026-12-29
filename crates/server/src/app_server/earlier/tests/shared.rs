@@ -1,0 +1,177 @@
+//! Rows with the same words, and names that a file takes out of an object.
+
+use super::*;
+
+fn hidden(mut entry: Entry) -> Entry {
+    if let Entry::Call(call) = &mut entry {
+        let not_shown = "a helper makes it".to_string();
+        call.address = Shown::NotShown { not_shown };
+    }
+    entry
+}
+
+/// The row at another line.
+fn row_at(path: &str, line: usize, code: &str) -> Finding {
+    Finding {
+        path: path.to_string(),
+        line,
+        snippet: code.to_string(),
+        ..row(SAYS)
+    }
+}
+
+fn lines(rows: &[Finding]) -> Vec<(&str, usize)> {
+    rows.iter().map(|f| (f.path.as_str(), f.line)).collect()
+}
+
+const API: &str = "src/api.ts";
+const OTHER: &str = "src/other.ts";
+const NEW: &str = "src/new.ts";
+
+/// Two rows of one problem never take one call while another one is left, whichever comes first. When one
+/// call is gone, both stand at the one that is left, and one question is made of them.
+#[test]
+fn each_row_of_one_problem_has_a_call_of_its_own() {
+    let own = || Some(Base::SameOrigin);
+    let call = |path: &str, line: usize| entry_in(path, own(), line, "POST", REMIND);
+    let anew = "api.post(send);\napi.post(resend);\n";
+    let rows = [
+        row_at(API, 1, "api.post(a);"),
+        row_at(API, 2, "api.post(b);"),
+    ];
+    let of = |files: &[(&str, &str)], calls: Vec<Entry>| {
+        let found = all_placed(&rows, files, Some(&compared(calls)));
+        let mut both = found.clone();
+        leave_one_of_each(&mut both);
+        (
+            found.len(),
+            lines(&both)
+                .iter()
+                .map(|(p, l)| (p.to_string(), *l))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let is = |places: &[(&str, usize)]| {
+        let places = places.iter().map(|(path, line)| (path.to_string(), *line));
+        (2, places.collect::<Vec<_>>())
+    };
+    let file = [(API, anew)];
+    let two = of(&file, vec![call(API, 1), call(API, 2)]);
+    assert_eq!(two, is(&[(API, 1), (API, 2)]));
+    assert_eq!(of(&file, vec![call(API, 1)]), is(&[(API, 1)]));
+    // The line that a row quotes is its own, also when the other row comes first and is nearer.
+    let first = "api.post(b);\napi.post(send);\n";
+    let swapped = of(&[(API, first)], vec![call(API, 1), call(API, 2)]);
+    assert_eq!(swapped, is(&[(API, 2), (API, 1)]));
+    // One stays and the other one goes to another file.
+    let files = [(API, "api.post(b);\n"), (NEW, "api.post(send);\n")];
+    let one_went = of(&files, vec![call(API, 1), call(NEW, 1)]);
+    assert_eq!(one_went, is(&[(NEW, 1), (API, 1)]));
+}
+
+/// One call was not listed or its address isn't shown. Then it can still be there, also when another row
+/// with the same words has the only call that the list shows.
+#[test]
+fn a_call_that_the_list_does_not_show_is_not_the_one_of_another_row() {
+    let own = || Some(Base::SameOrigin);
+    let call = |path: &str, line: usize| entry_in(path, own(), line, "POST", REMIND);
+    let rows = [
+        row_at(API, 3, "api.post(a);"),
+        row_at(OTHER, 1, "api.post(b);"),
+    ];
+    let of = |files: &[(&str, &str)], lists: &AppServer| {
+        let found = all_placed(&rows, files, Some(lists));
+        lines(&found)
+            .iter()
+            .map(|(p, l)| (p.to_string(), *l))
+            .collect::<Vec<_>>()
+    };
+    let is =
+        |places: [(&str, usize); 2]| places.map(|(path, line)| (path.to_string(), line)).to_vec();
+    let files = [
+        (API, "api.post(address(id));\n"),
+        (OTHER, "\napi.post(b);\n"),
+    ];
+    let lists = compared(vec![hidden(call(API, 1)), call(OTHER, 2)]);
+    assert_eq!(of(&files, &lists), is([(API, 3), (OTHER, 2)]));
+    // No list of the first file.
+    let mut lists = compared(vec![call(OTHER, 2)]);
+    assert_eq!(of(&files, &lists), is([(OTHER, 2), (OTHER, 2)]));
+    let Some(Saved::Read(list)) = lists.repos.get_mut("acme/app") else {
+        unreachable!()
+    };
+    list.gaps.push(Gap {
+        part: "src".to_string(),
+        reason: "it was not reviewed".to_string(),
+        only_calls: false,
+    });
+    assert_eq!(of(&files, &lists), is([(API, 3), (OTHER, 2)]));
+    // The call went to a new file, and its address isn't shown there.
+    let files = [files[1], (NEW, "\n\napi.post(address(id));\n")];
+    let lists = compared(vec![hidden(call(NEW, 3)), call(OTHER, 2)]);
+    assert_eq!(of(&files, &lists), is([(NEW, 3), (OTHER, 2)]));
+}
+
+/// A file that takes the name out of an object reads it. Then no other file is searched for the name.
+#[test]
+fn a_name_that_its_file_takes_out_of_an_object_is_read_there() {
+    let mut f = row_at("src/page.ts", 3, "show(order.due);");
+    f.detail = format!(
+        "{SAYS}{HEADLINE_SEP}The app calls `GET /api/orders/late` and reads `due` from the answer. The \
+         answer of the server in acme/app does not hold it. The call is in `src/api.ts`, line 1."
+    );
+    let bill = ("src/bill.ts", "sum(b.due);\n");
+    let at = |text: &str| {
+        let found = placed(&f, &[("src/page.ts", text), bill], None).unwrap();
+        (found.path, found.line)
+    };
+    for (text, line) in [
+        ("const { due } = order;\nshow(due);\n", 1),
+        ("const { id, due: when } = order;\nshow(when);\n", 1),
+        ("const {\n  id,\n  due,\n} = order;\n", 3),
+        ("const { customer: { due }, id } = order;\n", 1),
+        ("let due;\n({ due } = order);\n", 2),
+        ("for (const { due } of orders) show(due);\n", 1),
+        ("orders.map(({ due }) => show(due));\n", 1),
+        ("orders.map(({ due = 0 }: Order, i) => show(due));\n", 1),
+        ("export function Page({ id, due }: Order): Node {\n", 1),
+        ("function page({ due }) {\n", 1),
+        ("show(order[\"due\"]);\n", 1),
+        ("show(order?.['due']);\n", 1),
+    ] {
+        assert_eq!(at(text), ("src/page.ts".to_string(), line), "{text}");
+    }
+    for text in [
+        "type Order = { due: string };\n",
+        "const order: { due: string } = load();\n",
+        "const due = 1;\nsend({ due });\n",
+        "save({ order: { id, due } });\n",
+        "if (send({ due })) {\n}\n",
+        "const { overdue } = order;\n",
+        "const { late: due } = order;\n",
+        "import { due } from \"./due\";\n",
+        "const same = { due } == order;\n",
+    ] {
+        assert_eq!(at(text), ("src/bill.ts".to_string(), 1), "{text}");
+    }
+}
+
+/// Two lines read one name. Both go down, or one of them goes to another file.
+#[test]
+fn each_line_that_reads_a_name_keeps_a_place_of_its_own() {
+    let said = format!(
+        "{SAYS}{HEADLINE_SEP}The app calls `GET /api/orders/late` and reads `due` from the answer. The \
+         answer of the server in acme/app does not hold it. The call is in `src/api.ts`, line 1."
+    );
+    let rows = [1, 2].map(|line| Finding {
+        detail: said.clone(),
+        ..row_at("src/page.ts", line, "show(order.due);")
+    });
+    let line = "show(order.due);\n";
+    let page = format!("\n\n\n{line}{line}");
+    let found = all_placed(&rows, &[("src/page.ts", &page)], None);
+    assert_eq!(lines(&found), [("src/page.ts", 4), ("src/page.ts", 5)]);
+    let files = [("src/page.ts", line), (NEW, "\nshow(order.due);\n")];
+    let found = all_placed(&rows, &files, None);
+    assert_eq!(lines(&found), [("src/page.ts", 1), (NEW, 2)]);
+}

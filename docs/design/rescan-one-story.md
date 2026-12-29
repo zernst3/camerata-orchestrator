@@ -220,11 +220,17 @@ does the row when a further rescan comes.
     the same, because one list writes it with what stands in front of it and the next one without. In any
     other case the question stays with its old line, and the check of the quotes says that the line isn't
     there any more.
+- **One problem with several places** has a row for each, all in the same words. Each row goes to a place of
+  its own as long as there is one, and the rows whose place is known best choose first. When the lists show
+  every call that a row can be about and other rows have them all, its call is gone. When a changed file has a
+  call whose address isn't shown, or a list isn't whole, the question stays with its old line (choice made:
+  rather one too many).
 - **A row that stands where a name is read** (`show(order.due)`) is looked for by its line and then by that
-  name, in its own file and then in the other changed files of the app. The text of the row says that its
-  call stands at another place, so an address on the line says nothing. The lists don't hold such lines. The
-  row goes when no changed file has the name. A common name (`total`) can keep a question that is settled
-  (choice made: rather one too many).
+  name, in its own file and then in the other changed files of the app. `order["due"]`,
+  `const { due } = order` and `({ due }) =>` read it too (`app_server/earlier/reads.rs`). A bare `due` can be
+  about anything, so it comes last. The text of the row says that its call stands at another place, so an
+  address on the line says nothing. The lists don't hold such lines. The row goes when no changed file has
+  the name. A common name (`total`) can keep a question that is settled (choice made: rather one too many).
 - **A row about several calls** stands at the first one. When that one is gone, it goes on to another.
 - **The inspection leaves the file out now**, as one that became too large. The file is still there, so the
   question stays as it is.
@@ -249,7 +255,8 @@ be in a file that puts a prefix in front of the address. A full inspection says 
 stand on another line or in another file than the unit recorded, and even at the line of another finding. It
 holds the words of the row that it comes from. So the unit finds its own row in the inspection it was made from
 and compares the words (`earlier::asks_about`), not the lines. One problem with several places has a row for
-each in the same words, and there the file decides. When that inspection is not saved any more, or doesn't know
+each in the same words, and there the file decides. When the file has more places with these words than that
+inspection had rows there, one of them came from another file, and then nobody can say which. When that inspection is not saved any more, or doesn't know
 the question, any question in the file keeps the unit's finding open (`remediation::retest_verdict`).
 
 ## Two groups with one name
@@ -325,6 +332,8 @@ group, so no decision moves.
     - When a file calls one address twice and the list lost one of the two calls, the other one settles the
       row of the lost one when it fits. A full inspection with such a list misses the difference too. It
       would be safer when one of the listed calls has to stand at the line of the row.
+    - A row about several calls stays when all of them go in one commit. It then stands at the old line of
+      the next call. Looking for each of the calls in the lists would settle it.
     - When a name is read in another file than the one with the call, the row stands where the name is read.
       The rescan looks for the call in that file, so the question stays, also when all sides were read and
       compared. It only shows more.

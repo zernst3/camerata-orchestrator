@@ -232,6 +232,7 @@ pub(crate) fn add(earlier: Vec<Earlier>, now: Option<&AppServer>, scan: &mut InS
 }
 
 mod place;
+mod reads;
 
 #[cfg(test)]
 mod tests;

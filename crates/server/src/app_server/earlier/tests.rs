@@ -4,6 +4,8 @@ use camerata_api_types::app_server::{
 
 use super::*;
 
+mod shared;
+
 const CALL: &str = "export const remind = () => api.post(`/api/orders/${id}/remind`);";
 
 fn row(title: &str) -> Finding {
@@ -28,6 +30,11 @@ fn row(title: &str) -> Finding {
 
 /// Where the row stands in these files, which all changed. `lists` is what the rescan listed.
 fn placed(f: &Finding, files: &[(&str, &str)], lists: Option<&AppServer>) -> Option<Finding> {
+    all_placed(std::slice::from_ref(f), files, lists).pop()
+}
+
+/// The same for rows of one inspection.
+fn all_placed(rows: &[Finding], files: &[(&str, &str)], lists: Option<&AppServer>) -> Vec<Finding> {
     let files = files.iter().map(|(p, t)| (p.to_string(), t.to_string()));
     let files: Vec<(String, String)> = files.collect();
     let earlier = Earlier {
@@ -41,7 +48,7 @@ fn placed(f: &Finding, files: &[(&str, &str)], lists: Option<&AppServer>) -> Opt
         to_look_for: Vec::new(),
         not_read: HashSet::new(),
     };
-    place::places(&earlier, vec![f.clone()], lists).pop()
+    place::places(&earlier, rows.to_vec(), lists)
 }
 
 const SAYS: &str = "The app calls an address the server does not have";

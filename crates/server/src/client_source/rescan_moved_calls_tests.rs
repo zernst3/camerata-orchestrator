@@ -95,6 +95,11 @@ async fn play(story: &Story<'_>) {
     let counts = (result.resolved.len(), result.not_rechecked.len());
     assert_eq!(counts, (gone, all.len() - gone), "the unit of all");
 
+    // Nobody can compare a call whose address the code doesn't show, so a full inspection has no row.
+    still.retain(|(path, line)| {
+        let text = std::fs::read_to_string(dir.join(path)).unwrap();
+        !text.lines().nth(line - 1).unwrap().contains("(address(")
+    });
     with_agent_override(agent(), inspect_in_full(&rig)).await;
     assert_eq!(places(&latest(&rig), false), still, "the full inspection");
 }
@@ -234,4 +239,73 @@ async fn a_difference_is_not_taken_for_the_one_of_the_call_beside_it() {
         })
         .await;
     }
+}
+
+/// Two files call one address, which is one problem with two places. The call of the first file goes
+/// into the second one and gets an argument, or it is taken out, or its address isn't shown any more.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn one_of_two_places_goes_and_the_other_one_stays() {
+    let other = "export const again = () => api.post(\"/api/orders/remind\", {});\n";
+    let joined =
+        format!("export const remind = (id) => api.post(\"/api/orders/remind\", id);\n{other}");
+    let moved = format!("\n{other}");
+    let page = "export const page = 1;\n";
+    let hidden = "export const remind = () => api.post(address());\n";
+    let there = |line: usize| Some(("src/other.ts", line));
+    for (own, others, now) in [
+        (page, &joined, [there(1), there(2)]),
+        (page, &moved, [None, there(2)]),
+        (hidden, &moved, [Some(("src/api.ts", 1)), there(2)]),
+    ] {
+        play(&Story {
+            before: &[("src/api.ts", REMIND), ("src/other.ts", other), SERVER],
+            found: &[("src/api.ts", 1), ("src/other.ts", 1)],
+            after: &[("src/api.ts", Some(own)), ("src/other.ts", Some(others))],
+            now: &now,
+        })
+        .await;
+    }
+}
+
+/// Two places of one problem are written anew in one commit. Each goes to a call of its own: in the same
+/// file further down, in a new file for each, or one stays and the other one goes to a new file.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn two_places_of_one_problem_go_to_two_calls() {
+    let again = REMIND.replace("remind =", "again =");
+    let anew = |name: &str| {
+        format!("export const {name} = (id) => api.post(\"/api/orders/remind\", id);\n")
+    };
+    let both = format!("{REMIND}{again}");
+    let down = format!("\n\n\n{}{}", anew("send"), anew("resend"));
+    let (send, resend) = (anew("send"), anew("resend"));
+    let (api, other) = ("src/api.ts", "src/other.ts");
+    let (new, new_too) = ("src/send.ts", "src/resend.ts");
+    play(&Story {
+        before: &[(api, &both), SERVER],
+        found: &[(api, 1), (api, 2)],
+        after: &[(api, Some(&down))],
+        now: &[Some((api, 4)), Some((api, 5))],
+    })
+    .await;
+    play(&Story {
+        before: &[(api, REMIND), (other, &again), SERVER],
+        found: &[(api, 1), (other, 1)],
+        after: &[
+            (api, None),
+            (other, None),
+            (new, Some(&send)),
+            (new_too, Some(&resend)),
+        ],
+        now: &[Some((new, 1)), Some((new_too, 1))],
+    })
+    .await;
+    play(&Story {
+        before: &[(api, &both), SERVER],
+        found: &[(api, 1), (api, 2)],
+        after: &[(api, Some(&again)), (new, Some(&send))],
+        now: &[Some((new, 1)), Some((api, 1))],
+    })
+    .await;
 }
