@@ -141,7 +141,7 @@ pub(in crate::cockpit) fn SuppressionsPanel(project_id: String) -> Element {
                 }
             }
             p { class: "section-hint",
-                "Informational and read-only. Findings the team has waived across this project's repos — inline waivers (// camerata:allow) and baseline entries. Refresh re-reads each repo's code on this machine (it never changes it; use Clone / update on the Workspace tab to refresh the code itself). \"stale\" = the waiver no longer matches any live finding (a dead waiver, safe to remove)."
+                "Informational and read-only. Findings the team has waived across this project's repos — inline waivers (// camerata:allow) and baseline entries. Refresh re-reads each repo's code on this machine (it never changes it; use Clone / update in Repository Workspace to refresh the code itself). \"stale\" = the waiver no longer matches any live finding (a dead waiver, safe to remove)."
             }
             if !requested() {
                 p { class: "section-hint", "Press Refresh to list the waivers in the code on this machine." }

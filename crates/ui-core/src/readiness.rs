@@ -135,7 +135,7 @@ pub fn scan_block_for(block: &ScanBlock, scope: &[String]) -> Option<ScanBlock> 
 }
 
 /// The explanation shown beside every control a missing folder disables, for example
-/// "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source from the Workspace tab to
+/// "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source in Repository Workspace to
 /// rescan." Several repos are listed in one sentence. A repo that is not linked has a sentence of
 /// its own.
 pub fn scan_block_text(block: &ScanBlock) -> String {
@@ -171,14 +171,14 @@ fn deleted_text(block: &ScanBlock) -> String {
         .collect();
     match block.repos.as_slice() {
         [(repo, at)] if !at.is_empty() => format!(
-            "Source for {repo} was deleted on {}. Re-fetch source from the Workspace tab to rescan.",
+            "Source for {repo} was deleted on {}. Re-fetch source in Repository Workspace to rescan.",
             crate::source::format_date(at)
         ),
         [(repo, _)] => format!(
-            "Source for {repo} was deleted. Re-fetch source from the Workspace tab to rescan."
+            "Source for {repo} was deleted. Re-fetch source in Repository Workspace to rescan."
         ),
         _ => format!(
-            "Source was deleted for {}. Re-fetch source from the Workspace tab to rescan.",
+            "Source was deleted for {}. Re-fetch source in Repository Workspace to rescan.",
             named.join(", ")
         ),
     }
@@ -724,11 +724,11 @@ mod tests {
                 repos: vec![("acme/app".to_string(), "2026-10-24T17:40:19Z".to_string())],
                 ..ScanBlock::default()
             }),
-            "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source from the Workspace tab to rescan."
+            "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source in Repository Workspace to rescan."
         );
         assert_eq!(
             scan_block_text(&block),
-            "Source was deleted for a/two (24 Oct 2026), a/four (3 Nov 2026). Re-fetch source from the Workspace tab to rescan."
+            "Source was deleted for a/two (24 Oct 2026), a/four (3 Nov 2026). Re-fetch source in Repository Workspace to rescan."
         );
     }
 
@@ -766,7 +766,7 @@ mod tests {
         );
         assert_eq!(
             scan_block_text(&block),
-            "Source for a/four was deleted on 3 Nov 2026. Re-fetch source from the Workspace tab to \
+            "Source for a/four was deleted on 3 Nov 2026. Re-fetch source in Repository Workspace to \
              rescan. a/two is not linked to a folder on this computer. Link it in Repository \
              Workspace first."
         );
@@ -783,7 +783,7 @@ mod tests {
         };
         assert_eq!(
             scan_block_text(&undated),
-            "Source for a/b was deleted. Re-fetch source from the Workspace tab to rescan."
+            "Source for a/b was deleted. Re-fetch source in Repository Workspace to rescan."
         );
     }
 

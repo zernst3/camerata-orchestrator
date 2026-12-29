@@ -204,7 +204,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
 
             match &proj {
                 None => rsx! {
-                    p { class: "section-hint", "Create a project, then onboard repos into it (the Onboard tab) to populate its ruleset." }
+                    p { class: "section-hint", "Create a project under Projects, then press Inspection in its menu and add a repo to fill its ruleset." }
                 },
                 Some(p) => {
                     // Clone everything from `p` up-front so closures below can move owned values

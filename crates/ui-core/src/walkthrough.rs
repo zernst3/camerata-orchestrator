@@ -31,13 +31,13 @@ use std::collections::BTreeSet;
 pub mod target {
     /// The "Create a project" block on the projects home.
     pub const PROJECT_NEW: &str = "project-new";
-    /// The "Inspection" tab, present only inside an open project.
+    /// **Inspection** in the menu of an open project.
     pub const NAV_ONBOARD: &str = "nav-onboard";
     /// The button that browses for the client repository.
     pub const REPO_ADD: &str = "repo-add";
     /// The client name field.
     pub const CLIENT_NAME: &str = "client-name";
-    /// The Settings tab (credentials and the model backend live behind it).
+    /// **Settings** in the same menu (credentials and the model backend live behind it).
     pub const SETTINGS: &str = "settings";
     /// The proposed stack rules.
     pub const RULES: &str = "rules";
@@ -94,7 +94,7 @@ pub enum Screen {
     Projects,
     /// The top bar inside an open project.
     ProjectNav,
-    /// The Inspection tab before rules are proposed.
+    /// The Inspection before rules are proposed.
     Onboard,
     /// The scan result: proposed rules, the audit controls, the Queue, the export.
     Scan,
@@ -140,7 +140,7 @@ pub const STEPS: [Step; 12] = [
         screen: Screen::Projects,
         title: "Create or open a project",
         body: "A project holds one client's repository, rules and results. Create one here, or open one you already have.",
-        how_to_get_there: "Press Projects in the top bar, or the Back to Projects arrow inside a project.",
+        how_to_get_there: "Press Projects in the top bar, or Back to Projects in the menu of a project.",
         advance: Advance::Appears(target::NAV_ONBOARD),
         focus_on_exit: ExitFocus::Control,
     },
@@ -150,7 +150,7 @@ pub const STEPS: [Step; 12] = [
         screen: Screen::Onboard,
         title: "Add the client repository",
         body: "Browse to the local copy of the client's repository, which Camerata only reads. That copy is deleted after delivery.",
-        how_to_get_there: "Open the project and press Inspection in the top bar.",
+        how_to_get_there: "Open the project and press Inspection in its menu.",
         advance: Advance::Click,
         focus_on_exit: ExitFocus::Control,
     },
@@ -170,7 +170,7 @@ pub const STEPS: [Step; 12] = [
         screen: Screen::ProjectNav,
         title: "Model backend",
         body: "Use the API for client work, with the key saved in your Keychain. Open Settings, then Chat backend, to check it.",
-        how_to_get_there: "Open a project to see the Settings tab in the top bar.",
+        how_to_get_there: "Press the project's name in the top bar, then Settings.",
         advance: Advance::Click,
         focus_on_exit: ExitFocus::Control,
     },
@@ -716,6 +716,24 @@ mod tests {
             assert!(!s.how_to_get_there.trim().is_empty(), "{}: how to", s.id);
             assert!(!s.target.trim().is_empty(), "{}: target", s.id);
         }
+    }
+
+    /// Review 2 of the navigation screens: the steps sent people to tabs that are a menu now.
+    #[test]
+    fn no_step_sends_anyone_to_a_tab_of_the_top_bar() {
+        for s in &STEPS {
+            for text in [s.body, s.how_to_get_there] {
+                let words = text.split(|c: char| !c.is_alphanumeric());
+                assert!(!words.into_iter().any(|w| w == "tab"), "{}: {text}", s.id);
+            }
+        }
+        let way = |id: &str| step_named(id).how_to_get_there;
+        assert!(way("backend").contains("then Settings"));
+        assert!(way("repository").contains("menu"));
+    }
+
+    fn step_named(id: &str) -> &'static Step {
+        STEPS.iter().find(|s| s.id == id).expect("a step")
     }
 
     #[test]

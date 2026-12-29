@@ -2201,7 +2201,7 @@ mod tests {
         vdom.rebuild_in_place();
         let html = dioxus_ssr::render(&vdom);
         assert!(html.contains(
-            "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source from the Workspace tab to rescan."
+            "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source in Repository Workspace to rescan."
         ));
         assert!(html.contains("Re-fetch source"));
     }

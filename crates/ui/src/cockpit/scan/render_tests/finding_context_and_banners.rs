@@ -20,7 +20,7 @@ fn render_context(body: serde_json::Value) -> String {
 
 #[test]
 fn finding_pane_renders_source_deleted_and_newer_source_notes() {
-    // Source deleted: the note replaces the code and points at the Workspace tab.
+    // Source deleted: the note replaces the code and points at Repository Workspace.
     let deleted = render_context(serde_json::json!({
         "status": "source_deleted",
         "reason": "Source deleted on 24 Oct 2026, re-fetch to view",
@@ -112,7 +112,7 @@ fn scan_repos_button_is_off_for_a_deleted_source_and_says_why() {
         "{blocked}"
     );
     assert!(blocked.contains(
-            "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source from the Workspace tab to rescan."
+            "Source for acme/app was deleted on 24 Oct 2026. Re-fetch source in Repository Workspace to rescan."
         ));
     let open = render(None);
     assert!(

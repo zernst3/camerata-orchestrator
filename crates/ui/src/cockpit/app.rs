@@ -528,7 +528,7 @@ pub(super) fn CockpitNotice(kind: String) -> Element {
         ),
         _ => (
             "No stories yet — clean slate",
-            "Nothing is seeded. Connect GitHub, then onboard one or more repos (the \u{201c}Inspection\u{201d} tab) or adopt a tracker issue to bring real stories into the spine.",
+            "Nothing is seeded. Connect GitHub, then onboard one or more repos (press Inspection in the project\u{2019}s menu) or adopt a tracker issue to bring real stories into the spine.",
         ),
     };
     rsx! {
