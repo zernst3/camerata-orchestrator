@@ -108,22 +108,14 @@ pub(super) fn named(source: &Source, range: &Range<usize>, field: &str) -> BTree
         };
         let field = field.trim_start_matches('.');
         let (key, rest) = field.split_once('.').unwrap_or((field, ""));
-        for part in super::secrets::split(source, open + 1..pair.close) {
-            let text = &source.bare[part.clone()];
-            let name = text.split(':').next().unwrap_or(text);
-            if name.trim() == key {
-                let skip = if text.contains(':') {
-                    name.len() + 1
-                } else {
-                    0
-                };
-                let rest = if rest.is_empty() {
-                    String::new()
-                } else {
-                    format!(".{rest}")
-                };
-                return named(source, &(part.start + skip..part.end), &rest);
-            }
+        let object = open..pair.close + 1;
+        let rest = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
+        if let Some(own) = super::secrets::field_of(source, object, key) {
+            return named(source, &own, &rest);
         }
         return BTreeSet::new();
     }

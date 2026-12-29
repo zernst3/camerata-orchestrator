@@ -178,6 +178,21 @@ fn part(
                     && (kind.is_list)(source, &list);
                 is_one.then_some(Good::WhenTrue)?
             }
+            // `KINDS.indexOf(path) === -1`, and not `!KINDS.indexOf(path)`.
+            "indexOf" => {
+                let end = source.bare[call.start..call.open].rfind('.').unwrap_or(0);
+                let list = call.start..call.start + end;
+                if is_a_text || !before.is_empty() || !(kind.is_list)(source, &list) {
+                    return None;
+                }
+                let after = &source.bare[call.close + 1..range.end.max(call.close + 1)];
+                let after: String = after.split_whitespace().collect();
+                match after.trim_end_matches(')') {
+                    "===-1" | "==-1" | "<0" => Good::WhenFalse,
+                    "!==-1" | "!=-1" | ">-1" | ">=0" => Good::WhenTrue,
+                    _ => return None,
+                }
+            }
             last if is_like(&NEGATIVE, negative, last) => Good::WhenFalse,
             _ => Good::WhenTrue,
         };
@@ -429,6 +444,15 @@ fn by_a_call(
     let (names, _) = left
         .rsplit_once('=')
         .filter(|(names, _)| !names.contains('('))?;
+    // What is kept has to be a good look by itself: `const ok = 'a,b'.includes(path)` is none.
+    let right = left.len() - left.rsplit_once('=').map_or(0, |(_, right)| right.len());
+    let right = whole.start + right..whole.end.max(call.close + 1);
+    let right =
+        right.start..right.start + source.bare[right].trim_end_matches([';', ' ', '\n']).len();
+    let is_read = call.last().starts_with("safeParse");
+    if !is_read && kept_by(source, &right, kind, true).is_none() {
+        return None;
+    }
     let names: Vec<&str> = words(names)
         .filter(|word| !matches!(*word, "const" | "let" | "var"))
         .collect();

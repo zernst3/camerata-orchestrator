@@ -12,7 +12,7 @@ use super::checkers::{is_a_message, is_a_public_key, throws_for_a_signature};
 use super::helpers::Checks;
 use super::made::{calls_in, given, regex, root_of, values, As, Call, Given};
 use super::origin::{covers, is_a_setting, is_known, is_loud};
-use super::settings::{read_by_name, SETTINGS};
+use super::settings::{is_asked_before, read_by_name, SETTINGS};
 use super::source::{parts, words, Function, Source};
 
 /// Names and functions that stand for one another are followed so far.
@@ -104,22 +104,26 @@ pub(super) fn split(source: &Source, range: Range<usize>) -> Vec<Range<usize>> {
 }
 
 /// `req.rawBody` of `{ body: req.rawBody }` for `body`, and all of it when it is no object.
-fn field_of(source: &Source, range: Range<usize>, field: &str) -> Option<Range<usize>> {
+pub(super) fn field_of(source: &Source, range: Range<usize>, field: &str) -> Option<Range<usize>> {
     let text = &source.bare[range.clone()];
     let open = range.start + text.len() - text.trim_start().len();
     if !source.bare[open..].starts_with('{') {
         return Some(range);
     }
     let pair = source.pairs.iter().find(|p| p.open == open)?;
-    let own = split(source, open + 1..pair.close).into_iter();
-    let mut own = own.filter_map(|part| {
+    let all = split(source, open + 1..pair.close);
+    let own = all.iter().enumerate().filter_map(|(n, part)| {
         let text = &source.code[part.clone()];
         let key = text.split(':').next()?;
         let is_it = key.trim().trim_matches(['"', '\'']) == field;
         let from = part.start + if text.contains(':') { key.len() + 1 } else { 0 };
-        is_it.then_some(from..part.end)
+        is_it.then_some((n, from..part.end))
     });
-    own.next()
+    let (n, own) = own.last()?;
+    // `{ hookSecret: a, ...local }` may have another one.
+    let mut later = all[n + 1..].iter();
+    let is_last = !later.any(|part| source.bare[part.clone()].trim_start().starts_with("..."));
+    is_last.then_some(own)
 }
 
 /// What one side of a comparison is made of, when it is one of the app.
@@ -182,7 +186,14 @@ impl Checks<'_, '_> {
         (a, b): (&Range<usize>, &Range<usize>),
         by_sign: bool,
     ) -> bool {
-        let own = [self.own(scope, a, 0), self.own(scope, b, 0)];
+        // Where nobody looks at the caller, a parameter may be the secret or what was sent.
+        let own = [a, b].map(|side| {
+            let all = values(scope.source, side, As::Value);
+            let mut all = all.iter();
+            let is_handed = scope.trusts && all.any(|value| scope.param(root_of(value)).is_some());
+            let own = self.own(scope, side, 0);
+            own.filter(|own| !(is_handed && matches!(own, Own::Key { .. })))
+        });
         let (own, sent) = match own {
             [Some(own), None] => (own, b),
             [None, Some(own)] => (own, a),
@@ -304,7 +315,7 @@ impl Checks<'_, '_> {
                 return None;
             }
             let mut own = names.iter();
-            let is_set = own.all(|(name, is_there)| *is_there || self.judge.is_asked_for(name));
+            let is_set = own.all(|(_, is_there)| *is_there);
             return Some(Own::Key { is_set, is_a_text });
         }
         if let Some(call) = calls.iter().find(|call| !is_a_form(call)) {
@@ -422,7 +433,8 @@ impl Checks<'_, '_> {
             if self.judge.has_a_default(&name) {
                 return None;
             }
-            found.push((name, throws));
+            let is_there = throws || self.is_there(source, &name, range.start);
+            found.push((name, is_there));
         }
         if found.is_empty() {
             for value in values(source, range, As::Value) {
@@ -433,18 +445,34 @@ impl Checks<'_, '_> {
             }
         }
         // A missing one that is put into a text is a text that everybody knows.
-        if is_a_text
-            && !found
-                .iter()
-                .all(|(name, throws)| *throws || self.judge.is_asked_for(name))
-        {
+        if is_a_text && !found.iter().all(|(_, is_there)| *is_there) {
             return None;
         }
         let is_public = found.iter().any(|(name, _)| is_a_public_key(name));
         (!found.is_empty() && !is_public).then_some((found, is_a_text))
     }
 
+    /// Whether nobody comes to `at` when a setting isn't there.
+    fn is_there(&self, source: &Source, name: &str, at: usize) -> bool {
+        is_asked_before(source, name, at) || self.judge.is_asked_at_the_start(name)
+    }
+
+    /// The same for one value. `if (!key) return` in front of it asks for all that is behind it.
     fn secret(
+        &self,
+        scope: &Scope,
+        value: &str,
+        at: usize,
+        depth: usize,
+    ) -> Option<(Vec<(String, bool)>, bool)> {
+        let (mut names, is_a_text) = self.secret_behind(scope, value, at, depth)?;
+        if !value.contains('.') && is_asked_before(scope.source, value, at) {
+            names.iter_mut().for_each(|(_, is_there)| *is_there = true);
+        }
+        Some((names, is_a_text))
+    }
+
+    fn secret_behind(
         &self,
         scope: &Scope,
         value: &str,
@@ -456,7 +484,10 @@ impl Checks<'_, '_> {
         let last = value.rsplit('.').next().unwrap_or(value);
         let setting = |name: &str| {
             let is_right = !self.judge.has_a_default(name);
-            is_right.then(|| (vec![(name.to_string(), false)], false))
+            is_right.then(|| {
+                let is_there = self.is_there(source, name, at);
+                (vec![(name.to_string(), is_there)], false)
+            })
         };
         if let Some(env) = SETTINGS.iter().find(|env| covers(env, value)) {
             return if value.len() > env.len() {
