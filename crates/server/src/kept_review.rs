@@ -40,10 +40,12 @@
 //!
 //! Reads that arrive together for one inspection wait for one build and share it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use camerata_api_types::decisions::{effective_by_key, DecisionState, RulingScope, StandardRuling};
+use camerata_api_types::decisions::{
+    effective_by_key, latest_on_row, Decision, DecisionState, RulingScope, StandardRuling,
+};
 use camerata_api_types::edits::Edit;
 use camerata_api_types::project::{ReviewSettings, StepModels};
 use camerata_api_types::review_view::{EngineCheckVerdict, MovedFromView};
@@ -150,7 +152,7 @@ impl KeptReview {
 
     /// What the decisions say about each site, as the screens show it (#1012).
     pub(crate) fn standings(&self) -> AppliedDecisions {
-        crate::decisions::stale::standings_over(&self.reviewed, &self.moved.0)
+        self.compose(|view| view.standings().clone())
     }
 
     /// Compose a view.
@@ -295,6 +297,7 @@ pub(crate) fn moved_onto(state: &AppState, id: &str, inspection: &str, key: Opti
         linked: Some(runs.chain([inspection.to_string()]).collect()),
         ..Moves::default()
     };
+    moves.stopped = stopped_on(state, id, inspection, key, &mut held);
     if links.is_empty() {
         return moves;
     }
@@ -308,6 +311,34 @@ pub(crate) fn moved_onto(state: &AppState, id: &str, inspection: &str, key: Opti
         }
     }
     moves
+}
+
+/// The rows of `inspection`, or only the row `key`, whose group decision does not count any more, with
+/// its record's id. The review is asked only when a group decided a row that is asked about.
+fn stopped_on(
+    state: &AppState,
+    id: &str,
+    inspection: &str,
+    key: Option<&str>,
+    held: &mut Held,
+) -> BTreeMap<String, String> {
+    let active = state.decisions.active(id);
+    let of_a_group = |d: &&Decision| d.inherited_from.is_some();
+    let asked = match key {
+        Some(key) => latest_on_row(&active, key).filter(of_a_group).is_some(),
+        None => active.iter().any(|d| of_a_group(&d)),
+    };
+    if !asked {
+        return BTreeMap::new();
+    }
+    let Some(review) = review_in(state, id, inspection, held) else {
+        return BTreeMap::new();
+    };
+    let sites = review.standings().sites.into_iter();
+    sites
+        .filter(|s| key.is_none_or(|key| s.key == key))
+        .filter_map(|s| Some((s.key, s.stopped?.decision.decision_id)))
+        .collect()
 }
 
 /// The stale decision waiting on the row `key` of `inspection` (its record's id) as the store

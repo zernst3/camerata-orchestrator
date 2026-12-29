@@ -26,7 +26,7 @@ const SAVED: Seed = Seed::Base.then(save_the_inspection);
 pub(super) const ALMOST_DECIDED: Seed = Seed::Clean.then(save_with_one_row_undecided);
 const MERGED: Seed = Seed::Base.then(save_with_the_row_merged);
 
-fn save_the_inspection(project: &SeededProject) {
+pub(super) fn save_the_inspection(project: &SeededProject) {
     let report = latest_inspection(project);
     let draft = json!({ "scan": report, "audit": report });
     project.post(&project.draft_path(), &draft);

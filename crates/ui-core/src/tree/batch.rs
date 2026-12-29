@@ -74,6 +74,9 @@ pub struct BatchPlan {
     /// Of the rows it writes, the ones whose severity was set on this same node, by severity. They
     /// keep it, with its reason.
     pub severity_set_here: BTreeMap<String, Vec<String>>,
+    /// A node decision only: rows it writes whose earlier group decision does not count any more
+    /// ([`SiteRow::stopped_decision`]). The record stays; the new one names it.
+    pub asked_again: Vec<String>,
     /// A place ruling about one rule only (#333): the site key of the row that heads the place
     /// when that row is one a place decision leaves out (held, needing a decision of its own, or
     /// decided on the row itself). The ruling is then written on that row by name, as a site
@@ -276,9 +279,9 @@ pub fn seen_member(row: &SiteRow) -> SeenMember {
     SeenMember {
         key: row.site_key.clone(),
         held: row.held.is_some(),
+        // What stands on the row, also when it does not count any more: the new one takes its place.
         decision: row
-            .decision
-            .as_ref()
+            .decision_in_force()
             .map(|d| d.id.clone())
             .unwrap_or_default(),
         stale: crate::edits::replaces::pending_stale_id(row).unwrap_or_default(),
@@ -321,6 +324,7 @@ pub fn batch_plan(
         decided_alone: Vec::new(),
         excluded_decided_alone: Vec::new(),
         severity_set_here: BTreeMap::new(),
+        asked_again: Vec::new(),
         by_name: None,
         hidden_by_view: 0,
         head_by_name: None,
@@ -388,6 +392,9 @@ pub fn batch_plan(
             if row.severity_set_on.as_deref() == Some(node) {
                 plan.note_severity_set_here(&row.severity, &row.site_key);
             }
+            if row.stopped_decision.is_some() {
+                plan.asked_again.push(row.site_key.clone());
+            }
             plan.keys.push(row.site_key.clone());
         }
     }
@@ -412,6 +419,7 @@ pub fn leave_out_other_lists(
     plan.keys = keys;
     plan.on_another_list = out;
     plan.major.retain(|m| !elsewhere.contains_key(&m.site_key));
+    plan.asked_again.retain(|key| !elsewhere.contains_key(key));
     for rows in plan.severity_set_here.values_mut() {
         rows.retain(|key| !elsewhere.contains_key(key));
     }
@@ -495,6 +503,15 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
     if let Some(set) = severity_set_sentence(plan) {
         s.push(' ');
         s.push_str(&set);
+    }
+    let again = plan.asked_again.len();
+    if again > 0 {
+        s.push_str(&format!(
+            " {} {} decided again: the earlier decision of {} group does not count any more.",
+            thousands(again),
+            plural(again, "row is", "rows are"),
+            plural(again, "its", "their")
+        ));
     }
     let o = plan.excluded_outliers.len();
     if o > 0 {
@@ -1517,6 +1534,83 @@ mod tests {
             sentence.contains("1 row is decided by a severity edit and is left as it is."),
             "{sentence}"
         );
+    }
+
+    /// Rows whose group decision does not count any more: the same decision on the group covers
+    /// them, the major one is shown first, the sentence says it, and the request names the record
+    /// that stands there. A rule leaves the major one out as before.
+    #[test]
+    fn the_same_decision_covers_a_row_whose_group_decision_stopped_counting() {
+        use camerata_api_types::decisions::WhyStopped;
+        use camerata_api_types::review_view::StoppedDecisionView;
+        let node = "sub:SEC-1/0";
+        let decided = data().rows.iter().find_map(|r| r.decision.clone()).unwrap();
+        let decided = DecisionView {
+            state: DecisionState::Confirmed,
+            inherited_from: Some("dec-000009".to_string()),
+            ..decided
+        };
+        let plain = data()
+            .rows
+            .iter()
+            .find(|r| r.markers.is_empty() && r.decision.is_none() && r.stage2.is_some())
+            .unwrap();
+        let row = |n: usize, stopped: bool| {
+            let mut r = plain.clone();
+            r.site_key = format!("k{n}");
+            r.held = None;
+            r.needs_own_decision = false;
+            r.decided_alone = false;
+            r.severity = "medium".to_string();
+            if stopped {
+                r.severity = "high".to_string();
+                r.held = Some(HoldReason::HighWithoutDecision);
+                r.needs_own_decision = true;
+                r.stopped_decision = Some(StoppedDecisionView {
+                    decision: decided.clone(),
+                    why: WhyStopped::SeverityWentUp,
+                });
+            } else {
+                r.decision = Some(decided.clone());
+            }
+            r
+        };
+        let rows = [row(0, false), row(1, true)];
+        let plan = batch_plan(node, &DecisionState::Confirmed, &rows, &BTreeSet::new());
+        assert_eq!(plan.keys, ["k1"], "{plan:?}");
+        assert_eq!(plan.already_recorded, ["k0"]);
+        assert_eq!(plan.asked_again, ["k1"]);
+        assert_eq!(plan.major.len(), 1, "shown before the decision");
+        let said = plan_sentence(&plan);
+        let again =
+            " 1 row is decided again: the earlier decision of its group does not count any more.";
+        assert!(said.contains(again), "{said}");
+        let seen: Vec<&str> = plan.seen.iter().map(|m| m.decision.as_str()).collect();
+        assert_eq!(seen, [&decided.id, &decided.id]);
+
+        let rule = batch_plan(
+            "rule:SEC-1",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert!(rule.keys.is_empty() && rule.asked_again.is_empty());
+        assert_eq!(rule.excluded_held, ["k1"]);
+
+        // The table and the side pane say it, and the row is under Unresolved.
+        let cell = crate::tree::decision_cell(&rows[1]);
+        assert_eq!(cell.label, "Unresolved");
+        assert_eq!(cell.note.as_deref(), Some(crate::tree::DECIDE_AGAIN));
+        let tab = crate::tree::views::tab_of(&rows[1]);
+        assert_eq!(tab, crate::tree::views::StateTab::Unresolved);
+        let said = crate::edits::decision_line(&rows[1], &Default::default()).text;
+        let why = "Unresolved \u{b7} needs a decision again: its severity went up after the group \
+                   was decided. It was Confirmed";
+        assert!(said.starts_with(why), "{said}");
+        // Decided again: the row says the new decision at once, and nothing of the earlier one.
+        let mut now = rows[1].clone();
+        crate::tree::after_decision::put_waiting(&mut now, &Some(decided.clone()));
+        assert!(now.stopped_decision.is_none() && now.decision.is_some());
     }
 
     /// A severity set on this same group is no decision of a row's own: the group's goes on top. The

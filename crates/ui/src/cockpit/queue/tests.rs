@@ -267,6 +267,7 @@ fn a_place_prompt_in_the_queue_names_every_rule_and_offers_a_note_on_this_place(
             needs_own_decision: false,
             decided_alone: false,
             severity_set_on: None,
+            stopped_decision: None,
         }];
     }
     let row = &view.escalated[0];

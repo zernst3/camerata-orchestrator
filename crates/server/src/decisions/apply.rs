@@ -8,6 +8,9 @@ use super::{
     effective_by_key, AppliedDecision, Decision, DecisionState, DecisionStore, NewSinceDecision,
     Scope, SiteStanding, StaleDecision,
 };
+use camerata_api_types::decisions::WhyStopped;
+use camerata_api_types::review_view::ExportGateView;
+
 use crate::onboard::Finding;
 use crate::release_gate::evidence::ReviewerDecisions;
 use crate::report_export::{finding_key, DispositionWire};
@@ -28,6 +31,25 @@ impl AppliedDecisions {
             .binary_search_by(|s| s.key.as_str().cmp(key))
             .ok()
             .map(|i| &self.sites[i])
+    }
+
+    /// Open again every site whose group decision the gate does not count any more: the screens and
+    /// the gate say the same of it.
+    pub(crate) fn stop_what_the_gate_does_not_count(&mut self, gate: &ExportGateView) {
+        let stopped: HashMap<&str, WhyStopped> = gate
+            .held
+            .iter()
+            .chain(&gate.merged_without_decision)
+            .filter_map(|row| Some((row.key.as_str(), row.stopped?)))
+            .collect();
+        if stopped.is_empty() {
+            return;
+        }
+        for site in &mut self.sites {
+            if let Some(why) = stopped.get(site.key.as_str()) {
+                site.stop(*why);
+            }
+        }
     }
 }
 
@@ -182,6 +204,7 @@ fn blank(key: &str) -> SiteStanding {
         decision: None,
         new_since_decision: None,
         stale: None,
+        stopped: None,
     }
 }
 

@@ -127,15 +127,13 @@ fn corrected_since(card: &EngineCheckCard, v: &EngineCheckVerdict) -> bool {
     if v.wrong == Some(EngineCheckError::RuledOutRealProblem) {
         return !card
             .site
-            .decision
-            .as_ref()
+            .decision_in_force()
             .is_some_and(|d| d.state == DecisionState::FalsePositive);
     }
     v.correction.is_some()
         || card
             .site
-            .decision
-            .as_ref()
+            .decision_in_force()
             .is_some_and(|d| strictly_later(&d.decided_at, &v.at))
         || card.site.edits.iter().any(|e| strictly_later(&e.at, &v.at))
 }
@@ -278,10 +276,10 @@ pub fn correction_lines(card: &EngineCheckCard) -> Vec<String> {
         Some(CorrectionRef::Decision(id)) => Some(id.as_str()),
         _ => None,
     };
-    if let Some(d) =
-        card.site.decision.as_ref().filter(|d| {
-            named_decision == Some(d.id.as_str()) || strictly_later(&d.decided_at, &v.at)
-        })
+    if let Some(d) = card
+        .site
+        .decision_in_force()
+        .filter(|d| named_decision == Some(d.id.as_str()) || strictly_later(&d.decided_at, &v.at))
     {
         let label = crate::tree::decision_label(&d.state);
         let reason = d.reason.trim();
@@ -989,7 +987,7 @@ pub fn correction_request(
 /// de-escalating says whether the reviewer needed the row; it never replaces a ruling (Ignored,
 /// False positive, tech debt) the reviewer did not choose to change.
 fn keep_ruling(card: &EngineCheckCard, reason: &str) -> Result<(DecisionState, String), String> {
-    let (state, kept_reason) = match &card.site.decision {
+    let (state, kept_reason) = match card.site.decision_in_force() {
         Some(d)
             if matches!(
                 d.state,

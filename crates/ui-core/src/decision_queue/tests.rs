@@ -67,6 +67,7 @@ fn stale_on_a(id: &str) -> SiteStanding {
             decided_at: NOW.into(),
             inherited_from: None,
         }),
+        stopped: None,
     }
 }
 

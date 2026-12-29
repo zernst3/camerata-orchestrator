@@ -80,7 +80,9 @@ pub async fn with_seen_members(
             seen.push(serde_json::json!({
                 "key": row["site_key"].as_str().unwrap(),
                 "held": !row["held"].is_null(),
-                "decision": row["decision"]["id"].as_str().unwrap_or_default(),
+                "decision": (row["decision"]["id"].as_str())
+                    .or(row["stopped_decision"]["decision"]["id"].as_str())
+                    .unwrap_or_default(),
                 "severity": row["severity"].as_str().unwrap_or_default(),
                 "stale": match row["decision"].is_null() {
                     true => row["stale_decision"]["id"].as_str().unwrap_or_default(),
@@ -181,7 +183,8 @@ async fn shown_decisions(
     read.standings
         .into_iter()
         .map(|s| {
-            let decision = s.decision.map(|d| d.decision_id).unwrap_or_default();
+            let decision = s.in_force().map(|d| d.decision_id.clone());
+            let decision = decision.unwrap_or_default();
             let stale = s.stale.map(|d| d.decision_id).unwrap_or_default();
             (s.key, (decision, stale))
         })

@@ -150,6 +150,7 @@ fn moved(from: &str, to: Option<&str>, linked: &[&str]) -> Moves {
         from: [("new".to_string(), vec![from.to_string()])].into(),
         to: to.map(str::to_string),
         linked: Some(linked.iter().map(|run| (*run).to_string()).collect()),
+        ..Moves::default()
     }
 }
 

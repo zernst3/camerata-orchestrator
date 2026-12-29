@@ -967,6 +967,25 @@ fn a_stale_decision_reads_unresolved_with_what_it_was_and_offers_reapply_and_dis
     assert_eq!(line.actions, vec![LineAction::Reapply, LineAction::Discard]);
 }
 
+/// The code of a row moved or changed after its group was decided: the row says that it needs a
+/// decision again, and why. A decision made on the row itself says what it was, as before.
+#[test]
+fn a_group_decision_on_code_that_changed_says_that_and_asks_again() {
+    let mut row = rows()
+        .into_iter()
+        .find(|r| r.stale_decision.is_some() && r.decision.is_none())
+        .expect("a stale decision row");
+    row.moved_from = None;
+    let why = " \u{b7} its code moved or changed after the group was decided";
+    for (parent, said) in [(None, false), (Some("dec-000001".to_string()), true)] {
+        row.stale_decision.as_mut().unwrap().inherited_from = parent;
+        let text = decision_line(&row, &ctx()).text;
+        assert_eq!(text.ends_with(why), said, "{text}");
+        let cell = crate::tree::decision_cell(&row);
+        assert_eq!(cell.note.as_deref(), Some(crate::tree::DECIDE_AGAIN));
+    }
+}
+
 /// A row about all calls of a kind says which of them the earlier decision did not cover (#1776).
 #[test]
 fn a_stale_decision_on_a_row_about_all_calls_names_the_new_ones() {

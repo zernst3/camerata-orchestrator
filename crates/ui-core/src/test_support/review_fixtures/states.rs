@@ -1280,6 +1280,7 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
                 reason: HoldReason::EvidenceUnverified,
                 detail: String::new(),
                 node_id: String::new(),
+                stopped: None,
             });
             gate.held = (0..40usize)
                 .map(|i| HeldRow {

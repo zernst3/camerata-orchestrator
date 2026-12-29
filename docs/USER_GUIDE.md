@@ -2079,6 +2079,7 @@ of whatever the cursor is on (a group or a place).
 | `outlier` (with its reason) | The group reviewer says it does not share its group's cause. The reason words are: severity raise held, different object, different construct, only site in file, outlier in group, precondition added, unverified name, fix not grounded, contradiction, evidence unverified, in test code, could be intentional, wording flag. |
 | `new since MM-DD` | A member the group decision did not cover. It stays Unresolved. |
 | `stale: was X` or `stale edit` | An earlier decision or edit no longer applies, because the code under it changed. It is shown beside the row and nothing was applied. **Reapply** or **Discard** it, or decide the row afresh: a fresh decision replaces the stale one and says so (see "A fresh decision on a row with a stale decision" below). |
+| `needs a decision again` (under **Unresolved** in the Decision column) | The row had a decision that does not count for it any more. The pane beside the table says why and what it was. See "A decision of a group that does not count any more" below. |
 | `moved, was line N` | The code moved; the row has a new key. |
 | `Possible duplicate` | Another cause has a row at the same place. See "Possible duplicate" below. |
 | `Possible false positive` | The engine has reasons to doubt the row. See "Possible false positive" below. |
@@ -2394,6 +2395,25 @@ Review** opens the group), and a rule split between options with no ruling (**Op
 review tree has that rule). Press **Held work by Fix** again to fold it. If the tree cannot be read, the
 panel says so instead of showing an old one. When the inspection did not run to completion, the panel
 says a client package cannot be built and lists each reason in its own words.
+
+**A decision of a group that does not count any more.** You decide a group on the rows as they are then.
+When one of them changes afterwards, the decision stops counting for that row, and only for that row:
+
+- its severity went up to critical or high after the group was decided: another rule or another kind on
+  the row, a ruling on a standard, a minimum of its rule, or an inspection that rates it higher;
+- the check before a client export did not find its code;
+- it is critical, high or unsure now, and a decision on a whole rule, an area or a place never covers
+  such a row;
+- its code moved or changed, so that a later inspection has another row there.
+
+The row is **Unresolved** again everywhere: in the table with "needs a decision again", in the counts,
+in the Queue and for the export, which lists it as, for example, "high, decide it again: its severity
+went up after the group was decided". The pane says the same and what the decision was, with its reason.
+Make the same decision on the group again and it covers the row. The form says so ("1 row is decided
+again: the earlier decision of its group does not count any more.") and names a critical, high or unsure
+row first. A row whose code the export did not find is decided on the row itself. The earlier decision
+stays in the record, the new one names it, and **Undo** brings it back as it was. A decision you made
+on the row itself always stands until you change it.
 
 **A client export checks the evidence again.** Before it writes a client file, the export checks every
 row against each repository's code at the inspected commit. A row whose cited file is not there, or

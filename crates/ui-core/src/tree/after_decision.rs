@@ -96,7 +96,9 @@ impl TreeState {
     pub fn row_decided(&mut self, key: &str, decision: &Decision) {
         for held in self.loaded.values_mut() {
             for row in held.rows.iter_mut().filter(|r| r.site_key == key) {
-                Arc::make_mut(row).decision = Some(view_of(decision));
+                let row = Arc::make_mut(row);
+                row.decision = Some(view_of(decision));
+                row.stopped_decision = None;
             }
         }
         self.settling.insert(key.to_string());
@@ -199,6 +201,9 @@ pub fn put_waiting(row: &mut SiteRow, d: &Option<DecisionView>) {
     });
     row.merged_into = row.merged_into.take().filter(|m| Some(&m.key) == into);
     row.decision.clone_from(d);
+    if d.is_some() {
+        row.stopped_decision = None;
+    }
     if d.as_ref().is_some_and(|d| d.inherited_from.is_none()) {
         row.decided_alone = true;
         row.severity_set_on = None;

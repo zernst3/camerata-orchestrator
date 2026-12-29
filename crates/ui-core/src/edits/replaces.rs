@@ -52,10 +52,11 @@ pub fn replaces_sentence(state: &DecisionState, decided_at: &str) -> String {
 /// words, rather than left out.
 pub fn recorded_note(before: Option<&SiteRow>, recorded: &Decision) -> Option<String> {
     let replaced = recorded.replaces.as_deref()?;
-    match before
-        .and_then(|r| r.stale_decision.as_ref())
-        .filter(|s| s.id == replaced)
-    {
+    let shown = before.and_then(|r| {
+        let stopped = r.stopped_decision.as_ref().map(|s| &s.decision);
+        r.stale_decision.as_ref().or(stopped)
+    });
+    match shown.filter(|s| s.id == replaced) {
         Some(stale) => Some(replaces_sentence(&stale.state, &stale.decided_at)),
         None => Some("It replaces an earlier decision.".to_string()),
     }

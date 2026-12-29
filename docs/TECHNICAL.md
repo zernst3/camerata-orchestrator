@@ -4853,6 +4853,18 @@ the same two tiers:
   defect here too: loading, a ruling on the standard and the export give it the rule's own limits and
   never the ceiling of a departure, so a rule's minimum raises it and leaves the departure beside it
   alone (`crates/server/tests/package_named_fault_e2e.rs`).
+- **A group decision that stopped counting reads the same everywhere**
+  (`needs_decision::stopped_group_decisions`). One function names the rows that have a record of a group
+  in force which the gate does not count, and why (`WhyStopped`: the severity went up, the code was
+  not found at an export, the row needs a decision of its own). The gate puts it on the held row
+  (`HeldRow::stopped`), and the read model opens the row's standing by it
+  (`AppliedDecisions::stop_what_the_gate_does_not_count`), so the table, the counts of the strip and
+  the tree, the Queue and `GET /decisions` can't call a row decided that the gate holds. The record is
+  still the one in force (`SiteStanding::in_force`, `SiteRow::decision_in_force`): a sender names it in
+  `seen_members` or `seen_decision`, and the write names it as `Decision::replaces`. An Engine Check No
+  alone stops no decision: it is a hold of its own. Tests:
+  `crates/server/tests/group_decision_stopped_e2e.rs`, `package_same_as_table_e2e.rs`,
+  `release_gate/needs_decision_tests.rs` and the click-through `group_decision_stopped.rs`.
 - **The client's own names stay whole** (`client_text::ClientPaths`). A file such as
   `src/hw (problem 3) solution.rs` or a folder `non_github` reads like a word of ours. The text style
   check and the writers of the client texts take the names from the paths of the package itself: a

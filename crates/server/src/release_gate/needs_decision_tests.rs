@@ -1150,6 +1150,99 @@ fn two_critical_keys_one(sealed: &ScanReport) -> (String, ()) {
     (key, ())
 }
 
+/// Which group decisions do not count any more, and why, as every screen reads it from the gate: a
+/// raise since, code the export did not find since, a kind of group that never covers such a row. A
+/// decision made on the row itself, one made since and one on a row that needs none are not.
+#[test]
+fn the_gate_says_which_group_decision_stopped_and_why() {
+    use crate::export_recheck::RECHECK_SINCE_CAPTURE;
+    use crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE;
+    use crate::severity_bounds::settle::RAISED_ON_LOAD_CAPTURE;
+    use camerata_api_types::decisions::WhyStopped::{self, *};
+    const FIX: &str = "fix:0123456789ab";
+    const RULE: &str = "rule:SEC-NO-RAW-SQL-CONCAT-1";
+    let (before, after) = ("2020-01-01T00:00:00Z", "2099-01-01T00:00:00Z");
+    let marked = |mut f: Finding, marks: &[(&str, &str)]| {
+        for (name, value) in marks {
+            f.captures.insert(name.to_string(), value.to_string());
+        }
+        f
+    };
+    let critical = critical_below_the_line;
+    let mut plain = critical();
+    plain.severity = "medium".to_string();
+    let not_found = |at| {
+        [
+            (EVIDENCE_UNVERIFIED_CAPTURE, "x"),
+            (RECHECK_SINCE_CAPTURE, at),
+        ]
+    };
+    let cases: Vec<(&str, Finding, &str, Option<WhyStopped>)> = vec![
+        ("counts", critical(), FIX, None),
+        (
+            "raised since",
+            marked(critical(), &[(RAISED_ON_LOAD_CAPTURE, after)]),
+            FIX,
+            Some(SeverityWentUp),
+        ),
+        (
+            "raised before",
+            marked(critical(), &[(RAISED_ON_LOAD_CAPTURE, before)]),
+            FIX,
+            None,
+        ),
+        (
+            "raised since",
+            marked(critical(), &[(RAISED_ON_LOAD_CAPTURE, after)]),
+            RULE,
+            Some(SeverityWentUp),
+        ),
+        ("a rule", critical(), RULE, Some(NeedsItsOwn)),
+        ("an unsure row", unsure_medium(), RULE, Some(NeedsItsOwn)),
+        ("a plain row", plain.clone(), RULE, None),
+        (
+            "not found since",
+            marked(plain.clone(), &not_found(after)),
+            FIX,
+            Some(CodeNotFound),
+        ),
+        (
+            "a group never answers it",
+            marked(plain, &not_found(before)),
+            FIX,
+            Some(CodeNotFound),
+        ),
+        (
+            "the row itself",
+            marked(critical(), &[(RAISED_ON_LOAD_CAPTURE, after)]),
+            "",
+            None,
+        ),
+    ];
+    for (case, row, node, why) in cases {
+        let path = row.path.clone();
+        let sealed = report_with(row).seal();
+        let key = &sealed
+            .findings
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap()
+            .site_key;
+        let mut records = group_decision(node, &[key], &[]);
+        if node.is_empty() {
+            records = vec![node_record(key, records[0].state.clone(), "dec-1", None)];
+        }
+        let reviewed = crate::report_export::apply_overlay(&sealed, &records, &[], &[]);
+        let gate = holds::gate_holds(&reviewed);
+        let held = gate.held.iter().find(|h| h.key == *key);
+        assert_eq!(held.and_then(|h| h.stopped), why, "{case} {node}");
+        assert_eq!(held.is_some(), why.is_some(), "{case} {node}");
+        if let Some((held, why)) = held.zip(why) {
+            assert!(held.detail.ends_with(&why.decide_again()), "{held:?}");
+        }
+    }
+}
+
 /// The outlier the reviewer left out of the Fix decision stays undecided: the gate refuses it.
 #[test]
 fn a_fix_decision_leaves_an_outlier_undecided() {

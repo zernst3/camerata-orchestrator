@@ -81,6 +81,7 @@ fn held(key: &str, rule: &str, node: &str, path: &str, line: usize, reason: Hold
         reason,
         detail: String::new(),
         node_id: node.to_string(),
+        stopped: None,
     }
 }
 
@@ -445,6 +446,7 @@ fn gate_of(rows: &[camerata_api_types::review_view::SiteRow]) -> ExportGateView 
                 reason: HoldReason::CriticalWithoutDecision,
                 detail: String::new(),
                 node_id: r.group_path.get(2).cloned().unwrap_or_default(),
+                stopped: None,
             })
             .collect(),
         fixes: rows

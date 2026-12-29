@@ -53,6 +53,9 @@ pub struct Moves {
     pub from: BTreeMap<String, Vec<String>>,
     /// The row that a row of an earlier inspection became, for a decision made on that one.
     pub to: Option<String>,
+    /// The rows whose group decision does not count any more, with that record's id: a decision on
+    /// one of them names what it replaces.
+    pub stopped: BTreeMap<String, String>,
     /// The inspections that were linked, the latest included. `None` when nobody linked any.
     pub linked: Option<BTreeSet<String>>,
 }
@@ -90,6 +93,19 @@ impl Moves {
             Some((key.clone(), last.id.clone()))
         };
         self.from.iter().filter_map(waits).collect()
+    }
+
+    /// The group decisions that do not count any more and are still the ones in force on their rows.
+    pub(super) fn still_stopped(&self, decisions: &[Decision]) -> BTreeMap<String, String> {
+        if self.stopped.is_empty() {
+            return BTreeMap::new();
+        }
+        let in_force = super::effective_by_key(decisions);
+        let there = |(key, id): &(&String, &String)| {
+            in_force.get(key.as_str()).is_some_and(|d| d.id == **id)
+        };
+        let still = self.stopped.iter().filter(there);
+        still.map(|(key, id)| (key.clone(), id.clone())).collect()
     }
 
     /// Refuse a decision on the row `key` when another earlier decision waits there than the one it

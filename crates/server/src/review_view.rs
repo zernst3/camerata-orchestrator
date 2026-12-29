@@ -217,7 +217,7 @@ impl ReviewIndex {
             .enumerate()
             .map(|(i, d)| (d.id.clone(), i))
             .collect();
-        let standings = match tree {
+        let mut standings = match tree {
             Some(t) => apply_to(t, inputs.reviewed.records(), inputs.links),
             None => AppliedDecisions::default(),
         };
@@ -282,6 +282,7 @@ impl ReviewIndex {
             &report.findings,
             &shown.keys,
         );
+        standings.stop_what_the_gate_does_not_count(&gate);
         // The Queue leaves each of these rows alone in a group action: one set, from the gate's
         // own rule, for every screen.
         gate.needs_own_decision = {
@@ -388,6 +389,11 @@ impl<'a> ReviewComposer<'a> {
         Some(&self.inputs.verdicts[at])
     }
 
+    /// What the decisions say about each site, as the views show it (#1012).
+    pub(crate) fn standings(&self) -> &AppliedDecisions {
+        &self.index.standings
+    }
+
     /// The place a site is a member of, when it shares its place with another problem row.
     fn place_of(&self, key: &str) -> Option<&'a PlaceNode> {
         let tree = self.tree?;
@@ -395,9 +401,12 @@ impl<'a> ReviewComposer<'a> {
     }
 
     /// Whether the decision on a site now takes it off the client's action list (False positive
-    /// or Ignored).
+    /// or Ignored). A group's decision that does not count any more is read too: the row heads or
+    /// leaves its place by the record in force, as the routes and the gate read it.
     fn is_closed(&self, key: &str) -> bool {
-        self.decision_of(key).is_some_and(|d| d.state.is_closing())
+        let standing = self.index.standings.get(key);
+        let in_force = standing.and_then(|s| s.in_force());
+        in_force.is_some_and(|d| d.state.is_closing())
     }
 
     /// The row that heads `place` now (#333): the stored carrier while it is open, else the first

@@ -2607,6 +2607,7 @@ fn held_gallery_data() -> (
                 reason: HoldReason::EvidenceUnverified,
                 detail: String::new(),
                 node_id: String::new(),
+                stopped: None,
             });
         }
         findings.push(f);

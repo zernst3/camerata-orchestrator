@@ -242,6 +242,15 @@ pub struct DecisionView {
     pub replaces: Option<ReplacedDecisionView>,
 }
 
+/// The decision a group gave a row that does not count for it any more, and why. The row needs a
+/// decision again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoppedDecisionView {
+    pub decision: DecisionView,
+    pub why: crate::decisions::WhyStopped,
+}
+
 /// An earlier decision another one replaced, as the detail names it: its state, when, and the
 /// reason in full (blank when none was given).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,6 +393,10 @@ pub struct CarriedRuleView {
     /// [`Self::decided_alone`]; every other one leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub severity_set_on: Option<String>,
+    /// The decision a group gave the row, when it does not count for the row any more
+    /// ([`SiteRow::stopped_decision`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_decision: Option<StoppedDecisionView>,
 }
 
 /// The row that carries this one (D2): where its decision is made unless it is decided alone.
@@ -539,6 +552,10 @@ pub struct SiteRow {
     pub edits: Vec<EditView>,
     /// An earlier decision that no longer applies. The row is Unresolved beside it.
     pub stale_decision: Option<DecisionView>,
+    /// The decision its group gave the row, when it does not count for the row any more. The row is
+    /// Unresolved beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_decision: Option<StoppedDecisionView>,
     pub new_since_decision: Option<NewSinceDecisionView>,
     pub moved_from: Option<MovedFromView>,
     pub flagged_by: Vec<FlaggedByView>,
@@ -593,6 +610,30 @@ pub struct SiteRow {
     /// reads exactly as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framework_references: Option<FrameworkReferencesView>,
+}
+
+/// The record in force on a row: its decision, or the one its group gave it that does not count any
+/// more. It is what the next decision takes the place of.
+fn in_force<'a>(
+    decision: &'a Option<DecisionView>,
+    stopped: &'a Option<StoppedDecisionView>,
+) -> Option<&'a DecisionView> {
+    let stopped = stopped.as_ref().map(|s| &s.decision);
+    decision.as_ref().or(stopped)
+}
+
+impl SiteRow {
+    /// The record in force on the row, whether or not it still counts.
+    pub fn decision_in_force(&self) -> Option<&DecisionView> {
+        in_force(&self.decision, &self.stopped_decision)
+    }
+}
+
+impl CarriedRuleView {
+    /// The record in force on the row, whether or not it still counts.
+    pub fn decision_in_force(&self) -> Option<&DecisionView> {
+        in_force(&self.decision, &self.stopped_decision)
+    }
 }
 
 /// One framework item a finding relates to, as the client package writes it (#488).
@@ -1211,6 +1252,9 @@ pub struct HeldRow {
     /// when the row was never placed.
     #[serde(default)]
     pub node_id: String,
+    /// The row has a decision of its group that does not count for it any more, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<crate::decisions::WhyStopped>,
 }
 
 /// A group decision that has no record of its own for some site it covers.
@@ -1408,6 +1452,15 @@ impl ExportGateView {
             .collect::<std::collections::HashSet<_>>()
             .len()
     }
+
+    /// The site keys of the rows whose group decision does not count any more
+    /// ([`HeldRow::stopped`]).
+    pub fn stopped_rows(&self) -> std::collections::BTreeSet<String> {
+        let rows = self.held.iter().chain(&self.merged_without_decision);
+        rows.filter(|r| r.stopped.is_some())
+            .map(|r| r.key.clone())
+            .collect()
+    }
 }
 
 // ── Section 9: settings ───────────────────────────────────────────────────────────────────
@@ -1574,6 +1627,7 @@ mod tests {
             reason,
             detail: String::new(),
             node_id: String::new(),
+            stopped: None,
         };
         let view = ExportGateView {
             held: vec![
@@ -1592,6 +1646,13 @@ mod tests {
             fix_homes: Default::default(),
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
+        assert!(view.stopped_rows().is_empty());
+        let mut view = view;
+        view.held[2].stopped = Some(crate::decisions::WhyStopped::SeverityWentUp);
+        view.merged_without_decision[0].key = "k3".to_string();
+        view.merged_without_decision[0].stopped = view.held[2].stopped;
+        let stopped: Vec<String> = view.stopped_rows().into_iter().collect();
+        assert_eq!(stopped, ["k2", "k3"]);
     }
 
     #[test]

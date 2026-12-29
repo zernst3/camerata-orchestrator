@@ -1,13 +1,13 @@
 //! One site row (review UI spec sections 5 and 8): the same row serves the tree, the queue, the
 //! Engine Check card and the detail pane.
 
-use camerata_api_types::decisions::{Decision, SeenMember};
+use camerata_api_types::decisions::{AppliedDecision, Decision, SeenMember};
 use camerata_api_types::edits::{Edit, EditField};
 use camerata_api_types::review::EscalationState;
 use camerata_api_types::review_view::{
     BreadcrumbItem, CarriedByView, CarriedRuleView, DecisionView, DuplicateView, EditView,
     EscalationStatus, FlaggedByView, Marker, MergedIntoView, MovedFromView, NewSinceDecisionView,
-    ReplacedDecisionView, SamePlaceView, SiteRow, Stage1View, Stage2View,
+    ReplacedDecisionView, SamePlaceView, SiteRow, Stage1View, Stage2View, StoppedDecisionView,
 };
 
 use super::ReviewComposer;
@@ -79,6 +79,19 @@ impl<'a> ReviewComposer<'a> {
     /// it replaced (#798) when that record is still in the file.
     pub(super) fn decision_of(&self, key: &str) -> Option<DecisionView> {
         let applied = self.index.standings.get(key)?.decision.as_ref()?;
+        self.applied_view(applied)
+    }
+
+    /// The decision its group gave a site, when it does not count for the site any more, and why.
+    pub(super) fn stopped_decision_of(&self, key: &str) -> Option<StoppedDecisionView> {
+        let stopped = self.index.standings.get(key)?.stopped.as_ref()?;
+        Some(StoppedDecisionView {
+            decision: self.applied_view(&stopped.decision)?,
+            why: stopped.why,
+        })
+    }
+
+    fn applied_view(&self, applied: &AppliedDecision) -> Option<DecisionView> {
         let record = self.record(&applied.decision_id)?;
         let mut view = decision_view(record);
         view.replaces = record
@@ -93,7 +106,7 @@ impl<'a> ReviewComposer<'a> {
     /// sends it back, and is refused when it is no longer so (#1215, #1713).
     fn shown_member(&self, key: &str) -> SeenMember {
         let standing = self.index.standings.get(key);
-        let decision = standing.and_then(|s| s.decision.as_ref());
+        let decision = standing.and_then(|s| s.in_force());
         let stale = standing.and_then(|s| s.stale.as_ref());
         SeenMember {
             key: key.to_string(),
@@ -350,6 +363,7 @@ impl<'a> ReviewComposer<'a> {
                     escalation_reason: candidate.map(|c| c.reason),
                     escalation_rank: candidate.map(|c| c.global_rank),
                     decision: self.decision_of(&f.site_key),
+                    stopped_decision: self.stopped_decision_of(&f.site_key),
                     needs_own_decision: self.index.needs_own.contains(&f.site_key),
                     decided_alone: crate::release_gate::needs_decision::decided_alone(
                         f,
@@ -451,6 +465,7 @@ impl<'a> ReviewComposer<'a> {
             stale_decision: standing
                 .and_then(|s| s.stale.as_ref())
                 .and_then(|s| self.decision_by_id(&s.decision_id)),
+            stopped_decision: self.stopped_decision_of(key),
             new_since_decision: standing
                 .and_then(|s| s.new_since_decision.as_ref())
                 .map(|n| NewSinceDecisionView {

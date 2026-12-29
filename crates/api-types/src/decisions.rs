@@ -222,8 +222,9 @@ pub struct Decision {
     /// The id of the earlier record this one replaced, so the audit trail shows per row what
     /// changed. Written by the explicit apply to rows that kept their own decision (the row's own
     /// record), and by any decision on a moved row whose earlier decision was still waiting as a
-    /// stale one (#798): the earlier record stays in the file with its reason, and this link is
-    /// what the detail reads to say "Replaces the earlier ...".
+    /// stale one (#798) or whose group decision did not count for it any more ([`WhyStopped`]): the
+    /// earlier record stays in the file with its reason, and this link is what the detail reads to
+    /// say "Replaces the earlier ...".
     #[serde(default)]
     pub replaces: Option<String>,
 }
@@ -646,6 +647,49 @@ pub struct StaleDecision {
     pub inherited_from: Option<String>,
 }
 
+/// Why the decision a group gave a row does not count for the row any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhyStopped {
+    /// The row became critical or high, or critical from high, after the group was decided.
+    SeverityWentUp,
+    /// The check before an export did not find the code the row quotes, after the group was decided.
+    CodeNotFound,
+    /// The row is critical, high or unsure now, and the decision was made on a rule, an area or a
+    /// place: such a decision never covers a row like that.
+    NeedsItsOwn,
+}
+
+impl WhyStopped {
+    /// What happened, for the reviewer: `its severity went up after the group was decided`.
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Self::SeverityWentUp => "its severity went up after the group was decided",
+            Self::CodeNotFound => {
+                "the check before an export did not find its code, after the group was decided"
+            }
+            Self::NeedsItsOwn => {
+                "it is critical, high or unsure now, and a decision on a whole rule, area or place \
+                 does not cover that"
+            }
+        }
+    }
+
+    /// Why the export waits for the row, for its list: `decide it again: its severity ...`.
+    pub fn decide_again(self) -> String {
+        format!("decide it again: {}", self.phrase())
+    }
+}
+
+/// The decision a group gave a row, which does not count for the row any more. The row is
+/// Unresolved beside it. The record stays, and it is what stands on the row for the next decision:
+/// a screen names it as the one it showed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoppedDecision {
+    pub decision: AppliedDecision,
+    pub why: WhyStopped,
+}
+
 /// What the decisions say about one site of the current run. A site with nothing to report has
 /// no standing and is Unresolved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,9 +701,26 @@ pub struct SiteStanding {
     pub new_since_decision: Option<NewSinceDecision>,
     #[serde(default)]
     pub stale: Option<StaleDecision>,
+    /// The group's decision when it does not count for the site any more; [`Self::decision`] is
+    /// `None` then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<StoppedDecision>,
 }
 
 impl SiteStanding {
+    /// The record in force on the site, whether or not it still counts.
+    pub fn in_force(&self) -> Option<&AppliedDecision> {
+        let stopped = self.stopped.as_ref().map(|s| &s.decision);
+        self.decision.as_ref().or(stopped)
+    }
+
+    /// The decision does not count any more: the site is open again beside it.
+    pub fn stop(&mut self, why: WhyStopped) {
+        if let Some(decision) = self.decision.take() {
+            self.stopped = Some(StoppedDecision { decision, why });
+        }
+    }
+
     /// No decision applies: the site is Unresolved (it may still carry a marker).
     pub fn is_unresolved(&self) -> bool {
         self.decision.is_none()
@@ -945,6 +1006,7 @@ mod tests {
                 decided_at: "2026-11-04T09:00:00Z".into(),
             }),
             stale: None,
+            stopped: None,
         };
         assert_eq!(
             serde_json::to_value(&standing).unwrap(),

@@ -124,6 +124,7 @@ fn carried_rule(n: usize, severity: &str) -> camerata_api_types::review_view::Ca
         needs_own_decision: false,
         decided_alone: false,
         severity_set_on: None,
+        stopped_decision: None,
     }
 }
 

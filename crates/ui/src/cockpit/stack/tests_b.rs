@@ -1127,6 +1127,7 @@ async fn a_row_the_gate_read_lists_after_mount_is_left_by_the_next_group_action(
         reason: camerata_api_types::review_view::HoldReason::CriticalWithoutDecision,
         detail: String::new(),
         node_id: String::new(),
+        stopped: None,
     });
     vdom.in_runtime(|| gate.set(update));
     settle(&mut vdom, &mut seen).await;
