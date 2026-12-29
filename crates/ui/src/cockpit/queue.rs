@@ -772,6 +772,7 @@ fn QueuePromptView(
     on_scope: Callback<bool>,
 ) -> Element {
     let p = prompt;
+    let on_commit = super::decide_guard::use_commit_once_seen(p.plan.as_ref(), on_commit);
     let sentence = p
         .plan
         .as_ref()

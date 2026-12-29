@@ -151,6 +151,14 @@ impl TreePrompt {
         }
     }
 
+    /// What it would write, once that is worked out.
+    fn plan(&self) -> Option<&BatchPlan> {
+        match self {
+            Self::Batch { plan, .. } => Some(plan),
+            _ => None,
+        }
+    }
+
     /// Whether the prompt is about what is in hand: that group, that row, or the place of that row
     /// (`place`, empty when it has none).
     fn is_about(&self, in_hand: Option<&TreeRef>, place: Option<&str>) -> bool {
@@ -1027,6 +1035,7 @@ fn TreePromptView(
     #[props(default)]
     on_scope: Callback<bool>,
 ) -> Element {
+    let on_commit = super::decide_guard::use_commit_once_seen(prompt.plan(), on_commit);
     match prompt {
         TreePrompt::Planning { read, total, .. } => rsx! {
             div { class: "queue-reason-prompt",

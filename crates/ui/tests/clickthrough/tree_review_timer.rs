@@ -245,6 +245,7 @@ fn a_row_and_a_group_decided_in_the_tree_save_their_review_time_and_undo_takes_i
         "",
         "every query here concatenates input",
     );
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_for("the prompt to close", "T.count('.batch-sentence') === 0");
     let node_rec = {

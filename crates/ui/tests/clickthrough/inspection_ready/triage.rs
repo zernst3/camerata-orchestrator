@@ -189,6 +189,7 @@ fn keep_ignore_tech_debt_false_positive_and_merge_a_duplicate_each_show_and_are_
                 "T.count('.queue-reason-input') === 1 && T.has('.queue-reason-prompt', 'required')",
             );
             stack.enter(".queue-reason-input", reason);
+            stack.read_the_plan();
             stack.click(".queue-prompt-commit", "");
         }
         shifted(&mut expected, row, state);

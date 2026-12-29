@@ -131,6 +131,7 @@ pub fn clear_the_gate_in_the_tree(stack: &Stack) {
                 "the question to be committable",
                 "!document.querySelector('.queue-prompt-commit').disabled",
             );
+            stack.read_the_plan();
             stack.click(".queue-reason-prompt .queue-prompt-commit", "");
         }
         stack.wait_for_reporting(

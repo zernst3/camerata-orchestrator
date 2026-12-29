@@ -7,9 +7,10 @@
 //! site ([`crate::release_gate::held`]).
 //!
 //! Reviewer text stays in the store. A record says only THAT a reason was recorded
-//! (`has_reason`); the reason itself is printed where the client already sees it: a false
-//! positive's on the False Positives sheet, and an accepted risk's once the client has confirmed
-//! it ("Accepted risk: <reason>", design 5.4). It is printed in the client files' punctuation
+//! (`has_reason`). In this file the reason itself is printed for a false positive, and for an
+//! accepted risk once the client has confirmed it ("Accepted risk: <reason>", design 5.4). Other
+//! files of the package print a proposed risk's reason before that, as the reviewer's proposed
+//! rationale. It is printed in the client files' punctuation
 //! ([`crate::report_export::client_prose`]), and the store keeps what was typed. A reviewer's name and the time are never printed.
 
 use camerata_api_types::decisions::{Decision, DecisionState, Scope};
@@ -99,8 +100,8 @@ fn row_of(d: &Decision) -> DecisionRowJson {
         Scope::Site => ("site", site_id(&d.key), String::new()),
         Scope::Node(node) => ("node", String::new(), node.clone()),
     };
-    // The reasons the client already reads: a false positive's, and an accepted risk's once the
-    // client has confirmed it. A ruling the reviewer undid is no longer one the client reads: its
+    // The reasons this file prints: a false positive's, and an accepted risk's once the client has
+    // confirmed it. A ruling the reviewer undid is no longer one the client reads: its
     // reason is reviewer text for nothing, so the record keeps `has_reason` and prints none.
     let shown = match &d.state {
         DecisionState::FalsePositive => true,

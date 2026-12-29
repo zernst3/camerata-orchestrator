@@ -195,6 +195,7 @@ async fn a_group_is_confirmed_with_an_empty_field_and_only_confirmed() {
     let html = on.html();
     assert!(html.contains("This writes"), "the plan shows first");
     assert!(html.contains("note for your own record (optional)"));
+    on.page.pump(HANDED_OVER_MS + 50).await;
     on.page.click(PROMPT_COMMIT);
     on.page.pump(200).await;
     let written = on.written();
@@ -212,6 +213,7 @@ async fn a_group_is_confirmed_with_an_empty_field_and_only_confirmed() {
     ] {
         let mut on = group_prompt(state).await;
         assert!(on.html().contains(words), "{state:?}");
+        on.page.pump(HANDED_OVER_MS + 50).await;
         on.page.click(PROMPT_COMMIT);
         on.page.pump(200).await;
         assert!(on.written().is_empty(), "{state:?}: {:?}", on.written());
@@ -219,4 +221,29 @@ async fn a_group_is_confirmed_with_an_empty_field_and_only_confirmed() {
         assert!(html.contains("This decision needs a reason."), "{state:?}");
         assert!(html.contains("batch-sentence"), "the form stays");
     }
+}
+
+/// A press on **Commit** in the plan's first moment confirms nothing: it was meant for what opened
+/// the plan.
+#[tokio::test(flavor = "current_thread")]
+async fn a_quick_second_press_confirms_no_group() {
+    let (data, node, _) = group_with_major_rows();
+    let mut on = Page::over(data, Some(Door::Node { id: node })).await;
+    let open = PaletteAction::Table(TreeCommand::BatchPrompt(TriageState::Confirmed));
+    assert!(on.on_link(|l| l.run.call(open)));
+    for _ in 0..200 {
+        if on.html().contains("batch-sentence") {
+            break;
+        }
+        on.page.pump(5).await;
+    }
+    on.page.click(PROMPT_COMMIT);
+    on.page.pump(20).await;
+    assert!(on.written().is_empty(), "{:?}", on.written());
+    assert!(on.html().contains("batch-sentence"), "the form stays");
+    assert!(on.toasts().contains("The plan has only just come up."));
+    on.page.pump(HANDED_OVER_MS + 50).await;
+    on.page.click(PROMPT_COMMIT);
+    on.page.pump(200).await;
+    assert_eq!(on.written().len(), 1);
 }

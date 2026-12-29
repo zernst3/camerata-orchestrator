@@ -8,8 +8,9 @@ use super::framework_refs::zip_json;
 use super::no_decision_lost::{
     go_to_the_group, on, open, plan_the_group, row_in, ALMOST_DECIDED, COVERED,
 };
-use super::support::Stack;
-use super::{finish_export, start_export};
+use super::place_ruling::{open_the_rule_of, the_place};
+use super::support::{Seed, Stack};
+use super::{finish_export, start_export, Model};
 
 const FIELD: &str = ".queue-reason-prompt .queue-reason-input";
 
@@ -48,6 +49,7 @@ fn a_group_is_confirmed_with_an_empty_field_and_exported() {
     assert_eq!(records(&stack.store("decisions")), before);
     assert!(stack.js_bool("T.has('.batch-sentence', 'This writes')"));
 
+    stack.read_the_plan();
     stack.key("Enter");
     stack.wait_for_store("the group decision", "decisions", |held| {
         records(held) > before
@@ -84,6 +86,7 @@ fn refuses_an_empty_field(stack: &Stack, button: &str, words: &str) {
     stack.click(".node-actions .pane-dispose", button);
     stack.wait_for("the plan", "T.has('.batch-sentence', 'This writes')");
     stack.wait_for("the empty field", &empty_field(words));
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_for(
         "the refusal",
@@ -101,5 +104,86 @@ fn ignore_and_false_positive_on_a_group_still_need_a_reason() {
     refuses_an_empty_field(&stack, "Ignore all", client);
     refuses_an_empty_field(&stack, "False positive all", client);
     refuses_an_empty_field(&stack, "Tech debt all", "why (for your own record)");
+    stack.assert_no_model_calls();
+}
+
+/// The second of two quick presses of Enter, and a click on **Commit** as quick, answer nothing the
+/// reviewer has read: the form stays, says so and stores nothing. The clock stands still until the
+/// test moves it, so however slow the machine is, both come in the plan's first moment.
+fn a_quick_second_press_commits_nothing(stack: &Stack, before: usize) {
+    stack.wait_for("the plan", "T.has('.batch-sentence', 'This writes')");
+    let words = empty_field("note for your own record (optional)");
+    stack.wait_for("the empty field", &words);
+    stack.key("Enter");
+    stack.wait_toast("The plan has only just come up.");
+    stack.click(".queue-prompt-commit", "");
+    stack.wait_frames(60);
+    assert!(stack.js_bool("T.has('.batch-sentence', 'This writes')"));
+    assert_eq!(records(&stack.store("decisions")), before);
+}
+
+#[test]
+fn two_quick_presses_on_confirm_all_store_nothing() {
+    let stack = open(ALMOST_DECIDED);
+    let before = records(&stack.store("decisions"));
+    go_to_the_group(&stack);
+    stack.js(
+        "[...document.querySelectorAll('.node-actions .pane-dispose')]\
+         .find(b => b.textContent.includes('Confirm all')).focus()",
+    );
+    stack.key("Enter");
+    a_quick_second_press_commits_nothing(&stack, before);
+    // Once there was time to read it, the same press commits it.
+    stack.read_the_plan();
+    stack.js(&format!("document.querySelector('{FIELD}').focus()"));
+    stack.key("Enter");
+    stack.wait_for_store("the group decision", "decisions", |held| {
+        records(held) > before
+    });
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn two_quick_presses_on_the_palette_line_store_nothing() {
+    let stack = open(ALMOST_DECIDED);
+    let before = records(&stack.store("decisions"));
+    go_to_the_group(&stack);
+    stack.ctrl_key("k");
+    stack.wait_for("the palette", "T.count('.pal-overlay') === 1");
+    stack.type_into(".pal-input", "", "Confirm this group");
+    stack.wait_for(
+        "the line of the group",
+        "T.count('.pal-row') === 1 && T.has('.pal-row', 'Confirm this group')",
+    );
+    stack.key("Enter");
+    a_quick_second_press_commits_nothing(&stack, before);
+    stack.assert_no_model_calls();
+}
+
+/// The same in the form of a place with several rules. (The Queue draws a form of its own for it:
+/// `queue::ruling_tests::a_quick_second_enter_confirms_no_place`.)
+#[test]
+fn two_quick_presses_on_a_place_store_nothing() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Clean);
+    let before = records(&stack.store("decisions"));
+    let (carrier, _, place) = the_place(&model);
+    open_the_rule_of(&stack, &carrier);
+    stack.click(".site-row .col-loc", &place);
+    stack.wait_for(
+        "the pane of the carrier",
+        "T.has('.site-detail .site-detail-label', 'Also matches at this place')",
+    );
+    stack.js(
+        "[...document.querySelectorAll('.site-detail-actions .pane-dispose')]\
+         .find(b => b.textContent.includes('Confirmed')).focus()",
+    );
+    stack.key("Enter");
+    a_quick_second_press_commits_nothing(&stack, before);
+    stack.read_the_plan();
+    stack.click(".queue-prompt-commit", "");
+    stack.wait_for_store("the decision on the place", "decisions", |held| {
+        records(held) > before
+    });
     stack.assert_no_model_calls();
 }

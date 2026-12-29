@@ -857,7 +857,8 @@ delay the answer it depends on. What the ones found so far had in common:
   back. `T.bring(element)` scrolls as a person does; every press uses it.
 - **A press right after a jump.** A row that a jump or a door has brought is not decided in its
   first `HANDED_OVER_MS`. A test waits for that moment to pass: `stack.look_at_the_next_row()` in a
-  click-through, `pump(HANDED_OVER_MS + 50)` in a click test. To find the ones that pass by luck,
+  click-through, `pump(HANDED_OVER_MS + 50)` in a click test. The same holds for the plan of a group
+  or a place, whose form commits nothing in that moment: `stack.read_the_plan()` once it shows. To find the ones that pass by luck,
   run once with the constant five times as large.
 - **An old screen that is whole in itself.** After a resume the page still shows the last report and
   its table, all rows read. Wait until the screen agrees with what the server has now.

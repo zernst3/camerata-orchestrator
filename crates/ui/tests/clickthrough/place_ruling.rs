@@ -9,7 +9,7 @@ use super::support::{self, Seed, SeededProject, Stack};
 use super::{export_zip, node_path_of, open_subgroup, token, Model};
 
 /// The place's two rows as the seed holds them: (carrier, carried, "path:line").
-fn the_place(model: &Model) -> (Value, Value, String) {
+pub(super) fn the_place(model: &Model) -> (Value, Value, String) {
     let carrier = model.site("auth-05").clone();
     let carried = model.site("sec-07").clone();
     let place = format!(
@@ -34,7 +34,7 @@ fn start_a_false_positive_on_the_carrier(stack: &Stack, carrier: &Value, place: 
 
 /// Open the sub-group of `site`'s rule in the tree (its category, rule and sub-group). Returns the
 /// sub-group's node id.
-fn open_the_rule_of(stack: &Stack, site: &Value) -> String {
+pub(super) fn open_the_rule_of(stack: &Stack, site: &Value) -> String {
     let (path, line) = (
         site["path"].as_str().unwrap(),
         site["line"].as_u64().unwrap(),
@@ -118,6 +118,7 @@ fn a_false_positive_on_the_carrier_rules_out_only_its_rule_and_promotes_the_next
     );
     let reason = "the caller is checked one layer up";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", reason);
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     expected.shift(None, "false_positive");
     stack.assert_shell_counts(&expected);
@@ -200,6 +201,7 @@ fn the_whole_place_pick_closes_every_rule_at_a_medium_place() {
         .contains("why is this code not a problem at all?"));
     let reason = "the whole handler is test scaffolding";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", reason);
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     expected.shift(None, "false_positive");
     expected.shift(None, "false_positive");
@@ -278,6 +280,7 @@ fn false_positive_for_the_whole_place_on_a_held_head_rules_on_the_head_by_name()
     );
     let typed = "the whole handler is test scaffolding";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", typed);
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
 
     stack.wait_for(
@@ -561,6 +564,7 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
         "",
         "a real missing owner check",
     );
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
 
     // One decision, on the carrier row by name; nothing is held and the export is on offer.
@@ -656,6 +660,7 @@ fn confirmed_on_a_held_head_with_an_open_rule_writes_two_records_and_undo_takes_
         "",
         "a real missing owner check",
     );
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     stack.wait_for(
         "the export button",
@@ -717,6 +722,7 @@ fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
     press_confirmed_on_the_carrier(&stack, &carrier, &place);
     let typed = "a real missing owner check";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", typed);
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     stack.wait_for(
         "the export button",
@@ -791,6 +797,7 @@ fn confirmed_on_a_held_head_beside_a_row_decided_by_name_offers_no_apply_and_kee
     assert!(sentence.contains("Kept its own decision"), "{sentence}");
     let typed = "a real missing owner check";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", typed);
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     stack.wait_for(
         "the live undo bar",
@@ -904,6 +911,7 @@ fn confirmed_on_a_held_critical_place_that_carries_a_merged_duplicate_clears_the
     assert!(!sentence.contains("writes no rule records"), "{sentence}");
     let typed = "a real owner check gap";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", typed);
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     stack.wait_for(
         "the export button",
@@ -981,6 +989,7 @@ fn a_finding_added_after_the_screen_loaded_refuses_the_decision_and_refreshes_th
         "",
         "a real missing owner check",
     );
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     stack.wait_for(
         "the refusal toast",

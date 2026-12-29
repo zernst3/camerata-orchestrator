@@ -150,6 +150,7 @@ pub(super) fn plan_the_group(stack: &Stack) {
 
 fn commit(stack: &Stack) {
     stack.type_into(".queue-reason-input", "", GROUP_REASON);
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
 }
 

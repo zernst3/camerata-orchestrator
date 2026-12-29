@@ -315,7 +315,7 @@ async fn a_false_positive_on_a_carrier_in_the_tree_asks_the_question_and_writes_
             Vec::new(),
         )),
     );
-    pump(&mut vdom, 30).await;
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
     FOCUS_LOG.with(|l| l.borrow_mut().clear());
     send(&vdom, "keydown", reason, key(Key::Enter));
     pump(&mut vdom, 80).await;

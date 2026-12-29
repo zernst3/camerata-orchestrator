@@ -256,6 +256,7 @@ fn the_kept_offer_arriving_after_a_group_decision_moves_nothing() {
     };
     let before = table(&stack);
 
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_for("the undo bar", "T.has('.tree-undo-dock', 'Undo')");
     stack.wait_for("the offer", "T.count('.tree-kept-offer') === 1");

@@ -710,6 +710,7 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
     // The reason, and commit.
     let reason = "every query here concatenates a request value into the SQL text";
     stack.type_into(".queue-reason-input", "", reason);
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_for("the undo bar", "T.has('.tree-undo-dock', 'Undo')");
 
@@ -2727,6 +2728,7 @@ fn a_place_with_two_rules_is_decided_once_a_rule_decided_alone_wins_and_the_gate
     );
     let reason = "one request field is trusted and a fixed seed rides along with it";
     stack.type_into(".queue-reason-prompt .queue-reason-input", "", reason);
+    stack.read_the_plan();
     stack.click(".queue-reason-prompt .queue-prompt-commit", "");
     expected.shift(None, "confirmed");
     expected.shift(None, "confirmed");

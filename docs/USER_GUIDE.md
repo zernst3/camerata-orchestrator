@@ -2096,11 +2096,13 @@ sites to plan the batch: N of M."), then shows the plan ("This writes N site rec
 the **reason**. For **Confirm all** the reason is optional: read the plan and press Enter, or type a
 note first. **Ignore all**, **False positive all** and **Tech debt all** need one, and an empty field
 is refused ("This decision needs a reason. Only Confirm can be left without one."). The same holds for a
-Fix, a severity batch and a place with several rules. The grey words in the empty field say who reads
+Fix and for a place with several rules. The grey words in the empty field say who reads
 the reason: your client reads that of a False positive and that of an Ignore ("why (the client reads
 this)"). That of a Confirm, a Tech debt or a merge stays with you ("note for your own record
 (optional)", "why (for your own record)"): the package says only whether a reason was recorded. The
-Enter that opened the form commits nothing while you hold it down. Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
+Enter that opened the form commits nothing while you hold it down, and nothing is committed in the
+first third of a second after the plan came up ("The plan has only just come up. Read what it
+writes, then press again."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
 
 - **Outliers** are left out unless the operator ticks them first (the checkbox on the row, or Space
   on an outlier row). The note reads "N outliers are excluded unless you tick them".
