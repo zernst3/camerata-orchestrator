@@ -89,9 +89,8 @@ read local a, ? local storage goes to code that is not read | function get(store
 - | // localStorage.getItem("a");
 - | "localStorage.getItem('a')";
 write local größe | localStorage.setItem("größe", "1");
+? local storage goes to code that is not read | const a = { localStorage };
 
 # Wrong today, with what is true.
-# `? local storage goes to code that is not read`, as for `{ store: localStorage }`.
-- | const a = { localStorage };
 # `read local a`.
 - | const { a } = localStorage;

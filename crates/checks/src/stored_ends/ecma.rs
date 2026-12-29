@@ -85,7 +85,10 @@ impl<'s> Finder<'_, '_, 's> {
             "variable_declarator" => self.taken_apart(node),
             _ => {}
         }
-        if matches!(tree.kind(node), "identifier" | "member_expression") {
+        if matches!(
+            tree.kind(node),
+            "identifier" | "member_expression" | "shorthand_property_identifier"
+        ) {
             self.whole(node);
         }
     }
@@ -378,11 +381,9 @@ impl<'s> Finder<'_, '_, 's> {
         };
         let goes_on = match tree.kind(up) {
             "arguments" => !self.is_followed(node),
-            "return_statement"
-            | "pair"
-            | "array"
-            | "spread_element"
-            | "shorthand_property_identifier" => true,
+            "return_statement" | "pair" | "array" | "spread_element" => true,
+            // `{ localStorage }`
+            "object" => tree.is(node, "shorthand_property_identifier"),
             "arrow_function" => field == "body",
             "for_in_statement" => field == "right",
             "assignment_expression" => field == "right",

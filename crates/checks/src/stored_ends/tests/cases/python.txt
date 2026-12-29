@@ -91,13 +91,11 @@ read cookie a, read cookie b | from fastapi import Cookie / async def show(a: st
 read cookie a | from fastapi import Cookie / class A: / ␣def show(self, a: str = Cookie()): / ␣␣pass
 - | # request.cookies["a"]
 - | "request.cookies['a']"
+? a key of a cookie that the code does not show | response.set_cookie(*both)
+? a key of a cookie that the code does not show | response.set_cookie(**options)
 
 # Wrong today, with what is true.
-# `? a key of a cookie that the code does not show`.
-- | response.set_cookie(*both)
 # `read cookie a, read cookie b`, as in TypeScript.
 ? a key of a cookie that the code does not show | request.cookies["a" if on else "b"]
-# `? a key of a cookie that the code does not show`.
-- | response.set_cookie(**options)
 # `remove cookie a`, as in TypeScript.
 write cookie a | response.headers["Set-Cookie"] = "a=; Max-Age=0"
