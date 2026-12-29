@@ -161,6 +161,7 @@ async fn what_was_left_out_is_named_with_its_place_and_reason() {
         place: place(line),
         name: name.map(str::to_string),
         reason: reason.to_string(),
+        more: usize::from(name.is_some()),
     };
     done.not_compared = (1..=43)
         .map(|n| open(n, None, "it is put together"))
@@ -176,8 +177,8 @@ async fn what_was_left_out_is_named_with_its_place_and_reason() {
         hides: Hides::Nothing,
     });
     let lines = note_in_scan(&mut report);
-    let view =
-        "App and database, not compared: it is a view: acme/shop src/b.ts line 50 `orders.due`.";
+    let view = "App and database, not compared: it is a view: acme/shop src/b.ts line 50 \
+                `orders.due` and 1 more place.";
     assert!(lines.iter().any(|l| l == view), "{lines:?}");
     let listener = "App and database, not read: a listener: acme/shop src/b.ts line 60.";
     assert!(lines.iter().any(|l| l == listener), "{lines:?}");

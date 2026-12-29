@@ -176,7 +176,7 @@ impl Model {
 
 /// The folder of `path` or one above it for which `is_it` holds, the nearest first. Each ends with
 /// a slash, and the top is empty.
-fn nearest<'p>(path: &'p str, is_it: impl Fn(&str) -> bool) -> Option<&'p str> {
+fn nearest(path: &str, is_it: impl Fn(&str) -> bool) -> Option<&str> {
     let slashes = path.rmatch_indices('/').map(|(at, _)| at + 1);
     let mut folders = slashes.chain([0]).map(|end| &path[..end]);
     folders.find(|folder| is_it(folder))

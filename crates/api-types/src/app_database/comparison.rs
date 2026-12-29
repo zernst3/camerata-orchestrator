@@ -131,6 +131,9 @@ pub struct Difference {
     /// A model of the app says it at `place`, and no query was read there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_model: bool,
+    /// The query is written as SQL, so its client throws the error of the database.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_sql: bool,
 }
 
 /// How a query uses a column. An insert may write one name and ask for another one back.

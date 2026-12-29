@@ -12,6 +12,7 @@
 
 pub(crate) mod in_scan;
 pub(crate) mod large_sql;
+mod model_rules;
 mod notes;
 mod review;
 mod rows;

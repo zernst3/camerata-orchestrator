@@ -43,6 +43,7 @@ fn a_repository_comes_back_as_it_was_saved() {
         views: vec![View {
             name: Name::public("open"),
             place: place(),
+            rows: None,
         }],
         functions: vec![Function {
             name: Name::public("close"),
@@ -123,6 +124,7 @@ fn a_repository_comes_back_as_it_was_saved() {
         table: Name::public("orders"),
         column: id(),
         says: Claimed::ForeignKey(Name::public("customers")),
+        model: "prisma".to_string(),
         place: place(),
     });
     let saved = AppDatabase {

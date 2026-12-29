@@ -64,7 +64,7 @@ pub struct RepoDatabase {
 /// One way to ask a database that is not read, with how many places use it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NotCovered {
-    /// In words that go on with "are not read": `queries in another language`.
+    /// In words that go on with "are not compared": `queries in another language`.
     pub what: String,
     pub places: usize,
     pub first: Place,

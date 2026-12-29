@@ -177,7 +177,7 @@ impl Reader for Coverage {
                 }
                 if text.contains("prisma") {
                     let asks = |line: &str| PRISMA.iter().any(|call| line.contains(call));
-                    if let Some(line) = text.lines().position(|line| asks(line)) {
+                    if let Some(line) = text.lines().position(asks) {
                         say("queries that Prisma builds".to_string(), line + 1);
                     }
                 }

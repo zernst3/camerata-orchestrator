@@ -1,4 +1,5 @@
 mod held_rows;
+mod models;
 mod not_confirmed;
 mod second_attempt;
 mod settings_in_json;

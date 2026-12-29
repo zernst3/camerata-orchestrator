@@ -5,10 +5,10 @@
 use std::collections::BTreeMap;
 
 use camerata_api_types::app_database::{
-    AppDatabase, Comparison, Difference, NotRead, Place, RepoDatabase, Saved, What, Why,
+    AppDatabase, Comparison, Difference, NotCovered, NotRead, Place, RepoDatabase, Saved, What, Why,
 };
 
-use super::RULE;
+use super::{model_rules, RULE};
 use crate::onboard::ScanReport;
 
 /// The most places that one line lists, and the most lines about what was left out. The rest is
@@ -34,9 +34,26 @@ pub fn note_in_scan(report: &mut ScanReport) -> Vec<String> {
     };
     let not_read = not_read(both);
     let mut lines = vec![summary(done, not_read.len()), measures(done)];
+    lines.extend(not_covered(done));
     lines.extend(differences(done));
     lines.extend(left_out(done, &not_read));
     lines
+}
+
+/// The coverage line: what the run did not compare because nothing reads it.
+fn not_covered(done: &Comparison) -> Vec<String> {
+    let of_repo = |(repo, all): (&String, &Vec<NotCovered>)| {
+        let kinds = all.iter().map(|one| {
+            let (what, first) = (not_covered_in_words(one), &one.first);
+            format!("{what}, the first in {} line {}", first.path, first.line)
+        });
+        let kinds: Vec<String> = kinds.collect();
+        format!(
+            "App and database, not covered in {repo}: {}.",
+            kinds.join("; ")
+        )
+    };
+    done.not_covered.iter().map(of_repo).collect()
 }
 
 /// The differences that have no row of their own, each with where it went.
@@ -133,7 +150,21 @@ fn left_open(
         }
         None => open.push("the app was not compared with its database".to_string()),
     }
+    let not_covered = match done {
+        Some(done) => done.not_covered.get(repo),
+        None => Some(&found.not_covered),
+    };
+    open.extend(not_covered.into_iter().flatten().map(not_covered_in_words));
     (!open.is_empty()).then(|| open.join("; "))
+}
+
+/// One way to ask a database that no reader reads: a package, a language, a kind of query.
+fn not_covered_in_words(one: &NotCovered) -> String {
+    let places = match one.places {
+        1 => "1 place".to_string(),
+        n => format!("{n} places"),
+    };
+    format!("{} are not compared ({places})", one.what)
 }
 
 /// The places that no reader reads, each with its repository.
@@ -152,7 +183,12 @@ fn left_out(done: &Comparison, not_read: &[(&str, &NotRead)]) -> Vec<String> {
     };
     let mut by_reason: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
     for one in &done.not_compared {
-        let place = at(&one.repo, &one.place, one.name.clone());
+        let mut place = at(&one.repo, &one.place, one.name.clone());
+        match one.more {
+            0 => {}
+            1 => place.push_str(" and 1 more place"),
+            n => place.push_str(&format!(" and {n} more places")),
+        }
         let same = by_reason.entry(("not compared", &one.reason)).or_default();
         same.push(place);
     }
@@ -273,6 +309,11 @@ fn named(d: &Difference) -> String {
         Why::Removed => "was removed".to_string(),
         Why::RenamedTo(to) => format!("is now `{to}`"),
         Why::Needed => "is needed and not given".to_string(),
+        Why::OnlyInModel(rule) => format!(
+            "is in a model that says that {}, and the schema files {}",
+            model_rules::claim(rule),
+            model_rules::lacks(rule)
+        ),
     };
     let at = d.schema.as_ref().map_or(String::new(), |s| {
         format!(" ({} {} line {})", s.repo, s.place.path, s.place.line)

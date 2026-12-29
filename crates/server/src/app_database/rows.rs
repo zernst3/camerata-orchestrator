@@ -5,6 +5,7 @@
 use camerata_api_types::app_database::{DatabaseOf, Difference, Does, Used, What, Why};
 use camerata_api_types::app_server::ComparedWith;
 
+use super::model_rules;
 use super::review::name_of;
 use super::RULE;
 use crate::ai_audit::agent_finder::reply::Problem;
@@ -119,6 +120,9 @@ pub fn title(one: &Confirmed<Difference>) -> &'static str {
     if one.held.is_some() {
         return "The app and the database may write a name differently";
     }
+    if let Some(rule) = model_rules::rule(&one.difference) {
+        return model_rules::title(rule);
+    }
     match one.difference.what {
         What::Table => "The app asks for a table the schema files do not have",
         What::Column => "The app asks for a column the schema files do not have",
@@ -168,6 +172,12 @@ pub fn problem(n: u32, one: &Confirmed<Difference>, line: usize, code: String) -
             "The app uses {thing}. The schema files take it away.{}",
             at("That stands in")
         ),
+        (Why::OnlyInModel(rule), _) => format!(
+            "A model of the app says of {thing} that {}. The schema files {}.{}",
+            model_rules::claim(rule),
+            model_rules::lacks(rule),
+            at("The column is made in")
+        ),
         (Why::NeverMade | Why::Needed, _) => format!(
             "The app uses {thing}. No schema file of the inspected code makes it.{}",
             at(match d.what {
@@ -177,6 +187,7 @@ pub fn problem(n: u32, one: &Confirmed<Difference>, line: usize, code: String) -
         ),
     };
     let left_out = matches!(d.what, What::ArgumentLeftOut | What::ColumnLeftOut);
+    let throws = d.by_model || d.in_sql;
     let types = match d.not_in_types {
         true => " The types that a tool wrote from the live database do not have it either.",
         false => "",
@@ -210,6 +221,16 @@ pub fn problem(n: u32, one: &Confirmed<Difference>, line: usize, code: String) -
         ),
     };
     let why = match left_out {
+        _ if model_rules::rule(d).is_some() => model_rules::rule(d).map_or("", model_rules::why),
+        true if throws => {
+            "The database refuses the query every time the app sends it, so what the person wanted \
+             to save is not saved."
+        }
+        false if throws => {
+            "The database refuses every query that uses it, so the page or the action behind the \
+             query fails. If the live database has the name because somebody added it by hand, the \
+             app works today, and a new copy of the database lacks it."
+        }
         true => {
             "The database refuses the call every time the app sends it. The client gives an error \
              back and throws nothing, so a save may do nothing and nobody sees why."
@@ -223,6 +244,7 @@ pub fn problem(n: u32, one: &Confirmed<Difference>, line: usize, code: String) -
     };
     let file = &d.place.path;
     let fix = match (&d.why, left_out) {
+        (Why::OnlyInModel(rule), _) => model_rules::fix(rule, file, line),
         (_, true) => format!(
             "Make the two sides agree: either `{file}`, line {line}, gives `{name}`, or a new \
              migration gives it a default value."

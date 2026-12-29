@@ -611,6 +611,7 @@ impl<'a> Pass<'a> {
             other_spelling: gone.other_spelling,
             not_in_types: in_types == Some(false),
             by_model: self.by_model,
+            in_sql: self.sql.is_some(),
         };
         self.rests_on_measure |= rests_on_measure(&difference);
         // Only a query at the same place can give the same one, and it comes right after.

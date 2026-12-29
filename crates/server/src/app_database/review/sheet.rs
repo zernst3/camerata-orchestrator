@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 
 use camerata_api_types::app_database::{Difference, What};
 
+use super::super::model_rules;
 use super::{in_few_words, name_of};
 use crate::two_ends::sheet::Reported;
 use crate::two_ends::spelling::{lines_of, signs, Spelling};
@@ -70,7 +71,20 @@ impl Sheet {
         self.line("");
         self.line(&format!("## Question {n}"));
         self.line("");
+        let rule = model_rules::rule(d).map(|rule| (rule, of.to_string()));
         self.line(&match d.what {
+            _ if rule.is_some() => rule.map_or(String::new(), |(rule, of)| {
+                model_rules::question(rule, &of, name)
+            }),
+            What::Table | What::Column if d.by_model => {
+                let part = d
+                    .name
+                    .as_ref()
+                    .map_or(String::new(), |c| format!("the column `{c}` of "));
+                format!(
+                    "Does the database have {part}`{of}`, which this model of the app describes?"
+                )
+            }
             What::Table => format!("Does the database have the table or view `{of}`?"),
             What::Function => format!("Does the database have the function `{of}`?"),
             What::Column => format!("Does `{of}` have the column `{name}` that this query names?"),
@@ -92,7 +106,10 @@ impl Sheet {
             );
         }
         self.line("");
-        self.line("The query:");
+        self.line(match d.by_model {
+            true => "The model:",
+            false => "The query:",
+        });
         let query = self.code(app, &d.place);
         self.line("");
         let there = d.schema.as_ref().and_then(|there| {
