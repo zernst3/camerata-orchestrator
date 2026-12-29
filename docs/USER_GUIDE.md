@@ -77,8 +77,10 @@ This version has one path: rules, checks, AI review, one result file, one table 
 **Open questions can be traced (off by default).** Each reviewer reads one part of a repository, so some findings end with "it depends on who starts this job". With `CAMERATA_FEATURE_TRACE_OPEN_QUESTIONS=true`, an agent that can read every repository of the project follows such a value back to every place that supplies it, before the findings are grouped. Camerata checks its answer against the code, and one of three things happens:
 
 - **It is a fault.** The finding loses its "unsure" mark, gets a severity by what an outsider can really do, and says where the value comes from.
-- **It is no fault.** Every place that supplies the value builds it itself or checks it. The finding moves to "Thrown out" with the reason and the places. Restore puts it back. The notes of the run say how many were settled this way.
+- **It is no fault.** Every place that supplies the value builds it itself or checks it. The finding moves to "Thrown out by the engine" with the reason and the places. **Put it back into review** undoes it. The notes of the run say how many were settled this way.
 - **The code doesn't tell.** The finding says what it depends on: "This is high if ..., because ... It is no problem if ... To find out, look at ..."
+
+The step also takes in the "open question" rows, the places one reviewer noted for another and nobody looked at. When a finding already reports the problem, that finding gets the new facts and the question moves to "Thrown out by the engine". A finding with several places gets an answer for each.
 
 When a check of the answer fails, the question stays open and the finding stays as it was. The same holds for a call that fails or that the spend limit stops, and "Run what remains" asks it again. The estimate before the run holds these calls. To see what the step does with a finished inspection, without a new one, run `camerata trace-questions --run <run id>`. It prints the estimate, and with `--max-cost-usd` also every question, the places found, the answer and the old and new severity. The saved inspection is not changed.
 

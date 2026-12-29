@@ -35,7 +35,8 @@
 //!    ([`VERSION_DEFAULT`]), or one whose version could not be determined
 //!    ([`VERSION_NOT_DETERMINED`]); see [`crate::version_defaults`].
 //! 8. A question the agent left open that was followed back, and every place that supplies the value
-//!    builds or checks it ([`TRACED_NO_FAULT`]); see [`crate::trace_questions`].
+//!    builds or checks it ([`TRACED_NO_FAULT`]), or whose problem another row already reports
+//!    ([`TRACED_REPORTED`]); see [`crate::trace_questions`].
 //! 9. The seal's safety net: a row that reached the seal as one of the above (a carried row from
 //!    an older run, say) is moved aside the same way.
 
@@ -80,6 +81,10 @@ pub const VERSION_NOT_DETERMINED: &str =
 /// names every place that supplies the value.
 pub const TRACED_NO_FAULT: &str =
     "settled by tracing: every place that supplies the value builds it itself or checks it";
+/// The row asked a question. Tracing it found a problem that another row already reports, and that
+/// row took over what was found.
+pub const TRACED_REPORTED: &str =
+    "settled by tracing: another finding already reports the same problem";
 
 /// Mark `f` as thrown out by the engine, for `reason`.
 pub fn mark(f: &mut Finding, reason: &str) {

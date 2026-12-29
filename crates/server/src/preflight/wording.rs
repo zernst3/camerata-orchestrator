@@ -1638,7 +1638,7 @@ mod tests {
             ..inputs(&repos, None)
         };
         let text = |on| build_agent_finder(&with(on), None, FINDER);
-        let said = "tracing open questions is in the finder stage: 3 more call(s) for about $";
+        let said = "tracing open questions is in the finder stage: 4 more call(s) for about $";
         assert!(!text(false).text.contains("tracing"));
         assert!(text(true).text.contains(said), "{}", text(true).text);
         assert!(text(true).estimate_usd > text(false).estimate_usd);

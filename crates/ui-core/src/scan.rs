@@ -1961,9 +1961,9 @@ pub const AGENT_FINDER_TRACE_CALL: FinderTokens = FinderTokens {
 };
 /// How many questions one such call is given (`camerata_server::trace_questions::PER_SHEET`).
 pub const AGENT_FINDER_QUESTIONS_PER_TRACE_CALL: usize = 6;
-/// How many open questions a run leaves for each problem it finds. NOT fitted: set by judgement
-/// until runs with the step on are recorded.
-pub const AGENT_FINDER_QUESTIONS_PER_PROBLEM: f64 = 0.06;
+/// How many open questions a run leaves for each problem it finds, the places nobody looked at
+/// among them. NOT fitted: set by judgement until runs with the step on are recorded.
+pub const AGENT_FINDER_QUESTIONS_PER_PROBLEM: f64 = 0.08;
 /// The low end of the shown range, as a multiple of the expected figure.
 pub const AGENT_FINDER_LOW_FACTOR: f64 = 0.6;
 /// The high end of the shown range, as a multiple of the expected figure.

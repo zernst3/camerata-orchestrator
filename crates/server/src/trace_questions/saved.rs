@@ -8,7 +8,7 @@ use camerata_rules::RuleSet;
 use serde::Serialize;
 
 use super::in_scan::{trace, Line, LineRow};
-use super::record::Traced;
+use super::record::{Outcome, Traced};
 use super::{collect, PER_SHEET};
 use crate::ai_audit::agent_finder::run::compare::OfRun;
 use crate::ai_audit::agent_finder::run::{finder_setup_for_run, with_optional_finder_setup};
@@ -38,10 +38,7 @@ pub struct Saved {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SavedQuestion {
     pub question: String,
-    /// The answer with the places that were found. `None` when nothing was settled.
-    pub traced: Option<Traced>,
-    /// Why the question is still open, when it is.
-    pub still_open: Option<String>,
+    /// Each finding that asks it, with its answer or the reason why it is still open.
     pub rows: Vec<LineRow>,
 }
 
@@ -193,14 +190,8 @@ impl Saved {
 }
 
 fn shown(line: Line) -> SavedQuestion {
-    let (traced, still_open) = match line.ended {
-        Ok(traced) => (Some(traced), None),
-        Err(why) => (None, Some(why)),
-    };
     SavedQuestion {
         question: line.question,
-        traced,
-        still_open,
         rows: line.rows,
     }
 }
@@ -216,7 +207,8 @@ impl SavedAnswers {
         for reason in &self.failed {
             out.push_str(&format!("Failed: {}\n", one_line(reason)));
         }
-        let settled = self.questions.iter().filter(|q| q.traced.is_some()).count();
+        let is_settled = |q: &&SavedQuestion| q.rows.iter().all(|row| row.left.is_none());
+        let settled = self.questions.iter().filter(is_settled).count();
         out.push_str(&format!(
             "{settled} of {} questions settled by {}, in {} calls for ${:.2}.\n",
             self.questions.len(),
@@ -230,54 +222,71 @@ impl SavedAnswers {
 
 impl SavedQuestion {
     fn text(&self) -> String {
-        use super::record::Outcome;
         let mut out = String::new();
-        if let Some(traced) = &self.traced {
-            for place in &traced.suppliers {
-                out.push_str(&format!(
-                    "   supplied {} at {} {}:{}: {}\n",
-                    place.from, place.repo, place.path, place.line, place.quote
-                ));
-                for b in &place.between {
-                    let (what, path) = (&b.what, &b.path);
-                    out.push_str(&format!(
-                        "      behind {what} at {path}:{}: {}\n",
-                        b.line, b.quote
-                    ));
-                }
-            }
-            if traced.no_supplier_found {
-                out.push_str("   no place in the repositories supplies it\n");
-            }
-            let answer = match traced.outcome {
-                Outcome::Fault => "a fault",
-                Outcome::NoFault => "no fault",
-                Outcome::CannotTell => "the code doesn't tell",
-            };
-            out.push_str(&format!("   answer: {answer}: {}\n", traced.why));
-            if let Some(check) = &traced.check {
-                out.push_str(&format!("   to check: {}, at {}\n", check.what, check.how));
-                for a in &check.answers {
-                    let severity = a.severity.as_deref().unwrap_or("no problem");
-                    out.push_str(&format!("      {severity} if {}\n", a.when));
-                }
-            }
-        }
-        if let Some(why) = &self.still_open {
-            out.push_str(&format!("   still open: {}\n", one_line(why)));
-        }
+        let mut said = String::new();
         for row in &self.rows {
-            let now = row.now.as_deref().unwrap_or("no problem");
+            // Places with one answer have it once, before the first of them.
+            let answer = row.traced.as_ref().map(answer_of).unwrap_or_default();
+            if answer != said {
+                out.push_str(&answer);
+                said = answer;
+            }
+            let now = match (&row.now, &row.same_as) {
+                (_, Some(there)) => format!("reported already at {there}"),
+                (Some(now), None) => now.clone(),
+                (None, None) => "no problem".to_string(),
+            };
             out.push_str(&format!(
                 "   {} {}:{} {}: {} -> {now}\n",
                 row.repo, row.path, row.line, row.rule, row.before
             ));
-            if let (Some(why), None) = (&row.left, &self.still_open) {
-                out.push_str(&format!("      not taken over here: {}\n", one_line(why)));
+            if let Some(why) = &row.left {
+                out.push_str(&format!("      still open: {}\n", one_line(why)));
             }
         }
         out
     }
+}
+
+/// The places that supply the value, and the answer.
+fn answer_of(traced: &Traced) -> String {
+    let mut out = String::new();
+    for place in &traced.suppliers {
+        out.push_str(&format!(
+            "   supplied {} at {} {}:{}: {}\n",
+            place.from, place.repo, place.path, place.line, place.quote
+        ));
+        for b in &place.between {
+            let (what, path) = (&b.what, &b.path);
+            out.push_str(&format!(
+                "      behind {what} at {path}:{}: {}\n",
+                b.line, b.quote
+            ));
+        }
+    }
+    if traced.no_supplier_found {
+        out.push_str("   no place in the repositories supplies it\n");
+    }
+    let answer = match traced.outcome {
+        Outcome::Fault => "a fault",
+        Outcome::NoFault => "no fault",
+        Outcome::CannotTell => "the code doesn't tell",
+    };
+    out.push_str(&format!("   answer: {answer}: {}\n", traced.why));
+    if let Some(check) = &traced.check {
+        out.push_str(&format!("   to check: {}, at {}\n", check.what, check.how));
+        for a in &check.answers {
+            let severity = a.severity.as_deref().unwrap_or("no problem");
+            out.push_str(&format!("      {severity} if {}\n", a.when));
+        }
+    }
+    for other in &traced.disagrees_with {
+        out.push_str(&format!(
+            "   another finding says something else, {} {}:{}: {}\n",
+            other.repo, other.path, other.line, other.why
+        ));
+    }
+    out
 }
 
 fn one_line(text: &str) -> String {

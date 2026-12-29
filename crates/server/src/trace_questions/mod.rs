@@ -19,8 +19,10 @@
 
 pub mod answers;
 pub(crate) mod apply;
+mod columns;
 pub(crate) mod in_scan;
 pub mod judge;
+mod others;
 mod quoted;
 pub mod record;
 pub mod saved;
@@ -61,10 +63,10 @@ pub fn collect(findings: &[Finding]) -> Vec<Question> {
         let Some(open) = open_question(f) else {
             continue;
         };
-        let words = normal(open);
+        let words = normal(&open);
         let of = |key: &str| f.captures.get(key).map_or("", String::as_str);
         let (piece, problem) = (of(FINDER_PIECE_CAPTURE), of(FINDER_PROBLEM_CAPTURE));
-        let about = if names_code(open) { "" } else { &f.path };
+        let about = if names_code(&open) { "" } else { &f.path };
         let mut keys = vec![format!("words\n{}\n{about}\n{words}", f.repo)];
         if !problem.is_empty() {
             keys.push(format!("problem\n{}\n{piece}\n{problem}\n{words}", f.repo));
@@ -72,7 +74,7 @@ pub fn collect(findings: &[Finding]) -> Vec<Question> {
         let at = keys.iter().find_map(|key| known.get(key)).copied();
         let at = at.unwrap_or_else(|| {
             questions.push(Question {
-                open: open.to_string(),
+                open: open.clone(),
                 rows: Vec::new(),
             });
             questions.len() - 1
@@ -85,20 +87,34 @@ pub fn collect(findings: &[Finding]) -> Vec<Question> {
     questions
 }
 
-/// The reason why the row's own agent was not sure, when it is one that code may settle.
-fn open_question(f: &Finding) -> Option<&str> {
-    let of = |key: &str| f.captures.get(key).map(String::as_str);
-    // Only a problem an agent wrote has a number. What the engine holds for a person has none.
-    let is_the_agents = of(FINDER_PROBLEM_CAPTURE).is_some();
-    let is_unsure = of(FINDER_SURE_CAPTURE) == Some("unsure");
-    let open = of(FINDER_UNSURE_WHY_CAPTURE)?.trim();
-    let is_asked = is_the_agents
-        && is_unsure
-        && !f.path.is_empty()
-        && !crate::engine_discard::is_discarded(f)
-        && !crate::app_server::earlier::is_of_the_comparison(f)
-        && may_be_about_code(open);
-    is_asked.then_some(open)
+/// What the row leaves open, when it is something that code may settle: the reason why its own agent
+/// was not sure, or a place that one part noted in another part's file and nobody looked at.
+fn open_question(f: &Finding) -> Option<String> {
+    if f.path.is_empty()
+        || crate::engine_discard::is_discarded(f)
+        || crate::app_server::earlier::is_of_the_comparison(f)
+    {
+        return None;
+    }
+    let open = match crate::ai_audit::agent_finder::unsettled::asked(f) {
+        Some(asked) => asked,
+        None => {
+            let of = |key: &str| f.captures.get(key).map(String::as_str);
+            // Only a problem an agent wrote has a number. What the engine holds for a person has
+            // none.
+            of(FINDER_PROBLEM_CAPTURE)?;
+            if of(FINDER_SURE_CAPTURE) != Some("unsure") {
+                return None;
+            }
+            of(FINDER_UNSURE_WHY_CAPTURE)?.trim().to_string()
+        }
+    };
+    may_be_about_code(&open).then_some(open)
+}
+
+/// Whether the row is a question that nobody reported as a problem yet.
+fn is_a_lead(f: &Finding) -> bool {
+    crate::ai_audit::agent_finder::unsettled::asked(f).is_some()
 }
 
 /// Whether a reason may be about code in the repositories. A reason that speaks only of what no

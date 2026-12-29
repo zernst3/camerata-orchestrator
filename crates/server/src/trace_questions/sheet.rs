@@ -4,6 +4,7 @@
 use camerata_api_types::app_server::Place;
 
 use super::judge::Row;
+use super::others::Named;
 use super::suppliers::Suppliers;
 use super::Question;
 use crate::ai_audit::title_and_explanation;
@@ -21,13 +22,31 @@ const MOST_PLACES: usize = 12;
 /// How much of a text an earlier agent wrote is repeated.
 const MOST_LETTERS: usize = 700;
 
-/// One question of a sheet: its number and its rows as the judge needs them.
+/// How many places of a question are asked about. A question with more keeps the rest open.
+const MOST_ASKED: usize = 30;
+
+/// One place of a question on a sheet, with its numbers and its row as the judge needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asked {
     pub n: u32,
-    /// Its place in the list of questions.
+    /// Its number among the places of the question, from 1.
+    pub place: u32,
+    /// The question, by its place in the list of questions.
     pub question: usize,
-    pub rows: Vec<Row>,
+    /// The row, by its place in the question.
+    pub at: usize,
+    pub row: Row,
+}
+
+/// What an agent is given: the questions and the other findings beside them, each by its number.
+#[derive(Debug, Default)]
+pub struct Asking {
+    pub sheet: Sheet<Asked>,
+    pub others: Vec<(u32, usize)>,
+}
+
+fn number(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// The sheet for the questions at `these` places of `questions`.
@@ -35,10 +54,12 @@ pub fn sheet(
     these: &[usize],
     questions: &[Question],
     findings: &[Finding],
+    named: &Named,
     code: &[RepoCode],
     suppliers: &Suppliers<'_>,
-) -> Sheet<Asked> {
-    let mut sheet = Sheet::default();
+) -> Asking {
+    let mut asking = Asking::default();
+    let sheet = &mut asking.sheet;
     sheet.line("# Open questions");
     sheet.line("");
     sheet.line("The repositories of the inspection:");
@@ -46,33 +67,41 @@ pub fn sheet(
         sheet.line(&format!("- `{}/`", repo.folder));
     }
     let words = |text: &str| own_words(&crate::name_links::cut(text, MOST_LETTERS));
+    let title_of = |f: &Finding| words(title_and_explanation(f).0);
     for (n, &at) in these.iter().enumerate() {
-        let n = u32::try_from(n + 1).unwrap_or(u32::MAX);
+        let n = number(n + 1);
         let question = &questions[at];
-        let mut rows = Vec::new();
         sheet.line("");
         sheet.line(&format!("## Question {n}"));
         sheet.line("");
         sheet.line(&format!("What is open: {}", words(&question.open)));
-        for (shown, f) in question.rows.iter().map(|&row| &findings[row]).enumerate() {
+        let beside = named.beside(question, findings, code, suppliers);
+        let first = asking.others.len() + 1;
+        let beside = (first..).map(number).zip(beside).collect::<Vec<_>>();
+        let mut paths = Vec::new();
+        for (row_at, &row) in question.rows.iter().enumerate().take(MOST_ASKED) {
+            let f = &findings[row];
             let Some(repo) = code.iter().find(|c| c.repo == f.repo) else {
                 continue;
             };
             let path = repo.in_room(&f.path);
-            let (title, explanation) = title_and_explanation(f);
+            let is_lead = super::is_a_lead(f);
             sheet.line("");
             sheet.line(&format!(
-                "Reported at {} line {}, rated {}: {}",
+                "Place {}: {} line {}, rated {}: {}",
+                row_at + 1,
                 own_words(&path),
                 f.line,
                 f.severity,
-                words(title)
+                title_of(f)
             ));
-            if shown == 0 {
-                sheet.line(&words(explanation));
+            if is_lead {
+                sheet.line("Nobody reported this place as a problem yet.");
+            } else if row_at == 0 {
+                sheet.line(&words(title_and_explanation(f).1));
             }
-            if shown < MOST_SHOWN && repo.text_of(&f.path).is_some() {
-                let line = u32::try_from(f.line.max(1)).unwrap_or(u32::MAX) as usize;
+            if row_at < MOST_SHOWN && repo.text_of(&f.path).is_some() {
+                let line = number(f.line.max(1)) as usize;
                 let place = Place {
                     path: f.path.clone(),
                     line,
@@ -80,27 +109,48 @@ pub fn sheet(
                 };
                 sheet.code(repo, &place);
             }
-            rows.push(Row {
-                path,
-                severity: f.severity.clone(),
+            paths.push(path.clone());
+            sheet.questions.push(Asked {
+                n,
+                place: number(row_at + 1),
+                question: at,
+                at: row_at,
+                row: Row {
+                    path,
+                    severity: f.severity.clone(),
+                    is_lead,
+                    others: beside.iter().map(|(n, _)| *n).collect(),
+                },
             });
         }
-        found_already(&mut sheet, &rows, suppliers);
-        sheet.questions.push(Asked {
-            n,
-            question: at,
-            rows,
-        });
+        found_already(sheet, &paths, suppliers);
+        if !beside.is_empty() {
+            sheet.line("");
+            sheet.line("Other findings that may be about the same value:");
+        }
+        for (n, other) in &beside {
+            let f = &findings[*other];
+            let repo = code.iter().find(|c| c.repo == f.repo);
+            let path = repo.map_or_else(|| f.path.clone(), |repo| repo.in_room(&f.path));
+            sheet.line(&format!(
+                "- finding {n}: {} line {}, rated {}: {}",
+                own_words(&path),
+                f.line,
+                f.severity,
+                title_of(f)
+            ));
+        }
+        asking.others.extend(beside);
     }
-    sheet
+    asking
 }
 
 /// What the code's own search finds for the names the files of the question receive something
 /// under. The agent starts from there and doesn't have to search for them first.
-fn found_already(sheet: &mut Sheet<Asked>, rows: &[Row], suppliers: &Suppliers<'_>) {
+fn found_already(sheet: &mut Sheet<Asked>, paths: &[String], suppliers: &Suppliers<'_>) {
     let mut names = Vec::new();
-    for row in rows {
-        for hop in suppliers.received_in(&row.path) {
+    for path in paths {
+        for hop in suppliers.received_in(path) {
             if !names.contains(&hop) {
                 names.push(hop);
             }

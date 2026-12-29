@@ -346,7 +346,7 @@ fn the_comparison_adds_the_longer_answers_and_its_own_calls() {
 /// run: 2.78 problems a file and 6 questions for each 100 of them, six to a call.
 #[test]
 fn tracing_adds_a_call_for_every_six_questions_expected() {
-    for (files, calls) in [(1, 1), (100, 3), (1_000, 28)] {
+    for (files, calls) in [(1, 1), (100, 4), (1_000, 38)] {
         let off = estimate(&[piece("acme", files, 2_000)]);
         let on = off.clone().with_open_questions(&POOLED);
         assert_eq!((off.trace_calls, on.trace_calls), (0, calls));

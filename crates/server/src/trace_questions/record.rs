@@ -67,6 +67,16 @@ pub struct Check {
     pub answers: Vec<CheckAnswer>,
 }
 
+/// Another finding that says something else about the same value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disagrees {
+    pub repo: String,
+    pub path: String,
+    pub line: usize,
+    pub title: String,
+    pub why: String,
+}
+
 /// One traced question, on every row it settled.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Traced {
@@ -89,6 +99,8 @@ pub struct Traced {
     pub severity_before: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disagrees_with: Vec<Disagrees>,
 }
 
 impl Traced {
@@ -97,7 +109,7 @@ impl Traced {
         serde_json::from_str(f.captures.get(TRACED_CAPTURE)?).ok()
     }
 
-    pub(super) fn put(&self, f: &mut Finding) {
+    pub(crate) fn put(&self, f: &mut Finding) {
         if let Ok(text) = serde_json::to_string(self) {
             f.captures.insert(TRACED_CAPTURE.to_string(), text);
         }

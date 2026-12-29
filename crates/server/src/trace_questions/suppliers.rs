@@ -150,6 +150,17 @@ impl<'a> Suppliers<'a> {
         Ok(found)
     }
 
+    /// Whether the file at `path` of the room answers the address `hop`.
+    pub fn answers(&self, path: &str, hop: &Hop) -> bool {
+        searched_name(hop).is_ok_and(|name| {
+            let mut repos = self.repos.iter();
+            repos.any(|repo| {
+                repo.own_path(path)
+                    .is_some_and(|own| repo.answers(own, name))
+            })
+        })
+    }
+
     /// Whether the file at `path` of the room has the name of `hop`.
     pub fn has_name(&self, path: &str, hop: &Hop) -> bool {
         let Ok(name) = searched_name(hop) else {
@@ -213,7 +224,7 @@ fn words_at<'t>(text: &'t str, word: &'t str) -> impl Iterator<Item = usize> + '
         })
 }
 
-fn has_word(text: &str, word: &str) -> bool {
+pub(super) fn has_word(text: &str, word: &str) -> bool {
     words_at(text, word).next().is_some()
 }
 
@@ -427,6 +438,11 @@ impl Repo<'_> {
         let writes = WRITES.get_or_init(|| {
             Regex::new(r"(?i)\b(?:insert|update|upsert|create|save|merge|copy|into|set)\w*\b").ok()
         });
+        static SQL: OnceLock<Option<Regex>> = OnceLock::new();
+        // In a file of SQL most statements are about the table and not about what is in it.
+        let sql = SQL.get_or_init(|| {
+            Regex::new(r"(?i)\b(?:insert\s+into|update|upsert|merge\s+into|copy|set)\b").ok()
+        });
         /// A query may stand on more lines than the one with the name.
         const LINES: usize = 6;
         let mut hits = Vec::new();
@@ -441,6 +457,7 @@ impl Repo<'_> {
                 .take(LINES + 2)
                 .collect();
             let around = around.join("\n");
+            let writes = if path.ends_with(".sql") { sql } else { writes };
             if writes
                 .as_ref()
                 .is_none_or(|writes| writes.is_match(&around))

@@ -129,6 +129,30 @@ pub(crate) fn still_said(before: &str, text: String) -> String {
     }
 }
 
+/// What a row of this kind asks, in the reviewer's words. `None` for every other row and for a
+/// place noted without a reason.
+pub(crate) fn asked(f: &Finding) -> Option<String> {
+    let is_one = f.rule_id == crate::ai_audit::OPEN_QUESTION_RULE && f.detail.contains(NOT_SETTLED);
+    if !is_one || f.detail.starts_with(NOTED_ONLY) {
+        return None;
+    }
+    let (headline, rest) = f.detail.split_once(HEADLINE_SEP)?;
+    let rest = rest.replace(NOT_SETTLED, "");
+    let headline = headline.trim_end_matches(['.', '\u{2026}']);
+    // A headline that was cut stands in full in the text.
+    let asked = if rest.trim_start().starts_with(headline) {
+        rest.trim().to_string()
+    } else {
+        format!("{} {}", ended(headline), rest.trim())
+    };
+    Some(asked.trim().to_string())
+}
+
+/// The text of a row that was settled after all, without the words that nobody did.
+pub(crate) fn without_the_open_state(text: &str) -> String {
+    text.replace(NOT_SETTLED, "").trim().to_string()
+}
+
 /// What the text said for a place noted without a reason.
 const SAVED_NOTED_ONLY: &str = "A reviewer noted this place while reading another part.";
 

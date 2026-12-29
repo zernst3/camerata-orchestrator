@@ -77,6 +77,8 @@ pub enum BarrierKind {
     Signature,
     /// Somebody has to be logged in. That says nothing about the value.
     Login,
+    /// The value is stored in between, in a column whose type or constraint takes no wrong one.
+    Column,
     #[serde(other)]
     Other,
 }
@@ -124,7 +126,7 @@ impl Supplier {
     pub fn is_checked(&self) -> bool {
         self.between
             .iter()
-            .any(|b| matches!(b.kind, BarrierKind::Check | BarrierKind::Signature))
+            .any(|b| !matches!(b.kind, BarrierKind::Login | BarrierKind::Other))
     }
 }
 
@@ -174,9 +176,21 @@ pub struct ToCheck {
     pub answers: Vec<Possible>,
 }
 
+/// Another finding that says something else about the same value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Disagrees {
+    /// Its number on the sheet.
+    pub finding: u32,
+    #[serde(default)]
+    pub why: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Answer {
     pub n: u32,
+    /// The places of the question it is about. Empty is all that have no answer of their own.
+    #[serde(default)]
+    pub places: Vec<u32>,
     /// The value that was followed.
     #[serde(default)]
     pub value: String,
@@ -195,10 +209,40 @@ pub struct Answer {
     pub severity: Option<String>,
     #[serde(default)]
     pub to_check: Option<ToCheck>,
+    /// The problem in one line, for a question that nobody reported as a problem yet.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The number of the finding that already reports it.
+    #[serde(default)]
+    pub same_as: Option<u32>,
+    #[serde(default)]
+    pub disagrees: Vec<Disagrees>,
 }
 
+/// More places than this no question has numbers for.
+const MOST_PLACES: u32 = 1000;
+
 impl Numbered for Answer {
+    /// A question may have an answer for each place, so the first place is part of the number.
     fn n(&self) -> u32 {
+        let first = self.places.iter().min().copied().unwrap_or(0);
         self.n
+            .saturating_mul(MOST_PLACES)
+            .saturating_add(first.min(MOST_PLACES - 1))
     }
+}
+
+/// The answer for one place of a question: the one that names the fewest places beside it. An
+/// answer that names none is for every place without one of its own.
+pub fn for_place<'a>(
+    answers: impl Iterator<Item = &'a Answer>,
+    n: u32,
+    place: u32,
+) -> Option<&'a Answer> {
+    answers
+        .filter(|a| a.n == n && (a.places.is_empty() || a.places.contains(&place)))
+        .min_by_key(|a| match a.places.len() {
+            0 => usize::MAX,
+            named => named,
+        })
 }

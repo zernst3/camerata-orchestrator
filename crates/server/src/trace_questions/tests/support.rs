@@ -173,13 +173,16 @@ pub struct After {
 }
 
 impl After {
-    /// Why the first question stayed open.
+    /// Why the first row stayed open.
     pub fn open(&self) -> &str {
-        self.lines[0].ended.as_ref().expect_err("nothing settled")
+        self.lines[0].rows[0]
+            .left
+            .as_ref()
+            .expect("nothing settled")
     }
 
     pub fn traced(&self) -> &Traced {
-        self.lines[0].ended.as_ref().expect("settled")
+        self.lines[0].rows[0].traced.as_ref().expect("settled")
     }
 }
 

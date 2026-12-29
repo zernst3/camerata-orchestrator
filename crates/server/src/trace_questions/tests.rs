@@ -3,5 +3,7 @@ mod collected;
 mod failed;
 mod hostile;
 mod judged;
+mod places;
 mod settled;
+mod stored;
 mod support;

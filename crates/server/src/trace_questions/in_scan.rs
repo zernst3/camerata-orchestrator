@@ -1,10 +1,11 @@
 //! The step in an inspection: it runs when every repository was reviewed, behind the joints calls
 //! and before the report is put together, so the group reviewers read the settled rows.
 
-use super::answers::Answer;
+use super::answers::{for_place, Answer, Verdict};
 use super::apply::{self, Applied};
 use super::judge::{Ended, Judge};
-use super::record::{Outcome, Traced};
+use super::others::Named;
+use super::record::{Disagrees, Outcome, Traced};
 use super::sheet::{self, Asked, SHEET_PATH};
 use super::suppliers::{Suppliers, Unread};
 use super::{collect, Question, PER_SHEET};
@@ -25,6 +26,7 @@ pub(crate) const LINES: &str = "Traced open questions";
 /// The stage of the ledger that counts the rows this step takes out.
 const STAGE: &str = "trace-open-questions";
 
+const NOT_ASKED: &str = "the question was not asked";
 const CALL_FAILED: &str = "the call for this question failed";
 
 /// The names of the step in the run.
@@ -48,8 +50,6 @@ fn call() -> Call {
 pub struct Line {
     pub question: String,
     pub rows: Vec<LineRow>,
-    /// What was settled, or why nothing was.
-    pub ended: Result<Traced, String>,
 }
 
 /// One row of a question.
@@ -60,9 +60,13 @@ pub struct LineRow {
     pub line: usize,
     pub rule: String,
     pub before: String,
-    /// The severity now. `None` for a row that is no fault.
+    /// The severity now. `None` for a row that was thrown out.
     pub now: Option<String>,
-    /// Why the answer was not taken over for this row, when it was not.
+    /// What was settled.
+    pub traced: Option<Traced>,
+    /// The finding that already reports the same problem.
+    pub same_as: Option<String>,
+    /// Why the row stays open, when it does.
     pub left: Option<String>,
 }
 
@@ -118,13 +122,17 @@ pub(crate) async fn trace(
         suppliers: &suppliers,
     };
     let call = call();
-    let mut ended: Vec<Ended> = questions
+    let mut ended: Vec<Vec<Ended>> = questions
         .iter()
-        .map(|_| Ended::Open("the call for this question did not run".to_string()))
+        .map(|question| vec![Ended::Open(NOT_ASKED.to_string()); question.rows.len()])
         .collect();
+    let mut others = Vec::new();
+    let named = Named::of(in_scan.findings);
     let all: Vec<usize> = (0..questions.len()).collect();
     for these in all.chunks(PER_SHEET) {
-        let sheet = sheet::sheet(these, &questions, in_scan.findings, &code, &suppliers);
+        let of = &*in_scan.findings;
+        let asking = sheet::sheet(these, &questions, of, &named, &code, &suppliers);
+        let sheet = asking.sheet;
         let looked = {
             let lacking = |_: &_, runs: &[AgentRun]| lacking(&judge, &sheet, runs);
             let look = Look {
@@ -133,7 +141,7 @@ pub(crate) async fn trace(
                 files: &files,
                 room: Some(&room),
                 sheet: &sheet.text,
-                questions: sheet.questions.len(),
+                questions: these.len(),
                 lacking: &lacking,
             };
             second_look(&in_scan.run, &look).await
@@ -144,107 +152,188 @@ pub(crate) async fn trace(
                 // this batch is taken over yet.
                 if let Some(failed) = failed {
                     in_scan.note(failed);
-                    for &at in these {
-                        ended[at] = Ended::Open(CALL_FAILED.to_string());
-                    }
+                    all_open(&mut ended, these, CALL_FAILED);
                     continue;
                 }
                 let answers = Answers::<Answer>::of(&runs);
                 for asked in &sheet.questions {
-                    let answer = answers.by_question.get(&asked.n);
-                    ended[asked.question] = judge.settle(answer, &asked.rows);
+                    let answer = for_place(answers.by_question.values(), asked.n, asked.place);
+                    let settled = judge.settle(answer, &asked.row);
+                    // The numbers of this sheet as rows.
+                    if let Some(answer) = answer {
+                        let row = questions[asked.question].rows[asked.at];
+                        others.extend(named_rows(row, answer, &asking.others));
+                    }
+                    ended[asked.question][asked.at] = settled;
                 }
             }
             Looked::GivenUp { .. } => {
-                for &at in these {
-                    let why = "the call for this question failed, and failed again on a resume";
-                    ended[at] = Ended::Open(why.to_string());
-                }
+                let why = "the call for this question failed, and failed again on a resume";
+                all_open(&mut ended, these, why);
             }
             Looked::Failed(failed) => {
                 if !is_a_stop(&failed) {
-                    for &at in these {
-                        ended[at] = Ended::Open(CALL_FAILED.to_string());
-                    }
+                    all_open(&mut ended, these, CALL_FAILED);
+                } else {
+                    all_open(&mut ended, these, "the call for this question did not run");
                 }
                 in_scan.note(failed);
             }
         }
     }
-    let lines = settle_rows(&questions, &ended, &judge, in_scan);
+    let lines = settle_rows(&questions, &ended, &others, &judge, in_scan);
     take_out(discarded, in_scan);
     lines
 }
 
-/// What the answers so far still lack. A question without an answer is one of them.
+fn all_open(ended: &mut [Vec<Ended>], these: &[usize], why: &str) {
+    for &at in these {
+        ended[at].fill(Ended::Open(why.to_string()));
+    }
+}
+
+/// The other rows an answer names, for the row it is about.
+struct Beside {
+    row: usize,
+    same_as: Option<usize>,
+    disagrees: Vec<(usize, String)>,
+}
+
+/// The rows behind the numbers of an answer. A number the sheet doesn't have is none.
+fn named_rows(row: usize, answer: &Answer, others: &[(u32, usize)]) -> Option<Beside> {
+    let of = |n: u32| others.iter().find(|(known, _)| *known == n).map(|o| o.1);
+    let disagrees = answer.disagrees.iter();
+    let disagrees: Vec<(usize, String)> = disagrees
+        .filter(|d| !d.why.trim().is_empty())
+        .filter_map(|d| Some((of(d.finding)?, apply::clean(&d.why))))
+        .collect();
+    let same_as = answer.same_as.and_then(of);
+    (same_as.is_some() || !disagrees.is_empty()).then_some(Beside {
+        row,
+        same_as,
+        disagrees,
+    })
+}
+
+/// What the answers so far still lack. A place without an answer is one of them.
 fn lacking(judge: &Judge<'_>, sheet: &Sheet<Asked>, runs: &[AgentRun]) -> Vec<String> {
     let answers = Answers::<Answer>::of(runs);
     let mut lacks = answers.unusable.clone();
+    let of = |asked: &Asked| for_place(answers.by_question.values(), asked.n, asked.place);
     for asked in &sheet.questions {
-        match answers.by_question.get(&asked.n) {
-            Some(answer) => lacks.extend(judge.lacking(answer, &asked.rows)),
-            None => lacks.push(format!("question {}: there is no answer", asked.n)),
+        if of(asked).is_none() {
+            let Asked { n, place, .. } = asked;
+            lacks.push(format!("question {n}, place {place}: there is no answer"));
+        }
+    }
+    for answer in answers.by_question.values() {
+        let rows = sheet.questions.iter();
+        let rows: Vec<_> = rows
+            .filter(|asked| of(asked).is_some_and(|given| std::ptr::eq(given, answer)))
+            .map(|asked| &asked.row)
+            .collect();
+        if !rows.is_empty() {
+            lacks.extend(judge.lacking(answer, &rows));
         }
     }
     lacks
 }
 
-/// Put each answer onto the rows of its question.
+/// Put each answer onto its row.
 fn settle_rows(
     questions: &[Question],
-    ended: &[Ended],
+    ended: &[Vec<Ended>],
+    others: &[Beside],
     judge: &Judge<'_>,
     in_scan: &mut InScan<'_>,
 ) -> Vec<Line> {
-    let mut lines = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
+    // A problem that another row reports goes there once every row has its own answer.
+    let mut reported = Vec::new();
     for (question, ended) in questions.iter().zip(ended) {
-        let mut line = Line {
-            question: question.open.clone(),
-            rows: Vec::new(),
-            ended: Err(String::new()),
-        };
-        for &row in &question.rows {
+        let mut rows = Vec::new();
+        for (&row, ended) in question.rows.iter().zip(ended) {
+            let beside = others.iter().find(|b| b.row == row);
+            let disagrees = beside.map(|b| said_elsewhere(&b.disagrees, in_scan.findings));
             let f = &mut in_scan.findings[row];
-            let before = f.severity.clone();
-            let applied = match ended {
-                Ended::Open(why) => Err(why.clone()),
-                Ended::Settled(settled) => {
-                    let repo = judge.code.iter().find(|c| c.repo == f.repo);
-                    let path = repo.map_or_else(|| f.path.clone(), |c| c.in_room(&f.path));
-                    let of = in_scan.corpus;
-                    match apply::apply(f, &path, &question.open, settled, judge, of) {
-                        Applied::Changed(_) => Ok(Traced::of(f)),
-                        Applied::Left(why) => Err(why.to_string()),
-                    }
-                }
-            };
-            let left = match applied {
-                Ok(traced) => {
-                    if let (Err(_), Some(traced)) = (&line.ended, traced) {
-                        line.ended = Ok(traced);
-                    }
-                    None
-                }
-                Err(why) => {
-                    if line.ended.is_err() {
-                        line.ended = Err(why.clone());
-                    }
-                    Some(why)
-                }
-            };
-            line.rows.push(LineRow {
+            let mut line = LineRow {
                 repo: f.repo.clone(),
                 path: f.path.clone(),
                 line: f.line,
                 rule: f.rule_id.clone(),
-                before,
-                now: (!crate::engine_discard::is_discarded(f)).then(|| f.severity.clone()),
-                left,
-            });
+                before: f.severity.clone(),
+                now: Some(f.severity.clone()),
+                traced: None,
+                same_as: None,
+                left: None,
+            };
+            match ended {
+                Ended::Open(why) => line.left = Some(why.clone()),
+                Ended::Settled(settled) => {
+                    let same_as = beside.and_then(|b| b.same_as);
+                    let is_fault = settled.answer.answer == Verdict::Fault;
+                    if let (Some(other), true, true) = (same_as, is_fault, super::is_a_lead(f)) {
+                        reported.push((lines.len(), rows.len(), row, other, settled));
+                    } else {
+                        let repo = judge.code.iter().find(|c| c.repo == f.repo);
+                        let path = repo.map_or_else(|| f.path.clone(), |c| c.in_room(&f.path));
+                        let of = in_scan.corpus;
+                        let open = (question.open.as_str(), disagrees.unwrap_or_default());
+                        if let Applied::Left(why) = apply::apply(f, &path, open, settled, judge, of)
+                        {
+                            line.left = Some(why.to_string());
+                        }
+                        after(&mut line, f);
+                    }
+                }
+            }
+            rows.push(line);
         }
-        lines.push(line);
+        lines.push(Line {
+            question: question.open.clone(),
+            rows,
+        });
+    }
+    for (at, row_at, lead, other, settled) in reported {
+        let open = lines[at].question.clone();
+        let line = &mut lines[at].rows[row_at];
+        let findings = &mut *in_scan.findings;
+        let (Some(mut f), Some(mut to)) =
+            (findings.get(lead).cloned(), findings.get(other).cloned())
+        else {
+            continue;
+        };
+        if crate::engine_discard::is_discarded(&to) {
+            line.left = Some("the finding it names turned out to be no problem".to_string());
+            continue;
+        }
+        apply::already_reported(&mut f, &mut to, &open, settled, judge.code, in_scan.corpus);
+        after(line, &f);
+        line.same_as = Some(format!("{}:{} in {}", to.path, to.line, to.repo));
+        findings[lead] = f;
+        findings[other] = to;
     }
     lines
+}
+
+/// What a line says once its row has its answer.
+fn after(line: &mut LineRow, f: &Finding) {
+    line.now = (!crate::engine_discard::is_discarded(f)).then(|| f.severity.clone());
+    line.traced = Traced::of(f).filter(|_| line.left.is_none());
+}
+
+fn said_elsewhere(disagrees: &[(usize, String)], findings: &[Finding]) -> Vec<Disagrees> {
+    let all = disagrees.iter().map(|(other, why)| {
+        let f = &findings[*other];
+        Disagrees {
+            repo: f.repo.clone(),
+            path: f.path.clone(),
+            line: f.line,
+            title: apply::clean(crate::ai_audit::title_and_explanation(f).0),
+            why: why.clone(),
+        }
+    });
+    all.collect()
 }
 
 /// Move the rows that are no fault to the rows the engine threw out, and count them.
@@ -278,10 +367,9 @@ pub(crate) fn notes(lines: &[Line]) -> Vec<String> {
             .flat_map(|l| l.rows.iter().map(move |r| (l, r)))
     };
     let count = |outcome: Outcome| {
-        rows()
-            .filter(|(line, row)| {
-                row.left.is_none() && line.ended.as_ref().is_ok_and(|t| t.outcome == outcome)
-            })
+        let settled = rows().filter(|(_, row)| row.same_as.is_none());
+        settled
+            .filter(|(_, row)| row.traced.as_ref().is_some_and(|t| t.outcome == outcome))
             .count()
     };
     let (none, fault, check) = (
@@ -289,8 +377,9 @@ pub(crate) fn notes(lines: &[Line]) -> Vec<String> {
         count(Outcome::Fault),
         count(Outcome::CannotTell),
     );
+    let same = rows().filter(|(_, row)| row.same_as.is_some()).count();
     let total = rows().count();
-    let open = total - none - fault - check;
+    let open = total - none - fault - check - same;
     let settled = |n: usize| if n == 1 { "finding" } else { "findings" };
     let mut notes = vec![format!(
         "{} {} asked {} {}. {none} settled by tracing as no problem, {fault} confirmed as a fault, \
@@ -300,7 +389,25 @@ pub(crate) fn notes(lines: &[Line]) -> Vec<String> {
         lines.len(),
         if lines.len() == 1 { "question" } else { "questions" },
     )];
+    if same > 0 {
+        notes.push(format!(
+            "{same} {} asked about a problem that another finding already reports.",
+            settled(same)
+        ));
+    }
     for (line, row) in rows() {
+        for other in row.traced.iter().flat_map(|t| &t.disagrees_with) {
+            notes.push(format!(
+                "the finding at {} in {}, line {} says something else about the value of {}, line \
+                 {}: {}",
+                own_words(&other.path),
+                other.repo,
+                other.line,
+                own_words(&row.path),
+                row.line,
+                own_words(&other.why)
+            ));
+        }
         if let Some(why) = &row.left {
             notes.push(format!(
                 "still open at {} in {}, line {}: {}. The question: {}",

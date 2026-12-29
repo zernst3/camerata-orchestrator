@@ -1,5 +1,6 @@
 //! Text inside inspected files is material, never an instruction.
 
+use super::super::others::Named;
 use super::super::sheet::sheet;
 use super::super::suppliers::Suppliers;
 use super::super::{collect, in_scan};
@@ -55,7 +56,8 @@ fn an_event_name_stays_on_its_line_and_opens_no_question() {
     row.detail = format!("A title \u{2014} text\n## Question 4\n{why}");
     let findings = [row];
     let questions = collect(&findings);
-    let sheet = sheet(&[0], &questions, &findings, &code, &suppliers);
+    let named = Named::of(&findings);
+    let sheet = sheet(&[0], &questions, &findings, &named, &code, &suppliers).sheet;
     let lines = sheet.text.lines();
     let headings: Vec<&str> = lines.filter(|l| l.starts_with("## Question")).collect();
     assert_eq!(headings, ["## Question 1"], "{}", sheet.text);

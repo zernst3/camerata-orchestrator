@@ -8663,8 +8663,10 @@ and `crates/server/src/name_links/`.
   side, pattern); another library is one more line. A name may be a text or a constant, also one of
   another file or repository.
 * **Which findings** (`trace_questions::collect`). Problems of an agent with `sure: "unsure"` and an
-  `unsure_why` that may be about code. Equal reasons about the same name or file and the places of one
-  problem are one question. `PER_SHEET` questions go into one call.
+  `unsure_why` that may be about code, and the leads that no joints step settled
+  (`unsettled::asked`). Equal reasons about the same name or file and the places of one problem are one
+  question. `PER_SHEET` questions go into one call. Beside each question the sheet lists other findings
+  that may be about the same value (`others.rs`).
 * **When.** `in_scan::trace` runs after the joints and after the comparisons of two ends, and before the
   group review. It uses the same call machinery as their second look (`agent_finder/run/compare.rs`):
   room, metering, spend limit, activity, one more round for what an answer lacks, checkpoint
@@ -8675,11 +8677,15 @@ and `crates/server/src/name_links/`.
   place it finds that the answer doesn't name is asked for once more, then the question stays open. "No
   fault" also needs `others_can_send: "no"`, no supplier from outside without a check or a signature, no
   file that has the name and was shown to nobody, and no value that arrives at an open address. A fault
-  is rated lower than before only when every supplier is known.
-* **What happens to a row** (`apply.rs`). Each row of a question is judged alone, within the severity
+  is rated lower than before only when every supplier is known. A stored column counts as a check when
+  its quoted line in the migrations has a type or constraint that takes no wrong value and no later
+  statement loosens it unread (`columns.rs`).
+* **What happens to a row** (`apply.rs`). Each place of a question may have its own answer (`places`,
+  `answers::for_place`) and is judged alone, within the severity
   limits of its rule. A fault loses the mark. "No fault" is an engine discard (`TRACED_NO_FAULT`), so it
   is kept in `ScanReport::discarded`, counted and restorable. "Can't tell" writes the condition into the
-  text. The capture `traced-question` (`record.rs`, `Traced`) holds the question, the way back, the
+  text. A lead whose problem another row reports (`same_as`) makes that row stronger and is discarded as
+  `TRACED_REPORTED`; one without a row gets a title and stays held. The capture `traced-question` (`record.rs`, `Traced`) holds the question, the way back, the
   suppliers and the check with its answers in fields of their own.
 * **On a saved run** (`saved.rs`, `camerata trace-questions`). The same step on the report, the rules and
   the folders of a finished run. It refuses when a folder is not at the inspected code, writes nothing

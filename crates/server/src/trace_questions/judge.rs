@@ -7,7 +7,8 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::answers::{Answer, By, From, Hop, Possible, Quoted, Verdict, YesNo};
+use super::answers::{Answer, BarrierKind, By, From, Hop, Possible, Quoted, Verdict, YesNo};
+use super::columns;
 use super::quoted::{squeezed, without_comments};
 use super::suppliers::Suppliers;
 use crate::two_ends::{own_words, RepoCode};
@@ -58,6 +59,10 @@ pub struct Row {
     /// The path in the agent's room.
     pub path: String,
     pub severity: String,
+    /// Nobody reported it as a problem yet: it is a place to look at.
+    pub is_lead: bool,
+    /// The numbers of the other findings the sheet shows beside it.
+    pub others: Vec<u32>,
 }
 
 /// What is wrong with an answer. `fatal` keeps it from being used at all; the rest only keeps it
@@ -70,19 +75,19 @@ struct Lacks {
 
 impl Judge<'_> {
     /// What the answer still lacks, in words for the agent. Empty when nothing is to be asked again.
-    pub fn lacking(&self, answer: &Answer, rows: &[Row]) -> Vec<String> {
+    pub fn lacking(&self, answer: &Answer, rows: &[&Row]) -> Vec<String> {
         let lacks = self.look(answer, rows);
         let all = lacks.fatal.into_iter().chain(lacks.incomplete);
         all.map(|lack| format!("question {}: {lack}", answer.n))
             .collect()
     }
 
-    /// What the answer settles, once nobody is asked again.
-    pub fn settle(&self, answer: Option<&Answer>, rows: &[Row]) -> Ended {
+    /// What the answer settles for one row, once nobody is asked again.
+    pub fn settle(&self, answer: Option<&Answer>, row: &Row) -> Ended {
         let Some(answer) = answer else {
             return Ended::Open("the agent gave no answer that could be read".to_string());
         };
-        let lacks = self.look(answer, rows);
+        let lacks = self.look(answer, &[row]);
         let complete = lacks.incomplete.is_empty();
         let why_not = match answer.answer {
             Verdict::NoFault => lacks.fatal.iter().chain(&lacks.incomplete).next(),
@@ -104,7 +109,7 @@ impl Judge<'_> {
         answer.suppliers.is_empty() && first.is_some_and(|found| found.is_ok_and(|p| p.is_empty()))
     }
 
-    fn look(&self, answer: &Answer, rows: &[Row]) -> Lacks {
+    fn look(&self, answer: &Answer, rows: &[&Row]) -> Lacks {
         let mut lacks = Lacks::default();
         if answer.why.trim().is_empty() {
             lacks.fatal.push("`why` is missing".to_string());
@@ -119,14 +124,17 @@ impl Judge<'_> {
             }
         }
         match answer.answer {
-            Verdict::Fault => self.fault(answer, rows, &mut lacks),
+            Verdict::Fault => {
+                self.fault(answer, rows, &mut lacks);
+                as_a_finding(answer, rows, &mut lacks);
+            }
             Verdict::NoFault => self.no_fault(answer, &mut lacks),
             Verdict::CannotTell => cannot_tell(answer, rows, self.code, &mut lacks),
         }
         lacks
     }
 
-    fn fault(&self, answer: &Answer, rows: &[Row], lacks: &mut Lacks) {
+    fn fault(&self, answer: &Answer, rows: &[&Row], lacks: &mut Lacks) {
         if answer.suppliers.is_empty() {
             let why = "a fault needs at least one place in `suppliers` that puts the value in";
             lacks.fatal.push(why.to_string());
@@ -136,7 +144,7 @@ impl Judge<'_> {
                 "a fault needs a `severity`: `critical`, `high`, `medium` or `low`".to_string(),
             ),
             Some(given) => {
-                let is_lower = |row: &Row| rank(&row.severity).is_some_and(|had| given < had);
+                let is_lower = |row: &&Row| rank(&row.severity).is_some_and(|had| given < had);
                 if rows.iter().any(is_lower) {
                     self.left_out(answer, lacks);
                 }
@@ -185,7 +193,22 @@ impl Judge<'_> {
                     .to_string(),
             ),
         }
+        lacks
+            .incomplete
+            .extend(columns::lacking(self.code, self.suppliers, answer));
         self.left_out(answer, lacks);
+    }
+
+    /// Whether the code that answers the address `hop` checks what arrives, for every supplier. Who
+    /// calls it doesn't matter then.
+    fn checks_at_the_address(&self, answer: &Answer, hop: &Hop) -> bool {
+        hop.kind == By::Address
+            && answer.suppliers.iter().all(|s| {
+                s.between.iter().any(|b| {
+                    matches!(b.kind, BarrierKind::Check | BarrierKind::Signature)
+                        && self.suppliers.answers(&b.at.path, hop)
+                })
+            })
     }
 
     /// Hold the suppliers against the code's own search, name by name.
@@ -205,6 +228,11 @@ impl Judge<'_> {
             return;
         }
         for (at, hop) in hops.iter().enumerate() {
+            // A column that takes no wrong value holds for everybody who writes to it, and for
+            // everything further back.
+            if columns::holds_for_all(self.suppliers, answer, hop) {
+                break;
+            }
             let name = own_words(&crate::name_links::cut(&hop.name, 100));
             let unread = self.suppliers.unread_with(hop);
             if let Some(first) = unread.first() {
@@ -222,6 +250,9 @@ impl Judge<'_> {
                     continue;
                 }
             };
+            if places.is_empty() && self.checks_at_the_address(answer, hop) {
+                continue;
+            }
             if places.is_empty() {
                 lacks.incomplete.push(format!(
                     "the code's own search finds no place that supplies `{name}`, so whoever does \
@@ -329,8 +360,27 @@ impl Judge<'_> {
     }
 }
 
+/// A question that nobody reported as a problem yet needs words for it, or the finding that has them.
+fn as_a_finding(answer: &Answer, rows: &[&Row], lacks: &mut Lacks) {
+    for row in rows.iter().filter(|row| row.is_lead) {
+        match answer.same_as {
+            Some(other) if !row.others.contains(&other) => lacks.fatal.push(format!(
+                "`same_as` is {other}, and no other finding beside this question has that number"
+            )),
+            None if answer.title.as_deref().is_none_or(|t| t.trim().is_empty()) => {
+                lacks.fatal.push(
+                    "nobody reported this as a problem yet, so a fault needs a `title`, or \
+                     `same_as` with the number of the finding that already reports it"
+                        .to_string(),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
 /// What a person has to check, with what each result means.
-fn cannot_tell(answer: &Answer, rows: &[Row], code: &[RepoCode], lacks: &mut Lacks) {
+fn cannot_tell(answer: &Answer, rows: &[&Row], code: &[RepoCode], lacks: &mut Lacks) {
     let Some(check) = &answer.to_check else {
         let why =
             "`cannot_tell` needs `to_check`: what to check, where, and what each result means";
