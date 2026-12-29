@@ -107,6 +107,8 @@ mod rescan_one_story_tests;
 #[cfg(test)]
 mod rescan_rules_tests;
 #[cfg(test)]
+mod rescan_same_finding_tests;
+#[cfg(test)]
 mod rescan_statement_tests;
 #[cfg(test)]
 mod rescan_stopped_tests;

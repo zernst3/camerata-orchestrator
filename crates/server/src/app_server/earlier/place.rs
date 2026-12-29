@@ -11,12 +11,12 @@
 //! A row can stand at another call than its own. Then its place is a guess, and the row says so
 //! ([`super::PLACE_CAPTURE`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use camerata_api_types::app_server::{AppServer, Call, Entry, RepoLists, Saved};
 
 use super::reads::{holds_whole, reads};
-use super::{calls_of, is_a_guess, mark_as_a_guess, said_first, Earlier};
+use super::{calls_of, is_a_guess, mark_as_a_guess, note_its_line, said_first, Earlier};
 use crate::ai_audit::title_and_explanation;
 use crate::app_server::not_listed::holds_no_code;
 use crate::app_server::rows::about;
@@ -43,6 +43,10 @@ pub(super) fn places(
     lists: Option<&AppServer>,
 ) -> Vec<(Finding, Own)> {
     let mut now = Now::of(earlier, lists);
+    for f in &rows {
+        let quoted = (f.path.clone(), f.snippet.trim().to_string());
+        now.quoted_at.entry(quoted).or_default().insert(f.line);
+    }
     // The rows whose place is known best choose first.
     let mut in_order: Vec<(usize, &Finding)> = rows.iter().enumerate().collect();
     in_order.sort_by_key(|(_, f)| (is_a_guess(f), now.doubt(f)));
@@ -56,6 +60,7 @@ pub(super) fn places(
             if !now.is_known(f, &there, own) {
                 mark_as_a_guess(&mut there);
             }
+            note_its_line(f, &mut there);
             found.push((at, (there, own)));
         }
     }
@@ -63,9 +68,19 @@ pub(super) fn places(
     found.into_iter().map(|(_, f)| f).collect()
 }
 
-/// What the lists say of the call of `f`, whose own file stayed as it was.
-pub(super) fn own_call(earlier: &Earlier, f: &Finding, lists: Option<&AppServer>) -> Own {
-    Now::of(earlier, lists).own_call(f, f)
+/// The row `f`, whose own file stayed as it was, and what the lists say of its call. When the call stands
+/// in another file and went away from there, nobody knows where it is.
+pub(super) fn stayed(
+    earlier: &Earlier,
+    mut f: Finding,
+    lists: Option<&AppServer>,
+) -> (Finding, Own) {
+    let now = Now::of(earlier, lists);
+    let own = now.own_call(&f, &f);
+    if !now.knows_its_call(&f, own) {
+        mark_as_a_guess(&mut f);
+    }
+    (f, own)
 }
 
 /// A line of a file.
@@ -103,6 +118,8 @@ struct Now<'a> {
     is_whole: bool,
     /// Where the rows stand that were placed so far.
     taken: HashSet<Taken>,
+    /// The lines that earlier rows stood on, by their file and their code.
+    quoted_at: HashMap<(String, String), HashSet<usize>>,
 }
 
 impl<'a> Now<'a> {
@@ -114,27 +131,62 @@ impl<'a> Now<'a> {
             list,
             is_whole: list.is_some_and(every_part_is_listed),
             taken: HashSet::new(),
+            quoted_at: HashMap::new(),
         }
     }
 
     /// Whether the call of `f` is at `there` for sure, or the line that reads its name. In any other case
     /// the place is a guess, and stays one: the next rescan would take the line there for its own.
     fn is_known(&self, f: &Finding, there: &Finding, own: Own) -> bool {
-        let is_the_only_one = || {
-            let calls = self.list.into_iter().flat_map(calls_of);
-            let called = Called::of(f);
-            let same = calls.filter(|c| called.as_ref().is_some_and(|called| called.is(c)));
-            same.count() == 1
-        };
+        let reads_a_name = call_of(f).is_some();
+        let is_in_its_file = there.path == f.path;
+        let is_its_line =
+            || is_in_its_file && self.is_its_line(f, there, |line| reads_a_name || shows(f, line));
         let nobody_looked = self.earlier.not_read.contains(&f.path);
         !is_a_guess(f)
+            && self.knows_its_call(f, own)
             && (nobody_looked
-                || self.line_of(there).is_some_and(|line| is_quoted(f, line))
+                || is_its_line()
                 || match own {
                     Own::Here => true,
-                    Own::AnyOfThem => is_the_only_one(),
+                    // The lists say where the call is, and not where the name is read.
+                    Own::AnyOfThem => {
+                        self.only_call(f).is_some() && (is_in_its_file || !reads_a_name)
+                    }
                     Own::NotShown => false,
                 })
+    }
+
+    /// The one call that the lists show with the method and the address of `f`, if there is only one.
+    fn only_call(&self, f: &Finding) -> Option<&'a Call> {
+        let called = Called::of(f)?;
+        let calls = self.list.into_iter().flat_map(calls_of);
+        let mut same = calls.filter(|c| called.is(c));
+        same.next().filter(|_| same.next().is_none())
+    }
+
+    /// Whether the call of a row that stands where a name is read is still in the file that the row says:
+    /// that one stayed as it was or was not read, or it has the only call with the address. True of a row
+    /// that stands at its call.
+    fn knows_its_call(&self, f: &Finding, own: Own) -> bool {
+        let Some(path) = call_of(f) else {
+            return true;
+        };
+        let stayed = self.text_of(path).is_some() && !self.earlier.changed.contains(path);
+        stayed
+            || self.earlier.not_read.contains(path)
+            || own == Own::AnyOfThem && self.only_call(f).is_some_and(|c| c.place.path == path)
+    }
+
+    /// Whether the line at `there`, in the file of `f`, is the one that `f` quotes. When several rows of the
+    /// file quoted such a line and fewer of them are left, it can be the line of another one.
+    fn is_its_line(&self, f: &Finding, there: &Finding, is_it: impl Fn(&str) -> bool) -> bool {
+        let quoted = (f.path.clone(), f.snippet.trim().to_string());
+        let before = self.quoted_at.get(&quoted).map_or(1, HashSet::len);
+        let text = self.text_of(&f.path).unwrap_or_default();
+        let left = text.lines().filter(|line| is_quoted(f, line)).count();
+        let is_one = |line: &str| is_quoted(f, line) && is_it(line);
+        left >= before && self.line_of(there).is_some_and(is_one)
     }
 
     /// The code at the place of `f`.
@@ -149,17 +201,16 @@ impl<'a> Now<'a> {
         let Some(called) = Called::of(f).filter(|_| !is_a_guess(f)) else {
             return Own::NotShown;
         };
+        // The row stands where a name is read, and nobody read the file of its call this time: the calls in
+        // the lists are other ones.
+        if call_of(f).is_some_and(|path| !self.earlier.changed.contains(path)) {
+            return Own::NotShown;
+        }
         let calls = || self.list.into_iter().flat_map(calls_of);
         let is_listed_there = calls()
             .any(|c| (&c.place.path, c.place.line) == (&there.path, there.line) && called.is(c));
-        let end = end_of_its_address(f);
-        let shows_the_address =
-            |line: &&str| end.as_deref().is_some_and(|end| holds_whole(line, end));
-        let is_its_line = self
-            .line_of(there)
-            .filter(shows_the_address)
-            .is_some_and(|line| is_quoted(f, line));
-        if there.path == f.path && is_listed_there && is_its_line {
+        let is_its_line = || self.is_its_line(f, there, |line| shows(f, line));
+        if there.path == f.path && is_listed_there && is_its_line() {
             return Own::Here;
         }
         // A list that isn't whole can lack the call, also when another one with the address is still in
@@ -498,6 +549,13 @@ fn stands_where_it_is_read(f: &Finding) -> bool {
     call.is_some_and(|call| call != (f.path.as_str(), f.line)) && read.iter().any(is_read)
 }
 
+/// The file of the call, when the text of the row says that the row stands where a name is read and the call
+/// somewhere else ([`crate::app_server::rows::as_problem`]).
+fn call_of(f: &Finding) -> Option<&str> {
+    let (_, at) = title_and_explanation(f).1.split_once(" The call is in `")?;
+    at.split_once("`, line ").map(|(path, _)| path)
+}
+
 /// Whether `line` takes in another file, as `export * from "./remind";`. The name of a file is often the
 /// last word of an address or the name that is read.
 fn takes_a_file_in(line: &str) -> bool {
@@ -556,6 +614,11 @@ fn redacted(line: &str) -> String {
     let mut line = line.to_string();
     redact::redact_string(&mut line);
     line
+}
+
+/// Whether `line` shows the address of the call of `f`, by its last word.
+fn shows(f: &Finding, line: &str) -> bool {
+    end_of_its_address(f).is_some_and(|end| holds_whole(line, &end))
 }
 
 /// `/remind` for the call of `POST /api/orders/{}/remind`.
