@@ -56,6 +56,37 @@ fn a_route_in_a_link_a_redirect_a_request_or_a_matcher_is_correct() {
     assert!(python.is_empty(), "{python:#?}");
 }
 
+/// Each place that is compared is correct by itself: two of them make no row, and neither does one
+/// beside a place whose use is not seen.
+#[test]
+fn a_route_that_is_only_compared_makes_no_row() {
+    let ways = [
+        "if (path === '/api/v1/orders') go();\n",
+        "if (path != '/api/v1/orders') go();\n",
+        "switch (path) { case '/api/v1/orders': go(); }\n",
+    ];
+    for way in ways {
+        let vs = two(way, "function g() { return '/api/v1/orders'; }\n");
+        assert!(vs.is_empty(), "{way} {vs:#?}");
+    }
+    let python = run(&[
+        (
+            "app/a.py",
+            "def f(r):\n    return r.path == '/api/v1/orders'\n",
+        ),
+        ("app/b.py", "def g(r):\n    return '/api/v1/orders'\n"),
+    ]);
+    assert!(python.is_empty(), "{python:#?}");
+    // Added to something, or given for a case, it is not compared.
+    for other in [
+        "function f(a) { const p = a + '/api/v1/orders'; return p; }\n",
+        "function f(a) { switch (a) { case 1: return '/api/v1/orders'; } }\n",
+    ] {
+        let vs = two(other, "function g() { return '/api/v1/orders'; }\n");
+        assert_eq!(grades(&vs), [ViolationGrade::Review], "{other}");
+    }
+}
+
 #[test]
 fn a_path_whose_use_is_not_seen_is_held_for_review() {
     let vs = two(

@@ -4,10 +4,12 @@
 mod client_masking;
 mod client_twins;
 mod client_twins_r1;
+mod code_places;
 mod detection;
 mod detector_edges;
 mod false_alarms;
 mod firebase_spans;
+mod host_and_model;
 mod json_walk;
 mod key_material;
 mod key_material_round2;

@@ -60,6 +60,32 @@ fn a_state_path_without_the_usual_ending_stays_readable_in_its_block() {
     );
 }
 
+/// The name is `key` alone, the value has a folder and words, and the block is a backend's.
+#[test]
+fn a_path_is_only_known_in_the_block_under_its_name() {
+    let path = ["client-portal/", "production-network"].concat();
+    let line = format!("key = \"{path}\"");
+    assert_readable(&format!(
+        "remote_state {{\n  config = {{\n    {line}\n  }}\n}}\n"
+    ));
+    assert_readable(&backend(
+        "s3",
+        &format!("assume_role = {{\n      a = 1\n    }}\n    {line}"),
+    ));
+    // Under another name, or in another part of the block.
+    let other = format!("kms_key = \"{path}\"");
+    assert_hidden(&backend("s3", &other), &path);
+    let inner = format!("assume_role = {{\n      {line}\n    }}");
+    assert_hidden(&backend("s3", &inner), &path);
+    // Without a folder, and with a part that is no word.
+    let flat = ["clientportal-", "productionnetwork"].concat();
+    assert_hidden(&backend("s3", &format!("key = \"{flat}\"")), &flat);
+    let mixed = ["client-portal/", "proDuction-neTwork"].concat();
+    assert_hidden(&backend("s3", &format!("key = \"{mixed}\"")), &mixed);
+    // An empty part is no fault: a leading slash.
+    assert_readable(&backend("s3", &format!("key = \"/{path}\"")));
+}
+
 #[test]
 fn a_state_path_is_no_finding() {
     let text = backend("s3", "key = \"client-portal/production.tfstate\"");

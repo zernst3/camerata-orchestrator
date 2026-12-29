@@ -1640,6 +1640,49 @@ mod tests {
         assert_eq!(program.files().count(), 2);
     }
 
+    /// The name of a loop inside brackets is another one than the file's.
+    #[test]
+    fn a_name_inside_a_comprehension_is_its_own() {
+        for brackets in ["[x for x in y]", "{x for x in y}", "list(x for x in y)"] {
+            let source = format!("x = 1\n{brackets}\nshow(x)");
+            assert_eq!(value_of(&source), "a.py:1 1", "{brackets}");
+            let source = format!("x = 1\n{}", brackets.replacen('x', "show(x)", 1));
+            assert_eq!(value_of(&source), "?", "{source}");
+        }
+    }
+
+    /// Only a text of an `Enum` is its own `value`.
+    #[test]
+    fn a_part_of_a_plain_value_is_not_the_value() {
+        assert_eq!(value_of("X = 'a'\nshow(X.value)"), "a.py:1 'a'");
+        assert_eq!(value_of("X = 'a'\nshow(X.upper)"), "?");
+        assert_eq!(value_of("X = 1\nshow(X.value)"), "?");
+    }
+
+    /// A file beside another one is no part of it, and a folder of the repository that does not
+    /// hold the name is no package from outside.
+    #[test]
+    fn a_file_is_found_only_in_the_package_that_holds_it() {
+        let show = ("main.py", "import shop\nshow(shop.tax)");
+        let package = [show, ("shop/__init__.py", ""), ("shop/tax.py", "")];
+        assert_eq!(value_in(&package), "file shop/tax.py");
+        assert_eq!(value_in(&[show, ("shop.py", ""), ("tax.py", "")]), "?");
+        let missing = ("main.py", "import shop.price\nshow(shop.price)");
+        assert_eq!(value_in(&[missing, ("shop/__init__.py", "")]), "?");
+        assert_eq!(value_in(&[missing]), "outside shop.price");
+    }
+
+    /// `o.x = 1` in a method sets something of `o`, and in a plain function of nobody's class.
+    #[test]
+    fn only_the_first_parameter_of_a_method_is_the_object() {
+        let class = |body: &str| format!("class A:\n    def f(self, o):\n        {body}\n");
+        let of = |body: &str| value_of(&format!("{}show(A().x)", class(body)));
+        assert_eq!(of("self.x = 1"), "a.py:3 1");
+        assert_eq!(of("o.x = 1"), "?");
+        assert_eq!(of("o().x = 1"), "?");
+        assert_eq!(value_of("def f(a):\n    a.x = 1\n    show(a.x)"), "?");
+    }
+
     #[test]
     fn a_long_chain_of_names_ends() {
         let mut source = String::from("x0 = 1\n");

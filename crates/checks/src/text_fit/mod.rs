@@ -420,4 +420,12 @@ mod tests_hostile;
 #[cfg(test)]
 mod tests_no_guess;
 #[cfg(test)]
+mod tests_origin;
+#[cfg(test)]
+mod tests_places_js;
+#[cfg(test)]
+mod tests_places_py;
+#[cfg(test)]
+mod tests_secret_values;
+#[cfg(test)]
 mod tests_sql;
