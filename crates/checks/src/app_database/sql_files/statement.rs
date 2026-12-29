@@ -133,6 +133,14 @@ pub(super) enum Part {
         runs: bool,
     },
     NotWhole(&'static str),
+    /// Every column of the other table, as it is at this moment.
+    Like {
+        from: Name,
+        /// With the values that a column gets by itself.
+        defaults: bool,
+        /// With its unique rules.
+        rules: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,6 +287,19 @@ impl Statement<'_> {
     fn table(&self, mut at: Cursor<'_>) -> Option<Change> {
         at.take(&["if", "not", "exists"]);
         let name = at.qualified(self.schema)?;
+        if at.take(&["partition", "of"]) {
+            let from = at.qualified(self.schema)?;
+            let all = Part::Like {
+                from,
+                defaults: true,
+                rules: true,
+            };
+            return Some(Change::MakeTable {
+                name,
+                parts: vec![all],
+                not_whole: None,
+            });
+        }
         let group = at.group();
         let rest = at.rest();
         let has = |word: &str| rest.iter().any(|s| is_word(s, word));
@@ -307,8 +328,17 @@ impl Statement<'_> {
     fn table_item(&self, item: &[Spanned]) -> Option<Vec<Part>> {
         let mut at = Cursor::new(item);
         if at.take(&["like"]) {
-            let why = "it takes columns over from another table or type";
-            return Some(vec![Part::NotWhole(why)]);
+            let from = at.qualified(self.schema)?;
+            let takes = |what: &str| {
+                let rest: Vec<&Spanned> = at.rest().iter().collect();
+                rest.windows(2)
+                    .any(|two| is_word(two[0], "including") && is_word(two[1], what))
+            };
+            return Some(vec![Part::Like {
+                from,
+                defaults: takes("defaults") || takes("all"),
+                rules: takes("indexes") || takes("all"),
+            }]);
         }
         if let Some(rule) = self.rule(at)? {
             return Some(rule);

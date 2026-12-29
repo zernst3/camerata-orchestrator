@@ -55,6 +55,32 @@ pub(super) fn hides(code: &str) -> Hides {
     }
 }
 
+/// The rules that the code may put on a column and that no list has: `add constraint`, `set not
+/// null`, a unique index.
+pub(super) fn hidden_rules(code: &str) -> Option<Hides> {
+    let code = code.to_lowercase();
+    let changes = code.contains("alter table") || code.contains("create unique index");
+    let rules = ["unique", "primary key", "foreign key", "not null"];
+    if !changes || !rules.iter().any(|rule| code.contains(rule)) {
+        return None;
+    }
+    // Which column it is, is put together too: `unique (%I)`, `alter column %I set not null`.
+    let is_any = [
+        "(%",
+        "column %",
+        "column ' ||",
+        "(' ||",
+        "column '||",
+        "('||",
+    ];
+    Some(Hides::Rules(
+        match is_any.iter().any(|s| code.contains(s)) {
+            true => Vec::new(),
+            false => words(&code),
+        },
+    ))
+}
+
 fn is_function(kind: &str) -> bool {
     matches!(kind, "function" | "procedure")
 }
@@ -80,6 +106,8 @@ fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
                 None => continue,
             },
             "add" if next_word(after).is_some_and(|(next, _)| !RULES.contains(&next)) => "column",
+            // `rename constraint a to b` changes no name that a query asks for.
+            "rename" if next_word(after).is_some_and(|(next, _)| next == "constraint") => continue,
             // `add %I uuid`: no word follows at all.
             "add" if after.trim_start().starts_with(['%', '\'']) => return None,
             "rename" | "inherit" | "import" => return None,
@@ -138,6 +166,7 @@ fn makes_something(code: &str) -> bool {
             KINDS.contains(kind)
         }
         ("add", [what, ..]) => changes_a_table && !RULES.contains(what),
+        ("rename", ["constraint", ..]) => false,
         ("rename" | "inherit", _) => true,
         ("set", ["schema", ..]) | ("import", ["foreign", ..]) => true,
         _ => false,
@@ -161,6 +190,23 @@ mod tests {
         ] {
             assert_eq!(hides(code), Hides::Nothing, "{code}");
         }
+    }
+
+    #[test]
+    fn a_built_rule_hides_rules_only() {
+        let rename = "execute format('alter table %I.%I rename constraint %I to %I', s, t, a, b)";
+        assert_eq!(
+            (hides(rename), hidden_rules(rename)),
+            (Hides::Nothing, None)
+        );
+        let any = "execute format('alter table %I add constraint %I unique (%I)', t, n, c)";
+        assert_eq!(hides(any), Hides::Nothing);
+        assert_eq!(hidden_rules(any), Some(Hides::Rules(Vec::new())));
+        let one = "execute format('alter table %I alter column team_id set not null', t)";
+        let Some(Hides::Rules(names)) = hidden_rules(one) else {
+            panic!("a rule");
+        };
+        assert!(names.contains(&"team_id".to_string()));
     }
 
     #[test]

@@ -349,6 +349,8 @@ pub enum Hides {
     Names(Vec<String>),
     /// Functions with one of these names.
     Functions(Vec<String>),
+    /// A rule on a column with one of these names, of any column when there is none.
+    Rules(Vec<String>),
     /// Any table, view or function, and no column of a table that is listed.
     TablesAndFunctions,
     Everything,

@@ -30,6 +30,19 @@ impl Unique {
         }
     }
 
+    /// A copy of a table with its indexes. PostgreSQL names the copies in its own way.
+    pub(super) fn take_over(&mut self, table: &Name, from: &Name) {
+        let of = self.rules.iter().filter(|r| r.table == *from);
+        let copies: Vec<Rule> = of
+            .map(|rule| Rule {
+                name: Some(format!("{}_{}_key", table.name, rule.columns.join("_"))),
+                table: table.clone(),
+                columns: rule.columns.clone(),
+            })
+            .collect();
+        self.rules.extend(copies);
+    }
+
     /// A rule of the table goes. PostgreSQL drops the index of a rule only with the rule.
     pub(super) fn drop_rule(&mut self, table: &Name, name: &str) {
         self.rules

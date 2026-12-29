@@ -120,6 +120,24 @@ fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
     state.into_schema(database)
 }
 
+/// `like 'a\_%' escape '\'`: there the sign is a text of its own, and nothing is left unclear.
+fn without_escape_sign(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(r"'\'") {
+        let before = rest[..at].trim_end().as_bytes();
+        let word = &before[before.len().saturating_sub(6)..];
+        out.push_str(&rest[..at]);
+        out.push_str(match word.eq_ignore_ascii_case(b"escape") {
+            true => "'!'",
+            false => r"'\'",
+        });
+        rest = &rest[at + 3..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn top(path: &str) -> Place {
     Place {
         path: path.to_string(),
@@ -134,7 +152,8 @@ fn extension(state: &mut State, name: &str, place: Place) {
 }
 
 fn replay(state: &mut State, (path, text): &File, sure: Sure) {
-    let (plain, unclear_at) = history::plain(path, text);
+    let text = without_escape_sign(text);
+    let (plain, unclear_at) = history::plain(path, &text);
     let mut sure = sure;
     let statements = split_statements_strict(&plain).unwrap_or_else(|_| {
         let why = "the file could not be parted into its statements";
@@ -288,6 +307,9 @@ impl One<'_> {
             state.triggers.script(text, &self.place, None);
             let why = "it runs a function that makes something in the database";
             state.not_read(self.place.clone(), why, risk::hides(text));
+            if let Some(rules) = risk::hidden_rules(text) {
+                state.not_read(self.place.clone(), why, rules);
+            }
         }
     }
 
@@ -319,6 +341,9 @@ impl One<'_> {
             if let Some(text) = built(statement, &block).filter(|_| runs.is_empty()) {
                 let why = "it is put together while the block runs";
                 state.not_read(self.place.clone(), why, risk::hides(text));
+                if let Some(rules) = risk::hidden_rules(text) {
+                    state.not_read(self.place.clone(), why, rules);
+                }
                 code.push(text);
             }
         }

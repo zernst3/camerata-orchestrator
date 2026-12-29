@@ -126,6 +126,7 @@ impl<'a> Look<'a> {
             Hides::Names(names) => {
                 names.contains(&table.name) && names.iter().any(|name| name == column)
             }
+            Hides::Rules(names) => names.is_empty() || names.iter().any(|name| name == column),
             Hides::Nothing | Hides::Functions(_) | Hides::TablesAndFunctions => false,
         })?;
         let (at, why) = (&part.place, &part.reason);
@@ -162,7 +163,7 @@ impl<'a> Look<'a> {
         self.of(database)
             .flat_map(|(_, schema)| &schema.not_read)
             .find(|part| match &part.hides {
-                Hides::Nothing => false,
+                Hides::Nothing | Hides::Rules(_) => false,
                 Hides::Everything => true,
                 Hides::TablesAndFunctions => kind != Kind::Column,
                 Hides::Functions(names) => {

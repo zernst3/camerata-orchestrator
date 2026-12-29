@@ -194,3 +194,55 @@ fn a_name_that_only_a_model_has_is_no_wrong_query() {
     assert_eq!(found.differences.iter().filter(|d| d.by_model).count(), 1);
     assert!(reason(&found, "orders.due_on").contains("a model names it"));
 }
+
+#[test]
+fn a_rule_that_a_block_puts_together_is_not_certain() {
+    let unique = ("  no Int?\n", "  no Int? @unique\n");
+    let block = |code: &str| format!("do $$ begin execute format('{code}', 'a'); end $$;");
+    let any = block("alter table orders add constraint %I unique (%I)");
+    let found = asked(unique, &[&any]);
+    assert!(differences(&found).is_empty());
+    assert!(reason(&found, "orders.no").contains("the rule may be there"));
+    let rename = block("alter table orders rename constraint x to %I");
+    assert_eq!(differences(&asked(unique, &[&rename])).len(), 1);
+}
+
+#[test]
+fn a_copy_of_a_table_has_its_columns() {
+    let copy = |with: &str| {
+        format!(
+            "create table orders_new (like orders {with}); drop table orders;
+             alter table orders_new rename to orders;"
+        )
+    };
+    let found = asked(DUE, &[&copy("")]);
+    assert_eq!(differences(&found), ["column orders.due_on (never made)"]);
+    assert!(found.not_compared.is_empty());
+    let unique = ("  no Int?\n", "  no Int? @unique\n");
+    let index = "create unique index orders_no_key on orders (no);";
+    let lost = asked(unique, &[index, &copy("including defaults")]);
+    assert_eq!(differences(&lost).len(), 1);
+    let kept = asked(unique, &[index, &copy("including all")]);
+    assert!(differences(&kept).is_empty());
+}
+
+#[test]
+fn what_one_statement_leaves_open_is_said_once_for_a_table() {
+    let block = "do $$ begin alter table orders alter column no set not null;
+        alter table orders alter column user_id set not null; end $$;";
+    let model =
+        MODEL
+            .replacen("  no Int?", "  no Int", 1)
+            .replacen("userId String?", "userId String", 1);
+    let found = with_files(&model, &[block], &[]);
+    assert!(differences(&found).is_empty());
+    assert_eq!(found.not_compared.len(), 1);
+    assert!(reason(&found, "orders.no, user_id").contains("may not have run"));
+}
+
+#[test]
+fn an_escape_sign_leaves_the_file_clear() {
+    let update = "update orders set no = 1 where user_id like 'A\\_%' escape '\\';";
+    let found = asked(DUE, &[update]);
+    assert_eq!(differences(&found), ["column orders.due_on (never made)"]);
+}

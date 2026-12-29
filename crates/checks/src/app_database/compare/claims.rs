@@ -86,8 +86,20 @@ fn model<'a>(pass: &mut Pass<'a>, folder: &str, tables: &Claims<'a>) -> usize {
             Seen::Found { tables, .. } => {
                 compared += 1;
                 let table = tables.iter().find(|(_, t)| t.made).map(|(_, t)| *t);
+                // One thing that is not clear is said once, with every column it is about.
+                let mut open: BTreeMap<String, Vec<&'a Claim>> = BTreeMap::new();
                 for claim in claims {
-                    column(pass, database, (&seen, table), claim);
+                    if let Some(why) = column(pass, database, (&seen, table), claim) {
+                        let of = open.entry(why).or_default();
+                        if of.last().is_none_or(|last| last.column != claim.column) {
+                            of.push(claim);
+                        }
+                    }
+                }
+                for (why, of) in open {
+                    pass.place = of.first().map(|claim| &claim.place);
+                    let columns: Vec<&str> = of.iter().map(|c| c.column.as_str()).collect();
+                    pass.leave_open(Some(format!("{name}.{}", columns.join(", "))), &why);
                 }
             }
             Seen::Hidden(why) => pass.leave_open(said, &of_a_model(why)),
@@ -147,32 +159,25 @@ fn of_a_model(why: &str) -> String {
     )
 }
 
+/// Compare one claim. `Some` reason: it is not clear whether the database keeps it.
+/// Compare one claim. `Some` reason: it is not clear whether the database keeps it.
 fn column<'a>(
     pass: &mut Pass<'a>,
     database: Database<'a>,
     (seen, table): (&Seen<'a>, Option<&'a Table>),
     claim: &'a Claim,
-) {
+) -> Option<String> {
     pass.place = Some(&claim.place);
     let look = pass.look;
-    let said = || Some(format!("{}.{}", claim.table, claim.column));
+    let named = (Some(claim.column.as_str()), None);
     let rule = match &claim.says {
         Claimed::Exists => {
             return match look.column(database, seen, &claim.table, &claim.column) {
-                Found::There => {
-                    if let Some(why) = look.may_be_gone(database, &claim.table, Some(&claim.column))
-                    {
-                        pass.leave_open(said(), &why);
-                    }
-                }
-                Found::Hidden(why) => pass.leave_open(said(), &of_a_model(&why)),
+                Found::There => look.may_be_gone(database, &claim.table, Some(&claim.column)),
+                Found::Hidden(why) => Some(of_a_model(&why)),
                 Found::Gone(gone) => {
-                    pass.missing(
-                        What::Column,
-                        &claim.table,
-                        (Some(&claim.column), None),
-                        gone,
-                    );
+                    pass.missing(What::Column, &claim.table, named, gone);
+                    None
                 }
             };
         }
@@ -181,29 +186,27 @@ fn column<'a>(
         Claimed::ForeignKey(to) => Rule::ForeignKey(to.clone()),
     };
     // A rule on a column that is not there is no difference of its own.
-    let Some(table) = table else { return };
-    let mut own = table.columns.iter().filter(|c| c.name == claim.column);
-    let Some(there) = own.next() else { return };
+    let table = table?;
+    let there = table.columns.iter().find(|c| c.name == claim.column)?;
     if has(table, there, &rule) {
-        return;
+        return None;
     }
     if rule == Rule::Required && there.may_be_required {
-        return pass.leave_open(said(), MAY_BE_SET);
+        return Some(MAY_BE_SET.to_string());
+    }
+    if let Some(why) = &table.not_whole {
+        return Some(format!("not all of {} is read: {why}", claim.table));
     }
     if let Some(why) = look.may_change(database, &claim.table, &claim.column) {
-        return pass.leave_open(said(), &why);
+        return Some(why);
     }
     let gone = look::Gone {
         why: Why::OnlyInModel(rule),
         at: database.map(|(repo, _)| (repo, &there.place)),
         other_spelling: None,
     };
-    pass.missing(
-        What::Column,
-        &claim.table,
-        (Some(&claim.column), None),
-        gone,
-    );
+    pass.missing(What::Column, &claim.table, named, gone);
+    None
 }
 
 fn has(table: &Table, column: &Column, rule: &Rule) -> bool {

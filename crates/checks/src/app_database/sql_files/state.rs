@@ -237,7 +237,33 @@ impl State {
                     self.take(&off, place, sure);
                 }
                 Part::NotWhole(why) => self.not_whole(name, place, why),
+                Part::Like {
+                    from,
+                    defaults,
+                    rules,
+                } => self.take_over(name, &from, (defaults, rules), place),
             }
+        }
+    }
+
+    /// The columns of `from` with what an empty copy of a table keeps of them.
+    fn take_over(&mut self, name: &Name, from: &Name, with: (bool, bool), place: &Place) {
+        let (defaults, rules) = with;
+        let known = self.tables.get(from).filter(|t| t.made);
+        let Some(known) = known.filter(|t| t.not_whole.is_none()).cloned() else {
+            let why = "it takes columns over from another table or type";
+            return self.not_whole(name, place, why);
+        };
+        for column in known.columns {
+            // A column that needs a value goes on needing one, and has nothing that gives it.
+            self.table(name, place).columns.push(Column {
+                default: defaults && column.default,
+                place: place.clone(),
+                ..column
+            });
+        }
+        if rules {
+            self.unique.take_over(name, from);
         }
     }
 
