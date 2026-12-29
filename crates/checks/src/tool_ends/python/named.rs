@@ -1,25 +1,90 @@
-//! Objects that only name a tool: `{ type: "function", function: { name } }`. Mostly they say which
-//! tool the model must use (`tool_choice`), and then they tell nothing of its fields. In a list of
-//! tools one is a tool that takes no fields.
+//! Dicts that only name a tool: `{"type": "function", "function": {"name": ..}}`. Mostly they say
+//! which tool the model must use (`tool_choice`), and then they tell nothing of its fields. In a
+//! list of tools one is a tool that takes no fields.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use super::dicts::{dict, is_dict, members};
-use crate::client_server::syntax::At;
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{PythonProgram, Value};
 
-/// Whether a dict that stands in no list only says the name of a tool: `{"type": "function",
-/// "function": {"name": ..}}`.
-pub(super) fn only_names_a_tool(program: &PythonProgram<'_>, code: At) -> bool {
-    let Some(tree) = program.tree(code.file) else {
-        return false;
-    };
-    let list = At {
-        node: tree.parent(code.node),
-        ..code
-    };
-    let is_in_a_list = program.kind(list) == "list" && !says_what_is_allowed(program, list);
-    if tree.children(code.node).count() != 2 || is_in_a_list {
+/// Steps followed from a use to a dict.
+const MAX_STEPS: usize = 8;
+
+/// What a dict that only names a tool is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Use {
+    /// The code puts it into a list.
+    Tool,
+    /// It is given as the choice of a tool.
+    Choice,
+    /// Both, or neither is seen.
+    NotSeen,
+}
+
+#[derive(Default)]
+pub(super) struct Named {
+    /// Those that stand in no list of tools, in the order they are written.
+    pub(super) uses: BTreeMap<(FileId, NodeId), Use>,
+    /// The lists of names in a choice: `"allowed_tools": {"mode": "auto", "tools": NAMES}`.
+    pub(super) lists: HashSet<At>,
+}
+
+pub(super) fn read(program: &PythonProgram<'_>) -> Named {
+    let mut found = Named::default();
+    let dicts = program.all("dictionary");
+    let named: Vec<At> = dicts.filter(|at| only_names_a_tool(program, *at)).collect();
+    if named.is_empty() {
+        return found;
+    }
+    let only_names: HashSet<At> = named.iter().copied().collect();
+    let given = given(program);
+    let mut chosen = HashSet::new();
+    for (key, at) in &given {
+        if matches!(key, Key::Choice) {
+            follow(program, *at, MAX_STEPS, &mut chosen);
+        }
+    }
+    let is_list_of_names =
+        |at: &At| is_list(program, *at) && has_only(program, *at, &only_names, MAX_STEPS);
+    let mut lists: HashSet<At> = chosen.iter().copied().filter(is_list_of_names).collect();
+    let mut listed = HashSet::new();
+    let tools = given.iter().filter(|(key, _)| matches!(key, Key::Tools));
+    for at in tools.map(|(_, at)| *at).chain(added(program, &lists)) {
+        follow(program, at, MAX_STEPS, &mut listed);
+    }
+    // One that is also given as the tools is a list of tools.
+    lists.retain(|at| !listed.contains(at));
+    for at in named {
+        let up = program.tree(at.file).map(|tree| tree.parent(at.node));
+        let around = up.map_or(at, |node| At { node, ..at });
+        if program.kind(around) == "list" && !lists.contains(&around) {
+            continue;
+        }
+        // `[{..} for name in names]`.
+        let is_for_each = matches!(
+            program.kind(around),
+            "list_comprehension" | "generator_expression"
+        );
+        let is_listed = listed.contains(&at) || is_for_each;
+        let is_chosen = chosen.contains(&at) || (is_for_each && chosen.contains(&around));
+        let what = match (is_listed, is_chosen) {
+            (true, false) => Use::Tool,
+            (false, true) => Use::Choice,
+            (true, true) if is_for_each && !listed.contains(&around) => Use::Choice,
+            _ => Use::NotSeen,
+        };
+        found.uses.insert((at.file, at.node), what);
+    }
+    found.lists = lists;
+    found
+}
+
+/// Whether a dict only says the name of a tool. A third key says more of it: `"strict": True`.
+fn only_names_a_tool(program: &PythonProgram<'_>, code: At) -> bool {
+    let tree = program.tree(code.file);
+    if tree.is_none_or(|tree| tree.children(code.node).count() != 2) {
         return false;
     }
     let outer = members(program, code);
@@ -30,80 +95,137 @@ pub(super) fn only_names_a_tool(program: &PythonProgram<'_>, code: At) -> bool {
         && inner.is_some_and(|i| i.whole && i.list.len() == 1 && i.get("name").is_some())
 }
 
-/// Whether the list only names the tools that the model may use, as a part of `tool_choice`:
-/// `"allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": ..}}]}`.
-pub(super) fn says_what_is_allowed(program: &PythonProgram<'_>, list: At) -> bool {
-    let Some(tree) = program.tree(list.file) else {
+fn is_list(program: &PythonProgram<'_>, at: At) -> bool {
+    matches!(program.kind(at), "list" | "tuple")
+}
+
+/// Whether every element of the list is one of `named`.
+fn has_only(program: &PythonProgram<'_>, list: At, named: &HashSet<At>, left: usize) -> bool {
+    let (Some(tree), Some(left)) = (program.tree(list.file), left.checked_sub(1)) else {
         return false;
     };
-    let pair = tree.parent(list.node);
-    let key = tree.child(pair, "key").or_else(|| tree.child(pair, "name"));
-    let is_tools = key.map(|k| tree.text(k).trim_matches(['"', '\'']));
-    let mut around = At {
-        node: tree.parent(pair),
-        ..list
+    tree.children(list.node).all(|node| {
+        let is_splat = tree.is(node, "list_splat");
+        let from = tree.children(node).next().filter(|_| is_splat);
+        let node = from.unwrap_or(node);
+        match program.value(At { node, ..list }) {
+            Value::Code(code) if is_splat => {
+                is_list(program, code) && has_only(program, code, named, left)
+            }
+            Value::Code(code) => named.contains(&code),
+            _ => false,
+        }
+    })
+}
+
+enum Key {
+    /// `tool_choice`, and the names under `allowed_tools`.
+    Choice,
+    Tools,
+}
+
+/// What a request gets as its tools and as the choice of one.
+fn given(program: &PythonProgram<'_>) -> Vec<(Key, At)> {
+    let mut found = Vec::new();
+    let mut add = |entries: Vec<(String, At)>| {
+        // `"allowed_tools": {"mode": "auto", "tools": [..]}`.
+        let is_allowed = entries.iter().any(|(key, _)| key == "mode");
+        for (key, at) in entries {
+            match key.as_str() {
+                "tool_choice" => found.push((Key::Choice, at)),
+                "tools" if is_allowed => found.push((Key::Choice, at)),
+                "tools" => found.push((Key::Tools, at)),
+                _ => {}
+            }
+        }
     };
-    if tree.is(around.node, "argument_list") {
-        // `dict(mode="auto", tools=[..])`.
-        around.node = tree.parent(around.node);
+    for dict in program.all("dictionary") {
+        let Some(tree) = program.tree(dict.file) else {
+            continue;
+        };
+        let here = |node| At { node, ..dict };
+        let entry = |pair| {
+            let key = program.text(here(tree.child(pair, "key")?))?;
+            Some((key, here(tree.child(pair, "value")?)))
+        };
+        add(tree.children(dict.node).filter_map(entry).collect());
     }
-    is_tools == Some("tools")
-        && is_dict(program, around)
-        && members(program, around).get("mode").is_some()
-}
-
-/// Those of `named` that the code puts into a list: `tools.append(PING)`, `[{..} for name in names]`.
-pub(super) fn put_into_a_list(program: &PythonProgram<'_>, named: &[At]) -> Vec<At> {
-    let mut put = named.to_vec();
-    if put.is_empty() {
-        return put;
-    }
-    let added = added(program);
-    put.retain(|at| {
-        let tree = program.tree(at.file);
-        let is_made_for_each = tree.is_some_and(|tree| {
-            let up = tree.kind(tree.parent(at.node));
-            matches!(up, "list_comprehension" | "generator_expression")
+    for call in program.all("call") {
+        let named = program.arguments(call).into_iter().filter_map(|argument| {
+            let at = At {
+                node: argument.value,
+                ..call
+            };
+            Some((argument.name?.to_string(), at))
         });
-        added.contains(at) || is_made_for_each
-    });
-    put
+        add(named.collect());
+    }
+    // `request["tool_choice"] = ..`, `request.tool_choice = ..`.
+    for set in program.all("assignment") {
+        let left = program.child(set, "left");
+        let key = left.and_then(|left| match program.kind(left) {
+            "subscript" => program.text(program.child(left, "subscript")?),
+            "attribute" => Some(
+                program
+                    .source(program.child(left, "attribute")?)
+                    .to_string(),
+            ),
+            _ => None,
+        });
+        add(key.zip(program.child(set, "right")).into_iter().collect());
+    }
+    found
 }
 
-/// What `append` and `insert` get, and what functions give that are called in a list.
-fn added(program: &PythonProgram<'_>) -> HashSet<At> {
-    let mut found = HashSet::new();
-    let mut given = Vec::new();
+/// What the code puts into a list. `names` are lists in a choice.
+fn added(program: &PythonProgram<'_>, names: &HashSet<At>) -> Vec<At> {
+    let mut found = Vec::new();
     for call in program.all("call") {
         let callee = program.child(call, "function");
         let method = callee.and_then(|callee| program.child(callee, "attribute"));
-        if method.is_some_and(|m| matches!(program.source(m), "append" | "insert")) {
+        if method.is_some_and(|m| matches!(program.source(m), "append" | "insert" | "extend")) {
             let values = program.arguments(call).into_iter().map(|a| a.value);
-            given.extend(values.map(|node| At { node, ..call }));
+            found.extend(values.map(|node| At { node, ..call }));
         }
     }
-    for list in program.all("list") {
-        if says_what_is_allowed(program, list) {
-            continue;
-        }
+    for list in program.all("list").filter(|list| !names.contains(list)) {
         if let Some(tree) = program.tree(list.file) {
-            given.extend(tree.children(list.node).map(|node| At { node, ..list }));
-        }
-    }
-    for at in given {
-        let Value::Code(code) = program.value(at) else {
-            continue;
-        };
-        found.insert(code);
-        if program.kind(code) != "call" {
-            continue;
-        }
-        let made = program.callee(code).map(|f| program.returns(f));
-        for made in made.into_iter().flatten() {
-            if let Value::Code(made) = program.value(made) {
-                found.insert(made);
-            }
+            found.extend(tree.children(list.node).map(|node| At { node, ..list }));
         }
     }
     found
+}
+
+/// The code that an expression may stand for, over conditions, functions, tables and lists.
+fn follow(program: &PythonProgram<'_>, at: At, left: usize, found: &mut HashSet<At>) {
+    let (Some(left), Value::Code(code)) = (left.checked_sub(1), program.value(at)) else {
+        return;
+    };
+    let Some(tree) = program.tree(code.file).filter(|_| found.insert(code)) else {
+        return;
+    };
+    let children = || tree.children(code.node).map(|node| At { node, ..code });
+    let next: Vec<At> = match tree.kind(code.node) {
+        // `PING if on else OTHER`, `PING or OTHER`.
+        "conditional_expression" | "boolean_operator" | "list" | "tuple" | "list_splat" => {
+            children().collect()
+        }
+        "call" => {
+            let callee = program.callee(code);
+            callee.map_or_else(Vec::new, |callee| program.returns(callee))
+        }
+        // `CHOICES[mode]`: any of them.
+        "subscript" => match program.child(code, "value").map(|on| program.value(on)) {
+            Some(Value::Code(table)) if is_dict(program, table) => {
+                let all = members(program, table).list;
+                all.into_iter().map(|(_, at)| at).collect()
+            }
+            Some(Value::Code(table)) if is_list(program, table) => vec![table],
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    for at in next {
+        follow(program, at, left, found);
+    }
 }

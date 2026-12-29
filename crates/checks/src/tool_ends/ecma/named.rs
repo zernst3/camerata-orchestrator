@@ -2,24 +2,93 @@
 //! tool the model must use (`tool_choice`), and then they tell nothing of its fields. In a list of
 //! tools one is a tool that takes no fields.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use super::objects::{constant, members, object};
 use crate::client_server::syntax::module::is_function;
-use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::syntax::tree::{NodeId, Syntax};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 
-/// Whether an object that stands in no list only says the name of a tool: `{ type: "function",
-/// function: { name } }`.
-pub(super) fn only_names_a_tool(program: &Program<'_>, code: At) -> bool {
-    let Some(tree) = program.module(code.file).map(|m| &m.tree) else {
-        return false;
-    };
-    let list = At {
-        node: tree.parent(code.node),
-        ..code
-    };
-    let is_in_a_list = program.kind(list) == "array" && !says_what_is_allowed(program, list);
-    if tree.children(code.node).count() != 2 || is_in_a_list {
+/// Steps followed from a use to an object.
+const MAX_STEPS: usize = 8;
+/// The keys of a request that say which tool the model must use.
+const CHOICES: &[&str] = &["tool_choice", "toolChoice"];
+
+/// What an object that only names a tool is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Use {
+    /// The code puts it into a list.
+    Tool,
+    /// It is given as the choice of a tool.
+    Choice,
+    /// Both, or neither is seen.
+    NotSeen,
+}
+
+#[derive(Default)]
+pub(super) struct Named {
+    /// Those that stand in no list of tools, in the order they are written.
+    pub(super) uses: BTreeMap<(FileId, NodeId), Use>,
+    /// The lists of names in a choice: `allowed_tools: { mode: "auto", tools: names }`.
+    pub(super) lists: HashSet<At>,
+}
+
+pub(super) fn read(program: &Program<'_>) -> Named {
+    let mut found = Named::default();
+    let mut named = Vec::new();
+    for (file, module) in program.files() {
+        for node in module.tree.subtree(module.tree.root()) {
+            let at = At { file, node };
+            if module.tree.is(node, "object") && only_names_a_tool(program, at) {
+                named.push(at);
+            }
+        }
+    }
+    if named.is_empty() {
+        return found;
+    }
+    let only_names: HashSet<At> = named.iter().copied().collect();
+    let chosen = chosen(program);
+    let is_list_of_names =
+        |at: &At| program.kind(*at) == "array" && has_only(program, *at, &only_names, MAX_STEPS);
+    let mut lists: HashSet<At> = chosen.iter().copied().filter(is_list_of_names).collect();
+    let listed = listed(program, &lists);
+    // One that is also given as the tools is a list of tools.
+    lists.retain(|at| !listed.contains(at));
+    for at in named {
+        let around = At {
+            node: up(program, at),
+            ..at
+        };
+        if program.kind(around) == "array" && !lists.contains(&around) {
+            continue;
+        }
+        let from = made_for_each(program, at).unwrap_or(at);
+        let is_listed = listed.contains(&at) || from != at;
+        let is_chosen = chosen.contains(&at) || chosen.contains(&from);
+        let what = match (is_listed, is_chosen) {
+            (true, false) => Use::Tool,
+            (false, true) => Use::Choice,
+            // `tools: names.map(..)` inside of a choice.
+            (true, true) if from != at && !listed.contains(&from) => Use::Choice,
+            _ => Use::NotSeen,
+        };
+        found.uses.insert((at.file, at.node), what);
+    }
+    found.lists = lists;
+    found
+}
+
+fn up(program: &Program<'_>, at: At) -> NodeId {
+    let module = program.module(at.file);
+    module.map_or(at.node, |module| module.tree.parent(at.node))
+}
+
+/// Whether an object only says the name of a tool: `{ type: "function", function: { name } }`. A
+/// third key says more of the tool: `strict: true`.
+fn only_names_a_tool(program: &Program<'_>, code: At) -> bool {
+    let tree = program.module(code.file).map(|m| &m.tree);
+    if tree.is_none_or(|tree| tree.children(code.node).count() != 2) {
         return false;
     }
     let outer = members(program, code);
@@ -30,65 +99,38 @@ pub(super) fn only_names_a_tool(program: &Program<'_>, code: At) -> bool {
         && inner.is_some_and(|i| i.whole && i.list.len() == 1 && i.get("name").is_some())
 }
 
-/// Whether the array only names the tools that the model may use, as a part of `tool_choice`:
-/// `allowed_tools: { mode: "auto", tools: [{ type: "function", function: { name } }] }`.
-pub(super) fn says_what_is_allowed(program: &Program<'_>, array: At) -> bool {
-    let Some(tree) = program.module(array.file).map(|m| &m.tree) else {
+/// Whether every element of the array is one of `named`.
+fn has_only(program: &Program<'_>, array: At, named: &HashSet<At>, left: usize) -> bool {
+    let (Some(module), Some(left)) = (program.module(array.file), left.checked_sub(1)) else {
         return false;
     };
-    let pair = tree.parent(array.node);
-    let is_tools = tree
-        .child(pair, "key")
-        .map(|k| tree.text(k).trim_matches(['"', '\'']));
-    let around = At {
-        node: tree.parent(pair),
-        ..array
-    };
-    is_tools == Some("tools")
-        && program.kind(around) == "object"
-        && members(program, around).get("mode").is_some()
+    let tree = &module.tree;
+    tree.children(array.node).all(|node| {
+        let is_spread = tree.is(node, "spread_element");
+        let from = tree.children(node).next().filter(|_| is_spread);
+        let node = from.unwrap_or(node);
+        match program.value(At { node, ..array }) {
+            Value::Code(code) if is_spread => {
+                program.kind(code) == "array" && has_only(program, code, named, left)
+            }
+            Value::Code(code) => named.contains(&code),
+            _ => false,
+        }
+    })
 }
 
-/// Those of `named` that the code puts into a list: `tools.push(ping)`, `names.map((name) => ({ .. }))`.
-pub(super) fn put_into_a_list(program: &Program<'_>, named: &[At]) -> Vec<At> {
-    let mut put = named.to_vec();
-    if put.is_empty() {
-        return put;
-    }
-    let added = added(program);
-    put.retain(|at| added.contains(at) || is_made_for_each(program, *at));
-    put
-}
-
-/// What `push`, `unshift` and `concat` get, and what functions give that are called in a list.
-fn added(program: &Program<'_>) -> HashSet<At> {
+/// What is given as the choice of a tool.
+fn chosen(program: &Program<'_>) -> HashSet<At> {
     let mut found = HashSet::new();
     for (file, module) in program.files() {
         let tree = &module.tree;
         for node in tree.subtree(tree.root()) {
-            let method = tree.child(node, "function");
-            let method = method.and_then(|callee| tree.child(callee, "property"));
-            let is_added = |m| matches!(tree.text(m), "push" | "unshift" | "concat");
-            let given = match tree.kind(node) {
-                "array" if !says_what_is_allowed(program, At { file, node }) => {
-                    tree.children(node).collect()
-                }
-                "call_expression" if method.is_some_and(is_added) => module.arguments(node),
-                _ => continue,
-            };
-            for node in given {
-                let Value::Code(code) = program.value(At { file, node }) else {
-                    continue;
-                };
-                found.insert(code);
-                if program.kind(code) != "call_expression" {
-                    continue;
-                }
-                let made = program.callee(code).map(|f| program.returns(f));
-                for made in made.into_iter().flatten() {
-                    if let Value::Code(made) = program.value(made) {
-                        found.insert(made);
-                    }
+            let entries = entries(tree, node);
+            // `allowed_tools: { mode: "auto", tools: [..] }`.
+            let is_allowed = entries.iter().any(|(key, _)| *key == "mode");
+            for (key, node) in entries {
+                if CHOICES.contains(&key) || (is_allowed && key == "tools") {
+                    follow(program, At { file, node }, MAX_STEPS, &mut found);
                 }
             }
         }
@@ -96,11 +138,110 @@ fn added(program: &Program<'_>) -> HashSet<At> {
     found
 }
 
-/// Whether the object is what a function gives back to `map` or `flatMap`.
-fn is_made_for_each(program: &Program<'_>, at: At) -> bool {
-    let Some(tree) = program.module(at.file).map(|m| &m.tree) else {
-        return false;
+/// What the code puts into a list, or gives as the tools. `names` are lists in a choice.
+fn listed(program: &Program<'_>, names: &HashSet<At>) -> HashSet<At> {
+    let mut found = HashSet::new();
+    for (file, module) in program.files() {
+        let tree = &module.tree;
+        for node in tree.subtree(tree.root()) {
+            let given: Vec<NodeId> = match tree.kind(node) {
+                "array" if !names.contains(&At { file, node }) => tree.children(node).collect(),
+                "call_expression" => {
+                    let callee = tree.child(node, "function");
+                    let method = callee.and_then(|callee| tree.child(callee, "property"));
+                    let is_added = |m| matches!(tree.text(m), "push" | "unshift" | "concat");
+                    match method.is_some_and(is_added) {
+                        true => module.arguments(node),
+                        false => continue,
+                    }
+                }
+                _ => {
+                    let entries = entries(tree, node);
+                    let is_allowed = entries.iter().any(|(key, _)| *key == "mode");
+                    let tools = entries.into_iter().filter(|(key, _)| *key == "tools");
+                    tools.filter(|_| !is_allowed).map(|(_, at)| at).collect()
+                }
+            };
+            for node in given {
+                follow(program, At { file, node }, MAX_STEPS, &mut found);
+            }
+        }
+    }
+    found
+}
+
+/// The keys and values that an object writes out, and the key that `request.tool_choice = ..` sets.
+fn entries<'t>(tree: &'t Syntax<'_>, node: NodeId) -> Vec<(&'t str, NodeId)> {
+    match tree.kind(node) {
+        "object" => {
+            let entry = |member| match tree.kind(member) {
+                "pair" => {
+                    let key = tree.child(member, "key")?;
+                    Some((plain_key(tree.text(key)), tree.child(member, "value")?))
+                }
+                "shorthand_property_identifier" => Some((tree.text(member), member)),
+                _ => None,
+            };
+            tree.children(node).filter_map(entry).collect()
+        }
+        "assignment_expression" => {
+            let left = tree.child(node, "left");
+            let key = left.and_then(|left| {
+                tree.child(left, "property")
+                    .or_else(|| tree.child(left, "index"))
+            });
+            let key = key.map(|key| plain_key(tree.text(key)));
+            key.zip(tree.child(node, "right")).into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The code that an expression may stand for, over conditions, functions, tables and lists.
+fn follow(program: &Program<'_>, at: At, left: usize, found: &mut HashSet<At>) {
+    let (Some(left), Value::Code(code)) = (left.checked_sub(1), program.value(at)) else {
+        return;
     };
+    let Some(module) = program.module(code.file).filter(|_| found.insert(code)) else {
+        return;
+    };
+    let tree = &module.tree;
+    let here = |node| At { node, ..code };
+    let child = |field| tree.child(code.node, field).map(here);
+    let next: Vec<At> = match tree.kind(code.node) {
+        "ternary_expression" => [child("consequence"), child("alternative")]
+            .into_iter()
+            .flatten()
+            .collect(),
+        "binary_expression" => [child("left"), child("right")]
+            .into_iter()
+            .flatten()
+            .collect(),
+        "call_expression" => {
+            let callee = program.callee(code);
+            callee.map_or_else(Vec::new, |callee| program.returns(callee))
+        }
+        "array" => tree.children(code.node).map(here).collect(),
+        "spread_element" => tree.children(code.node).map(here).collect(),
+        // `choices[mode]`: any of them.
+        "subscript_expression" => match child("object").map(|table| program.value(table)) {
+            Some(Value::Code(table)) if program.kind(table) == "object" => {
+                let all = members(program, table).list;
+                all.into_iter().map(|(_, at)| at).collect()
+            }
+            Some(Value::Code(table)) if program.kind(table) == "array" => vec![table],
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    for at in next {
+        follow(program, at, left, found);
+    }
+}
+
+/// The call of `map` or `flatMap` that makes the object for each of a list.
+fn made_for_each(program: &Program<'_>, at: At) -> Option<At> {
+    let tree = &program.module(at.file)?.tree;
     let mut up = tree.parent(at.node);
     while matches!(
         tree.kind(up),
@@ -114,8 +255,9 @@ fn is_made_for_each(program: &Program<'_>, at: At) -> bool {
     }
     let call = tree.parent(tree.parent(up));
     let method = tree.child(call, "function");
-    let method = method.and_then(|callee| tree.child(callee, "property"));
-    is_function(tree.kind(up))
+    let method = method.and_then(|callee| tree.child(callee, "property"))?;
+    let is_made = is_function(tree.kind(up))
         && tree.is(call, "call_expression")
-        && method.is_some_and(|m| matches!(tree.text(m), "map" | "flatMap"))
+        && matches!(tree.text(method), "map" | "flatMap");
+    is_made.then_some(At { node: call, ..at })
 }

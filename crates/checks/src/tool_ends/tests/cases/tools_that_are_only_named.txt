@@ -499,3 +499,677 @@ def answer(messages, forced):
 --- expected
 `get_order` needs `order_id` in loop.py:10. Its description in loop.py:6 has no such field.
 0 agree
+
+=== BAD a tool that is only a name is pushed on a condition
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+const PING = { type: "function", function: { name: "ping" } };
+const ORDER = { type: "function", function: { name: "get_order" } };
+const tools = [];
+tools.push(process.env.ON ? PING : ORDER);
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+`get_order` needs `orderId` in loop.ts:11. Its description in loop.ts:4 has no such field.
+Can't tell whether both ends of `ping` (loop.ts:3) say the same: no code we read runs it, and it stands in no list the code writes out.
+0 agree
+
+=== OPEN a tool that is only a name is put at a place
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+const PING = { type: "function", function: { name: "ping" } };
+const ORDER = { type: "function", function: { name: "get_order" } };
+const tools = [];
+tools[0] = PING;
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Can't tell whether both ends of `ping` (loop.ts:3) say the same: the description is changed after it was written in loop.ts:6.
+Can't tell whether both ends of `get_order` (loop.ts:4) say the same: the description may have more fields than the code shows, and the code reads `orderId` in loop.ts:11.
+0 agree
+
+=== OPEN a tool that is only a name is put between others
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+const PING = { type: "function", function: { name: "ping" } };
+const ORDER = { type: "function", function: { name: "get_order" } };
+const tools = [];
+tools.splice(0, 0, PING);
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Can't tell whether both ends of `ping` (loop.ts:3) say the same: the description goes to `tools.splice`, which is not read, in loop.ts:6.
+Can't tell whether both ends of `get_order` (loop.ts:4) say the same: the description may have more fields than the code shows, and the code reads `orderId` in loop.ts:11.
+0 agree
+
+=== OPEN a tool that is only a name is pushed by a function of the app
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+const PING = { type: "function", function: { name: "ping" } };
+const ORDER = { type: "function", function: { name: "get_order" } };
+const register = (tool) => tools.push(tool);
+const tools = [];
+register(PING);
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Can't tell whether both ends of `ping` (loop.ts:3) say the same: no code we read runs it, and it stands in no list the code writes out.
+Can't tell whether both ends of `get_order` (loop.ts:4) say the same: the description may have more fields than the code shows, and the code reads `orderId` in loop.ts:12.
+0 agree
+
+=== OPEN a tool that is only a name and is never put anywhere
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+export const PING = { type: "function", function: { name: "ping" } };
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Can't tell whether both ends of `ping` (loop.ts:4) say the same: no code we read runs it, and it stands in no list the code writes out.
+Not read: a list of tools that the code does not show, in loop.ts:6.
+0 agree
+
+=== OPEN a tool is chosen on a condition
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: on ? { type: "function", function: { name: "get_order" } } : "auto" });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:5.
+0 agree
+
+=== OPEN a tool is chosen from a table
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+const choices = { first: { type: "function", function: { name: "get_order" } }, later: "auto" };
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: choices[round] });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:6.
+0 agree
+
+=== OPEN a tool is chosen for each round
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+const rounds = [{ type: "function", function: { name: "get_order" } }, { type: "function", function: { name: "ping" } }];
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: rounds[round] });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:6.
+0 agree
+
+=== OPEN a tool is allowed, the names have a name
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+const names = [{ type: "function", function: { name: "get_order" } }];
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: { type: "allowed_tools", allowed_tools: { mode: "auto", tools: names } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:6.
+0 agree
+
+=== OPEN a tool is allowed, the names have the name `tools`
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import all from "./tools.json";
+const tools = [{ type: "function", function: { name: "get_order" } }];
+const mode = "auto";
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools: all, tool_choice: { type: "allowed_tools", allowed_tools: { mode, tools } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:7.
+0 agree
+
+=== OPEN a tool is allowed, the names are spread
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+const names = [{ type: "function", function: { name: "get_order" } }];
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: { type: "allowed_tools", allowed_tools: { mode: "auto", tools: [...names] } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:6.
+0 agree
+
+=== OPEN a tool is allowed, for each of the names
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+const names = ["get_order"];
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: { type: "allowed_tools", allowed_tools: { mode: "auto", tools: names.map((name) => ({ type: "function", function: { name } })) } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:6.
+0 agree
+
+=== OPEN a tool is chosen and put into a log
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+const choice = { type: "function", function: { name: "get_order" } };
+const log = [];
+log.push(choice);
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: choice });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Can't tell whether both ends of `get_order` (loop.ts:4) say the same: the description may have more fields than the code shows, and the code reads `orderId` in loop.ts:11.
+Not read: a list of tools that the code does not show, in loop.ts:8.
+0 agree
+
+=== BAD a list of names is both the tools and the allowed ones
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+const names = [{ type: "function", function: { name: "get_order" } }];
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools: names, tool_choice: { type: "allowed_tools", allowed_tools: { mode: "auto", tools: names } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+`get_order` needs `orderId` in loop.ts:8. Its description in loop.ts:3 has no such field.
+0 agree
+
+=== BAD whole tools are given as the allowed ones
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+const all = [{ type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { person: { type: "string" } }, required: ["person"] } } }];
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools: all, tool_choice: { type: "allowed_tools", allowed_tools: { mode: "auto", tools: all } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+`get_order` needs `orderId` in loop.ts:8. Its description in loop.ts:3 has no such field, but `person`, which the code does not read.
+0 agree
+
+=== BAD a tool with a third key
+--- loop.ts
+import OpenAI from "openai";
+import tools from "./tools.json";
+const openai = new OpenAI();
+const order = { type: "function", function: { name: "get_order" }, strict: true };
+export const kept = order;
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+`get_order` needs `orderId` in loop.ts:10. Its description in loop.ts:4 has no such field.
+Not read: a list of tools that the code does not show, in loop.ts:7.
+0 agree
+
+=== BAD a tool that is only a name is appended on a condition, in Python
+--- loop.py
+import json
+from openai import OpenAI
+PING = {"type": "function", "function": {"name": "ping"}}
+ORDER = {"type": "function", "function": {"name": "get_order"}}
+TOOLS = []
+TOOLS.append(PING if ON else ORDER)
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+`get_order` needs `order_id` in loop.py:13. Its description in loop.py:4 has no such field.
+Can't tell whether both ends of `ping` (loop.py:3) say the same: no code we read runs it, and it stands in no list the code writes out.
+0 agree
+
+=== OPEN a tool that is only a name is added in a tuple, in Python
+--- loop.py
+import json
+from openai import OpenAI
+PING = {"type": "function", "function": {"name": "ping"}}
+ORDER = {"type": "function", "function": {"name": "get_order"}}
+TOOLS = []
+TOOLS.extend((PING,))
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Can't tell whether both ends of `ping` (loop.py:3) say the same: no code we read runs it, and it stands in no list the code writes out.
+Can't tell whether both ends of `get_order` (loop.py:4) say the same: the description may have more fields than the code shows, and the code reads `order_id` in loop.py:13.
+0 agree
+
+=== OPEN a tool that is only a name is put at a place, in Python
+--- loop.py
+import json
+from openai import OpenAI
+PING = {"type": "function", "function": {"name": "ping"}}
+ORDER = {"type": "function", "function": {"name": "get_order"}}
+TOOLS = []
+TOOLS[0] = PING
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Can't tell whether both ends of `ping` (loop.py:3) say the same: the description is changed after it was written in loop.py:6.
+Can't tell whether both ends of `get_order` (loop.py:4) say the same: the description may have more fields than the code shows, and the code reads `order_id` in loop.py:13.
+0 agree
+
+=== OPEN a tool that is only a name is appended by a function of the app, in Python
+--- loop.py
+import json
+from openai import OpenAI
+PING = {"type": "function", "function": {"name": "ping"}}
+ORDER = {"type": "function", "function": {"name": "get_order"}}
+TOOLS = []
+def register(tool):
+    TOOLS.append(tool)
+register(PING)
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Can't tell whether both ends of `ping` (loop.py:3) say the same: no code we read runs it, and it stands in no list the code writes out.
+Can't tell whether both ends of `get_order` (loop.py:4) say the same: the description may have more fields than the code shows, and the code reads `order_id` in loop.py:15.
+0 agree
+
+=== OPEN a tool is chosen on a condition, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=load_tools(), tool_choice={"type": "function", "function": {"name": "get_order"}} if on else "auto")
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Not read: a list of tools that the code does not show, in loop.py:6.
+0 agree
+
+=== OPEN a tool is chosen from a table, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+CHOICES = {"first": {"type": "function", "function": {"name": "get_order"}}, "later": "auto"}
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=load_tools(), tool_choice=CHOICES[turn])
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Not read: a list of tools that the code does not show, in loop.py:7.
+0 agree
+
+=== OPEN a tool is chosen for each round, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+ROUNDS = [{"type": "function", "function": {"name": "get_order"}}, {"type": "function", "function": {"name": "ping"}}]
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=load_tools(), tool_choice=ROUNDS[turn])
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Not read: a list of tools that the code does not show, in loop.py:7.
+0 agree
+
+=== OPEN a tool is allowed, the names have a name, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+NAMES = [{"type": "function", "function": {"name": "get_order"}}]
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=load_tools(), tool_choice={"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": NAMES}})
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Not read: a list of tools that the code does not show, in loop.py:7.
+0 agree
+
+=== OPEN a tool is allowed, the names are spread, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+NAMES = [{"type": "function", "function": {"name": "get_order"}}]
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=load_tools(), tool_choice={"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [*NAMES]}})
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Not read: a list of tools that the code does not show, in loop.py:7.
+0 agree
+
+=== OPEN a tool is allowed, for each of the names, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+NAMES = ["get_order"]
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=load_tools(), tool_choice={"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": name}} for name in NAMES]}})
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Not read: a list of tools that the code does not show, in loop.py:7.
+0 agree
+
+=== OPEN a tool is chosen and put into a log, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+CHOICE = {"type": "function", "function": {"name": "get_order"}}
+LOG = []
+LOG.append(CHOICE)
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=load_tools(), tool_choice=CHOICE)
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Can't tell whether both ends of `get_order` (loop.py:4) say the same: the description goes to `client.chat.completions.create`, which is not read, in loop.py:9, and the code reads `order_id` in loop.py:13.
+Not read: a list of tools that the code does not show, in loop.py:9.
+0 agree
+
+=== OPEN a list of names is both the tools and the allowed ones, in Python
+--- loop.py
+import json
+from openai import OpenAI
+NAMES = [{"type": "function", "function": {"name": "get_order"}}]
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=NAMES, tool_choice={"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": NAMES}})
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Can't tell whether both ends of `get_order` (loop.py:3) say the same: the description goes to `client.chat.completions.create`, which is not read, in loop.py:6, and the code reads `order_id` in loop.py:10.
+0 agree
+
+=== BAD a tool with a third key, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+ORDER = {"type": "function", "function": {"name": "get_order"}, "strict": True}
+TOOLS = load_tools()
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+`get_order` needs `order_id` in loop.py:12. Its description in loop.py:4 has no such field.
+Not read: a list of tools that the code does not show, in loop.py:8.
+0 agree
+
+=== OPEN a tool is chosen unless another is
+--- loop.ts
+import OpenAI from "openai";
+const openai = new OpenAI();
+import tools from "./tools.json";
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: on || { type: "function", function: { name: "get_order" } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:5.
+0 agree
+
+=== OPEN a tool is chosen unless another is, in Python
+--- loop.py
+import json
+from openai import OpenAI
+from .load import load_tools
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=load_tools(), tool_choice=on or {"type": "function", "function": {"name": "get_order"}})
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+Not read: a list of tools that the code does not show, in loop.py:6.
+0 agree
+
+=== OPEN the choice of a tool is set later by its key
+--- loop.ts
+import { loadTools } from "./load";
+export async function answer(messages, forced) {
+  const body = { model: "m", messages, tools: await loadTools() };
+  if (forced) body["tool_choice"] = { type: "function", function: { name: "get_order" } };
+  const reply = await (await fetch(url, { method: "POST", body: JSON.stringify(body) })).json();
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+Not read: a list of tools that the code does not show, in loop.ts:3.
+0 agree
+
+=== OPEN the choice of a tool is set later by its name, in Python
+--- loop.py
+import json
+import httpx
+from openai import OpenAI
+from .load import load_tools
+client = OpenAI()
+def answer(messages, forced):
+    request = Request(model="m", messages=messages, tools=load_tools())
+    if forced:
+        request.tool_choice = {"type": "function", "function": {"name": "get_order"}}
+    response = httpx.post(URL, json=request.dump()).json()
+    for call in response["choices"][0]["message"]["tool_calls"]:
+        args = json.loads(call["function"]["arguments"])
+        if call["function"]["name"] == "get_order":
+            go(args["order_id"].strip())
+--- expected
+0 agree
+
+=== BAD a tool that is only a name is added in a tuple and run, in Python
+--- loop.py
+import json
+from openai import OpenAI
+PING = {"type": "function", "function": {"name": "ping"}}
+ORDER = {"type": "function", "function": {"name": "get_order"}}
+TOOLS = []
+TOOLS.extend((ORDER,))
+client = OpenAI()
+def answer(messages, on, turn):
+    response = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in response.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "get_order":
+            go(args["order_id"].strip())
+--- expected
+`get_order` needs `order_id` in loop.py:13. Its description in loop.py:4 has no such field.
+Can't tell whether both ends of `ping` (loop.py:3) say the same: no code we read runs it, and it stands in no list the code writes out.
+0 agree
+
+=== BAD a list of names is both the tools and the allowed ones, in settings of their own, in Python
+--- loop.py
+import json
+import httpx
+from openai import OpenAI
+client = OpenAI()
+NAMES = [{"type": "function", "function": {"name": "get_order"}}]
+def answer(messages, forced):
+    response = httpx.post(URL, json={"model": "m", "messages": messages, "tools": NAMES, "tool_choice": {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": NAMES}}}).json()
+    for call in response["choices"][0]["message"]["tool_calls"]:
+        args = json.loads(call["function"]["arguments"])
+        if call["function"]["name"] == "get_order":
+            go(args["order_id"].strip())
+--- expected
+`get_order` needs `order_id` in loop.py:11. Its description in loop.py:5 has no such field.
+0 agree
+
+=== BAD whole tools are the allowed ones, and one is never run
+--- loop.ts
+import OpenAI from "openai";
+import { loadTools } from "./load";
+const openai = new OpenAI();
+const all = [
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+export const first = { tool_choice: { type: "function", function: { name: "get_order" } } };
+export async function answer(messages, on, round) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools: await loadTools(), tool_choice: { type: "allowed_tools", allowed_tools: { mode: "auto", tools: all } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    if (call.function.name === "get_order") await go(args.orderId.trim());
+  }
+}
+--- expected
+`refund_order` is described in loop.ts:6 and nothing runs it. loop.ts:13 runs another tool of its list.
+Not read: a list of tools that the code does not show, in loop.ts:10.
+1 agree
+
+=== BAD whole tools are the allowed ones, and one is never run, in Python
+--- loop.py
+import json
+import httpx
+from .load import load_tools
+NAMES = [
+    {"type": "function", "function": {"name": "get_order", "description": "d", "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}},
+    {"type": "function", "function": {"name": "refund_order", "description": "d", "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}}},
+]
+FIRST = {"tool_choice": {"type": "function", "function": {"name": "get_order"}}}
+def answer(messages, on, turn):
+    response = httpx.post(URL, json={"model": "m", "messages": messages, "tools": load_tools(), "tool_choice": {"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": NAMES}}}).json()
+    for call in response["choices"][0]["message"]["tool_calls"]:
+        args = json.loads(call["function"]["arguments"])
+        if call["function"]["name"] == "get_order":
+            go(args["order_id"].strip())
+--- expected
+`refund_order` is described in loop.py:6 and nothing runs it. loop.py:13 runs another tool of its list.
+Not read: a list of tools that the code does not show, in loop.py:10.
+1 agree

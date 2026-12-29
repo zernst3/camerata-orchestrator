@@ -223,17 +223,22 @@ the same checks may take or drop them:**
 | `function getIt() { return get(args.id) }`, called without anything | nobody read `id`, so a field that no description has went unnoticed. In Python as well, and `dict(get_order=lambda a: …)` counted for every tool | `3a2701087` |
 | `args.update(user)`, `{**args, **user}` | "nobody reads the field" as the reason for "can't tell" | `fa61e3389` |
 | `tool_choice: { type: "function", function: { name } }`, and calls that go back into the messages | a second description without fields, so "two descriptions differ" in a correct app | `b17d0c9e9` |
-| `tool_choice` as above, when the code doesn't show the tools (a JSON file, a function that loads them); the same for `allowed_tools`, a list of names | "needs `orderId`, its description has no such field": false and certain. In Python the commit above brought it in, in TypeScript it is older | "The choice of a tool never describes its fields" |
+| `tool_choice` as above, when the code doesn't show the tools (a JSON file, a function that loads them); the same for `allowed_tools`, a list of names | "needs `orderId`, its description has no such field": false and certain. In Python the commit above brought it in, in TypeScript it is older | "The choice of a tool never describes its fields", and the commit after the second review |
 | `const { address: { city } } = args` | nobody read `address`: a tool without that field "agreed" | `18b732351` |
 
 Open. **These say "can do without" although the code refuses the call, so a missing field is reported too softly:** `if
 (!("nope" in args)) throw`, `if "nope" not in args: raise`, `assert "nope" in args`, `if not args.get("nope"): raise`,
 `args.get("nope").strip()`, and a check that stands above the choice of the tool.
 
-An object that only names a tool counts as a tool only where the code puts it into a list: written there, by `push`,
-`unshift`, `concat`, `append` or `insert`, by a function that is called in the list, or one for each name. Quieter than
-before in one place: an object in a map (`{ ping: { type: "function", function: { name } } }`) no longer counts, because it
-looks the same as a table of choices.
+How an object that only names a tool is read now, in both languages:
+
+- **As the choice of a tool, and nothing is said of it:** where the code is seen to give it to `tool_choice` or to the
+  `tools` of an `allowed_tools`, also over a name, a condition, a function, a table, one of several rounds or a spread.
+- **As a tool without fields:** where the code puts it into a list or gives it as the tools.
+- **As a tool whose fields the code doesn't show:** where neither is seen, or both. The report then says "Can't tell".
+  So no such tool goes without a word, and none gives a finding that is certain.
+
+The price is a "Can't tell" without need for a choice that a function of the app gets as an argument.
 
 Open. **Two more findings that are certain and false, both older. They belong to the session that works on this check:**
 
