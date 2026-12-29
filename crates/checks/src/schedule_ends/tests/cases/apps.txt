@@ -1,0 +1,380 @@
+Small apps with schedules and all that is said of them.
+
+=== BAD two apps in one repo, each with its own host file
+--- shop/package.json
+{ "dependencies": { "next": "16" } }
+--- shop/vercel.json
+{
+  "crons": [
+    { "path": "/api/clean", "schedule": "0 3 * * *" }
+  ]
+}
+--- shop/app/api/clean/route.ts
+export const GET = () => Response.json({});
+--- staff/package.json
+{ "dependencies": { "next": "16" } }
+--- staff/vercel.json
+{
+  "crons": [
+    { "path": "/api/clean", "schedule": "0 3 * * *" }
+  ]
+}
+--- staff/app/api/cleanup/route.ts
+export const GET = () => Response.json({});
+--- expected
+1 of 2 agree
+no route: /api/clean @ staff/vercel.json:3 and staff/app/api/cleanup/route.ts:1
+
+=== BAD the host redirects in one app, and in the other it wants another ending than the app
+--- shop/package.json
+{ "dependencies": { "next": "16" } }
+--- shop/vercel.json
+{ "crons": [{ "path": "/api/clean" }], "redirects": [{ "source": "/api/clean", "destination": "/x" }] }
+--- shop/app/api/clean/route.ts
+export const GET = () => Response.json({});
+--- staff/package.json
+{ "dependencies": { "next": "16" } }
+--- staff/vercel.json
+{ "crons": [{ "path": "/api/clean" }], "trailingSlash": true }
+--- staff/app/api/clean/route.ts
+export const GET = () => Response.json({});
+--- expected
+0 of 2 agree
+redirected by a rule: /api/clean @ shop/vercel.json:1 and shop/vercel.json:1
+not compared: /api/clean: the code doesn't show whether an address ends with a slash
+because of: staff/vercel.json:1 and -
+
+=== BAD the same two apps in frameworks that are read by their files
+--- shop/package.json
+{ "dependencies": { "nuxt": "4" } }
+--- shop/vercel.json
+{ "crons": [{ "path": "/api/clean" }], "redirects": [{ "source": "/api/clean", "destination": "/x" }] }
+--- shop/server/api/clean.get.ts
+export default defineEventHandler(() => 1);
+--- staff/package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- staff/vercel.json
+{ "crons": [{ "path": "/api/clean" }], "trailingSlash": true }
+--- staff/src/routes/api/clean/+server.ts
+export const GET = () => new Response();
+--- expected
+0 of 2 agree
+redirected by a rule: /api/clean @ shop/vercel.json:1 and shop/vercel.json:1
+redirected to the slash: /api/clean @ staff/vercel.json:1 and staff/vercel.json:1
+
+=== GOOD three schedules on lines of their own
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{
+  "crons": [
+    { "path": "/api/clean", "schedule": "0 3 * * *" },
+    { "path": "/api/mail", "schedule": "0 4 * * *" },
+    { "path": "/api/clean", "schedule": "0 5 * * *" }
+  ]
+}
+--- app/api/[job]/route.ts
+export const GET = () => Response.json({});
+--- expected
+3 of 3 agree
+
+=== BAD three schedules on lines of their own
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{
+  "crons": [
+    { "path": "/api/clean", "schedule": "0 3 * * *" },
+    { "path": "/api/mails", "schedule": "0 4 * * *" },
+    { "path": "/api/clean", "schedule": "0 3 * * *" }
+  ]
+}
+--- app/api/clean/route.ts
+export const GET = () => Response.json({});
+--- app/api/mail/route.ts
+export const GET = () => Response.json({});
+--- expected
+1 of 3 agree
+no route: /api/mails @ vercel.json:4 and app/api/clean/route.ts:1
+not compared: /api/clean: another schedule calls the same address at the same time
+because of: vercel.json:5 and vercel.json:3
+
+=== BAD schedules with names, in another order than their names
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{
+  "schedules": {
+    "mail": { "path": "/api/mail", "schedule": "0 4 * * *" },
+    "clean": {
+      "schedule": "0 3 * * *",
+      "path": "/api/clear"
+    }
+  }
+}
+--- app/api/clean/route.ts
+export const POST = () => Response.json({});
+--- app/api/mail/route.ts
+export const POST = () => Response.json({});
+--- expected
+1 of 2 agree
+no route: /api/clear @ vercel.json:6 and app/api/clean/route.ts:1
+
+=== BAD the host file ends its lines as Windows does
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{<CR>
+  "crons": [<CR>
+    { "path": "/api/clean", "schedule": "0 3 * * *" },<CR>
+    { "path": "/api/clear", "schedule": "0 3 * * *" }<CR>
+  ]<CR>
+}<CR>
+--- app/api/clean/route.ts
+export const GET = () => Response.json({});<CR>
+--- expected
+1 of 2 agree
+no route: /api/clear @ vercel.json:4 and app/api/clean/route.ts:1
+
+=== BAD the route isn't English
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/aufräumen" }, { "path": "/api/aufr%C3%A4umem" }] }
+--- app/api/aufräumen/route.ts
+export const GET = () => Response.json({});
+--- expected
+1 of 2 agree
+no route: /api/aufräumem @ vercel.json:1 and app/api/aufräumen/route.ts:1
+
+=== OPEN the route's file breaks off
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- app/api/clean/route.ts
+export async function GET( { [
+--- expected
+0 of 1 agree
+not compared: /api/clean: the route doesn't show which methods it takes
+because of: vercel.json:1 and app/api/clean/route.ts:1
+
+=== GOOD Express answers the schedule
+--- package.json
+{ "dependencies": { "express": "5" } }
+--- vercel.json
+{ "crons": [{ "path": "/jobs/clean" }, { "path": "/jobs/Clean/" }] }
+--- src/server.ts
+import express from "express";
+import { jobs } from "./jobs";
+const app = express();
+app.use("/jobs", jobs);
+app.listen(3000);
+--- src/jobs.ts
+import { Router } from "express";
+export const jobs = Router();
+jobs.get("/clean", (req, res) => res.json({}));
+--- expected
+2 of 2 agree
+
+=== BAD Express answers another method and another address
+--- package.json
+{ "dependencies": { "express": "5" } }
+--- vercel.json
+{ "crons": [{ "path": "/jobs/clean" }, { "path": "/jobs/clear" }] }
+--- src/server.ts
+import express from "express";
+import { jobs } from "./jobs";
+const app = express();
+app.use("/jobs", jobs);
+app.listen(3000);
+--- src/jobs.ts
+import { Router } from "express";
+export const jobs = Router();
+jobs.post("/clean", (req, res) => res.json({}));
+--- expected
+0 of 2 agree
+takes only POST: /jobs/clean @ vercel.json:1 and src/jobs.ts:3
+no route: /jobs/clear @ vercel.json:1 and src/jobs.ts:3
+
+=== OPEN Hono tells an address with a slash apart
+--- package.json
+{ "dependencies": { "hono": "4" } }
+--- vercel.json
+{ "crons": [{ "path": "/jobs/clean" }] }
+--- src/server.ts
+import { Hono } from "hono";
+const app = new Hono();
+app.get("/jobs/clean", (c) => c.json({}));
+export default app;
+--- expected
+0 of 1 agree
+not compared: /jobs/clean: the code doesn't show whether an address ends with a slash
+because of: vercel.json:1 and -
+
+=== OPEN Next.js and Express in one package
+--- package.json
+{ "dependencies": { "next": "16", "express": "5" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }, { "path": "/API/clean" }] }
+--- app/api/clean/route.ts
+export const GET = () => Response.json({});
+--- src/server.ts
+import express from "express";
+const app = express();
+app.get("/jobs/clean", (req, res) => res.json({}));
+app.listen(3000);
+--- expected
+0 of 2 agree
+not compared: /api/clean: the code doesn't show whether an address ends with a slash
+not compared: /API/clean: the code doesn't show whether an address ends with a slash
+because of: vercel.json:1 and -
+because of: vercel.json:1 and -
+
+=== OPEN two frameworks in one package
+--- package.json
+{ "dependencies": { "nuxt": "4", "astro": "5" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- server/api/clean.get.ts
+export default defineEventHandler(() => 1);
+--- expected
+0 of 1 agree
+not compared: /api/clean: the folder of the schedule holds no server that can be read
+because of: vercel.json:1 and -
+
+=== OPEN no server at all
+--- package.json
+{}
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- expected
+0 of 1 agree
+not compared: /api/clean: the folder of the schedule holds no server that can be read
+because of: vercel.json:1 and -
+
+=== OPEN a server in a package below may be the one
+--- package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- src/routes/api/other/+server.ts
+export const GET = () => new Response();
+--- tools/package.json
+{ "dependencies": { "koa": "3" } }
+--- tools/server.ts
+import Koa from "koa";
+new Koa().use(run).listen(3000);
+--- expected
+0 of 1 agree
+not compared: /api/clean: the app holds another server that is not read
+because of: vercel.json:1 and tools/package.json:1
+
+=== BAD a server that is read in a package below is another app
+--- package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }] }
+--- src/routes/api/other/+server.ts
+export const GET = () => new Response();
+--- tools/package.json
+{ "dependencies": { "express": "5" } }
+--- tools/server.ts
+import express from "express";
+const app = express();
+app.get("/api/clean", run);
+app.listen(3000);
+--- expected
+0 of 1 agree
+no route: /api/clean @ vercel.json:1 and src/routes/api/other/+server.ts:1
+
+=== OPEN the host has code in front of SvelteKit
+--- package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }, { "path": "/api/clear" }] }
+--- src/routes/api/clean/+server.ts
+export const GET = () => new Response();
+--- middleware.ts
+export default function middleware() { return new Response("no"); }
+--- expected
+1 of 2 agree
+not compared: /api/clear: a part of the server that may answer the address is not read
+agrees: /api/clean: code in front of the routes may answer the address first
+because of: vercel.json:1 and middleware.ts:1
+because of: vercel.json:1 and middleware.ts:1
+
+=== OPEN vercel.json names the code in front
+--- shop/package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- shop/vercel.json
+{ "crons": [{ "path": "/api/clean" }, { "path": "/api/clear" }, { "path": "/shop" }], "proxy": { "entrypoint": "./edge/guard.ts", "matcher": "/api/:path*" } }
+--- shop/src/routes/api/clean/+server.ts
+export const GET = () => new Response();
+--- shop/edge/guard.ts
+export default function guard() { return new Response("no"); }
+--- expected
+1 of 3 agree
+no route: /shop @ shop/vercel.json:1 and -
+not compared: /api/clear: a part of the server that may answer the address is not read
+agrees: /api/clean: code in front of the routes may answer the address first
+because of: shop/vercel.json:1 and shop/edge/guard.ts:1
+because of: shop/vercel.json:1 and shop/edge/guard.ts:1
+
+=== OPEN vercel.json names code in front that is not there
+--- package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }], "proxy": { "entrypoint": "edge/guard.wasm", "matcher": ["/api/clean", "/x"] } }
+--- src/routes/api/clean/+server.ts
+export const GET = () => new Response();
+--- expected
+1 of 1 agree
+agrees: /api/clean: code in front of the routes may answer the address first
+because of: vercel.json:1 and vercel.json:1
+
+=== GOOD the code in front that vercel.json names gets other addresses
+--- package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }], "proxy": { "entrypoint": "edge/guard.wasm", "matcher": ["/x", "/y"] } }
+--- src/routes/api/clean/+server.ts
+export const GET = () => new Response();
+--- expected
+1 of 1 agree
+
+=== OPEN what the code in front gets isn't shown
+--- package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }], "proxy": { "entrypoint": "edge/guard.wasm", "matcher": ["/x", 7] } }
+--- src/routes/api/clean/+server.ts
+export const GET = () => new Response();
+--- expected
+1 of 1 agree
+agrees: /api/clean: code in front of the routes may answer the address first
+because of: vercel.json:1 and vercel.json:1
+
+=== GOOD no code in front is named
+--- package.json
+{ "devDependencies": { "@sveltejs/kit": "2" } }
+--- vercel.json
+{ "crons": [{ "path": "/api/clean" }], "proxy": null }
+--- src/routes/api/clean/+server.ts
+export const GET = () => new Response();
+--- expected
+1 of 1 agree
+
+=== OPEN an app of Next.js with pages alone
+--- package.json
+{ "dependencies": { "next": "16" } }
+--- vercel.json
+{ "crons": [{ "path": "/shop" }, { "path": "/api/clean" }] }
+--- app/shop/page.tsx
+export default function Page() { return null; }
+--- expected
+0 of 2 agree
+not compared: /shop: the folder of the schedule holds no server that can be read
+not compared: /api/clean: the folder of the schedule holds no server that can be read
+because of: vercel.json:1 and -
+because of: vercel.json:1 and -

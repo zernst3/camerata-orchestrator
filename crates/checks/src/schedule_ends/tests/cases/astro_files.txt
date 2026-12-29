@@ -1,0 +1,51 @@
+The same for an app of Astro. A file without a text answers `GET` while the app runs.
+
+agrees | /api/clean << src/pages/api/clean.ts
+agrees | /api/clean << src/pages/api/clean.js
+open: EndingNotShown | /api/clean/ << src/pages/api/clean.ts
+agrees | /api/clean << src/pages/api/clean/index.ts
+open: NoRoute | /api/clean << src/pages/api/clean.py
+open: NoRoute | /api/clean << src/api/clean.ts
+open: NoRoute | /api/clean << src/pages/api/clean
+agrees | /api/7 << src/pages/api/[id].ts
+open: OnlyCatchAll @ src/pages/api/[...all].ts:1 | /api/7/8 << src/pages/api/[...all].ts
+open: PartNotRead @ src/pages/api/_clean.ts:1 | /api/_clean << src/pages/api/_clean.ts
+agrees | /shop << src/pages/shop.astro
+agrees | /shop << src/pages/shop/index.md
+agrees | /shop << src/pages/shop.mdx
+agrees | /shop << src/pages/shop.html
+open: NoRoute | /shop << src/pages/shop.vue
+open: MethodNotShown @ src/pages/shop.astro:1 | POST /shop << src/pages/shop.astro
+agrees | / << src/pages/index.astro
+agrees | /list.xml << public/list.xml
+agrees | /list.xml << src/pages/list.xml.ts
+open: MadeInBuild @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: export const GET = () => 1;
+open: MadeInBuild @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: export const prerender = true; export const GET = () => 1;
+agrees | /api/clean << src/pages/api/clean.ts: export const prerender=false; export const GET = () => 1;
+agrees | /api/clean << src/pages/api/clean.ts: export const GET = () => 1; ++ astro.config.mjs: export default { output: "server" };
+agrees | /api/clean << src/pages/api/clean.ts: export const GET = () => 1; ++ astro.config.mjs: export default { output: 'server' };
+open: MadeInBuild @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: export const GET = () => 1; ++ astro.config.mjs: export default { output: "static" };
+open: MadeInBuild @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: export const prerender = true; export const GET = () => 1; ++ astro.config.mjs: export default { output: "server" };
+takes only POST @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: export const prerender = false; export const POST = () => 1;
+agrees | /api/clean << src/pages/api/clean.ts: export const prerender = false; export const ALL = () => 1;
+open: MethodNotShown @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: export const prerender = false; export const ALL = ({ request }) => go(request.method);
+agrees | /api/clean << src/pages/api/clean.ts: export const prerender = false; const run = () => 1; export { run as GET };
+open: PartNotRead @ src/pages/shop/[id].astro:1 | /shop/7 << src/pages/shop/[id].astro: export const getStaticPaths = () => [];
+agrees | /shop/7 << src/pages/shop/[id].astro
+open: PartNotRead @ src/pages/shop/[id].ts:1 | /shop/7 << src/pages/shop/[id].ts: export const prerender = false; export const getStaticPaths = () => []; export const GET = () => 1;
+no route @ src/pages/api/clean.ts:1 | /api/clear << src/pages/api/clean.ts ++ astro.config.mjs: export default { integrations: [] };
+no route @ src/pages/api/clean.ts:1 | /api/clear << src/pages/api/clean.ts ++ astro.config.mjs: export default { integrations: [ ] };
+open: PartNotRead @ astro.config.mjs:1 | /api/clear << src/pages/api/clean.ts ++ astro.config.mjs: export default { integrations: [react()] };
+open: FrameworkNotRead @ astro.config.mjs:1 | /api/clean << src/pages/api/clean.ts ++ astro.config.mjs: export default { base: "/x" };
+open: FrameworkNotRead @ astro.config.mjs:1 | /api/clean << src/pages/api/clean.ts ++ astro.config.mjs: export default { redirects: {} };
+open: FrameworkNotRead @ astro.config.mjs:1 | /api/clean << src/pages/api/clean.ts ++ astro.config.mjs: export default { srcDir: "x" };
+open: FrameworkNotRead @ astro.config.mjs:1 | /api/clean << src/pages/api/clean.ts ++ astro.config.mjs: export default { trailingSlash: "always" };
+open: FrameworkNotRead @ astro.config.mjs:1 | /api/clean << src/pages/api/clean.ts ++ astro.config.mjs: export default { i18n: {} };
+agrees, beside: MayAnswerFirst @ src/middleware.ts:1 | /api/clean << src/pages/api/clean.ts ++ src/middleware.ts
+agrees, beside: MayAnswerFirst @ src/middleware/index.ts:1 | /api/clean << src/pages/api/clean.ts ++ src/middleware/index.ts
+agrees | /api/clean << src/pages/api/clean.ts ++ src/middlewares.ts
+agrees | /api/clean << src/pages/api/clean.ts ++ src/lib/middleware.ts
+open: MethodNotShown @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: import { run } from "../run"; export const prerender = false; export const ALL = ({ request }) => run(request); ++ src/lib/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << src/pages/api/clean.ts: import { run } from "../run"; export const prerender = false; export const ALL = ({ request }) => run(request); ++ src/pages/run.ts: export const run = (r) => r.method;
+open: MethodNotShown @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: import { run } from "../run"; export const prerender = false; export const ALL = ({ request }) => run(request); ++ src/pages/_run.ts: export const run = (r) => r.method;
+open: MethodNotShown @ src/pages/api/clean.ts:1 | /api/clean << src/pages/api/clean.ts: import { run } from "../run"; export const prerender = false; export const ALL = ({ request }) => run(request); ++ src/pages/_lib/run.ts: export const run = (r) => r.method;

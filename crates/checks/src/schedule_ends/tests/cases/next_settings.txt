@@ -1,0 +1,54 @@
+`/address << next.config.ts` and what stands in it. The app answers `GET /api/clean`.
+
+agrees | /api/clean << export default {};
+wants no slash | /api/clean/ << export default {};
+wants a slash @ next.config.ts:1 | /api/clean << export default { trailingSlash: true };
+agrees | /api/clean/ << export default { trailingSlash: true };
+wants no slash @ next.config.ts:1 | /api/clean/ << export default { trailingSlash: false };
+agrees | /api/clean/ << export default { skipTrailingSlashRedirect: true };
+agrees | /api/clean/ << export default { trailingSlash: true, skipTrailingSlashRedirect: true };
+wants no slash @ next.config.ts:1 | /api/clean/ << export default { trailingSlash: false, skipTrailingSlashRedirect: false };
+open: EndingNotShown | /api/clean << export default { trailingSlash: true, skipTrailingSlashRedirect: on };
+open: EndingNotShown | /api/clean << export default { trailingSlash: on };
+open: EndingNotShown | /api/clean << export default { trailingSlash: process.env.SLASH === "1" };
+wants a slash @ next.config.ts:1 | /api/clean << const slash = true; export default { trailingSlash: slash };
+open: PrefixNotShown | /api/clean << export default { ...more };
+open: PrefixNotShown | /api/clean << export default { trailingSlash: true, ...more };
+open: PrefixNotShown | /api/clean << export default more;
+wants a slash @ next.config.ts:1 | /api/clean << export default () => ({ trailingSlash: true });
+open: PrefixNotShown | /api/clean << export default wrap({ trailingSlash: true });
+wants a slash @ next.config.ts:1 | /api/clean << const config = { trailingSlash: true }; export default config;
+wants a slash @ next.config.ts:1 | /api/clean << module.exports = { trailingSlash: true };
+without /shop @ app/api/clean/route.ts:1 | /api/clean << export default { basePath: "/shop" };
+agrees | /shop/api/clean << export default { basePath: "/shop" };
+no route | /shop << export default { basePath: "/shop" };
+open: OutsidePrefix | /shopping/api/clean << export default { basePath: "/shop" };
+open: OutsidePrefix | /api/clear << export default { basePath: "/shop" };
+no route @ app/api/clean/route.ts:1 | /shop/api/clear << export default { basePath: "/shop" };
+open: PrefixNotShown | /api/clean << export default { basePath: base };
+redirected @ next.config.ts:1 | /api/clean << export default { redirects() { return [{ source: "/api/clean", destination: "/x", permanent: true }]; } };
+redirected @ next.config.ts:1 | /api/clean << export default { async redirects() { return [{ source: "/api/:name", destination: "/x", permanent: true }]; } };
+redirected @ next.config.ts:1 | /api/clean << export default { redirects: async () => [{ source: "/api/clean", destination: "/x", permanent: true }] };
+agrees | /api/clean << export default { redirects: () => [{ source: "/other", destination: "/x", permanent: true }] };
+open: MayBeRewritten @ next.config.ts:1 | /api/clean << export default { redirects: () => [{ source: "/api/clean", has: [{ type: "host", value: "a" }], destination: "/x" }] };
+open: MayBeRewritten @ next.config.ts:1 | /api/clean << export default { redirects: () => [{ source: "/api/:name(c.*)", destination: "/x" }] };
+agrees | /api/clean << export default { rewrites: () => [{ source: "/api/clean", destination: "/x" }] };
+open: MayBeRewritten @ next.config.ts:1 | /api/old << export default { rewrites: () => [{ source: "/api/old", destination: "/api/clean" }] };
+no route @ app/api/clean/route.ts:1 | /api/old << export default { rewrites: () => [{ source: "/api/new", destination: "/api/clean" }] };
+open: MayBeRewritten @ next.config.ts:1 | /api/old << export default { rewrites: () => ({ beforeFiles: [{ source: "/api/old", destination: "/api/clean" }] }) };
+open: MayBeRewritten @ next.config.ts:1 | /api/clean << export default { redirects: () => [{ source: "/api/clean", destination: "/x" }], rewrites: () => [{ source: "/y", destination: "/x" }] };
+open: MayBeRewritten @ next.config.ts:1 | /shop/api/clean << export default { basePath: "/shop", redirects: () => [{ source: "/api/clean", destination: "/x" }] };
+open: MayBeRewritten @ next.config.ts:1 | /api/old << export default { redirects: () => list };
+open: MayBeRewritten @ next.config.ts:1 | /api/old << export default { redirects: list };
+open: MayBeRewritten @ next.config.ts:1 | /api/old << export default { rewrites: list };
+agrees | /api/clean << export default { rewrites: list };
+
+# Wrong today, with what is true.
+# Nobody can tell: the list that isn't shown may redirect the address, and a schedule doesn't follow that.
+agrees | /api/clean << export default { redirects: () => list };
+# The same.
+agrees | /api/clean << export default { redirects: list };
+# The same.
+agrees | /api/clean << export default { redirects: async () => [...list, { source: "/x", destination: "/y" }] };
+# The same.
+agrees | /api/clean << export default { redirects: () => [{ source: from, destination: "/x" }] };

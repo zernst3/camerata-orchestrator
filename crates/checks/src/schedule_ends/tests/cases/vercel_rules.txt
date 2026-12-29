@@ -1,0 +1,41 @@
+`/address << rest of vercel.json`, in front of an app of Next.js that answers `GET /api/clean`.
+
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/clean", "destination": "/x" }]
+agrees | /api/clean << "redirects": [{ "source": "/api/clear", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/:name", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/:the_name", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/:name?", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/:name+", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/:name*", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/clean/:name*", "destination": "/x" }]
+agrees | /api/clean << "redirects": [{ "source": "/api/clean/:name+", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/clean/:name?", "destination": "/x" }]
+agrees | /api/clean << "redirects": [{ "source": "/api/clean/:name", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/(.*)", "destination": "/x" }]
+redirected @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/:all*", "destination": "/x" }]
+agrees | /api/clean << "redirects": [{ "source": "/other/(.*)", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/:name(clean)", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/:", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/c*", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/c{lean}", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/cle?an", "destination": "/x" }]
+agrees | /api/clean << "redirects": [{ "source": "/shop/c*", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "api/clean", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/API/clean", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/clean", "has": [{ "type": "host", "value": "a" }], "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": [{ "source": "/api/clean", "missing": [{ "type": "cookie", "key": "a" }], "destination": "/x" }]
+agrees | /api/clean << "redirects": []
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "redirects": {}
+agrees | /api/clean << "rewrites": [{ "source": "/api/clean", "destination": "/x" }]
+open: MayBeRewritten @ vercel.json:1 | /api/old << "rewrites": [{ "source": "/api/old", "destination": "/api/clean" }]
+no route @ app/api/clean/route.ts:1 | /api/old << "rewrites": [{ "source": "/api/new", "destination": "/api/clean" }]
+open: MayBeRewritten @ vercel.json:1 | /api/old << "rewrites": {}
+open: MayBeRewritten @ vercel.json:1 | /api/clean << "routes": [{ "src": "/x", "dest": "/y" }]
+open: EndingNotShown | /api/clean << "trailingSlash": true
+open: EndingNotShown | /api/clean/ << "trailingSlash": true
+wants no slash @ vercel.json:1 | /api/clean/ << "trailingSlash": false
+agrees | /api/clean << "trailingSlash": false
+open: EndingNotShown | /api/clean << "trailingSlash": "yes"
+agrees | /api/clean << "cleanUrls": true
+open: RedirectMayBeFollowed @ vercel.json:1 | POST /api/clean << "redirects": [{ "source": "/api/clean", "destination": "/x" }]

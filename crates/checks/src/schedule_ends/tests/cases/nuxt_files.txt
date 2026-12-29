@@ -1,0 +1,93 @@
+The same for an app of Nuxt.
+
+agrees | /api/clean << server/api/clean.ts
+agrees | /api/clean << server/api/clean.js
+open: NoRoute | /api/clean << server/api/clean.py
+agrees | /api/clean << server/api/clean/index.ts
+agrees | /api/clean << server/api/clean.get.ts
+takes only POST @ server/api/clean.post.ts:1 | /api/clean << server/api/clean.post.ts
+agrees | POST /api/clean << server/api/clean.post.ts
+agrees | PUT /api/clean << server/api/clean.put.ts
+agrees | PATCH /api/clean << server/api/clean.patch.ts
+agrees | DELETE /api/clean << server/api/clean.delete.ts
+agrees | HEAD /api/clean << server/api/clean.head.ts
+agrees | OPTIONS /api/clean << server/api/clean.options.ts
+agrees | /api/clean << server/api/clean/index.get.ts
+open: PartNotRead @ server/api/clean.dev.ts:1 | /api/clean << server/api/clean.dev.ts
+open: PartNotRead @ server/api/clean.prod.ts:1 | /api/clean << server/api/other.ts ++ server/api/clean.prod.ts
+open: PartNotRead @ server/api/x.prerender.ts:1 | /api/clean << server/api/other.ts ++ server/api/x.prerender.ts
+agrees | /api/clean.dev << server/api/clean.dev/index.ts
+agrees | /api/a.b/clean << server/api/a.b/clean.ts
+agrees | /api/feed.xml << server/api/feed.xml.ts
+agrees | /api/feed.xml << server/api/feed.xml.get.ts
+agrees | /clean << server/routes/clean.ts
+agrees | /api/clean << server/routes/api/clean.ts
+no route @ server/routes/clean.ts:1 | /api/clean << server/routes/clean.ts
+agrees | /api/7 << server/api/[id].ts
+open: OnlyCatchAll @ server/api/[...all].ts:1 | /api/7/8 << server/api/[...all].ts
+open: OnlyCatchAll @ server/api/[...].ts:1 | /api/7/8 << server/api/[...].ts
+open: PartNotRead @ server/api/(jobs)/clean.ts:1 | /api/clean << server/api/(jobs)/clean.ts
+agrees, beside: MayAnswerFirst @ server/middleware/a.ts:1 | /api/clean << server/middleware/a.ts ++ server/api/clean.ts
+no route @ server/api/clear.ts:1 | /api/clean << server/middleware/a.txt ++ server/api/clear.ts
+open: PartNotRead @ server/plugins/a.ts:1 | /api/clean << server/plugins/a.ts ++ server/api/clear.ts
+open: PartNotRead @ modules/a.ts:1 | /api/clean << modules/a.ts ++ server/api/clear.ts
+no route @ server/api/clear.ts:1 | /api/clean << server/utils/a.ts ++ server/api/clear.ts
+open: FrameworkNotRead @ layers/a/server/api/clean.ts:1 | /api/clean << layers/a/server/api/clean.ts ++ server/api/clear.ts
+open: FrameworkNotRead @ nitro.config.ts:1 | /api/clean << nitro.config.ts ++ server/api/clear.ts
+agrees | / << app.vue
+agrees | / << app/app.vue
+open: NoRoute | / << web/app.vue
+agrees | /shop << pages/shop.vue
+agrees | /shop << app/pages/shop.vue
+agrees | /shop << pages/shop/index.vue
+open: NoRoute | /shop << pages/shop.ts
+agrees | / << pages/index.vue
+agrees | /shop/7 << pages/shop/[id].vue
+agrees | /shop << pages/shop/[[id]].vue
+open: PartNotRead @ pages/shop.vue:1 | /shop << pages/shop.vue: <script setup>definePageMeta({ path: "/x" })</script>
+open: PartNotRead @ pages/shop.vue:1 | /shop << pages/shop.vue: <script setup>definePageMeta({ alias: ["/x"] })</script>
+agrees | /shop << pages/shop.vue: <script setup>definePageMeta({ layout: "x" })</script>
+agrees | /shop << pages/shop.vue: <script setup>const a = { path: "/x" }</script>
+open: PartNotRead @ pages/a-[id].vue:1 | /shop << pages/a-[id].vue
+agrees | /list.xml << public/list.xml
+open: MethodNotShown @ public/list.xml:1 | POST /list.xml << public/list.xml
+agrees | /api/clean << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({});
+no route @ server/api/clean.ts:1 | /api/clear << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({ modules: [] });
+open: PartNotRead @ nuxt.config.ts:1 | /api/clear << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({ modules: ["a"] });
+open: PartNotRead @ nuxt.config.ts:1 | /api/clear << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({ hooks: {} });
+open: FrameworkNotRead @ nuxt.config.ts:1 | /api/clean << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({ routeRules: {} });
+open: FrameworkNotRead @ nuxt.config.ts:1 | /api/clean << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({ app: { baseURL: "/x" } });
+open: FrameworkNotRead @ nuxt.config.ts:1 | /api/clean << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({ srcDir: "x" });
+open: FrameworkNotRead @ nuxt.config.ts:1 | /api/clean << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({ extends: ["a"] });
+open: FrameworkNotRead @ nuxt.config.ts:1 | /api/clean << server/api/clean.ts ++ nuxt.config.ts: export default defineNuxtConfig({ serverHandlers: [] });
+agrees | /api/clean << server/api/clean.ts: import { defineEventHandler } from "h3"; export default defineEventHandler(() => 1);
+agrees | /api/clean << server/api/clean.ts: import { defineEventHandler } from "#imports"; export default defineEventHandler(() => 1);
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: import { defineEventHandler } from "other"; export default defineEventHandler(() => 1);
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: import { eventHandler as defineEventHandler } from "h3"; export default defineEventHandler(() => 1);
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineCachedEventHandler(() => 1);
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler({ handler: () => 1 });
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler(run);
+agrees | /api/clean << server/api/clean.ts: const run = () => 1; export default defineEventHandler(run);
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler(() => 1, 2);
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default () => 1;
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export const a = 1;
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts ++ server/utils/a.ts: export const defineEventHandler = wrap;
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ server/utils/run.ts: export const run = (r) => r.method;
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ shared/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ app/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ components/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ composables/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ pages/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ plugins/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ stores/run.ts: export const run = (r) => r.method;
+agrees, beside: MayAnswerFirst @ server/middleware/run.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ server/middleware/run.ts: export const run = (r) => r.method;
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ server/api/run.ts: export const run = (r) => r.method;
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ server/routes/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ server/api/run.ts: export default defineEventHandler((event) => event.method);
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ server/api/run.ts: export function run(r) { return r.method; }
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ server/api/run.ts: export async function run(r) { return r.method; }
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => run(event)); ++ server/api/run.ts: const run = (r) => r.method; export { run };
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler((event) => readBody(event)); ++ server/utils/run.ts: export const readBody = (r) => r.method;
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler(event => run(event)); ++ server/utils/run.ts: export const run = (r) => r.method;
+open: MethodNotShown @ server/api/clean.ts:1 | /api/clean << server/api/clean.ts: export default defineEventHandler(({ node }) => run(node)); ++ server/utils/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << server/api/clean.ts: export default defineEventHandler(() => run(1)); ++ server/utils/run.ts: export const run = (r) => r.method;

@@ -1,0 +1,63 @@
+The same for an app of SvelteKit.
+
+agrees | /api/clean << src/routes/api/clean/+server.ts
+agrees | /api/clean << src/routes/api/clean/+server.js
+open: EndingNotShown | /api/clean/ << src/routes/api/clean/+server.ts
+open: NoRoute | /api/clean << src/routes/api/clean/server.ts
+no route @ src/routes/api/clear/+server.ts:1 | /api/clean << src/routes/api/clear/+server.ts
+agrees | /api/clean << src/routes/(jobs)/api/clean/+server.ts
+open: PartNotRead @ src/routes/(jobs/api/clean/+server.ts:1 | /api/clean << src/routes/(jobs/api/clean/+server.ts
+agrees | /api/7 << src/routes/api/[id]/+server.ts
+agrees | /api/7 << src/routes/api/[the-id_1]/+server.ts
+open: PartNotRead @ src/routes/api/[id=int]/+server.ts:1 | /api/7 << src/routes/api/[id=int]/+server.ts
+open: PartNotRead @ src/routes/api/a-[id]/+server.ts:1 | /api/7 << src/routes/api/a-[id]/+server.ts
+open: PartNotRead @ src/routes/api/[]/+server.ts:1 | /api/7 << src/routes/api/[]/+server.ts
+agrees | /api << src/routes/api/[[id]]/+server.ts
+agrees | /api/7 << src/routes/api/[[id]]/+server.ts
+no route @ src/routes/api/[[id]]/+server.ts:1 | /api/7/8 << src/routes/api/[[id]]/+server.ts
+open: PartNotRead @ src/routes/api/[[]]/+server.ts:1 | /api << src/routes/api/[[]]/+server.ts
+open: OnlyCatchAll @ src/routes/api/[...rest]/+server.ts:1 | /api/7/8 << src/routes/api/[...rest]/+server.ts
+open: OnlyCatchAll @ src/routes/api/[...rest]/+server.ts:1 | /api << src/routes/api/[...rest]/+server.ts
+open: PartNotRead @ src/routes/api/_a/+server.ts:1 | /api/_a << src/routes/api/_a/+server.ts
+agrees | /shop << src/routes/shop/+page.svelte
+agrees | /shop << src/routes/shop/+page@.svelte
+open: NoRoute | /shop << src/routes/shop/+page.server.ts
+open: NoRoute | /shop << src/routes/shop/+layout.svelte
+open: NoRoute | /shop << src/routes/shop/page.svelte
+open: NoRoute | /shop << src/routes/shop/+error.svelte
+agrees | / << src/routes/+page.svelte
+agrees, beside: PageAnswersToo @ src/routes/shop/+page.svelte:1 | /shop << src/routes/shop/+page.svelte ++ src/routes/shop/+server.ts
+only a page @ src/routes/shop/+server.ts:1 | /shop << src/routes/shop/+page.svelte ++ src/routes/shop/+server.ts: export const POST = () => 1;
+open: MethodNotShown @ src/routes/shop/+page.svelte:1 | POST /shop << src/routes/shop/+page.svelte
+agrees | /list.xml << static/list.xml
+no route @ static/list.html:1 | /list << static/list.html
+takes only POST @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: export const POST = () => 1;
+agrees | /api/clean << src/routes/api/clean/+server.ts: export const POST = () => 1; export const fallback = () => 1;
+open: MethodNotShown @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: export const fallback = ({ request }) => go(request.method);
+agrees | /api/clean << src/routes/api/clean/+server.ts: export { GET } from "./x";
+open: MethodNotShown @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: export * from "./x";
+open: MethodNotShown @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: export const get = () => 1;
+open: MethodNotShown @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: export const GET = ( { [
+open: MadeInBuild @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: export const prerender = true; export const GET = () => 1;
+agrees | /api/clean << src/routes/api/clean/+server.ts: export const prerender = false; export const GET = () => 1;
+open: EndingNotShown | /api/clean << src/routes/api/clean/+server.ts: export const trailingSlash = "always"; export const GET = () => 1;
+agrees, beside: MayAnswerFirst @ src/hooks.server.ts:1 | /api/clean << src/routes/api/clean/+server.ts ++ src/hooks.server.ts: export const handle = ({ event, resolve }) => resolve(event);
+open: PartNotRead @ src/hooks.server.ts:1 | /api/clear << src/routes/api/clean/+server.ts ++ src/hooks.server.ts: export const handle = ({ event, resolve }) => resolve(event);
+agrees, beside: MayAnswerFirst @ src/hooks.server/index.ts:1 | /api/clean << src/routes/api/clean/+server.ts ++ src/hooks.server/index.ts: export const handle = ({ event, resolve }) => resolve(event);
+open: FrameworkNotRead @ src/hooks.ts:1 | /api/clear << src/routes/api/clean/+server.ts ++ src/hooks.ts: export const reroute = ({ url }) => "/api/clean";
+no route @ src/routes/api/clean/+server.ts:1 | /api/clear << src/routes/api/clean/+server.ts ++ src/hooks.ts: export const transport = {};
+no route @ src/routes/api/clean/+server.ts:1 | /api/clear << src/routes/api/clean/+server.ts ++ src/lib/a.ts: export const reroute = 1;
+open: FrameworkNotRead @ svelte.config.js:1 | /api/clean << src/routes/api/clean/+server.ts ++ svelte.config.js: export default { kit: { paths: { base: "/shop" } } };
+open: FrameworkNotRead @ svelte.config.js:1 | /api/clean << src/routes/api/clean/+server.ts ++ svelte.config.js: export default { kit: { files: { routes: "app" } } };
+agrees | /api/clean << src/routes/api/clean/+server.ts ++ svelte.config.js: export default { kit: {} };
+no route @ src/routes/api/clean/+server.ts:1 | /api/clear << src/routes/api/clean/+server.ts ++ src/lib/paths.ts: export const paths = 1;
+open: OtherServer @ src/routes/api/clean/+server.ts:1 | /api/clear << src/routes/api/clean/+server.ts ++ server.js: import express from "express"; express().get("/x", run);
+open: OtherServer @ api/other.ts:1 | /api/clear << src/routes/api/clean/+server.ts ++ api/other.ts
+open: MethodNotShown @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: import { run } from "$lib/run"; export const fallback = ({ request }) => run(request); ++ src/lib/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << src/routes/api/clean/+server.ts: import { run } from "$lib/run"; export const fallback = ({ request }) => run(request); ++ src/lib/run.txt: export const run = (r) => r.method;
+agrees | /api/clean << src/routes/api/clean/+server.ts: import { run } from "$lib/run"; export const fallback = ({ request }) => run(request); ++ src/routes/shop/+page.server.ts: export const run = (r) => r.method;
+open: MethodNotShown @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: import { run } from "$lib/run"; export const fallback = ({ request }) => run(request); ++ src/routes/shop/run.ts: export const run = (r) => r.method;
+open: MethodNotShown @ src/routes/api/clean/+server.ts:1 | /api/clean << src/routes/api/clean/+server.ts: import { run } from "$lib/run"; export const fallback = ({ request }) => run(request); ++ web/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << src/routes/api/clean/+server.ts: import { run } from "$lib/run"; export const fallback = ({ request }) => run(request); ++ tests/run.ts: export const run = (r) => r.method;
+agrees | /api/clean << src/routes/api/clean/+server.ts: import { run } from "$lib/run"; export const fallback = ({ request }) => run(request); ++ src/lib/run.ts: export const run = (r) => 1;
+agrees | /api/clean << src/routes/api/clean/+server.ts: import { run } from "$lib/run"; export const fallback = ({ request }) => run(request); ++ web/package.json: {} ++ web/run.ts: export const run = (r) => r.method;

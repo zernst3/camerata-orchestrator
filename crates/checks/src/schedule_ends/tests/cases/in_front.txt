@@ -1,0 +1,51 @@
+`/address << middleware.ts` of an app of Next.js that answers `GET /api/clean`. `may answer first`: the code gets the
+address, and it does more than hand it on.
+
+agrees | /api/clean << export function middleware() {}
+agrees | /api/clean << import { NextResponse } from "next/server"; export function middleware() { return NextResponse.next(); }
+agrees | /api/clean << import { NextResponse as R } from "next/server"; export function middleware() { return R.next(); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import { NextResponse } from "next/server"; export function middleware() { return NextResponse.redirect("/x"); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import { NextResponse as R } from "next/server"; export function middleware() { return R.json({}); }
+agrees | /api/clean << import { NextResponse } from "next/server"; const R = NextResponse; export function middleware() { return R.next(); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import { NextResponse } from "next/server"; let R = NextResponse; export function middleware() { return R.next(); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import { NextResponse } from "next/server"; const { json } = NextResponse; export function middleware() { return json({}); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import { NextResponse } from "next/server"; export function middleware() { return new NextResponse("no"); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import { NextResponse } from "next/server"; export function middleware() { return go(NextResponse); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import { NextResponse } from "next/server"; export function middleware() { return go({ NextResponse }); }
+agrees | /api/clean << import * as server from "next/server"; export function middleware() { return server.NextResponse.next(); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import * as server from "next/server"; export function middleware() { return server.NextResponse.json({}); }
+agrees | /api/clean << import type { NextRequest } from "next/server"; export function middleware(request: NextRequest) {}
+agrees | /api/clean << import { type NextRequest } from "next/server"; export function middleware(request: NextRequest) {}
+agrees | /api/clean << import type { User } from "./user"; export function middleware() {}
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return Response.json({}); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return globalThis.Response.json({}); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return self.Response.json({}); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return fetch("/x"); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << import { check } from "./check"; export function middleware() { check(); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export { middleware } from "./check";
+agrees | /api/clean << const { NextResponse } = require("next/server"); export function middleware() { return NextResponse.next(); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << const check = require("./check"); export function middleware() {}
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export async function middleware() { await import("./check"); }
+agrees | /api/clean << export async function middleware() { await import("next/server"); }
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware( { [
+open: MayBeRewritten @ middleware.ts:1 | /api/clear << export function middleware() { return new Response("no"); }
+no route @ app/api/clean/route.ts:1 | /api/clear << export function middleware() {}
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: "/api/clean" };
+agrees | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: "/shop" };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/shop", "/api/:path*"] };
+agrees | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/shop", "/cart"] };
+agrees | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: [{ source: "/shop" }] };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: [{ source: "/api/clean" }] };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: [{ regexp: "/shop" }] };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: paths };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/shop", ...paths] };
+agrees | /api/clean << export function middleware() { return new Response("no"); } const paths = ["/shop"]; export const config = { matcher: paths };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { runtime: "nodejs" };
+agrees | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/((?!api|_next/static).*)"] };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/((?!apis|_next/static).*)"] };
+agrees | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/((?!api/clean).*)"] };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/((?!.*\\..*).*)"] };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/((?!|shop).*)"] };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/((?!(api|shop)).*)"] };
+agrees, beside: MayAnswerFirst @ middleware.ts:1 | /api/clean << export function middleware() { return new Response("no"); } export const config = { matcher: ["/((?!shop).*)", "/api/clean"] };

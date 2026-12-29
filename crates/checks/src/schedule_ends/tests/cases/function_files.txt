@@ -1,0 +1,31 @@
+The same for functions of Vercel without a framework.
+
+agrees | /api/clean << api/clean.ts
+agrees | /api/clean << api/clean.js
+agrees | /api/clean << api/clean/index.ts
+no route @ api/clear.ts:1 | /api/clean << api/clean.d.ts ++ api/clear.ts
+open: OtherServer @ api/clean.py:1 | /api/clean << api/clean.py ++ api/clear.ts
+open: OtherServer @ api/clean.go:1 | /api/clean << api/clean.go ++ api/clear.ts
+no route @ api/clean.ts:1 | /api/clear << api/clean.ts
+open: PartNotRead @ vercel.json:1 | /clean << api/clean.ts
+agrees | /api/7 << api/[id].ts
+agrees | /api/jobs/7 << api/jobs/[id].ts
+open: PartNotRead @ api/jobs/[...all].ts:1 | /api/jobs/7/8 << api/jobs/[...all].ts
+open: NoRoute | /api/other/7 << api/jobs/[...all].ts
+open: PartNotRead @ api/jobs/a-[id].ts:1 | /api/jobs/7 << api/jobs/a-[id].ts
+open: PartNotRead @ api/_clean.ts:1 | /api/_clean << api/_clean.ts
+open: NoServer | /api/clean << api/clean.test.ts
+open: NoServer | /api/clean << src/api/clean.ts
+open: PartNotRead @ package.json:1 | /api/clear << api/clean.ts ++ package.json: { "scripts": { "build": "vite build" } }
+no route @ api/clean.ts:1 | /api/clear << api/clean.ts ++ package.json: { "scripts": { "test": "vitest" } }
+open: PartNotRead @ package.json:1 | /api/clear << api/clean.ts ++ package.json: { "scripts":
+open: PartNotRead @ vercel.json:1 | /clear << api/clean.ts ++ package.json: { "scripts": { "test": "vitest" } }
+agrees | /api/clean << api/clean.ts: export const GET = () => 1;
+takes only POST @ api/clean.ts:1 | /api/clean << api/clean.ts: export const POST = () => 1;
+takes only POST @ api/clean.ts:1 | /api/clean << api/clean.ts: export default function h(req, res) { if (req.method !== "POST") return res.status(405).end(); res.json({}); }
+agrees | /api/clean << api/clean.ts: export default function h(req, res) { if (req.method !== "GET") return res.status(405).end(); res.json({}); }
+open: MethodNotShown @ api/clean.ts:1 | /api/clean << api/clean.ts: export default run;
+open: MethodNotShown @ api/clean.ts:1 | /api/clean << api/clean.ts: export default { fetch: () => 1 };
+open: MethodNotShown @ api/clean.ts:1 | /api/clean << api/clean.ts: export const a = 1;
+agrees | /api/clean << api/clean.ts: module.exports = (req, res) => res.json({});
+open: MethodNotShown @ api/clean.ts:1 | /api/clean << api/clean.ts: export default ( { [
