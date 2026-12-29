@@ -169,3 +169,26 @@ that this is not yet enough: 0 of 8 for certain, 4 of them without a word. The c
 **Smaller:** a lone `&` in the text of a page (`<h2>Notes & tasks</h2>`) and `import('./x').T['id']` in a type make the reader
 call the file partly unreadable. Both are valid. 14 of 84 apps with pages have the first one, one of them in 50 files. The
 certain reports survive it, but the coverage line fills up with files that were read well.
+
+### A third set of apps at `6a190bbb5909a0717c35eeba784ead1de8ef0e25`
+
+Four more apps with tools and three with stored data, not used before. The expected answers were written down before the first run. This is still no verdict, there is no marker yet.
+
+| | Planted | Reported for certain | Can't tell | Passed over | False reports on look-alikes | Can't tell on the unchanged apps |
+|---|---|---|---|---|---|---|
+| AI tools | 16 | 3 | 13 | 0 | 0 of 9 | 0, 18, 0, 0 |
+| Stored data | 7 | 5 | 2 | 0 | 2 of 6 | 0, 0, 0 |
+
+No false report on the seven unchanged apps. Of the 13 tool faults under "can't tell", 10 are in the two apps where none of the planted tools is compared. There only one line says that the tools given through the package are not read. The slowest app took 3.2 seconds in a debug build.
+
+What works: tools registered with a schema and a function are compared well, also when the schema is in another file. All three faults there are certain, and all 13 tools of that app agree unchanged.
+
+Causes, checked again on small made-up code:
+
+1. **The low level server of the official MCP package isn't read.** The app gives its list of tools to `setRequestHandler(ListToolsRequestSchema, ...)` and runs them in `setRequestHandler(CallToolRequestSchema, ...)`, with a `switch` or a chain of `if` on the name. The chain is often in a function of its own that the handler calls. Neither end is found, even when both are in one file. This is the largest cause in this set, 10 of 16.
+2. **A second description of the same tool makes the whole tool "can't tell".** An app registers a tool with a schema, and describes it once more in the form of the model's own package, then passes the call on. With the registration alone, the fault is reported for certain. With the second description beside it, the same fault is "can't tell", and so is a tool where all three agree. The reason given is not true either: "code runs for every name that is not asked for". The function belongs to one registered name. Each description can be held against the schema of the registered tool, and that schema against the function.
+3. **A typed template call is taken for damage.** ``sql<Row[]>`select ...` `` is ordinary TypeScript, and common with database packages. The file is then listed under "a part of the file could not be read". One app has 13 such places. As one unreadable file can turn a certain report into "can't tell", this costs reports elsewhere. It joins the lone `&` in the text of a page and `import('./x').T['id']`.
+4. **Both false reports on stored data have causes already named above.** Two keys with no likeness are taken for a pair because they are in one file, one only read and the other only written. And an older field that is still accepted is paired with a new field that nobody reads.
+5. **The two stored faults that aren't certain** are a key with a changing part, noted on one end only, and a key in an app with one large file that isn't read.
+
+Later: with the model's own package, the coverage line says its tools are not read, although their descriptions were read.
