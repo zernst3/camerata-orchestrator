@@ -5,7 +5,8 @@
 use super::text_per_place::{at, switched, with_places};
 use super::*;
 use crate::ai_audit::agent_finder::reply::{
-    FINDER_PLACE_CAPTURE, FINDER_SURE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
+    FINDER_FIX_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PLACE_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    FINDER_SURE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
 };
 use crate::ai_audit::carried_severity::settle_kept_rows;
 use crate::ai_audit::finding_headline;
@@ -309,20 +310,216 @@ async fn an_entry_for_the_main_place_counts_for_the_main_place_alone() {
     }
 }
 
-/// An entry that repeats the main place in other words changes no row; the operator reads it.
+/// Of two entries that are rated alike both texts are in the report, also at the line of the problem.
 #[tokio::test]
-async fn a_second_text_that_is_as_severe_goes_to_the_operators_notes() {
-    let main = main_at(2, "medium", "`a` saves a room", "It saves all.");
-    let again = json!({"path": APP, "line": 2, "title": "Rooms are saved as they come"});
-    let twice = |title: &str| json!({"path": APP, "line": 12, "title": title});
-    let places = json!([again, twice("`b` logs a bill"), twice("`b` logs a name")]);
-    let (rows, notes) = found(with_places(main, places), &[2, 12], true).await;
-    let row = at(&rows, APP, 2);
-    assert_eq!(finding_headline(row), "`a` saves a room");
-    assert_eq!(finding_headline(at(&rows, APP, 12)), "`b` logs a bill");
-    for text in ["Rooms are saved as they come", "`b` logs a name"] {
-        assert!(!rows.iter().any(|f| f.detail.contains(text)));
-        assert!(notes.iter().any(|n| n.contains(text)), "{notes:?}");
+async fn two_texts_that_are_rated_alike_are_both_in_the_report() {
+    let main = || main_at(2, "medium", "`a` saves a room", "It saves all.");
+    let entry = |line: usize, title: &str| json!({"path": APP, "line": line, "title": title});
+    let (calm, grave) = ("`a` saves a room", "`b` runs without authentication");
+    let of_a_problem = |places: Value| with_places(main(), places);
+    for (line, places) in [
+        (12, json!([entry(12, calm), entry(12, grave)])),
+        (12, json!([entry(12, grave), entry(12, calm)])),
+        (2, json!([entry(2, grave)])),
+        (99, json!([entry(99, calm), entry(99, grave)])),
+        (99, json!([entry(99, grave), entry(99, calm)])),
+    ] {
+        for rows in reported(of_a_problem(places.clone()), &[2, 12], true).await {
+            let row = at(&rows, APP, line);
+            let texts = row.detail.contains(calm) && row.detail.contains(grave);
+            assert!(texts, "{places}: {}", row.detail);
+            // A place that isn't in the file is held for a person, and its words rate nothing.
+            let severity = if line == 99 { "medium" } else { "high" };
+            assert_eq!(row.severity, severity, "{places}");
+        }
+    }
+    // A text that is there already isn't written again.
+    let places = json!([
+        entry(12, calm),
+        entry(12, grave),
+        entry(12, "`A` saves  a room")
+    ]);
+    let [rows, _] = reported(of_a_problem(places), &[2, 12], true).await;
+    let detail = at(&rows, APP, 12).detail.to_lowercase();
+    assert_eq!(detail.matches("saves").count(), 1, "{detail}");
+
+    // One entry only rates the place and the other one only writes about it.
+    let main = main_at(2, "low", grave, "As it is.");
+    let rates = json!({"path": APP, "line": 12, "severity": "medium"});
+    let writes = entry(12, "`d` might be fine");
+    for places in [json!([rates, writes]), json!([writes, rates])] {
+        for rows in reported(with_places(main.clone(), places), &[2, 12], true).await {
+            assert_eq!(at(&rows, APP, 12).severity, "high");
+        }
+    }
+}
+
+/// The counter-check over pairs of entries, for a further place, the line of the problem and a line that is
+/// not in the file: together they are never rated lower than one of them alone, and both texts are there. Only a
+/// doubt keeps a row from being raised for its words, and that row waits for a person.
+#[tokio::test]
+async fn two_entries_for_a_place_say_and_rate_no_less_than_each_alone() {
+    let entries = [
+        json!({}),
+        json!({"severity": "medium"}),
+        json!({"title": "`b` runs without authentication"}),
+        json!({"title": "`d` might be fine"}),
+        json!({"title": "`c` logs a password", "severity": "critical"}),
+        json!({"title": "`next` is an open redirect", "severity": "low"}),
+        json!({"title": "`e` saves a name", "sure": "unsure", "unsure_why": "The form may check it."}),
+        json!({"title": "`f` might log a bill", "severity": "high", "sure": "yes"}),
+    ];
+    let unsure = {
+        let mut one = main_at(2, "medium", "`a` saves a room", "As it is.");
+        one["sure"] = json!("unsure");
+        one
+    };
+    let mains = [
+        main_at(2, "medium", "`a` saves a room", "As it is."),
+        main_at(2, "low", "`g` runs without authentication", "As it is."),
+        unsure,
+    ];
+    let rank = |f: &Finding| camerata_rules::severity_bounds::severity_rank(&f.severity);
+    for (main, line) in mains.iter().flat_map(|m| [2, 12, 99].map(|line| (m, line))) {
+        let row_of = |which: Vec<usize>| {
+            let mut places = vec![json!({"path": APP, "line": 20, "title": "`h` saves a desk"})];
+            for i in which {
+                let mut entry = entries[i].clone();
+                entry["path"] = json!(APP);
+                entry["line"] = json!(line);
+                places.push(entry);
+            }
+            let one = with_places(main.clone(), json!(places));
+            async move {
+                let [_, kept] = reported(one, &[2, 12, 20], true).await;
+                at(&kept, APP, line).clone()
+            }
+        };
+        let mut alone = Vec::new();
+        for i in 0..entries.len() {
+            alone.push(row_of(vec![i]).await);
+        }
+        for (i, j) in (0..entries.len()).flat_map(|i| (0..entries.len()).map(move |j| (i, j))) {
+            let both = row_of(vec![i, j]).await;
+            for one in [i, j] {
+                let case = format!(
+                    "{} at {line}: {} and {}",
+                    main["title"], entries[i], entries[j]
+                );
+                if let Some(title) = entries[one]["title"].as_str() {
+                    assert!(both.detail.contains(title), "{case}: {}", both.detail);
+                }
+                let of_one = &alone[one];
+                assert!(both.needs_review || !of_one.needs_review, "{case}");
+                if !both.needs_review || of_one.needs_review {
+                    assert!(rank(&both) <= rank(of_one), "{case}: {}", both.severity);
+                }
+            }
+        }
+    }
+}
+
+/// The line that is written for the problem is off by one, and an entry names the real line there.
+#[tokio::test]
+async fn an_entry_for_the_line_that_the_problem_only_seems_to_stand_at_has_its_own_row() {
+    let mut main = main_at(3, "medium", "`a` saves a room", "It saves all.");
+    main["code"] = json!(SAVE);
+    let entry = json!({"path": APP, "line": 3, "title": WIPES, "severity": "critical"});
+    for rows in reported(with_places(main.clone(), json!([entry])), &[2], true).await {
+        let told: Vec<_> = (rows.iter())
+            .map(|f| (f.line, finding_headline(f), f.severity.as_str()))
+            .collect();
+        let of_the_problem = (2, "`a` saves a room".to_string(), "medium");
+        assert_eq!(told, [of_the_problem, (3, WIPES.to_string(), "critical")]);
+        let is_marked = |f: &Finding| f.captures[FINDER_PLACE_CAPTURE] == f.line.to_string();
+        assert!(rows.iter().all(is_marked), "{rows:#?}");
+    }
+    // An entry for the line of the quote is about the problem's own place.
+    let entry = json!({"path": APP, "line": 2, "title": WIPES, "severity": "critical"});
+    for rows in reported(with_places(main, json!([entry])), &[2], true).await {
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        let row = at(&rows, APP, 2);
+        assert_eq!(row.severity, "critical");
+        assert!(row.detail.contains("saves a room"), "{}", row.detail);
+    }
+}
+
+/// The severity of a place that can't be found stays within the limits of the rule.
+#[tokio::test]
+async fn a_place_that_cannot_be_checked_keeps_to_the_limits_of_its_rule() {
+    let place = json!({"path": APP, "line": 99, "title": WIPES, "severity": "critical"});
+    let one = with_places(
+        main_at(2, "medium", "`a` saves a room", "It saves all."),
+        json!([place]),
+    );
+    for (limit, severity) in [(None, "critical"), (Some("medium"), "medium")] {
+        let mut corpus = camerata_rules::RuleSet::default();
+        let mut rule = camerata_rules::bare_rule("ARCH-ONE-1", "universal");
+        rule.max_severity = limit.map(str::to_string);
+        corpus.push(rule);
+        let cited = json!({"n": 1, "rule": "ARCH-ONE-1", "severity": "medium"});
+        let answer = json!({"rule": "ARCH-ONE-1", "answer": "problems", "problems": [1]});
+        let script = full_script(&[(APP, 24)], vec![one.clone()], vec![cited], vec![answer]);
+        let rules = [AuditRule::new("ARCH-ONE-1", "Keep one thing in one place.")];
+        let agent = ScriptedAgent::new(script);
+        let (rows, ..) = run_with(&agent, &files(&[2]), &rules, &corpus, &switched(true)).await;
+        assert_eq!(at(&rows, APP, 99).severity, severity, "{rows:#?}");
+    }
+}
+
+/// Two rows that say the same become one. It keeps what was noted for itself, and takes a note of the other
+/// one only when it has none.
+#[test]
+fn a_joined_row_has_its_own_note_first_and_else_that_of_the_row_it_took_in() {
+    let row = |line: usize, key: &str, note: Option<&str>| {
+        let mut row = Finding {
+            path: APP.to_string(),
+            line,
+            rule_id: "ARCH-ONE-1".to_string(),
+            severity: "medium".to_string(),
+            snippet: SAVE.to_string(),
+            detail: "`a` saves a room: It saves all.".to_string(),
+            needs_review: true,
+            located: true,
+            ..Finding::default()
+        };
+        for (key, value) in [
+            (FINDER_PLACE_CAPTURE, Some(line.to_string())),
+            (FINDER_PIECE_CAPTURE, Some("part".to_string())),
+            (FINDER_PROBLEM_CAPTURE, Some("1".to_string())),
+            (FINDER_SURE_CAPTURE, Some("unsure".to_string())),
+            (key, note.map(str::to_string)),
+        ] {
+            if let Some(value) = value {
+                row.captures.insert(key.to_string(), value);
+            }
+        }
+        row
+    };
+    let of_line = |line: usize| ["Of the first place.", "Of the second place."][line / 9];
+    // The merge holds the first kind of note aside, and the collapse moves the second kind.
+    for key in [FINDER_FIX_CAPTURE, FINDER_UNSURE_WHY_CAPTURE] {
+        for (six, nine) in [(true, true), (true, false), (false, true)] {
+            // The more severe row is the one that stays, also when it comes second.
+            for stays in [6, 9] {
+                let note = |line: usize, has: bool| has.then(|| of_line(line));
+                let mut both = vec![row(6, key, note(6, six)), row(9, key, note(9, nine))];
+                both.iter_mut()
+                    .filter(|f| f.line == stays)
+                    .for_each(|f| f.severity = "high".into());
+                let merged = merged_as_in_an_inspection(both, &files(&[6, 9]));
+                assert_eq!(merged.len(), 1, "{merged:#?}");
+                assert_eq!(merged[0].line, stays);
+                let from = match (six, nine) {
+                    (true, true) => stays,
+                    (true, false) => 6,
+                    _ => 9,
+                };
+                let case = format!("{key}: {six} {nine} {stays}");
+                let told = merged[0].captures.get(key).map(String::as_str);
+                assert_eq!(told, Some(of_line(from)), "{case}");
+            }
+        }
     }
 }
 
@@ -411,7 +608,7 @@ fn a_certain_place_stays_held_by_its_rule_and_has_its_own_rating() {
             row.captures.insert(key.to_string(), value.to_string());
         }
         let choices = choices.into_iter().map(str::to_string).collect();
-        write_on(&mut row, &p, &own, &mut OwnTexts::new(choices));
+        write_on(&mut row, &p, &own, &mut OwnTexts::new(choices, &[]));
         assert_eq!(row.needs_review, held);
         assert_eq!(why_unsure(&row), if held { hold } else { "" });
         assert_eq!(row.captures[FINDER_SURE_CAPTURE], "yes");

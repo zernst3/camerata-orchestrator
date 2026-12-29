@@ -61,8 +61,11 @@ pub struct PlaceText {
     /// Whether the agent is sure at this place. `None` takes the problem's.
     pub sure: Option<bool>,
     pub unsure_why: String,
-    /// What a less severe entry says of the same place, behind `what` in the row.
-    pub beside: String,
+    /// The titles and texts of other entries for the same place, behind `what` in the row.
+    pub beside: Vec<(String, String)>,
+    /// One of the entries that this one was joined from ([`join`]) says or rates nothing itself, so it
+    /// stands for the problem.
+    pub like_the_problem: bool,
 }
 
 impl PlaceText {
@@ -89,7 +92,7 @@ impl PlaceText {
                 .get("sure")
                 .and_then(|v| super::reply::read_sure(v).ok()),
             unsure_why: said(text("unsure_why")).to_string(),
-            beside: String::new(),
+            ..Self::default()
         };
         (own != Self::default()).then_some(own)
     }
@@ -98,9 +101,40 @@ impl PlaceText {
         !self.title.is_empty()
     }
 
-    /// Whether `other` has the title and the text of this one, but for spaces and case.
-    fn says_the_same(&self, other: &Self) -> bool {
-        same_words(&self.title, &other.title) && same_words(&self.what, &other.what)
+    /// Whether the place, or one entry for it, has no text or no severity of its own. The row then ends no
+    /// lower than it would with the text of the problem.
+    pub(super) fn is_like_the_problem(&self) -> bool {
+        self.like_the_problem || !self.has_text() || self.severity.is_none()
+    }
+
+    /// Every title and text for this place, the leading one first.
+    fn texts(&self) -> Vec<(String, String)> {
+        let own = (self.title.clone(), self.what.clone());
+        let own = Some(own).filter(|_| self.has_text());
+        own.into_iter().chain(self.beside.iter().cloned()).collect()
+    }
+
+    /// The text behind the title: its own, then the other entries.
+    pub(super) fn whole_text(&self) -> String {
+        let mut whole = self.what.clone();
+        for (title, what) in &self.beside {
+            if !whole.is_empty() && !whole.ends_with(['.', '!', '?']) {
+                whole.push('.');
+            }
+            whole = format!("{whole} {title}. {what}").trim().to_string();
+        }
+        whole
+    }
+
+    /// This place with each of its texts alone.
+    pub(super) fn one_by_one(&self) -> Vec<Self> {
+        let alone = |(title, what)| Self {
+            title,
+            what,
+            beside: Vec::new(),
+            ..self.clone()
+        };
+        self.texts().into_iter().map(alone).collect()
     }
 }
 
@@ -110,18 +144,13 @@ fn same_words(a: &str, b: &str) -> bool {
     words(a).eq_ignore_ascii_case(&words(b))
 }
 
-/// Two statements about one place of `p` as one. The more severe one counts and gives the text, and
-/// the text of the other one comes behind it. A doubt of either stays. A statement that names no
-/// severity or no doubt stands for what the problem has. The second value is a text that got no
-/// place: both name the same severity, so they are taken for one statement written twice.
-pub(super) fn join(
-    first: PlaceText,
-    second: PlaceText,
-    p: &Problem,
-) -> (PlaceText, Option<String>) {
+/// Two statements about one place of `p` as one. The more severe one counts, or the first one when they
+/// are rated alike, and gives the title. The text of the other one comes behind it. A doubt of either
+/// stays. A statement that names no severity or no doubt stands for what the problem has.
+pub(super) fn join(first: PlaceText, second: PlaceText, p: &Problem) -> PlaceText {
     let rank = |one: &PlaceText| severity_rank(one.severity.as_deref().unwrap_or(&p.severity));
-    let is_as_severe = rank(&first) == rank(&second);
-    let (mut lead, mut other) = if rank(&second) < rank(&first) {
+    let like_the_problem = first.is_like_the_problem() || second.is_like_the_problem();
+    let (mut lead, other) = if rank(&second) < rank(&first) {
         (second, first)
     } else {
         (first, second)
@@ -141,39 +170,26 @@ pub(super) fn join(
         [a, b] if !same_words(a, b) => (Some(false), format!("{a} {b}").trim().to_string()),
         [a, ..] => (Some(false), (*a).to_string()),
     };
-    let mut without_a_place = None;
-    if !lead.has_text() {
-        lead.title = std::mem::take(&mut other.title);
-        lead.what = std::mem::take(&mut other.what);
-    } else if other.has_text() && !lead.says_the_same(&other) {
-        let text = format!("{}. {}", other.title, other.what);
-        if is_as_severe {
-            without_a_place = Some(text.trim().to_string());
-        } else {
-            lead.beside = format!("{} {}", lead.beside, text.trim());
+    let mut texts = other.texts();
+    if !lead.has_text() && !texts.is_empty() {
+        (lead.title, lead.what) = texts.remove(0);
+    }
+    for text in texts {
+        let is_there = |(title, what): &(String, String)| {
+            same_words(title, &text.0) && same_words(what, &text.1)
+        };
+        if !lead.texts().iter().any(is_there) {
+            lead.beside.push(text);
         }
     }
-    lead.beside = format!("{} {}", lead.beside, other.beside)
-        .trim()
-        .to_string();
-    (lead, without_a_place)
-}
-
-/// The note on a text that [`join`] found no place for.
-pub(super) fn written_twice(n: u32, path: &str, line: usize, text: &str) -> String {
-    let text = lead_text(text);
-    format!("problem {n}: {path}:{line} was written about twice, so this text is not in the report: {text}")
+    lead.like_the_problem = like_the_problem;
+    lead
 }
 
 /// Add `place` to the places of `p`. A place that is listed already is not added again, and what
 /// both entries say of it is joined. An entry without a line names no place, so it is only the same
 /// as one that says the same.
-pub(super) fn add_place(
-    p: &mut Problem,
-    mut place: ProblemPlace,
-    with_texts: bool,
-    notes: &mut Vec<String>,
-) {
+pub(super) fn add_place(p: &mut Problem, mut place: ProblemPlace, with_texts: bool) {
     let is_here = |q: &ProblemPlace| {
         let same_lines = if !with_texts {
             q.end_line == place.end_line
@@ -189,11 +205,13 @@ pub(super) fn add_place(
     if !with_texts {
         return;
     }
-    let first = p.places[at].own.take().unwrap_or_default();
-    let second = place.own.take().unwrap_or_default();
-    let (own, left) = join(first, second, p);
-    notes.extend(left.map(|text| written_twice(p.n, &place.path, place.line, &text)));
-    p.places[at].own = (own != PlaceText::default()).then_some(own);
+    p.places[at].own = match (p.places[at].own.take(), place.own.take()) {
+        (None, None) => None,
+        (first, second) => {
+            let (first, second) = (first.unwrap_or_default(), second.unwrap_or_default());
+            Some(join(first, second, p))
+        }
+    };
 }
 
 /// The lead that `place` of `p` becomes, which lies outside the agent's part.

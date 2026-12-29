@@ -748,7 +748,7 @@ pub(super) fn parse_outputs_asked(
                     let listed = parse_problem_places(item, p.n, with_texts, &mut out.notes);
                     for place in listed {
                         if in_piece.contains(&place.path) {
-                            place_texts::add_place(&mut p, place, with_texts, &mut out.notes);
+                            place_texts::add_place(&mut p, place, with_texts);
                         } else {
                             // A place outside the part is a lead, as a problem whose own path is
                             // outside the part is.

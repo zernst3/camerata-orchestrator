@@ -1230,6 +1230,7 @@ fn places_as_rows(
         .map(|(p, t)| (p.as_str(), t.lines().collect()))
         .collect();
     let aligned = findings.len() == problems.len();
+    let quoted = texts.at_the_quote(findings, problems);
     for (i, p) in problems.iter().enumerate() {
         let severity = if aligned && !p.places.is_empty() {
             crate::severity_bounds::bounded_severity(&findings[i], Some(corpus))
@@ -1247,7 +1248,7 @@ fn places_as_rows(
                 None
             };
             match checked {
-                Some((path, line, _)) if (&path, line) == (&findings[i].path, findings[i].line) => {
+                Some((path, line, _)) if (&path, line) == (&quoted[i].path, quoted[i].line) => {
                     texts.note_main_place(&findings[i], p, place);
                 }
                 Some((path, line, text)) => {
@@ -1256,12 +1257,12 @@ fn places_as_rows(
                     let mut row =
                         crate::review_tree::sibling_row(&findings[i], repo, &path, line, &snippet);
                     if own_texts::has_texts(p) {
-                        own_texts::mark_place(&mut row);
+                        own_texts::mark_place(&mut row, line);
                     }
                     if let Some(own) = &place.own {
                         own_texts::write_on(&mut row, p, own, texts);
                     }
-                    add_sibling(out, &findings[i], row);
+                    add_sibling(out, &quoted[i], row);
                 }
                 None => {
                     let own = place.own.clone().unwrap_or_default();
@@ -1768,7 +1769,10 @@ pub async fn find_repo(
     // `also_locations`; each place is a copy of the problem at its own path, line and snippet,
     // in the same sub-group, so the places share one fix.
     let mut siblings: Vec<Finding> = Vec::new();
-    let mut texts = OwnTexts::new(conv.open_choices.union(&note_only).cloned().collect());
+    let mut texts = OwnTexts::new(
+        conv.open_choices.union(&note_only).cloned().collect(),
+        &model_files,
+    );
     for r in &reports {
         places_as_rows(
             repo,
@@ -1805,10 +1809,6 @@ pub async fn find_repo(
         let mut left_out: Vec<_> = reports.iter().flat_map(|r| r.left_out.clone()).collect();
         left_out.append(&mut joints_left_out);
         extras.notes.extend(counts.notes(repo, &left_out));
-        let notes = std::mem::take(&mut texts.notes).into_iter();
-        extras
-            .notes
-            .extend(notes.map(|note| format!("{repo}: {note}")));
     }
 
     restore_places_no_way_lists(&mut siblings, &conv.records, &conv.open_choices, &note_only);

@@ -79,7 +79,7 @@ fn a_place_keeps_what_is_written_about_it() {
         severity: Some("medium".into()),
         sure: Some(false),
         unsure_why: "The form may check it.".into(),
-        beside: String::new(),
+        ..PlaceText::default()
     };
     assert_eq!(place, Some(expected));
 }
@@ -127,7 +127,32 @@ fn a_place_listed_twice_keeps_the_text_and_the_higher_severity() {
     .unwrap();
     assert_eq!(place.severity.as_deref(), Some("critical"));
     assert_eq!(place.title, "Something else", "the more severe text leads");
-    assert_eq!(place.beside, "Desk numbers.");
+    assert_eq!(place.beside, [("Desk numbers".to_string(), String::new())]);
+}
+
+/// Two doubts about one place, each with its own reason.
+#[test]
+fn a_place_listed_twice_keeps_both_reasons_for_a_doubt() {
+    let entry =
+        |why: &str| json!({"path": "src/desks.rs", "line": 9, "sure": "unsure", "unsure_why": why});
+    for (first, second, why) in [
+        (
+            "The form may check it.",
+            "The queue may check it.",
+            "The form may check it. The queue may check it.",
+        ),
+        (
+            "The form may check it.",
+            "the form  may check it.",
+            "The form may check it.",
+        ),
+        ("", "The queue may check it.", "The queue may check it."),
+    ] {
+        let place = own(json!([entry(first), entry(second)])).unwrap();
+        assert_eq!((place.sure, place.unsure_why.as_str()), (Some(false), why));
+    }
+    // Two entries that say nothing are no word on the place.
+    assert_eq!(own(json!(["src/desks.rs:9", "src/desks.rs:9"])), None);
 }
 
 /// With the switch off a reply is read as if it held none of the new fields.
@@ -156,12 +181,20 @@ fn switched_off_the_new_fields_of_a_reply_are_not_read() {
 fn a_place_outside_the_part_is_a_lead_with_its_own_text() {
     let places = json!([
         {"path": "src/other.rs", "line": 2, "title": "Chairs", "what": "`save_chair` has no check."},
-        {"path": "src/other.rs", "line": 5}
+        {"path": "src/other.rs", "line": 5},
+        {"path": "src/other.rs", "line": 7, "title": "Lamps", "sure": "unsure",
+         "unsure_why": "The form may check them."},
+        {"path": "src/other.rs", "line": 9, "title": "Doors"},
+        {"path": "src/other.rs", "line": 9, "title": "Keys"}
     ]);
     let leads = read(problem(places), true).leads;
     assert_eq!(leads[0].what, "Chairs. `save_chair` has no check.");
     assert!(leads[1].what.starts_with("Room names are not checked."));
     assert!(leads.iter().all(|l| l.severity.as_deref() == Some("high")));
+    let doubt = "Not certain: The form may check them.";
+    assert!(leads[2].what.starts_with("Lamps.") && leads[2].what.ends_with(doubt));
+    // Two entries for one line are two leads, so both texts reach the next step.
+    assert!(leads[3].what.starts_with("Doors.") && leads[4].what.starts_with("Keys."));
 }
 
 #[test]

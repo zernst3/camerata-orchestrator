@@ -89,13 +89,15 @@ When something is written about a place, every row of that problem gets a mark w
 |---|---|
 | Two entries for one line, also with different end lines | One row. The more severe statement counts and its text comes first, the text of the other one follows. If either is unsure, the row is unsure |
 | An entry names no severity or no doubt | It stands for what the problem has |
-| Both are as severe and say it in other words | The first text stays. The operator's notes have the other one |
+| Both are as severe | The first text leads and the other one follows. A text that is there already isn't written again |
 | An entry for the line of the problem itself | The same, for the row of the problem alone. The other places don't change |
 | The line isn't in the file, or is missing | The held row has the severity and the text of the entry. Two entries without a line are two places |
 | The line is written as text (`"12"`) | It is read as the line |
 | The place is outside the agent's part | The hint for the joints step has the severity, the text and the doubt of the entry |
 
-The words of the less severe text never lower the row.
+The row of two entries is never rated lower than the row of either one alone, and it has the texts of both. A doubt is the one exception: an unsure row isn't raised for its words, and it waits for a person.
+
+The line that the agent writes for a problem can be off by a few, and the quote decides. So an entry belongs to the problem's own place when it names the line of the quote. An entry for the line that was only written is another place, with a row of its own.
 
 ## 6. The switch
 
@@ -115,8 +117,8 @@ None of these holds up the work. Until they are answered, the texts stay as they
 
 1. Rows of a rule with several ways say one sentence at every place ("this place does it another way than most of the code"). Should the client read there what the place does? The agent lists these places with a line only, so it would have to write a text for them, too.
 2. When a place has no text of its own, it shows the text of the problem, as today. Should it say instead that the text was written for another place, as a fix does ("Written for src/a.ts:12")? That would be a new sentence for clients.
-3. A place that can't be found in its file is an open question. With the switch on it ends with a new sentence: "The reviewer wrote about it: ...". Is that wording right?
-4. The task for a problem at three places has the headline of one place "and 2 similar problems", because each place has its own headline now. Should it have the headline of the problem?
+3. A place that can't be found in its file is an open question. With the switch on it ends with a new sentence: "The reviewer wrote about it: ...". Is that wording right? The second review would keep it.
+4. The task for a problem at three places has the headline of one place "and 2 similar problems", because each place has its own headline now. Should it have the headline of the problem? The second review says yes: "And 2 similar problems" sounds like three problems where there is one.
 
 ## 8. Known limits
 

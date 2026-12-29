@@ -78,7 +78,7 @@ also when the agent counted fewer places than it listed. All of these have to be
    where its quote stands count, because a written line can be off by a few.
 4. The rule isn't about a danger or a great harm: it has no security mark, no text of its ways speaks of
    an attacker, the engine's finding wouldn't start at critical, its lowest severity isn't high, and it
-   isn't in the list of rules whose fault does great harm (section 7).
+   isn't in the list of rules whose fault does great harm (section 8).
 5. When a problem is cited to the rule, the wrong way stays in use at another place, and stays what the
    app does when it is that. From both the engine works out what a problem at an unlisted place is
    about. Without this the problem could become a difference in style, which is medium at most.
@@ -270,7 +270,7 @@ UI-SIDE-EFFECTS-1, UI-STABLE-LIST-KEYS-1, UI-STALE-RESPONSE-1, UI-STATE-SHAPE-1,
    speak of an attacker and have no mark. This step treats them as if they had it. Other parts of the
    program that ask for the mark don't.
 
-## 7. Rules whose fault does great harm
+## 8. Rules whose fault does great harm
 
 Under some rules a wrong statement would hide a fault that deletes data, takes money twice or lets somebody
 outside take the server down. Their places stay for a person, whatever the agent says. That is how it was
@@ -305,3 +305,25 @@ change that.
   their texts don't say that somebody outside brings it about.
 
 **For the owner:** should these twelve be held, too? And should the list become a mark in the rule files?
+
+**The second review on this:**
+
+- Hold RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1. Its fault is the one of ARCH-NO-BLOCKING-IN-ASYNC-1 and
+  PYTHON-NO-BLOCKING-IO-ASYNC-1, which are held.
+- Hold ARCH-CURRENCY-CONSISTENCY-1. By its own text a customer who should pay 500 yen is charged 50,000.
+- Hold ARCH-STRUCTURED-ERRORS-1 and PYTHON-NO-BARE-EXCEPT-1 as well. Both call a fault high when a payment, an
+  order or what a customer entered is lost for good.
+- Turn the list into a mark in the rule files once the other work on them is done. A new rule is easily
+  forgotten in a list that stands somewhere else.
+
+## 9. Known limits
+
+- **A rescan can tell another story than the inspection before it.** Nobody uses the right way, one place uses the
+  exception, and three places are listed as wrong and all called correct. The inspection has a low row for
+  the exception. A rescan in which no file changed takes that row away and says that the code follows the
+  exception, because the saved record doesn't have the places that were called correct. In the reviewer's
+  tests only such low rows about a difference in style went, 4 times in about 400 answers. No fault went.
+- **Older than this work:** when the agent lists places under a wrong way, writes a count of 0 and counts nothing
+  under the other ways either, all listed places are lost, without any statement. The convention step
+  passes over a rule with a total of 0. A count that is never below the number of listed places, set where
+  the answer is read, would cure it. It is rare but hides faults, so it should get a small piece of its own.

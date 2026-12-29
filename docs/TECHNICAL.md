@@ -9200,7 +9200,8 @@ problems never reads as one cause. Then:
   that names no severity ends no lower than it would with the text of its problem, whatever words its
   own text has, and a higher rating at the citation replaces a lower one written at a place before. Of
   two entries about one place the more severe one counts, also for the main place and for a place that
-  is not in its file, and a doubt stays (`place_texts::join`). Each row of such a problem carries the
+  is not in its file. Both texts are in the row, which ends no lower than either entry alone, and a doubt
+  stays (`place_texts::join`). The main place is where the quote of the problem stands. Each row of such a problem carries the
   line of its place (`finder-place`). By it two places with the same code and different texts stay two
   rows (`are_two_problems`), and the notes that the last merge holds aside go back to their own row
   (`BookkeepingCaptures`). The agent names the places it looked at and left out in `left_out`. They make no row: the operator's notes

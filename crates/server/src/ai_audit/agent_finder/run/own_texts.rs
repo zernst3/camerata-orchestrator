@@ -33,23 +33,24 @@ const RATED_HIGHER: &str = "the problem that this place belongs to is rated high
 
 /// What [`write_on`] needs to know and what it leaves for [`rated_by_words`].
 #[derive(Debug, Default)]
-pub(super) struct OwnTexts {
+pub(super) struct OwnTexts<'a> {
+    /// The files as the agent saw them.
+    files: &'a [(String, String)],
     /// The rules that can hold a problem for a person's decision themselves.
     choices: HashSet<String>,
     /// The texts under which a row may not be rated lower than under its own: the problem's, when
-    /// the place names no severity, and its own without the words of a less severe entry. Each is the
-    /// detail and the snippet, which both rate a row.
+    /// an entry names no severity, and each text alone when several entries are about the place. Each is
+    /// the detail and the snippet, which both rate a row.
     no_lower_than: HashMap<RowKey, Vec<(String, String)>>,
     /// What an entry says of the main place of its problem, by the piece and the number.
     at_the_main_place: HashMap<(String, String), PlaceText>,
-    /// The texts that found no place in the report, for the operator's notes.
-    pub(super) notes: Vec<String>,
 }
 
-impl OwnTexts {
-    pub(super) fn new(choices: HashSet<String>) -> Self {
+impl<'a> OwnTexts<'a> {
+    pub(super) fn new(choices: HashSet<String>, files: &'a [(String, String)]) -> Self {
         Self {
             choices,
+            files,
             ..Self::default()
         }
     }
@@ -74,10 +75,20 @@ impl OwnTexts {
             what: p.what.clone(),
             ..PlaceText::default()
         });
-        let (joined, left) = place_texts::join(std::mem::take(first), own.clone(), p);
-        *first = joined;
-        self.notes
-            .extend(left.map(|text| place_texts::written_twice(p.n, &main.path, main.line, &text)));
+        *first = place_texts::join(std::mem::take(first), own.clone(), p);
+    }
+
+    /// `rows` where their quotes stand. The line that the agent writes for a problem can be off by a few, and
+    /// an entry of its places can name the line that was written: that is another place. Without a word on a
+    /// place nothing changes.
+    pub(super) fn at_the_quote(&self, rows: &[Finding], problems: &[Problem]) -> Vec<Finding> {
+        let mut quoted = rows.to_vec();
+        for (row, p) in quoted.iter_mut().zip(problems) {
+            if has_texts(p) {
+                crate::ai_audit::resolve_finding_lines(std::slice::from_mut(row), self.files);
+            }
+        }
+        quoted
     }
 
     /// The rows of `problems` themselves, once the rows of their places are made.
@@ -85,11 +96,13 @@ impl OwnTexts {
         if rows.len() != problems.len() {
             return;
         }
-        for (row, p) in rows.iter_mut().zip(problems) {
+        let at_the_quote = self.at_the_quote(rows, problems);
+        for ((row, p), quoted) in rows.iter_mut().zip(problems).zip(at_the_quote) {
             if !has_texts(p) {
                 continue;
             }
-            mark_place(row);
+            // The row itself is moved to its quote later on.
+            mark_place(row, quoted.line);
             let key = row_key(row).map(|(piece, number, _)| (piece, number));
             let Some(mut own) = key.and_then(|key| self.at_the_main_place.remove(&key)) else {
                 continue;
@@ -111,17 +124,18 @@ pub(super) fn has_texts(p: &Problem) -> bool {
     p.places.iter().any(|place| place.own.is_some())
 }
 
-/// Mark the row of a place with its line, so no later step takes it for the row of another place
+/// Mark the row of a place with its `line`, so no later step takes it for the row of another place
 /// of its problem.
-pub(super) fn mark_place(row: &mut Finding) {
+pub(super) fn mark_place(row: &mut Finding, line: usize) {
     row.captures
-        .insert(FINDER_PLACE_CAPTURE.to_string(), row.line.to_string());
+        .insert(FINDER_PLACE_CAPTURE.to_string(), line.to_string());
 }
 
 /// The text of the held row of a place that could not be checked, with what the agent wrote about
 /// that place behind the sentence that says so.
 pub(super) fn write_on_held(held: &mut Finding, own: &PlaceText, texts: &mut OwnTexts) {
-    let said = [&own.title, &own.what, &own.beside, &own.unsure_why];
+    let whole = own.whole_text();
+    let said = [&own.title, &whole, &own.unsure_why];
     let sentence = |text: &&String| {
         let ends = text.ends_with(['.', '!', '?']);
         format!("{text}{}", if ends { "" } else { "." })
@@ -153,7 +167,7 @@ fn as_a_problem(repo: &str, p: &Problem, own: &PlaceText) -> Option<Finding> {
     one.places.clear();
     if own.has_text() {
         one.title.clone_from(&own.title);
-        one.what.clone_from(&own.what);
+        one.what = own.whole_text();
     }
     if let Some(severity) = &own.severity {
         one.severity.clone_from(severity);
@@ -174,15 +188,11 @@ pub(super) fn write_on(row: &mut Finding, p: &Problem, own: &PlaceText, texts: &
     };
     if own.has_text() {
         let of_the_problem = std::mem::replace(&mut row.detail, one.detail.clone());
-        if !own.beside.is_empty() {
-            let mut all = own.clone();
-            all.what = format!("{} {}", own.what, own.beside).trim().to_string();
-            if let Some(all) = as_a_problem(&row.repo, p, &all) {
-                row.detail = all.detail;
-            }
-            texts.hold_up(row, one.detail.clone(), row.snippet.clone());
+        let alone = own.one_by_one().into_iter();
+        for alone in alone.filter_map(|text| as_a_problem(&row.repo, p, &text)) {
+            texts.hold_up(row, alone.detail, row.snippet.clone());
         }
-        if own.severity.is_none() {
+        if own.is_like_the_problem() {
             texts.hold_up(row, of_the_problem, row.snippet.clone());
         }
     }
@@ -226,7 +236,7 @@ pub(super) fn write_on(row: &mut Finding, p: &Problem, own: &PlaceText, texts: &
 
 /// The floors and ceilings that go by the words of a row. A row with a text of its own that names
 /// no severity ends no lower than it would with the text of its problem: leaving out a word that
-/// the problem's text has is no rating. Nor do the words of a less severe entry lower a row.
+/// the problem's text has is no rating. Nor do the words of one entry for a place lower the row of another.
 pub(super) fn rated_by_words(rows: Vec<Finding>, texts: &OwnTexts) -> Vec<Finding> {
     let rate =
         |rows: Vec<Finding>| apply_severity_ceiling_rules(apply_severity_calibration_rules(rows));
