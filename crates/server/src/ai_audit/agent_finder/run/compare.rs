@@ -250,6 +250,7 @@ async fn ask(
         n_pieces: 1,
         halves: HashSet::new(),
         activity: super::FINDER_ACTIVITY.try_with(Clone::clone).ok(),
+        scope: None,
     };
     let mut permit = Some(permit);
     let mut room = room;
@@ -326,6 +327,7 @@ async fn ask(
         runs,
         problems: None,
         discarded: note,
+        unused: None,
     };
     if let (Some(cp), Ok(text)) = (checkpoint, serde_json::to_string(&stored)) {
         if let Err(e) = cp.record_absorbed(&super::checkpoint_line(
@@ -399,9 +401,12 @@ fn again(lacking: &[String]) -> String {
     text
 }
 
+/// The part of the inspection that the rows of a comparison name.
+pub(crate) const PIECE: &str = "compare";
+
 /// The rows of problems the comparison wrote, built like the ones an agent wrote.
 pub(crate) fn rows_of(repo: &str, problems: &[Problem], adopted: &HashSet<String>) -> Vec<Finding> {
     let none = std::collections::BTreeMap::new();
-    let (rows, _) = reply::to_findings(repo, "compare", problems, &none, adopted);
+    let (rows, _) = reply::to_findings(repo, PIECE, problems, &none, adopted);
     super::rating::apply_agent_rating(rows, problems)
 }

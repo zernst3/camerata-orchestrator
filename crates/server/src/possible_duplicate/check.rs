@@ -20,8 +20,9 @@
 //!
 //! The hint is an operator review aid. A failed, skipped or stopped check never fails the run,
 //! never holds or locks an export and never touches a count: it leaves no hints and one operator
-//! note (a run note on the ledger), and a resume tries again (what an earlier try already read is
-//! replayed from the stage checkpoint and costs nothing). One exception: an outage stop that
+//! note (a run note on the ledger). A run that is resumed because another part is missing tries it again
+//! (what an earlier try already read is replayed from the stage checkpoint and costs nothing); with
+//! nothing else missing the run is complete and can't be resumed. One exception: an outage stop that
 //! trips during the check stops the RUN (#582), so it is folded into the report and ledger like
 //! any stage's outage, nothing is exported and the run exits 6. A run with no candidate pair makes no
 //! call. The model is only ever the project setting or `--dup-check-model` ([`resolve_dup_check_model`]);
@@ -600,7 +601,8 @@ async fn send_calls(
             Vec::new(),
             Some(format!(
                 "the duplicate check did not run to the end ({} of {} calls had no answer: {first}); \
-                 no same-place hints are shown, and a resume tries again",
+                 no same-place hints are shown. They only point out rows that may be the same \
+                 problem, so no finding is missing because of it",
                 ran.failed.len().max(1),
                 items.order.len()
             )),

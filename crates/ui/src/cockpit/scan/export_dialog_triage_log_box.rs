@@ -59,7 +59,7 @@ fn the_long_package_description_is_not_in_the_page_and_the_help_button_is() {
         assert!(!html.contains(old), "{old} is still in the page: {html}");
     }
     assert!(
-        !html.contains("The PDF is written for a board"),
+        !html.contains("The PDF is written for the people"),
         "the description is behind the help button: {html}"
     );
     assert!(
@@ -107,7 +107,7 @@ async fn clicking_the_help_button_opens_a_dialog_with_the_description_and_close_
     let mut opened = clicks(&vdom.render_immediate_to_vec());
     let html = dioxus_ssr::render(&vdom);
     assert!(html.contains("role=\"dialog\""), "{html}");
-    assert!(html.contains("The PDF is written for a board"), "{html}");
+    assert!(html.contains("The PDF is written for the people"), "{html}");
     assert!(html.contains("Area scorecard"), "{html}");
     assert!(
         html.contains("The export is refused while any row needs a decision."),

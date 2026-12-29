@@ -883,7 +883,7 @@ fn cover_stats_summarize_severity_and_disposition_counts() {
     let mut dep = finding(DEP_AUDIT_RULE_ID, "Cargo.lock", 0, "high");
     dep.snippet = "foo@1.0.0".to_string();
     let mut dispositions = HashMap::new();
-    dispositions.insert(finding_key(&ignored), wire("Ignored", "known", ""));
+    dispositions.insert(finding_key(&ignored), accepted_risk("known", ""));
     let report = report_with(vec![critical, high, ignored, dep], vec![]);
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
@@ -1359,7 +1359,7 @@ fn scorecard_rows_are_ordered_action_needed_before_clean() {
     // high/critical exposure) even though a critical finding exists in it.
     dispositions.insert(
         finding_key(&clean_category_finding),
-        wire("Ignored", "accepted", ""),
+        accepted_risk("accepted", ""),
     );
     let report = report_with(vec![action_needed, clean_category_finding], vec![]);
     let json = build_report_json(

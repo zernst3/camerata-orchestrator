@@ -118,6 +118,19 @@ pub struct InspectionEntry {
     /// for an inspection recorded before snapshots were kept, or whose run kept none.
     #[serde(default)]
     pub rule_digest: Option<String>,
+    /// The delivered inspection this one continues from (#416); `None` for a first inspection and
+    /// for one saved before the link was kept ([`crate::reinspection::earlier::linked_to`] reads
+    /// both).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<crate::reinspection::earlier::EarlierInspection>,
+    /// The rows of each client package made from this entry, frozen when it was released (#417),
+    /// oldest first. Never changed: a later export adds its own. Empty when none was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered: Vec<crate::reinspection::delivered::DeliveredRows>,
+    /// The status of every delivered problem and the owner's review of them, for an inspection
+    /// after the fixes (#394). `None` for every other inspection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_fixes: Option<crate::reinspection::after_fixes::AfterFixes>,
     /// Set when an alternatives rescan was merged into this entry's report in the app
     /// ([`InspectionStore::update_latest_report`]). A report replaced from a run's folder would
     /// drop that merge, so the import refuses to replace an amended entry.
@@ -146,6 +159,9 @@ impl InspectionEntry {
             package: None,
             earlier_packages: Vec::new(),
             rule_digest: None,
+            earlier: None,
+            delivered: Vec::new(),
+            after_fixes: None,
             amended: false,
             report,
         }
@@ -335,18 +351,41 @@ impl InspectionStore {
     /// Append a new entry for `entry.project_id`, assigning its unique id and stamping when it was
     /// recorded. Returns the stored entry. A persistence failure is returned as `Err` AFTER the
     /// in-memory copy is updated, so the running app keeps working; the caller logs it.
-    pub fn append(&self, mut entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
+    pub fn append(&self, entry: InspectionEntry) -> Result<InspectionEntry, std::io::Error> {
+        let (entry, written) = self.insert(entry, |_| false);
+        written.map(|()| entry)
+    }
+
+    /// Store `entry`, as the latest one unless the latest one there is `stays`. Gives the entry as
+    /// it is in memory, and whether it could be written.
+    fn insert(
+        &self,
+        mut entry: InspectionEntry,
+        stays: impl Fn(&InspectionEntry) -> bool,
+    ) -> (InspectionEntry, Result<(), std::io::Error>) {
         entry.report.normalize_loaded();
         let mut guard = self.lock();
         let list = guard.entry(entry.project_id.clone()).or_default();
         self.settle_after(&mut entry, list.iter().rev().map(|e| &e.report));
         entry.id = unique_id(&entry, list);
-        // Whole seconds, as the decisions and edits it is compared with are stamped.
-        entry.recorded_at =
-            Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
-        list.push(entry.clone());
-        let result = self.persist_locked(&entry.project_id, list);
-        result.map(|()| entry)
+        match list.pop() {
+            Some(latest) if stays(&latest) => {
+                // It never was the latest, so it was replaced at the moment the latest came. An
+                // older Camerata kept no such moment, and then it is not known here either:
+                // `AsOf::of_entry` looks past this entry then.
+                entry.recorded_at = latest.recorded_at.clone();
+                list.extend([entry.clone(), latest]);
+            }
+            before => {
+                // Whole seconds, as the decisions and edits it is compared with are stamped.
+                entry.recorded_at =
+                    Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+                list.extend(before);
+                list.push(entry.clone());
+            }
+        }
+        let written = self.persist_locked(&entry.project_id, list);
+        (entry, written)
     }
 
     /// Give the entry `entry_id` another recorded moment, or none (an entry saved before the
@@ -606,6 +645,78 @@ impl InspectionStore {
         self.persist_locked(project_id, list).map(|()| true)
     }
 
+    /// Keep the rows of a released client package (#417) on the entry that recorded it. The same
+    /// package twice is kept once. `Ok(false)` when no entry of the project has the package.
+    pub fn keep_delivered(
+        &self,
+        project_id: &str,
+        rows: crate::reinspection::delivered::DeliveredRows,
+    ) -> Result<bool, std::io::Error> {
+        let mut guard = self.lock();
+        let Some(list) = guard.get_mut(project_id) else {
+            return Ok(false);
+        };
+        let Some(entry) = list.iter_mut().rev().find(|e| {
+            e.package
+                .iter()
+                .chain(&e.earlier_packages)
+                .any(|p| p.zip_sha256 == rows.package.0)
+        }) else {
+            return Ok(false);
+        };
+        if entry.delivered.iter().all(|d| d.package != rows.package) {
+            entry.delivered.push(rows);
+        }
+        self.persist_locked(project_id, list).map(|()| true)
+    }
+
+    /// Add one event to the review of an inspection after the fixes (#447), checked and written
+    /// under one lock. The events before it are never changed.
+    ///
+    /// # Errors
+    /// [`ReviewError`] when there is no such review, the event is refused or it can't be saved.
+    ///
+    /// [`ReviewError`]: crate::reinspection::after_fixes::ReviewError
+    pub fn review_after_fixes(
+        &self,
+        project_id: &str,
+        entry_id: &str,
+        event: crate::reinspection::after_fixes::review::ReviewEvent,
+    ) -> Result<
+        crate::reinspection::after_fixes::AfterFixes,
+        crate::reinspection::after_fixes::ReviewError,
+    > {
+        use crate::reinspection::after_fixes::{review, ReviewError};
+        let mut guard = self.lock();
+        let list = guard.get_mut(project_id).ok_or(ReviewError::NoSuchReview)?;
+        let entry = list
+            .iter_mut()
+            .find(|e| e.id == entry_id)
+            .ok_or(ReviewError::NoSuchReview)?;
+        let kept = entry
+            .after_fixes
+            .as_mut()
+            .ok_or(ReviewError::NoSuchReview)?;
+        if kept.is_outdated(&entry.report) {
+            return Err(ReviewError::Outdated);
+        }
+        review::check(&kept.verification, &kept.events, &event).map_err(ReviewError::Refused)?;
+        kept.events.push(event);
+        let after = kept.clone();
+        if let Err(e) = self.persist_locked(project_id, list) {
+            // What is not on disk did not happen.
+            if let Some(kept) = list
+                .iter_mut()
+                .find(|e| e.id == entry_id)
+                .and_then(|e| e.after_fixes.as_mut())
+            {
+                kept.events.pop();
+            }
+            return Err(ReviewError::NotSaved(e.to_string()));
+        }
+        Ok(after)
+    }
+
     fn update_latest(
         &self,
         project_id: &str,
@@ -666,6 +777,12 @@ impl InspectionStore {
     }
 }
 
+/// Whether every step of the inspection was done. Rules the finder named itself that nobody judged
+/// yet are a later question, not a step that is missing.
+fn is_finished(report: &ScanReport) -> bool {
+    report.incomplete_reasons_besides_rule_fit().is_empty()
+}
+
 /// Borrowing twin of [`ProjectFile`] for writing without cloning the list.
 #[derive(Serialize)]
 struct ProjectFileRef<'a> {
@@ -719,6 +836,7 @@ fn unique_id(entry: &InspectionEntry, existing: &[InspectionEntry]) -> String {
 
 mod rule_snapshots;
 mod settled_severities;
+mod stopped;
 
 #[cfg(test)]
 mod state_tests;

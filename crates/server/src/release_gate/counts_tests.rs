@@ -181,6 +181,9 @@ fn an_override_that_states_only_counts_of_the_package_passes() {
     let (entries, mut report) = consistent();
     report.executive_summary.is_override = true;
     report.executive_summary.narrative = "We found 1 problem across 10 files.".to_string();
+    // The reviewer's own summary says how serious it is; the limit of the inspection stays.
+    report.executive_summary.opening =
+        crate::report_export::opening::last_sentence(&report.counts).to_string();
     let problems = counts_problems(&entries, &report);
     assert!(problems.is_empty(), "{}", messages(&problems));
 }
@@ -1195,6 +1198,7 @@ fn an_accepted_departure_beside_a_convention_row_releases_and_the_fix_plan_has_n
         crate::report_export::finding_key(&sealed.findings[0]),
         crate::report_export::DispositionWire {
             state: "Ignored".to_string(),
+            confirmed_by_client: true,
             reason: "we accept this one".to_string(),
             ..Default::default()
         },
@@ -1245,6 +1249,7 @@ fn a_reviewed_package_with_accepted_ruled_out_and_confirmed_rows_clears_the_coun
             crate::report_export::finding_key(&sealed.findings[i]),
             crate::report_export::DispositionWire {
                 state: state.to_string(),
+                confirmed_by_client: state == "Ignored",
                 reason: reason.to_string(),
                 ..Default::default()
             },
@@ -1321,6 +1326,7 @@ fn order_rule_package() -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
         key_of("SYN-I-1"),
         crate::report_export::DispositionWire {
             state: "Ignored".to_string(),
+            confirmed_by_client: true,
             reason: "we accept this one".to_string(),
             ..Default::default()
         },
@@ -1452,6 +1458,7 @@ fn package_of_rows(
             crate::report_export::finding_key(f),
             crate::report_export::DispositionWire {
                 state: (*state).to_string(),
+                confirmed_by_client: *state == "Ignored",
                 reason: "decided".to_string(),
                 ..Default::default()
             },
@@ -2200,7 +2207,7 @@ fn a_row_decided_with_the_former_fix_is_reviewed_as_a_pattern_of_its_own_repos_f
     let tree = reviewed.report().tree.clone().unwrap();
     for f in &reviewed.report().findings {
         let fix = tree
-            .fix_of_row(f.group_path.get(2).unwrap(), &f.repo)
+            .fix_of_row(f.group_path.get(2).unwrap(), &f.repo, &f.site_key)
             .unwrap();
         let wire = reviewed
             .review_level(f)

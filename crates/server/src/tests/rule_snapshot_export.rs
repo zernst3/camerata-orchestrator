@@ -25,7 +25,7 @@ fn snapshot_title() -> String {
     format!("{MARK} SQL is never built from strings")
 }
 
-async fn live_rules() -> camerata_rules::RuleSet {
+pub(super) async fn live_rules() -> camerata_rules::RuleSet {
     let (set, errors) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
     assert!(errors.is_empty(), "the bundled corpus loads: {errors:?}");
     set
@@ -62,12 +62,12 @@ fn snapshot_rules(live: &camerata_rules::RuleSet) -> camerata_rules::RuleSet {
     out
 }
 
-struct Fx {
+pub(super) struct Fx {
     _state_dir: tempfile::TempDir,
     _guard: camerata_test_env::EnvGuard,
     _repo: tempfile::TempDir,
-    state: AppState,
-    project_id: String,
+    pub(super) state: AppState,
+    pub(super) project_id: String,
     run_id: String,
     run_dir: std::path::PathBuf,
 }
@@ -75,7 +75,7 @@ struct Fx {
 /// A saved run that loaded `kept`, an app inspection made from it, and a project ready to export.
 /// `before_record` runs on the run's folder before the inspection is recorded (to make a run from
 /// before snapshots were kept, or a damaged one).
-async fn fixture(
+pub(super) async fn fixture(
     kept: &camerata_rules::RuleSet,
     before_record: impl FnOnce(&std::path::Path),
 ) -> Fx {
@@ -176,7 +176,7 @@ fn request() -> Json<AuditReportReq> {
     })
 }
 
-async fn product(fx: &Fx) -> Response {
+pub(super) async fn product(fx: &Fx) -> Response {
     crate::export_product(
         State(fx.state.clone()),
         Path(fx.project_id.clone()),
@@ -205,13 +205,13 @@ async fn triage_log(fx: &Fx) -> Response {
     .await
 }
 
-async fn bytes_of(resp: Response) -> (axum::http::StatusCode, Vec<u8>) {
+pub(super) async fn bytes_of(resp: Response) -> (axum::http::StatusCode, Vec<u8>) {
     let status = resp.status();
     let bytes = resp.into_body().collect().await.expect("body").to_bytes();
     (status, bytes.to_vec())
 }
 
-fn typst_missing(test: &str) -> bool {
+pub(super) fn typst_missing(test: &str) -> bool {
     !camerata_test_env::typst_on_path_for(test)
 }
 

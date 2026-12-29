@@ -679,7 +679,8 @@ pub struct RetestEvidence {
     /// Finding fingerprints still present (same repo, path, rule, fingerprint; any line).
     #[serde(default)]
     pub still_open: Vec<String>,
-    /// Fingerprints whose repository this retest did not cover.
+    /// Fingerprints this retest says nothing of: it did not cover their repository, its AI review
+    /// did not finish, or it only asks whether an earlier difference is still so.
     #[serde(default)]
     pub not_rechecked: Vec<String>,
     /// The retest ran with a different rule selection than the base inspection

@@ -94,7 +94,7 @@ impl FinderActivity {
                 if !text.is_empty() {
                     self.store.append_output(&self.key, session, &text);
                 }
-                let turns = run.usage.len();
+                let turns = run.usage.iter().filter(|u| u.was_answered()).count();
                 let calls = run.trace.len();
                 let (line, status) = match &run.stop {
                     AgentStop::Finished => (

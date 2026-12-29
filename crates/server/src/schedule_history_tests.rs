@@ -65,6 +65,8 @@ fn record(status: RunStatus) -> RunRecord {
         reruns: Vec::new(),
         released_seal: None,
         restarted_from: None,
+        rescan: None,
+        earlier: None,
         project_key: "k".to_string(),
         repos: Vec::new(),
         models: ModelsRecord {

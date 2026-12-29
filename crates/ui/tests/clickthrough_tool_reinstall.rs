@@ -2,13 +2,13 @@
 //! #1115, clicked through on the whole-app harness (#757): from a changed-install refusal (#709),
 //! through the "Reinstall eslint" button, to a clean tools part on resume.
 //!
-//! An inspection is started by a click with the finder's pieces held (the harness's finder gate),
-//! so the scan tools, which run after the model passes, have not started. The test then adds a
-//! file to the eslint workspace the start installed (the seed is a TypeScript repository), in
-//! the server's tooling folder (a temporary one), and lets the run go on. eslint is refused, so the run ends with a failed tools part and the
-//! "Reinstall eslint" button under it. The click moves the changed folder aside under `changed/`
-//! and installs eslint fresh; **Run what remains** then runs the tools part again, clean. No model
-//! is called.
+//! An inspection is started by a click with the download of typst held. It is installed after
+//! eslint, and the scan tools run when every tool is there, so they have not started. The test then
+//! adds a file to the eslint workspace the start installed (the seed is a TypeScript repository), in
+//! the server's tooling folder (a temporary one), and lets the run go on. eslint is refused, so the
+//! run ends with a failed tools part and the "Reinstall eslint" button under it. The click moves the
+//! changed folder aside under `changed/` and installs eslint fresh; **Run what remains** then runs
+//! the tools part again, clean. No model is called.
 //!
 //! Run it with `scripts/clickthrough.sh`.
 
@@ -63,11 +63,12 @@ fn a_changed_eslint_is_reinstalled_from_its_failed_part_and_the_resume_runs_it_c
     stack.open_project("Acme Portal", &INSPECTION);
     let tooling = stack.app_server().tooling().to_path_buf();
 
-    // Start an inspection as a person does, with the finder's pieces held.
+    // Start an inspection as a person does, with the download that follows eslint's install held.
     stack.propose_rules();
     stack.press_inspect_button();
     stack.wait_for_start_on();
-    let held = stack.app_server().finder_gate.hold();
+    let downloads = stack.app_server().downloads();
+    downloads.hold("typst");
     stack.press_start();
 
     // The start installed eslint (the seed is a TypeScript repository) and checked its tree.
@@ -89,7 +90,12 @@ fn a_changed_eslint_is_reinstalled_from_its_failed_part_and_the_resume_runs_it_c
         b"// planted\n",
     )
     .unwrap();
-    drop(held);
+    let fetched = downloads.fetched();
+    assert!(
+        fetched.last().is_some_and(|url| url.contains("typst")),
+        "the start still waits for typst, so no scan tool has run: {fetched:?}"
+    );
+    downloads.let_go();
 
     // The run ends with the tools part failed, and the button under it.
     stack.wait_for(

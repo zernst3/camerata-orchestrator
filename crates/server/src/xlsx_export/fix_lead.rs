@@ -30,6 +30,20 @@ pub(crate) struct Lead<'a> {
     /// The title of the rule that names the Fix when the group's own name says nothing; empty when
     /// the group has a name.
     pub rule_title: String,
+    /// The headline of the open question the Fix is; empty for any other Fix. The group of a
+    /// question holds unrelated questions, so its name is not the name of one of them.
+    pub question: String,
+}
+
+impl Lead<'_> {
+    /// The name of the Fix, with `label` as the name of its group.
+    pub fn name(&self, label: &str) -> String {
+        if self.question.is_empty() {
+            vocabulary::name_of_fix(label, &self.rule_title)
+        } else {
+            self.question.clone()
+        }
+    }
 }
 
 /// How strongly a rule group names its Fix, the smallest first: what is left to do there, then the
@@ -50,7 +64,7 @@ fn weight(
     let standing = row_places(f, ruled_out, disposition).standing;
     let left = match standing {
         Standing::ToDo => 0,
-        Standing::Accepted | Standing::NoProblem => 1,
+        Standing::Accepted | Standing::Question | Standing::NoProblem => 1,
         Standing::RuledOut => 2,
     };
     let severity = crate::severity_bounds::bounded_severity(f, corpus);
@@ -131,9 +145,24 @@ pub(crate) fn leading_groups<'a>(
             }
         }
     }
+    let questions: HashMap<&str, &Finding> = report
+        .findings
+        .iter()
+        .filter(|f| crate::review_tree::questions::is_question(&f.rule_id))
+        .map(|f| (f.site_key.as_str(), f))
+        .collect();
     leads
         .into_iter()
         .map(|(fix, group)| {
+            let key = match fix.site_keys.as_slice() {
+                [key] => Some(key.as_str()),
+                _ => group.members.first().map(String::as_str),
+            };
+            let question = key
+                .filter(|_| fix.is_of_questions())
+                .and_then(|k| questions.get(k))
+                .map(|f| crate::ai_audit::finding_headline(f))
+                .unwrap_or_default();
             let own = rows.get(group.id.as_str()).map(|by_repo| {
                 by_repo
                     .iter()
@@ -153,7 +182,14 @@ pub(crate) fn leading_groups<'a>(
                     super::rule_own_name(rule, corpus).0
                 }
             });
-            (fix.id.as_str(), Lead { group, rule_title })
+            (
+                fix.id.as_str(),
+                Lead {
+                    group,
+                    rule_title,
+                    question,
+                },
+            )
         })
         .collect()
 }

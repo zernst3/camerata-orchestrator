@@ -214,12 +214,23 @@ When you run `cargo run -p camerata-ui`:
    A draft no server took, or that was refused with one of those codes, is sent again every three seconds, unless a newer one waits
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
    (`poll_job`).
-   **An inspection is known by its data folder, its project and its id.** Job ids count from `job-1`
-   on every server, so the id alone could be another inspection's. `AuditJob` holds the three, and
+   **An inspection is known by its data folder, its project and its id.** A job id is
+   `job-<mark>-<number>`: the mark is new for every start of the server (`jobs/stop.rs`), so an old
+   window never acts on a job of a newer server. `AuditJob` holds the three, and
    `AuditJob::poll` is the one place that decides whether an answer is about it: the request names the
    folder and waits while the hold is set, and a job of another project under the same id counts as
    unknown, like one the server lost. `AuditJob::stop` names the project (`cancel?project_id=`), and the
-   server answers 409 and stops nothing when the id is another project's by now. `AuditJobs` is the window's list of the inspections it started.
+   server answers 409 and stops nothing when the id is another project's by now, when the server does not know the id and when the job was over
+   before the stop came (`Stopped`). A job closes to stops right before its report is saved, so a stop
+   either ends the run or leaves its result alone. A stopped run's part of a report never takes the
+   place of a finished inspection that is saved (`InspectionStore::append_stopped`): it stands beside
+   it in the list. A stop that held nothing back leaves a report with nothing missing. That is a finished
+   inspection like any other, with the evidence of a rescan for its units and a job that ends as `done`
+   (`AppState::missed_nothing`, `JobStore::finishes_all_the_same`). The record of a rescan's run keeps the
+   inspection it was computed from, the two commits and its notes (`RunRecord::rescan`), so a rescan finished
+   with **Run what remains**, also after a restart, ends as that rescan and its units have the result. The
+   resume holds no claim on the working copy, so it is refused while something changes it. A record from before
+   the field resumes as a full inspection. A start waits at most `START_ANSWER_LIMIT` for its answer. `AuditJobs` is the window's list of the inspections it started.
    It lives in `CockpitShell`, so it stays when a project is closed. Every start goes through
    `AuditJobs::begin`, which hears the answer even when the screen was left meanwhile
    (`to_its_end`). The results (`ScanResults`) are of one project, given to them: they follow, show and
@@ -4175,7 +4186,7 @@ rules in the scan" above) and `group_by_tool` defends against them too.
 semgrep run over the same repo. Two of the ten bundled semgrep rules
 (`camerata.security.hardcoded-secret`, `camerata.security.sql-string-concat-*`)
 overlap the floor. `dedup_preview_against_floor` (`lib.rs`) in
-`merge_scan_preview` does a presentation-time dedup:
+`join_scan_preview` does a presentation-time dedup:
 
 - For each semgrep finding whose rule maps to a floor rule (via
   `semgrep_floor_category`), look for an existing floor finding at the EXACT
@@ -4190,9 +4201,27 @@ overlap the floor. `dedup_preview_against_floor` (`lib.rs`) in
   are NOT merged (a false-kept row is cheaper than a silently-dropped real
   finding). See `docs/decisions/2026-06-22_scan_floor_semgrep_dedup.md`.
 
-**Wiring.** `run_scan_tools` is invoked through a shared `merge_scan_preview` helper by the
-app's audit job (`onboard_audit_start`; the preview merges into the report the job stores,
-which `onboard_audit_job` serves) and by `camerata inspect`. The triage table's **Authority** column
+**Wiring: the tools run first.** Every external tool of an inspection runs in one phase,
+`tool_phase::run_tools`, before the first model call: the preview tools (`collect_scan_preview`,
+which calls `run_scan_tools` per repository), the end of life checks
+(`collect_runtime_audit`), the dependency audit per repository (60 seconds each in the app, no limit
+of its own on the command line) and the KEV and EPSS feeds (`fetch_dependency_feeds`). The app's
+audit job (`start_audit_job`, so also a rescan and "Run what remains") and `camerata inspect` both
+call it right after the tool set is ready. The results are held in `ToolResults` and join the report
+after `audit_repos` returns (`ToolResults::join`: `join_scan_preview`, `join_runtime_audit`, the
+dependency rows, `join_dependency_feeds`, the ledger stage `dependency-audit-merge`), at the place
+and in the order they were merged when the tools ran after the review. So the review sees no tool
+row, no prompt changes, and the merges, severities, ledger and notes are those of the old order
+(`tool_phase/tests.rs` compares the two on nine made-up inspections, some with two repositories). The group review still runs after the
+join, because it needs every row. In the app the panel shows how much each tool found as it
+ends. The preview rows themselves stay out of the job's findings until the join, because a line that a
+built-in check reports too would count twice in "finding(s) so far"; the dependency rows go in once they are
+labelled. A stop ends the phase within 200 ms with everything the tool
+had started (`run_tools_until_stopped`); the report then names "Checks by tools" as a part that did
+not run. Nothing of the phase is saved with the run, so a resume runs it again, also for a run an
+older build saved. The built-in checks (the floor and the architectural checkers) still run inside
+`audit_repos`, per repository and before that repository's AI review. See
+`docs/design/tools-first.md`. The triage table's **Authority** column
 has a third tier — `preview` ("Preview · not enforced until wired"), distinct from
 the green "Rule · enforced" floor badge and the blue "AI · advisory" badge —
 filterable, with `preview` + `preview_tool` added to the CSV export. See
@@ -4210,7 +4239,7 @@ both-false is only reachable by a hand-crafted call). `audit_repos` gates each p
 `run_ai_review == false` skips the ENTIRE AI review (no carried findings, no `ai_audit::audit_repo`,
 no deep tier) — **zero model calls / no tokens** (asserted by
 `deterministic_only_runs_floor_and_skips_ai`); `run_deterministic == false` skips the always-on
-floor (`audit_files`) AND `merge_scan_preview`. The compliance block (`BackendResolution::Blocked`,
+floor (`audit_files`) AND the tool phase. The compliance block (`BackendResolution::Blocked`,
 for example the API backend with no key) is recorded as `ai_blocked_reason`, and as a failed
 `AI_REVIEW_ALL_PASSES` part, only for a run that ASKED for the AI review (`ai_review_requested` in
 `audit_repos`, #1159). A deterministic-only run on a project with no key forces the review off the
@@ -4239,14 +4268,15 @@ never findings; `routing::unrouted_progress_reason`) and a dependency audit that
 (`dep_audit::dep_audit_progress`: a note that does not mean it scanned, or no dependency file read)
 end `not_checked`. The dependency audit's row is marked running before osv-scanner starts, not
 after it ends. A declared tool that never started when its step is over (no private copy could be made,
-no repository to audit) ends `not_checked` too (`JobStore::settle_unstarted_tools`). The UI shows `starting` as "not started yet" (with an AI review the preview linters and the
-dependency audit run after it, and the panel says so) and `not_checked` as "not checked" with the reason
+no repository to audit) ends `not_checked` too (`JobStore::settle_unstarted_tools`). The UI shows `starting` as "not started yet" and `not_checked` as "not checked" with the reason
 and no findings count (`det_tool_row`), and the count line adds ", N not checked"
 (`det_progress_count`). The floor is one tool row; each preview linter is another; `unrouted` collects rules
 with no driveable tool. The floor reports progress from `audit_repos`; `run_scan_tools` takes a
 `progress: Option<(&JobStore, &str)>` arg that pre-registers every tool (accurate denominator)
-then streams each running → done with its findings count; `merge_scan_preview` threads the job
-through. Because live progress is only pollable on the async job path, the UI routes a
+then streams each running → done with its findings count; `collect_scan_preview` threads the job
+through. `camerata_ui_core::det_tools::det_tool` gives each key the name and the sentence the panel
+shows (`architectural` reads "Camerata's own checks"); the keys in the job, in saved inspections and
+in the package stay as they are. Because live progress is only pollable on the async job path, the UI routes a
 **deterministic-only** scan (`run_deterministic && !run_ai_review`) through the job path regardless
 of the picked batch mode. The `DeterministicProgress` component (`cockpit.rs`) renders ABOVE the
 AI agent-activity drawer (overall done/total bar + per-tool rows) — the primary progress view in
@@ -4331,11 +4361,12 @@ in the poll frame of every future around it, so the stages are boxed from the in
   64 deep on a 2 MiB one. (The synchronous route, `POST /api/onboard/audit`, was boxed the same
   way for #991 before #829 removed it: unboxed, it overflowed a 2 MiB worker on a file 48 braces
   deep.)
-- **The deterministic stages.** `merge_scan_preview`, `run_runtime_audit`, the dependency audit
+- **The deterministic stages.** `collect_scan_preview`, `collect_runtime_audit`, the dependency audit
   (`run_dep_audit_listed` on the command line, `run_dep_audit_bounded` in the app) and
-  `enrich_dependency_findings` are awaited through `Box::pin` on every path, so no path's
-  pipeline future carries a stage's state by value. `crates/server/tests/stage_boxing_parity.rs`
-  holds every call site of the four to it, on the command line and in the job.
+  `fetch_dependency_feeds` are awaited through `Box::pin` in the tool phase, and the phase itself on
+  both paths, so no path's pipeline future carries a stage's state by value.
+  `crates/server/tests/stage_boxing_parity.rs` holds every one of these call sites to it, and holds
+  both paths to the order: tools, review, join.
 - **Resume.** "Run what remains" (`POST /api/inspections/:id/resume`, `run_resume_start`) and a
   restart start the same job body through `start_audit_job`, so they are boxed exactly as a fresh
   job.
@@ -5249,7 +5280,7 @@ kept and only the unanswered findings are asked again, once. ONE run estimate ex
 (`camerata_ui_core::scan::estimate_run_cost_bounds`): it counts the fix stage, the clone
 judge, the routing groups, the alternatives digest re-send and a per-model output scale.
 The command line's pre-flight, the cockpit's cost readout
-(`cockpit_run_estimate`, with each repo as one routing group because the cockpit has no
+(`estimate_run_cost_by_repo`, with each repo as one routing group because the cockpit has no
 file list to route, and without the clone judge) and the batch gate's fallback projection
 (`ai_audit::batch_estimate_usd`) all price from it.
 
@@ -6319,9 +6350,9 @@ thing:
 - **`README.txt`**, the orientation note.
 
 **Vulnerability intelligence on dependency rows** (`crates/server/src/vuln_intel.rs`). After the
-osv-scanner pass over every repo, the app's scan job (`start_audit_job`) and `camerata inspect`
-each call `vuln_intel::enrich_dependency_findings` once over the rows that pass added (one
-implementation for the desktop app and the CLI). It fetches two deterministic feeds, nothing
+osv-scanner pass over every repo, the tool phase that the app's scan job (`start_audit_job`) and
+`camerata inspect` share calls `vuln_intel::fetch_dependency_feeds` once over the rows that pass
+found, and `join_dependency_feeds` labels them when they join the report. It fetches two deterministic feeds, nothing
 scraped: the CISA KEV catalog (JSON) and the FIRST.org EPSS API, queried by CVE in batches of
 100. Matching is by CVE: `dep_audit::parse_osv_json` records each advisory's own CVE id plus its
 CVE aliases in the `osv_cve_ids` capture, so a GHSA or RUSTSEC advisory matches through its alias.
@@ -6386,7 +6417,7 @@ product) gives a high finding under `SEC-NO-END-OF-LIFE-RUNTIME-1` once the rele
 has passed and a low advisory within `WARN_DAYS` (90). The NVD CVE API 2.0 (by CPE name, only for a
 runtime declared with a patch version; nginx under both its vendor names, merged) gives one finding per runtime version under
 `SEC-NO-KNOWN-VULNERABLE-RUNTIME-1`, rated by its highest CVSS score with the dependency audit's own
-scorer; `vuln_intel::enrich_dependency_findings` then adds KEV and EPSS to those rows exactly as for
+scorer; the feeds then add KEV and EPSS to those rows exactly as for
 dependency rows (a known-exploited runtime CVE is floored to critical). The pass uses the same
 fetch seam (`FeedFetcher`), per-item cache and `MAX_CACHE_AGE_DAYS` as KEV and EPSS, and
 `VulnDataStamp` carries two more feeds (`endoflife`, `nvd`), which reach `README.txt` and
@@ -6397,8 +6428,8 @@ ordinary failed fetch, never a failed scan. A feed that cannot be fetched produc
 lines "Runtime end-of-life data unavailable in this inspection" and "Runtime vulnerability data
 unavailable in this inspection", and a clean runtime produces no finding and no claim. The two rules are
 emit-only (`inspectable = false`): they never enter the AI pass or the scan ledger, so they can
-never be listed as verified clean. The pass runs before `enrich_dependency_findings` at each of the
-two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
+never be listed as verified clean. The pass runs before the feeds are
+fetched, in the tool phase both scan paths share. Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
 
 **The workbook is partitioned by finding KIND**, which replaced a single flat
 findings sheet on 2026-10-11. A row renders where its own columns mean something,
@@ -7483,8 +7514,10 @@ are listed as "not provisioned". `camerata inspect --plan-only` and the pre-flig
 `== TOOLS ==` with each component's state (`tool_set_report`, which reads the disk only). The run
 provisions it before its first model call (`provision_tool_set`); a client run that needs a
 component with no build for this machine, or any run whose download or checksum fails, is refused
-before any model call. A provisioning failure mid-run stops the run (#582). The preview pass
-reconciles the external-tool rows before it returns that stop (`merge_scan_preview`, #910): the
+before any model call. A provisioning failure mid-run stops the run (#582). The tools
+run before the review, so nothing has been paid for by then, and no report is written. The preview
+pass in one step (`merge_scan_preview`, used where no review stands between) reconciles the
+external-tool rows before it returns that stop (#910): the
 synchronous app route returns the stopped run's report to the screen, so every rule of a tool
 that never ran (on the repo it stopped on, on a repo it never reached or for the whole project)
 reads "did not run", never the CI-tier loop's "ran, 0 findings" placeholder. A tool on the repo
@@ -7794,8 +7827,8 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   possible-duplicate check's own folds (`rule_fit::judge`, `possible_duplicate::check`), so the
   export gate reads it. The
   scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
-  asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
-  surface); each leaves one run note. The preview merge still reconciles the external-tool rows
+  asked by `join_scan_preview`, `join_runtime_audit` and `ToolResults::join` on every surface);
+  each leaves one run note, and the tool rows found before the review are held back. The preview merge still reconciles the external-tool rows
   on its way out, with nothing attempted (`reconcile_external_tool_ledger`, issue #849): the
   scan's CI-tier rule loop records each such rule as "ran, 0 findings" before the preview pass
   runs any tool, so without it the saved report, the integrity gate and the internal export of
@@ -7850,7 +7883,7 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   row takes the not run path above and its saved reason (`turned_off_by_setting` for a withheld
   clippy, `tool_failed` for a semgrep that started and failed). A tool that ran cleanly with no
   note is still credited as run, with and without findings (`tests/withheld_rule_coverage.rs`).
-  The decision is per repository: `merge_scan_preview` stamps every tool note with the repository
+  The decision is per repository: `collect_scan_preview` stamps every tool note with the repository
   it merges before the note joins the report (`run_scan_tools` stamps the notes it returns too),
   so semgrep failing on one repository never reads as semgrep failing on another, and the
   repository where it ran keeps its credit with no failed part. A note that names no repository
@@ -8135,7 +8168,8 @@ never loaded. How that holds depends on the transport.
 ### Secret redaction before the model sees code
 
 `find_repo` runs `crate::onboard::redact::files_for_model` on the whole file set first, in one
-canonical order. `Room::build` redacts again, so a room built from raw text still serves no
+canonical order. `Room::build` redacts the files it shows again (not the whole repository, which cost
+minutes on a slow build), so a room built from raw text still serves no
 credential value. The line numbers are kept, so a `path:line` the model cites still resolves. The
 switch is the operator-only flag `model_prompt_redaction` (default on, read from the environment
 variable `CAMERATA_FEATURE_MODEL_PROMPT_REDACTION` only, see section 6c). On the CLI transport the
@@ -8582,6 +8616,16 @@ inspection reports the same thing (`covered_by`), or one stands at the same plac
 rows name each other, so the person at triage sees them together and merges them. A `covered_by` that
 can't be read is left out and the answer still counts. Only two calls on one line share a row; the second
 is in `second_look.already_reported`.
+
+**In a rescan** (`earlier.rs`, #1839) every row that an earlier comparison made becomes a question: "The
+app may call an address the server does not have". It says that an earlier inspection found it and that
+nobody compared the two places again, whether its own file changed or not (`scan_cache::Partition::compared`).
+When its own file changed or is gone, the row is looked for in every changed file (`earlier/place.rs`): by the
+lists of the rescan, then by the line it quotes and by the words of its text. It goes when the call is gone, when the rescan compared the call
+itself with the server that the row names and left nothing open there (`Compared::has_settled`), when it
+finds the same difference, and with a full inspection. A call that the comparison only counts as outside the
+app has no such server (`pair::held_against`), so its question stays. A problem that a
+review agent wrote under the rule is carried on like any other.
 
 **What stays open.** `stage::note_in_scan` runs last. A call not compared, a difference not confirmed and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
@@ -9081,7 +9125,11 @@ a mark would take it out of the count of that way (`tag_decides`). The checklist
 under every rule and says to leave it out for a place that is only done another way. A fault named for one
 rule moves to another cited rule, for which the agent did not name it, only when it is more severe there.
 The further places of the problem are marked one by one. The engine's row for the whole app goes only when the
-problems say it both as they are filed and as they would be without the statement (`run/statements.rs`).
+problems say it both as they are filed and as they would be without the statement (`run/statements.rs`,
+`conventions::row_for_the_app`). A rescan asks the same function about the rows it kept, so each problem
+that the statement moved or that is cited to several rules has the note `finder-rule-by-itself`: the rule
+that it would stand under without the statement. A problem cited to several rules without the note was
+saved before there was one, and the row for the whole app stays beside it.
 
 Whether the place departs from the standard is another question and does not decide this. A marked row
 stays a fault and never becomes a deviation, whose severity stops at medium unless the rule sets another
@@ -9215,8 +9263,9 @@ the joints call is `joints:<digest of its input>`) holding the recorded conversa
 replays a stored piece through exactly the code a fresh piece goes through, so the output is the
 same. It records the stored turns as resumed spend. A piece that failed stores nothing, so a resume
 starts it again. Its paid turns are recorded as wasted. A piece the model refused is stored under
-`<key>#refused`; a resume runs it in two halves by path order, and a single file the model refused on
-an earlier attempt and again alone is not tried again and stays a failed part. A piece that stopped for
+`<key>#refused`; a resume runs it in two halves by path order. A single file the model refused can't be
+cut, so each resume asks once more for it: left out, it would keep the run incomplete for good. The line keeps
+what all its refused attempts cost, as `<key>#split` does for a single file that ended on a stop that repeats. A piece that stopped for
 a cause that would repeat if it were run whole again is stored under `<key>#split` instead
 (`splits_on_resume`, `run/piece.rs`), and a resume cuts it in two halves the same way. The causes that
 split: the turn limit; the piece's own spend ceiling (not the run's spend limit); a reply cut off twice;
@@ -9884,8 +9933,8 @@ other, so a model judges each candidate.
 * **What it never does:** hide, drop, merge, lower or reorder anything a client sees. It changes no
   count, severity, kind, escalation or decision and never holds an export. A client package carries none of
   it. A failed, skipped or stopped check never fails the run: it leaves no hints and one operator
-  note (a run note on the ledger), and a resume tries again, replaying what an earlier try already
-  read at no cost. A run with no candidate pair makes no call. A row the engine threw out, or one
+  note (a run note on the ledger). A run that is resumed because another part is missing tries it
+  again, replaying what an earlier try already read at no cost. A run with no candidate pair makes no call. A row the engine threw out, or one
   merged into another, is never a candidate.
 
 ### Ruling out a flagged row needs a reason
@@ -10895,15 +10944,27 @@ pins the same number as the count, the plan and the report.
 **The cost basis.** Every cost estimate the app shows is at API prices, with the batch discount and the
 prompt caching the engine really applies, never the CLI backend's own prices.
 `ui_core::scan::priced_mode` is the mode the engine really runs (`estimate_mode`, then batch on the CLI
-backend, which cannot use Message Batches, as parallel), and `cockpit_run_estimate` prices it with the
-API backend's arithmetic whatever the project's backend. The label says its basis
+backend, which cannot use Message Batches, as parallel), and the run estimate
+(`estimate_run_cost_by_repo` for the engine finder, `agent_later_stages` for the stages after the agent
+finder's pieces) prices that mode at API prices whatever the project's backend. The screen, the
+pre-flight, the command line's plan, the cost checkpoint's plan (so the lowest accepted limit) and a
+resume all read these two functions. The label says its basis
 (`scan::inspection_run::engine_basis_line`): "At API prices with prompt caching. The batch discount is
 applied: the scan is half price." when the priced mode is batch, else "At API prices with prompt
 caching. The run is real time, so the scan is full price."; the agent finder's figure carries
 `AGENT_ESTIMATE_BASIS` ("At API prices. The finder stage is not batched: each piece is a live
-conversation."). Not changed by #336: the spend limit's reserve (`usage_meter`) and the command line
-pre-flight (`crates/cli/src/inspect_cmd/preflight.rs`) still price a CLI backend run with the CLI's
-own arithmetic (its plan only output is already labelled "projected, API prices").
+conversation."). `ui/src/cockpit/scan/one_figure_tests.rs` reads one run on both backends from every
+place and holds them to one number, stage by stage.
+
+Two things are not the estimate and keep their own arithmetic. What a run has spent is counted from its
+recorded tokens at list prices (`usage_cost_usd`). And before the group review starts, a run under a
+limit asks what that one stage may cost on the backend in use (`group_review_estimate`), with what the
+CLI adds to each call.
+
+A run on the CLI backend sends more tokens than an estimate at API prices counts: the CLI adds its own
+prompt to each call and writes its cache for an hour, at twice the input price. On the five recorded
+engine finder runs (`ui-core/src/scan/saved_runs_tests.rs`) the estimate is 0.75 to 1.06 times the cost.
+The suggested limit, 1.5 times the estimate, covers all five. The fitted constants were not fitted again.
 
 ### The pre-flight estimate
 
@@ -10988,8 +11049,7 @@ tokens. The ceiling beside the estimate uses the highest figures of any of these
 rows close together in many files can cost more. Until 2026-12-25 every assumed problem was priced
 as one full call, many times what the check cost, and because the smallest spend
 limit the pre-flight accepts is built on the same figure, a sufficient limit was refused. Each
-stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), with the CLI
-backend's call overhead and cache write price when that backend runs. A model with no list price
+stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), at API prices on either backend. A model with no list price
 leaves its stage out of the figure, and the figure says so: the stage's model is named on its own
 line when that happens.
 
@@ -10998,7 +11058,8 @@ is the token fit of section 6e (tokens per 1,000 counted lines and per piece, pr
 model, plus a figure per joints call, with a low and a high multiple, the range applying to the
 finder stage alone). The group review, the rule fit judge, the duplicate check and the fix stage
 (and the clone judge when a clone rule is selected) are priced by the engine finder's arithmetic
-over the same plan (`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the
+over the same plan (`preflight::wording::agent_later_stages`, which adds up the screen's own
+`camerata_ui_core::scan::agent_later_stages`): the
 problems the run estimate expects for the files read (`estimated_sites`), at each stage's model and
 effort, at API prices. The rule fit judge and the duplicate check are priced from these problems
 as described above, at
@@ -11015,7 +11076,7 @@ The cockpit screen's own figure prices the same stages (`agent_estimate_block`,
 `dup_check_model`, with the stages on a line of their own: "Finder stage about $F, group review
 about $G, rule fit judge about $R, duplicate check about $D, fix stage about $X.", and a line
 naming the fix stage model: "Fix stage on Claude Haiku 5.5."). The Engine finder's screen figure
-(`cockpit_run_estimate`) prices the rule fit judge and the duplicate check too. The screen does not
+(`estimate_run_cost_by_repo`) prices the rule fit judge and the duplicate check too. The screen does not
 price the clone judge, which the pre-flight does when a clone rule is selected. A repository whose
 rules are not chosen yet has its later stages named as not priced. The fix stage model is the one
 the server resolves with the same resolver and `fix_on_haiku` setting the run uses and reports on
@@ -11313,8 +11374,10 @@ the plan loads and when `start_refusal` or `missing_credential` is set. A missin
 sentence and a **Go to the Anthropic API key** button, which sets `credentials::CredentialFocus` and
 opens Settings; the row (`credential-row-anthropic_api_key`) scrolls into view and its input takes
 focus once drawn. The Anthropic API Key row is in the always-shown credential list
-(`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice closes the panel, so the inspection sent is the one
-shown. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
+(`credentials::ALL_CREDENTIALS`), whatever the Chat backend is (#1185); the key's storage is unchanged. Changing a run choice takes the held start away (`pending_start`), so neither the
+plan on screen nor one still being worked out can be started, and puts the panel in
+`PreflightState::Changed`: what changed, the earlier figures and **Work out the pre-flight again**, which
+asks the Start panel (`ask_again`) for the same as a press on Inspect. The missing key is checked by the plan route only: `POST /api/onboard/audit/start` has no key
 check of its own. With the API backend, the AI review on and no key, `audit_repos` resolves the
 backend to `Blocked`, switches the AI review off, runs the deterministic checks and puts the reason on
 the report's `ai_blocked_reason` (the "AI review did not run" banner); a run asking for the AI review
@@ -13788,7 +13851,8 @@ job after stage 1 for `session_list_tests.rs`; the round 2 tests are in
 
 Kept on purpose: the
 review draft and the inspection, both of which hold finding excerpts that are part of the delivered
-product. Everything checked and found to hold no client code is listed in
+product. The inspection also holds the lines of code that it lists for each way of a rule (at most ten
+for a way), and the record names them. Everything checked and found to hold no client code is listed in
 `storage::DATA_DIR_ENTRIES`; a test proves it covers every store `AppState` opens.
 
 **Stays deleted.** No route may bring a deleted repo's folder back as a side effect. Beyond the scope
@@ -13807,8 +13871,8 @@ on a question or review still counts) is attributed to the repo by its story id,
 item, or the repos in its UoW's intake scope. The gated-write jail's denial of a vanished worktree
 stays as defense in depth.
 
-**Residual sentences.** Every record carries what deletion cannot cover: backups and the kept
-excerpts always; recorded sessions removed; on the Cli backend, a sentence for inspections whose
+**Residual sentences.** Every record carries what deletion cannot cover: backups, the kept excerpts
+and the lines listed for each way of a rule always; recorded sessions removed; on the Cli backend, a sentence for inspections whose
 session ids were never recorded (`InspectionEntry::sessions_unrecorded`: no ids and not cleared;
 `forget_model_sessions` sets `model_sessions_cleared` so a project whose ids were removed with an
 earlier repo is not mistaken for one that never recorded them) and one for chat-assistant and
@@ -14368,6 +14432,22 @@ Any other write goes through, also one that empties the field after Enter or a p
 has lost the focus every write is the app's own (another row in the same field), also one with a text
 typed a moment ago. Click-through:
 `fast_typing.rs`, with every redraw 120 ms late.
+The desktop web view has a second gap: it hands the page one key at a time, and a press of the mouse
+overtakes the keys still waiting. A person who deleted the spend limit and pressed Inspect at once then
+had the last key arrive at the button, and the old number stayed in the field. An event carries the
+time it happened, so a key older than the last press outside a field is given to the field that had the
+focus then. The first key that can't be given to it (an arrow, Tab, a paste) ends this until the next
+press: a key may get lost, but it never lands in the wrong place. Click-through: `spend_limit.rs`, with
+the events in that order.
+The three spend limit fields a run starts with (**2. Inspect**, **Start again on this build** and **Run
+what remains**) go further (`OwnTextField` in `crates/ui/src/own_text_field.rs`): the app reads
+what is typed and never writes it back, so no redraw can bring an older number. Only a limit the app chose
+itself (the one kept for another project) is put in, by a new field.
+
+*A pre-flight is for the choices it was made with.* A changed limit, check or mode, and a changed rule
+(ticked, unticked, another alternative, a custom rule) switch Start off and the panel says so.
+`scan_results.rs` compares the rules a press on Inspect would send now (`StartPanel`'s `would_inspect`)
+with the ones that wait for Start, after each change and again when Start is pressed.
 
 *Ordered draft saves.* The server replaces the whole draft blob on every save, so two saves in
 flight could land out of order and an older draft could undo a decision. The draft's auto-save now
@@ -14602,8 +14682,8 @@ read as clean.
   clean of the two counts: "did not apply" holds only when both say it.
 - **Rows about the repository.** A row without a file, such as "no single way", was made from every
   file. The review of a few files takes none away: a note that a rule had no file to read is no
-  answer, and a way seen in the changed files does not replace the row. It stands until a full
-  inspection. A problem found in the changed files is always added.
+  answer, and "no single way" is not replaced by a way seen in the changed files. It stands until a full
+  inspection, or until every counted place is known and all of them do it one way (#1839). A problem found in the changed files is always added.
 - **What is counted.** Only rows that are still there. A problem goes with its deleted or excluded
   file, and the rule is clean when nothing else was found, since the other files were looked at. A
   rule that an inspection counted a problem for without a row to show it (`judgments_of`) stays
@@ -14618,6 +14698,75 @@ read as clean.
   recorded".
 - **Old files.** `MANIFEST_VERSION` is 4: an older cache is dropped and the next inspection reads
   every file once. Saved inspections open as before.
+
+### Rows of a rescan that must agree with the rows it kept (#1839)
+
+`docs/design/rescan-one-story.md` has the rules and the choices behind them.
+
+- **What a count is worth** (`RuleConvention`). `counted_earlier`: a file changed and more places were
+  counted than are listed, so a count can be too high. `read_again_only`: the inspection before the
+  rescans recorded no places, so only the files they read are counted. Every sentence about a way is
+  built from the record (`conventions::way_sentence` and its neighbours) and follows both marks, also
+  when a reviewer sets the standard or a saved report is loaded. `ScanManifest.files_gone` tells the
+  engine of deleted files, which the list of "Rescan changes" leaves out. It is saved with the run's
+  baseline, so a rescan that **Run what remains** finishes knows it too. A file of a kind that no
+  inspection reads, such as an image, is not one of them.
+- **Ways of a rule** (`onboard/one_way.rs`). `ScanManifest.conventions` holds the counts of the
+  earlier inspection. The counts of the unchanged files and those of the files read again are added,
+  and the rows about the way and its departures are made to fit the sum. The result is in
+  `ScanReport.conventions`, so the next rescan and the reviewer's rulings rest on the whole
+  repository. `IncrementalCarry.conventions_carried` is false on a rescan saved before this, and its
+  counts are not used.
+- **The way chosen** (`onboard/one_way/chosen.rs`). `ScanManifest.recommendations` holds what the
+  earlier inspection chose for each rule. `EarlierWays::recommendations` makes it anew from the joined
+  counts, so the sheet "Rules checked" keeps the way and its evidence. The evidence goes with every file
+  that its text names (`one_way/named_files.rs`), also when a person chose the way. Deleting a
+  repository's source removes both this and the counts from the cache.
+- **Ways that are always wrong** (`onboard/one_way/wrong_ways.rs`). A full inspection reports them in one
+  row for the whole app or in a row for each place. The rows change with the joined counts, and each
+  place is told once: by its own row or by the one for the app. Rows a rescan makes for a place go
+  through both severity steps of `run.rs`.
+- **What a place departs from** (`onboard/one_way/departures.rs`). When the code lost its way, a rule
+  that is no pure decision goes by the project's option or its default
+  (`one_way/counts.rs`, `goes_by_its_own_answer`), and the rows of all listed places follow, also in
+  files that did not change. `one_way/compared_tests.rs` compares random rescans with
+  a full inspection of the same code.
+- **Files checked** (`earlier_rules::note_files_checked`). `ScopeCoverage` counts all files of the
+  repository for a rule that the earlier inspection checked, and the changed files alone for another
+  (`changed_files_only`), also for one whose earlier result nobody recorded.
+- **Nothing to read.** `ScanReport::ai_review_ran_or_had_no_file_to_read` is the one test for "the AI
+  review reviewed something": a model was asked, or no file changed and every file was carried on.
+  `coverage_gaps::repos_without_ai_review` and the next rescan (`rescan.rs`, `ai_covered`) use it.
+- **Severity** (`ai_audit/carried_severity.rs`). `settle_kept_rows` takes back what the wording floors,
+  the wording ceilings and the bounds did to a kept row and lets today's code do it again.
+- **Problem numbers.** `scan_cache::mark_carried` puts the commit into the part name of a kept row, so
+  a number never means a kept and a new problem at once.
+- **A row inside another one** (`scan_ledger/joined.rs`). The ledger saves the rows of the AI review
+  that a row of a check took in, and a rescan carries them on. The diagnostic bundle leaves them out.
+- **A repository with no readable file** records every rule of the AI review as not run
+  (`scan_ledger::NO_READABLE_FILE_REASON`).
+- **The unit of a difference between the app and its server** (`remediation::retest_verdict`). A rescan
+  only asks whether such an earlier difference is still so. The unit then says "not rechecked", neither
+  "still present" nor "gone", also when the call stands in another file or on a line written anew. A
+  question on another line of the file is about another finding only when the inspection that the unit was
+  made from (`source.inspection_id`) had a difference at that line. When it had none, or is not saved any
+  more, the unit's finding stays open.
+
+### The inspection after the fixes (#394)
+
+Off by default (`Feature::InspectionAfterFixes`). The design, the open questions and what is still
+missing are in `docs/design/inspection-after-fixes.md`; what was decided about rescans, resumed runs
+and second attempts is in `docs/design/after-fixes-joined.md`. The code is in
+`crates/server/src/reinspection/`:
+
+- `earlier` links an inspection to the delivered one it continues from (#416), and
+  `earlier/naming.rs` names that one in the package (#418). `delivered` holds the rows of a released
+  package as the client got them (#417).
+- `after_fixes` gives every delivered problem a status. It is the only place that matches findings
+  between two inspections, and it calls no model. `after_fixes/gate.rs::release` is the only way to
+  the finished report.
+- Routes, refused while the switch is off: `GET /api/projects/:id/inspections/:inspection/after-fixes`,
+  `POST .../after-fixes/review` and `POST .../after-fixes/report`.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 
@@ -17898,9 +18047,9 @@ therefore always recomputed from stored plus new results, and a run resumed afte
 gives the export an uninterrupted run gives (a test compares them, for a failed scan pass, a
 failed sub pass, a malformed answer and two repos). Coverage notes and failed passes are never
 carried over from an earlier attempt: the attempt that writes the report makes every one again,
-the scan tools' notes (`merge_scan_preview`) included. So a pass that did not run is disclosed
-again, once, whatever stage the earlier attempt stopped in: before the scan tools (the fix stage)
-or after them (the group review), and however many times the run was resumed (#637,
+the scan tools' notes (`collect_scan_preview`) included. So a pass that did not run is disclosed
+again, once, whatever stage the earlier attempt stopped in: while the scan tools ran, in the
+review (the fix stage) or after it (the group review), and however many times the run was resumed (#637,
 `inspect_resume_e2e/coverage_notes.rs`). A tool that did not run on an earlier attempt and runs
 on the resume replaces the gap with its results, because the report states what the attempt that
 wrote it ran. The tests that compare a resumed export with an uninterrupted one therefore hold
@@ -18181,18 +18330,16 @@ resume runs that piece again as two halves, `<key>/a` and `<key>/b`. A finished 
 a piece (a half of a half as a quarter), as the cost checkpoint counts it, so N and M can read "1.5".
 The joints call (`joints:<digest>`) is not a piece either. Every line was paid for, so every line's
 cost is in the stored figure, but a marker's cost stays out of the cost of one stored piece. A
-refused one-file piece is not run again, and the checkpoint cannot tell it from a longer one, so it
-is counted as still to run: the figure is then a little high, never low. The figure is
+one-file piece can't be halved and is run again whole, so it is counted as still to run. The figure is
 reached in this order:
 
-1. No model work remains (every model part done, no call owed): "up to $0.00".
+1. No model work remains (every model part done, no call owed): "$0.00".
 2. The engine finder's run recorded its pre-flight estimate of the whole run: that estimate less
    everything already spent (the finder's pieces included), "projected at API prices from the run's
    own pre-flight estimate". A part that failed counts as left to do, as one that never started does.
    This is the figure `--plan-only` prints for those stages.
 3. Otherwise part by part: calls owed again at the average of the stored ones whose cost is known (a
-   stored reply that cannot be priced is left out of the average, not counted in it as $0, so "up
-   to" stays an upper bound of the priced replies), and the agent finder's
+   stored reply that cannot be priced is left out of the average, not counted in it as $0), and the agent finder's
    pieces still to run at the cost of the stored pieces, or, with none stored, at the pre-flight's
    cost of one piece (plus its joints calls). An agent finder run's later stages still open (the
    group review, the fix text of each repository) are priced from the plan's `later_stages` (#891):
@@ -18348,7 +18495,8 @@ the next newer entry, which `InspectionStore::append` stamps: until then the ear
 latest and the reviewer rules on it, and an imported run can be recorded days after it finished. An
 entry saved before the field existed has none. Then the export goes on only when nothing was ruled,
 edited, added, revoked or discarded after that entry's `finished_at`, and is refused with a sentence
-otherwise. A decision or edit stamped after it is left out; one revoked or discarded after
+otherwise. A stopped inspection can stand between the two with an end of its own that is much later, so
+the earliest `finished_at` of the newer entries counts, up to the first one that has a `recorded_at`. A decision or edit stamped after it is left out; one revoked or discarded after
 it counts as in force. The standards rulings and the Engine Check verdicts are keyed per run already.
 A stamp that is not a date fails the export with a 422 `{ gate: "as_then" }` sentence, never a
 guess. A client export then checks the evidence again at the earlier commit ("The export re-check"). The stamps are checked when the cutoff is read and again when the export filters the

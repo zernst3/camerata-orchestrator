@@ -90,6 +90,12 @@ impl UpgradeRow {
         self.carried = true;
     }
 
+    /// Whether the row moves `package` itself and not a parent of it.
+    pub(super) fn moves_its_own(&self, package: &str) -> bool {
+        matches!(&self.step, Step::Own { package: own, .. } | Step::NotStated { package: own, .. }
+            if own == package)
+    }
+
     /// The facts of a dependency row. `None` for any other row and for one that names no package,
     /// which is in no upgrade.
     pub(crate) fn of(f: &Finding) -> Option<UpgradeRow> {
@@ -173,38 +179,20 @@ pub(crate) struct Upgrade {
 }
 
 impl Upgrade {
-    /// The facts of `rows`, the rows of one group. `None` when there are none.
-    pub(crate) fn of<'a>(rows: impl IntoIterator<Item = &'a UpgradeRow>) -> Option<Upgrade> {
-        let rows: Vec<&UpgradeRow> = rows.into_iter().collect();
-        let mut packages: BTreeMap<&str, Versions> = BTreeMap::new();
-        for row in &rows {
-            match &row.step {
-                Step::Own { package, need } => {
-                    let v = packages.entry(package).or_default();
-                    v.installed.insert(&need.installed);
-                    v.needs.push(need);
-                }
-                Step::Parents(parents) => {
-                    for (parent, versions) in parents {
-                        let v = packages.entry(parent).or_default();
-                        v.installed.extend(versions.iter().map(String::as_str));
-                        v.no_target = Some(VersionChange::Unknown);
-                    }
-                }
-                Step::NoFix { package, installed } => {
-                    packages
-                        .entry(package)
-                        .or_default()
-                        .installed
-                        .insert(installed);
-                }
-                Step::NotStated { package, installed } => {
-                    let v = packages.entry(package).or_default();
-                    v.installed.insert(installed);
-                    v.no_target = Some(VersionChange::Unknown);
-                }
-            }
+    /// The facts of one group. `own` are the rows it is named by and `beside` the ones a person
+    /// put there ([`super::UpgradeNames`]): they count, and where both move one package the
+    /// version is that of `own`, the one the client reads. `None` when there are no rows.
+    pub(crate) fn of<'a>(
+        own: impl IntoIterator<Item = &'a UpgradeRow>,
+        beside: impl IntoIterator<Item = &'a UpgradeRow>,
+    ) -> Option<Upgrade> {
+        let own: Vec<&UpgradeRow> = own.into_iter().collect();
+        let mut packages = Self::packages_of(&own);
+        let beside: Vec<&UpgradeRow> = beside.into_iter().collect();
+        for (package, versions) in Self::packages_of(&beside) {
+            packages.entry(package).or_insert(versions);
         }
+        let rows: Vec<&UpgradeRow> = own.into_iter().chain(beside).collect();
         if packages.is_empty() {
             return None;
         }
@@ -256,6 +244,40 @@ impl Upgrade {
                 })
                 .collect(),
         })
+    }
+
+    /// The versions of each package `rows` move.
+    fn packages_of<'a>(rows: &[&'a UpgradeRow]) -> BTreeMap<&'a str, Versions<'a>> {
+        let mut packages: BTreeMap<&str, Versions> = BTreeMap::new();
+        for row in rows {
+            match &row.step {
+                Step::Own { package, need } => {
+                    let v = packages.entry(package).or_default();
+                    v.installed.insert(&need.installed);
+                    v.needs.push(need);
+                }
+                Step::Parents(parents) => {
+                    for (parent, versions) in parents {
+                        let v = packages.entry(parent).or_default();
+                        v.installed.extend(versions.iter().map(String::as_str));
+                        v.no_target = Some(VersionChange::Unknown);
+                    }
+                }
+                Step::NoFix { package, installed } => {
+                    packages
+                        .entry(package)
+                        .or_default()
+                        .installed
+                        .insert(installed);
+                }
+                Step::NotStated { package, installed } => {
+                    let v = packages.entry(package).or_default();
+                    v.installed.insert(installed);
+                    v.no_target = Some(VersionChange::Unknown);
+                }
+            }
+        }
+        packages
     }
 
     /// The move of `package`, when the group moves it.

@@ -1101,7 +1101,9 @@ pub(in crate::cockpit) async fn audit_job_start(
         .post(format!("{}/api/onboard/audit/start", crate::bff_base()))
         .query(&[("project_id", project)])
         .json(&body);
-    let resp = crate::server_line::sent(folder, request).await?;
+    // The panel with **Start inspection** closes at the press, and the first button opens it again.
+    let buttons = ["Inspect code against selected rules", "Start inspection"];
+    let resp = start_sent(folder, request, &buttons).await?;
     let answer: serde_json::Value = resp.json().await.unwrap_or_default();
     match answer["job_id"].as_str() {
         Some(id) => Ok(id.to_string()),
@@ -1185,21 +1187,19 @@ pub(in crate::cockpit) async fn resume_start(
     folder: &AppFolder,
     run_id: &str,
 ) -> Result<String, NotStarted> {
-    resume_start_at(folder, run_id, None).await
+    resume_start_at(folder, run_id, None, "Run what remains").await
 }
 
-/// [`resume_start`] at a raised spend limit (the operator approved a paused run's new estimate).
+/// [`resume_start`] at a raised spend limit (the operator approved a paused run's new estimate), by
+/// the button `button`.
 pub(in crate::cockpit) async fn resume_start_at(
     folder: &AppFolder,
     run_id: &str,
     limit: Option<f64>,
+    button: &str,
 ) -> Result<String, NotStarted> {
-    let resp = crate::server_line::sent(
-        folder,
-        reqwest::Client::new().post(resume_url(&crate::bff_base(), run_id, limit)),
-    )
-    .await
-    .map_err(|e| format!("could not reach the app's server: {e}"))?;
+    let request = reqwest::Client::new().post(resume_url(&crate::bff_base(), run_id, limit));
+    let resp = start_sent(folder, request, &[button]).await?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if ok {
@@ -1443,19 +1443,24 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
             div { class: "det-progress-tools",
                 for t in progress.tools.iter() {
                     {
-                        let label = det_tool_label(&t.tool);
+                        let tool = camerata_ui_core::det_tools::det_tool(&t.tool);
                         let row = det_tool_row(t);
                         rsx! {
-                            div { key: "{t.tool}", class: "{row.class}", "data-status": "{t.status}",
-                                span { class: "det-tool-glyph", "{row.glyph}" }
-                                span { class: "det-tool-name", "{label}" }
-                                if t.status == "done" {
-                                    span { class: "det-tool-findings", "{row.state}" }
-                                } else {
-                                    span { class: "det-tool-state", "{row.state}" }
+                            div { key: "{t.tool}",
+                                div { class: "{row.class}", "data-status": "{t.status}", "data-tool": "{t.tool}",
+                                    span { class: "det-tool-glyph", "{row.glyph}" }
+                                    span { class: "det-tool-name", "{tool.name}" }
+                                    if t.status == "done" {
+                                        span { class: "det-tool-findings", "{row.state}" }
+                                    } else {
+                                        span { class: "det-tool-state", "{row.state}" }
+                                    }
+                                    if let Some(reason) = row.reason {
+                                        span { class: "det-tool-reason", "{reason}" }
+                                    }
                                 }
-                                if let Some(reason) = row.reason {
-                                    span { class: "det-tool-reason", "{reason}" }
+                                if let Some(about) = tool.about {
+                                    div { class: "det-tool-about", "{about}" }
                                 }
                             }
                         }
@@ -1463,7 +1468,7 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
                 }
             }
             span { class: "det-progress-note",
-                "Deterministic scans run locally: no model call and no tokens. The security floor is always on; preview tools (clippy, ruff, eslint and semgrep) run for your selected mechanical rules. A tool that checked nothing says so, with the reason the run records. One that has not started yet waits for its turn: with an AI review, most of them run after it."
+                "Deterministic scans run locally: no model call and no tokens. The security floor is always on; the tools for a language run for your selected mechanical rules. A tool that checked nothing says so, with the reason the run records."
             }
         }
     }

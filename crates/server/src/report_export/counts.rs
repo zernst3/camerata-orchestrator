@@ -73,6 +73,10 @@ pub struct ReviewCounts {
     /// sheet.
     #[serde(default)]
     pub waiting_for_a_decision: usize,
+    /// What the reviewer proposes to accept as a risk and the client has not confirmed, by what it
+    /// is. All of it is open: it is in the counts of what is left to do as well.
+    #[serde(default)]
+    pub waiting_for_the_client: UndecidedCounts,
     /// What nobody decided or edited, by what it is.
     #[serde(default)]
     pub not_individually_reviewed: UndecidedCounts,
@@ -109,6 +113,16 @@ impl UndecidedCounts {
             conventions,
             state: v::NOT_INDIVIDUALLY_REVIEWED.to_string(),
             meaning: v::NOT_INDIVIDUALLY_REVIEWED_MEANING.to_string(),
+        }
+    }
+
+    /// The counts of what waits for the client's confirmation, with the words that explain them.
+    pub fn for_the_client(problems: usize, dependencies: usize, conventions: usize) -> Self {
+        use crate::xlsx_export::vocabulary as v;
+        Self {
+            state: v::NEEDS_CLIENT_CONFIRMATION.to_string(),
+            meaning: v::NEEDS_CLIENT_CONFIRMATION_MEANING.to_string(),
+            ..Self::of(problems, dependencies, conventions)
         }
     }
 
@@ -467,6 +481,16 @@ pub(crate) fn counts_of(
             .filter(|r| r.kind == CountKind::Convention && r.undecided && r.edited)
             .count(),
     );
+    let waiting_for_the_client = UndecidedCounts::for_the_client(
+        places
+            .iter()
+            .filter(|p| p.members.iter().any(|m| m.waits_for_the_client))
+            .count(),
+        view.dependencies_waiting_for_the_client,
+        live()
+            .filter(|r| r.kind == CountKind::Convention && r.waits_for_the_client)
+            .count(),
+    );
     let reviewed_in_person = places
         .iter()
         .filter(|place| place.members.iter().any(|m| m.reviewed_in_person))
@@ -558,6 +582,7 @@ pub(crate) fn counts_of(
         review: ReviewCounts {
             reviewed_in_person,
             waiting_for_a_decision,
+            waiting_for_the_client,
             not_individually_reviewed: undecided,
             edited_not_decided,
             ..ReviewCounts::default()

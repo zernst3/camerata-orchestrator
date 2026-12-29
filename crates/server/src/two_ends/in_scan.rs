@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use super::rows::{self, Added};
-use super::{reasons, room_files, Confirmed, Ended, Ends, PER_SHEET};
+use super::{reasons, room_files, Confirmed, Ended, Ends, Step, PER_SHEET};
 use crate::ai_audit::agent_finder::run::compare::{second_look, Look, Looked, OfRun};
 use crate::ai_audit::{FailedPass, FailureClass};
 use crate::onboard::Finding;
@@ -137,7 +137,7 @@ impl InScan<'_> {
         } = rows::add(ends, confirmed, self.findings);
         for (repo, rows) in rows {
             if let Some(repo) = repos.iter().find(|r| r.repo == repo) {
-                self.add::<E>(repo, rows);
+                self.add_rows(&E::STEP, repo, rows);
             }
         }
         already_reported
@@ -145,7 +145,7 @@ impl InScan<'_> {
 
     /// Add the rows of one repository the way its other rows were: grouped, held to the rule's
     /// severities, checked against the files and counted.
-    fn add<E: Ends>(&mut self, repo: &Inspected, rows: Vec<Finding>) {
+    pub(crate) fn add_rows(&mut self, step: &Step, repo: &Inspected, rows: Vec<Finding>) {
         let tools = ToolMap::from_corpus(self.corpus);
         let (mut rows, nodes) = group_semantic(rows, &repo.files, &tools, self.groups);
         self.nodes.extend(nodes);
@@ -156,16 +156,15 @@ impl InScan<'_> {
             &repo.files,
             Some(&repo.root),
         );
-        self.ledger
-            .add_rule_rows(&repo.repo, E::STEP.rule, rows.len());
+        self.ledger.add_rule_rows(&repo.repo, step.rule, rows.len());
         let before = self.findings.len();
         self.findings.append(&mut rows);
         crate::scan_ledger::record_addition_stage(
             self.ledger,
-            E::STEP.stage,
+            step.stage,
             before,
             self.findings.len(),
-            E::STEP.added,
+            step.added,
         );
     }
 }

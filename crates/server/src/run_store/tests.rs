@@ -871,6 +871,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
     let dir = root.join(id);
     std::fs::create_dir_all(&dir).unwrap();
     let record = RunRecord {
+        rescan: None,
         more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: id.to_string(),
@@ -885,6 +886,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         reruns: Vec::new(),
         released_seal: None,
         restarted_from: None,
+        earlier: None,
         project_key: project.to_string(),
         repos: vec![RepoRecord {
             name: "a/b".to_string(),

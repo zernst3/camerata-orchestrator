@@ -41,6 +41,8 @@ pub(super) struct Shared<'a> {
     pub halves: HashSet<String>,
     /// Where each model call shows in Agent activity; `None` shows nothing.
     pub activity: Option<super::FinderActivity>,
+    /// The chosen files, when the run does not owe the whole repository (#264).
+    pub scope: Option<&'a super::scope::Scope>,
 }
 
 impl Shared<'_> {
@@ -121,12 +123,17 @@ pub(crate) struct StoredPiece {
     /// resume says it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discarded: Option<String>,
+    /// What that first attempt used, in a run over chosen files alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unused: Option<super::scope::OtherAttempt>,
 }
 
 /// What one piece produced.
 #[derive(Debug, Default)]
 pub(super) struct PieceReport {
     pub index: usize,
+    /// The conversations about this part that are not in it. Kept in a run over chosen files alone.
+    pub other_attempts: Vec<super::scope::OtherAttempt>,
     pub problems: Vec<Problem>,
     /// One finding for each problem, in the same order (the agent's own rating already applied).
     pub findings: Vec<Finding>,
@@ -829,7 +836,10 @@ pub(super) fn stop_class(stop: &AgentStop) -> FailureClass {
         AgentStop::Failed(why) if why.starts_with(super::super::api_agent::RUN_STOPPED_PREFIX) => {
             FailureClass::OutageStop
         }
-        AgentStop::Failed(why) if why.starts_with(super::super::api_agent::CONTEXT_FULL_PREFIX) => {
+        AgentStop::Failed(why)
+            if why.starts_with(super::super::api_agent::CONTEXT_FULL_PREFIX)
+                || why.starts_with(super::super::api_agent::WINDOW_FULL_PREFIX) =>
+        {
             FailureClass::Content
         }
         AgentStop::Failed(why) => crate::ai_audit::classify_pass_error(&anyhow::anyhow!("{why}")),
@@ -842,7 +852,7 @@ pub(super) fn stop_class(stop: &AgentStop) -> FailureClass {
 pub(super) fn splits_on_resume(stop: &AgentStop) -> bool {
     use super::super::api_agent::{
         CONTEXT_FULL_PREFIX, CUT_OFF_TWICE_PREFIX, PIECE_CEILING_PREFIX, REPLY_TIMEOUT_PREFIX,
-        REQUEST_TOO_LARGE_PREFIX,
+        REQUEST_TOO_LARGE_PREFIX, WINDOW_FULL_PREFIX,
     };
     match stop {
         AgentStop::TurnLimit(_) => true,
@@ -850,6 +860,7 @@ pub(super) fn splits_on_resume(stop: &AgentStop) -> bool {
         AgentStop::Failed(why) => [
             CUT_OFF_TWICE_PREFIX,
             CONTEXT_FULL_PREFIX,
+            WINDOW_FULL_PREFIX,
             REQUEST_TOO_LARGE_PREFIX,
             REPLY_TIMEOUT_PREFIX,
         ]
@@ -866,6 +877,21 @@ pub(super) fn stop_reason(stop: &AgentStop) -> String {
         AgentStop::SpendLimit(why) => format!("the review stopped at its spend limit: {why}"),
         AgentStop::Refused(why) => format!("the model refused to review this part: {why}"),
         AgentStop::Failed(why) => format!("the review failed: {why}"),
+    }
+}
+
+/// Say in the refusal of a one-file part, its first failure, that the model had refused the file
+/// before. `alone` when it was cut out of a larger part and so refused on its own.
+pub(super) fn refused_again(failures: &mut [FailedPass], alone: bool) {
+    let when = if alone {
+        ", when it was already reviewed on its own"
+    } else {
+        ""
+    };
+    if let Some(failure) = failures.first_mut() {
+        let reason = failure.reason.trim_end_matches('.');
+        failure.reason =
+            format!("{reason}. It had refused this file on an earlier attempt too{when}");
     }
 }
 
@@ -1365,10 +1391,7 @@ pub(super) async fn converse(
     if second {
         label.push_str(SECOND_ATTEMPT);
     }
-    let brief = super::super::brief_text::piece_brief(
-        shared.options.app_server_lists,
-        !shared.options.left_out.is_empty(),
-    );
+    let brief = super::scope::piece_brief(shared);
     let brief = super::super::brief_text::with_start_day(&brief, shared.options.start_day);
     let first = shared.run_shown(&label, room, &brief, limits).await?;
     meter_turns(shared, &first);

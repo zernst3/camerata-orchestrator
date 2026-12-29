@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_server::{
-    Base, Call, Comparison, Difference, Entry, NotCompared, RepoLists, Rewrite, Saved, ServerPlace,
-    What,
+    Base, Call, Comparison, Difference, Entry, NotCompared, Place, RepoLists, Rewrite, Saved,
+    ServerPlace, What,
 };
 
 use super::fields;
@@ -147,10 +147,39 @@ enum Ended {
     NotCompared(&'static str),
 }
 
-/// Compare the lists of every repository.
-pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
+/// One call, and the repository of the server that it was held against.
+pub struct HeldAgainst {
+    pub repo: String,
+    pub place: Place,
+    /// `None` when the lists don't show it, or when the call goes to an address outside the app. A
+    /// [`Comparison`] only counts those. A call to the app's own server by its public name is one too,
+    /// when the lists don't hold that server.
+    pub server: Option<String>,
+}
+
+/// The server of each call, worked out as [`compare`] does it.
+pub fn held_against(repos: &BTreeMap<String, Saved<RepoLists>>) -> Vec<HeldAgainst> {
     let servers = servers(repos);
-    let mut calls: Vec<Asked<'_>> = Vec::new();
+    let calls = calls(repos, &servers);
+    let targets = whom_they_ask(&calls, &servers).into_iter().zip(&calls);
+    targets
+        .map(|(target, asked)| HeldAgainst {
+            repo: asked.repo.to_string(),
+            place: asked.call.place.clone(),
+            server: match target {
+                Target::Server { server, .. } => Some(servers[server].repo.to_string()),
+                Target::Outside | Target::NotKnown(_) => None,
+            },
+        })
+        .collect()
+}
+
+/// The calls of every list.
+fn calls<'a>(
+    repos: &'a BTreeMap<String, Saved<RepoLists>>,
+    servers: &[Server<'_>],
+) -> Vec<Asked<'a>> {
+    let mut calls: Vec<Asked<'a>> = Vec::new();
     for (repo, saved) in repos {
         let Some(lists) = saved.read() else { continue };
         let own = servers.iter().find(|s| s.repo == repo);
@@ -160,11 +189,23 @@ pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
             _ => None,
         }));
     }
-    let targets: Vec<Target> = targets(&calls, &servers)
+    calls
+}
+
+/// Where each of the `calls` goes, in their order.
+fn whom_they_ask(calls: &[Asked<'_>], servers: &[Server<'_>]) -> Vec<Target> {
+    targets(calls, servers)
         .into_iter()
-        .zip(&calls)
-        .map(|(target, asked)| asked.whoever_comes_first(target, &servers))
-        .collect();
+        .zip(calls)
+        .map(|(target, asked)| asked.whoever_comes_first(target, servers))
+        .collect()
+}
+
+/// Compare the lists of every repository.
+pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
+    let servers = servers(repos);
+    let calls = calls(repos, &servers);
+    let targets = whom_they_ask(&calls, &servers);
     let stopped = stopped_bases(&calls, &servers, &targets);
 
     let mut out = Comparison {

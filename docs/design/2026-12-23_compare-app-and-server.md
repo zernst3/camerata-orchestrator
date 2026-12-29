@@ -150,7 +150,7 @@ The comparison is part of every inspection with the agent finder. What changed w
 
 **Ideas, not built:**
 
-- A rescan reads only the changed files, so the lists have a gap for all others: no missing address and no wrong method is reported there, and the rule reads as open. The lists of the last full inspection could stand in for the unchanged files.
+- A rescan reads only the changed files, so the lists have a gap for all others: no missing address and no wrong method is reported there, and the rule reads as open. The rows of the earlier inspection become questions (`app_server/earlier.rs`). The lists of the last full inspection could stand in for the unchanged files. Then a rescan could make the rows anew and carry none.
 - A server that only calls other companies' servers shows both ends and pays for the lists. So does a library in a server's language beside an app: only what plainly can't answer is left out.
 - One plain value weakens a missing name. When the server sends a single `ok` or `message`, a name that is simply missing reads "does not show whether it stands inside". A list of names that never hold others would settle it.
 - Six planted faults lost their rule when the short list of the rule fit judge began to read the whole rule texts: `ARCH-BOUNDED-LIST-READS-1`, `ARCH-MISSING-VALUE-1`, `ARCH-SERVER-ENFORCED-RULES-1` (two), `FIREBASE-APP-CHECK-1` and `JAVASCRIPT-ASYNC-REJECTION-HANDLED-1`. Counting the length of a text brought some back (`crates/cli/tests/rule_fit_list.rs`); the others share no telling word with their rule.

@@ -15,6 +15,7 @@ fn carry() -> IncrementalCarry {
         prior_sha: Some("0123456789abcdef".to_string()),
         importers_read: 0,
         judgments_carried: true,
+        conventions_carried: true,
     }
 }
 
@@ -44,6 +45,7 @@ fn the_cover_sentence_states_both_counts_and_the_source_commit() {
         prior_sha: None,
         importers_read: 0,
         judgments_carried: true,
+        conventions_carried: true,
     };
     assert_eq!(
         incremental_cover_note(&one),

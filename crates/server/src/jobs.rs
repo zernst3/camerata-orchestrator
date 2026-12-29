@@ -32,6 +32,9 @@ pub struct JobMeta {
     pub tracker: LivenessTracker,
     /// Set to `true` when a cancel has been requested; checked by the job worker.
     pub cancel_requested: Arc<std::sync::atomic::AtomicBool>,
+    /// The job's work is done and its result is being saved: too late to stop it
+    /// ([`JobStore::close_to_stops`]).
+    saving: bool,
     /// The rule corpus the job's scan runs against, registered by the scan (see
     /// [`JobStore::set_preview_corpus`]) so the live preview can apply the same severity
     /// bounds the final report will. Released when the job ends.
@@ -50,9 +53,13 @@ pub struct JobMeta {
 mod end_hold;
 mod provider_wait;
 mod start_claim;
+mod stop;
 
 pub use provider_wait::{ProviderWait, ProviderWaitGuard, ProviderWaitReason};
 pub(crate) use start_claim::{AlreadyRunning, StartClaim};
+#[cfg(test)]
+pub(crate) use stop::late_press::LatePress;
+pub(crate) use stop::Stopped;
 
 /// The lifecycle status of one deterministic scan tool, mirroring how the AI passes stream
 /// `running` → `done` into the transcript. Stable wire strings so the UI can style each state.
@@ -189,10 +196,13 @@ impl JobState {
 }
 
 /// In-memory job store, shared into handlers + the background worker.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct JobStore {
     inner: Arc<Mutex<HashMap<String, JobState>>>,
     counter: Arc<AtomicU64>,
+    /// What tells this store's ids from those of every other start of the server
+    /// ([`stop::store_mark`]).
+    mark: Arc<str>,
     job_meta: Arc<Mutex<HashMap<String, JobMeta>>>,
     /// The app's usage ledger (the usage meter in the nav), when these are the app's jobs: a
     /// job's meter passes it the paid calls that skip the shared model client (#197).
@@ -211,12 +221,19 @@ pub fn progress_tool_key(repo: &str, tool: &str, multi_repo: bool) -> String {
     }
 }
 
+impl Default for JobStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl JobStore {
     #[must_use]
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(HashMap::new())),
             counter: Arc::new(AtomicU64::new(0)),
+            mark: stop::store_mark(),
             job_meta: Arc::new(Mutex::new(HashMap::new())),
             usage_ledger: None,
         }
@@ -262,21 +279,24 @@ impl JobStore {
     ) -> Result<String, E> {
         let mut jobs = self.lock_jobs();
         let job = make(&jobs)?;
-        let id = format!("job-{}", self.counter.fetch_add(1, Ordering::Relaxed) + 1);
-        jobs.insert(id.clone(), job);
-        drop(jobs);
+        let number = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = format!("job-{}-{number}", self.mark);
         let meta = JobMeta {
             // LivenessTracker::new() initialises to current wall clock (not stalled).
             tracker: LivenessTracker::new(),
             cancel_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            saving: false,
             preview_corpus: None,
             end_held: false,
             held_end: None,
             provider_waits: provider_wait::Marks::new(),
         };
-        if let Ok(mut m) = self.job_meta.lock() {
-            m.insert(id.clone(), meta);
-        }
+        // Before the job can be found: a stop looks for this right after it found the job.
+        self.job_meta
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.clone(), meta);
+        jobs.insert(id.clone(), job);
         Ok(id)
     }
 
@@ -637,14 +657,15 @@ impl JobStore {
         }
     }
 
-    /// Return `true` when a cancel has been requested for this job.
+    /// Return `true` when a cancel has been requested for this job, or when the job is gone. Only a
+    /// job that is over is ever removed ([`Self::remove_finished_for_project`]), so what still
+    /// works for a removed one was stopped and must not go on.
     pub fn is_cancel_requested(&self, id: &str) -> bool {
         self.job_meta
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
-            .map(|m| m.cancel_requested.load(std::sync::atomic::Ordering::SeqCst))
-            .unwrap_or(false)
+            .is_none_or(|m| m.cancel_requested.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     /// How many milliseconds has this job been idle (no tool activity) relative to `now_ms`?
@@ -661,19 +682,11 @@ impl JobStore {
             .map(|m| u128::from(m.tracker.idle_ms(now_ms.try_into().unwrap_or(u64::MAX))))
     }
 
-    /// Cancel a job: set the cancel flag and update the job status to `"cancelled"`.
-    pub fn cancel(&self, id: &str) {
-        self.request_cancel(id);
-        self.with(id, |job| {
-            job.status = "cancelled".to_string();
-        });
-        self.release_preview_corpus(id);
-    }
-
     /// Finish the job with the authoritative report.
     ///
     /// No-op if the job was already `cancelled`: cancellation is terminal, so a late completion
     /// from a worker that hadn't yet observed the cancel flag must not resurrect it to `done`.
+    /// The one exception is a report that misses nothing ([`Self::finishes_all_the_same`]).
     pub fn finish(&self, id: &str, report: ScanReport) {
         let Some(end_hold::HeldEnd::Finish(report)) =
             self.keep_if_held(id, end_hold::HeldEnd::Finish(Box::new(report)))
@@ -683,7 +696,7 @@ impl JobStore {
         let report = *report;
         let now_ms = now_epoch_ms();
         self.with(id, |j| {
-            if j.status != "cancelled" {
+            if !self.stays_stopped(id, j) {
                 j.status = "done".to_string();
                 j.report = Some(report);
                 j.batch_id = None; // batch completed — id no longer informative
@@ -709,7 +722,7 @@ impl JobStore {
             return;
         };
         self.with(id, |j| {
-            if j.status != "cancelled" {
+            if !self.stays_stopped(id, j) {
                 j.status = "failed".to_string();
                 j.message = Some(message);
             }
@@ -1159,7 +1172,7 @@ mod tests {
         let store = JobStore::new();
         let id = store.create("audit", None);
         assert!(!store.is_cancel_requested(&id));
-        store.cancel(&id);
+        assert_eq!(store.cancel(&id), Stopped::Yes);
         assert!(store.is_cancel_requested(&id));
         let job = store.get(&id).unwrap();
         assert_eq!(job.status, "cancelled");

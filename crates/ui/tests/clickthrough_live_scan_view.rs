@@ -12,6 +12,8 @@
 //!   every row that reads "not checked" says why and shows no findings count; the count line
 //!   names the tools that checked nothing whenever a row does.
 //!   a check that waits for its turn says "not started yet", never "queued".
+//! * Every check carries the name people read and says what it does, never the server's key.
+//! * When the AI review works on its first part, every other tool is over: none waits for it.
 //! * #195: the stall warning never came up over a run that was working.
 //! * the progress line names the local checks before the AI review's parts are known and counts
 //!   them from then on, never "0/0 passes"; Agent activity, open from the start, never tells the
@@ -108,6 +110,24 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
         "/^0\\/[1-9][0-9]* passes/.test((document.querySelector('.job-progress-label') || \
          { textContent: '' }).textContent.trim())",
     );
+    // The first model call has gone out and is held: every tool is over by now, and the page has
+    // had the time of that count to say so.
+    stack.wait_for(
+        "every tool to be over while the AI review works on its first part",
+        "[...document.querySelectorAll('.det-tool')].every(r => \
+         ['done', 'not_checked'].includes(r.getAttribute('data-status')))",
+    );
+    let panel = stack.text(".det-progress");
+    for text in [
+        "Camerata's own checks",
+        "Whole-project checks such as database access rules, unused code and imports across layers.",
+        "Known problems in packages",
+    ] {
+        assert!(panel.contains(text), "{text}: {panel}");
+    }
+    for key in ["architectural", "dep-audit", "run after it"] {
+        assert!(!panel.contains(key), "{key}: {panel}");
+    }
     drop(held);
 
     // The run ends on its results, with the actual cost the run's own meter recorded. The

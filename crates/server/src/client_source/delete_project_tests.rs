@@ -235,6 +235,7 @@ fn seed(
     // A saved run of the project, with a finder room and a trace inside it.
     let run_dir = cli.join("runs").join(format!("run-{tag}"));
     let record = RunRecord {
+        rescan: None,
         more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: format!("run-{tag}"),
@@ -249,6 +250,7 @@ fn seed(
         reruns: Vec::new(),
         released_seal: None,
         restarted_from: None,
+        earlier: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: repo.to_string(),
@@ -1584,6 +1586,7 @@ pub(super) fn put_run_covering(
     let cli = fx.roots().cli_state_dir.unwrap();
     let run_dir = cli.join("runs").join(run_id);
     let record = RunRecord {
+        rescan: None,
         more_ends: Default::default(),
         schema: STORE_SCHEMA_VERSION,
         run_id: run_id.to_string(),
@@ -1598,6 +1601,7 @@ pub(super) fn put_run_covering(
         reruns: Vec::new(),
         released_seal: None,
         restarted_from: None,
+        earlier: None,
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: REPO.to_string(),

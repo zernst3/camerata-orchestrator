@@ -88,6 +88,21 @@ pub(super) fn is_suppressed_row(row: &Value) -> bool {
         )
 }
 
+/// Whether the row is an open question that still waits for a decision: the gate's own reading of
+/// the row's rule and bucket.
+fn is_unsettled_question(row: &Value) -> bool {
+    text(row, "rule_id") == "AI-OPEN-QUESTION" && text(row, "bucket") == "held"
+}
+
+/// Whether a problem row is a change still to make: no reviewer, baseline record or waiver
+/// accepted it, and it is no open question that waits for a decision.
+pub(super) fn is_change(row: &Value) -> bool {
+    !matches!(
+        text(row, "disposition_kind").as_str(),
+        "Ignored" | "BaselineAccepted" | "WaivedInline"
+    ) && !is_unsettled_question(row)
+}
+
 /// Whether the files say of the row that nobody decided it, in the one wording for that.
 fn is_undecided(row: &Value) -> bool {
     v::is_undecided(&text(row, "disposition_label"))
@@ -296,12 +311,7 @@ pub(super) fn recount(
     let to_do: BTreeSet<String> = problem_rows
         .iter()
         .copied()
-        .filter(|r| {
-            !matches!(
-                text(r, "disposition_kind").as_str(),
-                "Ignored" | "BaselineAccepted" | "WaivedInline"
-            )
-        })
+        .filter(|r| is_change(r))
         .chain(deps.iter().filter(|d| !is_suppressed_row(d)))
         .map(|r| text(r, "fix_id"))
         .filter(|id| !id.is_empty())
@@ -335,11 +345,9 @@ pub(super) fn recount(
         let held = by_fix.entry(id).or_default();
         worse(&mut held.live, severity_slot(&text(r, "severity")));
         if is_problem(&r) {
-            held.has_problem = true;
-            if !matches!(
-                text(r, "disposition_kind").as_str(),
-                "Ignored" | "BaselineAccepted" | "WaivedInline"
-            ) {
+            // A question nobody settled is neither work nor an accepted risk.
+            held.has_problem |= !is_unsettled_question(r);
+            if is_change(r) {
                 worse(&mut held.to_do, severity_slot(&text(r, "severity")));
             }
         }
@@ -451,6 +459,14 @@ pub(super) fn recount(
         undecided_places - untouched_places,
         deps.iter().filter(|d| is_edited(d)).count(),
         conventions().filter(|r| is_edited(r)).count(),
+    );
+    let for_the_client = |r: &Value| v::waits_for_the_client(&text(r, "disposition_label"));
+    c.review.waiting_for_the_client = crate::report_export::UndecidedCounts::for_the_client(
+        at.values()
+            .filter(|members| members.iter().any(|m| for_the_client(m)))
+            .count(),
+        deps.iter().filter(|d| for_the_client(d)).count(),
+        conventions().filter(|r| for_the_client(r)).count(),
     );
     // A row fitted to a library rule names it in `fitted_rule_id` and counts under it (#696).
     c.other.rules_with_problems = problem_rows
@@ -863,6 +879,35 @@ pub(super) fn counts_problems_with(
                 format!(
                     "the narrative reads {:?} and the counts give {expected:?}",
                     summary.narrative
+                ),
+            ));
+        }
+    }
+    // The first paragraph: rebuilt from the recount, with the numbers it states of its own. Those
+    // are of critical and high severity, so there are never more of them than such problems.
+    {
+        use crate::report_export::opening;
+        let (said, serious) = (&summary.opening, &want.problems.by_severity);
+        let expected = if summary.is_override {
+            opening::last_sentence(want).to_string()
+        } else {
+            opening::opening(want, summary.exposure, summary.critical_first)
+        };
+        if *said != expected {
+            problems.push(problem(
+                "PDF data",
+                "executive_summary.opening",
+                format!("the first paragraph reads {said:?} and the counts give {expected:?}"),
+            ));
+        }
+        if summary.exposure.sum() > serious.critical + serious.high {
+            problems.push(problem(
+                "PDF data",
+                "executive_summary.exposure",
+                format!(
+                    "{:?} is more than the {} critical and high severity problems",
+                    summary.exposure,
+                    serious.critical + serious.high
                 ),
             ));
         }
@@ -1338,7 +1383,8 @@ fn summary_problems(findings_json: Option<&Value>, want: &ReportCounts) -> Vec<P
 /// Check 6: every row with status `carried-baseline` or `waived-inline` has a reviewer's decision
 /// this session. A row nobody decided is still read as accepted by its baseline record or waiver
 /// alone, which closes a problem without anyone ruling on it. The row's disposition says which:
-/// `BaselineAccepted` and `WaivedInline` are the dispositions with no decision behind them.
+/// `BaselineAccepted` and `WaivedInline` are the dispositions with no decision behind them. A row
+/// the reviewer merged into another keeps its disposition, and the merge is the decision.
 fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> {
     let Ok(live) = array_of(entries, ALL_FINDINGS_JSON) else {
         // The recount has already refused a package it cannot read.
@@ -1354,7 +1400,7 @@ fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> 
             matches!(
                 text(r, "disposition_kind").as_str(),
                 "BaselineAccepted" | "WaivedInline"
-            )
+            ) && text(r, "merged_into").is_empty()
         })
         .map(|r| {
             problem(
@@ -1376,7 +1422,10 @@ fn accepted_rows_without_a_decision_problems(entries: &Entries) -> Vec<Problem> 
 
 /// Check 7: in every place with more than one open problem row, all rows but the head carry
 /// `carried_by` naming the head's `site_id`. A row the reviewer ignored is under a closing ruling,
-/// like a false positive: it neither carries nor is carried (#333), so it is not one of them.
+/// like a false positive: it neither carries nor is carried (#333), so it is not one of them,
+/// whether or not the client confirmed the risk yet. Neither is a row a waiver comment or a baseline
+/// record covers, whatever the reviewer decided on it: it is no part of the merge either
+/// (`review_tree::places`).
 fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
     let Ok(live) = array_of(entries, ALL_FINDINGS_JSON) else {
         // The recount has already refused a package it cannot read.
@@ -1388,7 +1437,8 @@ fn folded_rows_problems(entries: &Entries) -> Vec<Problem> {
         .filter(|r| {
             crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
         })
-        .filter(|r| text(r, "disposition_kind") != "Ignored")
+        .filter(|r| !["Ignored", "AwaitsClient"].contains(&text(r, "disposition_kind").as_str()))
+        .filter(|r| !crate::finding_status::is_suppressed(&text(r, "status")))
     {
         at.entry(place_key_of(r)).or_default().push(r);
     }
@@ -1477,12 +1527,7 @@ pub(super) fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<Str
         let buckets: Vec<String> = members.iter().map(|m| text(m, "bucket")).collect();
         let rank = place_rank(&buckets);
         // A row a reviewer, a baseline record or a waiver accepted is not a change of its Fix.
-        for m in members.iter().filter(|m| {
-            !matches!(
-                text(m, "disposition_kind").as_str(),
-                "Ignored" | "BaselineAccepted" | "WaivedInline"
-            )
-        }) {
+        for m in members.iter().filter(|m| is_change(m)) {
             note(text(m, "fix_id"), rank);
         }
     }
@@ -1506,7 +1551,8 @@ pub(super) fn column_of(grid: &[Vec<String>], header: &str) -> Option<usize> {
 
 /// Fix order, recounted. All surfaces take their order words from the rows: the All problems
 /// column tallies to the problems counts, each Fix plan row carries the order its places give
-/// (each Task line of the PDF is checked with the Tasks, [`super::tasks_check`]), and the three-things box is empty exactly when nothing is First.
+/// (each Task line of the PDF is checked with the Tasks, [`super::tasks_check`]), and the
+/// three-things box is empty exactly when nothing is First.
 fn order_problems(
     entries: &Entries,
     report: &AuditReportJson,

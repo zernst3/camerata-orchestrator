@@ -252,6 +252,7 @@ mod counted_basis;
 mod coverage;
 mod data_kept_together;
 mod downstream;
+mod every_file_chosen;
 mod faults_of_today;
 mod injection_backstop;
 mod join_follow_ups;
@@ -273,6 +274,9 @@ mod outside_services;
 mod problems_beside_the_engines_note;
 mod resume;
 mod rule_index;
+mod scoped;
+mod scoped_questions;
+mod scoped_resume;
 mod second_attempt;
 mod setup;
 mod severity;
@@ -280,6 +284,7 @@ mod start_day;
 mod switch;
 mod vocabulary;
 mod waiting_rules;
+pub(crate) mod whole_inspection;
 
 pub(super) fn kinds_of(rows: &[crate::onboard::Finding], rule: &str) -> Vec<&'static str> {
     rows.iter()

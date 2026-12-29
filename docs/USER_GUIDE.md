@@ -70,6 +70,8 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `compare_ai_tools` | Comparing the tools an app describes to an AI model with the code that runs them |
 | `count_stored_data` | Counting stored data that is only written or only read |
 | `parked_languages` | The rules written for .NET, Go, Java, Ruby and Rust, in inspections (see below) |
+| `inspection_after_fixes` | The groundwork for the inspection after the fixes. A released client package keeps its rows as they were delivered, so that a later inspection can check each fix. The app has no screen for it yet |
+| `inspect_changed_code` | Reviewing only the files that changed since an earlier inspection. It is being built: no screen or command uses it yet |
 
 **One comparison is on: the app with its server.** Every inspection with the agent finder compares the calls an app makes with the addresses its server answers, also when they are two repositories. A difference is reported only after the code at both places was read again. What could not be compared is counted, and the rule then never reads as clean. It reads as "not reviewed", with the reason, also when there was nothing to compare or when the check of a difference failed again after a resume. It makes the inspection a little more expensive, and the estimate before the run holds that. An app is not compared, and pays nothing for it, only when the inspected code shows no call or nothing that could be a server. Code in a server's language (Go, Java, Python, PHP, Ruby, Rust, C#, Scala) counts as one unless it plainly is not, such as a script, a test or an app on a phone, and so does a file that is left out and may hold a server. To switch it off, set `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=false` before you start Camerata. An inspection that was stopped and is continued keeps the setting it started with.
 
@@ -464,9 +466,11 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
   that was not finished, a dialog asks whether to **Continue where you left off** or **Start over**.
   When the project's inspection is complete, Continue opens the page at the review table.
-  Start over throws away the unfinished draft: the rules you ticked and your own rules that are not
-  saved yet (a rule of your own is saved when you complete the onboarding). Saved inspections and
-  your decisions stay. The button stands apart from the other one and asks once more (**Confirm:
+  Start over throws away the unfinished draft: the rules you ticked, the option you chose for a rule,
+  your own rules that are not saved yet (a rule of your own is saved when you complete the
+  onboarding) and the time the review timer counted. Saved inspections and your decisions stay, also a
+  decision that the server refused or did not answer. The exception is one that could not be saved before
+  Camerata was last closed: only the draft has it, so continue first to keep it. The button stands apart from the other one and asks once more (**Confirm:
   clear and start over**). While an inspection runs the dialog is called **An inspection is running**
   and still names an earlier one that can be opened. It is called **This project has an inspection**
   when one can be opened, and **Onboarding in progress** otherwise.
@@ -1169,9 +1173,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    hidden from git's own change list, so "Rescan changes" counts every such file as changed and reads
    it again, whether or not it was edited: an edit to it is never missed. The cost is that each such file is reviewed on every rescan, and a clone with any such file never answers "Nothing changed". A clone whose index holds a
    sparse folder (a sparse checkout with a sparse index) is rescanned in full and says so.
-   "Rescan changes" also reads a file again that did not change when a check and the AI review found
-   the same problem in it, so that the finding keeps the severity and the words of the AI review.
-   The notes of the run say how many files that is.
+   "Rescan changes" also reads a file again that did not change when a check's finding there took in
+   another one, which may be the AI review's, and the earlier inspection did not save that one. Then
+   the finding keeps the severity and the words of the AI review. The notes of the run say how many
+   files that is. An inspection saves such findings now, so this only happens after an older one.
+   A finding of a file that did not change keeps its text, and its severity is settled again by
+   today's rules without asking the AI.
 
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
@@ -1616,10 +1623,18 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    a repo and is inspectable is handed to the AI review.
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
-   AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
-   dependency audit and each preview linter: not started yet, then running, then done with a findings
-   count). The security floor runs first; with an AI review the preview linters and the dependency
-   audit run after it, so they read "not started yet" until it ends. The progress line says "The
+   AI agent-activity drawer**, with an overall done/total bar plus a row per check: not started yet, then running, then done with a
+   findings count. Each row has a name and one sentence on what the check does: **Security floor**,
+   **Camerata's own checks** (whole-project checks such as database access rules, unused code and
+   imports across layers), **ESLint for JavaScript and TypeScript**, **Clippy for Rust**, **Ruff for
+   Python**, **Semgrep code patterns**, **Rules without a tool** and **Known problems in packages**.
+   The outside tools run first, before any AI work, and each row says how much its tool found as soon
+   as it ends. The number of findings so far leaves the linters' findings out until the end, so a line
+   that two checks report never counts twice. The security floor and Camerata's own checks follow, then the AI review of the same
+   repository. So a tool that cannot be set up stops the inspection before any AI work is paid for.
+   The AI review never sees what the tools found, and the finished report is the same as when they
+   ran after it. **Stop** ends a running tool at once; **Run what remains** runs the tools again, so
+   no finding is lost or counted twice. The progress line says "The
    local checks are running" until the parts of the AI review are known, then counts them ("1/3
    passes"). With the local checks switched off it says "The inspection has started" until then. A tool that ended without checking anything reads **not checked**, with the reason the
    run records beside it (the dependency audit found no lockfile to read or timed out, a preview
@@ -1642,8 +1657,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
    visible while the inspection is running; the operator does not have to wait for a stall to stop
-   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. When
+   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. If
+   every step was done by then and nothing is missing, it ends as a finished inspection instead. When
    it could not be stopped, the reason is beside the button and the inspection goes on: press it again.
+   When it had just ended as you pressed, its result is kept and shown. What a stopped inspection found
+   never replaces an earlier finished inspection: the finished one stays the latest and the stopped one is
+   in the list of inspections, where you can open it.
 
    **An inspection stays with its project.** You can open another project while an inspection runs. The
    Inspection screen then says which project is being inspected, how far it is, and has its own **Stop
@@ -1654,7 +1673,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Start until the inspection shows. The screen then says "Camerata is starting the inspection…", and Start
    is off on every screen until the inspection ends. When another window started one, or a rescan runs, a
    start here is refused with "An inspection of this project is already running", and the screen shows that
-   inspection with its **Stop inspection**. Another project can be inspected at the same time.
+   inspection with its **Stop inspection**. Another project can be inspected at the same time. The check of a
+   unit's fixes (**Rescan changes for** a repository) counts as an inspection too and has its own **Stop
+   inspection** in the unit. When the app's server does not answer a start for 10 minutes, the screen says
+   so and names what to press again. For a first start that is **Inspect code against selected rules** and
+   then **Start inspection**.
 
    **While Semgrep reads large files.** Semgrep shows its results only at the end, and large files can
    take it minutes. While it runs, the live view says "Semgrep is still reading large files. It shows its
@@ -1977,8 +2000,10 @@ of whatever the cursor is on (a group or a place).
   written yet: the panel names the folder and the repository and asks (**Choose another folder** or
   **Save it here**), so that a client's package does not end up among a client's code by accident. If
   you cancel the dialog for another folder, the question stays and the package is not lost.
-- **Words that would sound like a certificate.** The client's files should never sound as if the client
-  were certified. When a text holds a word like "compliance", **Export product** shows a warning first.
+- **Texts to look at before you export.** The client's files should never sound as if the client
+  were certified, and no text should hold a gap that was never filled in, such as "the affected
+  resource" or "<privileged action>". When a text holds such a word or gap, **Export product** shows a
+  warning first.
   **Review the texts** opens a window with each text, where it stands and the word marked: **Edit** it and
   save, **Accept** it as it is, or **Accept all** (a double click accepts one text, not the next one too). Your answer holds wherever the same text stands and is
   remembered for later exports. It is no decision about the finding. **Export anyway** exports without
@@ -2244,7 +2269,9 @@ server refuses a blank reason either way.
     from a group decision; for a stale decision the buttons **Reapply** and **Discard**. Under the
     buttons, after a fresh decision on a row that showed a stale one, the line "Replaces the earlier
     Confirmed of 11-05: <its reason>." (or "no reason given." when it had none).
-11. **Client.** For an Ignored row: "Needs client confirmation", or "Accepted risk: <reason>" once
+11. **Client.** For an Ignored row: "Needs client confirmation" (the row stays open until then: the
+    package counts it as open, lists it as waiting for the client and keeps it in its fix and
+    ticket, and the line of counts on the screen names it), or "Accepted risk: <reason>" once
     the client acknowledged it, with a line "Confirmed by <who> on <date>: <note>". **record
     acknowledgement** opens a form ("Who at the client acknowledged this accepted risk (required)",
     "name or email", "Note (optional)") with **Record**. Only an Ignored row can be acknowledged.
@@ -2585,6 +2612,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
    has a limit. If the second attempt does not end as a reviewed piece either, or may not start, the
    piece is a failed part. The report then keeps the problems of the attempt that named more of them,
    or of the first when both named as many, and says how many the other one had named.
+   When the second attempt named a path outside its room, only that is said, because nothing of it is
+   used.
 3. **The rules checklist.** The rules the operator selected for this repository (routed by the rules'
    own "applies to" scopes, the project's chosen option for a multi-option rule) become the agent's
    checklist (`checklist.md`). For every rule the agent must give one of four answers: **problems**
@@ -2636,7 +2665,8 @@ Everything after the finder is the same for both: the possible-duplicate check, 
     request would fill more than 90 percent of the model's context window). A piece that hits one
     fails and is retried by **Run what remains**; a piece that stopped for a cause that would repeat
     (the turn limit, its own ceiling, a reply cut off twice, a full context window, a request too large
-    or a provider that did not answer in time) is run again in two halves. Paid turns are always counted: a failure after a request was sent still
+    or a provider that did not answer in time) is run again in two halves, and so is a piece the model
+    refused. A single file the model refused is asked for once more at each press. Paid turns are always counted: a failure after a request was sent still
     records what that request cost.
 
 The agent finder reviews with the rules as a checklist, so it needs the rules the operator selected,
@@ -2924,8 +2954,13 @@ the panel:
   to type in. Paste the key and press **Save**; press **Inspect** again and the pre-flight no longer
   names it. A project on **CLI** needs no key, and neither does a run with the AI review off.
 
-Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
-pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
+While the pre-flight is worked out the panel says "Working out the pre-flight... Start is off until it
+is ready." Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) or the
+ticked rules makes the pre-flight an old one. The panel stays and says so ("The spend limit changed. Work out the
+pre-flight again before you start."), and **Start inspection** is off, so the inspection sent is always
+the one the pre-flight was shown for. Press **Work out the pre-flight again** in the panel: it takes the
+choices and the ticked rules as they are then. The earlier figures stay readable under "What follows is
+from before the change."
 **Back** closes it without sending anything. The server makes the two spend checks again when a start
 reaches it (`POST /api/onboard/audit/start`, the only scan start), so a start from any client is
 refused the same way. It has no check of its own for the Anthropic API key: on the API backend with
@@ -3138,9 +3173,13 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
 asynchronously). The **CLI** backend drives the operator's own Claude Code subscription; it is for
 the operator's own development only (a client engagement refuses it), it has no batch discount, and
-each call is its own subprocess. The app's estimate is at API prices for either backend (on the CLI
-backend it is the real-time run's API price, since that backend cannot batch); the command line
-pre-flight still prices the backend in use. On the command line
+each call is its own subprocess. Every estimate is at API prices for either backend (on the CLI
+backend it is the real-time run's API price, since that backend cannot batch): the figure above the
+button, the pre-flight, the command line's plan, the lowest spend limit that is accepted and a resume
+all show the same one. What a run has spent is counted from its tokens at the same list prices. On the
+CLI backend a run sends more tokens than the estimate counts, because the tool adds its own text to
+each call and stores it for an hour at twice the price, so it can cost more than the estimate. The
+suggested spend limit leaves room for that. On the command line
 `--backend api` is the default and `--backend cli` is an explicit choice for internal runs.
 
 ---
@@ -3538,10 +3577,21 @@ machine**. Findings, the review screen and every export stay; only the code goes
   calling it a problem says the same after the rescan, in the app and in the client package. When an
   older inspection did not record that, the rule is not shown as clean and the reason is given: run
   a full inspection to have it checked.
-  A problem goes when its file was deleted, and the rule stops counting it. When the deleted file was
-  the example of the way your code follows, the rule is neither a problem nor clean until a full
-  inspection. When your repository does something in more than one way, that stays as it was: the
-  few files of this rescan can add a problem, but they never decide for the whole repository.
+  A finding that is kept has the severity that today's rules give it. No AI is asked for that.
+  A problem goes when its file was deleted, and the rule stops counting it.
+  How your code does something is counted over all files, also after a rescan. A file that does it
+  another way than most of the code is a departure. When less than two thirds of the places still
+  follow the way, the rule has no single way. The few files of a rescan never make another way the
+  way of your code. When no counted place of the way is left, the rule is neither a problem nor clean.
+  Three things stay until a full inspection, because only that reads every file: "No single way", a
+  row such as "3 more places follow X" whose places were not recorded, and a problem that names no
+  file, also after you fixed it. "No single way" goes earlier when all places that
+  were counted do it one way.
+  The inspection lists up to ten places of each way. When there were more, a rescan cannot tell which
+  of them changed. It then says what most of the code followed "in the earlier inspection" and gives
+  no number of places, or says it of today when the listed places alone show it.
+  The sheet "Rules checked" of the client package keeps the way chosen for each rule and the place
+  that shows it. A row with older numbers names the commit they were counted at.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
@@ -4700,7 +4750,9 @@ itself is not changed.
 
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
-handling note (who the report is for, and not to forward it outside that company without consent).
+handling note: who the report is for, that the client may share it as it sees fit, that it names the
+exact places of weaknesses and who may rely on it. It was written for the client alone, and the brand
+(or else the preparer) accepts no responsibility to anybody else. The README says the same.
 The date is the inspection date: the day the inspection started, in UTC, saved with the run. A run
 that is stopped and resumed on a later day keeps the day it started, and so does every later export
 of it. A run saved by an older Camerata, which did not record that date, gets it the first time it is
@@ -4915,14 +4967,14 @@ problem once except All source rows. The full list, with the glossary, is in
 |---|---|
 | **Start here** | The title, a linked list of every sheet with its row count, the Tasks by severity (the headline: a Task is one thing a developer needs to do, it covers one or more Fixes and counts once at its highest severity) with the Fixes by severity under it (the Fixes on the Fix plan, and a package upgrade that covers many advisories is one Fix, so one critical; a Fix that waits for a decision is counted and marked Needs a decision on the Fix plan; a Fix with nothing left to do, because every problem is accepted as risk or covered by a waiver or a baseline record, is stated apart), the scorecard by area and the facts of the inspection. |
 | **Glossary** | What every word and column means. It opens with the Key terms diagram: a Task, its Fixes, their problems and each problem's place, set in one step for each level, with the package's own counts ("This report: 14 Tasks covering 31 Fixes. It has 412 problems in all, not counting dependency advisories."). The rows under **Key terms** follow, the few words to know first in plain language; the PDF prints the same list and draws the same diagram, with the same counts, on one page after the executive summary. |
-| **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task, titled as its ticket is: the rule, then what the Fix's places share. A Task has the same title here, on the Fix plan, in the PDF, in `json/inspection.json` and on its ticket, and the release gate holds a package where they differ or a title reads only "All". A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A ticket of several Fixes gives the true total of the estimate for its places and Fixes. `csv/tickets.csv` has the same rows, one ticket each. |
-| **Fix plan** | One row per fix, in the order to do them: First, Next or Later. **Task** names the Task the fix belongs to and links to its row on the Tasks sheet. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
-| **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. When the rule of a problem relates to a published framework item, a **Framework references** column names each item ("EU AI Act, Article 50 (relates to)", one per line, read from the rules the inspection ran with), so a client answering a questionnaire can filter for one item; the Fix plan has the same column for each fix, and the machine files carry `framework_references`. The disclaimer sits above the header. A package with no reference shows none of it. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
+| **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task, titled as its ticket is: the rule, then what the Fix's places share. A Task has the same title here, on the Fix plan, in the PDF, in `json/inspection.json` and on its ticket, and the release gate holds a package where they differ or a title reads only "All". A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A Fix has one estimate, whatever the number of its places, and a ticket of several Fixes adds them up. `csv/tickets.csv` has the same rows, one ticket each. |
+| **Fix plan** | One row per fix, in the order to do them: First, Next or Later, then by severity, by who can use the problem, by whether something else has to be true first and by how sure the review was. The three things on the PDF, the most serious problems, the Tasks and the tickets are in the same order. **What to do** holds the fix written for this code when there is one, and **General advice** the rule's own. **Task** names the Task the fix belongs to and links to its row on the Tasks sheet. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
+| **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. When the rule of a problem relates to a published framework item, a **Framework references** column names each item ("EU AI Act, Article 50 (relates to)", one per line, read from the rules the inspection ran with), so a client answering a questionnaire can filter for one item; the Fix plan has the same column for each fix, and the machine files carry `framework_references`. The disclaimer sits above the header. A package with no reference shows none of it. An open question about a file that nobody has settled is here and on Needs a decision, and in no Fix, Task or ticket. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
-| **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |
+| **Your conventions** | Conventions the codebase follows, plus the rules where no convention has been adopted. Nothing is wrong at a place here; a convention that some places depart from says so and points to the Departures sheet. This is the derived decision set. |
 | **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). Places departing is the number of places under **Where**, and of the places a row counts without saying where, so a departure you rule out is in none of the numbers here, in the PDF or in the machine files. |
 | **Dependencies** | The dependency audit. **Decision so far** shows what you decided about an advisory; one you accepted as a risk stays here, on no list of first tasks and on no ticket. |
-| **Rules checked** | Every rule the inspection set out to check and what came of it: found, clean, not fully checked or nothing to check. **How we checked** says what ran for the rule in this inspection (Deterministic, Tool, Model-reviewed, several of them or Not checked), never what the rule library plans for it. A rule whose candidates a model judges reads "Deterministic, Model-reviewed". A rule that found a problem and could not finish says both: how many places it found, and that it was not fully checked. Only places with a problem count: a file that could not be read, a convention the code follows and a repo with no single way of doing it are none, and two problems of the rule on one line are one place, as on All problems and in the tickets. A place whose risk you accepted was found, so it counts here and on All problems, and not in the Fix plan, the Tasks, the tickets or How problems were grouped. In a project of several repos the lines of the repos add up to that number. |
+| **Rules checked** | Every rule the inspection set out to check and what came of it: found, clean, not fully checked or nothing to check. **How we checked** says what ran for the rule in this inspection (Deterministic, Tool, Model-reviewed, several of them or Not checked), never what the rule library plans for it. A rule whose candidates a model judges reads "Deterministic, Model-reviewed". "Nothing to report, not counted as clean" means that the rule was looked at everywhere, no problem was found and still nobody can say that the code keeps it; the line below says why. A rule that found a problem and could not finish says both: how many places it found, and that it was not fully checked. Only places with a problem count: a file that could not be read, a convention the code follows and a repo with no single way of doing it are none, and two problems of the rule on one line are one place, as on All problems and in the tickets. A place whose risk you accepted was found, so it counts here and on All problems, and not in the Fix plan, the Tasks, the tickets or How problems were grouped. In a project of several repos the lines of the repos add up to that number. |
 | **Framework items** | Only when a problem relates to a published framework item: one row for each such item, with how many problems relate to it and their Row ids. A very long list is cut: the cell shows the first ids, says how many more there are and names `json/inspection.json`, which lists every one. A problem counts once and a ruled-out problem does not count; an item no problem relates to is not listed. The disclaimer and the limits note sit above the header, and the PDF's executive summary adds one sentence for each framework ("Findings in this inspection relate to 3 items of the EU AI Act."). |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. "No single way" means that the code of the service does it in several ways and none was chosen: no place has a problem, and it is not clean. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
@@ -5121,15 +5173,15 @@ release gate refused the export; decide the held rows in the app, then export th
 client package was already released from. It takes the newest run below them. When every run with
 work left is one of those, it says so and names each run and what to do instead.
 
-A resume first prints what remains and what it should cost (only the remaining work, as an upper
-estimate), then sends only the model calls that were not stored as good and builds the report and
+A resume first prints what remains and what it should cost (only the remaining work, as an
+estimate that the work can go over), then sends only the model calls that were not stored as good and builds the report and
 the export from everything. The estimate comes from the run's own pre-flight figures, at API prices:
 a run whose first attempt stored nothing is priced from its pre-flight estimate, never at $0.00. With
 the agent finder a line of its own counts the finder's pieces: "finder: 3 piece(s) stored and not run
 again; 2 to run". Only finished pieces count. A piece the model refused (or one that stopped in a
 way that repeats) runs again as two halves. A finished half counts as half a piece ("1.5
 piece(s) stored"). Work that nothing prices is named after "not priced:" and the figure then reads "at
-least" (or "not known"); only a resume with no model work left reads "up to $0.00". An estimate that
+least" (or "not known"); only a resume with no model work left reads "$0.00". An estimate that
 is not known does not stop the resume. Under a spend limit the resume says so: "Estimate not known.
 The run stops if it reaches your spend limit." The limit is checked before every model call of the
 resume, so the run stops there. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored

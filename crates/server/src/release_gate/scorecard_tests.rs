@@ -81,6 +81,7 @@ fn scorecard(report: ScanReport, state: &str) -> (ProductPackage, BTreeMap<Strin
     let decided = |f: &Finding| {
         let wire = DispositionWire {
             state: state.to_string(),
+            confirmed_by_client: state == "Ignored",
             reason: "read it in person".to_string(),
             ..DispositionWire::default()
         };

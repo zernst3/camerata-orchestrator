@@ -167,6 +167,10 @@ pub struct FindingRow {
     /// [`Self::counted_rule_id`], so a fitted row counts under its library rule everywhere.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     fitted_rule_id: String,
+    /// Of a convention: how many places depart from it, each a row of its own. Not exported: the
+    /// row's text says it.
+    #[serde(skip)]
+    places_departing: usize,
     /// The package of a dependency advisory row (empty for any other row): part of the place key.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     place_subject: String,
@@ -190,7 +194,12 @@ pub struct FindingRow {
     disposition_in_files: Option<DispositionInFiles>,
     disposition_label: String,
     effort: String,
+    /// The estimate of the FIX the row belongs to, the same words at each of its places
+    /// ([`crate::report_export::estimate`]); of the row alone when it has no Fix.
     est_hours: String,
+    /// What the row is ordered by in the plan ([`crate::report_export::urgency`]).
+    #[serde(skip)]
+    urgency: crate::report_export::urgency::Urgency,
     /// C4-P2: the CANONICAL confidence (`report_export::hedge_confidence`), not a raw read of
     /// `Finding::confidence` — `"needs-review"` whenever `needs_review` below is `true`, and
     /// never otherwise (a strict biconditional, enforced at the one point both fields are set).
@@ -507,6 +516,10 @@ struct CoverageRow {
     /// said of the project when it holds for only some of the services. Empty for one repo.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     by_repo: Vec<CoverageRepoCell>,
+    /// With one repo and nothing to report: why the rule is not counted as clean. With several,
+    /// the repo's own line says it.
+    #[serde(skip)]
+    why_not_clean: Option<String>,
 }
 
 fn result_word<S: serde::Serializer>(
@@ -635,6 +648,10 @@ fn row_places(
             Standing::RuledOut
         } else if suppressed || disposition.is_some_and(Disposition::is_accepted) {
             Standing::Accepted
+        } else if crate::review_tree::questions::is_question(&f.rule_id)
+            && disposition.is_some_and(|d| crate::report_export::is_held_for_review(f, d))
+        {
+            Standing::Question
         } else {
             Standing::ToDo
         },
@@ -837,6 +854,7 @@ fn partition_rows_for(
         // estimated this run" here while the PDF's curated findings show a real number.
         let resolved_effort = resolve_effort(f, &f.rule_id, corpus, chosen_option_for_rule);
         let (_, est_hours) = effort_hours_bounds(resolved_effort.as_deref());
+        let urgency = crate::report_export::urgency::Urgency::of(f, &severity);
 
         let (bucket, disposition_kind, disposition_label_str, fp_reason, why_waiting) = if is_fp {
             (
@@ -903,6 +921,7 @@ fn partition_rows_for(
             line: f.line,
             rule_id: f.rule_id.clone(),
             fitted_rule_id,
+            places_departing: 0,
             place_subject: crate::review_tree::place_subject(f).to_string(),
             category,
             bucket,
@@ -911,6 +930,7 @@ fn partition_rows_for(
             disposition_label: disposition_label_str,
             effort: resolved_effort.unwrap_or_default(),
             est_hours,
+            urgency,
             // C4-P2: the canonical reconciled hedge state (see `is_hedged`/`hedge_confidence`'s
             // doc comment) — never `f.confidence`/`f.needs_review` read directly, so a row
             // `bucket` placed "informational" for a non-confidence reason (an `info`-severity
@@ -1051,6 +1071,17 @@ fn partition_rows_for(
             ))
     });
     framework_references_switch(&mut rows);
+
+    // One estimate for a Fix: each of its rows states the Fix's, not its own.
+    let efforts = subgroups::efforts_by_fix(&rows);
+    for r in &mut rows {
+        let id = Some(&r.facts.fix_id).filter(|id| !id.is_empty());
+        if let Some(effort) = efforts.get(id.unwrap_or(&r.facts.group)) {
+            if !(r.is_fp || r.facts.group.is_empty() && id.is_none()) {
+                r.est_hours = crate::report_export::estimate::words(effort);
+            }
+        }
+    }
 
     restate_the_places_departing(&mut rows);
     (rows, dep_rows)
@@ -1722,6 +1753,8 @@ pub(crate) struct CountRow {
     pub undecided: bool,
     /// The reviewer edited this row and decided nothing ([`Self::undecided`] is true too).
     pub edited: bool,
+    /// The reviewer proposes to accept the risk and the client has not confirmed it.
+    pub waits_for_the_client: bool,
     /// The package calls the row unsure: it marks it `needs_review`, or lists it as waiting.
     pub unsure: bool,
     pub rule_id: String,
@@ -1775,6 +1808,8 @@ pub(crate) struct CountingView {
     pub dependencies_undecided: usize,
     /// Of those, the advisories the reviewer edited and did not decide.
     pub dependencies_edited: usize,
+    /// Of those, the advisories that wait for the client's confirmation.
+    pub dependencies_waiting_for_the_client: usize,
     /// The places of other rules that ruled-out rows carry in THIS (reviewed, overlaid) report
     /// and that stay open ([`open_beside_ruled_out`]). The counts read them here and nowhere
     /// else, so a place a ruling already split into a problem of its own is never counted twice.
@@ -1818,9 +1853,11 @@ pub(crate) fn counting_view(
     // The Fixes with problems and nothing left to do, without folding them: the Fixes of the
     // review tree with a problem row or an advisory and none still to change. This is the gate's
     // own reading (`release_gate::counts_check`), over the same Fix list inspection.json carries.
+    // An open question nobody settled is neither to do nor accepted, so its Fix is in no count.
     let has_problem: std::collections::HashSet<String> = all_rows
         .iter()
         .filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings)
+        .filter(|r| !sheets::is_unsettled_question(r))
         .map(|r| r.facts.fix_id.clone())
         .chain(dep_rows.iter().map(|d| d.facts.fix_id.clone()))
         .filter(|id| !id.is_empty())
@@ -1862,6 +1899,8 @@ pub(crate) fn counting_view(
             reviewed_in_person: r.facts.review_level == "personally_reviewed",
             undecided: !r.is_fp && vocabulary::is_undecided(&r.disposition_label),
             edited: !r.is_fp && vocabulary::is_edited_not_decided(&r.disposition_label),
+            waits_for_the_client: !r.is_fp
+                && vocabulary::waits_for_the_client(&r.disposition_label),
             unsure: r.needs_review || r.bucket == "held",
             rule_id: r.rule_id.clone(),
             fitted_rule_id: r.fitted_rule_id.clone(),
@@ -1880,6 +1919,10 @@ pub(crate) fn counting_view(
         dependencies_edited: dep_rows
             .iter()
             .filter(|d| vocabulary::is_edited_not_decided(&d.disposition_label))
+            .count(),
+        dependencies_waiting_for_the_client: dep_rows
+            .iter()
+            .filter(|d| vocabulary::waits_for_the_client(&d.disposition_label))
             .count(),
         fix_ids_to_do,
         fix_severities_to_do,
@@ -2130,8 +2173,16 @@ fn restate_the_places_departing(rows: &mut [FindingRow]) {
         .collect();
     for row in rows {
         let rule = departs_from(row);
-        if let Some(FindingKind::Deviation(d)) = &mut row.kind.0 {
-            d.deviating_sites = numbers.get(&rule).copied().unwrap_or(0);
+        let number = numbers.get(&rule).copied().unwrap_or(0);
+        match &mut row.kind.0 {
+            Some(FindingKind::Deviation(d)) => d.deviating_sites = number,
+            // The text of a convention is written before anybody departs from it.
+            Some(FindingKind::ConventionObserved(_)) if number > 0 => {
+                row.places_departing = number;
+                row.headline = crate::conventions::with_departures(&row.headline, 0);
+                row.detail = crate::conventions::with_departures(&row.detail, number);
+            }
+            _ => {}
         }
     }
 }
@@ -2144,14 +2195,18 @@ fn build_deviation_groups(
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Vec<DeviationGroupRow> {
     // A group of a project with one repo names none ([`departs_from`]).
+    let records = |rule: &str, repo: &str| -> Vec<&camerata_api_types::audit::RuleConvention> {
+        let all = report.iter().flat_map(|report| &report.conventions);
+        all.filter(|c| c.rule_id.eq_ignore_ascii_case(rule))
+            .filter(|c| repo.is_empty() || c.repo == repo)
+            .collect()
+    };
     let done_another_way = |rule: &str, repo: &str| -> usize {
-        report.map_or(0, |report| {
-            (report.conventions.iter())
-                .filter(|c| c.rule_id.eq_ignore_ascii_case(rule))
-                .filter(|c| repo.is_empty() || c.repo == repo)
-                .map(|c| crate::conventions::places_done_another_way(c, &report.findings))
-                .sum()
-        })
+        let findings = report.map_or(&[][..], |report| &report.findings);
+        let records = records(rule, repo).into_iter();
+        records
+            .map(|c| crate::conventions::places_done_another_way(c, findings))
+            .sum()
     };
     let mut out: Vec<DeviationGroupRow> = departures_by_rule(rows.iter().copied())
         .into_iter()
@@ -2186,7 +2241,9 @@ fn build_deviation_groups(
                 crate::report_export::STANDARD_FIX_LABEL.to_string()
             };
             let deviating_sites = departing.number();
+            let counted_earlier = records(&rule_id, &repo).iter().any(|c| c.counted_earlier);
             let note = standard_note(
+                counted_earlier,
                 source,
                 &convention_label,
                 deviating_sites,
@@ -2243,6 +2300,10 @@ pub(crate) const CONVENTION_STATUS_FOLLOWED: &str = "Followed consistently, no e
 /// A convention with no departure, while some of the places checked follow another option.
 pub(crate) const CONVENTION_STATUS_FOLLOWED_MOSTLY: &str =
     "Followed, with some places done another way";
+/// A convention from which places depart: each of them is on the Departures sheet, so this row
+/// never says that there is no exception.
+pub(crate) const CONVENTION_STATUS_WITH_EXCEPTIONS: &str =
+    "Followed, with the exceptions listed on the Departures sheet";
 pub(crate) const CONVENTION_STATUS_NONE_ADOPTED: &str = "No single convention adopted";
 /// A convention the reviewer set (convention model design, section 7), followed with no exception.
 pub(crate) const CONVENTION_STATUS_SET_BY_REVIEWER: &str =
@@ -2261,8 +2322,11 @@ fn n_places(n: usize) -> String {
 
 /// The sentence a Departures row states about where its convention came from (section 7). `others`
 /// are the places with another accepted way and no row
-/// ([`crate::conventions::places_done_another_way`]).
+/// ([`crate::conventions::places_done_another_way`]). `counted_earlier`: a rescan kept counts that
+/// can be too high, so they are given as the earlier inspection's.
+#[allow(clippy::too_many_arguments)]
 fn standard_note(
+    counted_earlier: bool,
     source: Option<camerata_api_types::audit::StandardSource>,
     label: &str,
     departing: usize,
@@ -2281,6 +2345,12 @@ fn standard_note(
     // of its own, so it is not among the departures: say that it is there.
     let others = match others {
         0 => String::new(),
+        1 if counted_earlier => {
+            " 1 more place did it another way in the earlier inspection.".to_string()
+        }
+        n if counted_earlier => {
+            format!(" {n} more places did it another way in the earlier inspection.")
+        }
         1 => " 1 more place does it another way.".to_string(),
         n => format!(" {n} more places do it another way."),
     };
@@ -2305,8 +2375,16 @@ fn standard_note(
             // "N of M" counts the places of the standard's own option: a place of a third option,
             // or of the rule's default while the standard is only observed, does not follow it.
             let follow = match (following, assessed) {
+                // The places that depart are not always among those counted, and "7 of 7 places
+                // follow it. 1 place departs." reads as a contradiction.
+                (Some(n), Some(m)) if n + departing > m => {
+                    format!("Observed in your code at {}.", n_places(n))
+                }
                 (Some(n), Some(m)) => {
                     format!("Observed in your code: {n} of {m} places follow it.")
+                }
+                _ if counted_earlier => {
+                    "Observed in your code in the earlier inspection.".to_string()
                 }
                 _ => "Observed in your code.".to_string(),
             };
@@ -2339,12 +2417,20 @@ pub(crate) fn pdf_conventions_of(
         .collect();
     let convention_rows = build_convention_rows(&conventions, corpus);
     let departures = build_deviation_groups(&others, None, corpus);
-    let (mostly, followed): (Vec<&ConventionRow>, Vec<&ConventionRow>) = convention_rows
-        .iter()
-        .filter(|c| c.rank == 0)
-        .partition(|c| c.status == CONVENTION_STATUS_FOLLOWED_MOSTLY);
+    let of_status = |wanted: &dyn Fn(&str) -> bool| -> Vec<&ConventionRow> {
+        convention_rows
+            .iter()
+            .filter(|c| c.rank == 0 && wanted(&c.status))
+            .collect()
+    };
+    let mostly = of_status(&|s| s == CONVENTION_STATUS_FOLLOWED_MOSTLY);
+    let excepted = of_status(&|s| s == CONVENTION_STATUS_WITH_EXCEPTIONS);
+    let followed = of_status(&|s| {
+        s != CONVENTION_STATUS_FOLLOWED_MOSTLY && s != CONVENTION_STATUS_WITH_EXCEPTIONS
+    });
     let open_questions = convention_rows.iter().filter(|c| c.open_question).count();
-    let none_adopted = convention_rows.len() - followed.len() - mostly.len() - open_questions;
+    let none_adopted =
+        convention_rows.len() - followed.len() - mostly.len() - excepted.len() - open_questions;
     let areas = |names: Vec<&str>| -> usize {
         names
             .into_iter()
@@ -2369,6 +2455,7 @@ pub(crate) fn pdf_conventions_of(
     let followed_line = [
         conventions_line(&followed, "followed consistently"),
         conventions_line(&mostly, "followed with some places done another way"),
+        conventions_line(&excepted, "followed with exceptions"),
     ]
     .into_iter()
     .filter(|l| !l.is_empty())
@@ -2538,7 +2625,9 @@ fn build_convention_rows(
             let (rank, status, convention_label, patterns_in_use) = match &row.kind.0 {
                 Some(FindingKind::ConventionObserved(c)) => (
                     0u8,
-                    if c.other_places + c.open_places > 0 {
+                    if row.places_departing > 0 {
+                        CONVENTION_STATUS_WITH_EXCEPTIONS.to_string()
+                    } else if c.other_places + c.open_places > 0 {
                         CONVENTION_STATUS_FOLLOWED_MOSTLY.to_string()
                     } else if c.standard_source
                         == Some(camerata_api_types::audit::StandardSource::Reviewer)
@@ -2784,7 +2873,9 @@ fn build_coverage_rows(
                 .into_iter()
                 .flat_map(|o| &o.by_repo)
                 .map(|r| {
-                    let mut result = crate::report_export::pattern_cell_label(&r.state);
+                    let mut result = r
+                        .why_not_clean()
+                        .unwrap_or_else(|| crate::report_export::pattern_cell_label(&r.state));
                     if r.gap && matches!(r.state, crate::scan_ledger::CellState::Violated { .. }) {
                         result.push_str(", not fully checked");
                     }
@@ -2794,6 +2885,9 @@ fn build_coverage_rows(
                     }
                 })
                 .collect();
+            let why_not_clean = outcome
+                .filter(|o| o.result == RuleResult::NotShownClean && report.repos.len() == 1)
+                .and_then(|o| o.by_repo.iter().find_map(|r| r.why_not_clean()));
             CoverageRow {
                 rule_id: rid.clone(),
                 title,
@@ -2822,6 +2916,7 @@ fn build_coverage_rows(
                         .map(|r| r.provenance.as_str()),
                 ),
                 by_repo,
+                why_not_clean,
             }
         })
         .collect()
@@ -3334,6 +3429,7 @@ pub fn build_workbook_with_counts(
             advisories: scorecard::advisory_counts(&dep_rows),
             counts,
             totals: report_counts,
+            work_lines: subgroups::work_estimate(lay.plan.iter().copied()).lines(),
             package_made_on: opts.package_made_on(),
             coverage_summary: coverage_summary_line(
                 reviewed.rule_outcomes().tally().unwrap_or_else(|| {
@@ -3451,6 +3547,10 @@ pub struct FindingsExport {
     /// The Tasks (#690): one thing a developer needs to do, covering one or more Fixes, and one
     /// ticket of `csv/tickets.csv`. Every Fix to do is in exactly one, named by its id in `fix_ids`.
     pub tasks: Vec<tasks::TaskJson>,
+    /// The delivered inspection this one continues from (#418), set by the package assembly.
+    /// Absent for a first inspection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub earlier_inspection: Option<crate::reinspection::earlier::naming::EarlierNamed>,
 }
 
 /// The Row ids of the rows shown as major problems (at critical or high severity, #1133) once the
@@ -3520,6 +3620,9 @@ pub struct FindingsSummary {
     pub plan: usize,
     /// Problems every row of which is accepted (`counts.problems.accepted`).
     pub accepted: usize,
+    /// The hours of all critical work and of everything marked First, with the Fixes that have no
+    /// estimate named beside them.
+    pub work_estimate: crate::report_export::estimate::WorkEstimate,
     pub failed_passes: Vec<String>,
     pub failed_passes_more_line: String,
 }
@@ -3528,8 +3631,10 @@ impl FindingsSummary {
     fn of(
         s: &crate::report_export::ExecutiveSummaryJson,
         c: &crate::report_export::ReportCounts,
+        work: &crate::report_export::estimate::WorkEstimate,
     ) -> Self {
         Self {
+            work_estimate: work.clone(),
             narrative: s.narrative.clone(),
             is_override: s.is_override,
             candidates_reviewed: c.rows.total,
@@ -3717,12 +3822,17 @@ pub fn build_findings_export(
         shows_framework_references(&findings.iter().collect::<Vec<_>>())
             .then(|| camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.to_string());
     FindingsExport {
+        earlier_inspection: None,
         framework_references_note,
         framework_items,
         tasks,
         open_beside_ruled_out,
         provenance: report_json.cover.clone(),
-        summary: FindingsSummary::of(&report_json.executive_summary, &report_json.counts),
+        summary: FindingsSummary::of(
+            &report_json.executive_summary,
+            &report_json.counts,
+            &report_json.three_things.work,
+        ),
         counts: report_json.counts.clone(),
         findings,
         coverage: report_json.coverage_gaps.clone(),
@@ -3985,6 +4095,7 @@ pub(crate) use subgroups::{
 pub mod tasks;
 pub mod tickets;
 pub mod triage_log;
+mod what_to_do;
 
 #[cfg(test)]
 mod triage_log_tests;

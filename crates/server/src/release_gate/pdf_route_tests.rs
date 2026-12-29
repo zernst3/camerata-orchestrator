@@ -668,6 +668,11 @@ const FILE_ROUTES: [(&str, &str); 2] = [
     ("export_product", "gated_release("),
 ];
 
+/// The route that hands out the report of the inspection after the fixes (#394). That report is
+/// not made from the inspection's rows, so its gate is its own: `after_fixes::gate::release`, the
+/// only function that makes the finished PDF.
+const AFTER_FIXES_ROUTE: &str = "server/src/reinspection/after_fixes/routes.rs::report";
+
 /// Routes that write a file for the OPERATOR only: not reviewed, not released by the gate, never
 /// a client deliverable. Each is named here so it cannot escape the scan, and each must say so in
 /// its first line, its panel and its saved filename (below). `(route, saved filename)`.
@@ -735,11 +740,19 @@ fn every_route_that_writes_a_client_file_calls_the_release_gate() {
                 .map(|(name, _)| format!("server/src/lib.rs::{name}")),
         )
         .chain(NOT_CLIENT_FILES.iter().map(|(site, _)| (*site).to_string()))
+        .chain([AFTER_FIXES_ROUTE.to_string()])
         .collect();
     assert_eq!(
         found, expected,
         "a function that writes a file is in no table (FILE_ROUTES, OPERATOR_ONLY_ROUTES, \
          NOT_CLIENT_FILES), or one listed no longer does"
+    );
+
+    let after_fixes = production_part(include_str!("../reinspection/after_fixes/routes.rs"));
+    let body = route_body(after_fixes, "report");
+    assert!(
+        body.contains("match release(") && !body.contains("compile_"),
+        "the report of the inspection after the fixes comes from its own gate only"
     );
 
     for (name, gate) in FILE_ROUTES {
@@ -781,7 +794,7 @@ fn the_scan_reads_code_after_a_mod_tests_declaration() {
         .expect("vuln_intel.rs is scanned");
     let production = production_part(source);
     assert!(
-        production.contains("async fn enrich_dependency_findings("),
+        production.contains("async fn fetch_dependency_feeds("),
         "the scan must read past the `mod tests;` declaration"
     );
 }

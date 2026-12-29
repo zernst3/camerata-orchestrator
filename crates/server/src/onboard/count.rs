@@ -318,6 +318,25 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
     .collect()
 }
 
+/// Every path the walk met and the inspection does not read, with the reason as Coverage words it.
+pub(crate) fn not_read_reasons(
+    extracted: &super::files::ExtractedRepo,
+) -> std::collections::HashMap<String, String> {
+    let noise = extracted
+        .excluded_noise_paths
+        .iter()
+        .map(|path| (path.clone(), NOT_OWN_CODE.to_string()));
+    let named = not_read_groups(extracted).into_iter().flat_map(|group| {
+        let reason = group.reason;
+        let files = group.files.into_iter();
+        files.map(move |file| (file.path, reason.clone()))
+    });
+    noise.chain(named).collect()
+}
+
+/// The reason for a file the noise filter drops, which Coverage counts and does not list.
+pub(crate) const NOT_OWN_CODE: &str = "build output, vendored or generated code, or a lockfile";
+
 /// The non-blank lines in the files the noise filter dropped (`ExtractedRepo::
 /// excluded_noise_paths`, relative to `root`). Shared by `camerata count` and the inspection
 /// (`audit_repos` records it on the report for the export's manifest), so both state the same

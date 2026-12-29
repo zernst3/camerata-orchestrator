@@ -271,6 +271,16 @@ fn scrub_machine_paths(text: &str) -> String {
     crate::dep_audit::scrub_local_paths(text, std::path::Path::new(""))
 }
 
+/// Redact the text of one recommendation. Returns the number of values replaced.
+pub(crate) fn redact_recommendation(rec: &mut crate::ai_audit::RuleRecommendation) -> usize {
+    let mut count = redact_option(&mut rec.evidence);
+    count += redact_string(&mut rec.recommendation_reasoning);
+    for option in &mut rec.observed_options {
+        count += redact_string(&mut option.label);
+    }
+    count
+}
+
 /// Redact ScanReport-level text that bypasses `Finding`: the per-rule recommendations
 /// (`evidence`, `recommendation_reasoning`, observed option labels), coverage notes, failed
 /// passes, the AI error and block reason, the report message, the proposed rules' text, and the
@@ -283,11 +293,7 @@ pub(crate) fn redact_report_text(report: &mut ScanReport) -> usize {
         .values_mut()
         .chain(report.recommendations_by_repo.iter_mut())
     {
-        count += redact_option(&mut rec.evidence);
-        count += redact_string(&mut rec.recommendation_reasoning);
-        for option in &mut rec.observed_options {
-            count += redact_string(&mut option.label);
-        }
+        count += redact_recommendation(rec);
     }
     for note in &mut report.coverage_notes {
         count += redact_string(&mut note.message);
@@ -353,6 +359,14 @@ fn files_for_model_redaction_on() -> bool {
 #[cfg(test)]
 thread_local! {
     static REDACTION_OFF_ON_THIS_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BYTES_MASKED_ON_THIS_THREAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The bytes [`files_for_model`] searched for secrets on this thread since the last call. The
+/// search is most of the time a pre-flight takes, so a test can hold how much of it is done.
+#[cfg(test)]
+pub(crate) fn take_bytes_masked_on_this_thread() -> usize {
+    BYTES_MASKED_ON_THIS_THREAD.with(std::cell::Cell::take)
 }
 
 /// While held, [`files_for_model`] on this thread behaves as if the operator had switched
@@ -391,6 +405,9 @@ pub(crate) fn files_for_model_with(
         );
         return files.to_vec();
     }
+    #[cfg(test)]
+    BYTES_MASKED_ON_THIS_THREAD
+        .with(|n| n.set(n.get() + files.iter().map(|(_, text)| text.len()).sum::<usize>()));
     files
         .iter()
         .map(|(path, content)| (path.clone(), redact_visible(content).into_owned()))

@@ -182,8 +182,31 @@ fn a_saved_inspection_is_not_started_beside_a_running_one() {
     });
 }
 
-/// After a restart of the server `job-1` may be another project's. A stop names the project, and
-/// only the inspection of that project is stopped.
+/// Deleting the project's source takes its stopped jobs away, also while the plan of one is still
+/// made. The inspection that was stopped does not start after that.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_inspection_stopped_and_removed_while_it_is_planned_does_not_start() {
+    on_runtime_workers(async {
+        let rig = rig();
+        let mut started = Box::pin(start(&rig, &rig.project_id, 100.0));
+        assert!(futures::poll!(&mut started).is_pending());
+        let jobs = &rig.state.jobs;
+        let id = jobs.running_job_of(&rig.project_id).expect("the job");
+        jobs.cancel(&id);
+        assert_eq!(jobs.remove_finished_for_project(&rig.project_id), 1);
+        let answer = started.await;
+        assert_eq!(answer.1["job_id"], id.as_str(), "{}", answer.1);
+        // An inspection that starts makes its run folder first of all.
+        for _ in 0..20 {
+            let runs = std::fs::read_dir(crate::run_store::runs_dir());
+            assert_eq!(runs.into_iter().flatten().count(), 0, "a run was started");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    });
+}
+
+/// A stop names the project, and only the inspection of that project is stopped.
 #[test]
 #[serial_test::serial(process_env)]
 fn a_stop_leaves_the_inspection_of_another_project_alone() {

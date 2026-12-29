@@ -161,6 +161,11 @@ pub(crate) fn shell(rows: &[SiteRow]) -> ReviewShellView {
         unresolved: undecided,
         confirmed: of(DecisionState::Confirmed),
         ignored: of(DecisionState::Ignored),
+        awaiting_client: rows
+            .iter()
+            .filter_map(|r| r.decision.as_ref())
+            .filter(|d| d.state == DecisionState::Ignored && d.confirmed_by_client.is_none())
+            .count(),
         false_positive: of(DecisionState::FalsePositive),
         tech_debt: of(DecisionState::TechDebtNow) + of(DecisionState::TechDebtLater),
         ..ReviewCounts::default()

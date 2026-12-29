@@ -445,18 +445,18 @@ fn a_direct_dependency_fix_names_its_versions_and_its_rows_are_unchanged() {
     let fixes = subgroups::fix_facts(&reviewed, &rows, &deps, None, true);
     let fix = fix_of(&fixes, "lodash");
     assert_eq!(fix.label, "Upgrade lodash from 4.17.0 to >= 4.17.21");
-    assert_eq!(fix.worked_example, "Upgrade lodash@4.17.0 to 4.17.21.");
+    // One version, from the name of the Fix, and what the upgrade closes beside it.
+    assert_eq!(
+        fix.worked_example,
+        "Upgrade lodash@4.17.0 to >= 4.17.21. This upgrade closes 1 advisory."
+    );
     assert!(
         fix.fix
             .starts_with("Upgrade each package to the patched version"),
         "{:?}",
         fix.fix
     );
-    assert!(
-        fix.fix.ends_with(" This upgrade closes 1 advisory."),
-        "{:?}",
-        fix.fix
-    );
+    assert!(!fix.fix.contains("This upgrade closes"), "{:?}", fix.fix);
 }
 
 #[test]

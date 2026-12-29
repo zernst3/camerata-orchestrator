@@ -101,6 +101,14 @@ pub enum PathFate {
     Removed,
 }
 
+/// A file of the later commit that changed, with its path in the earlier one (`None` when that
+/// one did not have it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangedFile<'a> {
+    pub path: &'a str,
+    pub was: Option<&'a str>,
+}
+
 /// Why a diff could not be turned into a map. Each reads as a plain sentence.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DiffMapError {
@@ -313,6 +321,47 @@ impl DiffMap {
         self.added.iter().map(String::as_str)
     }
 
+    /// Every file of the later commit whose content the comparison names: added files, and files
+    /// of both commits that changed. A file that was only renamed is not one of them.
+    #[must_use]
+    pub fn changed_paths(&self) -> BTreeSet<&str> {
+        let changed = self.old.values().filter_map(|entry| match entry {
+            OldEntry::Kept { new_path, lines } if *lines != Lines::Hunks(Vec::new()) => {
+                Some(new_path.as_str())
+            }
+            OldEntry::Kept { .. } | OldEntry::Removed => None,
+        });
+        self.added_paths().chain(changed).collect()
+    }
+
+    /// Every file of the later commit whose path or content is not what it was, in no set order.
+    /// A change of the file's mode alone is none.
+    pub fn changed_files(&self) -> impl Iterator<Item = ChangedFile<'_>> {
+        let kept = self.old.iter().filter_map(|(old, entry)| match entry {
+            OldEntry::Kept { new_path, lines } => {
+                let same = matches!(lines, Lines::Hunks(hunks) if hunks.is_empty());
+                (!same || new_path != old).then_some(ChangedFile {
+                    path: new_path,
+                    was: Some(old),
+                })
+            }
+            OldEntry::Removed => None,
+        });
+        let added = self.added.iter().map(|path| ChangedFile {
+            path,
+            was: self.old.get_key_value(path).map(|(old, _)| old.as_str()),
+        });
+        kept.chain(added)
+    }
+
+    /// Every path of the earlier commit that the later one does not have, in order.
+    pub fn removed_paths(&self) -> impl Iterator<Item = &str> {
+        self.old
+            .iter()
+            .filter(|(path, entry)| **entry == OldEntry::Removed && !self.added.contains(*path))
+            .map(|(path, _)| path.as_str())
+    }
+
     /// Where line `old_line` (1-based) of `old_path` in the earlier commit is in the later one.
     pub fn map_line(&self, old_path: &str, old_line: usize) -> Result<LineFate, LineError> {
         if old_line == 0 {
@@ -412,6 +461,28 @@ impl DiffMap {
                 h.old_start <= hi && h.old_start + h.old_len > lo
             }
         }))
+    }
+}
+
+#[cfg(test)]
+impl DiffMap {
+    /// A map for tests of the code that reads one: files of both commits (old path, new path,
+    /// changed runs), removed files and added files.
+    pub(crate) fn for_tests(
+        kept: &[(String, String, Vec<Hunk>)],
+        removed: &[String],
+        added: &[String],
+    ) -> Self {
+        let kept = kept.iter().map(|(old, new_path, hunks)| {
+            let lines = Lines::Hunks(hunks.clone());
+            let new_path = new_path.clone();
+            (old.clone(), OldEntry::Kept { new_path, lines })
+        });
+        let removed = removed.iter().map(|old| (old.clone(), OldEntry::Removed));
+        Self {
+            old: kept.chain(removed).collect(),
+            added: added.iter().cloned().collect(),
+        }
     }
 }
 

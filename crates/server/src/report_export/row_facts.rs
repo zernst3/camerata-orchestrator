@@ -153,9 +153,10 @@ impl<'a> RowFactsIndex<'a> {
             .map(|f| (f.site_key.as_str(), site_id(&f.site_key)))
             .collect();
         // The places: the rows at one (repo, file, line), the best-ranked row carrying the rest.
-        // A row under a closing ruling (False positive or Ignored) is not an open problem, so it
+        // A row under a closing ruling (False positive or Ignored) stands for itself, so it
         // neither carries nor is carried: the next open row heads the place, the promoted row the
-        // app shows (#333, `PlaceNode::head`).
+        // app shows (#333, `PlaceNode::head`). So does an Ignored row that waits for the client's
+        // confirmation: it is still open, as a problem of its own beside the head.
         let dispositions = reviewed.dispositions();
         let is_closed = |f: &Finding| {
             dispositions

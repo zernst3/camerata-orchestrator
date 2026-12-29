@@ -253,6 +253,7 @@ fn the_package(corpus: &camerata_rules::RuleSet) -> (ProductPackage, BTreeMap<St
     };
     let accepted = DispositionWire {
         state: "Ignored".to_string(),
+        confirmed_by_client: true,
         reason: "The list never grows".to_string(),
         ..DispositionWire::default()
     };
