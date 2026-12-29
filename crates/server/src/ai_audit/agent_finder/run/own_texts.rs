@@ -129,7 +129,7 @@ pub(super) fn write_on_held(held: &mut Finding, own: &PlaceText, texts: &mut Own
     let said: Vec<String> = said
         .iter()
         .filter(|text| !text.is_empty())
-        .map(|text| sentence(text))
+        .map(sentence)
         .collect();
     if said.is_empty() {
         return;
