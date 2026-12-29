@@ -74,7 +74,7 @@ where the first sentence ends.
 - **All tests** of `camerata-ui` (2,517) and `camerata-ui-core` (1,602) pass on a clean checkout. Clippy, the format check and the
   guard scripts are clean.
 - **The author's click-throughs** near this change (long texts, the one table, exports, refusals, saved inspections, the
-  screens): 84 have run and pass. The rest of that list was still running when I wrote this. If one fails, I add it here.
+  screens, the rule library, one inspection at a time): all 85 pass.
 - **Do the tests notice a fault?** I put in eleven faults in four rounds and ran the unit tests near them. Five were noticed: a
   lower limit of words, the way back from a second rule, a full stop inside code, a list that hides one line too many and
   a copy that takes nothing. Six were not:
