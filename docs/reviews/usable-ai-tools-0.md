@@ -192,3 +192,17 @@ Causes, checked again on small made-up code:
 5. **The two stored faults that aren't certain** are a key with a changing part, noted on one end only, and a key in an app with one large file that isn't read.
 
 Later: with the model's own package, the coverage line says its tools are not read, although their descriptions were read.
+
+### A short look at `b43e57e00ab414226b7e029d88c57d6ef68561c2` (descriptions that go on out of sight)
+
+No verdict, there is no marker yet. In my three sets nothing changed: 14 of the 60 planted tool faults are reported for certain, no look-alike is reported wrongly, and the unchanged apps have as many "can't tell" as before (17, 20, 4, 2, 0, 32 in the first set). The step helps apps of another kind, as its description says.
+
+**New false reports, reported for certain.** The new reading rests on the sentence that code which puts a field into a description, or takes one out, has to write the name of that field. That is not so when the code goes through all fields. All of these are correct, small made-up apps. The version before said "can't tell" for each, this one reports a certain fault:
+
+1. A loop puts the same beginning in front of every field (`props["p_" + k] = props.pop(k)`), and the function takes the field with that beginning. The same in TypeScript with `Object.fromEntries(Object.entries(...).map(...))`.
+2. The old and the new names stand in a list in another code file, which doesn't speak of tools itself. With the list in the same file the answer is still "can't tell", which is right.
+3. The old and the new names come from a data file (`renames.json`).
+
+Another spelling of all names (`box_color` for `boxColor`) goes to a person, as the page of the code says. That is no certain report, but it is still a question about a correct app.
+
+What decides is the step that is on the way, not only the names in the files. If a step on the way writes to a field whose name is computed (a key that is not a fixed text, or an object built from the entries of another one), the names of that tool are open and stay "can't tell". A step that only copies, sorts, checks or sends on can go on being compared as written.
