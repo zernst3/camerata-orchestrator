@@ -10,18 +10,12 @@
 //! and runs nothing. The differences are no findings.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use camerata_checks::message_ends::{compare, notes, read, End, Outcome, Reason, Side, Source};
 
-/// Files past this size are data or built code, as in the inspection.
-const MAX_BYTES: u64 = 1_000_000;
+pub mod shared;
 
-struct Folder {
-    name: String,
-    files: Vec<(String, String)>,
-    not_given: Vec<(String, String)>,
-}
+use shared::{Folder, Selection};
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -29,17 +23,7 @@ fn main() {
     let folders: Vec<Folder> = arguments
         .iter()
         .filter(|a| !a.starts_with("--"))
-        .map(|name| {
-            let mut folder = Folder {
-                name: name.clone(),
-                files: Vec::new(),
-                not_given: Vec::new(),
-            };
-            read_folder(Path::new(name), "", &mut folder);
-            folder.files.sort();
-            folder.not_given.sort();
-            folder
-        })
+        .filter_map(|name| shared::read(name, Selection::Messages).ok())
         .collect();
     if folders.is_empty() {
         eprintln!("usage: message_ends_count <folder> [<folder> ...] [--list]");
@@ -170,40 +154,6 @@ fn kind(outcome: &Outcome) -> String {
                 Reason::NotProven => "it may belong to something else",
             };
             format!("not compared, {why}")
-        }
-    }
-}
-
-fn read_folder(folder: &Path, prefix: &str, into: &mut Folder) {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        // A link may lead out of the folder: `file_type` does not follow it.
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = format!("{prefix}{name}");
-        if kind.is_dir() {
-            if !matches!(name.as_str(), ".git" | "node_modules") {
-                read_folder(&entry.path(), &format!("{path}/"), into);
-            }
-        } else if kind.is_file() {
-            let is_code = [
-                ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte",
-            ]
-            .iter()
-            .any(|end| name.ends_with(end));
-            if entry.metadata().is_ok_and(|m| m.len() > MAX_BYTES) {
-                if is_code {
-                    into.not_given.push((path, "the file is too large".into()));
-                }
-            } else if let Ok(text) = std::fs::read_to_string(entry.path()) {
-                into.files.push((path, text));
-            } else if is_code {
-                into.not_given.push((path, "the file can't be read".into()));
-            }
         }
     }
 }
