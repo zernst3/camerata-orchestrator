@@ -19,6 +19,7 @@ use dioxus::prelude::*;
 
 use super::QueueHost;
 use crate::cockpit::tree::ShellRefresh;
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 
 /// A review source whose queue is the stub's; every other read is the fixture's.
 struct QueueSource {
@@ -135,6 +136,7 @@ fn listeners(name: &str) -> Vec<ElementId> {
 fn key(vdom: &VirtualDom, id: ElementId, pressed: &str) {
     let named = match pressed {
         "ArrowDown" => Key::ArrowDown,
+        "Enter" => Key::Enter,
         other => Key::Character(other.to_string()),
     };
     let data = SerializedKeyboardData::new(
@@ -179,6 +181,47 @@ fn row_html<'a>(html: &'a str, key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("a row for {key}: {html}"));
     let rest = &html[start..];
     &rest[..rest.find("</tr>").unwrap_or(rest.len())]
+}
+
+/// The place of the queue is confirmed with an empty field, but not by the second of two quick
+/// presses of Enter: that one comes before anyone can have read the plan.
+#[tokio::test(flavor = "current_thread")]
+async fn a_quick_second_enter_confirms_no_place() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let writes = Rc::new(RecordingWrites::default());
+    QUEUE.with(|q| *q.borrow_mut() = Some(server_queues()));
+    WRITES.with(|w| *w.borrow_mut() = Some(writes.clone()));
+    LISTENERS.with(|l| l.borrow_mut().clear());
+    let mut vdom = VirtualDom::new(app);
+    note(&vdom.rebuild_to_vec());
+    pump(&mut vdom, 100).await;
+    let region = *listeners("keydown").first().expect("the queue's keys");
+    send(
+        &vdom,
+        "focusin",
+        *listeners("focusin").first().unwrap(),
+        Box::new(SerializedFocusData::default()),
+    );
+    pump(&mut vdom, 20).await;
+    key(&vdom, region, "ArrowDown");
+    pump(&mut vdom, 20).await;
+    key(&vdom, region, "c");
+    pump(&mut vdom, 10).await;
+    assert!(dioxus_ssr::render(&vdom).contains("batch-sentence"));
+    let field = *listeners("input").last().expect("the reason box");
+    let decided = || {
+        let log = writes.log.borrow();
+        let decisions = log.iter().filter(|w| matches!(w, Written::Decision(_)));
+        decisions.count()
+    };
+    key(&vdom, field, "Enter");
+    pump(&mut vdom, 20).await;
+    assert_eq!(decided(), 0, "nobody has read the plan yet");
+    assert!(dioxus_ssr::render(&vdom).contains("batch-sentence"));
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
+    key(&vdom, field, "Enter");
+    pump(&mut vdom, 50).await;
+    assert_eq!(decided(), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -245,17 +288,9 @@ async fn ruling_out_the_carrier_by_name_writes_only_its_rule_and_promotes_the_ne
             Vec::new(),
         )),
     );
-    pump(&mut vdom, 20).await;
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
     // Enter in the reason box commits, as the prompt says.
-    let enter = SerializedKeyboardData::new(
-        Key::Enter,
-        Code::Unidentified,
-        Location::Standard,
-        false,
-        Modifiers::empty(),
-        false,
-    );
-    send(&vdom, "keydown", reason, Box::new(enter));
+    key(&vdom, reason, "Enter");
     pump(&mut vdom, 50).await;
 
     let written: Vec<_> = writes
@@ -339,16 +374,8 @@ async fn a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar() {
             Vec::new(),
         )),
     );
-    pump(&mut vdom, 20).await;
-    let enter = SerializedKeyboardData::new(
-        Key::Enter,
-        Code::Unidentified,
-        Location::Standard,
-        false,
-        Modifiers::empty(),
-        false,
-    );
-    send(&vdom, "keydown", reason, Box::new(enter));
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
+    key(&vdom, reason, "Enter");
     pump(&mut vdom, 50).await;
 
     let groups = writes

@@ -426,7 +426,7 @@ impl DecisionStore {
 
     /// Record a decision at a tree node: the node record, and one per-site record for each of
     /// `members` (the node's site keys, sorted and distinct), each with `inherited_from`. A node
-    /// decision always needs a reason, Confirm included. Returns the node record and how many
+    /// decision needs a reason unless it is a Confirm. Returns the node record and how many
     /// per-site records it wrote.
     pub fn record_node(
         &self,
@@ -486,11 +486,12 @@ impl DecisionStore {
         if matches!(req.state, DecisionState::MergedInto(_)) {
             return Err(DecisionStoreError::NodeMerge);
         }
-        // A group decision carries a reason always, Confirm included (D9): a batch is the place a
-        // wrong call hides the most rows, and the reason is what the reviewer can be held to.
-        if req.reason.trim().is_empty() {
+        // A group decision carries a reason (D9): a batch is the place a wrong call hides the most
+        // rows, and the reason is what the reviewer can be held to. A Confirm hides none: its
+        // reason is optional (the owner, 2026-12-28).
+        if req.state.group_needs_reason() && req.reason.trim().is_empty() {
             return Err(DecisionStoreError::ReasonRequired(
-                "a decision on a group always needs a reason, Confirm included",
+                "a decision on a group needs a reason, unless it confirms the group",
             ));
         }
         // The members the decision leaves out: whatever the caller excepted (unticked outliers)

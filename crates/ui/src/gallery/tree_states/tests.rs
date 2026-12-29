@@ -149,7 +149,8 @@ fn tree_node_prompt_says_how_many_records_and_what_is_left_out() {
     assert!(html.contains("queue-reason-prompt"));
     assert!(html.contains("Commit"));
     assert!(html.contains("Keys are off while you type"));
-    assert!(html.contains("(required)"));
+    assert!(html.contains("(optional)"));
+    assert!(html.contains("note for your own record (optional)"));
 }
 
 #[test]

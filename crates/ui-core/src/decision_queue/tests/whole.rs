@@ -379,3 +379,24 @@ fn a_decision_the_table_stored_itself_is_known_before_the_next_read() {
     queue.note_taken_back(&[id], "2026-12-22T12:00:00Z");
     assert_eq!(queue.record_on("a"), None);
 }
+
+/// A group confirmed with no reason waits like any other, over a restart too, and is stored once.
+#[test]
+fn a_group_confirmed_without_a_reason_waits_and_is_stored_once() {
+    let mut req = group(DecisionState::Confirmed, &[("a", ""), ("b", "")]);
+    req.reason = String::new();
+    for arrived in [false, true] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        read(&queue, &store);
+        if arrived {
+            store.take(&req).unwrap();
+        }
+        queue.keep_ask(&req);
+        let again = opened_again(&store, &queue.draft(&Shown::new()));
+        let waiting = (!arrived).then_some(Some(DecisionState::Confirmed));
+        assert_eq!(waits(&again, "b"), waiting, "one that arrived is known");
+        rounds(&again, &store);
+        assert_eq!(store.holds("b"), (Some(DecisionState::Confirmed), 1));
+        assert_eq!(store.posted().len(), usize::from(!arrived), "sent once");
+    }
+}

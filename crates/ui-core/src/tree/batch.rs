@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope, SeenMember};
 use camerata_api_types::edits::{EditField, NewEditReq};
-use camerata_api_types::review_view::{DecisionView, HoldReason, SiteRow, TreeNodeView};
+use camerata_api_types::review_view::{
+    DecisionView, HoldReason, NodeDecisionSummary, SiteRow, TreeNodeView,
+};
 
 use crate::triage::{TriageState, UNDO_WINDOW_MS};
 
@@ -527,13 +529,9 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
     s
 }
 
-/// The heading above the reason field: `Reason for "Confirmed" on 3 of 8 sites`.
+/// The heading above the reason field: `Reason for "Ignored" on 3 of 8 sites (required)`.
 pub fn batch_heading(state: TriageState, plan: &BatchPlan, node_label: &str) -> String {
-    format!(
-        "Reason for \u{201c}{}\u{201d} on {} (required)",
-        state.label(),
-        node_label_or(node_label, plan)
-    )
+    crate::triage::group_reason_heading(state, &node_label_or(node_label, plan))
 }
 
 fn node_label_or(label: &str, plan: &BatchPlan) -> String {
@@ -561,14 +559,14 @@ pub fn batch_blocked_reason(node: &TreeNodeView) -> Option<&'static str> {
     }
 }
 
-/// The request that records the batch decision. `reason` must not be blank (the server refuses a
-/// group decision without one, Confirm included).
+/// The request that records the batch decision. `reason` may be blank for a Confirm only: the
+/// server refuses every other group decision without one.
 pub fn decision_request(
     plan: &BatchPlan,
     reason: &str,
     run_id: &str,
 ) -> Result<NewDecisionReq, BatchError> {
-    if reason.trim().is_empty() {
+    if plan.state.group_needs_reason() && reason.trim().is_empty() {
         return Err(BatchError::ReasonRequired);
     }
     if plan.is_empty() {
@@ -609,7 +607,7 @@ pub fn head_by_name_request(
     let Some((key, _)) = &plan.head_by_name else {
         return Ok(None);
     };
-    if reason.trim().is_empty() {
+    if plan.state.group_needs_reason() && reason.trim().is_empty() {
         return Err(BatchError::ReasonRequired);
     }
     Ok(Some(site_decision_request(
@@ -670,7 +668,7 @@ pub enum BatchError {
 impl BatchError {
     pub fn message(self) -> &'static str {
         match self {
-            Self::ReasonRequired => "A group decision needs a reason.",
+            Self::ReasonRequired => "This decision needs a reason. Only Confirm can be left without one.",
             Self::NothingToWrite => {
                 "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision."
             }
@@ -916,6 +914,22 @@ pub fn why_edit_request(
         by: String::new(),
         run_id: run_id.to_string(),
     })
+}
+
+/// What a group's pane says of the decision on it. A Confirm may carry no reason, and then no
+/// empty quotes stand for one.
+pub fn group_decision_note(d: &NodeDecisionSummary) -> String {
+    let mut note = format!(
+        "{} on {}: {} sites covered, {} left out.",
+        super::decision_label(&d.state),
+        super::short_date(&d.decided_at),
+        thousands(d.covered),
+        thousands(d.left_out),
+    );
+    if !d.reason.trim().is_empty() {
+        note.push_str(&format!(" \u{201c}{}\u{201d}", d.reason));
+    }
+    note
 }
 
 /// A stale summary edit's line under the node's summary: the reviewer's text is shown and not
@@ -1652,14 +1666,41 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_needs_a_reason_and_something_to_write() {
+    fn a_group_decision_without_a_reason_shows_no_empty_quotes() {
+        let mut d = NodeDecisionSummary {
+            id: "dec-1".into(),
+            state: DecisionState::Confirmed,
+            reason: "read them".into(),
+            decided_at: "2026-11-04T09:00:00Z".into(),
+            covered: 4,
+            left_out: 1,
+            kept_own: 0,
+        };
+        let noted = group_decision_note(&d);
+        assert!(noted.ends_with("4 sites covered, 1 left out. \u{201c}read them\u{201d}"));
+        d.reason.clear();
+        assert!(group_decision_note(&d).ends_with("1 left out."));
+    }
+
+    #[test]
+    fn a_batch_needs_a_reason_unless_it_confirms_and_something_to_write() {
         let rows = twelve();
+        for state in [
+            DecisionState::Ignored,
+            DecisionState::FalsePositive,
+            DecisionState::TechDebtNow,
+            DecisionState::TechDebtLater,
+        ] {
+            let plan = batch_plan("n", &state, &rows, &BTreeSet::new());
+            let refused = decision_request(&plan, "   ", "r").unwrap_err();
+            assert_eq!(refused, BatchError::ReasonRequired, "{state:?}");
+        }
         let plan = batch_plan("n", &DecisionState::Confirmed, &rows, &BTreeSet::new());
-        assert_eq!(
-            decision_request(&plan, "   ", "r").unwrap_err(),
-            BatchError::ReasonRequired,
-            "Confirm included"
-        );
+        let bare = decision_request(&plan, "   ", "r").unwrap();
+        assert_eq!(bare.reason, "");
+        let noted = decision_request(&plan, "read them", "r").unwrap();
+        assert_eq!(noted.reason, "read them");
+        assert_eq!(bare.except, noted.except, "what it covers is the same");
         let only_held = vec![held(1), held(2)];
         let empty = batch_plan("n", &DecisionState::Confirmed, &only_held, &BTreeSet::new());
         assert!(empty.is_empty());

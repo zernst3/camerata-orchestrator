@@ -1538,6 +1538,12 @@ impl Stack {
         self.move_undo_clock(400);
     }
 
+    /// The time it takes to look at a plan that has come up: its form commits nothing before.
+    /// Call it once the plan is on the page.
+    pub fn read_the_plan(&self) {
+        self.move_undo_clock(400);
+    }
+
     fn move_undo_clock(&self, ms: u64) {
         let file = self._logs.path().join("undo-clock");
         let now: u64 = std::fs::read_to_string(&file)

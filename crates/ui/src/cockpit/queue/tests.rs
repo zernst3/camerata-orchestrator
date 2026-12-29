@@ -244,7 +244,7 @@ fn PromptHarness(props: PromptCase) -> Element {
 }
 
 #[test]
-fn a_place_prompt_in_the_queue_names_every_rule_and_asks_for_a_reason_on_this_place() {
+fn a_place_prompt_in_the_queue_names_every_rule_and_offers_a_note_on_this_place() {
     use camerata_api_types::decisions::DecisionState;
     use camerata_api_types::review_view::CarriedRuleView;
     let mut view = dataset_base().queue(false, 0, 100);
@@ -295,5 +295,5 @@ fn a_place_prompt_in_the_queue_names_every_rule_and_asks_for_a_reason_on_this_pl
     assert!(html.contains("batch-sentence"), "{html}");
     assert!(html.contains("rule records at this place"), "{html}");
     assert!(html.contains(&row.site.rule_id) && html.contains("SEC-OTHER-9"));
-    assert!(html.contains("on this place (required)"), "{html}");
+    assert!(html.contains("on this place (optional)"), "{html}");
 }

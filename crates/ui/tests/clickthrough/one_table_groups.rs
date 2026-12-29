@@ -136,6 +136,7 @@ fn confirm_the_group(stack: &Stack) {
         .and_then(|n| n.replace(',', "").parse().ok())
         .unwrap_or_else(|| panic!("the prompt names a number: {said}"));
     stack.type_into(".queue-reason-input", "", "one fix for every one of them");
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_for(
         "the undo bar",
@@ -196,6 +197,7 @@ fn false_positive_all_asks_for_a_reason_before_anything_moves() {
     to_the_group(&stack);
     stack.click(".node-actions .pane-dispose", "False positive all");
     stack.wait_for("the plan", "T.has('.batch-sentence', 'This writes')");
+    stack.read_the_plan();
     stack.click(".queue-prompt-commit", "");
     stack.wait_frames(30);
     assert_eq!(

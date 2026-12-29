@@ -162,6 +162,7 @@ fn a_ruling_that_gives_another_finding_a_row_says_so_and_leads_there() {
     stack.click("#site-detail-decide-false-positive", "False positive");
     stack.wait_for("the reason form", "T.count('.queue-reason-input') > 0");
     stack.type_into(".queue-reason-input", "", "the input is a constant");
+    stack.read_the_plan();
     stack.key("Enter");
     stack.wait_for(
         "that another finding is open now",

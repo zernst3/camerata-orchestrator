@@ -1587,7 +1587,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    The palette adds no action of its own. Each line runs exactly what its button or key runs. First
    come the lines for the row the table's cursor is on: the decisions (on a group they say "this
-   group" and all ask for a reason), the merge, **Next row** and **Previous row**, the code viewer,
+   group": Confirm offers a note, the others ask for a reason), the merge, **Next row** and **Previous row**, the code viewer,
    the stacked view, the Rule Hub and **Undo the last decision** while its bar is up. A line that
    would do nothing there is not listed. Then a line for each button over the table, the first
    escalated row that needs a decision, the review settings, the **Order** choices (the one the
@@ -2119,9 +2119,17 @@ are disabled when the group has no sites or holds rows the engine threw out (the
 put such a row back from the Engine Check instead). A group is decided only with its critical, high
 and unsure rows on the screen. If one is not, the first press decides nothing: it opens the group and says so. **Flat** and
 **Critical first** show no groups, so a group is decided in the order **Area first** only. Pressing one first reads the sites ("Reading the
-sites to plan the batch: N of M."), then shows the plan ("This writes N site records.", then the clauses that apply) and asks for a
-**reason**. A group decision always needs a reason, Confirm included ("A group decision needs a
-reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
+sites to plan the batch: N of M."), then shows the plan ("This writes N site records.", then the clauses that apply) with a field for
+the **reason**. For **Confirm all** the reason is optional: read the plan and press Enter, or type a
+note first. **Ignore all**, **False positive all** and **Tech debt all** need one, and an empty field
+is refused ("This decision needs a reason. Only Confirm can be left without one."). The same holds for a
+Fix and for a place with several rules. The grey words in the empty field say who reads
+the reason: your client reads that of a False positive and that of an Ignore ("why (the client reads
+this)"). That of a Confirm, a Tech debt or a merge stays with you ("note for your own record
+(optional)", "why (for your own record)"): the package says only whether a reason was recorded. The
+Enter that opened the form commits nothing while you hold it down, and nothing is committed in the
+first third of a second after the plan came up ("The plan has only just come up. Read what it
+writes, then press again."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. What a batch leaves out:
 
 - **Outliers** are left out unless the operator ticks them first (the checkbox on the row, or Space
   on an outlier row). The note reads "N outliers are excluded unless you tick them".
@@ -2193,7 +2201,7 @@ seconds, then stays, greyed.
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
 Ignore and False positive ask for a reason first ("Reason for “False positive” on 1 site (required)"
-with the placeholder "why (the export reads this)"). **A blank reason is refused**
+with the placeholder "why (the client reads this)"). **A blank reason is refused**
 ("A reason is required to move 1 site to “False positive”."). **Ruling out a row the engine flagged as a
 possible false positive needs a reason just like any other ruling out, one place or a batch**: the
 server refuses a blank reason either way.
@@ -6480,7 +6488,7 @@ Rules that hold everywhere:
 | Table | `Right` / `Left` | Open or step into a node / close or go up one level |
 | Table | `Shift+Left` | Close everything |
 | Table | `Enter` | On a node: open it and step into its sites |
-| Table, node | `C` `I` `F` `T` | Batch decision: always asks for a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
+| Table, node | `C` `I` `F` `T` | Batch decision: shows the plan first. `C` offers a note, the others need a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
 | Table, node | `E` | Edit the node's summary (reason required) |
 | Table, outlier row | `Space` | Tick or untick the outlier for the next batch. A major or unsure outlier is always left out, and a ticked one stays out |
 | Table, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision, after a list that names the critical, high and unsure ones; **Keep their own** dismisses the offer |
@@ -6779,7 +6787,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "This finding was already ... when it was held, so the same answer records nothing and the hold stands..." | You gave a held row in the Queue table the answer it already had. | Press **Move to Unresolved**, then decide it again. |
 | "the export was refused because the evidence in the findings could not be re-checked against the inspected code: ..." | A repository's code could not be read at the inspected commit; the message names each one and why. | Check out that commit in the repository's folder, or inspect again, then export. For an earlier inspection ("does not hold the commit ... that the inspection read") the folder only has to hold that commit: fetch it, then export. |
 | "the re-check at export held this finding: ... It cannot be released: an earlier inspection cannot be decided any more. Export the latest inspection instead" | A row of the earlier inspection cites a file or quotes code that is not in the code at its commit. Nothing was written, and the latest inspection's holds are unchanged. | Export the latest inspection. |
-| "A reason is required to move 1 site to “X”." / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
+| "A reason is required to move 1 site to “X”." / "This decision needs a reason. Only Confirm can be left without one." / "A reason is required to ..." | Ignore, False positive, every batch decision but Confirm and most corrections need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |

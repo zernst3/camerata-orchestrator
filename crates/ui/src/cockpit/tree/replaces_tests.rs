@@ -467,7 +467,7 @@ async fn confirm_all_on_a_group_says_how_many_rows_replace_an_earlier_decision()
             Vec::new(),
         )),
     );
-    pump(&mut vdom, 30).await;
+    pump(&mut vdom, HANDED_OVER_MS + 50).await;
     send(&vdom, "keydown", reason, key(Key::Enter));
     pump(&mut vdom, 120).await;
 

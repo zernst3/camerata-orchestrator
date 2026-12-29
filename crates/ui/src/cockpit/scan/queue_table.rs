@@ -942,7 +942,7 @@ pub(in crate::cockpit) fn QueueReasonPrompt(
                 class: "addressee-input queue-reason-input",
                 rows: "2",
                 autofocus: true,
-                placeholder: "why (the export reads this)",
+                placeholder: camerata_ui_core::triage::reason_placeholder(prompt.state),
                 value: "{reason}",
                 // Pre-focused for the same reason the pane's prompt is: a prompt that appears
                 // on a re-render and takes no focus is a surface the curator has to go find

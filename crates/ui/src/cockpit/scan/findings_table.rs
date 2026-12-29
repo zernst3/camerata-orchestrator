@@ -564,7 +564,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                             class: "addressee-input pane-reason-input",
                             rows: "2",
                             autofocus: true,
-                            placeholder: "why (the export reads this)",
+                            placeholder: camerata_ui_core::triage::reason_placeholder(state),
                             value: "{prompt_reason}",
                             // Pre-focused, as design §3 specifies. `autofocus` alone is not
                             // reliable in a webview for an element appearing on a re-render,

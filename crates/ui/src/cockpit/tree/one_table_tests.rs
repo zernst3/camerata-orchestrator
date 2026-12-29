@@ -336,7 +336,7 @@ async fn a_group_button_shows_the_major_rows_first_and_decides_nothing_until_the
         );
     }
     on.page.type_text(PROMPT_REASON, "one plan for all of them");
-    on.page.pump(50).await;
+    on.page.pump(HANDED_OVER_MS + 50).await;
     on.page.click(PROMPT_COMMIT);
     on.page.pump(200).await;
     let written = on.written();
@@ -655,6 +655,7 @@ async fn a_group_prompt_is_still_there_after_another_button_and_back() {
     let html = on.html();
     assert!(html.contains("batch-sentence"), "{html}");
     assert!(html.contains("one plan for all of them"), "{html}");
+    on.page.pump(HANDED_OVER_MS + 50).await;
     on.page.click(PROMPT_COMMIT);
     on.page.pump(200).await;
     assert_eq!(on.written().len(), 1);
@@ -705,7 +706,7 @@ async fn with_a_group_prompt() -> (Page, String) {
     }
     assert!(on.html().contains("batch-sentence"), "{}", on.toasts());
     on.page.type_text(PROMPT_REASON, "one plan for all of them");
-    on.page.pump(50).await;
+    on.page.pump(HANDED_OVER_MS + 50).await;
     (on, node)
 }
 
@@ -804,7 +805,7 @@ async fn with_an_apply_offer() -> (Page, Vec<SiteRow>) {
         }
     }
     on.page.type_text(PROMPT_REASON, "one plan for all of them");
-    on.page.pump(50).await;
+    on.page.pump(HANDED_OVER_MS + 50).await;
     *on.writes.kept_own.borrow_mut() = vec![rows[0].site_key.clone()];
     on.page.click(PROMPT_COMMIT);
     on.page

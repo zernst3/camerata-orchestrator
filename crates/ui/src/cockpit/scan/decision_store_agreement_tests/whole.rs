@@ -343,7 +343,7 @@ async fn a_double_press_takes_back_one_line_only() {
     screen.click_nth_last(TAKE_BACK_CONTROL, 1);
     screen.until("the next one", |html| lines(html) == 1).await;
     screen.click(TAKE_BACK_CONTROL);
-    screen.pump(400).await;
+    screen.pump(HANDED_OVER_MS + 50).await;
     let html = screen.until("the lines", |_| true).await;
     assert_eq!(lines(&html), 1, "nobody has read it yet");
     screen.click(TAKE_BACK_CONTROL);

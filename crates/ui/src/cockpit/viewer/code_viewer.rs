@@ -291,7 +291,7 @@ pub(in crate::cockpit) fn CodeViewer(
                         textarea {
                             class: "addressee-input pane-reason-input",
                             rows: "2",
-                            placeholder: "why (the export reads this)",
+                            placeholder: camerata_ui_core::triage::reason_placeholder(state),
                             value: "{prompt_reason}",
                             onmounted: move |e| {
                                 spawn(async move {
