@@ -8597,8 +8597,8 @@ is in `second_look.already_reported`.
 **In a rescan** (`earlier.rs`, #1839) every row that an earlier comparison made becomes a question: "The
 app may call an address the server does not have". It says that an earlier inspection found it and that
 nobody compared the two places again, whether its own file changed or not (`scan_cache::Partition::compared`).
-In a changed file it moves along with the line it quotes, or to one that names the address, and in a renamed
-one with the quoted line (`where_it_stands`). It goes when the call is gone, when the rescan compared the call
+When its own file changed or is gone, the row is looked for in every changed file (`earlier/place.rs`): by the
+lists of the rescan, then by the line it quotes and by the words of its text. It goes when the call is gone, when the rescan compared the call
 itself with the server that the row names and left nothing open there (`Compared::has_settled`), when it
 finds the same difference, and with a full inspection. A call that the comparison only counts as outside the
 app has no such server (`pair::held_against`), so its question stays. A problem that a
@@ -14695,8 +14695,9 @@ read as clean.
 - **The unit of a difference between the app and its server** (`remediation::retest_verdict`). A rescan
   only asks whether such an earlier difference is still so. The unit then says "not rechecked", neither
   "still present" nor "gone", also when the call stands in another file or on a line written anew. A
-  question on another line counts only when the line that the unit recorded has the end of the address that
-  the question names, or shows no address (`earlier::may_be_about`).
+  question on another line of the file is about another finding only when the inspection that the unit was
+  made from (`source.inspection_id`) had a difference at that line. When it had none, or is not saved any
+  more, the unit's finding stays open.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 

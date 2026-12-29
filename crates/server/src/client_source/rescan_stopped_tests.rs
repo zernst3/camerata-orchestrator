@@ -24,6 +24,15 @@ pub(super) fn a_unit_of(
     base: &InspectionEntry,
     found: &crate::onboard::Finding,
 ) -> String {
+    a_unit_of_all(rig, base, &[found])
+}
+
+/// A unit made of these findings, all of one rule.
+pub(super) fn a_unit_of_all(
+    rig: &Rig,
+    base: &InspectionEntry,
+    all: &[&crate::onboard::Finding],
+) -> String {
     let (state, project) = (&rig.fx.state, &rig.fx.project_id);
     let source = FindingsSource {
         inspection_id: base.id.clone(),
@@ -31,21 +40,24 @@ pub(super) fn a_unit_of(
             repo: REPO.to_string(),
             sha: base.sha_for(REPO).map(str::to_string),
         }],
-        rule_ids: vec![found.rule_id.clone()],
-        findings: vec![SourceFinding {
-            key: found.site_key.clone(),
-            fingerprint: camerata_api_types::fingerprint::fingerprint(
-                &found.rule_id,
-                &found.snippet,
-            ),
-            repo: REPO.to_string(),
-            path: found.path.clone(),
-            line: found.line,
-            rule_id: found.rule_id.clone(),
-            severity: found.severity.clone(),
-            snippet: found.snippet.clone(),
-            merged_into: None,
-        }],
+        rule_ids: vec![all[0].rule_id.clone()],
+        findings: all
+            .iter()
+            .map(|found| SourceFinding {
+                key: found.site_key.clone(),
+                fingerprint: camerata_api_types::fingerprint::fingerprint(
+                    &found.rule_id,
+                    &found.snippet,
+                ),
+                repo: REPO.to_string(),
+                path: found.path.clone(),
+                line: found.line,
+                rule_id: found.rule_id.clone(),
+                severity: found.severity.clone(),
+                snippet: found.snippet.clone(),
+                merged_into: None,
+            })
+            .collect(),
         ..FindingsSource::default()
     };
     let unit = state
