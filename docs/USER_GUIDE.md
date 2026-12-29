@@ -2267,7 +2267,8 @@ check**. A form opens, already filled in and marked "Proposed, please read":
 
 - **What to check.** One of three ready questions, picked by the kind of the finding: "What can this
   value hold?", "Is this meant to be open to everyone?" or "Is this already prevented somewhere else?".
-  One press picks another. If the finder said what it could not settle, its sentence follows. If not,
+  One press picks another. When it takes the place of a text you typed, an **Undo** beside it brings
+  yours back. If the finder said what it could not settle, its sentence follows. If not,
   the second reviewer's sentence follows when that reviewer asked for more code. A sharper question of
   your own is better for the client than the ready one.
 - **How to check it.**
@@ -2283,8 +2284,17 @@ check**. A form opens, already filled in and marked "Proposed, please read":
 **Undo** takes back all three. If a part can't be saved, the parts before it are taken back and the
 form says why. The form refuses an empty part, fewer than two answers, answers that all lead to the
 same result and a word such as "certified", which the client's files never say. Other rules at the same
-place keep their own decisions. Press **D** again to write the check anew: it takes the place of the
-one before.
+place keep their own decisions. Press **D** again to change the check: the form opens with the one the
+row has, and what you save takes its place. If you changed that paragraph by hand in the Detail, the
+form may open with a proposal instead.
+
+If the review service stops answering during a Save, the app reads the row's edits again and takes
+back what this Save had stored. If that isn't possible either, the form says that a part may be saved
+and asks you to look at the edits of the row.
+
+You can go on to the next row while a Save runs. What you have open there stays as it is when the Save
+ends. If the Save is refused, a line above the detail names the place it is about. This holds for every
+form of the detail.
 
 The button is off on a row that is merged or thrown out. It is also off on a row that is held for more
 than being critical, high or unsure, for example when the quoted code was not found. Its hover text

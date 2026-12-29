@@ -10069,8 +10069,21 @@ the forms in `FRAMEWORK_CLAIM_WORDS`, and a test in the rules crate holds the tw
 Save writes ordinary records that every version reads: an edit of the Detail, an edit of the severity
 when another one counts now and a Confirmed on this row only. `write_check` in
 `crates/ui/src/cockpit/site_detail/check_form.rs` posts them one after the other, the Confirmed last. A
-refusal discards the earlier edits, the newest first. The undo (`UndoAction::TakeBack`) revokes the
+refusal discards the earlier edits, the newest first. When an edit gets no answer
+(`ReviewSourceError::outcome_unknown`), nobody knows whether it was stored: `ReviewWrites::edits_on`
+reads the edits in force on the row, and those with this request's field, text and reason that the row
+did not have before the Save (`CheckWrite::edits_before`) are discarded too. The words say that a part
+may be saved only when that read or a discard fails. The undo (`UndoAction::TakeBack`) revokes the
 Confirmed first. If somebody decided the row since, that is refused and the texts stay too.
+
+`CheckDraft::for_row` opens with the check the row has: `depends_on_check/standing.rs` reads the
+paragraph of the Detail back and takes it only if it gives the same paragraph again. A ready question
+that takes the place of the reviewer's own texts keeps them in `CheckDraft::replaced` for its Undo.
+
+*A Save that ends late* (every form of the detail). `DetailCtl::commit` remembers the form it saved
+and the number of the site change it was open at. Only if both are still the same does the answer close
+the form or put the refusal in it (`still_open`). Otherwise the open form and the keyboard are left
+alone, and a refusal is a notice that names its place.
 
 **Use in Detail** opens the ordinary edit form of the Detail with the note below the text
 (`DetailAction::UseNote`). The notes are the reviewers' words without their grades (`stage1_note`,

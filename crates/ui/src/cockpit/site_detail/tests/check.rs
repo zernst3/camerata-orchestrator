@@ -2,8 +2,10 @@
 //! back when a part is refused and what the one undo takes back.
 
 use super::*;
+use camerata_api_types::edits::EditField;
 use camerata_api_types::review::{FpReason, PossibleFalsePositive};
-use camerata_ui_core::depends_on_check::{CheckAction, CheckDraft};
+use camerata_api_types::review_view::EditView;
+use camerata_ui_core::depends_on_check::{CheckAction, CheckDraft, ReadyQuestion};
 
 /// A row whose check changes its severity: Save writes three records.
 fn doubtful() -> SiteRow {
@@ -196,4 +198,102 @@ async fn an_undo_after_another_decision_leaves_the_texts() {
         .await
         .unwrap_err();
     assert!(writes.log.borrow().is_empty());
+}
+
+/// Review 1, must-fix 1. The edit is stored and its answer is lost: the row's edits are read and
+/// this Save's one is taken back with the others, for the Detail and for the severity.
+#[tokio::test]
+async fn an_edit_whose_answer_is_lost_is_taken_back() {
+    let row = doubtful();
+    for (at, back) in [
+        (0, vec!["discard edit-000001"]),
+        (1, vec!["discard edit-000002", "discard edit-000001"]),
+    ] {
+        let writes = RecordingWrites::default();
+        writes.lose_answer_after.set(Some(at));
+        let why = run_write(&writes, write_of(&row)).await.unwrap_err();
+        assert_eq!(why, "The server did not answer.", "nothing is left to say");
+        assert_eq!(kinds(&writes)[at + 1..], back, "{at}");
+        // Nothing is on the row, so Save again writes all of it.
+        assert!(writes.edits_on(&row.site_key).await.unwrap().is_empty());
+        run_write(&writes, write_of(&row)).await.unwrap();
+    }
+}
+
+/// When nobody answers after that either, the words say it.
+#[tokio::test]
+async fn an_edit_that_may_be_saved_is_said_when_the_server_stays_away() {
+    for at in [0, 1] {
+        let writes = RecordingWrites::default();
+        writes.lose_answer_after.set(Some(at));
+        writes.away_once_lost.set(true);
+        let why = run_write(&writes, write_of(&doubtful())).await.unwrap_err();
+        assert!(why.contains("Look at the edits of this row"), "{at}: {why}");
+    }
+}
+
+/// An edit with the same words that the row had before the Save is not this Save's.
+#[tokio::test]
+async fn an_edit_from_before_the_save_is_left_alone() {
+    let mut row = doubtful();
+    let writes = RecordingWrites::default();
+    let DetailWrite::Check(first) = write_of(&row) else {
+        panic!("a check");
+    };
+    writes.post_edit(first.edits[0].clone()).await.unwrap();
+    row.edits = vec![EditView {
+        id: "edit-000001".into(),
+        field: EditField::Detail,
+        old: String::new(),
+        new: first.edits[0].new.clone(),
+        reason: first.edits[0].reason.clone(),
+        by: "reviewer".into(),
+        at: String::new(),
+        stale: false,
+        current_value: String::new(),
+        reapplied_from: None,
+    }];
+    writes.lose_answer_after.set(Some(1));
+    run_write(&writes, write_of(&row)).await.unwrap_err();
+    assert_eq!(kinds(&writes)[2..], ["discard edit-000002"]);
+}
+
+/// Nobody knows whether the decision was stored: the words say that too.
+#[tokio::test]
+async fn a_decision_that_may_be_saved_is_said() {
+    let writes = RecordingWrites::default();
+    *writes.refuse_after.borrow_mut() = Some(2);
+    writes.away_after.set(true);
+    let why = run_write(&writes, write_of(&doubtful())).await.unwrap_err();
+    assert!(why.contains("Look at"), "{why}");
+}
+
+/// A row that has a check opens it as it stands, and the form does not call it proposed.
+#[test]
+fn the_form_opens_with_the_check_the_row_has() {
+    let mut row = doubtful();
+    let DetailWrite::Check(write) = write_of(&row) else {
+        panic!("a check");
+    };
+    row.detail.clone_from(&write.edits[0].new);
+    let form = mode(DetailMode::Check(Box::new(CheckDraft::for_row(&row))));
+    let html = page(row, form);
+    assert!(html.contains("The check this row has now."), "{html}");
+    assert!(!html.contains("Proposed, please read"), "{html}");
+}
+
+#[test]
+fn a_ready_question_over_a_typed_one_has_an_undo() {
+    let row = doubtful();
+    let mark = format!("data-control=\"{}\"", check_form::CHECK_BRING_BACK);
+    let html = |draft: &CheckDraft| {
+        page(
+            row.clone(),
+            mode(DetailMode::Check(Box::new(draft.clone()))),
+        )
+    };
+    let typed = CheckDraft::for_row(&row).apply(&CheckAction::What("Is it cached?".into()));
+    assert!(!html(&typed).contains(&mark));
+    let other = typed.apply(&CheckAction::Ready(ReadyQuestion::OpenToEveryone));
+    assert!(html(&other).contains(&mark));
 }

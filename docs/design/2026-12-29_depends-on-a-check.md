@@ -388,6 +388,14 @@ What can be done now at no cost is in Part A: the finder's own sentence on what 
 4. Part B, third round and caching, together with the other work on the chat.
 5. The step in the inspection, only if the count supports it.
 
+# Open points
+
+From the review of the first step. The other points of it are repaired.
+
+- Taking an old check out of the Detail also takes out a sentence that somebody added by hand in the same paragraph. Undo brings it back.
+- With 30,000 rows, an Undo of a check took 17 to 87 seconds in a debug build. A release build was not measured, nor how much of that a plain edit takes as well.
+- The page didn't say what D does on a row that has a check. It opens the check that stands, filled in.
+
 # What wasn't checked
 
 - Nothing was built or run. How the app behaves was read from the code and the guides on the branch this one starts from.

@@ -1467,6 +1467,8 @@ pub(crate) struct DetailCtl {
     /// The rows, by site key, with a form or a stale line that is being saved: a second press
     /// sends nothing.
     sending: Signal<BTreeSet<String>>,
+    /// Counts the changes of site, so a form is told from one that looks the same on another row.
+    site_no: Signal<u64>,
 }
 
 /// What a write the detail posted tells the review timer: the row, when the write is a decision
@@ -1512,6 +1514,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let room = use_hook(PaneRoom::new);
     let timed_undo = use_signal(|| Option::<(u64, String)>::None);
     let sending = use_signal(BTreeSet::new);
+    let site_no = use_signal(|| 0u64);
     let mut now_ms = use_signal(|| 0u64);
     // The undo clock: four ticks a second, only while an undo's window is open (the last tick
     // lands after it closes and draws the bar spent).
@@ -1542,6 +1545,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         on_timed: None,
         timed_undo,
         sending,
+        site_no,
     }
 }
 
@@ -1578,6 +1582,8 @@ impl DetailCtl {
     pub(crate) fn reset(&self) {
         let mut mode = self.mode;
         let mut notice = self.notice;
+        let mut site_no = self.site_no;
+        site_no += 1;
         if *mode.peek() != DetailMode::Viewing {
             mode.set(DetailMode::Viewing);
         }
@@ -1715,6 +1721,8 @@ impl DetailCtl {
         let place = format!("{}:{}", row.path, row.line);
         let writes = self.api.peek().writes.clone();
         let sent = write.clone();
+        let saved = (*this.site_no.peek(), current.clone());
+        let about = place.clone();
         let here = move |answer: Result<Posted, String>| {
             this.ended(&before.site_key);
             match answer {
@@ -1733,13 +1741,18 @@ impl DetailCtl {
                     let mut mode = this.mode;
                     let mut undo = this.undo;
                     let mut notice = this.notice;
-                    mode.set(DetailMode::Viewing);
+                    if this.still_open(&saved) {
+                        mode.set(DetailMode::Viewing);
+                    }
                     let stamped = outcome.stamp(this.now());
                     this.time_decision(&posted, &before, stamped.as_ref());
                     undo.set(stamped);
                     notice.set(outcome.notice);
                     this.on_changed.call(());
-                    this.on_closed.call(());
+                    // The keyboard stays in a form that was opened meanwhile.
+                    if !this.is_writing() {
+                        this.on_closed.call(());
+                    }
                 }
                 Err(message) => {
                     // The row's stale decision changed since it was read (a merge over it): the
@@ -1750,14 +1763,28 @@ impl DetailCtl {
                     {
                         this.on_changed.call(());
                     }
-                    let mut mode = this.mode;
-                    let shown = mode.peek().clone();
-                    mode.set(shown.with_error(message));
+                    if this.still_open(&saved) {
+                        let mut mode = this.mode;
+                        mode.set(saved.1.clone().with_error(message));
+                    } else {
+                        // Another form, or none: the words name the place they are about.
+                        let mut notice = this.notice;
+                        notice.set(Some(DetailNotice {
+                            warn: true,
+                            text: format!("{about}: {message}"),
+                        }));
+                    }
                 }
             }
         };
         let gone = move |answer: Result<Posted, String>| this.left.hear(&place, answer.map(|_| ()));
         run_to_the_end(async move { run_write(&*writes, sent).await }, here, gone);
+    }
+
+    /// Whether the form that was saved is still the open one: the same site and the same texts.
+    /// What was typed since is not lost, and neither is the form of another row.
+    fn still_open(&self, saved: &(u64, DetailMode)) -> bool {
+        *self.site_no.peek() == saved.0 && *self.mode.peek() == saved.1
     }
 
     /// `false` while the last form or stale line of the row is still being saved.

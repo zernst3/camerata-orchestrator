@@ -22,6 +22,8 @@ use camerata_api_types::review_view::SiteRow;
 
 use crate::edits::is_thrown_out;
 
+mod standing;
+
 /// The button's and the form's name.
 pub const TERM: &str = "Depends on a check";
 /// What the form says of its texts until the reviewer saves them.
@@ -186,6 +188,16 @@ pub struct AnswerDraft {
     pub result: Option<CheckResult>,
 }
 
+/// The texts of the form that a ready question took the place of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedTexts {
+    ready: ReadyQuestion,
+    saved: bool,
+    what: String,
+    how: String,
+    answers: Vec<AnswerDraft>,
+}
+
 /// The open form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckDraft {
@@ -193,6 +205,10 @@ pub struct CheckDraft {
     pub ready: ReadyQuestion,
     /// The stored sentence that follows a ready question, and whose it is.
     pub note: Option<(NoteFrom, String)>,
+    /// The texts are the ones the row's check has, and not proposed ones.
+    pub saved: bool,
+    /// What the reviewer had in the form before a ready question took its place.
+    pub replaced: Option<ReplacedTexts>,
     pub what: String,
     pub how: String,
     pub answers: Vec<AnswerDraft>,
@@ -206,6 +222,8 @@ pub struct CheckDraft {
 pub enum CheckAction {
     /// Another ready question: its texts take the place of those that are there.
     Ready(ReadyQuestion),
+    /// Undo beside the ready questions: the texts from before.
+    BringBack,
     What(String),
     How(String),
     Answer(usize, String),
@@ -216,11 +234,33 @@ pub enum CheckAction {
 }
 
 impl CheckDraft {
-    /// The form for `row`, filled in.
+    /// The form for `row`, filled in: with the check it has already, else with a proposal.
     pub fn for_row(row: &SiteRow) -> Self {
+        let mut draft = Self::proposed(row);
+        if let Some((check, until)) = standing::standing_check(&row.detail) {
+            draft.what = check.what;
+            draft.how = check.how;
+            draft.answers = check
+                .answers
+                .into_iter()
+                .map(|a| AnswerDraft {
+                    text: a.text,
+                    result: Some(a.result),
+                })
+                .collect();
+            draft.until = Some(until);
+            draft.saved = true;
+        }
+        draft
+    }
+
+    /// The form with the ready question that fits `row`.
+    fn proposed(row: &SiteRow) -> Self {
         let mut draft = Self {
             ready: ReadyQuestion::for_row(row),
             note: open_note(row),
+            saved: false,
+            replaced: None,
             what: String::new(),
             how: String::new(),
             answers: first_results(row)
@@ -240,6 +280,7 @@ impl CheckDraft {
     /// The texts of `ready`, with the results as they are.
     fn fill(&mut self, ready: ReadyQuestion) {
         self.ready = ready;
+        self.saved = false;
         self.what = match &self.note {
             Some((_, note)) => format!("{} {note}", ready.question()),
             None => ready.question().to_string(),
@@ -252,12 +293,45 @@ impl CheckDraft {
         }
     }
 
+    /// Whether the texts are other ones than the ready question's own.
+    fn has_own_texts(&self) -> bool {
+        let mut ready = self.clone();
+        ready.fill(self.ready);
+        let words = |d: &Self| d.answers.iter().map(|a| a.text.clone()).collect::<Vec<_>>();
+        self.what != ready.what || self.how != ready.how || words(self) != words(&ready)
+    }
+
+    /// The texts as they are now, when a ready question would lose something.
+    fn own_texts(&self) -> Option<ReplacedTexts> {
+        self.has_own_texts().then(|| ReplacedTexts {
+            ready: self.ready,
+            saved: self.saved,
+            what: self.what.clone(),
+            how: self.how.clone(),
+            answers: self.answers.clone(),
+        })
+    }
+
     /// The form after `action`.
     #[must_use]
     pub fn apply(mut self, action: &CheckAction) -> Self {
         self.error = None;
         match action {
-            CheckAction::Ready(ready) => self.fill(*ready),
+            CheckAction::Ready(ready) => {
+                // A second ready question keeps what the first one took the place of.
+                self.replaced = self.own_texts().or(self.replaced);
+                self.fill(*ready);
+            }
+            CheckAction::BringBack => {
+                let now = self.own_texts();
+                if let Some(before) = std::mem::replace(&mut self.replaced, now) {
+                    self.ready = before.ready;
+                    self.saved = before.saved;
+                    self.what = before.what;
+                    self.how = before.how;
+                    self.answers = before.answers;
+                }
+            }
             CheckAction::What(text) => self.what.clone_from(text),
             CheckAction::How(text) => self.how.clone_from(text),
             CheckAction::Answer(at, text) => {
@@ -313,6 +387,9 @@ impl CheckDraft {
 
     /// Where the first text of "What to check" came from, for the line under the field.
     pub fn what_from(&self) -> String {
+        if self.saved {
+            return "The check this row has now.".to_string();
+        }
         let ready = format!("Ready question for {}", self.ready.picked_for());
         match &self.note {
             Some((NoteFrom::Finder, _)) => format!("{ready}, then the finder's own sentence."),
@@ -396,6 +473,8 @@ fn without_check(detail: &str) -> String {
 pub struct CheckWrite {
     /// The Detail with the check and, when another severity counts now, that severity.
     pub edits: Vec<NewEditReq>,
+    /// The edits the row has already, by id: what a Save whose answer was lost left is not one.
+    pub edits_before: Vec<String>,
     pub decision: NewDecisionReq,
     pub done: String,
 }
@@ -430,6 +509,7 @@ pub fn check_write(draft: &CheckDraft, row: &SiteRow, run_id: &str) -> Result<Ch
     }
     Ok(CheckWrite {
         edits,
+        edits_before: row.edits.iter().map(|e| e.id.clone()).collect(),
         decision: crate::tree::batch::site_decision_request(
             &crate::tree::batch::seen_member(row),
             DecisionState::Confirmed,

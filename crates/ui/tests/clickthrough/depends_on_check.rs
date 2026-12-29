@@ -2,6 +2,8 @@
 //! severity and the Confirmed, one Undo takes back all of them, and the package carries the text
 //! with the row counted once. "Use in Detail" puts a reviewer's note into the ordinary edit form.
 
+use std::time::Duration;
+
 use serde_json::Value;
 
 use super::framework_refs::zip_json;
@@ -145,4 +147,86 @@ fn a_note_is_put_into_the_detail_only_when_the_reviewer_commits_it() {
     let last = edits["edits"].as_array().unwrap().last().unwrap().clone();
     assert_eq!(last["new"].as_str().unwrap(), shown, "{last}");
     assert_eq!(last["reason"], "Taken from a reviewer's note", "{last}");
+}
+
+const OPEN_CHECK: &str = "[data-control='site-detail-depends-on-check']";
+const SAVE: &str = ".site-detail-check-form .queue-prompt-commit";
+
+/// The server stores the Detail and its answer is lost, with the server gone after it: the form
+/// says that a part may be saved. When the server is back, the form opens with the check that
+/// stands.
+#[test]
+fn a_save_whose_answer_is_lost_says_what_may_be_saved() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Clean);
+    open_site(&stack, "cat:security", RULE, &place_of(&model, "sql-05"));
+    let key = key_at(&stack, model.site("sql-05"));
+    let before = texts(&stack, &key).len();
+    stack.click(OPEN_CHECK, "");
+    stack.type_into("#check-what", "", "Can a caller choose the table?");
+    stack.lose_answer("/edits");
+    stack.click(SAVE, "Save");
+    stack.wait_text(".site-detail-check-form", "Look at the edits of this row");
+    stack.server_away(false);
+    assert_eq!(
+        texts(&stack, &key).len(),
+        before + 1,
+        "the Detail is stored"
+    );
+    assert_eq!(decisions(&stack, &key), Vec::<Value>::new());
+    stack.reload();
+    open_site(&stack, "cat:security", RULE, &place_of(&model, "sql-05"));
+    stack.click(OPEN_CHECK, "");
+    stack.wait_text(".site-detail-check-form", "The check this row has now.");
+    let what = "document.querySelector('#check-what').value";
+    assert_eq!(stack.js_string(what), "Can a caller choose the table?");
+}
+
+/// How long the decision is held: longer than the steps in between take on a busy machine.
+const HELD: Duration = Duration::from_secs(25);
+
+/// The Save of one row ends while the check of the next is typed: the form and the keyboard stay.
+/// Add and Remove hand the keyboard to the next field.
+#[test]
+fn the_next_rows_form_stays_when_a_save_ends_late() {
+    let model = Model::load();
+    let stack = Stack::open_holding(Seed::Clean, "/decisions", HELD);
+    open_site(&stack, "cat:security", RULE, &place_of(&model, "sql-05"));
+    let key = key_at(&stack, model.site("sql-05"));
+    let mark = stack.mark();
+    stack.click(OPEN_CHECK, "");
+    stack.click(SAVE, "Save");
+    let next = place_of(&model, "sql-01");
+    stack.click(".site-row .col-loc", &next);
+    stack.wait_for(
+        "the next row's detail",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {})",
+            support::js_str(&next)
+        ),
+    );
+    stack.click(OPEN_CHECK, "");
+    stack.click("[data-control='check-add-answer']", "");
+    let on = |id: &str| format!("document.activeElement.id === '{id}'");
+    stack.wait_for("the new answer has the keyboard", &on("check-answer-2"));
+    stack.click("[data-control='check-remove-2']", "");
+    stack.wait_for("the last answer has the keyboard", &on("check-answer-1"));
+    stack.type_into("#check-what", "", "Half a question");
+    let sent = stack.requests_since(mark);
+    let arrived = |r: &support::Req| r.method == "POST" && r.path().ends_with("/decisions");
+    assert!(
+        !sent.iter().any(arrived),
+        "the decision is still on its way"
+    );
+    stack.wait_for_within(
+        "the undo of the first row's check",
+        "T.has('.site-detail-undo', 'until it is checked.')",
+        HELD * 3,
+    );
+    assert_eq!(decisions(&stack, &key).len(), 1);
+    assert_eq!(
+        stack.js_string("document.querySelector('#check-what').value"),
+        "Half a question"
+    );
+    assert!(stack.js_bool(&on("check-what")), "the keyboard stays");
 }

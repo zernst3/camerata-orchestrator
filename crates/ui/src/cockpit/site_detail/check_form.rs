@@ -7,6 +7,7 @@
 
 use camerata_api_types::checks::{until_checked, CheckResult};
 use camerata_api_types::decisions::Decision;
+use camerata_api_types::edits::NewEditReq;
 use camerata_ui_core::depends_on_check::{
     refused, CheckAction, CheckDraft, CheckWrite, ReadyQuestion, PROPOSED, TERM, USE_IN_DETAIL,
 };
@@ -21,6 +22,10 @@ use camerata_ui::review_source::ReviewSourceError;
 /// The `data-control` marks of the button and of the form's fields.
 pub(crate) const CHECK_BUTTON: &str = "site-detail-depends-on-check";
 pub(crate) const CHECK_WHAT: &str = "check-what";
+pub(crate) const CHECK_ADD: &str = "check-add-answer";
+pub(crate) const CHECK_BRING_BACK: &str = "check-bring-back";
+/// What stands beside the Undo of a ready question.
+const REPLACED: &str = "The ready question took the place of your text.";
 pub(crate) const USE_NOTE: &str = "site-detail-use-note";
 
 /// The button that puts a stored note below the Detail's text, open for editing.
@@ -55,6 +60,11 @@ pub(super) fn CheckButton(row: SiteRow, on_event: Callback<DetailEvent>) -> Elem
             "{TERM}"
         }
     }
+}
+
+/// The element id of an answer's text field.
+fn answer_field(at: usize) -> String {
+    format!("check-answer-{at}")
 }
 
 /// A result's name in a list to pick from.
@@ -92,21 +102,46 @@ pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> E
     // What is wrong shows while it is typed; the red line under the form is Save's own answer.
     let so_far = draft.check().err().filter(|_| draft.error.is_none());
     let removable = draft.can_remove_answer();
+    let count = draft.answers.len();
+    // The button that was pressed is gone or drawn again: the keyboard goes to the next field.
+    let mut focus_next = use_signal(|| Option::<String>::None);
+    use_effect(move || {
+        let Some(id) = focus_next() else { return };
+        focus_next.set(None);
+        crate::cockpit::viewer::focus_element_in_place(&id);
+    });
     rsx! {
         div { class: "queue-reason-prompt site-detail-form site-detail-check-form", id: "{DETAIL_FORM_ID}",
             div { class: "site-detail-check-head",
                 span { class: "rule-modal-label", "{TERM}" }
-                span { class: "site-detail-check-proposed", "{PROPOSED}" }
+                if !draft.saved {
+                    span { class: "site-detail-check-proposed", "{PROPOSED}" }
+                }
             }
             div { class: "site-detail-check-ready", role: "group", "aria-label": "Ready questions",
                 for ready in ReadyQuestion::ALL {
                     button {
                         key: "{ready.question()}",
+                        "data-control": "check-ready-{ready.picked_for()}",
                         class: "btn-edit-sm",
                         "aria-pressed": if ready == draft.ready { "true" } else { "false" },
                         title: "Fill the form with this question. It takes the place of the texts below.",
                         onclick: move |_| change(CheckAction::Ready(ready)),
                         "{ready.question()}"
+                    }
+                }
+            }
+            if draft.replaced.is_some() {
+                p { class: "site-detail-check-so-far", role: "status",
+                    "{REPLACED} "
+                    button {
+                        class: "btn-edit-sm",
+                        "data-control": CHECK_BRING_BACK,
+                        onclick: move |_| {
+                            change(CheckAction::BringBack);
+                            focus_next.set(Some(CHECK_WHAT.to_string()));
+                        },
+                        "Undo"
                     }
                 }
             }
@@ -141,6 +176,7 @@ pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> E
             for (at , answer) in draft.answers.iter().cloned().enumerate() {
                 div { key: "{at}", class: "site-detail-check-answer",
                     input {
+                        id: answer_field(at),
                         class: "addressee-input",
                         r#type: "text",
                         "aria-label": "Answer {at + 1}",
@@ -162,8 +198,13 @@ pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> E
                     if removable {
                         button {
                             class: "btn-edit-sm",
+                            "data-control": "check-remove-{at}",
                             "aria-label": "Remove answer {at + 1}",
-                            onclick: move |_| change(CheckAction::RemoveAnswer(at)),
+                            onclick: move |_| {
+                                change(CheckAction::RemoveAnswer(at));
+                                // The answer that moved up, or the last one that is left.
+                                focus_next.set(Some(answer_field(at.min(count.saturating_sub(2)))));
+                            },
                             "Remove"
                         }
                     }
@@ -172,7 +213,11 @@ pub(super) fn CheckForm(draft: CheckDraft, on_event: Callback<DetailEvent>) -> E
             if draft.can_add_answer() {
                 button {
                     class: "btn-edit-sm site-detail-check-add",
-                    onclick: move |_| change(CheckAction::AddAnswer),
+                    "data-control": CHECK_ADD,
+                    onclick: move |_| {
+                        change(CheckAction::AddAnswer);
+                        focus_next.set(Some(answer_field(count)));
+                    },
                     "Add an answer"
                 }
             }
@@ -217,9 +262,23 @@ pub(crate) async fn write_check(
 ) -> Result<CheckPosted, String> {
     let mut edits: Vec<String> = Vec::new();
     for req in write.edits {
-        match writes.post_edit(req).await {
+        match writes.post_edit(req.clone()).await {
             Ok(done) => edits.push(done.edit.id),
-            Err(e) => return Err(not_saved(writes, &edits, &e).await),
+            Err(e) => {
+                // Nobody knows whether this one was stored: the row's edits say it.
+                let found = match e.outcome_unknown() {
+                    true => stored_edits(writes, &req, &write.edits_before).await,
+                    false => Ok(Vec::new()),
+                };
+                let all_found = found.is_ok();
+                edits.extend(found.unwrap_or_default());
+                let back = discard_all(writes, &edits).await.is_ok();
+                return Err(match (back, all_found) {
+                    (true, true) => e.message,
+                    (false, _) => format!("{} {NOT_TAKEN_BACK}", e.message),
+                    (true, false) => format!("{} {MAY_BE_SAVED}", e.message),
+                });
+            }
         }
     }
     match writes.post_decision(write.decision).await {
@@ -227,24 +286,39 @@ pub(crate) async fn write_check(
             decision: done.decision,
             edits,
         }),
-        Err(e) => Err(not_saved(writes, &edits, &e).await),
+        Err(e) => {
+            let back = discard_all(writes, &edits).await.is_ok();
+            Err(match (back, e.outcome_unknown()) {
+                (false, _) => format!("{} {NOT_TAKEN_BACK}", e.message),
+                (true, true) => format!("{} {DECISION_MAY_STAND}", e.message),
+                (true, false) => e.message,
+            })
+        }
     }
 }
 
-/// Take `edits` back after `refusal` and say how the row stands.
-async fn not_saved(
+const NOT_TAKEN_BACK: &str = "A part of the check was saved and could not be taken back. Look at \
+     the edits of this row before you go on.";
+const MAY_BE_SAVED: &str =
+    "A part of the check may be saved. Look at the edits of this row before \
+     you go on.";
+const DECISION_MAY_STAND: &str = "The texts of the check are taken back, but the decision may be \
+     saved. Look at this row before you go on.";
+
+/// The edits on the row that `req` made: its words, in force, and not among `before`, the ones the
+/// row had when the form was saved.
+async fn stored_edits(
     writes: &dyn ReviewWrites,
-    edits: &[String],
-    refusal: &ReviewSourceError,
-) -> String {
-    match discard_all(writes, edits).await {
-        Ok(()) => refusal.message.clone(),
-        Err(_) => format!(
-            "{} A part of the check was saved and could not be taken back. Look at the edits of \
-             this row before you go on.",
-            refusal.message
-        ),
-    }
+    req: &NewEditReq,
+    before: &[String],
+) -> Result<Vec<String>, ReviewSourceError> {
+    let on_the_row = writes.edits_on(&req.key).await?;
+    Ok(on_the_row
+        .into_iter()
+        .filter(|e| e.field == req.field && e.new == req.new && e.reason == req.reason)
+        .filter(|e| !before.contains(&e.id))
+        .map(|e| e.id)
+        .collect())
 }
 
 /// Discard every edit, the newest first, so each field goes back to what it held before. All are

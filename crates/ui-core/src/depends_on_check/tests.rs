@@ -398,3 +398,80 @@ fn the_notes_are_the_reviewers_words_without_their_grades() {
     assert_eq!(finder_note(&r).as_deref(), Some("Unknown."));
     assert_eq!(stage2_note(&row("high", None)), None);
 }
+
+// ── The check a row has already ───────────────────────────────────────────────────────────
+
+/// `D` on a row with a check opens that check, also with a question of several sentences, three
+/// answers, a sentence after an answer and a severity that is not the highest.
+#[test]
+fn a_row_with_a_check_opens_it_as_it_stands() {
+    let mut r = row("high", None);
+    let draft = CheckDraft::for_row(&r)
+        .apply(&CheckAction::What(
+            "Can the payload hold a link? The file does not show it.".into(),
+        ))
+        .apply(&CheckAction::How("Ask whoever queues the job.".into()))
+        .apply(&CheckAction::AddAnswer)
+        .apply(&CheckAction::Answer(
+            0,
+            "Yes, a working one. It is logged too.".into(),
+        ))
+        .apply(&CheckAction::Answer(1, "Only an old one".into()))
+        .apply(&CheckAction::Answer(2, "API names only".into()))
+        .apply(&CheckAction::Result(0, Some(CheckResult::Critical)))
+        .apply(&CheckAction::Result(1, Some(CheckResult::Medium)))
+        .apply(&CheckAction::Result(2, Some(CheckResult::NoProblem)))
+        .apply(&CheckAction::Until(CheckResult::Medium));
+    r.detail = saved(draft.clone(), &r).edits[0].new.clone();
+    r.severity = "medium".into();
+    let open = CheckDraft::for_row(&r);
+    assert!(open.saved);
+    assert_eq!((&open.what, &open.how), (&draft.what, &draft.how));
+    assert_eq!(open.answers, draft.answers);
+    assert_eq!(open.until(), Some(CheckResult::Medium));
+    assert_eq!(open.what_from(), "The check this row has now.");
+    assert!(saved(open, &r).edits.is_empty(), "nothing has changed");
+}
+
+#[test]
+fn every_ready_question_is_read_back_and_a_changed_paragraph_is_not() {
+    for ready in ReadyQuestion::ALL {
+        let mut r = row("high", None);
+        let draft = CheckDraft::for_row(&r).apply(&CheckAction::Ready(ready));
+        let detail = saved(draft.clone(), &r).edits[0].new.clone();
+        r.detail = format!("{detail}\n\nA line below.");
+        let open = CheckDraft::for_row(&r);
+        assert!(open.saved, "{ready:?}");
+        assert_eq!((&open.what, &open.how), (&draft.what, &draft.how));
+        assert_eq!(open.answers, draft.answers);
+        r.detail = format!("{detail} And a sentence by hand.");
+        assert!(!CheckDraft::for_row(&r).saved, "{ready:?}");
+        r.detail = "Check this first: the log.".into();
+        assert!(!CheckDraft::for_row(&r).saved);
+    }
+}
+
+/// A ready question takes the place of typed texts only with a way back, also after a second one.
+#[test]
+fn a_ready_question_keeps_what_it_took_the_place_of() {
+    let r = row("high", None);
+    let start = CheckDraft::for_row(&r);
+    let ready = |d: CheckDraft, q| d.apply(&CheckAction::Ready(q));
+    assert_eq!(
+        ready(start.clone(), ReadyQuestion::OpenToEveryone).replaced,
+        None,
+        "nothing of the reviewer's was there"
+    );
+    let typed = start
+        .apply(&CheckAction::What("Is it cached?".into()))
+        .apply(&CheckAction::AddAnswer)
+        .apply(&CheckAction::Answer(2, "Sometimes".into()));
+    let twice = ready(
+        ready(typed.clone(), ReadyQuestion::OpenToEveryone),
+        ReadyQuestion::ValueHolds,
+    );
+    assert!(twice.what.starts_with("What can this value hold?"));
+    let back = twice.apply(&CheckAction::BringBack);
+    assert_eq!((&back.what, &back.answers), (&typed.what, &typed.answers));
+    assert_eq!(back.replaced, None);
+}

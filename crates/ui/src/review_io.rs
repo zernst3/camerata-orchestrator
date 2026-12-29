@@ -62,6 +62,11 @@ pub trait ReviewWrites {
     // `MergedInto` state and a split is `post_edit` on the sub-group field, so neither needs a
     // method of its own. The defaults refuse, so a write side that predates them still compiles.
 
+    /// `GET /api/projects/:id/edits`: the edits on the row with `key` that are not discarded, for
+    /// a write whose answer was lost.
+    fn edits_on<'a>(&'a self, _key: &'a str) -> SourceFuture<'a, Vec<Edit>> {
+        unsupported("reading the edits of a row")
+    }
     /// `POST /api/projects/:id/edits/:id/discard`: the undo bar's "Undo edit", and a stale edit's
     /// Discard.
     fn discard_edit<'a>(&'a self, _edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {
@@ -537,6 +542,16 @@ impl ReviewWrites for HttpReviewSource {
         Box::pin(async move { self.post_json("edits", &req).await })
     }
 
+    fn edits_on<'a>(&'a self, key: &'a str) -> SourceFuture<'a, Vec<Edit>> {
+        Box::pin(async move {
+            let all: camerata_api_types::edits::EditsResp =
+                self.get_json("edits", self.inspection_query()).await?;
+            let mut edits = all.edits;
+            edits.retain(|e| e.key == key && e.is_active());
+            Ok(edits)
+        })
+    }
+
     fn post_client_texts(&self, req: ClientTextsReq) -> SourceFuture<'_, ClientTextsRecorded> {
         Box::pin(async move { self.post_json("client-texts", &req).await })
     }
@@ -719,6 +734,10 @@ pub struct RecordingWrites {
     pub away: Cell<bool>,
     /// The write that `refuse_after` stops gets no answer, instead of a refusal.
     pub away_after: Cell<bool>,
+    /// The edit that comes after this many have been logged is stored, and its answer is lost.
+    pub lose_answer_after: Cell<Option<usize>>,
+    /// Once an answer was lost, nothing is answered any more.
+    pub away_once_lost: Cell<bool>,
 }
 
 impl RecordingWrites {
@@ -877,11 +896,41 @@ impl ReviewWrites for RecordingWrites {
                     discarded_at: None,
                     reapplied_from: None,
                 };
+                let lost = self.lose_answer_after.get() == Some(self.log.borrow().len());
                 self.log.borrow_mut().push(Written::Edit(req));
-                Ok(EditRecorded { edit })
+                if lost {
+                    self.lose_answer_after.set(None);
+                    self.away.set(self.away_once_lost.get());
+                    Err(ReviewSourceError::unanswered("The server did not answer."))
+                } else {
+                    Ok(EditRecorded { edit })
+                }
             }
         };
         self.in_time(result)
+    }
+
+    fn edits_on<'a>(&'a self, key: &'a str) -> SourceFuture<'a, Vec<Edit>> {
+        let log = self.log.borrow();
+        let gone = |id: &str| {
+            log.iter()
+                .any(|w| matches!(w, Written::DiscardEdit(done) if done == id))
+        };
+        let on_the_row = log.iter().enumerate().filter_map(|(at, w)| match w {
+            Written::Edit(req) if req.key == key => Some(Edit {
+                key: req.key.clone(),
+                field: req.field,
+                new: req.new.clone(),
+                reason: req.reason.clone(),
+                ..a_made_up_edit(&format!("edit-{:06}", at + 1))
+            }),
+            _ => None,
+        });
+        let edits = on_the_row.filter(|e| !gone(&e.id)).collect();
+        Box::pin(std::future::ready(match self.away.get() {
+            true => Err(ReviewSourceError::unanswered("The server is away.")),
+            false => Ok(edits),
+        }))
     }
 
     fn discard_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {
