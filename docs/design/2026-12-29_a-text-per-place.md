@@ -124,3 +124,4 @@ None of these holds up the work. Until they are answered, the texts stay as they
 
 - The brief allows 40 problems in a file. With a text for each place such a file gets much longer, and a reply is cut at 32,000 tokens. A second cut fails the part, which the report says. A smaller number while the switch is on would avoid the second attempt. The measurement will show whether it happens.
 - All places left out stand in one note. With many of them it is hard to read, and the assistant in the app sees only its start.
+- A place that isn't in its file can end one step lower with several entries than with one of them alone. "`e` is an open redirect" alone is raised from low to medium by its words. Together with "`b` runs without authentication" the row stays low. `write_on_held` compares the row with the one without any entry, not with each entry alone. The row has all the texts and always waits for a person, so nothing is hidden.
