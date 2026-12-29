@@ -14,6 +14,7 @@ fn state_dir() -> (tempfile::TempDir, camerata_test_env::EnvGuard) {
 fn saved(id: &str, project: &str, origin: RunOrigin, status: RunStatus) -> RunRecord {
     let record = RunRecord {
         more_ends: Default::default(),
+        text_per_place: false,
         schema: STORE_SCHEMA_VERSION,
         run_id: id.to_string(),
         created_at: id.to_string(),

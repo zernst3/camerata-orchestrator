@@ -607,6 +607,9 @@ pub(crate) fn told_alike(a: &Finding, b: &Finding) -> bool {
 /// one row in place of both would lose what the other says. The same title is the same problem,
 /// also with another full stop or other quote marks.
 ///
+/// So are two places of one problem when the finder wrote about them apart: each row has the mark of
+/// its place and its own title or text.
+///
 /// The engine's own row about a place that departs is no repeat of a problem of the finder either:
 /// it only says which way the place uses. One row in place of both would have the engine's text, a
 /// deviation's ceiling, and would go with a ruling on the standard
@@ -615,11 +618,36 @@ pub(crate) fn are_two_problems(a: &Finding, b: &Finding) -> bool {
     if is_note_beside_a_problem(a, b) || is_note_beside_a_problem(b, a) {
         return true;
     }
-    use super::agent_finder::reply::{FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE};
+    use super::agent_finder::reply::{
+        FINDER_PIECE_CAPTURE, FINDER_PLACE_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    };
     let of = |f: &Finding, key: &str| f.captures.get(key).cloned();
     let number = |f: &Finding| Some((of(f, FINDER_PIECE_CAPTURE), of(f, FINDER_PROBLEM_CAPTURE)?));
+    let place = |f: &Finding| of(f, FINDER_PLACE_CAPTURE);
     let title = |f: &Finding| title_words(&finding_headline(f));
-    matches!((number(a), number(b)), (Some(a), Some(b)) if a != b) && title(a) != title(b)
+    match (number(a), number(b)) {
+        (Some(p), Some(q)) if p != q => title(a) != title(b),
+        (Some(_), Some(_)) => {
+            matches!((place(a), place(b)), (Some(p), Some(q)) if p != q)
+                && title_words(&a.detail) != title_words(&b.detail)
+        }
+        _ => false,
+    }
+}
+
+/// `row` took in `source`, another place of its problem that says the same. When only `source` says
+/// why it is unsure, `row` says it from now on.
+pub(crate) fn carry_reason_of_a_place(row: &mut Finding, source: &Finding) {
+    use super::agent_finder::reply::{FINDER_PLACE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE};
+    let is_marked = |f: &Finding| f.captures.contains_key(FINDER_PLACE_CAPTURE);
+    if !is_marked(row) || !is_marked(source) || row.captures.contains_key(FINDER_UNSURE_WHY_CAPTURE)
+    {
+        return;
+    }
+    if let Some(why) = source.captures.get(FINDER_UNSURE_WHY_CAPTURE) {
+        row.captures
+            .insert(FINDER_UNSURE_WHY_CAPTURE.to_string(), why.clone());
+    }
 }
 
 /// Whether `note` is the engine's own departure row and `problem` one that the finder wrote. Where
@@ -1040,6 +1068,7 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::ai_audit::agent_finder::reply::FINDER_WHY_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_UNSURE_WHY_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE,
+    crate::ai_audit::agent_finder::reply::FINDER_PLACE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_END_LINE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_START_LINE_CAPTURE,
     crate::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE,

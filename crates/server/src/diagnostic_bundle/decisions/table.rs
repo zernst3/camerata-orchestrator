@@ -26,6 +26,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("project_id", Drop),
             ("project_key", Drop),
             ("nonce_seed", Drop),
+            ("text_per_place", Bool),
             // A run id, like `run_id`.
             ("restarted_from", Drop),
             // The delivered inspection it continues from: ids, repository names and commits.

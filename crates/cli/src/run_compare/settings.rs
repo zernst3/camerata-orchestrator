@@ -7,7 +7,7 @@
 //!
 //! `RunRecord` in `server/src/run_store.rs`
 //! - compared: `origin` (only a run of the command line records its options), `pin`, `models`,
-//!   `args`, `reruns`, `raw_model_input`, `more_ends`
+//!   `args`, `reruns`, `raw_model_input`, `more_ends`, `text_per_place`
 //! - refused before when it differs (`check`): `repos`, `status`, `plan`
 //! - not compared, the same is compared from the report: `rules_fingerprint`, `ai_scan_key`
 //! - not compared, it names the run or the place it is kept: `schema`, `run_id`, `created_at`,
@@ -236,6 +236,7 @@ pub fn settings(run: &LoadedRun) -> Vec<(&'static str, Recorded)> {
         ("app and database compared", on(m.compare_app_and_database)),
         ("open questions traced", on(m.trace_open_questions)),
         ("other comparisons", list(record.more_ends.names(), "none")),
+        ("a text for each place", on(record.text_per_place)),
         ("audit model", word(&m.audit)),
         ("calibration model", word(&m.calibration)),
         ("fix model", word(&m.fix)),

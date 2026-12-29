@@ -348,6 +348,7 @@ pub(super) fn meter(efficiency: EfficiencyConfig, cap: Option<f64>) -> UsageMete
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     })
 }

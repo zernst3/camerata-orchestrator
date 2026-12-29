@@ -101,6 +101,7 @@ fn meter(efficiency: EfficiencyConfig, cap: Option<f64>) -> UsageMeter {
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     })
 }
@@ -415,6 +416,7 @@ fn with_cap(cap: f64, hint: Option<f64>) -> UsageMeter {
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     })
 }
@@ -545,6 +547,7 @@ async fn a_batch_the_cap_refuses_is_never_submitted_and_every_pair_is_not_run() 
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let files = vec![("a.rs".to_string(), "fn a() {}".to_string())];

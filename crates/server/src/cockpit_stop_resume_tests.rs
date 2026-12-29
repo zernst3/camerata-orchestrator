@@ -43,6 +43,8 @@ pub(crate) struct StandIn {
     /// Whether it lists the calls and the addresses, and answers what the comparison of the two asks.
     lists_both_ends: bool,
     credit_out_for: Arc<Mutex<Option<String>>>,
+    /// The pieces whose brief asks for a text for each place.
+    asked_for_texts: Arc<Mutex<Vec<String>>>,
 }
 
 impl StandIn {
@@ -382,6 +384,9 @@ impl PieceAgent for StandIn {
     ) -> anyhow::Result<AgentRun> {
         let key = Self::key(room);
         self.seen.lock().unwrap().push(key.clone());
+        if brief.contains("`left_out`") {
+            self.asked_for_texts.lock().unwrap().push(key.clone());
+        }
         if self.credit_out_for.lock().unwrap().as_deref() == Some(key.as_str()) {
             anyhow::bail!("{CREDIT}");
         }
@@ -1074,6 +1079,43 @@ fn an_app_job_reads_its_end_only_after_its_run_lock_is_let_go() {
                 end.ends_with("runs still locked []"),
                 "a job read its end while its run was still locked: {ends:#?}"
             );
+        }
+    });
+}
+
+/// The app saves whether an inspection asks for a text for each place, and a resumed one asks as it
+/// started, whatever the switch says then.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resumed_app_inspection_asks_for_a_text_for_each_place_as_it_started() {
+    on_runtime_workers(async {
+        let test = "a_resumed_app_inspection_asks_for_a_text_for_each_place_as_it_started";
+        if !camerata_test_env::python3_on_path_for(test) {
+            return;
+        }
+        let switch = |on: bool| {
+            let name = camerata_api_types::features::Feature::TextPerPlace.env_var();
+            camerata_test_env::EnvGuard::set(name, if on { "true" } else { "false" })
+        };
+        for on in [true, false] {
+            let rig = rig();
+            let _started = switch(on);
+            rig.start(Some(15.0)).await;
+            let run_id = rig.last_scan().run_id.expect("a saved run");
+            let saved = || crate::run_store::read_record(&run_id).unwrap();
+            assert_eq!(saved().text_per_place, on);
+            assert_eq!(rig.agent.seen(), ["alpha"], "paused by the limit");
+
+            let _now = switch(!on);
+            rig.resume(&run_id, Some(30.0)).await.expect("it resumes");
+            let seen = rig.agent.seen();
+            assert!(seen.len() > 2, "{seen:?}");
+            let asked = rig.agent.asked_for_texts.lock().unwrap().clone();
+            assert_eq!(asked, if on { seen } else { Vec::new() });
+            let word = if on { "on" } else { "off" };
+            let note = format!("A text for each place of a finding stays {word}");
+            let notes = format!("{:?}", saved());
+            assert!(notes.contains(&note), "{notes}");
         }
     });
 }

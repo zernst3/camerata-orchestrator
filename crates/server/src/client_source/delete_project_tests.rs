@@ -250,6 +250,7 @@ fn seed(
     let record = RunRecord {
         rescan: None,
         more_ends: Default::default(),
+        text_per_place: false,
         schema: STORE_SCHEMA_VERSION,
         run_id: format!("run-{tag}"),
         created_at: NOW.to_string(),
@@ -1604,6 +1605,7 @@ pub(super) fn put_run_covering(
     let record = RunRecord {
         rescan: None,
         more_ends: Default::default(),
+        text_per_place: false,
         schema: STORE_SCHEMA_VERSION,
         run_id: run_id.to_string(),
         created_at: NOW.to_string(),

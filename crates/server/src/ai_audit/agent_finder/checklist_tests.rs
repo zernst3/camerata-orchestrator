@@ -1,8 +1,8 @@
 //! The checklist, its checks and the unit conventions (design section 3).
 
 use super::checklist::{
-    build, combine_for_unit, AnswerKind, Checklist, ChecklistFile, Citation, Effective,
-    EffectiveAnswer, OptionCount, Place, RuleAnswer,
+    build, combine_for_unit, AnswerKind, Checklist, ChecklistFile, Citation, CorrectHere,
+    Effective, EffectiveAnswer, OptionCount, Place, RuleAnswer,
 };
 use super::reply::Problem;
 use super::ToolEvent;
@@ -403,6 +403,7 @@ fn counts(rule: &str, items: &[(&str, usize)]) -> EffectiveAnswer {
                 id: (*id).into(),
                 count: *n,
                 places: vec![],
+                correct_here: vec![],
             })
             .collect(),
     }
@@ -898,4 +899,75 @@ fn render_carries_the_several_lines_and_no_name_rules() {
         "{text}"
     );
     assert!(text.contains(super::brief_text_tests::NO_NAME), "{text}");
+}
+
+/// A checklist for one rule with a right way, one that is always wrong and, for `note_only`, no fault
+/// that it could report.
+fn with_a_wrong_way(security: bool, note_only: bool) -> Checklist {
+    let mut rule = corpus()
+        .get_by_id("ARCH-ALPHA-1")
+        .expect("the rule")
+        .clone();
+    rule.options[1].violates = true;
+    rule.security = security;
+    rule.note_only = note_only;
+    let mut set = camerata_rules::RuleSet::default();
+    set.push(rule);
+    let rules = [AuditRule::new("ARCH-ALPHA-1", "use repos")];
+    build(&rules, &set, &[rust_file()], true)
+}
+
+/// The agent has to know which ways are always wrong, under a security rule too.
+#[test]
+fn the_list_marks_a_way_that_is_always_wrong() {
+    for security in [false, true] {
+        let text = with_a_wrong_way(security, false).render();
+        assert!(text.contains("- repo: Repository layer\n"), "{text}");
+        assert!(
+            text.contains("- direct (ALWAYS WRONG): Direct queries\n"),
+            "{text}"
+        );
+    }
+    let text = with_a_wrong_way(false, true).render();
+    assert!(text.contains("- direct: Direct queries\n"), "{text}");
+}
+
+/// The statement that a listed place is correct counts only at a line that the agent read.
+#[test]
+fn a_place_is_correct_only_at_a_line_that_was_read() {
+    let place = |line| Place {
+        path: "src/lib.rs".into(),
+        line: Some(line),
+    };
+    let said = |line| CorrectHere {
+        place: place(line),
+        reason: "Small.".into(),
+        code: None,
+        way: None,
+    };
+    let answers = ChecklistFile {
+        citations: vec![],
+        answers: vec![RuleAnswer {
+            rule: "ARCH-ALPHA-1".into(),
+            kind: AnswerKind::Clean,
+            problems: vec![],
+            places: vec![place(1)],
+            reason: None,
+            options: vec![OptionCount {
+                id: "direct".into(),
+                count: 2,
+                places: vec![place(2), place(8)],
+                correct_here: vec![said(2), said(8), said(3)],
+            }],
+        }],
+    };
+    let read = ToolEvent::Read {
+        path: "src/lib.rs".into(),
+        first_line: 1,
+        line_count: 5,
+        lines_returned: 5,
+    };
+    let files = [("src/lib.rs".to_string(), 9)];
+    let out = with_a_wrong_way(false, false).check(&answers, &[], &[read], &files);
+    assert_eq!(out.effective[0].options[0].correct_here, vec![said(2)]);
 }

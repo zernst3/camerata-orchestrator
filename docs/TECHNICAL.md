@@ -8873,7 +8873,7 @@ numbers and what is open: `docs/design/three-comparisons.md`.
   the field only when one of them is on.
 * **What they share** is in `ends_shared.rs`, `ends_notes.rs` and `ends_files.rs` of `crates/checks/src/`.
 
-`crates/cli/tests/both_comparisons_off.rs` holds inspections with all seven switches off to two records of
+`crates/cli/tests/both_comparisons_off.rs` holds inspections with these switches (and that of the text for each place) off to two records of
 earlier code: the report and the prompts, and what the run stores with its keys and its estimate.
 `crates/cli/tests/more_comparisons.rs` shows that all five switched on change neither the report nor a prompt.
 
@@ -9179,6 +9179,26 @@ notes the app's way, and a wrong way that is what the app does, which one row re
 That row goes when a problem under the rule tells of this way or covers a place of it, and when problems
 under other rules report every place (`row_for_the_app`). A problem about another way leaves it.
 
+**A listed place that is no fault** (`run/correct_here.rs`). The checklist marks each way that is always
+wrong and says that a place listed there becomes a finding. A real fault is to be reported as a problem.
+When the rule's own text calls the place correct, or what the way's label names is not there, the agent
+keeps it in the list and also names it in `correct_here` of that way, with a reason and a proof
+(`is_proven`): code that stands at the place, checked like the quote of a finding, or an accepted way of
+the rule. The place then no longer counts for the way and gets no row. The count never falls below the
+number of places that stay in the list (`count_without`). A statement holds only for a listed place at a
+line that the agent read, when no problem cited to the rule covers it, by the line that the agent wrote
+or by the place of its quote. It never holds under a rule about a danger or a great harm
+(`keeps_every_place`: the security mark, a text of its ways that speaks of an attacker, a row that would
+start at critical, a lowest severity of high, or an entry in `GREAT_HARM`, the rules whose fault deletes
+data, takes money twice or lets somebody outside take the server down). While a problem is cited to the
+rule, the way stays in use at another place, and stays what the app does when it is that
+(`leaves_the_rank_of`): `option_of_row` and `tag` read from both whether a problem at an unlisted place
+is a fault or a difference in style. In every other case the place is held as before. The place stays in
+the number that the two thirds are taken of (`combine_for_unit`), so a statement makes no other way the
+convention. Every statement at a place that was read is in the operator's list of places judged no
+problem, and says whether the place is still listed
+(`docs/design/2026-12-29_places-under-an-always-wrong-way.md`).
+
 One fault gets one row. When a problem that stands under another rule was cited to this one and its place
 uses the wrong way, the engine writes no row there. The problem stays asserted, keeps its title and takes the
 severity at which the engine's row would have started, when that is higher (`give_way`, at the scan only).
@@ -9266,6 +9286,23 @@ problems never reads as one cause. Then:
 * **Every further place of a problem is its own row.** The problem's `places` become sibling rows
   (`places_as_rows`), each at its own path, line and snippet, in the same rule group so the places
   share one fix. A place that cannot be checked is a problem needing a decision.
+* **A text for each place** (`CAMERATA_FEATURE_TEXT_PER_PLACE`, off, design
+  `design/2026-12-29_a-text-per-place.md`). Off, a place has the title and the text of its problem. On,
+  the briefs, the checklist and the repair request ask for a `title` and a `what` in each entry of
+  `places`, and for `severity`, `sure` and `unsure_why` where they differ (`place_texts.rs`). The row of
+  the place gets them, followed by the `why` of the problem (`run/own_texts.rs`). An entry that says
+  nothing of its own gives the row of today, and with the switch off these fields are not read. A place
+  that names no severity ends no lower than it would with the text of its problem, whatever words its
+  own text has, and a higher rating at the citation replaces a lower one written at a place before. Of
+  two entries about one place the more severe one counts, also for the main place and for a place that
+  is not in its file. Both texts are in the row, which ends no lower than either entry alone, and a doubt
+  stays (`place_texts::join`). The main place is where the quote of the problem stands. Each row of such a problem carries the
+  line of its place (`finder-place`). By it two places with the same code and different texts stay two
+  rows (`are_two_problems`), and the notes that the last merge holds aside go back to their own row
+  (`BookkeepingCaptures`). The agent names the places it looked at and left out in `left_out`. They make no row: the operator's notes
+  list them with file, line and reason, and count how many places have a text of their own. The run
+  records the switch (`text_per_place`) and a resume keeps it. The estimate does not count the extra
+  text.
 * Lines are anchored. Rows the parser threw out are set aside. Same-rule same-place rows are
   deduplicated at the highest severity. Rows at one place are collapsed and merged.
 * **Severity.** The agent rates a problem before it has seen the rules. When it then cites a rule it

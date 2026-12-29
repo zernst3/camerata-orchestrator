@@ -874,6 +874,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
     let record = RunRecord {
         rescan: None,
         more_ends: Default::default(),
+        text_per_place: false,
         schema: STORE_SCHEMA_VERSION,
         run_id: id.to_string(),
         created_at: id.to_string(),
@@ -4723,4 +4724,33 @@ fn a_resume_keeps_the_other_comparisons_the_run_started_with() {
     assert_eq!(note.as_deref(), Some(both));
     assert_eq!(now.more_ends, messages);
     assert_eq!(on.hold_more_ends(&mut now), None);
+}
+
+/// A run keeps asking for a text for each place, or not, as it started: its stored replies answer
+/// the one or the other. Its record says nothing of it while it is off.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_keeps_asking_for_a_text_for_each_place_or_not() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let controls = |on: bool| crate::cost_cap::RunControls {
+        text_per_place: on,
+        finder: crate::ai_audit::agent_finder::FinderChoice::Agent,
+        ..Default::default()
+    };
+    for started_with in [false, true] {
+        let store = new_run(&repo);
+        store.start_text_per_place(started_with).unwrap();
+        let id = store.run_id();
+        drop(store);
+        let saved = std::fs::read_to_string(runs_dir().join(&id).join("run.json")).unwrap();
+        assert_eq!(saved.contains("text_per_place"), started_with, "{saved}");
+        let store = RunStore::open(&id).unwrap();
+        let mut other = controls(!started_with);
+        let note = store.hold_text_per_place(&mut other).expect("a note");
+        let word = if started_with { "on" } else { "off" };
+        assert!(note.contains(&format!("stays {word}")), "{note}");
+        assert_eq!(other.writes_text_per_place(), started_with);
+        assert_eq!(store.hold_text_per_place(&mut other), None);
+    }
 }

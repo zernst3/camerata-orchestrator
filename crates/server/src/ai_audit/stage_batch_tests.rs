@@ -1913,6 +1913,7 @@ fn cap_meter() -> UsageMeter {
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     })
 }
@@ -2266,6 +2267,7 @@ async fn a_window_of_large_requests_is_refused_at_admission_though_the_old_const
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let mut c = ctx(&api.realtime, Some(&api));
@@ -2327,6 +2329,7 @@ async fn a_window_of_small_requests_under_the_limit_is_still_admitted() {
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let mut c = ctx(&api.realtime, Some(&api));

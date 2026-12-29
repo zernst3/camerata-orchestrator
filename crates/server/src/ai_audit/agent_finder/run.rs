@@ -11,7 +11,9 @@
 mod activity;
 pub(crate) mod compare;
 mod conventions;
+mod correct_here;
 mod joints;
+mod own_texts;
 mod piece;
 mod plan;
 mod rating;
@@ -47,6 +49,7 @@ use crate::stage_telemetry::Stage;
 pub use activity::FinderActivity;
 use camerata_api_types::audit::{DeviationKind, FindingKind, RuleConvention};
 use camerata_rules::severity_bounds::severity_rank;
+use own_texts::OwnTexts;
 pub(crate) use piece::StoredPiece;
 use piece::{PieceReport, Shared};
 pub use plan::{piece_figures, PieceFigures};
@@ -79,6 +82,8 @@ pub struct FinderOptions {
     /// Whether a part also shows the files that are linked to it by the name of an event, a queue,
     /// a job or an address ([`crate::name_links`]). On in a run that traces its open questions.
     pub name_links: bool,
+    /// Whether the agents write a text for each place of a problem ([`super::place_texts`]).
+    pub text_per_place: bool,
     /// The day the inspection started, in UTC, which the briefs name. A resumed run has the day of
     /// its first start ([`crate::run_store::inspection_date::start_day_in_scope`]). `None` names
     /// no day.
@@ -100,6 +105,7 @@ impl FinderOptions {
             rule_index: false,
             app_server_lists: false,
             name_links: false,
+            text_per_place: false,
             start_day: None,
             left_out: LeftOutNames::default(),
         }
@@ -457,7 +463,8 @@ async fn review(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport {
         &pairs,
         shared.options.applies_to_routing,
     )
-    .with_rule_index(shared.options.rule_index);
+    .with_rule_index(shared.options.rule_index)
+    .with_place_texts(shared.options.text_per_place);
     let left_out = &shared.options.left_out;
     let serves = scope::serves(shared);
     let links = shared.links;
@@ -1250,12 +1257,14 @@ fn restore_places_no_way_lists(
 /// be checked (no such line, a blank one) is a problem needing a decision, and when the findings
 /// and problems do not line up every listed place is one, so no place vanishes. That row names no
 /// rule, so it takes the severity its problem has within the bounds of the problem's own rule.
+/// `texts` is for the places the agent wrote about ([`own_texts`]).
 fn places_as_rows(
     repo: &str,
     findings: &[Finding],
     problems: &[Problem],
     files: &[(String, String)],
     corpus: &camerata_rules::RuleSet,
+    texts: &mut OwnTexts,
     out: &mut Vec<Finding>,
 ) {
     let by_path: HashMap<&str, Vec<&str>> = files
@@ -1263,6 +1272,7 @@ fn places_as_rows(
         .map(|(p, t)| (p.as_str(), t.lines().collect()))
         .collect();
     let aligned = findings.len() == problems.len();
+    let quoted = texts.at_the_quote(findings, problems);
     for (i, p) in problems.iter().enumerate() {
         let severity = if aligned && !p.places.is_empty() {
             crate::severity_bounds::bounded_severity(&findings[i], Some(corpus))
@@ -1280,14 +1290,38 @@ fn places_as_rows(
                 None
             };
             match checked {
+                Some((path, line, _)) if (&path, line) == (&quoted[i].path, quoted[i].line) => {
+                    texts.note_main_place(&findings[i], p, place);
+                }
                 Some((path, line, text)) => {
                     let mut snippet = text.trim().to_string();
                     crate::onboard::redact::redact_string(&mut snippet);
-                    add_sibling(out, &findings[i], repo, &path, line, snippet);
+                    let mut row =
+                        crate::review_tree::sibling_row(&findings[i], repo, &path, line, &snippet);
+                    if own_texts::has_texts(p) {
+                        own_texts::mark_place(&mut row, line);
+                    }
+                    if let Some(own) = &place.own {
+                        own_texts::write_on(&mut row, p, own, texts);
+                    }
+                    add_sibling(out, &quoted[i], row);
                 }
                 None => {
-                    let held =
+                    let own = place.own.clone().unwrap_or_default();
+                    let severity = match own.severity.clone() {
+                        None => severity.clone(),
+                        Some(severity) if aligned => {
+                            let severity = Finding {
+                                severity,
+                                ..findings[i].clone()
+                            };
+                            crate::severity_bounds::bounded_severity(&severity, Some(corpus))
+                        }
+                        Some(severity) => severity,
+                    };
+                    let mut held =
                         conventions::held_problem_place_row(repo, &p.title, &severity, place);
+                    own_texts::write_on_held(&mut held, &own, texts);
                     let listed = out.iter_mut().find(|f| {
                         f.rule_id == held.rule_id
                             && (&f.path, f.line) == (&held.path, held.line)
@@ -1307,17 +1341,11 @@ fn places_as_rows(
     }
 }
 
-/// Add the sibling row of `primary` at another place, unless that place is the problem's own or
-/// was already added for it.
-fn add_sibling(
-    siblings: &mut Vec<Finding>,
-    primary: &Finding,
-    repo: &str,
-    path: &str,
-    line: usize,
-    snippet: String,
-) {
-    if (primary.path.as_str(), primary.line) == (path, line) {
+/// Add `row`, the sibling row of `primary` at another place, unless that place is the problem's own
+/// or was already added for it.
+fn add_sibling(siblings: &mut Vec<Finding>, primary: &Finding, row: Finding) {
+    let is_at = |f: &Finding| (f.path.as_str(), f.line) == (row.path.as_str(), row.line);
+    if is_at(primary) {
         return;
     }
     let same_problem = |f: &Finding| {
@@ -1325,15 +1353,10 @@ fn add_sibling(
             .iter()
             .all(|k| f.captures.get(*k) == primary.captures.get(*k))
     };
-    if siblings
-        .iter()
-        .any(|f| same_problem(f) && (f.path.as_str(), f.line) == (path, line))
-    {
+    if siblings.iter().any(|f| same_problem(f) && is_at(f)) {
         return;
     }
-    siblings.push(crate::review_tree::sibling_row(
-        primary, repo, path, line, &snippet,
-    ));
+    siblings.push(row);
 }
 
 /// Find the problems of one repository with the agent finder.
@@ -1502,6 +1525,7 @@ async fn find_repo_in(
     let mut joints_findings: Vec<Finding> = Vec::new();
     let mut joints_proposed: Vec<ProposedRule> = Vec::new();
     let mut joints_problems: Vec<Problem> = Vec::new();
+    let mut joints_left_out = Vec::new();
     let unresolved: Vec<Finding>;
     let any_run = reports.iter().any(|r| !r.runs.is_empty());
     // The joints call waits while any part failed: the run is incomplete already, the leads
@@ -1666,6 +1690,7 @@ async fn find_repo_in(
                 joints_findings = std::mem::take(&mut jr.findings);
                 joints_proposed = std::mem::take(&mut jr.proposed);
                 joints_problems = std::mem::take(&mut jr.problems);
+                joints_left_out = std::mem::take(&mut jr.left_out);
                 unresolved = std::mem::take(&mut jr.unresolved);
                 if !replayed {
                     if clean {
@@ -1743,6 +1768,12 @@ async fn find_repo_in(
                 .map(|r| (r.id.as_str(), r.directive.as_str())),
             corpus,
         ),
+    );
+    correct_here::take_out_correct_places(
+        &mut reports,
+        (&joints_findings, &joints_problems),
+        &model_files,
+        corpus,
     );
     let answered: Vec<usize> = reports
         .iter()
@@ -1826,6 +1857,10 @@ async fn find_repo_in(
     // `also_locations`; each place is a copy of the problem at its own path, line and snippet,
     // in the same sub-group, so the places share one fix.
     let mut siblings: Vec<Finding> = Vec::new();
+    let mut texts = OwnTexts::new(
+        conv.open_choices.union(&note_only).cloned().collect(),
+        &model_files,
+    );
     for r in &reports {
         places_as_rows(
             repo,
@@ -1833,6 +1868,7 @@ async fn find_repo_in(
             &r.problems,
             &shown_files,
             corpus,
+            &mut texts,
             &mut siblings,
         );
     }
@@ -1842,8 +1878,26 @@ async fn find_repo_in(
         &joints_problems,
         &shown_files,
         corpus,
+        &mut texts,
         &mut siblings,
     );
+    for r in &mut reports {
+        texts.finish_main_rows(&mut r.findings, &r.problems);
+    }
+    texts.finish_main_rows(&mut joints_findings, &joints_problems);
+    if options.text_per_place {
+        let mut counts = super::place_texts::Counts::default();
+        for problems in reports
+            .iter()
+            .map(|r| &r.problems)
+            .chain([&joints_problems])
+        {
+            counts.add(problems);
+        }
+        let mut left_out: Vec<_> = reports.iter().flat_map(|r| r.left_out.clone()).collect();
+        left_out.append(&mut joints_left_out);
+        extras.notes.extend(counts.notes(repo, &left_out));
+    }
 
     restore_places_no_way_lists(&mut siblings, &conv.records, &conv.open_choices, &note_only);
     statements.mark_further_places(&mut siblings, &conv.records);
@@ -1957,9 +2011,7 @@ async fn find_repo_in(
     }
 
     // The wording floors and ceilings, which run after the agent's own rating.
-    rows = crate::ai_audit::apply_severity_ceiling_rules(
-        crate::ai_audit::apply_severity_calibration_rules(rows),
-    );
+    rows = own_texts::rated_by_words(rows, &texts);
 
     // A rule with no convention emits no per-site problems: any stray problem under it is set
     // aside, and exactly one information row stands for the rule. A place that is always wrong is no
@@ -2549,6 +2601,7 @@ fn options_for(
         rule_index: controls.review.finder_rule_index,
         app_server_lists: controls.compares_app_and_server(),
         name_links: controls.traces_open_questions(),
+        text_per_place: controls.writes_text_per_place(),
         start_day: crate::run_store::inspection_date::start_day_in_scope(),
         left_out: LeftOutNames::default(),
     }

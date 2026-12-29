@@ -214,6 +214,7 @@ async fn export_text(regeneration_down: bool) -> (String, Vec<camerata_server::o
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let (findings, _proposed, _recs, failed_passes, stage_samples) = ai_audit::audit_repo(

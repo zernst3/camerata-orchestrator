@@ -243,6 +243,7 @@ fn the_assistant_is_told_which_parts_are_off() {
                 | Feature::CompareAiTools
                 | Feature::CountStoredData
                 | Feature::TraceOpenQuestions
+                | Feature::TextPerPlace
                 | Feature::ParkedLanguages
                 | Feature::InspectChangedCode
                 | Feature::InspectionAfterFixes

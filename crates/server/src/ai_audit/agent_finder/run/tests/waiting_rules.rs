@@ -272,8 +272,13 @@ async fn the_cases_are_asked_about_and_reported(fixture: &str) {
         let block = block(&checklist, rule);
         assert!(block.contains("Severity: at most medium"), "{block}");
         for option in &library.get_by_id(rule).unwrap().options {
+            let mark = if option.violates {
+                " (ALWAYS WRONG)"
+            } else {
+                ""
+            };
             assert!(
-                block.contains(&format!("- {}: {}", option.id, option.label)),
+                block.contains(&format!("- {}{mark}: {}", option.id, option.label)),
                 "{block}"
             );
         }

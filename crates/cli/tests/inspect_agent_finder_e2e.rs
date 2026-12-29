@@ -1109,3 +1109,97 @@ fn without_a_lockfile_the_finder_is_told_of_none() {
         }
     })
 }
+
+/// Hears each brief, and while `fails` is set does no review at all.
+struct Hears {
+    inner: Reviewer,
+    fails: std::sync::atomic::AtomicBool,
+    briefs: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl PieceAgent for Hears {
+    async fn run(
+        &self,
+        room: &Room,
+        brief: &str,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.briefs.lock().unwrap().push(brief.to_string());
+        if self.fails.load(Ordering::SeqCst) {
+            anyhow::bail!("the review stopped");
+        }
+        self.inner.run(room, brief, limits).await
+    }
+
+    async fn follow_up(
+        &self,
+        room: &Room,
+        prior: &AgentRun,
+        turn: &FollowUp,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.inner.follow_up(room, prior, turn, limits).await
+    }
+}
+
+/// The command line saves whether a run asks for a text for each place, and a resumed one asks as
+/// it started, whatever the switch says then.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resumed_run_asks_for_a_text_for_each_place_as_it_started() {
+    on_a_big_stack(async {
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+        let switch = |on: bool| {
+            let value = if on { "true" } else { "false" };
+            camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_TEXT_PER_PLACE", value)
+        };
+        for on in [true, false] {
+            let state = tempfile::tempdir().unwrap();
+            let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+            let agent = Arc::new(Hears {
+                inner: Reviewer::new(Vec::new()),
+                fails: true.into(),
+                briefs: Mutex::default(),
+            });
+            let _started = switch(on);
+            let run = run_agent_beside(&[], agent.clone(), false, |_| {}).await;
+            let mut records = walk(state.path());
+            records.retain(|p| p.ends_with("run.json"));
+            let saved = std::fs::read_to_string(&records[0]).unwrap();
+            let saved: Value = serde_json::from_str(&saved).unwrap();
+            assert_eq!(saved["text_per_place"] == true, on);
+            let id = records[0].parent().unwrap().file_name().unwrap();
+
+            let _now = switch(!on);
+            agent.fails.store(false, Ordering::SeqCst);
+            let before = agent.briefs.lock().unwrap().len();
+            let llm = Scripted {
+                calls: AtomicUsize::new(0),
+            };
+            let resumed = Box::pin(with_agent_override(
+                agent.clone(),
+                camerata::inspect_cmd::resume_inspect(
+                    id.to_str().unwrap(),
+                    &[],
+                    Some(run.export.clone()),
+                    None,
+                    true,
+                    &camerata_server::credentials::MemoryCredentialStore::new(),
+                    Seams {
+                        resume: None,
+                        llm: Some(&llm),
+                        preflight_sink: &|_| {},
+                        tools: None,
+                    },
+                ),
+            ))
+            .await;
+            let briefs = agent.briefs.lock().unwrap().split_off(before);
+            assert!(!briefs.is_empty(), "{:?}", resumed.err());
+            for brief in briefs {
+                assert_eq!(brief.contains("`left_out`"), on);
+            }
+        }
+    })
+}

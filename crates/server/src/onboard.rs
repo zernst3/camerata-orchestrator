@@ -176,9 +176,22 @@ struct BookkeepingCaptures {
 #[derive(Debug)]
 struct HeldCapture {
     problem: Option<FinderProblem>,
+    /// The place the row stands for, when the finder wrote about the places of its problem apart
+    /// (`FINDER_PLACE_CAPTURE`), with the row's line.
+    place: Option<(String, usize)>,
     speaks: SpeaksOf,
     key: String,
     value: String,
+}
+
+/// Whose value a [`HeldCapture`] is, seen from a row with the same [`RowIdentity`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum HeldFrom {
+    ThisRow,
+    /// A row that was folded into this one.
+    FoldedRow,
+    /// The row of another place of the same problem.
+    AnotherPlace,
 }
 
 /// The piece and the number of a finder's problem. Two problems on one line under one rule can share
@@ -213,6 +226,29 @@ impl BookkeepingCaptures {
         Some((f.captures.get(FINDER_PIECE_CAPTURE).cloned(), number))
     }
 
+    fn place(f: &Finding) -> Option<(String, usize)> {
+        use crate::ai_audit::agent_finder::reply::FINDER_PLACE_CAPTURE;
+        Some((f.captures.get(FINDER_PLACE_CAPTURE)?.clone(), f.line))
+    }
+
+    /// Places of one problem can share a [`RowIdentity`]. What the finder wrote about one of them
+    /// goes to its own row, or to the row that took it in.
+    fn held_from(held: &HeldCapture, f: &Finding) -> HeldFrom {
+        let Some((place, line)) = &held.place else {
+            return HeldFrom::ThisRow;
+        };
+        let own = Self::place(f).map(|(own, _)| own);
+        if own.as_ref() == Some(place) && Self::problem(f) == held.problem {
+            return HeldFrom::ThisRow;
+        }
+        let was_here = |by: &crate::review_tree::FlaggedBy| (&by.path, by.line) == (&f.path, *line);
+        if f.flagged_by.iter().any(was_here) {
+            HeldFrom::FoldedRow
+        } else {
+            HeldFrom::AnotherPlace
+        }
+    }
+
     fn speaks(f: &Finding) -> SpeaksOf {
         if crate::conventions::is_engine_departure(f) {
             SpeaksOf::Way
@@ -228,6 +264,7 @@ impl BookkeepingCaptures {
         for f in findings {
             let speaks = Self::speaks(f);
             let problem = Self::problem(f);
+            let place = Self::place(f);
             let mut taken = Vec::new();
             for key in BOOKKEEPING_CAPTURE_KEYS {
                 // The review flags stay on the row: they are not identity (`object_captures`
@@ -251,6 +288,7 @@ impl BookkeepingCaptures {
                 // an object (both are bookkeeping keys), so they cannot fuse two rows.
                 if *key == crate::ai_audit::agent_finder::reply::FINDER_PIECE_CAPTURE
                     || *key == crate::ai_audit::agent_finder::reply::FINDER_PROBLEM_CAPTURE
+                    || *key == crate::ai_audit::agent_finder::reply::FINDER_PLACE_CAPTURE
                 {
                     continue;
                 }
@@ -284,6 +322,7 @@ impl BookkeepingCaptures {
                 if let Some(value) = f.captures.remove(*key) {
                     taken.push(HeldCapture {
                         problem: problem.clone(),
+                        place: place.clone(),
                         speaks,
                         key: (*key).to_string(),
                         value,
@@ -306,13 +345,19 @@ impl BookkeepingCaptures {
             };
             let own = Self::problem(f);
             let own_speaks = Self::speaks(f);
-            for HeldCapture {
-                problem,
-                speaks,
-                key,
-                value,
-            } in held
-            {
+            let mut held: Vec<(HeldFrom, &HeldCapture)> =
+                held.iter().map(|h| (Self::held_from(h, f), h)).collect();
+            held.retain(|(from, _)| *from != HeldFrom::AnotherPlace);
+            // The first value counts, so the row's own ones come first.
+            held.sort_by_key(|(from, _)| *from);
+            for (_, held) in held {
+                let HeldCapture {
+                    problem,
+                    speaks,
+                    key,
+                    value,
+                    ..
+                } = held;
                 // A check's row takes what the finder said about its place, and the other way round.
                 if own.is_some() && problem.is_some() && own != *problem {
                     continue;

@@ -336,7 +336,7 @@ fn a_secret_in_the_models_quote_is_redacted_by_the_parser() {
         .contains(secret));
 }
 
-const ALL_FINDER_KEYS: [&str; 14] = [
+const ALL_FINDER_KEYS: [&str; 15] = [
     FINDER_UNSURE_WHY_CAPTURE,
     FINDER_BUSINESS_CAPTURE,
     FINDER_WHY_CAPTURE,
@@ -346,6 +346,7 @@ const ALL_FINDER_KEYS: [&str; 14] = [
     FINDER_EFFORT_CAPTURE,
     FINDER_FIX_CAPTURE,
     FINDER_PROBLEM_CAPTURE,
+    super::reply::FINDER_PLACE_CAPTURE,
     FINDER_END_LINE_CAPTURE,
     super::reply::FINDER_START_LINE_CAPTURE,
     FINDER_RULES_CAPTURE,
@@ -365,6 +366,7 @@ fn every_finder_capture_key_is_named_once_and_listed_as_bookkeeping() {
         "finder-effort",
         "finder-fix",
         "finder-problem",
+        "finder-place",
         "finder-end-line",
         "finder-start-line",
         "finder-rules",
@@ -738,6 +740,7 @@ fn a_note_only_rule_rates_nothing_and_comes_last() {
             bounded_rule("ARCH-B-1", None, Some("low")),
         ],
         rule_index: false,
+        place_texts: false,
     };
     let mut problems: Vec<Problem> = (1..=2).map(|n| problem_for(n, "x y")).collect();
     for p in &mut problems {
@@ -791,6 +794,7 @@ fn the_strictest_cited_rule_is_first_whatever_order_the_model_cited_in() {
             bounded_rule("D-PLAIN-1", None, None),
         ],
         rule_index: false,
+        place_texts: false,
     };
     let forward = citation_map(
         &checklist,
@@ -834,6 +838,7 @@ fn of_two_cited_rules_with_a_maximum_the_higher_one_is_first() {
             bounded_rule("D-HIGH-1", None, Some("high")),
         ],
         rule_index: false,
+        place_texts: false,
     };
     let first = |a: &str, b: &str| {
         let one = citation_map(&checklist, &[cite(1, a), cite(1, b)], &[])[&1][0].clone();
@@ -858,6 +863,7 @@ fn a_problem_is_filed_under_the_rule_that_makes_it_most_severe() {
             bounded_rule("C-WIDE-1", Some("medium"), Some("critical")),
         ],
         rule_index: false,
+        place_texts: false,
     };
     for (severity, other, expect) in [
         ("low", "B-PLAIN-1", "A-ALWAYS-HIGH-1"),
@@ -894,6 +900,7 @@ fn a_policy_rule_comes_after_every_other_cited_rule_whatever_the_bounds() {
             let checklist = super::checklist::Checklist {
                 rules: vec![opinion, bounded_rule("B-SOURCED-1", o_min, o_max)],
                 rule_index: false,
+                place_texts: false,
             };
             for order in [
                 ["A-OPINION-1", "B-SOURCED-1"],
@@ -918,6 +925,7 @@ fn the_finding_takes_its_rule_from_the_strictest_citation() {
             bounded_rule("B-FLOOR-1", Some("high"), None),
         ],
         rule_index: false,
+        place_texts: false,
     };
     let adopted: HashSet<String> = ["A-CAPPED-1".to_string(), "B-FLOOR-1".to_string()].into();
     let map = citation_map(
@@ -955,6 +963,7 @@ fn among_equally_strict_rules_the_one_the_title_names_is_first() {
             ),
         ],
         rule_index: false,
+        place_texts: false,
     };
     let adopted: HashSet<String> = [audit.to_string(), authz.to_string()].into();
     let mut problem = problem_for(1, "x y");
@@ -986,6 +995,7 @@ fn among_equally_strict_rules_one_shared_word_does_not_decide() {
             titled(second, "A role change leaves a record"),
         ],
         rule_index: false,
+        place_texts: false,
     };
     let mut problem = problem_for(1, "x y");
     problem.title = "Any signed-in user can take the admin role".to_string();
@@ -1180,6 +1190,7 @@ fn places_are_not_written_as_also_locations_by_the_reader() {
         path: "src/b.rs".into(),
         line: 3,
         end_line: None,
+        own: None,
     }];
     let (findings, _) = to_findings("acme/app", "p1", &[p], &BTreeMap::new(), &HashSet::new());
     assert_eq!(findings.len(), 1);
@@ -1415,6 +1426,7 @@ fn of_rules_that_report_the_same_place_the_groups_first_one_takes_the_finding() 
         let checklist = super::checklist::Checklist {
             rules: rules.iter().map(|r| plain(r)).collect(),
             rule_index: false,
+            place_texts: false,
         };
         let adopted: HashSet<String> = rules.iter().map(|r| r.to_string()).collect();
         let forward: Vec<_> = rules.iter().map(|r| cite(1, r)).collect();

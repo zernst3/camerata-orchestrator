@@ -141,6 +141,7 @@ fn controls(cap: Option<f64>) -> RunControls {
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     }
 }

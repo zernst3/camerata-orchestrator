@@ -19,6 +19,7 @@ pub mod cli_agent;
 pub mod coverage;
 mod own_files;
 pub mod pieces;
+pub mod place_texts;
 pub mod reply;
 pub mod room;
 pub mod run;

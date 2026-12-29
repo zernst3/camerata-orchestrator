@@ -179,6 +179,8 @@ pub(super) struct PieceReport {
     /// The calls and addresses of the piece (#1776). `None` when they were not asked for or the
     /// piece was not reviewed.
     pub app_server: Option<PartLists>,
+    /// The places the agent looked at and did not list ([`super::super::place_texts`]).
+    pub left_out: Vec<super::super::place_texts::LeftOutPlace>,
 }
 
 /// The code the lists of `piece` are checked against, when the run asks for them (#1776).
@@ -490,6 +492,8 @@ pub(super) struct View {
     pub rule_files: BTreeMap<String, String>,
     /// The calls and addresses of the piece, when the run asks for them (#1776).
     pub lists: Option<PartLists>,
+    /// [`Checklist::place_texts`].
+    pub place_texts: bool,
 }
 
 impl View {
@@ -534,12 +538,13 @@ pub(super) fn interpret(
     runs: &[AgentRun],
     code: Option<&Code<'_>>,
 ) -> View {
-    let (mut outputs, joined_files) = merged_outputs(runs);
+    let (mut outputs, _) = merged_outputs(runs);
     let lists = code.map(|code| {
         outputs.retain(|file, _| !entries::is_list_file(file));
         entries::read_steps(runs.iter().map(|r| &r.outputs), code)
     });
-    let mut output = reply::parse_outputs_joined(&outputs, room.piece_files(), &joined_files);
+    let mut output =
+        reply::parse_outputs_asked(&outputs, room.piece_files(), checklist.place_texts);
     let (known_unusable, stray): (Vec<Unusable>, Vec<Unusable>) =
         std::mem::take(&mut output.unusable)
             .into_iter()
@@ -623,6 +628,7 @@ pub(super) fn interpret(
             BTreeMap::new()
         },
         lists,
+        place_texts: checklist.place_texts,
     }
 }
 
@@ -632,6 +638,7 @@ fn repair_message(view: &View) -> String {
     );
     if view.problems_need_repair() {
         text.push_str(&super::super::brief_text::repair_reminder());
+        text.push_str(&super::super::place_texts::repair_line(view.place_texts));
     }
     for u in &view.known_unusable {
         let clashes: Vec<&Clash> = view.clashes.iter().filter(|c| c.file == u.file).collect();
@@ -1044,6 +1051,7 @@ pub(super) fn report_of(
     report.rules_with_problems = with_problems;
     report.problems = view.output.problems.clone();
     report.leads = view.output.leads.clone();
+    report.left_out.clone_from(&view.output.left_out);
     report.card = view.output.card.clone();
     report.effective = view.outcome.effective.clone();
     report.not_applicable = view
@@ -1394,6 +1402,7 @@ pub(super) async fn converse(
         label.push_str(SECOND_ATTEMPT);
     }
     let brief = super::scope::piece_brief(shared);
+    let brief = super::super::place_texts::asked(brief, shared.options.text_per_place);
     let brief = super::super::brief_text::with_start_day(&brief, shared.options.start_day);
     let first = shared.run_shown(&label, room, &brief, limits).await?;
     meter_turns(shared, &first);

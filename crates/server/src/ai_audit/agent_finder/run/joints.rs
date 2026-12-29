@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use sha2::{Digest, Sha256};
 
 use super::super::brief_text::{with_start_day, JOINTS_BRIEF, NOT_SHOWN};
+use super::super::place_texts;
 use super::super::reply::{self, Lead, Problem};
 use super::super::room::Room;
 use super::super::{AgentRun, AgentStop, FollowUp, Piece, PieceLimits};
@@ -128,6 +129,8 @@ pub(super) struct JointsReport {
     pub runs: Vec<AgentRun>,
     pub replayed: bool,
     pub usage: Vec<super::super::TurnUsage>,
+    /// The places the agent looked at and did not list ([`super::super::place_texts`]).
+    pub left_out: Vec<super::super::place_texts::LeftOutPlace>,
 }
 
 /// The problem a lead nothing settled becomes: a problem needing a decision, at the lead's place.
@@ -218,8 +221,8 @@ pub(super) fn report_of(
 ) -> JointsReport {
     let repo = shared.repo;
     let all_files = super::scope::owed_paths(shared);
-    let (outputs, joined_files) = merged_outputs(&runs);
-    let mut out = reply::parse_outputs_joined(&outputs, &all_files, &joined_files);
+    let (outputs, _) = merged_outputs(&runs);
+    let mut out = reply::parse_outputs_asked(&outputs, &all_files, shared.options.text_per_place);
     let mut report = JointsReport {
         usage: runs.iter().flat_map(|r| r.usage.iter().cloned()).collect(),
         ..JointsReport::default()
@@ -407,6 +410,7 @@ pub(super) fn report_of(
     report.findings = super::rating::apply_agent_rating(findings, &problems);
     report.proposed = proposed;
     report.problems = problems;
+    report.left_out = out.left_out;
     report.failures = failures;
     report.runs = runs;
     report
@@ -462,6 +466,7 @@ pub(super) async fn run_joints(
         brief.push_str(NOT_SHOWN);
     }
     let brief = super::scope::joints_brief(shared, brief);
+    let brief = place_texts::asked(brief.into(), shared.options.text_per_place);
     let brief = with_start_day(&brief, shared.options.start_day);
     let stage = format!(
         "Finder, joints between the pieces{}",
@@ -474,7 +479,7 @@ pub(super) async fn run_joints(
     // still unusable after it is the caller's reason for a second attempt.
     let unusable = known_unusable(&runs, &all_files);
     if runs[0].stop.is_finished() && !unusable.is_empty() {
-        let turn = FollowUp::text(repair_message(&unusable));
+        let turn = FollowUp::text(repair_message(&unusable, shared.options.text_per_place));
         let prior = runs[0].clone();
         match shared
             .follow_up_shown(
@@ -532,11 +537,12 @@ fn is_known_file(u: &reply::Unusable) -> bool {
     is_problems_file(name) || name == "leads-answers.json"
 }
 
-fn repair_message(unusable: &[reply::Unusable]) -> String {
+fn repair_message(unusable: &[reply::Unusable], place_texts: bool) -> String {
     let mut text = String::from(
         "Some of your output files could not be used. Write each one again in full.\n",
     );
     text.push_str(&super::super::brief_text::repair_reminder());
+    text.push_str(&super::super::place_texts::repair_line(place_texts));
     for u in unusable {
         text.push_str(&format!("- {} {}\n", u.file, u.reason));
     }

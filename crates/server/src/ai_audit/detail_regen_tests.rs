@@ -337,6 +337,7 @@ fn meter_with(config: EfficiencyConfig) -> UsageMeter {
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     })
 }
@@ -800,6 +801,7 @@ async fn the_spend_limit_stopping_the_step_leaves_every_finding_marked() {
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let (findings, failed) = audit(&llm, &meter).await;
@@ -883,6 +885,7 @@ async fn a_billed_refusal_in_regeneration_counts_toward_the_cap_and_is_named_in_
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let (out, failed) = regenerate_full_details(
@@ -1629,6 +1632,7 @@ async fn the_third_round_is_still_bounded_by_the_spend_limit() {
         compare_app_and_database: false,
         trace_open_questions: false,
         more_ends: Default::default(),
+        text_per_place: false,
         operator_lines: Default::default(),
     });
     let (out, failed) = regenerate_full_details(
@@ -3198,6 +3202,7 @@ mod batch_route {
             compare_app_and_database: false,
             trace_open_questions: false,
             more_ends: Default::default(),
+            text_per_place: false,
             operator_lines: Default::default(),
         })
     }

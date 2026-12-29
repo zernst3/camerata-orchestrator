@@ -699,6 +699,7 @@ pub(crate) fn parity_checklist() -> Checklist {
             stacks: Vec::new(),
         }],
         rule_index: false,
+        place_texts: false,
     }
 }
 
