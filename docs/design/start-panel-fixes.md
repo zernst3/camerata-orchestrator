@@ -171,6 +171,17 @@ with the CLI prices and is 0.75 to 1.06 times the cost now. The suggested limit,
 covers all six. A run at the lowest accepted limit can pause before its end, more often than before on this
 backend. The pre-flight warns of that for every limit under the suggested one.
 
+**The words beside the figure** (2026-12-29; no figure changed). The box says on the CLI backend that the run
+can cost more than its figure. After the run the words under "Actual cost" follow the backend each call ran
+on, as the run recorded it: only calls on the API are called billed, and "1.25x" for a cache write stands
+only where every write had that price. A Message Batch can keep its cache for an hour too, so there the words
+are "up to 2x", on the API as well. For the engine finder the box can be a few cents lower than the other
+places, and the guide says so.
+
+**Open in the words.** The help topic about the estimate still says that the clone judge is in the
+pre-flight's figure and not in the box's. That is true for the engine finder only. "0.1x" for tokens read
+from the cache is not exact for a model with its own price for them.
+
 ## 4. The pre-flight took long
 
 **Cause: work done again and again.** The finder cuts the code into pieces, and each piece gets a review
