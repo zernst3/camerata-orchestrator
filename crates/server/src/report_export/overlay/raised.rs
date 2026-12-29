@@ -221,3 +221,7 @@ fn rows_after_each_ruling(
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "raised_tests.rs"]
+mod tests;

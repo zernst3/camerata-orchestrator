@@ -3307,6 +3307,8 @@ mod fix_fit_cut_tests;
 mod fix_fit_tests;
 #[cfg(test)]
 mod fix_text_tests;
+#[cfg(test)]
+mod kept_on_export_tests;
 
 #[cfg(test)]
 mod fn_batch_b_tests;
