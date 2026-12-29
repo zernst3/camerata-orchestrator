@@ -312,3 +312,33 @@ fn a_skipped_test_needs_a_reason_that_is_one() {
         ],
     );
 }
+
+/// The comment has to stand at the place or right above its statement.
+#[test]
+fn a_comment_speaks_for_the_statement_it_stands_at() {
+    let lint = "@typescript-eslint/no-explicit-any";
+    all(
+        lint,
+        "correct",
+        &[
+            // At the end of the first line of a statement that goes on.
+            "const a = // the library has no types\n  b as any; // <-",
+            // Above a statement in a block, a class and a call.
+            "function f() {\n  // The library has no types.\n  return b as any; // <-\n}",
+            "class A {\n  // The library has no types.\n  b: any; // <-\n}",
+            "f(\n  // The library has no types.\n  b as any, // <-\n);",
+        ],
+    );
+    all(
+        lint,
+        "fault",
+        &[
+            // Above the function, the class or the call around it.
+            "// The library has no types.\nfunction f() {\n  return b as any; // <-\n}",
+            "// The library has no types.\nclass A {\n  b: any; // <-\n}",
+            "// The library has no types.\nf(\n  b as any, // <-\n);",
+            // Below it.
+            "f(b as any); // <-\n// The library has no types.",
+        ],
+    );
+}

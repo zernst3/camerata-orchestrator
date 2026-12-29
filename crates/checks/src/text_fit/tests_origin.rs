@@ -122,6 +122,12 @@ fn a_fixed_value_of_javascript_is_told_from_one_that_only_looks_fixed() {
             ("function f({ a }) {}\nconst b = 1;", "a"),
             ("let a = 'x';\n({ a } = y);", "a"),
             ("let a = 'x';\n({ b: a } = y);", "a"),
+            // The name of a model is Python's, and a part of a list with an open entry is open.
+            ("", "User.__tablename__"),
+            ("const C = { a: 'x', b: y };", "C.a"),
+            ("const C = { a: 'x' };\nuse(C.b = y);", "C[k]"),
+            ("const C = { a: 'x' };\nC.a.b = y;", "C[k]"),
+            ("const C = ['x'];\nuse((C));", "C.join(' ')"),
             ("const a = 'x';\nwith (y) {}", "a"),
         ],
     );
@@ -173,6 +179,10 @@ fn a_fixed_value_of_python_is_told_from_one_that_only_looks_fixed() {
             ("C = \"xy\"", "C[b].d"),
             ("C = {b: \"x\"}", "\" \".join(C)"),
             ("C = {\"a\": \"x\"}\nC[b] = \"y\"", "\" \".join(C)"),
+            ("v = b * 2", "v"),
+            ("v = 2 * b", "v"),
+            ("v = b - 2", "v"),
+            ("v = 2 - b", "v"),
             ("C = {\"a\": \"x\"}\nC.update(b)", "C[k]"),
             ("C = {\"a\": \"x\"}\nfill(C)", "C[k]"),
             ("C = [\"x\"]\nC.insert(0, b)", "\" \".join(C)"),
