@@ -1810,7 +1810,12 @@ mod tests {
             of_another_server,
             not_sent,
         ] {
-            assert_eq!(said_of_first(&alone, &[f.clone()]), "gone", "{}", f.detail);
+            assert_eq!(
+                said_of_first(&alone, std::slice::from_ref(&f)),
+                "gone",
+                "{}",
+                f.detail
+            );
         }
         // The address of the server went to another file.
         let mut elsewhere = reads(API, 5, "anew", LATE, &["due", "total"]);
