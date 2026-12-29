@@ -82,3 +82,29 @@ Still no verdict. **Causes 1 and 2 are repaired.** The made-up apps for them sta
 The numbers on the five apps are as before: 6 of 24 certain, 8 can't tell, 10 passed over, 0 false reports, 7 "can't tell" on the unchanged apps (8 before). Causes 4 to 11 are still open.
 
 45 more correct ways of writing settings and schedules were tried on small made-up apps: prefixes, nested settings classes, aliases, a second env file, defaults set in the code, conditions, schemas, working folders in a workflow, `make` with patterns. **One is reported for certain although it is right:** a schema whose value is handed over under another name, `createEnv({ server: { SMTP_HOST: ... }, runtimeEnv: { SMTP_HOST: process.env.MAIL_SERVER } })`. The key of the schema is taken for the name in the environment.
+
+### A third look, `3520d7bd3`
+
+Still no verdict.
+
+| | Start | `d2358daf7` | `3520d7bd3` |
+|---|---|---|---|
+| Reported for certain, of 24 | 0 | 6 | 6 |
+| Can't tell, or left to a person | 11 | 8 | 10 |
+| Passed over without a word | 13 | 10 | 8 |
+| False reports | 0 | 0 | 0 |
+| Can't tell on the 5 unchanged apps, as the program counts | 34 | 7 | 9 |
+
+On three further apps, with 11 other faults: 5 certain (3 before), 5 can't tell, 1 passed over, no false report.
+
+**Causes 5, 6, 8, 9 (README and app manifest) and 11 are repaired** on the made-up apps, and 7 for a wrong letter. Cause 4 (one large file keeps everything open) and 10 (addresses in schedules) are open. They stand behind most of what is only "can't tell" now, so they are worth the most.
+
+**One new false report.** 18 correct ways of starting an app were tried: a second program in another language, a sidecar, an image that somebody else builds, a base image with settings of its own, passwords given as files, a README that speaks of another tool. One is reported: `MAIL__API_KEY` for a .NET service in the same compose file, where two underscores separate section and key, beside `MAIL_API_KEY` of a Python app. The two underscores are taken for a mistake in the spelling. In a service whose code nobody reads here, they are no proof. The way with `createEnv` from the second look is still reported too.
+
+**Why faults are still passed over without a word:**
+
+12. **A package with the same first word.** A name that a file gives to the app gets no line when its first word is also a word in the name of an installed package. This is meant for packages that read their own settings. But the name of the app itself is often such a word, because it has packages of its own family (`shop` and `shop-language-data`), and then it holds for every setting of the app. This alone hides 4 of the 8. The example file shows how to do it: there the same case is left to a person, with "an installed package may read it by itself". The name of the project itself should not count at all.
+13. **A README with one or two names** is only looked at for a mistake in the spelling. Another word in the name (`DB_URL` for `DATABASE_URL`) gets no line there, while a list of three names gets one.
+14. **A setting that is renamed in the code**, with the example still on the old name, is passed over when the old name also stands in the code as a field or a constant.
+
+Schedules are as they were: cron files are not read, and no line says so.

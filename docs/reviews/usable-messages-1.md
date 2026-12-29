@@ -80,3 +80,27 @@ One app with many translation files takes 6.1 s, and 1.7 s without its `.po` fil
 ## Not checked
 
 The test suite and clippy were not run again here. The made-up apps show what the check does with a way of writing, not how often real apps write that way. The apps are packages from public registries, so files of their repositories can be missing.
+
+## A look ahead at `ce0bbef11`
+
+No review and no verdict: nothing was marked as ready. The author's newest state ran on the same apps, so that the next marker doesn't bring surprises.
+
+**Repaired:**
+
+- All 17 correct components from the list above are quiet now, and 6 of the 7 others. The one that is left is an object of the app around the connection.
+- The app with many translation files takes 1.8 to 2.0 s instead of 6.1 s.
+- Fields that were compared by name only have a line of their own now. This was cause 1 of the lost faults.
+- 11 of 27 faults are certain instead of 10. In the app that hides its connection behind its own functions, the program counts 10 open messages instead of 29, and it finds two real dead ends that nobody planted.
+
+**New: correct code that is reported for certain.** The road "Messages through functions of the app" puts names together only because they are spelled the same. Four small correct apps were tried in which a browser talks to **a server of somebody else**, and all four are reported:
+
+1. The browser sends `add`, `remove`, `move`, `update` and `subscribe`. The app also has a reducer with a `switch` over the first four. `subscribe` is then "sent, and nothing receives it".
+2. The same with four names, and the reducer knows `clear` as well. `clear` is then "received, and nothing sends it", although it has nothing to do with the connection.
+3. The same with a function that handles keys or a menu (`copy`, `paste`, `undo`, `redo`, `help`).
+4. Both at once: two reports.
+
+The cause: four names in common are taken as proof that the two places belong together, and after that both sides count as proven. Words such as `add` and `update` stand in nearly every app. What would be proof: a way in the code from the connection to the place that asks (the function that is signed up as a listener, or a value that comes out of the message). Without it, "can't tell" or "left to a person" is right. The connection to a fixed address of another host already says that the other end is not in the repository, and it isn't looked at here.
+
+**New: a real report that is lost without a word.** Two listeners for events that a component never sends were reported in a published package at the marked head, and both were real. They are gone, and no line speaks of them. The cause: a value `onClose` **in any file of the repository** counts as if the component took it. It should only count in the component itself, or in what is spread into it.
+
+**Tried and quiet** (correct code behind the app's own functions): a name asked for by its start, by a pattern, split into two parts, written in small letters, taken from a table or from the methods of a class, loaded as a file of that name, in a `default`, sent from Python, from a button in the page or from a configuration file.
