@@ -440,3 +440,72 @@ async fn a_package_of_a_newer_inspection_goes_without_the_summary() {
     assert!(!sent.contains(SUMMARY), "{sent}");
     assert!(sent.contains(NAME), "{sent}");
 }
+
+/// Review 3: the server never said which inspection was the latest, and the summary that was typed
+/// for it was thrown away with the next one. It stays, to copy, and is not offered as the next
+/// one's.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_summary_whose_inspection_nobody_can_name_is_kept_to_copy() {
+    const LATER: &str = "You wrote this for an earlier inspection";
+    let server = MockServer::start().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(app);
+    page.pump(50).await;
+    page.type_text(SUMMARY_OVERRIDE, SUMMARY);
+    page.pump(20).await;
+    assert!(!page.html().contains(LATER), "{}", page.html());
+    page.vdom.in_scope(ScopeId::APP, || {
+        consume_context::<Exports>().new_report("p1");
+    });
+    page.until("the summary, kept", |h| h.contains(LATER)).await;
+    let html = page.html();
+    let field = &html[html.find("audit-export-summary").expect("the field")..];
+    let field = &field[..field.find('>').expect("its end")];
+    assert!(!field.contains(SUMMARY), "{field}");
+    assert!(html.contains(SUMMARY), "{html}");
+    assert!(html.contains("Copy the summary"), "{html}");
+}
+
+/// Nor does the summary of the latest one push out the one that was typed for the same inspection
+/// when it was opened by its name.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn two_summaries_of_one_inspection_are_both_kept() {
+    let (server, _) = Exporting::server(Duration::ZERO).await;
+    let (_env, mut page) = typed(&server).await;
+    page.vdom.in_scope(ScopeId::APP, || {
+        let exports = consume_context::<Exports>();
+        let mut by_name = exports.texts("p1", Some("insp-1")).summary;
+        by_name.set("the other one".to_string());
+        exports.new_report("p1");
+        assert_eq!(*by_name.peek(), SUMMARY);
+    });
+    page.until("the other one", |h| h.contains("the other one"))
+        .await;
+}
+
+/// Review 4: a refusal that names the client name says nothing true once the name was changed.
+/// Any other refusal stays, and so does the one of another project.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_new_client_name_ends_the_refusal_that_named_it() {
+    const NAME_MISSING: &str = "Nothing was exported: the client name is not set.";
+    let server = MockServer::start().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(app);
+    page.pump(50).await;
+    page.vdom.in_scope(ScopeId::APP, || {
+        let exports = consume_context::<Exports>();
+        for (project, why, stays) in [
+            ("p1", NAME_MISSING, false),
+            ("p1", REFUSAL, true),
+            ("p2", NAME_MISSING, true),
+        ] {
+            let mut refusal = exports.of(project, None).refusal;
+            refusal.set(Some(why.to_string()));
+            exports.client_name_changed("p1");
+            assert_eq!(refusal.peek().is_some(), stays, "{project}: {why}");
+        }
+    });
+}

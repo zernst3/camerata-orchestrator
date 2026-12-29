@@ -111,9 +111,56 @@ pub(crate) fn HalfTypedHere(project_id: String, inspection: String) -> Element {
     }
 }
 
+/// Under the summary of the package: the ones written for an earlier inspection that the app can't
+/// name. They are not offered for this one, and they are not thrown away.
+#[component]
+pub(crate) fn SummariesLeftOver(summaries: Signal<Vec<String>>) -> Element {
+    if summaries.read().is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "review-read-only half-typed", role: "status",
+            p { class: "review-read-only-msg",
+                "You wrote this for an earlier inspection, so it is not in this package. It is kept until you close the app."
+            }
+            ul {
+                for text in summaries() {
+                    li {
+                        q { LongText { text: text.clone() } }
+                        " "
+                        CopyText { text, what: "the summary" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CopyText(text: String, what: String) -> Element {
+    let mut copied = use_signal(|| Option::<bool>::None);
+    rsx! {
+        button {
+            class: "btn-edit-sm",
+            "data-control": COPY_HALF_TYPED,
+            "aria-label": "Copy {what}",
+            onclick: move |_| {
+                let text = text.clone();
+                spawn(async move {
+                    copied.set(Some(crate::source_ui::copy_to_clipboard(&text).await));
+                });
+            },
+            match copied() {
+                None => "Copy",
+                Some(true) => "Copied",
+                Some(false) => "Could not copy",
+            }
+        }
+    }
+}
+
 #[component]
 fn HalfTypedLine(text: KeptText) -> Element {
-    let mut copied = use_signal(|| Option::<bool>::None);
     let to_copy = text.to_copy();
     let shown = to_copy.clone();
     let what = format!("{}, {}", text.place, text.of.doing());
@@ -122,22 +169,7 @@ fn HalfTypedLine(text: KeptText) -> Element {
             span { "{what}: " }
             q { LongText { text: shown } }
             " "
-            button {
-                class: "btn-edit-sm",
-                "data-control": COPY_HALF_TYPED,
-                "aria-label": "Copy the text for {what}",
-                onclick: move |_| {
-                    let to_copy = to_copy.clone();
-                    spawn(async move {
-                        copied.set(Some(crate::source_ui::copy_to_clipboard(&to_copy).await));
-                    });
-                },
-                match copied() {
-                    None => "Copy",
-                    Some(true) => "Copied",
-                    Some(false) => "Could not copy",
-                }
-            }
+            CopyText { text: to_copy, what: "the text for {what}" }
         }
     }
 }

@@ -1905,7 +1905,9 @@ home, and come back: the rules you ticked, the options you picked, your decision
 and what you typed for the client package are there. A rule you added or removed on the **Rules**
 screen meanwhile is ticked or unticked here too.
 A summary you wrote yourself for the client package belongs to one inspection. The next one starts
-without it, and it is there again when you open the earlier inspection.
+without it, and it is there again when you open the earlier inspection. When the app can't tell which
+inspection it was written for, the export panel shows it under "You wrote this for an earlier
+inspection", with a **Copy** button.
 
 **The table and half a reason stay too.** The search, the filters, the open groups, the row you were
 on and the scroll are as you left them. A reason you began to type is kept without asking: when you
@@ -1918,6 +1920,9 @@ gone from the new inspection, open the earlier one: it lists what you began to t
 **A form you did not save stays too.** What you typed into a form of the settings, the rules or the
 limits is there when you come back, for as long as the app is open. It is not in use until you save it.
 Beside **Save** it says "Not saved yet." for as long as the form holds something that is not in use.
+When the settings of an inspection hold such a change, the line "This run" on the page says so too. You
+can leave a form right after **Save**: it is saved all the same, and a message says so on whichever
+screen you are.
 
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
@@ -1979,7 +1984,8 @@ A formula, a list or a limit that was typed and not applied is there again the n
 is saved when you leave its field, so also by Esc. When the server refuses it, a message says so, the
 name stays in the field and "Not saved yet." stands beside it. You can close the settings right after a
 change: it is stored all the same, a message says when the server refuses it, and an inspection that you
-ask for meanwhile waits until it is stored. A changed setting makes an open pre-flight an old
+ask for meanwhile waits until it is stored. When you open the settings again before that, they say "A
+change is still being saved" and show the new value once it is stored. A changed setting makes an open pre-flight an old
 one: the panel says so and offers to work it out again.
 
 **The progress strip.** Under the buttons one line says where the review stands, for example

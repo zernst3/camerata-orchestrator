@@ -145,7 +145,11 @@ pub(super) fn ScanExclusionsEditor(
 ) -> Element {
     let app_folder = use_app_folder_copy();
     // The typing and the list it was made over are there again after another screen.
-    let field = use_field(&project_id, "scan-exclusions", || initial.join("\n"));
+    let field = use_field(
+        &project_id,
+        super::settings_overlay::EXCLUSIONS_FORM,
+        || initial.join("\n"),
+    );
     let mut text = field.text;
     // The list the editor last loaded or saved: a save names it, and the server refuses the save
     // when the stored list has changed since, so a stale editor can never drop an agreed

@@ -36,6 +36,9 @@ use crate::server_line::sent;
 
 /// The html id of the "Show the N rows" button.
 pub(crate) const REVEAL_ID: &str = "is-reveal-unused";
+/// Over the settings while a change that was made before they opened is still on its way.
+const STILL_SAVING: &str =
+    "A change is still being saved. Until then a setting below can show its old value.";
 
 type IoFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
@@ -422,7 +425,8 @@ pub(crate) fn InspectionSettingsHost(
     let mut save_error = use_signal(|| None::<String>);
     let mut show_unused = use_signal(|| false);
     let mut epoch = use_signal(|| 0u32);
-
+    let mut still_saving = use_signal(|| false);
+    let mut reads = use_signal(|| 0u32);
     let load_api = api.clone();
     let load_id = project_id.clone();
     use_future(move || {
@@ -431,12 +435,24 @@ pub(crate) fn InspectionSettingsHost(
         let writes = writes.clone();
         async move {
             // A change that was sent just before the settings closed may still be on its way.
-            if let Some(writes) = writes {
-                writes.over(&id, WRITES_WAIT).await;
-            }
+            let over = match &writes {
+                Some(writes) => writes.over(&id, WRITES_WAIT).await,
+                None => true,
+            };
+            still_saving.set(!over);
             match api.0.project(&id).await {
                 Some(p) => project.set(Some(p)),
                 None => load_failed.set(true),
+            }
+            // It takes long: the settings show the values of before and say so, until it is over.
+            if let (false, Some(writes)) = (over, writes) {
+                while !writes.over(&id, WRITES_WAIT).await {}
+                if let Some(p) = api.0.project(&id).await {
+                    project.set(Some(p));
+                    // The controls hold what they were built with.
+                    reads += 1;
+                }
+                still_saving.set(false);
             }
         }
     });
@@ -540,18 +556,24 @@ pub(crate) fn InspectionSettingsHost(
         then: current.clone(),
     });
     rsx! {
-        InspectionSettingsView {
-            project: current,
-            later,
-            models,
-            models_loading,
-            run_in_flight,
-            saving: saving(),
-            saved: saved(),
-            save_error: save_error(),
-            show_unused: show_unused(),
-            epoch: epoch(),
-            on_event: handler,
+        if still_saving() {
+            p { class: "review-settings-locked", role: "status", {STILL_SAVING} }
+        }
+        for read in [reads()] {
+            InspectionSettingsView {
+                key: "{read}",
+                project: current.clone(),
+                later: later.clone(),
+                models: models.clone(),
+                models_loading,
+                run_in_flight,
+                saving: saving(),
+                saved: saved(),
+                save_error: save_error(),
+                show_unused: show_unused(),
+                epoch: epoch(),
+                on_event: handler,
+            }
         }
     }
 }

@@ -113,6 +113,11 @@ fn esc_closes_the_settings_from_a_field() {
     stack.enter("#scan-exclusions-text", "portal/half");
     stack.key("Escape");
     stack.wait_for("Esc in the list to close", &closed);
+    // The list is not in use, and the page says so beside the choices of the next run.
+    stack.wait_text(
+        "[data-control='settings-not-saved']",
+        "The settings hold a change that is not saved. It is not in use.",
+    );
     stack.open_settings();
     stack.wait_reads(
         "the half typed list",

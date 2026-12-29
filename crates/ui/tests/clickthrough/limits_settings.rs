@@ -89,6 +89,25 @@ fn a_limit_that_was_not_saved_says_so_after_a_look_at_the_rules() {
     stack.assert_no_model_calls();
 }
 
+/// Review 3 of the navigation screens: whoever leaves right after **Save** finds the saved value, and
+/// nothing says that it is not saved.
+#[test]
+fn a_limit_saved_just_before_leaving_is_a_saved_one() {
+    let stack = Stack::open_app(Seed::Base);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&LIMITS_ON_SETTINGS);
+    wait_field(&stack, "3");
+    stack.type_into(AGENTS_FIELD, "", "7");
+    stack.click("[data-control='limits-save']", "Save limits");
+    stack.open_screen(&RULES);
+    stack.wait_toast("Limits saved. They apply from the next run start.");
+    stack.open_screen(&LIMITS_ON_SETTINGS);
+    wait_field(&stack, "7");
+    assert!(!stack.page_text().contains("Not saved yet."));
+    assert_eq!(agents_at_once(&stack)["value"], 7);
+    stack.assert_no_model_calls();
+}
+
 /// Round 2 (#673): a value past its bound shows its message under the row, Save limits stays off
 /// and nothing is saved. A setting nothing reads yet says when it takes effect. (The server's own
 /// refusal sentence under Save is clicked through against a stub server in

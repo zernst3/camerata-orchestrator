@@ -21,7 +21,7 @@ use camerata_api_types::limits::{
 use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
-use crate::cockpit::kept_forms::{use_field, NotSavedLine};
+use crate::cockpit::kept_forms::{save_form, use_field, NotSavedLine};
 use crate::server_line::sent;
 
 // The `data-control` marks the click tests find controls by. Named here, not written inline: an
@@ -214,22 +214,27 @@ pub(crate) fn LimitsSection(project_id: String) -> Element {
         let pid = pid_save.clone();
         saving.set(true);
         save_error.set(None);
-        spawn(async move {
-            match save_limits(&app_folder(), &pid, &req).await {
+        let typed = draft.peek().clone();
+        let (folder, to) = (app_folder(), pid.clone());
+        save_form(
+            &pid,
+            async move { save_limits(&folder, &to, &req).await },
+            move |answer| match answer {
                 Ok(saved) => {
-                    draft.set(Some(LimitsDraft::from_view(&saved)));
-                    field.stored(Some(LimitsDraft::from_view(&saved)));
-                    view.set(Some(saved));
+                    field.stored_as(&typed, Some(LimitsDraft::from_view(saved)));
                     toast(crate::toast::ToastKind::Info, done);
                 }
-                Err(sentence) => {
+                Err(_) => toast(crate::toast::ToastKind::Error, "Could not save limits."),
+            },
+            move |answer| {
+                match answer {
+                    Ok(saved) => view.set(Some(saved.clone())),
                     // The typed values stay; the server's sentence, when it gave one, shows.
-                    save_error.set(sentence);
-                    toast(crate::toast::ToastKind::Error, "Could not save limits.");
+                    Err(sentence) => save_error.set(sentence.clone()),
                 }
-            }
-            saving.set(false);
-        });
+                saving.set(false);
+            },
+        );
     };
 
     let body = match (&state, view(), draft()) {

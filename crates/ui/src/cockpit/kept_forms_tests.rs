@@ -6,6 +6,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::click_harness::Mounted;
+use crate::cockpit::project_editors::{BRIEF, SAVE_BRIEF};
 use crate::cockpit::rules::{ImportRulesetForm, IMPORT_RULESET, RULESET_TO_IMPORT};
 use crate::cockpit::scan_exclusions::{
     ScanExclusionsEditor, CHANGED_ELSEWHERE, EXCLUSIONS_SAVE_ID, EXCLUSIONS_TEXT_ID,
@@ -229,6 +230,51 @@ fn a_ruleset_to_import() -> Element {
     rsx! { ImportRulesetForm { project_id: "p1", repos: Vec::<String>::new(), refresh } }
 }
 
+fn a_ruleset_and_away() -> Element {
+    let mut away = use_signal(|| false);
+    use_context_provider(FormSessions::default);
+    let toasts = use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    let refresh = use_signal(|| 0_u32);
+    rsx! {
+        button { "data-control": AWAY, onclick: move |_| away.toggle() }
+        if !away() {
+            ImportRulesetForm { project_id: "p1", repos: Vec::<String>::new(), refresh }
+        }
+        for toast in toasts.read().iter() {
+            p { "Toast: {toast.message}" }
+        }
+    }
+}
+
+/// A ruleset that was imported after the form was left does not wait there to be imported again.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_import_that_ends_after_the_form_was_left_empties_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "ok": true }))
+                .set_delay(std::time::Duration::from_millis(300)),
+        )
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(a_ruleset_and_away);
+    page.type_text(RULESET_TO_IMPORT, "the first one");
+    page.pump(20).await;
+    page.click(IMPORT_RULESET);
+    page.pump(50).await;
+    page.click(AWAY);
+    page.until("the answer", |html| {
+        html.contains("Toast: Ruleset imported")
+    })
+    .await;
+    page.click(AWAY);
+    page.pump(20).await;
+    assert!(!holds(&page, "the first one"), "{}", page.html());
+}
+
 /// What was pasted between the press and the answer is not the ruleset that was imported.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
@@ -255,6 +301,77 @@ async fn an_import_empties_its_field_only_of_what_it_took() {
         page.pump(600).await;
         assert!(holds(&page, left), "{}", page.html());
         assert!(!holds(&page, "the first one"), "{}", page.html());
+    }
+}
+
+/// The product brief of a project the server has as [`SAVED`], and a screen beside it.
+fn brief_and_away() -> Element {
+    use_context_provider(FormSessions::default);
+    use_context_provider(crate::cockpit::tree::WritesOut::default);
+    let toasts = use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    let refresh = use_signal(|| 0_u32);
+    let mut away = use_signal(|| false);
+    let project: crate::cockpit::ProjectView = serde_json::from_value(json!({
+        "id": "p1", "name": "Hearth", "repos": [],
+        "product_brief": SAVED.with(|s| s.borrow().clone()),
+    }))
+    .unwrap();
+    rsx! {
+        button { "data-control": AWAY, onclick: move |_| away.toggle() }
+        if !away() {
+            crate::cockpit::ProductBriefEditor { project, refresh }
+        }
+        p { "read again {refresh}" }
+        for toast in toasts.read().iter() {
+            p { "Toast: {toast.message}" }
+        }
+    }
+}
+
+/// Review 3: the form was left between **Save** and the answer, and the saved value said "Not saved
+/// yet." for good. A refused one still says it, and a toast tells the person.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_form_that_is_left_before_the_answer_is_saved_all_the_same() {
+    for (is_taken, says) in [
+        (true, "Toast: Product brief saved."),
+        (false, "Toast: Could not save the brief."),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(if is_taken { 200 } else { 500 })
+                    .set_body_json(json!({ "ok": is_taken }))
+                    .set_delay(std::time::Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        save("");
+        let mut page = Mounted::mount_app(brief_and_away);
+        page.type_text(BRIEF, "for small shops");
+        page.pump(20).await;
+        assert!(page.html().contains(NOT_SAVED), "{}", page.html());
+        page.click(SAVE_BRIEF);
+        page.pump(50).await;
+        page.click(AWAY);
+        page.pump(20).await;
+        assert!(!page.html().contains(SAVE_BRIEF), "{}", page.html());
+        page.until("the answer", |html| html.contains(says)).await;
+        let again = format!("read again {}", u8::from(is_taken));
+        assert!(page.html().contains(&again), "{}", page.html());
+        if is_taken {
+            save("for small shops");
+        }
+        page.click(AWAY);
+        page.pump(20).await;
+        assert!(holds(&page, "for small shops"), "{}", page.html());
+        assert_eq!(
+            page.html().contains(NOT_SAVED),
+            !is_taken,
+            "{}",
+            page.html()
+        );
     }
 }
 

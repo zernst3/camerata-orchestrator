@@ -1,5 +1,5 @@
 use super::*;
-use crate::cockpit::kept_forms::{use_field, NotSavedLine};
+use crate::cockpit::kept_forms::{save_form, use_field, NotSavedLine};
 
 /// Model Efficiency Profile selector + Apply button with confirm popup.
 ///
@@ -575,18 +575,21 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
                         vision: vision_chain_val,
                     };
                     saving.set(true);
-                    spawn(async move {
-                        if set_project_tier_map(&app_folder(), &pid, &map).await {
-                            fast_field.stored_as(&typed.0, map.fast);
-                            balanced_field.stored_as(&typed.1, map.balanced);
-                            strongest_field.stored_as(&typed.2, map.strongest);
-                            vision_field.stored_as(&typed.3, map.vision);
+                    let (folder, to, sent) = (app_folder(), pid.clone(), map.clone());
+                    save_form(
+                        &pid,
+                        async move { set_project_tier_map(&folder, &to, &sent).await },
+                        move |ok| if *ok {
+                            fast_field.stored_as(&typed.0, map.fast.clone());
+                            balanced_field.stored_as(&typed.1, map.balanced.clone());
+                            strongest_field.stored_as(&typed.2, map.strongest.clone());
+                            vision_field.stored_as(&typed.3, map.vision.clone());
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Fleet model bands saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save fleet model bands.");
-                        }
-                        saving.set(false);
-                    });
+                        },
+                        move |_| saving.set(false),
+                    );
                 },
                 if saving() { "Saving\u{2026}" } else { "Save fleet model bands" }
             }
@@ -918,16 +921,19 @@ pub(in crate::cockpit) fn StallThresholdsEditor(project: ProjectView) -> Element
                 onclick: move |_| {
                     let (pid, w, r) = (pid.clone(), watched(), routine());
                     saving.set(true);
-                    spawn(async move {
-                        if set_project_stall_thresholds(&app_folder(), &pid, w, r).await {
+                    let (folder, to) = (app_folder(), pid.clone());
+                    save_form(
+                        &pid,
+                        async move { set_project_stall_thresholds(&folder, &to, w, r).await },
+                        move |ok| if *ok {
                             watched_field.stored(w);
                             routine_field.stored(r);
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Stall thresholds saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save stall thresholds.");
-                        }
-                        saving.set(false);
-                    });
+                        },
+                        move |_| saving.set(false),
+                    );
                 },
                 if saving() { "Saving\u{2026}" } else { "Save thresholds" }
             }

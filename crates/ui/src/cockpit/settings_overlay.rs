@@ -27,6 +27,17 @@ const REVIEW: &str = "settings-review";
 const WHERE_IT_RUNS: &str = "backend-editor";
 pub(crate) const CLIENT_NAME: &str = "inspection-client-name";
 
+/// The forms of the settings that are stored on their own. What the next run is made with depends on
+/// them.
+pub(crate) const FORMS: [&str; 3] = [CLIENT_NAME_FORM, EXCLUSIONS_FORM, REVIEW_FORM];
+pub(crate) const CLIENT_NAME_FORM: &str = "client-name";
+pub(crate) const EXCLUSIONS_FORM: &str = "scan-exclusions";
+pub(crate) const REVIEW_FORM: &str = "review-settings";
+/// Beside the choices of the next run while one of them holds something that is not in use.
+pub(crate) const SETTINGS_NOT_SAVED: &str =
+    "The settings hold a change that is not saved. It is not in use.";
+pub(crate) const SETTINGS_NOT_SAVED_MARK: &str = "settings-not-saved";
+
 /// The settings are open: what they show first, and the id of what opened them.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct SettingsOpen {

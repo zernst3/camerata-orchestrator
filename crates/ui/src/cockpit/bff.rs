@@ -309,6 +309,7 @@ pub(super) async fn set_client_name(
     id: &str,
     client_name: &str,
 ) -> Result<(), String> {
+    const NO_ANSWER: &str = "The server did not answer. Leave the field once more to try again.";
     let resp = sent(
         folder,
         reqwest::Client::new()
@@ -320,8 +321,8 @@ pub(super) async fn set_client_name(
             .json(&serde_json::json!({ "client_name": client_name })),
     )
     .await
-    .map_err(|e| e.to_string())?;
-    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    .map_err(|_| NO_ANSWER.to_string())?;
+    let body: serde_json::Value = resp.json().await.map_err(|_| NO_ANSWER.to_string())?;
     if body.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         Ok(())
     } else {

@@ -2386,6 +2386,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             // The plan is of the settings as they were. When the one that is on
                             // its way changes them, the plan is old and nothing starts.
                             let planned = pending_start.peek().clone();
+                            crate::toast::push_toast(
+                                toasts,
+                                crate::toast::ToastKind::Info,
+                                "A change is still being saved. The inspection starts once it is saved.",
+                            );
                             spawn(async move {
                                 let stored = writes.over(&project, WRITES_WAIT).await;
                                 let live = live_project.and_then(|l| l.0.peek().clone());

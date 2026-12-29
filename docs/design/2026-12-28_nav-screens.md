@@ -36,10 +36,26 @@
 - **The line "at a glance" on the project menu.** It needs figures that no route gives in one answer yet.
 - **Reopening at the last place after a crash.** The logic is there (`AppNav::saved`, `AppNav::reopen`), nothing writes it down yet.
 - **Pictures.** See "Pictures" below: the new ones have to be approved on a Mac.
-- **Points of review 3 for later.** Someone who leaves Settings between **Save** and the answer can find "Not saved yet." on a value that was saved; saving again puts it right. The summary for the client is dropped when the server never said which inspection was the latest. In Limits the line "Not saved yet." is far below the first fields. The gallery has no state of the projects list with and without a match.
-- **Points of review 4 for later.** After **Change the client name** the old refusal stays under the export button until the next export. The two gears have the same name and open different places, until D2. The gear at the top does not say that the settings hold something that is not saved.
-- **Points of review 5 for later.** Settings that open again while a very slow change is on its way (more than 5 seconds) show the old value until they open the next time. While **Start inspection** waits for a change, nothing says so. The message for a client name that did not reach the server ends with the raw error text.
+- **Points of review 3 for later.** In Limits the line "Not saved yet." is far below the first fields. The gallery has no state of the projects list with and without a match.
+- **Points of review 4 for later.** The two gears have the same name and open different places, until D2.
 - **#1180** (repositories and rules leave the Inspection), so no entry of the menu is ever closed yet.
+
+## Nothing hidden, lost or false
+
+The later points of the reviews that hid, lost or falsified something. All of them are done.
+
+| It was | It is |
+|---|---|
+| A form that was left between **Save** and the answer said "Not saved yet." on a saved value. An imported ruleset stayed in its field, ready to be imported twice | The answer reaches the form above the page, and the message about it comes on whichever screen you are |
+| A saved change of a learning that the server refused said nothing | "Could not save the entry." |
+| A summary for the client was thrown away when the server never said which inspection it was written for, or when that inspection already had another one | It stands in the export panel under "You wrote this for an earlier inspection", with **Copy** |
+| After **Change the client name** the old refusal stayed under the export button | It goes when the new name is stored. Every other refusal stays |
+| Settings that opened again during a very slow change showed the old value as the one in use | "A change is still being saved" stands above them, and they show the new value once it is stored |
+| **Start inspection** waited for a change without a word | A message says so |
+| The page did not say that the settings hold something that is not saved | The line "This run" says "The settings hold a change that is not saved. It is not in use." |
+| The message for a client name that did not reach the server ended with the raw error and the address of the app's own server | "The server did not answer. Leave the field once more to try again." |
+
+An inspection and an export wait now for every form of the settings and the rules that is on its way, for example a rule of your own. Before, they waited for the settings of the inspection only.
 
 ## Choices
 
@@ -196,3 +212,5 @@ Old states whose picture changes, to approve as well:
 - `settings/*`: the hint says "Enter saves." and no longer "Esc reverts". A formula that is typed and not applied says "Not saved yet."
 - `inspection-settings/*`: the last line names the new place of the escalation budget
 - `tree/node-prompt`, `tree/place`: the hint under the table says "Esc closes"
+
+The landing branch of December 29 changes one more line: the status line over the table counts the ignored rows that stay open until the client confirms. So every state with that line changes: `detail/*`, `engine/*`, `export/blocked`, `export/blocked-many`, `export/clear`, `export/one-line-two-reasons`, `queue/*`, `shell/held-count` and `tree/*`.
