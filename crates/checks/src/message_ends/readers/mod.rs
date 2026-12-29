@@ -7,6 +7,7 @@ mod by_type;
 mod components;
 mod inngest;
 mod nest;
+pub(super) mod newer;
 mod page_events;
 mod python;
 mod socket_io;

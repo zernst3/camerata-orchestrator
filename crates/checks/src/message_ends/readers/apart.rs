@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use super::Source;
+use super::{newer::readable, Source};
 use crate::message_ends::fields::Body;
 use crate::message_ends::form::Lists;
 use crate::model_calls::skipped;
@@ -60,14 +60,23 @@ pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
         }
     };
     let parts: Vec<Part> = source.files.iter().map(|(p, t)| of(p, t)).collect();
-    if parts.iter().all(|part| *part == Part::Plain) {
+    let all = source.files.iter().zip(&parts);
+    let is_as_it_is =
+        |(path, text): &(String, String)| skipped(path) || readable(path, text).is_none();
+    if all
+        .clone()
+        .all(|(file, part)| *part == Part::Plain && is_as_it_is(file))
+    {
         return Cow::Borrowed(source.files);
     }
     let mut found = Files::with_capacity(source.files.len() * 2);
     let mut built = Files::new();
     for ((path, text), part) in source.files.iter().zip(parts) {
         match part {
-            Part::Plain => found.push((path.clone(), text.clone())),
+            Part::Plain => {
+                let newer = readable(path, text).filter(|_| !skipped(path));
+                found.push((path.clone(), newer.unwrap_or_else(|| text.clone())));
+            }
             Part::Library => found.push((path.clone(), String::new())),
             Part::Built => {
                 found.push((path.clone(), String::new()));
@@ -81,7 +90,9 @@ pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
                     SCRIPT
                 };
                 found.push((path.clone(), only(text, &parts.markup)));
-                found.push((format!("{path}{end}"), only(text, &parts.code)));
+                let (path, code) = (format!("{path}{end}"), only(text, &parts.code));
+                let newer = readable(&path, &code);
+                found.push((path, newer.unwrap_or(code)));
             }
         }
     }
