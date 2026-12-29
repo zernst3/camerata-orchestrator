@@ -269,6 +269,10 @@ mod no_decision_lost;
 #[path = "clickthrough/recheck_unsent.rs"]
 mod recheck_unsent;
 
+/// The words of the review table explain themselves, to the pointer and to the keyboard.
+#[path = "clickthrough/triage_words.rs"]
+mod triage_words;
+
 /// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
 /// a toolbar button, and the Tree at 10,000 more sites.
 #[path = "clickthrough/review_round2.rs"]
