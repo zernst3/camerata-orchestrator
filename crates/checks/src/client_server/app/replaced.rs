@@ -30,9 +30,14 @@ pub(super) fn replaces(program: &Program<'_>, file: FileId, name: &str) -> bool 
             node = tree.parent(node);
         }
         let up = tree.parent(node);
+        // `window.fetch === mine` has two sides too.
+        let is_assignment = matches!(
+            tree.kind(up),
+            "assignment_expression" | "augmented_assignment_expression"
+        );
         let value = tree
             .child(up, "right")
-            .filter(|_| tree.child(up, "left") == Some(node));
+            .filter(|_| is_assignment && tree.child(up, "left") == Some(node));
         value.is_some_and(|node| !stands_in(program, &program.value(here(node))))
     };
     let member = module
