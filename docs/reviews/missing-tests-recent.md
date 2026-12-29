@@ -121,8 +121,8 @@ And in the code behind the screens, no test noticed when
 - **Report.** The place of a few lines in the workbook (column widths, order of equal rows), the order of equal groups
   in the PDF tables, and when the tree is built again after a correction.
 - **Screens.** Reached by no test in my recordings: the retry after a failed proposal while an inspection is taken up
-  again (`scan/onboard`; its click-through failed in my special build, see below), a refused second save of a package
-  (`scan/exports`), another inspection that comes up under an open table (`tree`), an undo that is done by half (`tree`)
+  again (`scan/onboard`; a click-through does press it, `clickthrough_crash_resume`, but no quick test), a refused second save
+  of a package (`scan/exports`), another inspection that comes up under an open table (`tree`), an undo that is done by half (`tree`)
   and three lines of the command palette (`review_shell`). In the queue of decisions that wait
   (`scan/decision_desk`), many statements that ask for one more reading are not noticed one by one, for another reading
   comes anyway. For the changes behind the screens I ran the quick tests on 14 files, up to `scan/queue_reread`, and not
@@ -143,10 +143,13 @@ in click-throughs, the check for personal paths, and all quick tests of `checks`
 
 - 28 only because this machine works as root, where a folder cannot be locked. They pass as an ordinary user.
 - The count of fix texts in the tests (40, now 41), which one new test changed. Repaired, and run again.
-- "Every file in `docs` is registered": **this page.** It is for the review and not for the landing. When it is left out of
-  the join, as the pages before it, the test is green.
+- "Every file in `docs` is registered": this page was not. `reviews/` now stands in the list of folders that the chat does
+  not read (`chat/registry_build.rs`). **The page and that line belong together:** leave both out, or take both.
 
-@@CT@@
+Of the click-throughs, on the finished branch: the crash and the resume, the inspection without a key, the package and the
+fix tier. All pass. The others ran only in my special build (with switches for the changes): all passed there but one that
+needs a folder root cannot open. Not run for real: Semgrep's live tests (it is not on this machine) and everything with a
+model.
 
 ## For the owner
 

@@ -238,6 +238,7 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
         "rule-grounding/",
         "rule authoring evidence, not documentation",
     ),
+    ("reviews/", "review logs of branches, not documentation"),
     ("spikes/", "internal experiments"),
     ("tech-debt/", "internal planning: tech debt records"),
 ];
