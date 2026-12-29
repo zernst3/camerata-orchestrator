@@ -17056,8 +17056,8 @@ the finding is read again before the model is asked. `RowAnswer::sent` keeps the
 given, so a further question soon after can still read the prompt cache; earlier turns follow the rule
 of `turn_summary.rs`. A row starts another conversation with an ask that names none, and its newest
 one is the one that opens.
-The conversations are never exported: not in the project export (which is built from the project record
-alone), not in the client package, a CSV, a ticket or a log. The project deletion counts the file as
+The conversations are never exported: not in the project export (`ProjectExportDoc` has no field for
+them), not in the client package, a CSV, a ticket or a log. The project deletion counts the file as
 "chat conversations", and an answer that arrives during or after it is refused.
 Tests: `row_chats/tests.rs`, `version_one_path_tests.rs` (every file of the client package),
 `client_source/delete_project_tests.rs`, `cockpit/ask/row_chat_tests.rs`, `chat/row_chats/tests.rs` and
