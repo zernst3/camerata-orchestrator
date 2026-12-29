@@ -130,6 +130,8 @@ The bar is in `docs/plans/2026-12-29_comparisons-until-usable.md`. Practice apps
 | 9 | 31 of 33 | 2 | 0 | 0 | 0 | 19 |
 | 13, after the unseen apps below | 31 of 33 | 2 | 0 | 0 | 0 | 19, which is 1.7 for an app |
 
+**State:** ready for review 1. The switch is off.
+
 Rounds 10 to 12 gave the same results as round 9. From round 9 on 19 of the 20 look-alikes are fine. One is open, because it stands in the same query as a planted fault that is open.
 
 **Causes, most frequent first (round 0):**
