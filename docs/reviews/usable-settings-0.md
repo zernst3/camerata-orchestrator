@@ -1,6 +1,6 @@
 Cloud review (Usable settings, start)
 Head: 7203015a5e20809330c4f7363c0950e6631beaba
-Counts only, no verdict.
+Counts only, no verdict. At the end: a look ahead at a later commit, before the first marker.
 
 # Settings and schedules: the start
 
@@ -43,3 +43,34 @@ Measured with `ends_count` as built from `claude/comparisons-base`, on five real
 - In app 1 every cron line ends at "the code doesn't show what every address starts with", because the app can be given a base path by a setting.
 - A setting that nothing in the files names gives one line with a long list. It is true, but it doesn't help anybody who reads it.
 - The apps are source packages from a package registry. Such a package can leave out files of the repository. Where an app came without an example or compose file, one was written for it in the style of that app.
+
+## A look ahead, before the first marker
+
+No review and no verdict: nothing was marked as ready. The author's branch stood still for a while at `1181a61ff7d3bc595aaccf19f99af3f5c4d2a328`, so the same five apps ran with it.
+
+| | Start | `1181a61ff` |
+|---|---|---|
+| Reported for certain, of 24 | 0 | 6 |
+| Can't tell, or left to a person | 11 | 8 |
+| Passed over without a word | 13 | 10 |
+| False reports, look-alikes and unchanged apps | 0 | 0 |
+| Can't tell on the unchanged apps, as the program counts | 34 (6.8 per app) | 8 (1.6 per app) |
+
+Every cause below was tried again on small made-up apps.
+
+**It can report correct code (this comes first):**
+
+1. **A file that is only loaded when it is wanted.** `from .stores.remote import RemoteStore` inside a function, or `await import("./remote.js")` in a branch, loads one of several optional parts. If that file stops without its setting, the setting is reported for certain as missing, although the program starts without it. The check looks at the place in the file, but not at who loads the file.
+2. **One of two is enough.** `assert a is not None or b is not None`, with `a` named in the example: `b` is reported for certain as missing.
+3. On a real app that is not one of these five, both stay quiet today only because of point 4. With the large files taken out, it gets three false reports. So repair 1 and 2 before 4.
+
+**It misses, or can't tell:**
+
+4. **One large file that can hold no setting keeps the whole repository open.** Built bundles outside of the usual folders, logs, samples of data and files of a build tool are too large or have too long a line. After that, no missing setting and no name with another word is certain. Such a file could stay out of "not every file was looked at" by what it is, or by looking for the one name in its text.
+5. **A wrong name in a compose file or a Dockerfile is dropped when a second program may run the same code.** For "is it set?" it is right that every program has to get the name. For "does anybody read it?" one place is enough. A `Procfile`, a second compose file or a Dockerfile beside the compose file is enough to lose it, and no line says so.
+6. **The same for a service that starts a finished image** of the app and builds nothing.
+7. **A wrong name beside a right example is dropped.** When the example names the setting correctly, a wrong name in compose, a Dockerfile or a README gets no line, because only settings without an example look for a partner.
+8. **A name in compose or a Dockerfile that is not like any other** (an old name) gets no line. In the example file the same name gets "no file we read uses it".
+9. **A README with one or two names** and an app manifest such as `app.json` are not compared, and no line says so. The same goes for cron files.
+10. **An address in a schedule** still ends at "the code doesn't show what every address starts with" when the app can be given a base path by a setting. A route that is missing under every base path, or that takes another method, doesn't depend on it.
+11. **An untrue reason:** when the similar name stands in a compose file or a Dockerfile, the line still says "an example file names a similar setting".
