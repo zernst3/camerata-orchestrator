@@ -1,10 +1,7 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 80647441c..5272a99e2 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -406,24 +406,10 @@ pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
-     }
- }
+@@ -415,14 +415,2 @@
  
 -/// The rule on open redirects. Its text says "An open redirect is medium, also after a sign-in".
 -const OPEN_REDIRECT_RULE: &str = "SEC-NO-OPEN-REDIRECT-1";
@@ -19,33 +16,24 @@ index 80647441c..5272a99e2 100644
 -}
 -
  /// R-8, the only wording floor an agent finder row still gets: unauthenticated access is at least High,
- /// Critical when the wording hits sensitive data, a write or a full compromise.
+@@ -430,5 +418,3 @@
  fn agent_row_unauthenticated_floor(f: &Finding, text: &str) -> Option<(&'static str, String)> {
 -    if !mentions_unauthenticated_or_full_compromise(text)
 -        || is_a_plain_redirect_of_its_rule(f, text)
 -    {
 +    if !mentions_unauthenticated_or_full_compromise(text) {
          return None;
-     }
-     if finder_unauthenticated_is_only_high(f, text) {
-@@ -463,9 +449,7 @@ pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, S
-     if is_agent_finder_row(f) {
-         return agent_row_unauthenticated_floor(f, &text);
+@@ -472,5 +458,3 @@
      }
 -    let mut floor = if is_a_plain_redirect_of_its_rule(f, &text) {
 -        None
 -    } else if mentions_unauthenticated_or_full_compromise(&text) {
 +    let mut floor = if mentions_unauthenticated_or_full_compromise(&text) {
          if finder_unauthenticated_is_only_high(f, &text) {
-             Some((
-                 "high",
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index f30bd0efb..fba78e9f7 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1552,128 +1552,6 @@ fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {
-     }
- }
+@@ -1746,155 +1746,2 @@
  
 -/// SEC-NO-OPEN-REDIRECT-1 says "An open redirect is medium, also after a sign-in", so that its route
 -/// needs no sign-in is no reason to lift it. What makes the redirect worse still does.
@@ -169,6 +157,35 @@ index f30bd0efb..fba78e9f7 100644
 -    assert!(lifted.is_empty(), "still plain redirects: {lifted:#?}");
 -}
 -
+-/// A fault with a rule of its own, named beside a plain redirect, keeps no minimum for the redirect. What
+-/// the open route itself gives away still does.
+-#[test]
+-fn severity_floor_leaves_a_fault_with_its_own_rule_to_that_rule() {
+-    let plain = "The route redirects the browser to any address in `to`, without authentication.";
+-    let rated = |more: &str| {
+-        let text = format!("{plain} {more}");
+-        let f = finding_with_detail("SEC-NO-OPEN-REDIRECT-1", "medium", &text);
+-        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
+-    };
+-    for beside in [
+-        "The `Content-Security-Policy` header is missing too.",
+-        "The answer has no `X-Frame-Options` header.",
+-        "The route has no rate limit either.",
+-        "The redirect isn't logged.",
+-        "The error page shows the version of the server.",
+-        // Where phishing can end is no second fault.
+-        "Attackers can use it for phishing to take over an account.",
+-        "A visitor can be phished, which leads to account takeover.",
+-    ] {
+-        assert_eq!(rated(beside), "medium", "{beside}");
+-    }
+-    for own in [
+-        "The same request can delete the entry.",
+-        "The page also shows personal data.",
+-        "It leaks the session cookie.",
+-    ] {
+-        assert_ne!(rated(own), "medium", "{own}");
+-    }
+-}
+-
  /// What a real bump must still catch: a security rule of the corpus, a security category, and
- /// an invented row whose message is the whole account of the defect.
- #[test]

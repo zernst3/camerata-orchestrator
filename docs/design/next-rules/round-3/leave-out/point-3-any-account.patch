@@ -1,10 +1,7 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 80647441c..bae24ba5f 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -38,17 +38,9 @@ pub(super) const UNAUTHENTICATED_OR_FULL_COMPROMISE_PHRASES: &[&str] = &[
-     "complete account compromise",
-     "account takeover",
+@@ -40,13 +40,5 @@
      "take over any account",
 -    "takes over any account",
 -    "taking over any account",
@@ -18,11 +15,7 @@ index 80647441c..bae24ba5f 100644
 -    "assumes any user's identity",
 -    "assuming any user's identity",
  ];
- 
- /// Phrases marking an AUTHENTICATED cross-tenant/cross-user READ — the plan's "High by default"
-@@ -95,17 +87,9 @@ const FULL_COMPROMISE_PHRASES: &[&str] = &[
-     "complete account compromise",
-     "account takeover",
+@@ -97,13 +89,5 @@
      "take over any account",
 -    "takes over any account",
 -    "taking over any account",
@@ -36,16 +29,36 @@ index 80647441c..bae24ba5f 100644
 -    "assumes any user's identity",
 -    "assuming any user's identity",
  ];
+@@ -120,3 +104,3 @@
+             .chain(FINDER_WRITE_OR_PERSONAL_DATA_PHRASES)
+-            .any(|p| counts_for_the_floor(text, p))
++            .any(|p| contains_phrase_as_word(text, p))
+ }
+@@ -290,12 +274,2 @@
  
- /// Owner ruling R-8: an agent finder problem (it carries the `finder-problem` capture) that only
+-/// Whether `phrase` in `text` counts for the severity floor. One on a full compromise has to be claimed,
+-/// so a sentence that denies it raises nothing.
+-fn counts_for_the_floor(text: &str, phrase: &str) -> bool {
+-    if FULL_COMPROMISE_PHRASES.contains(&phrase) {
+-        asserted_words::claims(text, phrase)
+-    } else {
+-        contains_phrase_as_word(text, phrase)
+-    }
+-}
+-
+ pub(super) fn mentions_unauthenticated_or_full_compromise(text: &str) -> bool {
+@@ -303,3 +277,3 @@
+         .iter()
+-        .any(|p| counts_for_the_floor(text, p))
++        .any(|p| contains_phrase_as_word(text, p))
+ }
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index f30bd0efb..dbf40882a 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1505,39 +1505,6 @@ fn the_word_unauthenticated_in_a_convention_rows_message_does_not_floor_it_to_cr
+@@ -1631,81 +1631,2 @@
      assert_eq!(out.calibration_rationale, None);
- }
- 
+-}
+-
 -/// A full compromise counts in every form of its verb: "takes over any account" says what "take over
 -/// any account" says.
 -#[test]
@@ -79,6 +92,48 @@ index f30bd0efb..dbf40882a 100644
 -    assert_eq!(out.severity, "medium");
 -}
 -
- /// Every row of a non-security corpus rule is left alone, whatever its message says.
- #[test]
- fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {
+-/// A sentence that denies a full compromise, or that only says where phishing can end, raises nothing.
+-/// In doubt the words count.
+-#[test]
+-fn severity_floor_counts_a_full_compromise_only_where_it_is_claimed() {
+-    let rated = |text: &str| {
+-        let f = finding_with_detail("AI-RESET-4", "medium", text);
+-        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
+-    };
+-    let raised: Vec<&str> = [
+-        "PKCE prevents the recipient from taking over any account.",
+-        "The page shows the name without taking over any account.",
+-        "It does not allow an attacker to take over any account.",
+-        "The sender cannot impersonate any user.",
+-        "The code expires, so there is no account takeover.",
+-        "The owner check stops a stranger from taking over any account.",
+-        "It is an open redirect. A visitor can be phished, which leads to account takeover.",
+-        "It is an open redirect. A fake sign-in page behind it can take over any account.",
+-    ]
+-    .into_iter()
+-    .filter(|text| rated(text) != "medium")
+-    .collect();
+-    assert!(raised.is_empty(), "raised without a claim: {raised:#?}");
+-    let lost: Vec<&str> = [
+-        "Nothing prevents a stranger from taking over any account.",
+-        "The check should prevent strangers from taking over any account.",
+-        "The check doesn't stop anyone from taking over any account.",
+-        "Without a check anyone can take over any account.",
+-        "Without it an attacker takes over any account.",
+-        "The request not only reads the list, it takes over any account.",
+-        "It lacks the check that prevents strangers from taking over any account.",
+-        "Only the browser prevents a member from taking over any account.",
+-        "The page stops only members from taking over any account.",
+-        "PKCE prevents the recipient from taking over any account unless the verifier leaks.",
+-        "It can be chained with the open reset route to take over any account.",
+-        "Without any phishing the sender can take over any account.",
+-        "The sender does not read mail. The sender takes over any account.",
+-        "There is no account takeover protection on the reset route.",
+-        // Only a redirect leaves it at phishing.
+-        "The victim opens a phishing mail and the reset route takes over any account.",
+-    ]
+-    .into_iter()
+-    .filter(|text| !["high", "critical"].contains(&rated(text).as_str()))
+-    .collect();
+-    assert!(lost.is_empty(), "claimed and not raised: {lost:#?}");
+ }

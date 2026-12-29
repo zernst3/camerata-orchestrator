@@ -1,0 +1,33 @@
+diff --git a/crates/server/src/ai_audit/asserted_words.rs b/crates/server/src/ai_audit/asserted_words.rs
+--- a/crates/server/src/ai_audit/asserted_words.rs
++++ b/crates/server/src/ai_audit/asserted_words.rs
+@@ -8,3 +8,2 @@
+     names_an_effect_worse_than_a_redirect, phrase_stands_at, CREDENTIAL_DATA_PHRASES,
+-    FULL_COMPROMISE_PHRASES,
+ };
+@@ -69,25 +68,2 @@
+     })
+-}
+-
+-/// The ways to say that somebody takes over one account. Those for every account are in
+-/// [`FULL_COMPROMISE_PHRASES`].
+-const TAKEN_OVER_ACCOUNT: &[&str] = &[
+-    "takes over the account",
+-    "take over the account",
+-    "taking over the account",
+-    "taken over the account",
+-    "takes over an account",
+-    "take over an account",
+-    "taking over an account",
+-    "takes over another user's account",
+-    "take over another user's account",
+-    "taking over another user's account",
+-];
+-
+-/// Whether `text` claims that the fault itself takes over an account.
+-pub(super) fn takes_over_an_account(text: &str) -> bool {
+-    TAKEN_OVER_ACCOUNT
+-        .iter()
+-        .chain(FULL_COMPROMISE_PHRASES)
+-        .any(|p| claims(text, p))
+ }

@@ -1,54 +1,77 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 80647441c..889b725d6 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -786,21 +786,6 @@ const WORSE_THAN_A_REDIRECT_PHRASES: &[&str] = &[
-     "authentication bypass",
-     "bypasses authentication",
+@@ -795,6 +795,2 @@
      "bypass authentication",
--    // Taking over an account. "Account takeover" counts for the severity floor already, so the
--    // ceiling never reaches a finding that says so.
--    "takes over the account",
--    "take over the account",
--    "taking over the account",
--    "taken over the account",
--    "takes over an account",
--    "take over an account",
--    "taking over an account",
--    "takes over another user's account",
--    "take over another user's account",
--    "taking over another user's account",
+-    // Taking over an account is in `takes_over_an_account`.
 -    "sets a new password",
 -    "set a new password",
 -    "setting a new password",
  ];
- 
- /// Whether `text` names an effect beside an open redirect that is worse than the redirect.
+@@ -803,3 +799,3 @@
+ pub(super) fn mentions_worse_effect_than_a_redirect(text: &str) -> bool {
+-    names_an_effect_worse_than_a_redirect(text) || asserted_words::takes_over_an_account(text)
++    names_an_effect_worse_than_a_redirect(text)
+ }
+@@ -1330,8 +1326,3 @@
+     // finding that names a second, worse effect beside the redirect.
+-    // A redirect that itself takes over an account hands over what a sign-in gives, so it is at least
+-    // high. One that names a secret keeps a high rating.
+-    let hands_a_secret_over = mentions_redirect_chained_to_credential_capture(&text)
+-        || (asserted_words::names_a_secret(&text)
+-            && severity_rank(&f.severity) > severity_rank("medium"));
+-    let redirect_target = if hands_a_secret_over || asserted_words::takes_over_an_account(&text) {
++    let redirect_target = if mentions_redirect_chained_to_credential_capture(&text) {
+         "high"
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index f30bd0efb..6a50679e0 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1161,42 +1161,6 @@ fn severity_ceiling_open_redirect_takes_nothing_from_a_worse_effect() {
-     }
- }
- 
+@@ -1223,100 +1223,2 @@
+             }
+-        }
+-    }
+-}
+-
 -/// Taking over an account is worse than being sent on, so a finding that names it beside a redirect
--/// keeps its severity, and a mild rating is still lifted to that of the redirect.
+-/// keeps its severity. It is at least high, because the redirect then hands over what a sign-in gives.
 -#[test]
 -fn severity_ceiling_open_redirect_takes_nothing_from_a_taken_over_account() {
--    for effect in [
--        "Anybody can set a new password for any member.",
--        "A stranger takes over the account of any user.",
--        "The same request sets a new password without the old one.",
--        "With the code a stranger can take over the account.",
--        "Taking over another user's account needs one more click.",
+-    for (effect, at_least) in [
+-        ("A stranger takes over the account of any user.", "high"),
+-        (
+-            "With the code a stranger can take over the account.",
+-            "high",
+-        ),
+-        (
+-            "Taking over another user's account needs one more click.",
+-            "high",
+-        ),
+-        (
+-            "Phishing is easy. The reset page also takes over the account of a member.",
+-            "high",
+-        ),
+-        ("Phishing isn't needed to take over the account.", "high"),
+-        (
+-            "A phishing link sends the reset token to a stranger, who takes over the account.",
+-            "high",
+-        ),
+-        (
+-            "It helps phishing, and the reset route takes over the account.",
+-            "high",
+-        ),
+-        // A new password is named beside many redirects, so this one only keeps the rating.
+-        ("Anybody can set a new password for any member.", "medium"),
+-        (
+-            "The same request sets a new password without the old one.",
+-            "medium",
+-        ),
 -    ] {
 -        let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
 -        for (rated, expect) in [
 -            ("critical", "critical"),
 -            ("high", "high"),
--            ("medium", "medium"),
--            ("low", "medium"),
+-            ("medium", at_least),
+-            ("low", at_least),
 -        ] {
 -            let f = finding_with_detail("AI-REDIRECT-AND-ACCOUNT-1", rated, &text);
 -            let out = apply_severity_ceiling_rule(f);
@@ -68,6 +91,39 @@ index f30bd0efb..6a50679e0 100644
 -    assert_eq!(out.severity, "medium");
 -}
 -
- /// OVER-RATING GUARD: a privileged/role check enforced only client-side (the observed
- /// inflation failure) must cap at High, not stay Critical.
- #[test]
+-/// A plain redirect helps phishing, and a finding often says where that can end. The visitor has to type
+-/// the password first, so it stays a plain redirect.
+-#[test]
+-fn severity_ceiling_open_redirect_that_only_helps_phishing_stays_medium() {
+-    for effect in [
+-        "Attackers can use it for phishing to take over an account.",
+-        "It helps a phishing page to take over the account.",
+-        "An attacker can take over an account by phishing.",
+-        "A fake sign-in page behind it can take over another user's account.",
+-    ] {
+-        let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
+-        for rated in ["critical", "high", "medium", "low"] {
+-            let f = finding_with_detail("AI-REDIRECT-AND-PHISHING-1", rated, &text);
+-            let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+-            assert_eq!(out.severity, "medium", "{rated}: {effect}");
+-        }
+-    }
+-}
+-
+-/// A secret that goes along keeps a redirect's high rating, also without a verb for stealing it.
+-#[test]
+-fn severity_ceiling_open_redirect_keeps_high_for_a_secret() {
+-    for (more, high) in [
+-        ("It appends the sign-in code.", "high"),
+-        ("The login ticket stands in the address.", "high"),
+-        ("The one-time password goes along.", "high"),
+-        ("It goes to `${next}?code=${code}`.", "high"),
+-        ("It is used after the password page.", "medium"),
+-        ("`return redirect(next, code=302)`", "medium"),
+-    ] {
+-        let text = format!("{OPEN_REDIRECT_TEXT} {more}");
+-        for (rated, expect) in [("critical", high), ("high", high), ("medium", "medium")] {
+-            let f = finding_with_detail("AI-REDIRECT-AND-SECRET-1", rated, &text);
+-            let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
+-            assert_eq!(out.severity, expect, "{rated}: {more}");
+         }

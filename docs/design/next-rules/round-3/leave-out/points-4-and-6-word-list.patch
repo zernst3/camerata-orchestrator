@@ -1,39 +1,13 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -1003,93 +1003,6 @@
+@@ -1004,40 +1004,2 @@
      f.calibration_rationale = Some(rationale.to_string());
- }
- 
--/// Words that speak for more than a plain redirect: a sign-in code, a token or another secret goes
--/// along, the target runs as script, or the fault is none and only names a redirect. A space stands
--/// for a hyphen too. They count inside other words (`id_token`): one word too many leaves the
--/// severity too high and not too low.
+-}
+-
+-/// Words that speak for more than a plain redirect, beside those for a secret: the target runs as
+-/// script, or the fault is none and only names a redirect. A space stands for a hyphen too.
 -const MORE_THAN_A_PLAIN_REDIRECT: &[&str] = &[
--    "token",
--    "jwt",
--    "cookie",
--    "secret",
--    "ticket",
--    "credential",
--    "session id",
--    "`code`",
--    "code parameter",
--    "sign in code",
--    "signin code",
--    "login code",
--    "log in code",
--    "authorization code",
--    "authorisation code",
--    "auth code",
--    "one time code",
--    "verification code",
--    "passcode",
--    "magic link",
--    "sign in link",
--    "login link",
--    "reset link",
--    "invitation link",
 -    "window.location",
 -    "window.open",
 -    "document.location",
@@ -53,45 +27,18 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -    "redirect to the login",
 -];
 -
--/// The short ones of these words count only where a word starts, because they stand inside others too
--/// ("footpath").
--const MORE_THAN_A_PLAIN_REDIRECT_SHORT: &[&str] = &["otp", "saml", "nonce"];
--
--/// Whether `text` says more than that a visitor is sent on: one of the words above, a credential or
+-/// Whether `text` says more than that a visitor is sent on: one of the words above, a secret or
 -/// personal data, a write, a full compromise or an effect of its own such as script.
 -fn speaks_for_more_than_a_redirect(text: &str) -> bool {
 -    let spaced = text.replace('-', " ");
--    let starts_a_word = |w: &str| {
--        spaced
--            .match_indices(w)
--            .any(|(i, _)| !spaced[..i].ends_with(char::is_alphabetic))
--    };
 -    MORE_THAN_A_PLAIN_REDIRECT
 -        .iter()
 -        .any(|w| spaced.contains(w))
--        || MORE_THAN_A_PLAIN_REDIRECT_SHORT
--            .iter()
--            .any(|w| starts_a_word(w))
--        || sets_a_code(text)
+-        || asserted_words::names_a_secret(text)
 -        || mentions_escalating_data_class(text)
--        || mentions_worse_effect_than_a_redirect(text)
--        || FULL_COMPROMISE_PHRASES
+-        || names_an_effect_worse_than_a_redirect(text)
+-        || asserted_words::takes_over_an_account(text)
+-        || FINDER_WRITE_OR_PERSONAL_DATA_PHRASES
 -            .iter()
--            .chain(FINDER_WRITE_OR_PERSONAL_DATA_PHRASES)
 -            .any(|p| contains_phrase_as_word(text, p))
--}
--
--/// Whether `text` holds `code=` as a parameter. The status of the answer is none
--/// (`status_code=302`, `redirect(to, code=302)`).
--fn sets_a_code(text: &str) -> bool {
--    text.match_indices("code=").any(|(i, found)| {
--        let value = &text[i + found.len()..];
--        let digits = value.chars().take_while(char::is_ascii_digit).count();
--        let is_a_status = value.starts_with('3') && digits == 3;
--        !is_a_status && !text[..i].ends_with("status_")
--    })
--}
--
- pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
-     // W31 — checked FIRST, and cap-only.
-     //
+ }
