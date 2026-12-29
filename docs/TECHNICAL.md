@@ -10964,7 +10964,9 @@ Two things are not the estimate and keep their own arithmetic. What a run has sp
 recorded tokens at list prices (`usage_cost_usd`). The words under that figure on the Inspection screen
 come from `ui_core::scan::actual_cost`: it reads from the run's stage telemetry which backend each call
 ran on (`CLI_MODEL_MARK`) and whether rows were batched (`MODE_BATCH`), never from the project's setting,
-so only a run on the API is called billed and only a real-time API run says 1.25x for a cache write. And before the group review starts, a run under a
+so only a run on the API is called billed and only a real-time API run says 1.25x for a cache write. A
+run through Claude Code (`RanOn::ClaudeCode`) is called neither billed nor free, because the app does not
+know how that program is signed in. And before the group review starts, a run under a
 limit asks what that one stage may cost on the backend in use (`group_review_estimate`), with what the
 CLI adds to each call.
 
