@@ -107,3 +107,65 @@ words, what a small test of the same cause may lack:
 4. **4, a list of objects with a map.** The name and the schema stand **one level down** in the object, beside
    the code, and the model gets only that inner part. Before the code runs, the name and the arguments also go to a
    `yield` and to a function that asks a person for consent.
+
+### Stored data at `6a190bbb5909a0717c35eeba784ead1de8ef0e25`
+
+A look without a marker, so no verdict. Tools have not changed: 5 of 24 for certain, 75 "can't tell".
+
+| Stored data, first set | Start | This look |
+|---|---|---|
+| Planted, reported for certain | 0 of 6 | 2 of 6 |
+| Only in a note | 4 | 4 |
+| Passed over | 2 | 0 |
+| Correct look-alikes reported | 0 of 6 | 0 of 6 |
+| False reports on the unchanged apps | 0 | 0 |
+
+What stands inside a value is compared now, and the two faults of that kind are certain. A second set of four apps says
+that this is not yet enough: 0 of 8 for certain, 4 of them without a word. The causes, each with the smallest code that shows it:
+
+**Correct code that is reported for certain.** Small made-up apps, six of twelve:
+
+1. **Two keys that only share a file.** One is only read, the other only written, and nothing else holds them together:
+
+   ```ts
+   if (localStorage.getItem('debug') === '1') ...            // a developer sets it by hand
+   localStorage.setItem('last_visit', String(Date.now()));   // another program reads it
+   ```
+
+   The same with a sign-in token that another page of the same address writes. The place alone is no proof. It belongs to
+   what a person decides, or stays a note.
+2. **An old field beside a field that nothing reads.** The value is `{ version: 2, items }` or `{ theme, savedAt }`, and the
+   reader still takes over `coupon` or `colour` from values that an older version saved (`p.coupon ?? null`, or
+   `if (old) return old`). Without `version` the check rightly says "worth knowing". The one unread field makes it a certain
+   fault with a wrong partner. A date and a version number that nobody reads are the usual case. "The code does without it"
+   should count here too, unless the two names are alike. The same for texts: `getItem('mode') === 'night'`, where only an
+   older version wrote `night`.
+
+**Faults that are passed over, or where the run says too much.**
+
+3. **`.svelte` and `.vue` files are not read, and nothing says so.** An app with nothing but such files gives "0 keys" and no
+   line about it. This breaks point 4 of the page. The script part can be read like any other file, and until then the
+   coverage line has to name them.
+4. **The key comes from a function with a parameter, and the app calls it.** Then the fields are no longer
+   compared, and the run doesn't mention it. If only the reader is called with a plain text, that key counts as "with both ends" too:
+
+   ```ts
+   const key = (s: string) => `ui.${s}`;                      // load(s) and save(s, a) both use key(s)
+   // in this file or another: load("a"), save(user.id, 1)
+   ```
+
+   Without the call the same fault is certain. Two of the eight.
+5. **A key with a gap takes in every key with the same beginning.** The app keeps `'quiz_' + subject`. A key
+   `quiz_side_collapsed` that is written and a key `quiz_collapsed` that is read then both count as "with both ends". The
+   exact key should win, and what only fits a gap should be "can't tell", with that reason.
+6. **One unreadable file anywhere takes away every certain report on a key.** Three of the apps have such a file: a
+   source file with a single zero character inside a text (valid code), or a large file that is no code. The zero character
+   needs no stop, and a file without any code can't hide a key. After taking out that one character the planted
+   fault in that app was certain.
+7. **Two keys alike in all but one word, where the shared words stand in many keys** (`app.lang` and `app.language`, or
+   one word more at the end). They stay two notes. When each of the two lacks exactly the other end and no third key fits, the common
+   beginning should not count against them.
+
+**Smaller:** a lone `&` in the text of a page (`<h2>Notes & tasks</h2>`) and `import('./x').T['id']` in a type make the reader
+call the file partly unreadable. Both are valid. 14 of 84 apps with pages have the first one, one of them in 50 files. The
+certain reports survive it, but the coverage line fills up with files that were read well.
