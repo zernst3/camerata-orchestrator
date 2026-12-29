@@ -9,6 +9,7 @@ use camerata_api_types::app_database::{
 use super::fills::Filling;
 use super::statement::{NewColumn, NewFunction, NewKey, Part};
 use super::triggers::{Take, Triggers};
+use super::unique::Unique;
 
 /// A function, with the types that tell it from the others of its name and what it does.
 struct Made {
@@ -42,6 +43,7 @@ pub(super) struct State {
     may_be_gone: Vec<Removed>,
     not_read: Vec<NotRead>,
     pub(super) triggers: Triggers,
+    pub(super) unique: Unique,
     types_with_default: BTreeSet<String>,
     /// Whether the files run in the order they are read.
     pub(super) order_is_clear: bool,
@@ -55,6 +57,7 @@ pub(super) type LineOf<'a> = dyn FnMut(&str) -> Place + 'a;
 impl State {
     pub(super) fn into_schema(mut self, database: String) -> Schema {
         self.fill_rows();
+        self.unique.mark(&mut self.tables);
         Schema {
             database,
             tables: self.tables.into_values().collect(),
@@ -168,26 +171,40 @@ impl State {
                 Part::Required { column, there } => {
                     let is_sure = sure == Sure::Yes;
                     self.on_column(name, &column, |c| {
+                        c.may_be_required |= !is_sure && (there || c.required);
                         c.required = there && (c.required || is_sure)
                     });
                 }
-                Part::Unique(columns) => {
-                    if let [only] = columns.as_slice() {
-                        self.on_column(name, only, |c| c.unique = true);
-                    }
+                Part::Again(new) => {
+                    self.on_column(name, &new.name, |c| {
+                        c.required = new.required;
+                        c.default = new.default;
+                    });
                 }
-                Part::Primary(columns) => {
+                // The names are the ones that PostgreSQL gives a rule without one.
+                Part::Unique {
+                    name: rule,
+                    columns,
+                } => {
+                    let given = || format!("{}_{}_key", name.name, columns.join("_"));
+                    let rule = rule.unwrap_or_else(given);
+                    self.unique.add(name, Some(rule), columns);
+                }
+                Part::Primary {
+                    name: rule,
+                    columns,
+                } => {
                     for column in &columns {
-                        self.on_column(name, column, |c| {
-                            c.required = true;
-                            c.unique |= columns.len() == 1;
-                        });
+                        self.on_column(name, column, |c| c.required = true);
                     }
+                    let rule = rule.unwrap_or_else(|| format!("{}_pkey", name.name));
+                    self.unique.add(name, Some(rule), columns);
                 }
                 Part::ForeignKey(key) => self.add_key(name, key, place),
                 Part::DropRule(rule) if sure == Sure::Yes => {
                     let keys = &mut self.table(name, place).foreign_keys;
                     keys.retain(|k| k.name.as_deref() != Some(&*rule));
+                    self.unique.drop_rule(name, &rule);
                 }
                 Part::DropRule(_) => {}
                 Part::RenameRule { from, to } => {
@@ -203,6 +220,7 @@ impl State {
                         keys.retain(|k| k.name.as_deref() != Some(&*from));
                     }
                     keys.extend(new);
+                    self.unique.rename(&from, &to);
                 }
                 Part::Switched {
                     trigger,
@@ -242,11 +260,19 @@ impl State {
         }
         let at = line_of(&new.name);
         self.is_back(table, Some(&new.name), &at);
+        if new.unique {
+            let rule = match new.is_key {
+                true => format!("{}_pkey", table.name),
+                false => format!("{}_{}_key", table.name, new.name),
+            };
+            self.unique.add(table, Some(rule), vec![new.name.clone()]);
+        }
         let of_type = new.of_type.as_ref();
         let default = new.default || of_type.is_some_and(|t| self.types_with_default.contains(t));
         let columns = &mut self.table(table, place).columns;
         if let Some(known) = columns.iter_mut().find(|c| c.name == new.name) {
             // Either of the two may be the one that ran.
+            known.may_be_required |= known.required || new.required;
             known.required &= new.required;
             known.default |= default;
         } else {
@@ -256,7 +282,8 @@ impl State {
                 required: new.required,
                 default,
                 may_be_filled: None,
-                unique: new.unique,
+                may_be_required: false,
+                unique: false,
             });
         }
     }
@@ -289,6 +316,9 @@ impl State {
                 renamed_to: to,
                 place,
             });
+        }
+        if to.is_none() {
+            self.unique.drop_column(table, column);
         }
         let Some(found) = self.tables.get_mut(table) else {
             return;
@@ -323,6 +353,7 @@ impl State {
             required: false,
             default: false,
             may_be_filled: None,
+            may_be_required: false,
             unique: false,
         });
         new.name.clone_from(&to);
@@ -340,6 +371,7 @@ impl State {
             })
             .collect();
         self.is_back(table, Some(&to), &at);
+        self.unique.rename_column(table, from, &to);
         self.drop_column(table, from, Some(to.clone()), at, sure);
         let found = self.table(table, place);
         if found.columns.iter().all(|c| c.name != to) {
@@ -443,6 +475,7 @@ impl State {
         if sure == Sure::No {
             return self.may_go(name.clone(), None, place.clone());
         }
+        self.unique.drop_table(name);
         let table = self.tables.remove(name).is_some();
         let view = self.views.remove(name).is_some();
         if table || view {
@@ -481,6 +514,7 @@ impl State {
             return;
         }
         self.triggers.table_renamed(from, to, sure);
+        self.unique.rename_table(from, to);
         if sure == Sure::Yes {
             self.tables.remove(from);
             self.views.remove(from);

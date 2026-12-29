@@ -2,6 +2,7 @@
 
 mod function;
 mod harmless;
+mod indexes;
 mod triggers;
 
 use camerata_api_types::app_database::{Argument, Name};
@@ -71,6 +72,17 @@ pub(super) enum Change {
         from: String,
         to: String,
     },
+    /// An index that keeps values from standing twice, with the columns of each rule it stands for.
+    UniqueIndex {
+        name: Option<String>,
+        table: Name,
+        rules: Vec<Vec<String>>,
+    },
+    DropIndexes(Vec<String>),
+    RenameIndex {
+        from: String,
+        to: String,
+    },
     /// A type with a value of its own for a column that gets none.
     TypeWithDefault(String),
     /// Nothing that a query asks for.
@@ -98,8 +110,16 @@ pub(super) enum Part {
         column: String,
         there: bool,
     },
-    Unique(Vec<String>),
-    Primary(Vec<String>),
+    Unique {
+        name: Option<String>,
+        columns: Vec<String>,
+    },
+    Primary {
+        name: Option<String>,
+        columns: Vec<String>,
+    },
+    /// The column gets this type and these rules, and loses the ones it had (MySQL).
+    Again(NewColumn),
     ForeignKey(NewKey),
     /// A rule with this name goes. It may be a foreign key.
     DropRule(String),
@@ -123,6 +143,8 @@ pub(super) struct NewColumn {
     pub(super) required: bool,
     pub(super) default: bool,
     pub(super) unique: bool,
+    /// It is the primary key.
+    pub(super) is_key: bool,
     pub(super) key: Option<NewKey>,
 }
 
@@ -244,6 +266,9 @@ impl Statement<'_> {
             let makes = at.rest().iter().any(|s| is_word(s, "create"));
             return (!makes).then_some(Change::Nothing);
         }
+        if let Some(index) = self.unique_index(at) {
+            return Some(index);
+        }
         let is_harmless = at.take_one_of(&["unique", "constraint"]) || {
             at.take(&["local"]);
             at.take_one_of(HARMLESS_KINDS)
@@ -302,7 +327,8 @@ impl Statement<'_> {
         // `UNIQUE USING INDEX x` names no column, and nothing is lost with it.
         let of = |at: &mut Cursor<'_>| columns(at).unwrap_or_default();
         if at.take(&["primary", "key"]) {
-            return Some(Some(vec![Part::Primary(of(&mut at))]));
+            let columns = of(&mut at);
+            return Some(Some(vec![Part::Primary { name, columns }]));
         }
         if at.take(&["foreign", "key"]) {
             let columns = columns(&mut at)?;
@@ -317,7 +343,13 @@ impl Statement<'_> {
         if at.take(&["unique"]) {
             at.take(&["nulls", "not", "distinct"]);
             at.take(&["nulls", "distinct"]);
-            return Some(Some(vec![Part::Unique(of(&mut at))]));
+            // `UNIQUE INDEX orders_no (no)` in MySQL.
+            let name = indexes::name_before_columns(&mut at).or(name);
+            let columns = of(&mut at);
+            return Some(Some(vec![Part::Unique { name, columns }]));
+        }
+        if indexes::is_plain_index(at) {
+            return Some(Some(Vec::new()));
         }
         // `exclude` is also a name: `exclude boolean`.
         let mut ahead = at;
@@ -338,6 +370,7 @@ impl Statement<'_> {
             required: false,
             default: false,
             unique: false,
+            is_key: false,
             key: None,
         };
         // A table made of a type or a query may list names alone. Any other column has a type.
@@ -355,6 +388,7 @@ impl Statement<'_> {
             } else if at.take(&["primary", "key"]) {
                 column.required = true;
                 column.unique = true;
+                column.is_key = true;
             } else if at.take(&["unique"]) {
                 column.unique = true;
             } else if at.take(&["constraint"]) {
@@ -410,6 +444,9 @@ impl Statement<'_> {
                 to,
             }));
         }
+        if let Some(change) = indexes::renamed(at) {
+            return Some(change);
+        }
         let is_harmless = at.take(&["extension"]) || at.take_one_of(HARMLESS_KINDS);
         is_harmless.then_some(Change::Nothing)
     }
@@ -442,9 +479,13 @@ impl Statement<'_> {
             return Some(vec![Part::Column(self.column(at)?)]);
         }
         if at.take(&["drop"]) {
-            if at.take(&["constraint"]) {
+            let is_rule = at.take(&["constraint"]) || indexes::drops_a_rule(&mut at);
+            if is_rule {
                 at.take(&["if", "exists"]);
                 return Some(vec![Part::DropRule(at.name()?)]);
+            }
+            if at.take(&["primary", "key"]) {
+                return none;
             }
             at.take(&["column"]);
             at.take(&["if", "exists"]);
@@ -474,8 +515,23 @@ impl Statement<'_> {
                 },
             );
         }
+        if at.take(&["modify"]) {
+            at.take(&["column"]);
+            return Some(vec![Part::Again(self.column(at)?)]);
+        }
+        if at.take(&["change"]) {
+            at.take(&["column"]);
+            let from = at.name()?;
+            let new = self.column(at)?;
+            let to = new.name.clone();
+            let again = Part::Again(new);
+            return Some(match from == to {
+                true => vec![again],
+                false => vec![Part::RenameColumn { from, to }, again],
+            });
+        }
         if at.take(&["rename"]) {
-            let is_rule = at.take(&["constraint"]);
+            let is_rule = at.take_one_of(&["constraint", "index", "key"]);
             at.take(&["column"]);
             let from = at.name()?;
             if !at.take(&["to"]) {
@@ -531,6 +587,9 @@ impl Statement<'_> {
         if at.take(&["trigger"]) {
             let (name, table) = self.trigger_of(&mut at)?;
             return Some(Change::DropTrigger { name, table });
+        }
+        if at.take(&["index"]) {
+            return Some(indexes::dropped(at));
         }
         // What an extension or a type made may go with it, and nothing new comes.
         Some(Change::Nothing)

@@ -11,7 +11,7 @@ pub(super) enum Token {
     /// A name or a word of the language without quotes, in lower case as PostgreSQL reads it. A
     /// number too.
     Word(String),
-    /// A name in double quotes, which keeps its case.
+    /// A name in double quotes, or in the backticks of MySQL and SQLite, which keeps its case.
     Quoted(String),
     /// A text, with its quotes.
     Text,
@@ -41,6 +41,9 @@ pub(super) fn tokens(text: &str) -> Vec<Spanned> {
             } else {
                 Token::Text
             }
+        } else if let Some(inside) = in_backticks(&text[at..]) {
+            at += inside.len() + 2;
+            Token::Quoted(inside.to_string())
         } else if c.is_alphanumeric() || c == '_' {
             let is_part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
             let rest = &text[at..];
@@ -66,6 +69,11 @@ pub(super) fn tokens(text: &str) -> Vec<Spanned> {
         });
     }
     out
+}
+
+fn in_backticks(text: &str) -> Option<&str> {
+    let (inside, _) = text.strip_prefix('`')?.split_once('`')?;
+    Some(inside)
 }
 
 /// A place in a list of tokens.

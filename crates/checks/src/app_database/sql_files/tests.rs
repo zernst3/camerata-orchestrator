@@ -3,6 +3,7 @@ use camerata_api_types::app_database::{Function, Table};
 use super::*;
 
 mod doubt;
+mod rules;
 mod statements;
 
 const DIR: &str = "supabase/migrations/";

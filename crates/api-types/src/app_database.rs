@@ -240,6 +240,9 @@ pub struct Column {
     /// Why something in the database may fill it, when that was not read in full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may_be_filled: Option<String>,
+    /// It accepts an empty value by the files that surely run, and by another one it may not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_be_required: bool,
     /// Alone, not together with others.
     pub unique: bool,
 }

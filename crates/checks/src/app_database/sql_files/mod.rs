@@ -18,6 +18,7 @@ mod state;
 mod statement;
 mod tokens;
 mod triggers;
+mod unique;
 
 #[cfg(test)]
 mod tests;
@@ -246,6 +247,16 @@ impl One<'_> {
             Change::RenameTrigger { table, from, to } => {
                 state.triggers.rename(&table, (&from, to), place, self.sure);
             }
+            Change::UniqueIndex { name, table, rules } => {
+                for columns in rules {
+                    state.unique.add(&table, name.clone(), columns);
+                }
+            }
+            Change::DropIndexes(names) if is_sure => {
+                names.iter().for_each(|name| state.unique.drop_index(name));
+            }
+            Change::DropIndexes(_) => {}
+            Change::RenameIndex { from, to } => state.unique.rename(&from, &to),
             Change::TypeWithDefault(name) => state.type_with_default(name),
             Change::Runs(names) => self.runs(state, &names),
             Change::RunsOnEach(name) => self.runs(state, &[name]),

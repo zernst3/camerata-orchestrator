@@ -30,6 +30,7 @@ fn a_repository_comes_back_as_it_was_saved() {
                 required: true,
                 default: false,
                 may_be_filled: None,
+                may_be_required: false,
                 unique: true,
             }],
             foreign_keys: vec![ForeignKey {
