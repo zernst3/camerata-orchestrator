@@ -1,4 +1,5 @@
 #!/bin/bash
+# script-test-runner: macos
 # Shell test for scripts/cargo-sweep-weekly.sh with a fake cargo-sweep on PATH that records its
 # arguments (the real one never runs). The fake emulates --recursive by recording every project
 # dir under the given root, so the OLD unguarded command form can be shown red against it.

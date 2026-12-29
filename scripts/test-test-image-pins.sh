@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test of the test image's pins (#1105): reads ci/test-image/ and the install scripts and
 # fails when something that decides a pixel or a click is left floating. It builds nothing and
 # needs no docker. What it checks:

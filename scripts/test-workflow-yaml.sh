@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Every .github/workflows/*.yml must parse as YAML. GitHub reads a file that does not parse as a run
 # with ZERO jobs ("This run likely failed because of a workflow file issue"), so a push that broke
 # one would fail its checks in a way no job log explains (#1448: an unquoted `run: echo "a: b"` is a

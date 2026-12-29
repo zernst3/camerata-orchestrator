@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for scripts/in-test-image.sh (#1105). `docker` is stubbed on PATH and the script is
 # copied into a temp repo, so no image is built and nothing leaves the machine. It proves:
 #   - the image tag is the hash of every file the image is built from (one byte changes the tag);

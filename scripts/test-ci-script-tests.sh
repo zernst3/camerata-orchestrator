@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Shell test for scripts/ci-script-tests.sh (#1022), the runner behind the "Script tests" CI job.
+# script-test-runner: linux
+# Shell test for scripts/ci-script-tests.sh (#1022), the runner behind the "Script tests" CI jobs.
 # Each case builds a throwaway folder of stand-in script tests and points the runner at it, so
 # the real scripts/test-*.sh are never run from here (and this test does not run itself).
 #
@@ -20,20 +21,26 @@ fail() {
   failures=$((failures + 1))
 }
 
-# stand <dir> <file name> <exit status>: a stand-in test that records that it ran, then exits.
+# stand <dir> <file name> <exit status> [runner]: a stand-in test that declares its runner
+# (linux unless a fourth argument says otherwise), records that it ran, then exits.
 stand() {
-  printf '#!/usr/bin/env bash\necho "ran %s" >> "%s/ran"\necho "output of %s"\nexit %s\n' \
-    "$2" "$1" "$2" "$3" > "$1/$2"
+  printf '#!/usr/bin/env bash\n# script-test-runner: %s\necho "ran %s" >> "%s/ran"\necho "output of %s"\nexit %s\n' \
+    "${4:-linux}" "$2" "$1" "$2" "$3" > "$1/$2"
   chmod +x "$1/$2"
 }
 
-# run <scenario> <dir> [env assignments...]: the runner against <dir>, stdin closed.
+# run <scenario> <dir> [env assignments...]: the runner (as the linux runner) against <dir>,
+# stdin closed. RUNNER_KIND overrides the kind; "none" passes no --runner at all.
 run() {
   scenario="$1"
   local dir="$2"
   shift 2
   rm -f "$dir/ran"
-  env "$@" bash "$RUNNER" "$dir" > "$T/out" 2>&1 < /dev/null
+  if [ "${RUNNER_KIND:-linux}" = none ]; then
+    env "$@" bash "$RUNNER" "$dir" > "$T/out" 2>&1 < /dev/null
+  else
+    env "$@" bash "$RUNNER" --runner "${RUNNER_KIND:-linux}" "$dir" > "$T/out" 2>&1 < /dev/null
+  fi
   status=$?
 }
 ran() { if [ -f "$1/ran" ]; then grep -cxF "ran $2" "$1/ran" || true; else echo 0; fi; }
@@ -93,11 +100,11 @@ mkdir -p "$T/odd"
 stand "$T/odd" test-plain.sh 0
 chmod -x "$T/odd/test-plain.sh"
 stand "$T/odd" "test-sp ace.sh" 0
-printf '#!/usr/bin/env bash\necho "ran test-stdin.sh" >> "%s/ran"\nread -r line || true\necho "read [${line:-}]" >> "%s/ran"\nexit 0\n' \
+printf '#!/usr/bin/env bash\n# script-test-runner: linux\necho "ran test-stdin.sh" >> "%s/ran"\nread -r line || true\necho "read [${line:-}]" >> "%s/ran"\nexit 0\n' \
   "$T/odd" "$T/odd" > "$T/odd/test-stdin.sh"
 scenario=odd-files
 rm -f "$T/odd/ran"
-echo "from the terminal" | GITHUB_ACTIONS= bash "$RUNNER" "$T/odd" > "$T/out" 2>&1
+echo "from the terminal" | GITHUB_ACTIONS= bash "$RUNNER" --runner linux "$T/odd" > "$T/out" 2>&1
 status=$?
 [ "$status" -eq 0 ] || fail "exit $status, want 0"
 [ "$(ran "$T/odd" test-plain.sh)" -eq 1 ] || fail "a test without the executable bit did not run"
@@ -108,7 +115,7 @@ grep -qxF "read []" "$T/odd/ran" 2>/dev/null || fail "a test read the runner's s
 # 7. A test that hangs is stopped at the time limit with every process it started, reported as
 #    timed out with the processes it left running, and the tests after it still run.
 mkdir -p "$T/hang"
-printf '#!/usr/bin/env bash\necho "ran test-a-hang.sh" >> "%s/ran"\nsleep 300 &\necho "$!" > "%s/child"\nwait\n' \
+printf '#!/usr/bin/env bash\n# script-test-runner: linux\necho "ran test-a-hang.sh" >> "%s/ran"\nsleep 300 &\necho "$!" > "%s/child"\nwait\n' \
   "$T/hang" "$T/hang" > "$T/hang/test-a-hang.sh"
 stand "$T/hang" test-b-after.sh 0
 run hang "$T/hang" GITHUB_ACTIONS=true CI_SCRIPT_TEST_TIMEOUT_SECS=2
@@ -122,8 +129,106 @@ if [ -s "$T/hang/child" ] && kill -0 "$(cat "$T/hang/child")" 2>/dev/null; then
   kill "$(cat "$T/hang/child")" 2>/dev/null
 fi
 
+# 8. Selection by runner: each runner runs only the tests that declare it, and the other
+#    runner's tests never start.
+mkdir -p "$T/split"
+stand "$T/split" test-l1.sh 0 linux
+stand "$T/split" test-l2.sh 0 linux
+stand "$T/split" test-m1.sh 0 macos
+run select-linux "$T/split" GITHUB_ACTIONS=
+[ "$status" -eq 0 ] || fail "exit $status for the linux selection, want 0"
+[ "$(ran "$T/split" test-l1.sh)" -eq 1 ] || fail "test-l1.sh did not run under --runner linux"
+[ "$(ran "$T/split" test-l2.sh)" -eq 1 ] || fail "test-l2.sh did not run under --runner linux"
+[ "$(ran "$T/split" test-m1.sh)" -eq 0 ] || fail "the macos test test-m1.sh ran under --runner linux"
+grep -q "2 passed, 0 failed" "$T/out" || fail "the linux summary does not read 2 passed, 0 failed"
+RUNNER_KIND=macos run select-macos "$T/split" GITHUB_ACTIONS=
+[ "$status" -eq 0 ] || fail "exit $status for the macos selection, want 0"
+[ "$(ran "$T/split" test-m1.sh)" -eq 1 ] || fail "test-m1.sh did not run under --runner macos"
+[ "$(ran "$T/split" test-l1.sh)" -eq 0 ] || fail "a linux test ran under --runner macos"
+grep -q "1 passed, 0 failed" "$T/out" || fail "the macos summary does not read 1 passed, 0 failed"
+
+# 9. A test with no declaration, or an unknown one, fails the run (a new test must not run
+#    nowhere), and the declared tests still run.
+mkdir -p "$T/undeclared"
+stand "$T/undeclared" test-ok.sh 0 linux
+stand "$T/undeclared" test-mac.sh 0 macos
+printf '#!/usr/bin/env bash\necho "ran test-bare.sh" >> "%s/ran"\nexit 0\n' "$T/undeclared" > "$T/undeclared/test-bare.sh"
+run no-declaration "$T/undeclared" GITHUB_ACTIONS=
+[ "$status" -ne 0 ] || fail "exit 0 although test-bare.sh declares no runner"
+grep -q "test-bare.sh" "$T/out" || fail "the test with no declaration is not named"
+grep -q "script-test-runner" "$T/out" || fail "the failure does not name the missing header"
+[ "$(ran "$T/undeclared" test-ok.sh)" -eq 1 ] || fail "the declared test did not run beside the undeclared one"
+mkdir -p "$T/unknown"
+stand "$T/unknown" test-ok.sh 0 linux
+stand "$T/unknown" test-odd.sh 0 windows
+run unknown-declaration "$T/unknown" GITHUB_ACTIONS=
+[ "$status" -ne 0 ] || fail "exit 0 although test-odd.sh declares an unknown runner"
+grep -q "test-odd.sh" "$T/out" || fail "the test with an unknown runner is not named"
+[ "$(ran "$T/unknown" test-odd.sh)" -eq 0 ] || fail "a test with an unknown runner ran"
+RUNNER_KIND=macos run undeclared-seen-by-macos "$T/undeclared" GITHUB_ACTIONS=
+[ "$status" -ne 0 ] || fail "the macos selection hid the undeclared test-bare.sh"
+grep -q "test-bare.sh" "$T/out" || fail "the macos run does not name the undeclared test-bare.sh"
+grep -q "script-test-runner" "$T/out" || fail "the macos run does not name the missing header"
+[ "$(ran "$T/undeclared" test-mac.sh)" -eq 1 ] || fail "the macos stand-in did not run beside the undeclared test"
+
+# 10. A runner with no tests fails while tests of the other kind exist.
+mkdir -p "$T/onlylinux"
+stand "$T/onlylinux" test-a.sh 0 linux
+RUNNER_KIND=macos run empty-selection "$T/onlylinux" GITHUB_ACTIONS=
+[ "$status" -ne 0 ] || fail "exit 0 for a macos run that selected no tests"
+grep -q "no script tests declare" "$T/out" || fail "the failure does not say no tests declare the runner"
+
+# 11. --runner is required and must be linux or macos.
+RUNNER_KIND=none run no-runner-flag "$T/green" GITHUB_ACTIONS=
+[ "$status" -ne 0 ] || fail "exit 0 without --runner"
+RUNNER_KIND=windows run bad-runner-flag "$T/green" GITHUB_ACTIONS=
+[ "$status" -ne 0 ] || fail "exit 0 for --runner windows"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran although --runner was refused"
+
+# 12. A failure under one runner still runs the rest of that runner's tests.
+mkdir -p "$T/mixed"
+stand "$T/mixed" test-a.sh 0 linux
+stand "$T/mixed" test-b.sh 4 linux
+stand "$T/mixed" test-c.sh 0 linux
+stand "$T/mixed" test-m.sh 0 macos
+run one-fails-selected "$T/mixed" GITHUB_ACTIONS=
+[ "$status" -ne 0 ] || fail "exit 0 although test-b.sh failed"
+for n in test-a.sh test-b.sh test-c.sh; do
+  [ "$(ran "$T/mixed" "$n")" -eq 1 ] || fail "$n did not run once after a failure in the selection"
+done
+grep -q "2 passed, 1 failed" "$T/out" || fail "the summary does not read 2 passed, 1 failed"
+
+# 13. Every argument branch: the --runner=<kind> form works; a trailing --runner with no value,
+#     an unknown flag and a second folder are refused with the usage line, and no test starts.
+runraw() {
+  scenario="$1"
+  shift
+  rm -f "$T/mixed/ran" "$T/green/ran"
+  env GITHUB_ACTIONS= bash "$RUNNER" "$@" > "$T/out" 2>&1 < /dev/null
+  status=$?
+}
+runraw equals-form --runner=linux "$T/green"
+[ "$status" -eq 0 ] || fail "exit $status for --runner=linux, want 0"
+[ "$(ran "$T/green" test-a.sh)" -eq 1 ] || fail "test-a.sh did not run under --runner=linux"
+runraw equals-form-bad --runner=windows "$T/green"
+[ "$status" -ne 0 ] || fail "exit 0 for --runner=windows"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran under --runner=windows"
+runraw runner-no-value "$T/green" --runner
+[ "$status" -ne 0 ] || fail "exit 0 for a trailing --runner with no value"
+grep -q "usage:" "$T/out" || fail "a trailing --runner does not print the usage line"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran after a trailing --runner"
+runraw unknown-flag --runner linux --bogus "$T/green"
+[ "$status" -ne 0 ] || fail "exit 0 for an unknown flag"
+grep -q "usage:" "$T/out" || fail "an unknown flag does not print the usage line"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran after an unknown flag"
+runraw second-folder --runner linux "$T/green" "$T/mixed"
+[ "$status" -ne 0 ] || fail "exit 0 for two folders"
+grep -q "usage:" "$T/out" || fail "a second folder does not print the usage line"
+[ "$(ran "$T/green" test-a.sh)" -eq 0 ] || fail "a test ran although two folders were given"
+[ "$(ran "$T/mixed" test-a.sh)" -eq 0 ] || fail "a test ran in the second folder"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1
 fi
-echo "ok: 7 scenarios"
+echo "ok: 13 scenarios"

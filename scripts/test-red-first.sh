@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for the red-first job's scripts (#1267): scripts/red-first.py (resolve, prepare,
 # overlay, mutate, verdict), scripts/red-first-run.sh and the workflow file's trust rules.
 # Throwaway git repos, a stub `gh` and a stub `cargo` on PATH: nothing is downloaded or built.

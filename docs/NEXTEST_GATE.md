@@ -46,16 +46,20 @@ or filtered out. Only the runner and the scheduling change.
   governs its own code") is green only when every blocking gate is, so a check required under
   that name means what it meant before. It also prints the 30 slowest tests into the job summary.
 - **Script tests.** A second workflow, `.github/workflows/script-tests.yml`, runs the shell tests
-  of the repository's own scripts, every `scripts/test-*.sh`, in its job "Script tests
-  (scripts/test-*.sh)" (#1022). It runs on every pull request into `main` and the integration
+  of the repository's own scripts, every `scripts/test-*.sh`, in two jobs, "Script tests (linux)"
+  and "Script tests (macos)" (#1022). It runs on every pull request into `main` and the integration
   branch and on every push to those two branches. It also takes a manual dispatch, which agent builds
   use to start it on their own branch (#1345); `scripts/test-workflow-dispatch-triggers.sh` keeps that
   trigger on this workflow, `ci.yml` and `ui-checks.yml`. `scripts/ci-script-tests.sh` finds the tests by
   the glob, so a new script test runs with no workflow edit; it runs every test even after one
-  fails, and it fails when any test fails or when the glob finds none. The job runs on macOS,
-  where most of the scripts it tests (the disk guard, the weekly sweep) run, and downloads
-  nothing. It is not one of the jobs `govern` needs, so the required checks are unchanged. Run it
-  locally with `scripts/ci-script-tests.sh`.
+  fails, and it fails when any test fails, when the glob finds none or when a test declares no
+  runner. Each test declares where it runs in a header line (`# script-test-runner: linux` or
+  `macos`) and `scripts/ci-script-tests.sh --runner <kind>` runs those tests. The Linux CI
+  scripts' tests stub their tools and run on ubuntu-latest; only the owner's Mac tooling (disk
+  guard, weekly sweep and installer, kept scan build) runs on macOS, whose runners GitHub
+  often drops under load. The jobs download nothing. They are not among the jobs `govern`
+  needs, so the required checks are unchanged. Run it locally with
+  `scripts/ci-script-tests.sh --runner linux` or `--runner macos`.
 - **Timings.** `scripts/nextest-slowest.sh` ranks the tests in one or more JUnit files. Download
   the `junit-*` artifacts of a run (partitions and the two long tests) and point it at the folder:
   `scripts/nextest-slowest.sh -n 30 path/to/artifacts`.
@@ -191,8 +195,8 @@ libgtk-3-dev` shows a candidate). When it is not, it updates again, up to three 
 10 seconds apart, and then fails with a message that names the runner fault. A failed install
 gets one more try after a fresh update. Nothing is skipped: the install always runs, and the
 job fails when it cannot. `scripts/test-ci-apt-deps.sh` tests each path with `sudo`, `apt-get`
-and `apt-cache` stubbed on `PATH` (no network, nothing installed); the "Script tests" job
-runs it with the other script tests.
+and `apt-cache` stubbed on `PATH` (no network, nothing installed); the "Script tests (linux)"
+job runs it with the other Linux script tests.
 
 ## Measured (Linux, 4 cores, same commit, binaries already built)
 

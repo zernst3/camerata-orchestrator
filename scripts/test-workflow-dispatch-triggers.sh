@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Agent builds start CI, the UI checks, the script tests and the Red first check with
 # `gh workflow run <file> --ref <ref>` (#1345, #1395). GitHub runs the copy of the workflow on that
 # ref, and a ref whose copy has no `workflow_dispatch:` trigger refuses the dispatch. CI, the UI

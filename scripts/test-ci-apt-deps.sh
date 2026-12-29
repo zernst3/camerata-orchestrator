@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for scripts/ci-apt-deps.sh (#989). Stubs `sudo`, `apt-get` and `apt-cache` on PATH,
 # so nothing is installed and no network is used, and runs the script against a broken runner in
 # each way the retry must handle. The stub `apt-get update` lists the Ubuntu archive only from

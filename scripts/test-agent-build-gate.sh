@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for agent-build-gate.sh: wrong author, missing label, wrong actor, a pull request,
 # a closed issue, bad inputs and the all-good case. `gh` is stubbed on PATH: it prints the issue
 # JSON named by $STUB_ISSUE_JSON and records that it was only asked for the issue itself, never

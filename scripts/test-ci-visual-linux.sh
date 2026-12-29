@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-test-runner: linux
 # Shell test for scripts/ci-visual-linux.sh (#1105). The approve and check commands are stubbed
 # through CI_VISUAL_APPROVE and CI_VISUAL_CHECK, so no Chrome runs. It proves the script gives
 # both of them the Linux baseline folder (never the committed macOS set), approves before it
