@@ -33,6 +33,15 @@ struct Task<'t> {
     body: Body,
 }
 
+/// What the class of a task makes of the values it is started with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Values {
+    Same,
+    /// It isn't shown.
+    NotShown,
+    Changed,
+}
+
 /// Whether the text of a file has to do with Celery.
 pub(super) fn is_named_in(text: &str) -> bool {
     text.contains("celery") || text.contains("Celery")
@@ -88,6 +97,7 @@ impl<'t> Walk<'t> {
     // ── tasks ────────────────────────────────────────────────────────────────
 
     fn all_tasks(&self) -> Vec<Task<'t>> {
+        let is_every_changed = self.changes_every_task();
         let mut found = Vec::new();
         for (at, file) in self.files.iter().enumerate() {
             let whole = file.nodes.iter();
@@ -104,7 +114,7 @@ impl<'t> Walk<'t> {
                     .collect();
                 let of = decorators.iter().find(|d| self.makes_a_task(at, **d));
                 if let Some(of) = of {
-                    found.push(self.task(at, function, *of, &decorators));
+                    found.push(self.task(at, function, *of, &decorators, is_every_changed));
                 }
             }
         }
@@ -184,6 +194,7 @@ impl<'t> Walk<'t> {
         function: Node<'t>,
         of: Node<'t>,
         decorators: &[Node<'t>],
+        is_every_changed: bool,
     ) -> Task<'t> {
         let file = &self.files[at];
         let options = Arguments::of(file, of);
@@ -212,10 +223,11 @@ impl<'t> Walk<'t> {
             .and_then(|first| file.name_of_parameter(first));
         let skip = usize::from(is_bound && first != Some("self"));
         let mut of_base = HashSet::new();
+        let mut values = Values::Same;
         if let Some(base) = option("base") {
-            self.texts_of_class(at, base, &mut of_base, MAX_HOPS);
+            values = self.texts_of_class(at, base, &mut of_base, MAX_HOPS);
         }
-        let body = match is_ours {
+        let body = match is_ours || values != Values::Same || is_every_changed {
             true => Body::NotShown,
             false => self.taken(at, function, skip),
         };
@@ -228,11 +240,49 @@ impl<'t> Walk<'t> {
         }
     }
 
-    /// The texts in a class of the repository and in those it is based on.
-    fn texts_of_class(&self, at: usize, class: Node<'t>, found: &mut HashSet<String>, left: usize) {
+    /// `app.Task = Own`, `Celery(task_cls=Own)` with a class that changes the values.
+    fn changes_every_task(&self) -> bool {
+        self.files.iter().enumerate().any(|(at, file)| {
+            file.nodes.iter().any(|node| {
+                let field = |name: &str| node.child_by_field_name(name);
+                let class = match node.kind() {
+                    "assignment" => {
+                        let key = field("left").and_then(|l| l.child_by_field_name("attribute"));
+                        let is_it = key.is_some_and(|key| file.text(key) == "Task");
+                        field("right").filter(|_| is_it)
+                    }
+                    "keyword_argument" => {
+                        let is_it = field("name").is_some_and(|n| file.text(n) == "task_cls");
+                        field("value").filter(|_| is_it)
+                    }
+                    _ => None,
+                };
+                let mut texts = HashSet::new();
+                let class = class.filter(|class| self.definition(at, *class).is_some());
+                let values = class.map(|c| self.texts_of_class(at, c, &mut texts, MAX_HOPS));
+                values == Some(Values::Changed)
+            })
+        })
+    }
+
+    /// The texts in a class of the repository and in those it is based on, and what they make of the
+    /// values of a start.
+    fn texts_of_class(
+        &self,
+        at: usize,
+        class: Node<'t>,
+        found: &mut HashSet<String>,
+        left: usize,
+    ) -> Values {
         let known = self.definition(at, class).zip(left.checked_sub(1));
         let Some(((file, name), left)) = known else {
-            return;
+            // Of a package only the one of Celery itself is known.
+            let of = self.files[at].outside(class);
+            let is_known = of.is_some_and(|(module, ..)| is_named_in(module));
+            return match is_known || self.is_task_of_celery(at, class) {
+                true => Values::Same,
+                false => Values::NotShown,
+            };
         };
         let of = &self.files[file];
         let class = of.nodes.iter().find(|n| {
@@ -240,14 +290,35 @@ impl<'t> Walk<'t> {
                 && n.child_by_field_name("name").map(|n| of.text(n)) == Some(name)
         });
         let Some(class) = class else {
-            return;
+            // `Base = app.Task`
+            let value = of.scopes.value_in(None, name);
+            return match value.is_some_and(|value| self.is_task_of_celery(file, value)) {
+                true => Values::Same,
+                false => Values::NotShown,
+            };
         };
         let texts = descendants(*class).into_iter();
         found.extend(texts.filter_map(|node| of.plain_text(node)));
         let bases = class.child_by_field_name("superclasses");
+        let mut values = match changes_values(of, *class) {
+            true => Values::Changed,
+            false => Values::Same,
+        };
         for base in bases.into_iter().flat_map(named_children) {
-            self.texts_of_class(file, base, found, left);
+            if base.kind() != "keyword_argument" && of.text(base) != "object" {
+                values = values.max(self.texts_of_class(file, base, found, left));
+            }
         }
+        values
+    }
+
+    /// `Task` of Celery, `app.Task`, `celery.Task`.
+    fn is_task_of_celery(&self, at: usize, class: Node<'t>) -> bool {
+        let file = &self.files[at];
+        let object = class.child_by_field_name("object");
+        let key = class.child_by_field_name("attribute");
+        key.is_some_and(|key| file.text(key) == "Task")
+            && object.is_some_and(|object| self.is_celery(at, object))
     }
 
     /// `shop.orders.tasks` for `src/shop/orders/tasks.py`: the folders that are packages.
@@ -511,6 +582,136 @@ impl<'t> Walk<'t> {
             false => OtherEnd::Outside(ELSEWHERE),
         };
         (text.to_string(), other_end)
+    }
+}
+
+/// Whether a class of tasks gives the function other values than those of the start.
+/// `super().delay(*args, **kwargs)` and `self.run(*args, **kwargs)` hand them on as they are.
+fn changes_values<'t>(file: &File<'t>, class: Node<'t>) -> bool {
+    const WAYS: &[&str] = &[
+        "delay",
+        "apply_async",
+        "apply",
+        "__call__",
+        "s",
+        "si",
+        "signature",
+        "subtask",
+        "delay_on_commit",
+        "apply_async_on_commit",
+    ];
+    let functions = descendants(class).into_iter();
+    let mut functions = functions.filter(|node| {
+        let name = node.child_by_field_name("name");
+        node.kind() == "function_definition" && name.is_some_and(|n| WAYS.contains(&file.text(n)))
+    });
+    functions.any(|function| {
+        let list = function.child_by_field_name("parameters");
+        let list = list.map(named_children).unwrap_or_default();
+        // `def delay(self, order)` says what comes first itself.
+        let is_plain = |node: &Node<'t>| node.kind() == "identifier";
+        if list.iter().skip(1).any(is_plain) {
+            return true;
+        }
+        let names: Vec<&str> = list
+            .iter()
+            .skip(1)
+            .filter_map(|p| file.name_of_parameter(*p))
+            .collect();
+        let is_value = |name: &str| names.contains(&name) || matches!(name, "args" | "kwargs");
+        let Some(body) = function.child_by_field_name("body") else {
+            return true;
+        };
+        let mut is_handed_on = false;
+        for node in descendants(body) {
+            if node.kind() != "identifier" || !is_value(file.text(node)) {
+                continue;
+            }
+            match use_of_values(file, node, &is_value) {
+                Use::Asks => {}
+                Use::HandsOn => is_handed_on = true,
+                Use::Changes => return true,
+            }
+        }
+        !is_handed_on
+    })
+}
+
+/// What a class of tasks does with the values of a start in one place.
+enum Use {
+    Asks,
+    HandsOn,
+    Changes,
+}
+
+fn use_of_values<'t>(file: &File<'t>, node: Node<'t>, is_value: &dyn Fn(&str) -> bool) -> Use {
+    let mut node = node;
+    loop {
+        let Some(up) = file.up(node) else {
+            return Use::Changes;
+        };
+        let field = |name: &str| up.child_by_field_name(name);
+        match up.kind() {
+            "list_splat" | "dictionary_splat" | "parenthesized_expression" => node = up,
+            // `args[0] = event`, `del kwargs["event_id"]`: as many as before, or under a name
+            // that the class has as a text.
+            "subscript" => {
+                let key = field("subscript");
+                let is_known = key
+                    .is_some_and(|key| key.kind() == "integer" || file.plain_text(key).is_some());
+                return if is_known { Use::Asks } else { Use::Changes };
+            }
+            // `kwargs.get("shop")`
+            "attribute" => {
+                let key = field("attribute").map_or("", |key| file.text(key));
+                let is_known = matches!(key, "get" | "pop" | "items" | "keys" | "values");
+                return if is_known { Use::Asks } else { Use::Changes };
+            }
+            "comparison_operator" | "if_statement" | "not_operator" | "boolean_operator" => {
+                return Use::Asks
+            }
+            // `args = list(args)`. The other side is looked at where the name stands in it.
+            "assignment" => {
+                let holds_one = |side| {
+                    let side: Option<Node<'_>> = field(side);
+                    let mut all = side.into_iter().flat_map(descendants);
+                    all.any(|part| part.kind() == "identifier" && is_value(file.text(part)))
+                };
+                let is_known = holds_one("left") && holds_one("right");
+                return if is_known { Use::Asks } else { Use::Changes };
+            }
+            "argument_list" => {
+                let Some(call) = file.up(up) else {
+                    return Use::Changes;
+                };
+                let called = call.child_by_field_name("function");
+                let called = called.map_or("", |called| file.text(called));
+                match called {
+                    "list" | "tuple" | "dict" | "cast" => {
+                        node = call;
+                        continue;
+                    }
+                    "print" | "len" | "repr" | "str" => return Use::Asks,
+                    called if called.contains("log") => return Use::Asks,
+                    _ => {}
+                }
+                // Something of its own beside them comes before or after the values.
+                let is_all = named_children(up)
+                    .into_iter()
+                    .all(|given| match given.kind() {
+                        "list_splat" | "dictionary_splat" => true,
+                        "identifier" => {
+                            let name = file.text(given);
+                            name == "self" || is_value(name)
+                        }
+                        // `partial(self.delay, *args)`
+                        "attribute" => file.text(given).starts_with("self."),
+                        _ => false,
+                    });
+                return if is_all { Use::HandsOn } else { Use::Changes };
+            }
+            _ => return Use::Changes,
+        }
     }
 }
 

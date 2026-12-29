@@ -6,6 +6,7 @@ use super::fields::{Condition, From, Look, Way, Went};
 use super::*;
 use crate::message_ends::fields::kinds::{is_at, is_on_the_way, key_of, Others, KEYS};
 use crate::message_ends::fields::{Need, Path, Read as Reads, Taken, When};
+use crate::message_ends::pattern::Piece;
 
 /// What a receiver makes of messages.
 pub(super) struct Kinds<'t> {
@@ -20,6 +21,17 @@ pub(super) struct Kind<'t> {
     pub(super) at: In<'t>,
     pub(super) leads_to: In<'t>,
     pub(super) taken: Taken,
+    /// Whether each name that begins like it is meant.
+    is_start: bool,
+}
+
+impl Kind<'_> {
+    pub(super) fn pattern(&self) -> Pattern {
+        match self.is_start {
+            true => Pattern::new([Piece::Text(self.name.clone()), Piece::Any]),
+            false => Pattern::text(&self.name),
+        }
+    }
 }
 
 /// What was seen of the message, without the code around it.
@@ -46,6 +58,8 @@ impl<'t> Told<'t> {
 struct Test<'t> {
     names: In<'t>,
     leads_to: In<'t>,
+    /// `data["type"].startswith("order.")`
+    is_start: bool,
 }
 
 impl<'t> Walk<'t> {
@@ -81,6 +95,7 @@ impl<'t> Walk<'t> {
                     at: test.names,
                     leads_to: test.leads_to,
                     taken,
+                    is_start: test.is_start,
                 });
             }
         }
@@ -151,6 +166,7 @@ impl<'t> Walk<'t> {
                                 found.entry(key).or_default().push(Test {
                                     names: (at, name),
                                     leads_to: (at, *node),
+                                    is_start: false,
                                 });
                             }
                             continue;
@@ -172,6 +188,7 @@ impl<'t> Walk<'t> {
                             found.entry(key.clone()).or_default().push(Test {
                                 names: (at, name),
                                 leads_to: (at, *node),
+                                is_start: false,
                             });
                         }
                     }
@@ -186,11 +203,21 @@ impl<'t> Walk<'t> {
                             found.entry(key.clone()).or_default().push(Test {
                                 names: (at, name),
                                 leads_to: (at, *node),
+                                is_start: false,
                             });
                         }
                     }
                     // `handlers[data["type"]]`, `handlers.get(data["type"])`
                     "subscript" | "call" => {
+                        if let Some((key, starts)) = self.starts_of(told, (at, *node)) {
+                            let all = found.entry(key).or_default();
+                            all.extend(starts.into_iter().map(|start| Test {
+                                names: (at, start),
+                                leads_to: (at, *node),
+                                is_start: true,
+                            }));
+                            continue;
+                        }
                         let Some((table, key)) = self.looked_up(told, (at, *node)) else {
                             continue;
                         };
@@ -198,6 +225,7 @@ impl<'t> Walk<'t> {
                             found.entry(key.clone()).or_default().push(Test {
                                 names: name,
                                 leads_to: value,
+                                is_start: false,
                             });
                         }
                     }
@@ -206,6 +234,21 @@ impl<'t> Walk<'t> {
             }
         }
         found
+    }
+
+    /// `data["type"].startswith("order.")`: the field, and what it may begin with.
+    fn starts_of(&self, told: &Told<'t>, (at, call): In<'t>) -> Option<(String, Vec<Node<'t>>)> {
+        let file = &self.files[at];
+        let function = call.child_by_field_name("function")?;
+        let method = function.child_by_field_name("attribute")?;
+        (file.text(method) == "startswith").then_some(())?;
+        let key = self.key_at(told, (at, function.child_by_field_name("object")?))?;
+        let first = *Arguments::of(file, call).plain.first()?;
+        let starts = match first.kind() {
+            "tuple" => named_children(first),
+            _ => vec![first],
+        };
+        Some((key, starts))
     }
 
     /// The entries of a table that a field of the message is the key for, and the field.
@@ -561,8 +604,13 @@ impl<'t> Walk<'t> {
                     return is_key(self, node).then_some(true);
                 }
                 let first = *Arguments::of(&self.files[at], node).plain.first()?;
-                let start = self.files[at].plain_text(first)?;
-                Some(name.starts_with(&start))
+                let starts = match first.kind() {
+                    "tuple" => named_children(first),
+                    _ => vec![first],
+                };
+                let starts = starts.into_iter().map(|s| self.files[at].plain_text(s));
+                let starts: Option<Vec<String>> = starts.collect();
+                Some(starts?.iter().any(|start| name.starts_with(start)))
             }
             _ => is_key(self, node).then_some(true),
         }

@@ -391,11 +391,27 @@ impl<'p, 's> Code<'p, 's> {
         }
         match self.method(found) {
             Some((of, "bind")) => match self.program.value(of) {
-                Value::Code(f) if is_function(self.program.kind(f)) => Some(f),
+                Value::Code(f) if is_function(self.program.kind(f)) && self.bound(at).is_some() => {
+                    Some(f)
+                }
                 _ => None,
             },
             _ => None,
         }
+    }
+
+    /// How many values of its own a handler gets before those of the message:
+    /// `onJoin.bind(null, socket)` has one. `None` when nobody can count them.
+    pub(super) fn bound(&self, at: At) -> Option<usize> {
+        let Value::Code(found) = self.program.value(at) else {
+            return Some(0);
+        };
+        if !matches!(self.method(found), Some((_, "bind"))) {
+            return Some(0);
+        }
+        let given = self.arguments(found);
+        let is_spread = |at: &At| self.program.kind(*at) == "spread_element";
+        (!given.iter().any(is_spread)).then(|| given.len().saturating_sub(1))
     }
 
     /// The object and the key of `object.key`.
@@ -439,7 +455,7 @@ impl<'p, 's> Code<'p, 's> {
     /// The functions an expression may stand for, each with the call that gives it to a helper.
     pub(super) fn functions(&self, at: At) -> Vec<(Option<By>, Option<At>)> {
         let Value::Param(file, param) = self.program.value(at) else {
-            return vec![(None, self.function(at))];
+            return vec![(None, self.function(at).map(|_| at))];
         };
         let param = ParamRef::new(file, &param);
         let callers = self.callers(param.function);
@@ -449,7 +465,8 @@ impl<'p, 's> Code<'p, 's> {
         }
         for by in &callers.calls {
             let function = match given(self.program, &param, &self.arguments(by.call)) {
-                Given::Code(at) => self.function(at),
+                // What it has of its own stands there.
+                Given::Code(at) => self.function(at).map(|_| at),
                 _ => None,
             };
             found.push((Some(*by), function));

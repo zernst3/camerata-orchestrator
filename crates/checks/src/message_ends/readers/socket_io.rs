@@ -13,7 +13,7 @@ use crate::client_server::syntax::{At, FileId, Value};
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::kinds::{kinds_of_value, Others, HOLDERS};
-use crate::message_ends::fields::taken::taken;
+use crate::message_ends::fields::taken::{changes_first, taken};
 use crate::message_ends::fields::{Body, Shape, What};
 use crate::message_ends::form::{ByType, End, Lists, OtherEnd, Road, Side, NOBODY_KNOWS};
 use crate::message_ends::pattern::{Pattern, Piece};
@@ -146,6 +146,10 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
         for (path, act) in code.uses(start) {
             match act {
                 Act::Called(call) => walk.called(part, &path, call, &namespace),
+                // `socket.emit = (name, message) => ...`
+                Act::Written(_) if path == ["emit"] => {
+                    walk.lists.added_to.insert(part.sends_on().name);
+                }
                 Act::Leaves(Some(call)) if path.is_empty() => walk.handed_on(part, call),
                 _ => {}
             }
@@ -458,9 +462,17 @@ impl<'s> Walk<'_, '_, 's> {
             (Part::Server, "forEach" | "use") => self.handler(call, 0, namespace),
             // It sees every message before the listeners do.
             (Part::ServerSocket, "use") => {
-                let why = "a function that sees every message may handle it";
-                let gap = code.gap(Some(Side::Receives), TO_SERVER, call, why);
-                self.lists.gaps.push(gap);
+                let handler = code.argument(call, 0);
+                let changes = handler.and_then(|handler| changes_first(code, handler));
+                if changes.is_none_or(|(changes, _)| changes) {
+                    self.lists.added_to.insert(TO_SERVER.name);
+                }
+                // One that only lets messages through or not handles none.
+                if changes != Some((false, false)) {
+                    let why = "a function that sees every message may handle it";
+                    let gap = code.gap(Some(Side::Receives), TO_SERVER, call, why);
+                    self.lists.gaps.push(gap);
+                }
             }
             _ => {}
         }

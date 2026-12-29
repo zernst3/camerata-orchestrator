@@ -215,6 +215,9 @@ impl<'s> Walk<'_, '_, 's> {
             };
             match (path, act) {
                 (["send"], Act::Called(call)) => self.sends(call, part, is_elsewhere, true),
+                (["send"], Act::Written(_)) => {
+                    self.lists.added_to.insert(part.sends_on().name);
+                }
                 (["onmessage"], Act::Written(Some(handler))) => {
                     self.receives(handler, handler, part, "data", is_elsewhere);
                 }

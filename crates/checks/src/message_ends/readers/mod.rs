@@ -159,6 +159,7 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
     }
     by_type::add(&mut lists);
     own_functions::add(&mut lists, &mut others, &names);
+    lists.add_on_the_way();
     mentions::add(&mut lists, &others);
     for library in &LIBRARIES {
         (library.settle)(&mut lists);

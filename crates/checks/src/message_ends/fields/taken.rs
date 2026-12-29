@@ -22,6 +22,7 @@ pub(in crate::message_ends) fn taken(
     skip: usize,
 ) -> Option<Taken> {
     let function = code.function(handler)?;
+    let skip = skip + code.bound(handler)?;
     let module = code.program.module(function.file)?;
     let mut look = Look::new(code);
     let home = From::default();
@@ -46,6 +47,57 @@ pub(in crate::message_ends) fn taken(
         }
     }
     Some(look.done())
+}
+
+/// Whether a function may change its first value, or hands it on to code that may. `None` when it
+/// isn't shown. The second says whether it looks at the value at all.
+pub(in crate::message_ends) fn changes_first(
+    code: &Code<'_, '_>,
+    handler: At,
+) -> Option<(bool, bool)> {
+    let function = code.function(handler)?;
+    let module = code.program.module(function.file)?;
+    let tree = &module.tree;
+    let own = code.bound(handler)?;
+    let Some(first) = parameters(module, function.node).get(own).copied() else {
+        return Some((false, false));
+    };
+    let is_name = |node: &NodeId| {
+        let kind = tree.kind(*node);
+        matches!(kind, "identifier" | "shorthand_property_identifier_pattern")
+    };
+    let names = tree.subtree(first).filter(is_name);
+    let names: HashSet<&str> = names.map(|name| tree.text(name)).collect();
+    let mut found = (false, false);
+    for node in tree.subtree(tree.child(function.node, "body")?) {
+        let is_it = matches!(
+            tree.kind(node),
+            "identifier" | "shorthand_property_identifier"
+        );
+        if !is_it || !names.contains(tree.text(node)) {
+            continue;
+        }
+        found.1 = true;
+        let (mut of, mut up) = (node, tree.parent(node));
+        while matches!(tree.kind(up), "member_expression" | "subscript_expression")
+            && tree.child(up, "object") == Some(of)
+        {
+            (of, up) = (up, tree.parent(up));
+        }
+        found.0 |= match tree.kind(up) {
+            "assignment_expression" | "augmented_assignment_expression" => {
+                tree.child(up, "left") == Some(of) || of == node
+            }
+            "arguments" => {
+                let called = tree.child(tree.parent(up), "function");
+                !called.is_some_and(|called| is_log(tree.text(called)))
+            }
+            // Another name for it, or a method of it: `packet.push(user)`
+            "variable_declarator" | "call_expression" => true,
+            _ => tree.is(node, "shorthand_property_identifier"),
+        };
+    }
+    Some(found)
 }
 
 fn parameters(module: &Module<'_>, function: NodeId) -> Vec<NodeId> {
@@ -631,7 +683,8 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         let Some(module) = self.module(function.file) else {
             return false;
         };
-        if let Some(first) = parameters(module, function.node).first() {
+        let own = self.code.bound(handler).unwrap_or(0);
+        if let Some(first) = parameters(module, function.node).get(own) {
             let event = From {
                 path: Path::of(value),
                 ..From::default()

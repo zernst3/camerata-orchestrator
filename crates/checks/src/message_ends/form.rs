@@ -1,5 +1,7 @@
 //! The one form every reader fills. It knows no library.
 
+use std::collections::BTreeSet;
+
 use super::code::Written;
 use super::fields::Body;
 use super::pattern::Pattern;
@@ -97,6 +99,11 @@ impl Road {
         self.name == "Events of components"
     }
 
+    /// Whether one receiver gets each message, also when several have its name.
+    pub(super) fn has_one_receiver(&self) -> bool {
+        self.name == "Celery tasks"
+    }
+
     /// Whether the readers of this road read the fields of its messages.
     pub(super) fn shows_fields(&self) -> bool {
         ["Socket.IO", "Web sockets", "Celery", "Events of the page"]
@@ -148,6 +155,21 @@ impl Gap {
     }
 }
 
+impl Lists {
+    /// What is sent on a road where something adds to each message may hold more than it shows.
+    pub(super) fn add_on_the_way(&mut self) {
+        let way = |name: &'static str| (name.split([' ', ',']).next(), name.rsplit(", ").next());
+        let roads: Vec<_> = self.added_to.iter().map(|name| way(name)).collect();
+        for end in &mut self.ends {
+            if let Body::Given(given) = &mut end.body {
+                if roads.contains(&way(end.road.name)) {
+                    given.may_have_more();
+                }
+            }
+        }
+    }
+}
+
 impl Gap {
     /// The same on each of these channels alone.
     pub(super) fn on<'a>(self, channels: &'a [Written]) -> impl Iterator<Item = Gap> + 'a {
@@ -171,6 +193,8 @@ pub struct Lists {
     pub beside: Vec<Gap>,
     /// What messages say of themselves, until the ends are made of it.
     pub(super) by_type: Vec<ByType>,
+    /// The roads on which code of the app adds to each message on its way.
+    pub(super) added_to: BTreeSet<&'static str>,
 }
 
 /// One type of the messages of an event: `paid` of `emit("update", { type: "paid" })`.

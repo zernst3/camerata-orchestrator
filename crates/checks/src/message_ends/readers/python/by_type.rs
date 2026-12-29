@@ -74,7 +74,7 @@ impl<'t> Walk<'t> {
                 .key
                 .map_or_else(Pattern::any, |key| Pattern::text(&key));
             for kind in found.all {
-                let name = Pattern::text(&kind.name);
+                let name = kind.pattern();
                 let body = Body::Taken(kind.taken);
                 self.add_type(of, (key.clone(), name), Some(kind.at), body);
             }

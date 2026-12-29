@@ -7,7 +7,7 @@ use super::taken::{Condition, Look, Way, Wire};
 use super::{Need, Path, Read, Taken, When};
 use crate::client_server::syntax::At;
 use crate::message_ends::code::{Code, Written};
-use crate::message_ends::pattern::Pattern;
+use crate::message_ends::pattern::{Pattern, Piece};
 
 /// The fields that hold the name of a message.
 pub(in crate::message_ends) const KEYS: &[&str] = &[
@@ -85,6 +85,8 @@ struct Test {
     at: At,
     /// The names, when they are no expression: the key of a table.
     key: Option<String>,
+    /// Whether each name that begins like it is meant: `type.startsWith("order.")`.
+    is_start: bool,
     leads_to: At,
 }
 
@@ -159,11 +161,14 @@ fn told_apart(look: &Look<'_, '_, '_>, inner: bool) -> Option<Kinds> {
             }],
             None => code.names(test.at),
         };
-        for name in names {
+        for mut name in names {
             let Some(text) = name.pattern.plain().map(ToString::to_string) else {
                 others = others.max(Others::NotKnown);
                 continue;
             };
+            if test.is_start {
+                name.pattern = Pattern::new([Piece::Text(text.clone()), Piece::Any]);
+            }
             if all.iter().any(|k| k.name.pattern == name.pattern) {
                 code.mark_read(std::slice::from_ref(&name));
                 continue;
@@ -215,6 +220,7 @@ impl Look<'_, '_, '_> {
                     all.push(Test {
                         at: names,
                         key: None,
+                        is_start: false,
                         leads_to,
                     });
                 }
@@ -254,6 +260,20 @@ impl Look<'_, '_, '_> {
                         }
                     }
                 }
+                // `msg.type.startsWith("order.")`
+                "member_expression" => {
+                    let call = here(tree.parent(up));
+                    if let Some((_, "startsWith")) = self.code.method(call) {
+                        let first = self.code.argument(call, 0);
+                        let tests = first.map(|at| Test {
+                            at,
+                            key: None,
+                            is_start: true,
+                            leads_to: call,
+                        });
+                        found.entry(key.clone()).or_default().extend(tests);
+                    }
+                }
                 // `handlers[msg.type]`
                 "subscript_expression" if tree.child(up, "index") == Some(at.node) => {
                     let table = tree.child(up, "object").map(here);
@@ -261,6 +281,7 @@ impl Look<'_, '_, '_> {
                     let tests = keys.map(|(at, key, leads_to)| Test {
                         at,
                         key: Some(key),
+                        is_start: false,
                         leads_to,
                     });
                     found.entry(key.clone()).or_default().extend(tests);
@@ -269,6 +290,11 @@ impl Look<'_, '_, '_> {
             }
         }
         found
+    }
+
+    fn is_in_a_list(&self, call: At) -> bool {
+        let list = self.code.method(call).map(|(list, _)| self.listed(list));
+        list.is_some_and(|list| !list.is_empty())
     }
 
     /// The items of a list or a set that is written out.
@@ -430,6 +456,11 @@ impl Look<'_, '_, '_> {
                     let table = tree.child(up, "object").map(here);
                     table.is_none_or(|table| self.entries(table).is_empty())
                 }
+                // `msg.type.split(".")`, `msg.type.match(/^order/)`
+                "member_expression" if tree.child(up, "object") == Some(at.node) => {
+                    let property = tree.child(up, "property").map_or("", |p| tree.text(p));
+                    !matches!(property, "startsWith" | "length" | "trim" | "toString")
+                }
                 "arguments" => {
                     let call = here(tree.parent(up));
                     let of = tree
@@ -438,7 +469,8 @@ impl Look<'_, '_, '_> {
                     let method = of.rsplit('.').next().unwrap_or(of);
                     let is_harmless = method.contains("rror")
                         || super::taken::is_log(of)
-                        || matches!(method, "String" | "includes")
+                        || method == "String"
+                        || method == "includes" && self.is_in_a_list(call)
                         || tree.is(call.node, "new_expression")
                             && tree
                                 .child(call.node, "constructor")

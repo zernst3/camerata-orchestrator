@@ -337,6 +337,15 @@ fn parts(
                     continue;
                 }
             }
+            if fits_another(lists, index, (at, end), &part, &senders) {
+                found.doubts.push(Doubt {
+                    why: Unclear::OneOfSeveral,
+                    path: part.path,
+                    end: at,
+                    place: part.read,
+                });
+                continue;
+            }
             let of = part.senders.iter().map(|at| senders[*at]);
             found.outcomes[at] = Outcome::Differs(found.differences.len());
             found.differences.push(Difference {
@@ -367,6 +376,34 @@ fn parts(
         let of = (end.repo.as_str(), doubt.path.clone(), doubt.place.clone());
         end.road.is_type_of_an_event() || !of_types.contains(&of)
     });
+}
+
+/// Whether another task of the same name takes what is wrong for this one: one stands in `try` and
+/// the other in `except`.
+fn fits_another(
+    lists: &Lists,
+    index: &Index<'_>,
+    (at, end): (usize, &End),
+    part: &Part,
+    senders: &[usize],
+) -> bool {
+    if !end.road.has_one_receiver() {
+        return false;
+    }
+    let all = part.senders.iter().map(|sender| senders[*sender]);
+    let all: Vec<usize> = all.collect();
+    let bodies: Vec<&Body> = all.iter().map(|sender| &lists.ends[*sender].body).collect();
+    let others = all.first().map(|sender| &lists.ends[*sender]);
+    let others = others
+        .map(|sender| index.other_ends(sender))
+        .unwrap_or_default();
+    others.iter().any(|(other, _)| {
+        let fits = match &lists.ends[*other].body {
+            Body::Taken(taken) => hold(taken, &bodies, true).parts.is_empty(),
+            _ => true,
+        };
+        *other != at && fits
+    })
 }
 
 /// Whether a sender gives fields that nothing is said about: the receiver doesn't show what it

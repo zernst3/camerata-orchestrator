@@ -769,7 +769,7 @@ impl<'t> Walk<'t> {
             return;
         };
         for kind in found.all {
-            let name = Pattern::text(&kind.name);
+            let name = kind.pattern();
             let channel = Pattern::text(&key);
             self.add((Side::Receives, road), channel, name, kind.at, proven);
             let handler = self.place(kind.leads_to.0, kind.leads_to.1);

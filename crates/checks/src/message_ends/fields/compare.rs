@@ -50,6 +50,8 @@ pub enum Unclear {
     NoValue,
     /// Another sender may give it.
     MayBeGiven,
+    /// Another receiver of the same name takes it as it is given, and only one of them runs.
+    OneOfSeveral,
 }
 
 impl Unclear {
@@ -57,6 +59,9 @@ impl Unclear {
         match self {
             Unclear::OnlyAsked | Unclear::SomeLeaveOut | Unclear::NoValue => {
                 "a field is read that a sender leaves out, and the code goes on without it"
+            }
+            Unclear::OneOfSeveral => {
+                "it is defined more than once, and only one of these fits what is given"
             }
             Unclear::MayBeGiven => "the code does not show whether a field that is read is sent",
         }

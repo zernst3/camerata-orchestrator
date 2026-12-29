@@ -119,7 +119,23 @@ pub enum When {
     Always,
 }
 
+impl Shape {
+    fn may_have_more(&mut self) {
+        if let Shape::Fields(fields) = self {
+            fields.open = true;
+            fields.all.values_mut().for_each(Shape::may_have_more);
+        }
+    }
+}
+
 impl Given {
+    /// Something on the way adds to it.
+    pub(super) fn may_have_more(&mut self) {
+        self.open = true;
+        let all = self.values.iter_mut().chain(self.named.values_mut());
+        all.for_each(Shape::may_have_more);
+    }
+
     /// Every field of every value, also those further in.
     pub(super) fn fields(&self) -> impl Iterator<Item = Path> {
         fn add(shape: &Shape, path: &Path, found: &mut Vec<Path>) {
