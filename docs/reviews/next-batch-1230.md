@@ -24,6 +24,8 @@ only to this branch and to its review branch. The commits can be taken over as t
 | The new test of the review room names its file itself | Written for this batch | not reviewed by another session yet | none |
 | Missing tests of the other comparisons, with their repairs | Missing tests comparisons 2 | `18fd175e5` | The files of Missing tests client_server were there in an older version, so the newer one of this piece stands. The crate `camerata-checks` is now exactly the one of the piece, but for the Firebase check, which came with the batch before |
 | A text of its own for every place, and a place that the finder calls correct | Always wrong way 2 and Text per place 3. They stand on one branch and change the same lines, so they are one commit. The text per place is switched off | `f4cf8254b` and `247405ee7` | Eight, see below |
+| A tool that is only a name never goes without a word | Missing tests comparisons 3, the next round | `54e357496` | none |
+| What a check or a signature proves is followed and not read from its name | Trace open questions 5, the next round, still switched off | `eb5b70eef` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -57,13 +59,15 @@ At `1ca6bebd1`, after the first three commits of the table:
 | All tests of `camerata-checks` | 4,935 pass |
 | 516 server tests: tools first, rescan, units, the app and server comparison, Firebase | pass |
 
-At `7d5302836`, with every piece of the table: format and clippy as above are clean. The tests are running, and their
+The two "next round" commits came last and aren't compiled or tested yet.
+
+At `7d5302836`, with every other piece of the table: format and clippy as above are clean. The tests are running, and their
 results will stand here. The complete server suite isn't part of them. The
 commits on this branch carry `[skip ci]` at their head, so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 29, 19:45 UTC.
+Looked at on December 29, 20:20 UTC.
 
 | Piece | State |
 |---|---|
