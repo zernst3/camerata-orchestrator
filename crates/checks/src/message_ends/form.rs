@@ -97,6 +97,13 @@ impl Road {
         self.name == "Events of components"
     }
 
+    /// Whether the readers of this road read the fields of its messages.
+    pub(super) fn shows_fields(&self) -> bool {
+        ["Socket.IO", "Web sockets", "Celery", "Events of the page"]
+            .iter()
+            .any(|of| self.name.contains(of))
+    }
+
     /// Whether the name of a message is a field of it.
     pub(super) fn is_by_type(&self) -> bool {
         self.name.starts_with("Web sockets") || self.is_type_of_an_event()

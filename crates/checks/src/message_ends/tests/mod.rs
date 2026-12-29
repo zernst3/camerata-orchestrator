@@ -14,6 +14,7 @@ mod python;
 mod reach;
 mod socket_io;
 mod supabase;
+mod usable_by_name_only;
 mod usable_components;
 mod usable_components_open;
 mod usable_connections;
@@ -140,9 +141,10 @@ impl Seen {
         assert_eq!(self.not_compared(), Vec::<String>::new());
     }
 
-    /// The causes of what nobody can tell.
+    /// The causes of what nobody can tell. Which fields weren't compared is tested by itself.
     pub(super) fn notes(&self) -> Vec<String> {
         let notes = super::notes(&self.lists, &self.found).into_iter();
+        let notes = notes.filter(|note| !note.cause.starts_with("the fields of messages"));
         notes.map(|note| note.cause).collect()
     }
 

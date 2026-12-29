@@ -1,7 +1,9 @@
 //! What nobody can tell, by cause: one line for each cause, with the number of messages behind it
 //! and its places. It is never a row, because no person can decide it from the code.
 
-use super::compare::{Comparison, Outcome, Reason, Silence};
+use std::collections::BTreeSet;
+
+use super::compare::{Comparison, NameOnly, Outcome, Reason, Silence};
 use super::fields::words;
 use super::form::Lists;
 use super::readers::is_compared;
@@ -19,6 +21,9 @@ pub struct Note {
 }
 
 const ONE_END: &str = "the other end of events that a library or another page may send or take";
+const HANDED_ON: &str =
+    "the fields of messages that a receiver hands on whole, or takes in a way the code doesn't show";
+const OF_KIND: &str = "the fields of messages of this kind";
 const BUILT: &str = "a name that is put together at run time could fit";
 
 /// A cause, the number of its messages, and its places: repository, file and line.
@@ -65,6 +70,17 @@ pub fn notes(lists: &Lists, found: &Comparison) -> Vec<Note> {
         let message = format!("{} {} {} {what}", end.road.name, end.channel, end.name);
         let why = doubt.why.words().to_string();
         add(why, (&end.repo, &doubt.place), Some(message));
+    }
+    let mut kinds: BTreeSet<&str> = BTreeSet::new();
+    for (at, why) in &found.by_name_only {
+        let end = &lists.ends[*at];
+        let cause = match why {
+            NameOnly::HandedOn => HANDED_ON.to_string(),
+            // One place says it for the kind.
+            NameOnly::Kind if !kinds.insert(end.road.name) => continue,
+            NameOnly::Kind => format!("{OF_KIND}: {}", end.road.name),
+        };
+        add(cause, (&end.repo, &end.place), None);
     }
     for gap in &lists.gaps {
         if let Some(road) = gap.road.filter(|road| !is_compared(road)) {

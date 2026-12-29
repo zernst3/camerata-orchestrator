@@ -119,6 +119,26 @@ pub enum When {
     Always,
 }
 
+impl Given {
+    /// Every field of every value, also those further in.
+    pub(super) fn fields(&self) -> impl Iterator<Item = Path> {
+        fn add(shape: &Shape, path: &Path, found: &mut Vec<Path>) {
+            if let Shape::Fields(fields) = shape {
+                for (name, inner) in &fields.all {
+                    let path = path.with(name);
+                    add(inner, &path, found);
+                    found.push(path);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for (value, shape) in self.values.iter().enumerate() {
+            add(shape, &Path::of(value), &mut found);
+        }
+        found.into_iter()
+    }
+}
+
 impl Path {
     pub(super) fn of(value: usize) -> Self {
         Path {

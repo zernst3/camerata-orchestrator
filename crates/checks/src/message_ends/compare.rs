@@ -173,6 +173,17 @@ pub struct Comparison {
     pub outcomes: Vec<Outcome>,
     pub differences: Vec<Difference>,
     pub doubts: Vec<Doubt>,
+    /// Receivers that have their other end, and whose fields were not held against it.
+    pub(super) by_name_only: Vec<(usize, NameOnly)>,
+}
+
+/// Why only the names of two ends were compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NameOnly {
+    /// No fields are read of messages of this kind.
+    Kind,
+    /// The receiver doesn't show what it takes, or hands the message on whole.
+    HandedOn,
 }
 
 impl Comparison {
@@ -285,15 +296,22 @@ fn parts(
     let mut of_types: HashSet<(&str, Path, Place)> = HashSet::new();
     let unsent = of_types_nobody_sends(lists, found);
     for (at, end) in lists.ends.iter().enumerate() {
-        let Body::Taken(taken) = &end.body else {
-            continue;
-        };
-        if found.outcomes[at] != Outcome::Met || !end.proven || end.name.plain().is_none() {
+        let is_met = found.outcomes[at] == Outcome::Met && end.side == Side::Receives;
+        if !is_met || !end.proven || end.name.plain().is_none() {
             continue;
         }
         let others = index.other_ends(end);
         let senders = others.iter().filter(|(_, fit)| *fit == Fit::Yes);
         let senders: Vec<usize> = senders.map(|(at, _)| *at).collect();
+        let bodies = senders.iter().map(|at| &lists.ends[*at].body);
+        let why = match end.road.shows_fields() {
+            true => is_left_out(&end.body, bodies).then_some(NameOnly::HandedOn),
+            false => Some(NameOnly::Kind),
+        };
+        found.by_name_only.extend(why.map(|why| (at, why)));
+        let Body::Taken(taken) = &end.body else {
+            continue;
+        };
         let is_new = says_new.contains(&(end.road.name, end.side));
         let hidden = hides(&lists.gaps, end, false)
             .or_else(|| hides(&lists.gaps, end, true).filter(|_| is_new));
@@ -349,6 +367,33 @@ fn parts(
         let of = (end.repo.as_str(), doubt.path.clone(), doubt.place.clone());
         end.road.is_type_of_an_event() || !of_types.contains(&of)
     });
+}
+
+/// Whether a sender gives fields that nothing is said about: the receiver doesn't show what it
+/// takes, or it hands on whole what they are in.
+fn is_left_out<'b>(body: &Body, mut senders: impl Iterator<Item = &'b Body>) -> bool {
+    let taken = match body {
+        Body::Taken(taken) => Some(taken),
+        Body::NotShown => None,
+        Body::Given(_) => return false,
+    };
+    senders.any(|sender| {
+        let Body::Given(given) = sender else {
+            return false;
+        };
+        let Some(taken) = taken else {
+            return given.fields().next().is_some();
+        };
+        given.fields().any(|path| {
+            let is_in =
+                |outer: &Path| outer.value == path.value && path.fields.starts_with(&outer.fields);
+            // Of a field that is read whole, those in it are only read when they are named.
+            let is_read = taken.reads.iter().any(|read| {
+                read.path.value == path.value && read.path.fields.starts_with(&path.fields)
+            });
+            !is_read && taken.goes_on.iter().any(is_in)
+        })
+    })
 }
 
 /// What is read only for types that nobody sends. That the type is missing says it all.

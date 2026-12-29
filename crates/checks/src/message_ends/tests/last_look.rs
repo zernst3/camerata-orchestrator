@@ -3,7 +3,6 @@
 
 use super::{repo, Seen};
 use crate::ends_shared::made_up_apps;
-use crate::message_ends::notes;
 
 const APPS: [&str; 4] = [
     include_str!("last_look/apps.txt"),
@@ -36,7 +35,7 @@ fn counts(seen: &Seen) -> [usize; 3] {
     [
         seen.differences().len(),
         seen.not_compared().len(),
-        notes(&seen.lists, &seen.found).len(),
+        seen.notes().len(),
     ]
 }
 
