@@ -8687,9 +8687,11 @@ and `crates/server/src/name_links/`.
   `definitions.rs`) needs every definition of it instead of its callers.
 * **Only a known good end clears a finding.** `origin.rs` follows a value back through its names
   (`made.rs`) until every way ends at something `known.rs` lists: a text, a number, a made up id, a row of
-  a store. A check counts when it refuses (`conditions.rs`, `refusal.rs`): the branch always leaves, or
+  a store. `stores.rs` looks at what the file shows of the store and at the SQL, and `constants.rs` follows
+  a constant or a setting to where it gets its value and to what changes it later. A check counts when it refuses (`conditions.rs`, `refusal.rs`): the branch always leaves, or
   the call throws and nobody catches it. The code of the check is read: `helpers.rs` for a function of the
-  repositories, `schemas.rs` for the fields of a schema, `checkers.rs` for what packages have. What none
+  repositories, `schemas.rs` for the fields of a schema, `signatures.rs` for a signature and what it was
+  made over, `checkers.rs` for what packages have. What none
   of them knows leaves the question open. A new form that is right goes into one of these lists together
   with a line in `tests/good.rs`; one that is wrong gets a line in `tests/hidden/`.
 * **A lower rating** (`rating.rs`) needs every supplier, the effect the rating rests on in the finding's

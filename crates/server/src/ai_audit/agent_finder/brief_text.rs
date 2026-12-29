@@ -244,7 +244,7 @@ The last line of a finding says what is asked. There are three questions.
 `cannot_happen`: you followed every way to its start and each one is closed. Say in `how` what closes them, and quote in `shown_by` the code that does.
 `cannot_tell`: anything else, such as a sender you can't see, or a setting outside these folders. Being unlikely is no reason for `cannot_happen`. In doubt it is `cannot_tell`.
 
-"What is the worst that can still happen here?" The finding may name several effects. Try each of them, and look for others. Answer `worst`, say the worst one you found a way for in `how`, rate it in `severity` (`critical`, `high`, `medium`, `low`, or `none` when nothing at all can happen), copy into `rule_says` the sentence of the rule that gives this rating, and quote the code in `shown_by`. When you can't tell whether a worse effect is possible, answer `cannot_tell`.
+"What is the worst that can still happen here?" The finding may name several effects. Try each of them, and look for others. Answer `worst`, say the worst one you found a way for in `how`, rate it in `severity` (one of these words and nothing beside it: `critical`, `high`, `medium`, `low`, or `none` when nothing at all can happen), copy into `rule_says` the sentence of the rule that gives this rating, and quote the code in `shown_by`. When you can't tell whether a worse effect is possible, answer `cannot_tell`.
 
 "Is this the same problem as the following finding?" It is the same only when one repair of one cause removes both. Two problems in one file, one function or around one value are not the same. Answer `same_problem` or `two_problems`, with the reason in `how`. In doubt it is `two_problems`.
 

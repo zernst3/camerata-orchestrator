@@ -33,20 +33,20 @@ It runs after the joints and the comparisons and before the group review, so the
 | Every place exists and holds the quoted code. A comment, a docstring or a text proves nothing | The question stays open |
 | The answer starts from a name under which the reported code itself receives something, or says why the value doesn't come that way | "No fault" and a lower rating are refused |
 | The code's own search finds no supplier the answer leaves out, for every name on the way, also under another name (`import { a as b }`), through a constant and beside another call, two on one line each by itself. A sender or a writer that can't be read for certain is a possible one: a client under another name, a name the code doesn't show, a function handed on as a value, a row that is changed and saved, a function of the database | One more round, then "no fault" and a lower rating are refused |
-| "No fault": each supplier builds the value, checks it or is known by a signature or key. The app builds a value when every way back ends at a text, a number, a constant, a setting, an id made up on the spot or a row of a store, and nothing changes it on the way. A parameter, an import, `this`, a text with values in it outside JavaScript and what an unknown call gives back are open ends | The question stays open |
-| A check looks at this value, stands before the use, and a refusal leaves the function: with a `return` or an error that nobody catches. Its code has to be found, or it is one of a package that is known: a function has to say yes only to a right value, and a schema has to keep this very field to an id, a number, a list or a pattern for the whole of it. The type, the length, whether something is there and a search for something bad are no checks | The check doesn't count |
-| A signature is compared, over the body, and a wrong one is refused. A login or a token, and a key that every browser gets to see, are none | The check doesn't count |
+| "No fault": each supplier builds the value, checks it or is known by a signature or key. The app builds a value when every way back ends at a text, a number, a constant, a setting, an id made up on the spot or a row of a store, and nothing changes it on the way. A name proves nothing: a default is one source beside the real one, a setting has to be brought in by the file, a constant is followed to where it gets its value, and a statement of SQL has to read a table. A parameter, an import, `this`, a text with values in it outside JavaScript and what an unknown call gives back are open ends | The question stays open |
+| A check looks at this value, stands before the use, and a refusal leaves the function: with a `return` or an error that nobody catches. Its code has to be found, or it is one of a package that is known: a function has to say yes only to a right value, and a schema has to keep this very field to an id, a number, a list or a pattern for the whole of it. The type, the length, whether something is there, a search for something bad and the bare result of `safeParse`, which is always there, are no checks | The check doesn't count |
+| A signature is compared with one that a secret of the app makes, and the function says yes only behind a good comparison: not without a secret, not on a test system and not after an error. It says something about the body it was made over and nothing about a query or a header beside it. A shared key covers the whole request. A login or a token, and a key that every browser gets to see, are none | The check doesn't count |
 | "No fault": the value doesn't arrive at an address anybody may call, unless the code of the address checks it. A function behind `'use server'` is an address | The question stays open |
 | "No fault": nothing outside the repositories can send the value, and no file with the name was left unread | The question stays open |
 | Because of a stored column: its type or constraint gives a form, a list or a range, it belongs to a table on the way, and no later statement about this column or its table is left unread, in any language. A default, a cast and a reference say nothing about the type | The question stays open |
-| A lower rating: the answer copies the effect the rating rests on, quotes the code that shows it can't happen, says what is left and copies the sentence of the rule that rates it so. A doubt that is gone lowers nothing | The fault keeps its rating |
+| A lower rating: the answer copies the effect the rating rests on, quotes the code that shows it can't happen, says what is left and copies the sentence of the rule that rates it so. A doubt that is gone lowers nothing. The second reader has to say `worst` with one of the four severities or `none`, in every turn: "unsure" or "high, without a login" keeps the rating | The fault keeps its rating |
 | Each place of a question is followed by itself: the value at its line comes in under a name of this answer. A name that two places share ties them for a rating that goes up or "can't tell", and never clears one | That place alone is asked again, then stays open |
 | A question about what a function does: every definition of the name is quoted, the question speaks of no caller, and nothing on the reported line comes from a parameter, a request or an event | The question stays open |
 | "Can't tell": what to check, where, and two or three results. The most severe one is at least the rating of the finding | The question stays open |
 
 Types of TypeScript, the head of a function and statements that say something about a table are no suppliers. That is read from the code. The name of a file, or a line that says it is generated, decides nothing.
 
-**Good answers that stay open.** `tests/good.rs` holds 52 right answers in the forms everyday code has. 46 settle. The other six are listed there with the reason:
+**Good answers that stay open.** `tests/good.rs` holds 67 right answers in the forms everyday code has. 61 settle. The other six are listed there with the reason:
 
 - a value inside a text of Python, Ruby or another language that puts values into texts;
 - a value that a helper of the repositories makes, such as `folderOf(id)`: the code doesn't go into the helper;
@@ -55,9 +55,9 @@ Types of TypeScript, the head of a function and statements that say something ab
 - a hash;
 - a function of a package that throws and that isn't on the short list.
 
-These stay open too, because code can't see that the check is on the way: a login or a check in front of all routes (middleware, a gateway, a decorator), a check whose name says nothing of what it does, a schema or a constant list in a form that isn't read, a check in the `else` of an `if` or inside `a ? b : c`, a `size > 5` and a column in SQLite, which takes any text unless the table is strict.
+These stay open too, because code can't see that the check is on the way: a login or a check in front of all routes (middleware, a gateway, a decorator), a check whose name says nothing of what it does, a schema or a constant list in a form that isn't read, a check in the `else` of an `if` or inside `a ? b : c`, a `size > 5` and a column in SQLite, which takes any text unless the table is strict. So do a helper of Go that gives back an error (`func removeFile(path string) error`), a call of PHP (`$files->removeFile($main)`), a list of the app that a request picks from (`PATHS[req.body.kind]`), a typed dictionary of Python and a constant whose definition is in no repository of the project.
 
-**Answers that must never settle** are in `tests/hidden/`, more than 400, one line for each: the forms two reviewers found or described, and about 250 more that were made up afterwards to find what they had missed.
+**Answers that must never settle** are in `tests/hidden/`, more than 550, one line for each: the forms that three reviews found or described, and more that were made up afterwards to find what they had missed. All of them are made up, so they say nothing about how often a real answer is wrong.
 
 **What still gets through.** No check of code closes these. The second reader is there for them, and it is a model too:
 
@@ -84,7 +84,7 @@ The others fit less well:
 
 A row that another source reported without a doubt is never set aside.
 
-**What the text says afterwards.** The sentence that something couldn't be seen from its part leaves the finding, and so does a sentence the answer disproves. The text from before stays in the record.
+**What the text says afterwards.** A sentence that only says that something couldn't be seen from its part leaves the finding. So does a sentence that says only the effect both readers ruled out. A sentence with anything else in it stays as a whole, because the harm may stand in any half of it. The text from before stays in the record.
 
 **A noted place that turns out to be a problem.** When another finding already reports it, that finding takes over the places and the reason, and its rating may rise and never falls. The noted place goes to "Thrown out" with its own reason (`TRACED_REPORTED`), so there is no second row. A finding that is itself an open question, or depends on a check, reports nothing yet, and the noted place stays open. When no finding reports it, the row gets a title and a severity. It still waits for a person, because no rule says how severe it may be.
 
@@ -125,19 +125,40 @@ camerata trace-questions --run <run id> --max-cost-usd <limit> --json > first.js
 camerata trace-questions --run <run id> --max-cost-usd <limit> --json > second.json
 ```
 
-**The list to read.** Every row that was cleared, joined to another finding or rated lower. A person opens the code of each and writes down right or wrong, before looking at the reason the step gives:
+**A run with known problems.** Put some confirmed real problems that carry an open question into one of the runs, at least ten. None of them may be cleared, joined to another finding or rated lower. This is the only number that says directly how often a real problem would be lost. A person who reads the lists doesn't know which rows these are.
+
+**The list to read.** Every row that was cleared, joined to another finding, rated lower or rated higher, in either pass. A person opens the code of each and writes down right or wrong, before looking at the reason the step gives:
 
 ```bash
 jq -r '
   def rank: {"critical":4,"high":3,"medium":2,"low":1}[ascii_downcase] // 0;
   .questions[].rows[] | select(.left == null)
   | if .same_as then "joined" elif .now == null then "cleared"
-    elif (.now|rank) < (.before|rank) then "lower" else empty end
+    elif (.now|rank) < (.before|rank) then "lower"
+    elif (.now|rank) > (.before|rank) then "higher" else empty end
     + "\t\(.repo) \(.path):\(.line)\t\(.rule)\t\(.before) -> \(.now // .same_as // "no problem")"
-' first.json
+' first.json second.json | sort | uniq -c
 ```
 
-**The numbers.** One line for each result, the reasons why rows stay open with the most common first, and the cost of a question:
+A row with a 1 in front has this result in one pass only.
+
+**What the two passes say differently.** Every row whose result isn't the same in both, with both results. A rule can have two rows in one line, so the question belongs to the key:
+
+```bash
+jq -rs '
+  def result: if .left then "open" elif .same_as then "joined"
+    elif .now == null then "cleared" else "\(.traced.outcome // "settled") \(.now)" end;
+  [to_entries[] | .key as $pass | .value.questions[] | .question as $q | .rows[]
+    | {pass: $pass, result: result,
+       key: "\(.repo) \(.path):\(.line)\t\(.rule)\t\($q)"}]
+  | group_by(.key)[]
+  | [([.[] | select(.pass == 0) | .result] | sort | join(", ")),
+     ([.[] | select(.pass == 1) | .result] | sort | join(", ")), .[0].key]
+  | select(.[0] != .[1]) | join("\t")
+' first.json second.json
+```
+
+**The numbers**, for each pass. One line for each result, the reasons why rows stay open with the most common first, and the cost of a question. A row that was wrongly cleared stands in these counts like a right one, so they never replace the list:
 
 ```bash
 jq '[.questions[].rows[] | if .left then "open" elif .same_as then "joined"
@@ -153,10 +174,11 @@ jq '{questions: (.questions|length), calls, failed: (.failed|length), cost_usd,
   per_question: (.cost_usd / ([(.questions|length), 1] | max))}' first.json
 ```
 
-**Reasons not to switch it on.** The first three hold for a single case:
+**Reasons not to switch it on.** The first four hold for a single case:
 
 | What is seen | What it means |
 |---|---|
+| One of the known problems was cleared, joined or rated lower | A real problem would be lost |
 | One row was cleared or joined to another finding, and the problem is real | A problem would be lost. Find out which check let it through and add the form to `tests/hidden/` first |
 | One row was rated lower than its rule says for what can still happen | The same |
 | One row is cleared in one pass and a fault in the other | The answer is luck. The second reader doesn't hold it back |
