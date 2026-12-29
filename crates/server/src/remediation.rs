@@ -990,7 +990,7 @@ fn only_asks_about_earlier(f: &Finding) -> bool {
 /// the retest's AI review did not finish, an absent semantic-tier finding is not rechecked
 /// rather than resolved. A finding that the retest only asks about ([`only_asks_about_earlier`]),
 /// wherever the question stands now, is not rechecked either. A difference between the app and its server
-/// that the retest found again on another line of code is still present. `made_from` are the
+/// that the retest found again on another line of code, or a part of it, is still present. `made_from` are the
 /// findings of the inspection that the unit was made from, or none when it is not saved any more.
 pub(crate) fn retest_verdict(
     source: &FindingsSource,
@@ -998,7 +998,9 @@ pub(crate) fn retest_verdict(
     report: &ScanReport,
     covered_repos: &[String],
 ) -> Verdict {
-    use crate::app_server::earlier::{asks_about, is_of_the_comparison, stands_at_a_guess};
+    use crate::app_server::earlier::{
+        asks_about, can_be_left_of, is_of_the_comparison, stands_at_a_guess,
+    };
     let mut verdict = Verdict {
         ai_incomplete: ai_review_incomplete(report),
         ..Verdict::default()
@@ -1069,20 +1071,35 @@ pub(crate) fn retest_verdict(
                 }
         })
     };
-    // The row that the retest found of the difference of `sf`, on another line of code. One on a line that
-    // the earlier inspection had a row of the same words on is that one's.
+    // The row that the retest found of the difference of `sf`, on another line of code: one in the same words
+    // or, when there is none, one that can be what is left of it. Two findings can stand on one line, and `sf`
+    // is about both.
     let found_anew = |sf: &SourceFinding| {
-        let own = made_from.iter().find(|o| is_own(o, sf))?;
-        let same = |f: &Finding| is_of_the_comparison(f) && asks_about(f, own);
-        let is_of_another = |f: &Finding| {
-            let here = |o: &&&Finding| o.path == f.path && asks_about(o, own);
-            let (made, all) = (made_from.iter().collect::<Vec<_>>(), &rows);
-            let (had, has) = (made.iter().filter(here), all.iter().filter(here));
+        type Like = fn(&Finding, &Finding) -> bool;
+        let own: Vec<&Finding> = made_from.iter().filter(|o| is_own(o, sf)).collect();
+        // One on a line that the earlier inspection had such a row on is that one's.
+        let is_of_another = |f: &Finding, like: Like| {
+            let here = |o: &&Finding| o.path == f.path && like(o, f);
+            let had: Vec<&Finding> = made_from.iter().filter(here).collect();
+            let has = rows.iter().copied().filter(here).count();
             let is_a_twins = |o: &&Finding| f.path != sf.path || o.snippet == f.snippet;
-            has.count() <= had.clone().count() && had.copied().any(|o| is_a_twins(&o))
+            has <= had.len() && had.iter().any(is_a_twins)
         };
-        let mut found = rows.iter().filter(|f| same(f) && !is_of_another(f));
-        found.next().map(|f| f.path.as_str())
+        // Another earlier row had these words, and there are not more of them now.
+        let says_what_another_said = |f: &Finding| {
+            let in_its_words = |o: &&Finding| asks_about(o, f);
+            let had = made_from.iter().filter(in_its_words).count();
+            had > 0 && report.findings.iter().filter(in_its_words).count() <= had
+        };
+        let is_it = |f: &Finding, like: Like| {
+            is_of_the_comparison(f) && own.iter().any(|o| like(f, o)) && !is_of_another(f, like)
+        };
+        let is_left = |f: &Finding| is_it(f, can_be_left_of) && !says_what_another_said(f);
+        let mut all = rows.iter().copied();
+        let found = all.clone().find(|f| is_it(f, asks_about));
+        found
+            .or_else(|| all.find(|f| is_left(f)))
+            .map(|f| f.path.as_str())
     };
     for sf in &source.findings {
         if !covered_repos
@@ -1712,6 +1729,112 @@ mod tests {
             .captures
             .insert(PLACE_CAPTURE.to_string(), "guess".to_string());
         assert_eq!(said(&[&first, &away], vec![guess]), (open, None));
+    }
+
+    /// Two findings stand on one line, so a unit about the line is about both. One is mended, the line is
+    /// written anew, and the retest finds the other one, whichever comes first.
+    #[test]
+    fn retest_verdict_asks_both_findings_of_one_line() {
+        let first = reads("src/api.ts", 1, "both()", "GET /late", &["due"]);
+        let second = reads("src/api.ts", 1, "both()", "GET /soon", &["total"]);
+        let made_from = [first.clone(), second.clone()];
+        let anew = |f: &Finding| Finding {
+            line: 4,
+            snippet: "both({})".to_string(),
+            ..f.clone()
+        };
+        for left in [&first, &second] {
+            assert_eq!(said_of_first(&made_from, &[anew(left)]), "present");
+        }
+        assert_eq!(said_of_first(&made_from, &[]), "gone");
+    }
+
+    /// A row of the comparison of the app with its server: `called` reads these names, which `src/server.js`
+    /// doesn't give.
+    fn reads(path: &str, line: usize, code: &str, called: &str, names: &[&str]) -> Finding {
+        use crate::ai_audit::agent_finder::{reply::FINDER_PIECE_CAPTURE, run::compare::PIECE};
+        let mut f = finding(crate::app_server::stage::RULE, path, line, code);
+        let names = names.join("`, `");
+        f.detail = format!(
+            "The app calls `{called}` and reads `{names}` from the answer. The answer of the server in \
+             acme/api (`src/server.js`, line 3) does not hold it."
+        );
+        f.compared_with = Some(camerata_api_types::app_server::ComparedWith {
+            repo: "acme/api".to_string(),
+            path: "src/server.js".to_string(),
+            line: 3,
+        });
+        let piece = (FINDER_PIECE_CAPTURE.to_string(), PIECE.to_string());
+        f.captures.extend([piece]);
+        f
+    }
+
+    /// What the unit made from the first of these rows says after a retest with the rows `now`.
+    fn said_of_first(made_from: &[Finding], now: &[Finding]) -> &'static str {
+        let own = &made_from[0];
+        let own = sf(&own.rule_id, &own.path, own.line, &own.snippet);
+        let source = source_with(vec![own.clone()], &[&own.rule_id]);
+        let repos = ["acme/api".to_string()];
+        let v = retest_verdict(&source, made_from, &report_with(now.to_vec()), &repos);
+        match (&v.resolved[..], &v.still_open[..], &v.moved.is_empty()) {
+            ([_], [], true) => "gone",
+            ([], [_], true) => "present",
+            ([], [_], false) => "moved",
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// One name of two is mended, so the retest finds the rest in other words. That is no other problem. A
+    /// row that another earlier one accounts for says nothing of it.
+    #[test]
+    fn retest_verdict_knows_what_is_left_of_a_difference() {
+        const API: &str = "src/api.ts";
+        const MORE: &str = "src/more.ts";
+        const LATE: &str = "GET /late";
+        let both = reads(API, 1, "get(a)", LATE, &["due", "total"]);
+        let due = |path: &str, code: &str| reads(path, 5, code, LATE, &["due"]);
+        let alone = [both.clone()];
+        assert_eq!(said_of_first(&alone, &[due(API, "anew")]), "present");
+        assert_eq!(said_of_first(&alone, &[due(MORE, "anew")]), "moved");
+        // Another name, another address, another method, another server, and a name that isn't sent.
+        let other = |called: &str, name: &str| reads(API, 5, "anew", called, &[name]);
+        let mut of_another_server = due(API, "anew");
+        of_another_server.compared_with.as_mut().unwrap().repo = "acme/other".to_string();
+        let mut not_sent = due(API, "anew");
+        not_sent.detail =
+            format!("The app calls `{LATE}` without `due`. For this request the server in acme/api asks for it.");
+        for f in [
+            other(LATE, "id"),
+            other("GET /soon", "due"),
+            other("POST /late", "due"),
+            of_another_server,
+            not_sent,
+        ] {
+            assert_eq!(
+                said_of_first(&alone, std::slice::from_ref(&f)),
+                "gone",
+                "{}",
+                f.detail
+            );
+        }
+        // The address of the server went to another file.
+        let mut elsewhere = reads(API, 5, "anew", LATE, &["due", "total"]);
+        elsewhere.detail = elsewhere.detail.replace("server.js", "late.js");
+        assert_eq!(said_of_first(&alone, &[elsewhere]), "present");
+        // The first one is mended in full, and another call has one of its names, on its old line or on a new
+        // one. When there is one such row more, it is what is left of the first.
+        for path in [API, MORE] {
+            let before = [both.clone(), due(path, "get(b)")];
+            for code in ["get(b)", "anew"] {
+                let now = due(path, code);
+                assert_eq!(said_of_first(&before, &[now]), "gone", "{path} {code}");
+            }
+            let now = [due(path, "get(b)"), due(API, "anew")];
+            assert_eq!(said_of_first(&before, &now), "present", "{path}");
+        }
+        // The other call has more names and loses one too.
+        let before = [both, reads(MORE, 5, "get(b)", LATE, &["due", "id"])];
+        assert_eq!(said_of_first(&before, &[due(MORE, "anew")]), "gone");
     }
 
     fn delta_entry(report: ScanReport, repos: &[&str], rules_fp: &str) -> InspectionEntry {

@@ -994,7 +994,7 @@ emitted per function, `max_severity = "high"` with `min_severity = "medium"`:
   - **A callable that reads `request.auth` gives no row**, also when it asks only for a sign in. That holds for
     every other write of this check too (choice made: the same measure for both). The AI review judges it.
   - Not followed: an id that a helper in another file gives back, and the context of Hono (`c.req.json()`).
-  - **What stays open** (review of 160 small packages, `custom-claims-1`):
+  - **What stays open** (two reviews with 160 and 52 small packages, `custom-claims-1` and `custom-claims-2`):
     1. *A check whose answer nobody uses makes the function silent.* `await isAdmin(request);` as a statement of
        its own is the plainest form: for a name that starts with `is` or `has` that is no check. Rarer are an
        answer that is only logged, inverted (`if (await isAdmin(request)) return`) or caught
@@ -1006,8 +1006,9 @@ emitted per function, `max_severity = "high"` with `min_severity = "medium"`:
        or `ctx`. A Firestore write has the same rows, so this is one step for all writes of the rule.
     3. *More ways of the id that give no row*, the likely ones first: `split` and `slice`, `asyncHandler(...)`
        around a route, a handler from another file, a function of the first generation with
-       `({ uid, role }) =>`, an own validator in the file, `Object.entries`, `getUsers`, a method of a class,
-       and `setCustomUserClaims` under another name.
+       `({ uid, role }) =>`, an own validator in the file (also one that gives back `parsed.data`),
+       `Object.entries`, `getUsers`, a method of a class, `setCustomUserClaims` under another name,
+       `Schema.spa(...)`, `Joi.attempt(...)`, and `Schema.safeParse(req)` with the whole request.
     4. *Names have no scope.* A method or a function of the same name in the file counts as Firebase's, and
        `rows.map(({ uid }) => ...)` beside an outer `uid` from the request gives a row. Both are rare.
     5. *Older than this check:* the exempt names (`name_is_exempt`) contain `og` as a part of a word, so
@@ -1015,6 +1016,15 @@ emitted per function, `max_severity = "high"` with `min_severity = "medium"`:
     6. *A file that is made to be slow.* Helpers that all call each other are read again on every way: 20 of them
        take 6 seconds, 40 more than a minute. No ordinary file did this. Keeping what was read of a helper with
        the same names would end it.
+    7. *`validate` of a proof gives a wrong row.* `const x = await tickets.validate(request.data.ticket)` and then
+       `x.uid`: the request sends a ticket, a session or an invite code, and the check says whose it is. A
+       schema gets the whole input and such a check gets one field, so the three `validate` names could be
+       followed only for `request.data`, `req.body` or a name. That wouldn't help when the ticket was taken out
+       into a name before. The row is held for review, and a Firestore write there has the same one.
+    8. *A check for an admin in a wrapping makes the function silent, also when it asks nothing.* The body of
+       `((context) => {...}) as Guard`, of one with `satisfies` or in brackets only, of
+       `traced(async (context) => {...})` and of a second name for a function of the file isn't seen. It
+       matters only when the check asks nothing, so it is rare.
 
 **Why review-graded.** Public HTTP endpoints and public callables are legitimate (webhooks, health
 checks, public counters). The guards below remove the known legitimate shapes; what remains is a
