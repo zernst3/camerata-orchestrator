@@ -5481,7 +5481,7 @@ off). Per-model cache-read prices are a later change to the
 model registry; the 0.1x here is the default.
 
 **Pre-flight estimate** (`camerata inspect`, before the first model call). The
-arithmetic is `camerata_ui_core::scan::estimate_audit_cost`, the cockpit's
+arithmetic is `camerata_ui_core::scan::estimate_run_cost_by_repo`, the cockpit's
 estimator; there is no second one. `camerata_server::preflight` gathers the facts
 it needs with the scan's own functions (the same file collection, the same rule
 selection and alternatives join). On the API backend the exact input size of one
@@ -5492,7 +5492,7 @@ by the same `representative_scan_sample` the batch path samples with. With
 scan's output, and the step is priced as the usual run (10 findings to a call, 450 output
 tokens per finding, every finding back in the first round), in real time with no batch
 discount. The ceiling (`regeneration_estimate`: every round on every finding at the request
-cap) is carried beside it (`estimate_audit_cost_bounds`) and printed as "at most"; it warns,
+cap) is carried beside it (`estimate_run_cost_bounds`) and printed as "at most"; it warns,
 it never refuses. The batch spend-limit gate's fallback estimate and the hint
 `camerata inspect` hands the meter use the expected figure. `applies_to` routing is NOT modelled: it
 only ever sends fewer (chunk, rule) pairs, so leaving it out keeps the estimate an
@@ -10953,11 +10953,18 @@ resume all read these two functions. The label says its basis
 applied: the scan is half price." when the priced mode is batch, else "At API prices with prompt
 caching. The run is real time, so the scan is full price."; the agent finder's figure carries
 `AGENT_ESTIMATE_BASIS` ("At API prices. The finder stage is not batched: each piece is a live
-conversation."). `ui/src/cockpit/scan/one_figure_tests.rs` reads one run on both backends from every
-place and holds them to one number, stage by stage.
+conversation."). For either finder the box adds `CLI_RUN_CAN_COST_MORE` on the CLI backend
+(`can_cost_more_line`), because that backend sends more than the figure counts.
+`ui/src/cockpit/scan/one_figure_tests.rs` reads one run on both backends from every
+place and holds them to one number, stage by stage, and does the same for the engine finder with rules
+that make one rule group. With more groups or a clone rule the engine finder's box is a few cents lower
+than the other places, because it takes each repository as one group and leaves out the clone judge.
 
 Two things are not the estimate and keep their own arithmetic. What a run has spent is counted from its
-recorded tokens at list prices (`usage_cost_usd`). And before the group review starts, a run under a
+recorded tokens at list prices (`usage_cost_usd`). The words under that figure on the Inspection screen
+come from `ui_core::scan::actual_cost`: it reads from the run's stage telemetry which backend each call
+ran on (`CLI_MODEL_MARK`) and whether rows were batched (`MODE_BATCH`), never from the project's setting,
+so only a run on the API is called billed and only a real-time API run says 1.25x for a cache write. And before the group review starts, a run under a
 limit asks what that one stage may cost on the backend in use (`group_review_estimate`), with what the
 CLI adds to each call.
 

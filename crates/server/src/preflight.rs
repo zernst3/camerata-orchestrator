@@ -1,7 +1,7 @@
 //! The facts a pre-flight cost estimate is built from, gathered with the SAME functions the scan
 //! uses, so the estimate prices what the scan will actually be fed.
 //!
-//! The arithmetic itself is `camerata_ui_core::scan::estimate_audit_cost` (the estimator the
+//! The arithmetic itself is `camerata_ui_core::scan::estimate_run_cost_by_repo` (the estimator the
 //! cockpit shows); there is deliberately no second estimator here. This module only answers the
 //! questions that estimator asks: how much code, how many rules, how many with alternatives.
 //! The caller (`camerata inspect`) formats the result.

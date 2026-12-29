@@ -761,3 +761,7 @@ async fn the_check_of_a_units_fixes_counts_as_running_and_can_be_stopped() {
         assert_eq!(own.state().stopped, 1);
     }
 }
+
+/// What a finished inspection of the open project says it cost.
+#[path = "actual_cost_tests.rs"]
+mod actual_cost_tests;

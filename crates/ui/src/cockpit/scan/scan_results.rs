@@ -4,6 +4,7 @@ use super::*;
 use crate::delivery_notice::Delivery;
 use camerata_api_types::cost_checkpoint::CostCheckpoint;
 use camerata_ui_core::inspection_views::{view_to_show, InspectionView, ViewCounts};
+use camerata_ui_core::scan::actual_cost::RunCalls;
 
 /// Whether the triage button for `st` is the lit one. The Rule options view is one more view of
 /// the same switch, so while it is open no triage view is lit.
@@ -2324,42 +2325,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             )
                         };
                         // ACTUAL, once the inspection finished and the backend reported usage.
-                        let actual = audited.as_ref().and_then(|a| a.actual_usage.clone()).filter(|u| u.calls > 0);
+                        let actual = audited.as_ref().and_then(|a| {
+                            let usage = a.actual_usage.clone().filter(|u| u.calls > 0)?;
+                            Some((usage, RunCalls::of(&a.run_figures_report())))
+                        });
                         rsx! {
-                            if let Some(u) = actual {
-                                {
-                                    let act_toks = u.input_tokens + u.output_tokens;
-                                    let act_dollar = if !u.cost_complete { "n/a".to_string() }
-                                        else if u.cost_usd < 0.01 { "<$0.01".to_string() }
-                                        else { format!("${:.2}", u.cost_usd) };
-                                    // Show cache savings line when the API backend ran with
-                                    // prompt caching active (cache_read > 0 means the cache
-                                    // was hit at least once; creation > 0 means the cache
-                                    // was written at least once).
-                                    let cache_active = u.cache_read_input_tokens > 0
-                                        || u.cache_creation_input_tokens > 0;
-                                    let est_was = estimate.short.clone();
-                                    rsx! {
-                                        div { class: "audit-cost",
-                                            div { class: "audit-cost-main",
-                                                span { class: "audit-cost-label", "Actual cost" }
-                                                span { class: "audit-cost-val", "{act_dollar}" }
-                                                span { class: "audit-cost-meta", "{human_tokens(act_toks)} tokens \u{b7} {u.calls} calls \u{b7} est. was {est_was}" }
-                                            }
-                                            p { class: "audit-cost-note",
-                                                if u.cost_complete {
-                                                    "Real billed usage for this run ({human_tokens(u.input_tokens)} in / {human_tokens(u.output_tokens)} out). "
-                                                } else {
-                                                    "Real token usage shown. A dollar figure needs every call to report cost, and some did not, so it is left out rather than understated. "
-                                                }
-                                                if cache_active {
-                                                    "Prompt cache: {human_tokens(u.cache_creation_input_tokens)} tok written (1.25x), {human_tokens(u.cache_read_input_tokens)} tok read (0.1x). "
-                                                }
-                                                "The deterministic security floor ran free."
-                                            }
-                                        }
-                                    }
-                                }
+                            if let Some((usage, calls)) = actual {
+                                ActualCost { usage, calls, est_was: estimate.short.clone() }
                             } else {
                                 InspectionEstimate { block: estimate.block.clone() }
                             }

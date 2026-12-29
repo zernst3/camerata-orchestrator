@@ -145,7 +145,8 @@ lowest accepted limit should use the prices of the box, for both backends. `CLI_
 and the extra CLI prices of the stages after the finder then go, and the label "projected, API prices" is true.
 The rule for the lowest accepted limit stays; its figure goes down with the estimate.
 
-**Done**, after the owner approved the one cost figure on 2026-12-28.
+**Done**, after the owner approved the one cost figure on 2026-12-28. A run that was saved before this
+change keeps the estimate it was saved with, so on the CLI backend its older, higher figure stays.
 
 - One calculation: the pre-flight adds up the same function the box reads (`agent_later_stages` in
   `ui-core/src/scan.rs`, and `estimate_run_cost_by_repo` for the engine finder). The estimate has no CLI
