@@ -283,3 +283,11 @@ def answer(messages):
         lines(files, usual)
     });
 }
+
+#[test]
+fn loops_with_a_name_from_before_them() {
+    assert_apps(
+        include_str!("cases/loops_with_an_older_name.txt"),
+        |files| lines(files, ""),
+    );
+}

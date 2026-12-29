@@ -1,0 +1,95 @@
+Loops that write `for (t of tools)` with a name from before the loop. They were once read as if nothing had
+happened to the tools. BAD: a fault. GOOD: its correct twin. OPEN: it can't be told, and that is said.
+
+=== OPEN a loop over the tools that uses a name from before it changes their descriptions
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+let t;
+for (t of tools) t.input_schema.properties.reason = REASON;
+export async function answer(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") find(block.input.code, block.input.reason.trim());
+  }
+}
+--- expected
+Can't tell whether both ends of `find_order` (src/agent.js:4) say the same: the description is changed after it was written in src/agent.js:7, and the code reads `reason` in src/agent.js:11.
+0 agree
+
+=== OPEN such a loop takes the description apart
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+let input_schema;
+for ({ input_schema } of tools) input_schema.properties.reason = REASON;
+export async function answer(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") find(block.input.code, block.input.reason.trim());
+  }
+}
+--- expected
+Can't tell whether both ends of `find_order` (src/agent.js:4) say the same: the description is changed after it was written in src/agent.js:7, and the code reads `reason` in src/agent.js:11.
+0 agree
+
+=== OPEN such a loop gives the description to a function
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import { patch } from "./patch";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+let t;
+for (t of tools) patch(t.input_schema);
+export async function answer(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") find(block.input.code, block.input.reason.trim());
+  }
+}
+--- expected
+Can't tell whether both ends of `find_order` (src/agent.js:5) say the same: the description goes to `patch`, which is not read, in src/agent.js:8, and the code reads `reason` in src/agent.js:12.
+0 agree
+
+=== BAD the loop around the calls uses a name from before it
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+export async function answer(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  let block;
+  for (block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") find(block.input.code, block.input.reason.trim());
+  }
+}
+--- expected
+`find_order` needs `reason` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+0 agree
+
+=== GOOD the loop around the calls uses a name from before it
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+export async function answer(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  let block;
+  for (block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") find(block.input.code.trim());
+  }
+}
+--- expected
+1 agree
