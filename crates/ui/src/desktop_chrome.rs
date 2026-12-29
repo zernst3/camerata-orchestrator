@@ -429,6 +429,93 @@ fn js_insert_text_stmt(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A page of one text field and two buttons, just enough of it for `typing_guard.js`: the
+    /// document keeps the listeners, `execCommand` edits the text of the focused field from its end,
+    /// and `key(at, name)` and `press(at, on)` deliver events that say they happened at `at`.
+    const SMALL_PAGE: &str = r#"
+        class HTMLTextAreaElement { get value() { return ''; } set value(t) {} }
+        class HTMLInputElement {
+          constructor() { this.type = 'text'; this.isConnected = true; this.text = ''; this.all = false; }
+          get value() { return this.text; }
+          set value(t) { this.text = t; }
+          focus() { document.activeElement = this; }
+          select() { this.all = true; }
+        }
+        Object.assign(globalThis, { HTMLInputElement, HTMLTextAreaElement });
+        globalThis.window = globalThis;
+        globalThis.requestAnimationFrame = () => {};
+        const on = {};
+        globalThis.document = {
+          body: {}, activeElement: null,
+          addEventListener(name, f) { (on[name] ||= []).push(f); },
+          execCommand(name, _, letter) {
+            const f = document.activeElement;
+            const kept = f.all ? '' : f.text;
+            f.text = name === 'insertText' ? kept + letter : f.all ? '' : kept.slice(0, -1);
+            f.all = false;
+          },
+        };
+        const button = () => ({ focus() { document.activeElement = this; } });
+        const field = new HTMLInputElement(), inspect = button(), other = button();
+        function press(at, target) {
+          for (const f of on.pointerdown) f({ target, timeStamp: at });
+          target.focus();
+        }
+        function key(at, name, more) {
+          let stopped = false;
+          const e = { key: name, timeStamp: at, target: document.activeElement,
+            preventDefault() {}, stopImmediatePropagation() { stopped = true; }, ...more };
+          for (const f of on.keydown) if (!stopped) f(e);
+          return stopped;
+        }
+        function start() { field.text = '70'; field.all = false; field.focus(); }
+    "#;
+
+    /// The desktop window delivers a press before the keys that were pressed ahead of it. Such a key
+    /// used to reach the button, so a deleted spend limit was still in its field.
+    #[test]
+    fn a_key_older_than_the_press_that_overtook_it_edits_the_field() {
+        let node = std::process::Command::new("node").arg("--version").output();
+        if !node.is_ok_and(|o| o.status.success()) {
+            eprintln!("node is not installed: the click-through test covers the script");
+            return;
+        }
+        let script = format!(
+            "{SMALL_PAGE}\n{}\n{}",
+            include_str!("typing_guard.js"),
+            r#"
+            const said = [];
+            start(); press(30, inspect); key(10, 'Backspace'); key(20, 'Backspace');
+            said.push(field.text, document.activeElement === inspect);
+            start(); press(30, inspect); key(10, 'a', { metaKey: true }); key(20, 'Backspace');
+            said.push(field.text);
+            start(); press(30, inspect); press(40, other); key(10, 'Backspace');
+            said.push(field.text, document.activeElement === other);
+            start(); press(30, inspect);
+            said.push(key(50, 'Backspace'), key(20, 'Backspace', { altKey: true }), field.text);
+            // A key that can't be given to the field ends it until the next press; Shift alone doesn't.
+            start(); press(30, inspect); key(10, 'ArrowLeft'); key(20, '5');
+            said.push(field.text);
+            press(40, inspect); field.focus(); press(60, inspect); key(50, 'Shift'); key(55, '5');
+            said.push(field.text);
+            console.log(JSON.stringify(said));
+            "#
+        );
+        let out = std::process::Command::new("node")
+            .args(["-e", &script])
+            .output()
+            .expect("node runs");
+        assert!(
+            out.status.success(),
+            "the script fails: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            r#"["",true,"","7",true,false,false,"70","70","705"]"#
+        );
+    }
+
     #[test]
     fn insert_text_stmt_escapes_quotes_and_newlines() {
         let stmt = js_insert_text_stmt("line1\n\"quoted\" 'single'").expect("encodes");

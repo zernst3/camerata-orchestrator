@@ -738,6 +738,7 @@
       "rate_per_kloc": "number"
     },
     "counts": {
+      "awaiting_client": "number",
       "confirmed": "number",
       "false_positive": "number",
       "held": "number",

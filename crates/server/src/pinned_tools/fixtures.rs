@@ -488,18 +488,29 @@ impl FakeTools {
     /// Fakes where the single-program tool `artifact` (ruff, osv-scanner or CPython) is `script`,
     /// packed the way its release is (a bare binary for osv-scanner, else a tar archive).
     pub fn with_tool_script(artifact: Artifact, script: &str) -> Self {
+        Self::with_tool_scripts(&[(artifact, script)])
+    }
+
+    /// [`Self::with_tool_script`] for several tools at once.
+    pub fn with_tool_scripts(scripts: &[(Artifact, &str)]) -> Self {
         let platform = Platform::current().unwrap_or(Platform::LinuxX64);
-        let real = pins::pins(artifact);
-        let entry = real
-            .for_platform(platform)
-            .expect("the real pins cover every platform")
-            .files[0];
-        let bytes = match real.kind {
-            ArchiveKind::TarGz => tar_gz(&[(entry, script.as_bytes())]),
-            ArchiveKind::TarXz => tar_xz(&[(entry, script.as_bytes())]),
-            ArchiveKind::Binary => script.as_bytes().to_vec(),
+        let archive = |artifact: Artifact, script: &str| {
+            let real = pins::pins(artifact);
+            let entry = real
+                .for_platform(platform)
+                .expect("the real pins cover every platform")
+                .files[0];
+            match real.kind {
+                ArchiveKind::TarGz => tar_gz(&[(entry, script.as_bytes())]),
+                ArchiveKind::TarXz => tar_xz(&[(entry, script.as_bytes())]),
+                ArchiveKind::Binary => script.as_bytes().to_vec(),
+            }
         };
-        Self::with_archives(platform, &[(artifact, bytes)])
+        let archives: Vec<(Artifact, Vec<u8>)> = scripts
+            .iter()
+            .map(|(artifact, script)| (*artifact, archive(*artifact, script)))
+            .collect();
+        Self::with_archives(platform, &archives)
     }
 
     /// Fakes whose `artifact` archive also holds `extra` files under its install folder (a

@@ -13,6 +13,7 @@ use camerata_api_types::review_view::{NodeCountsView, ReviewCounts, SiteRow};
 use super::state::{TreeIndex, TreeState};
 use super::views::{filters_against, tab_of, Chip, Filter, StateTab, ViewState};
 use super::{is_outlier, kind_tag_of};
+use crate::edits::{ack_state, AckState};
 use crate::triage::severity_rank;
 
 /// The numbers beside the filters.
@@ -199,6 +200,11 @@ pub struct TableTotals {
     pub elsewhere: ReviewCounts,
 }
 
+/// Whether the reviewer ignored `row` and the client has not confirmed the risk.
+fn waits_for_the_client(row: &SiteRow) -> bool {
+    matches!(ack_state(row), AckState::Needed { .. })
+}
+
 impl TableTotals {
     /// `None` while first pages are still coming. A group that could not be read is left out: the
     /// table says so on a line of its own.
@@ -223,6 +229,7 @@ impl TableTotals {
                     StateTab::TechDebt => &mut c.tech_debt,
                     StateTab::Merged => &mut c.merged,
                 } += 1;
+                c.awaiting_client += usize::from(waits_for_the_client(row));
             }
         }
         Some(out)
@@ -238,6 +245,7 @@ impl TableTotals {
             unresolved: all.unresolved.saturating_sub(less.unresolved),
             confirmed: all.confirmed.saturating_sub(less.confirmed),
             ignored: all.ignored.saturating_sub(less.ignored),
+            awaiting_client: all.awaiting_client.saturating_sub(less.awaiting_client),
             false_positive: all.false_positive.saturating_sub(less.false_positive),
             tech_debt: all.tech_debt.saturating_sub(less.tech_debt),
             merged: all.merged.saturating_sub(less.merged),

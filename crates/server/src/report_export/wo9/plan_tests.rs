@@ -32,10 +32,9 @@ fn reviewed_for_plan() -> (
     }
     let sealed = report.seal();
     let records = vec![
-        decision(
+        accepted(
             "dec-000001",
             &key_at(&sealed, "src/c.rs"),
-            DecisionState::Ignored,
             "accepted for now",
         ),
         decision(
@@ -86,8 +85,8 @@ fn the_remediation_plan_has_one_row_per_subgroup_and_excludes_false_positives_an
         "What is wrong",
         "Severity",
         "Places",
-        "Fix",
-        "Example from your code",
+        "What to do",
+        "General advice",
         "Effort",
         "Folders",
         "Fix order",
@@ -126,8 +125,8 @@ fn the_remediation_plan_has_one_row_per_subgroup_and_excludes_false_positives_an
     );
     assert_eq!(cell(&grid, sql, "Severity"), "High");
     assert_eq!(
-        cell(&grid, sql, "Example from your code"),
-        "Bind the parameters with the driver."
+        cell(&grid, sql, "What to do"),
+        "Written for src/a.rs:10: Bind the parameters with the driver."
     );
     assert_eq!(cell(&grid, sql, "Fix order"), "First");
     assert!(cell(&grid, sql, "Folders").contains("src (2)"), "{sql:?}");

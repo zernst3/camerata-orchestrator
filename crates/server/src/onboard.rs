@@ -2000,8 +2000,8 @@ impl ScanReport {
     /// [`SealedReport`]. Call this exactly once, as the LAST step of a scan pipeline, strictly
     /// AFTER every row-adding pass has already run against `self.findings`: the deterministic
     /// floor, the architectural engine, the semantic/AI tier and its cross-family/structural
-    /// merges (all inside [`audit_repos`]), the scan-time external-tool preview pass
-    /// (`crate::merge_scan_preview`), the dependency audit, and the evidence-of-violation gate
+    /// merges (all inside [`audit_repos`]), the results of the external tools and the dependency
+    /// audit, which ran before all that ([`crate::tool_phase`]), and the evidence-of-violation gate
     /// (`crate::report_export::apply_evidence_gate`) — see each of those call sites in
     /// `lib.rs`'s `start_audit_job` and `camerata-cli`'s
     /// `run_inspect_with_key_presence` for the exact order.
@@ -2734,8 +2734,8 @@ pub async fn audit_repos_with_llm_controlled(
     // semantic per-repo audit AND the deep tier) — false skips ALL model calls / tokens.
     // `run_deterministic` gates the always-on security floor (`audit_files`). Both default
     // true (today's behaviour) at the request layer; if BOTH arrive false the caller forces
-    // them back to true (never a no-op scan). The scan-preview pass is gated by the caller
-    // (`merge_scan_preview`) on the same `run_deterministic` flag.
+    // them back to true (never a no-op scan). The external tools are gated by the caller
+    // (`crate::tool_phase`) on the same `run_deterministic` flag.
     run_ai_review: bool,
     run_deterministic: bool,
     // The compliance-safety backend gate (see
@@ -5144,11 +5144,10 @@ pub async fn audit_repos_with_llm_controlled(
     });
     report.repos_not_inspected = repos_not_inspected;
     // Fold the always-on dep-audit coverage notes into the report.  The scan-tools
-    // preview notes are merged separately (via `merge_scan_preview` in lib.rs); both
-    // sets land in `coverage_notes` so the UI sees them in one place.
-    // Dep-audit (osv-scanner) runs AFTER this function returns — in the caller
-    // (`onboard_audit_start` in lib.rs), AFTER the preview linters, so it never
-    // blocks them.  Its coverage notes are appended to the report by the caller.
+    // preview notes are merged separately (by `crate::tool_phase`, when this function has returned);
+    // both sets land in `coverage_notes` so the UI sees them in one place.
+    // Dep-audit (osv-scanner) runs BEFORE this function, in the caller's tool phase, AFTER the
+    // preview linters, so it never blocks them.  Its rows and notes join the report afterwards.
     if !notes.is_empty() {
         report.message = Some(notes.join(" · "));
     }

@@ -49,11 +49,15 @@ use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::Finding;
 use crate::review_tree::TextSource;
 
+mod names;
 pub(crate) mod npm_range;
 mod override_upgrade;
 mod parent_upgrade;
 mod upgrade_versions;
-pub(crate) use override_upgrade::{fix_text as override_fix, OverrideUpgrade};
+pub(crate) use names::UpgradeNames;
+pub(crate) use override_upgrade::{
+    fix_text as override_fix, label as override_label, OverrideUpgrade,
+};
 pub(crate) use parent_upgrade::{fix_text as parent_upgrade_fix, Chain, ParentUpgrade};
 pub use parent_upgrade::{CHAIN_CAPTURE, PARENT_VERSION_CAPTURE};
 pub(crate) use upgrade_versions::{advisory_id, distinct_advisories, Upgrade, UpgradeRow};
@@ -1279,35 +1283,14 @@ fn write_texts(
         let Some(action) = groups.get(&node.id) else {
             continue;
         };
-        let facts: Vec<(String, String)> = node
+        let members: Vec<&Finding> = node
             .members
             .iter()
             .filter_map(|k| by_key.get(k.as_str()).copied())
-            .filter_map(|f| {
-                coordinate(f)
-                    .map(|(p, _)| (p, fixed_version::stated_version(f).unwrap_or_default()))
-            })
             .collect();
-        let refs: Vec<(&str, &str)> = facts
-            .iter()
-            .map(|(p, v)| (p.as_str(), v.as_str()))
-            .collect();
-        let ups: Vec<ParentUpgrade> = node
-            .members
-            .iter()
-            .filter_map(|k| by_key.get(k.as_str()).copied())
-            .filter_map(ParentUpgrade::of)
-            .collect();
-        let moved: Vec<UpgradeRow> = node
-            .members
-            .iter()
-            .filter_map(|k| by_key.get(k.as_str()).copied())
-            .filter_map(UpgradeRow::of)
-            .collect();
-        let Some(upgrade) = Upgrade::of(&moved) else {
+        let Some((label, cause, summary)) = text_of(action, &members) else {
             continue;
         };
-        let (label, cause, summary) = group_text(action, &refs, &ups, &upgrade);
         node.label = label;
         node.cause = Some(cause);
         node.summary = Some(summary);
@@ -1315,6 +1298,31 @@ fn write_texts(
         node.why_business = None;
         node.why_technical = None;
     }
+}
+
+/// [`group_text`] of the rows `members`; `None` when no row of them names a package.
+fn text_of(action: &Action, members: &[&Finding]) -> Option<(String, String, String)> {
+    let facts: Vec<(String, String)> = members
+        .iter()
+        .filter_map(|f| {
+            let (package, _) = coordinate(f)?;
+            Some((
+                package,
+                fixed_version::stated_version(f).unwrap_or_default(),
+            ))
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = facts
+        .iter()
+        .map(|(p, v)| (p.as_str(), v.as_str()))
+        .collect();
+    let ups: Vec<ParentUpgrade> = members
+        .iter()
+        .filter_map(|f| ParentUpgrade::of(f))
+        .collect();
+    let moved: Vec<UpgradeRow> = members.iter().filter_map(|f| UpgradeRow::of(f)).collect();
+    let upgrade = Upgrade::of(&moved, [])?;
+    Some(group_text(action, &refs, &ups, &upgrade))
 }
 
 #[cfg(test)]

@@ -435,19 +435,21 @@ fn a_ticket_of_one_rule_names_every_repo_and_lists_each_fixs_own_text() {
         repos.contains("acme/api") && repos.contains("acme/web"),
         "{repos}"
     );
-    // Each Fix's own instruction is on the ticket, under that Fix.
-    for repo in ["acme/web", "acme/api"] {
+    // Each Fix's own instruction is on the ticket, under that Fix. The web Fix has two places, so
+    // it says which one the text was written for.
+    for (repo, place) in [
+        ("acme/web", "Written for acme/web/src/a.rs:5: "),
+        ("acme/api", ""),
+    ] {
         assert!(
-            description.contains(&format!(
-                "Example from your code: Own instruction for {repo}."
-            )),
+            description.contains(&format!("What to do: {place}Own instruction for {repo}.")),
             "{repo}: {description}"
         );
     }
-    // The Estimate is the true total: each Fix's per-place band times its places, summed. The web
-    // Fix is medium (8 to 16 hours) at 2 places and the api Fix low (2 to 4) at 1 place.
+    // A Fix is one change with one estimate, however many places it has: the web Fix is medium
+    // (8 to 16 hours) at 2 places and the api Fix low (2 to 4) at 1 place.
     assert_eq!(
-        ticket["Estimate"], "18 to 36 hours in total for 3 places in 2 Fixes",
+        ticket["Estimate"], "10 to 20 hours in total for 2 Fixes",
         "{}",
         ticket["Estimate"]
     );
@@ -455,17 +457,19 @@ fn a_ticket_of_one_rule_names_every_repo_and_lists_each_fixs_own_text() {
 
 #[test]
 fn the_estimate_of_several_fixes_is_their_total_and_says_what_is_not_estimated() {
-    // A Fix of 5 low places is 10 to 20 hours and a Fix of one medium place 8 to 16: the total is
-    // stated for the places and the Fixes it sums.
+    use crate::report_export::estimate::Total;
+    let total = |hours: &[Option<(u32, u32)>]| {
+        v::task_estimate(&Total::of(hours.iter().map(|h| (String::new(), *h))))
+    };
     assert_eq!(
-        v::task_estimate(Some((18, 36)), 6, 2, 0),
-        "18 to 36 hours in total for 6 places in 2 Fixes"
+        total(&[Some((2, 4)), Some((8, 16))]),
+        "10 to 20 hours in total for 2 Fixes"
     );
     assert_eq!(
-        v::task_estimate(Some((2, 4)), 1, 1, 2),
-        "2 to 4 hours in total for 1 place in 1 Fix; 2 more Fixes are not estimated this run"
+        total(&[Some((2, 4)), None, None]),
+        "2 to 4 hours in total for 1 Fix; 2 more Fixes are not yet estimated"
     );
-    assert_eq!(v::task_estimate(None, 0, 0, 3), "not estimated this run");
+    assert_eq!(total(&[None, None, None]), "not yet estimated");
 }
 
 #[test]
@@ -938,6 +942,7 @@ fn a_fix_with_an_accepted_rule_group_is_in_the_same_task_on_every_surface() {
             crate::report_export::finding_key(f),
             crate::report_export::DispositionWire {
                 state: "Ignored".to_string(),
+                confirmed_by_client: true,
                 reason: "we accept this one".to_string(),
                 ..Default::default()
             },

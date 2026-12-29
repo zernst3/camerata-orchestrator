@@ -30,7 +30,7 @@
 //!    whose main rule is the same rule are one Task named for the rule, whether they are in one
 //!    repository or in several, with no limit on how many. Each repository's Fix is beneath it,
 //!    and the Task names every repository it touches. The Task's own wording is the rule's, never
-//!    one Fix's. A Fix with no rule id is never gathered.
+//!    one Fix's. A Fix with no rule id is never gathered, nor is a confirmed open question.
 //! 4. **Anything else: one Task for each Fix.**
 //!
 //! Each rule is one small function (`rule_1_dependency_upgrades`, `rule_2_tool_fixable_lint`,
@@ -389,9 +389,11 @@ fn rule_2_tool_fixable_lint(g: &FixFacts, _: &PlanFacts) -> Option<TaskKind> {
 }
 
 /// Rule 3: a Fix whose main rule is the main rule of another Fix too belongs to that rule's Task.
-/// A Fix with no rule id is never gathered: nothing says two such Fixes are the same thing.
+/// A Fix with no rule id is never gathered: nothing says two such Fixes are the same thing. Nor is
+/// one of a confirmed open question: that id only says who asked.
 fn rule_3_same_rule(g: &FixFacts, plan: &PlanFacts) -> Option<TaskKind> {
     let shared = !g.rule_id.is_empty()
+        && !crate::review_tree::questions::is_question(&g.rule_id)
         && plan
             .fixes_of_rule
             .get(g.rule_id.as_str())
@@ -522,7 +524,7 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
                         .map_or("", |l| l.command),
                 ),
             ),
-            TaskKind::OneFix { .. } => (one_fix_title(g), g.fix.clone()),
+            TaskKind::OneFix { .. } => (one_fix_title(g), g.what_to_do().to_string()),
         };
         made.insert(kind.clone(), out.len());
         out.push(TaskFacts {
@@ -588,6 +590,9 @@ pub struct TaskJson {
     pub severity: String,
     /// The places still to fix, over all its Fixes.
     pub places: usize,
+    /// The estimate of the Task, the ticket's words: of its Fixes, each once.
+    #[serde(default)]
+    pub estimate: String,
     /// The repositories of its Fixes.
     pub repos: Vec<String>,
     /// The rule of a `same_rule` Task; absent otherwise.
@@ -609,6 +614,9 @@ pub(crate) fn tasks_json(plan: &[&FixFacts], tasks: &[TaskFacts]) -> Vec<TaskJso
             fix_ids: t.fixes.iter().map(|i| plan[*i].id.clone()).collect(),
             severity: t.severity.to_ascii_lowercase(),
             places: t.places.len(),
+            estimate: super::tickets::estimate_of(
+                &t.fixes.iter().map(|i| plan[*i]).collect::<Vec<_>>(),
+            ),
             repos: t.repos.clone(),
             rule_id: match &t.kind {
                 TaskKind::SameRule { rule_id } => rule_id.clone(),
@@ -625,6 +633,7 @@ pub(crate) fn tasks_json(plan: &[&FixFacts], tasks: &[TaskFacts]) -> Vec<TaskJso
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report_export::urgency::Urgency;
 
     #[test]
     fn every_linter_lists_each_rule_once() {
@@ -709,11 +718,13 @@ mod tests {
             class: FixClass::InformationOnly,
             tool: tool.to_string(),
             tool_fixable: None,
+            urgency: Urgency::of_severity(severity),
         };
         FixFacts {
             id: id.to_string(),
             members: vec![format!("sub:{id}")],
             label: format!("Label of {id}"),
+            named_by_a_person: false,
             cause: String::new(),
             summary: String::new(),
             why_business: String::new(),
@@ -749,6 +760,7 @@ mod tests {
             folders: Vec::new(),
             class: FixClass::Order(FixOrder::Later),
             is_dependency: false,
+            urgency: Urgency::of_severity(severity),
             upgrade: None,
             decision: String::new(),
             shares: Vec::new(),

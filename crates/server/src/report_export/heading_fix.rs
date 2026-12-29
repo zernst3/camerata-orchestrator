@@ -318,6 +318,34 @@ fn rule_of_heading(
     (!already).then_some((id, heading))
 }
 
+/// Whether the fix of `f` is a copy of its rule's guidance, made by the inspection.
+pub(crate) fn is_copied_guidance(f: &Finding) -> bool {
+    let marked = f
+        .captures
+        .get(super::FIX_SOURCE_CAPTURE)
+        .is_some_and(|v| v == super::STANDARD_FIX);
+    marked && has_text(f) && !overlay::reviewer_edited_field(f, EditField::Fix)
+}
+
+/// A row the inspection wrote no fix of its own for keeps a copy of its rule's guidance, in the
+/// words of the build that made the inspection. The guidance printed is the one worked out now, so
+/// a saved inspection gets texts with no gap and for its own stack too. What a reviewer wrote stays.
+fn drop_the_copied_guidance(
+    report: &mut ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: &HashMap<String, String>,
+) {
+    for f in &mut report.findings {
+        if !is_copied_guidance(f) {
+            continue;
+        }
+        let chosen = crate::run_options::of(chosen_options, &f.repo, &f.rule_id);
+        if resolve_fix_for_row_chosen(&f.rule_id, corpus, f, chosen, chosen_options).is_some() {
+            f.fix_specific = None;
+        }
+    }
+}
+
 /// Put the fix of every row of `report` in step with its heading and its place. `ruled_out` says
 /// whether the reviewer ruled a row out: its text answers no heading.
 pub(crate) fn answer_the_headings(
@@ -326,6 +354,8 @@ pub(crate) fn answer_the_headings(
     corpus: Option<&camerata_rules::RuleSet>,
     chosen_options: &HashMap<String, String>,
 ) {
+    super::fix_fit::note_the_stack(report);
+    drop_the_copied_guidance(report, corpus, chosen_options);
     let mut at_place: HashMap<(&str, &str, usize), Vec<usize>> = HashMap::new();
     for (i, f) in report.findings.iter().enumerate() {
         if f.rule_id != crate::dep_audit::DEP_AUDIT_RULE_ID && !ruled_out(f) {

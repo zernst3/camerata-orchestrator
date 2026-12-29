@@ -83,7 +83,7 @@ pub(super) fn place_rows(rows: &[FindingRow]) -> Vec<PlaceRows<'_>> {
                 members.iter().position(|r| {
                     !matches!(
                         r.disposition_kind,
-                        Some(crate::report_export::Disposition::Ignored)
+                        Some(Disposition::Ignored | Disposition::AwaitsClient)
                     )
                 })
             });
@@ -126,10 +126,17 @@ pub(super) fn place_classes(
 /// reviewer, baseline record or waiver has accepted it (not the same as open, which only says no
 /// closing ruling stands on the row; see `review_tree/places.rs`, "Open and to do"). A place that
 /// waits for a decision is still a change to make (it is marked as needing a decision on the
-/// plan), so a Fix is to do when any of its rows is (or it has a dependency advisory). The release
-/// gate mirrors it once, from the rows.
+/// plan), so a Fix is to do when any of its rows is (or it has a dependency advisory). An open
+/// question that nobody settled is the exception: it names no change yet
+/// ([`is_unsettled_question`]). The release gate mirrors it once, from the rows.
 pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
-    !row.disposition_kind.is_some_and(Disposition::is_accepted)
+    !row.disposition_kind.is_some_and(Disposition::is_accepted) && !is_unsettled_question(row)
+}
+
+/// Whether the row is an open question nobody settled. It is no change to make, so no Fix, Task or
+/// ticket holds it: it is listed on Needs a decision and counted there.
+pub(super) fn is_unsettled_question(row: &FindingRow) -> bool {
+    crate::review_tree::questions::is_unsettled(&row.rule_id, row.bucket)
 }
 
 /// [`row_is_to_do`] for a dependency advisory (#1691): its upgrade is still to make while no
@@ -823,7 +830,7 @@ fn place_decision(members: &[&FindingRow]) -> String {
 
 /// "What to do here" of a place: the text of the row whose heading the sheet prints, then what the
 /// other rules at the place ask for. Where there are several, each one stands under the name of its
-/// rule, the first too (#1772). A critical or high problem with no text at all says so.
+/// rule, the first too (#1772). A problem with no text at all says so.
 fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
     use crate::report_export::heading_fix;
     let text_of = |r: &FindingRow| -> String {
@@ -851,7 +858,7 @@ fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
         .chain(others.map(|r| (r.rule_title.clone(), of_other(r))))
         .collect();
     let text = heading_fix::join_fixes(parts.iter().map(|(r, t)| (r.as_str(), t.as_str())));
-    if text.is_empty() && matches!(rep.severity.as_str(), "critical" | "high") {
+    if text.is_empty() {
         return v::NO_FIX_WRITTEN.to_string();
     }
     text
@@ -1164,10 +1171,11 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_WHY_BUSINESS, 50.0),
             Col::plain(v::H_WHY_TECHNICAL, 50.0),
             Col::plain(v::H_WHAT_TO_DO, 60.0),
-            Col::plain(v::H_EXAMPLE, 50.0),
+            Col::plain(v::H_GENERAL_ADVICE, 50.0),
             Col::plain(v::H_SEVERITY, 10.0),
             Col::plain(v::H_COVERS, 30.0),
             Col::plain(v::H_EFFORT, 9.0),
+            Col::plain(v::H_ESTIMATED_HOURS, 20.0),
             Col::plain(v::H_PLACES, 8.0),
             Col::plain(v::H_AREAS, 18.0),
             Col::plain(v::H_RULES, 44.0),
@@ -1213,14 +1221,18 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             .put(v::H_WHAT_IS_WRONG, Cell::wrap(what_is_wrong))
             .put(v::H_WHY_BUSINESS, Cell::wrap(&g.why_business))
             .put(v::H_WHY_TECHNICAL, Cell::wrap(&g.why_technical))
-            .put(v::H_WHAT_TO_DO, Cell::wrap(&g.fix))
-            .put(v::H_EXAMPLE, Cell::wrap(&g.worked_example))
+            .put(v::H_WHAT_TO_DO, Cell::wrap(g.what_to_do()))
+            .put(v::H_GENERAL_ADVICE, Cell::wrap(g.general_advice_cell()))
             .put(
                 v::H_SEVERITY,
                 Cell::Severity(g.severity.to_ascii_lowercase()),
             )
             .put(v::H_COVERS, Cell::wrap(&g.covers))
             .put(v::H_EFFORT, Cell::text(&g.effort))
+            .put(
+                v::H_ESTIMATED_HOURS,
+                Cell::text(crate::report_export::estimate::words(&g.effort)),
+            )
             .put(v::H_PLACES, Cell::Num(g.to_do_places.len() as f64))
             .put(v::H_AREAS, Cell::text(&g.category))
             .put(
@@ -1300,6 +1312,7 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
             Col::plain(v::H_SEVERITY, 10.0),
             Col::plain(v::H_FIXES, 8.0),
             Col::plain(v::H_PLACES, 8.0),
+            Col::plain(v::H_ESTIMATE, 26.0),
             Col::plain(v::H_REPO, 30.0),
             Col::plain(v::H_AREA, 18.0),
             Col::plain(v::H_WHAT_TO_DO, 60.0),
@@ -1331,6 +1344,10 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
                 Cell::Severity(task.severity.to_ascii_lowercase()),
             )
             .put(v::H_FIXES, Cell::Num(fixes.len() as f64))
+            .put(
+                v::H_ESTIMATE,
+                Cell::text(super::tickets::estimate_of(&fixes)),
+            )
             .put(v::H_PLACES, Cell::Num(task.places.len() as f64))
             .put(v::H_REPO, Cell::wrap(task.repos.join("\n")))
             .put(v::H_AREA, Cell::text(&task.area))
@@ -2304,6 +2321,8 @@ pub(super) struct StartFacts<'a> {
     pub counts: Vec<(String, usize)>,
     /// The counts object: the scorecard's Total prints its figures.
     pub totals: &'a crate::report_export::ReportCounts,
+    /// The hours of all critical work and of everything marked First, as the PDF says them.
+    pub work_lines: Vec<String>,
     /// When the package is made, as the PDF cover prints it.
     pub package_made_on: String,
     /// The one line that says what the rules checked came to.
@@ -2319,7 +2338,7 @@ pub(super) struct StartFacts<'a> {
     pub possible_duplicates: Option<(usize, usize)>,
 }
 
-fn thousands(n: usize) -> String {
+pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {
@@ -2524,7 +2543,13 @@ pub(super) fn write_start_here(
             r += 1;
         }
         ws.write_text(r, 0, v::TASKS_BY_SEVERITY_NOTE)?;
-        r += 2;
+        r += 1;
+        // The hours of all critical work and of everything marked First, as the PDF says them.
+        for line in &facts.work_lines {
+            ws.write_text(r, 0, line)?;
+            r += 1;
+        }
+        r += 1;
     }
 
     // ── The scorecard ──
@@ -2568,8 +2593,16 @@ pub(super) fn write_start_here(
     for (i, total) in totals.iter().enumerate() {
         ws.write_number_with_format(r, (i + 1) as u16, *total as f64, &fmts.bold)?;
     }
-    ws.write_number_with_format(r, 5, totals.iter().sum::<usize>() as f64, &fmts.bold)?;
-    r += 2;
+    let total = totals.iter().sum::<usize>();
+    ws.write_number_with_format(r, 5, total as f64, &fmts.bold)?;
+    r += 1;
+    let areas = crate::report_export::rule_results::problems_of_all_areas(&facts.scorecard);
+    let twice = v::areas_add_up_line(areas, total);
+    if !twice.is_empty() {
+        ws.write_text(r, 0, &twice)?;
+        r += 1;
+    }
+    r += 1;
 
     // ── About the inspection, in the words of the PDF cover ──
     let report = facts.report;

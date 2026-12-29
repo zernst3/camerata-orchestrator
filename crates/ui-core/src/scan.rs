@@ -83,7 +83,7 @@ pub fn estimate_mode(mode: &str, backend: ProjectBackend) -> &str {
 /// `mode` as on `backend`. [`estimate_mode`] first; then batch on the CLI backend, which cannot
 /// use Message Batches and runs the scan in real time (parallel), is priced as that real-time run.
 /// Every shown estimate is at API prices, so this mode is priced with the API backend's
-/// arithmetic ([`cockpit_run_estimate`]); the batch discount is in the figure exactly when this
+/// arithmetic ([`estimate_run_cost_by_repo`]); the batch discount is in the figure exactly when this
 /// returns `batch`.
 pub fn priced_mode(mode: &str, backend: ProjectBackend) -> &str {
     match (estimate_mode(mode, backend), backend) {
@@ -251,14 +251,6 @@ pub const CLI_CALL_OVERHEAD_TOKENS: f64 = 1_700.0;
 /// default five-minute write is 1.25 times). MEASURED: Opus 5.5 stage 1 calls billed $0.093
 /// each for 11.0k written tokens at $4 per million, which is exactly twice the input price.
 pub const CLI_CACHE_WRITE_MULT: f64 = 2.0;
-/// The model whose rates the CLI backend bills a request for the fast model (`claude-haiku-5-5`),
-/// as a stand-in for the calibration model. MEASURED, not understood: on all five complete cli
-/// runs the fix stage and the clone judge, requested on `claude-haiku-5-5`, billed to the cent at
-/// the Opus 5.5 rate for their tokens (lumen: 143,154 tokens written and 63,051 written out came
-/// to $2.4066 at $8 and $20 per million). The estimate prices them at the calibration model's
-/// rates on the CLI backend until the cause is found.
-pub const CLI_FAST_MODEL_BILLED_AS_CALIBRATION: bool = true;
-
 /// What stage 1 costs over a number of sites.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CalibrationEstimate {
@@ -352,18 +344,14 @@ pub const GROUP_REVIEW_MAX_CHUNK_SITES: f64 = 150.0;
 /// some of the runs can be tried on one it was not made from (the leave-one-out check in
 /// `saved_runs_tests`). The tokens a stage writes per unit are the largest value any saved run
 /// showed, so the quote is not under any of them; the sites per file are the median, which the
-/// comment on [`RUN_FIT`] explains. The comments there name the runs.
+/// comment on [`RUN_FIT`] explains. The comments there name the runs. They count units and tokens, not
+/// dollars: the estimate prices them at API prices, which leave out what the CLI adds to a run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RunFit {
     /// Sites stage 1 calibrates per file the scan reads.
     pub sites_per_file: f64,
     /// The most sites per file any run showed, which the ceiling beside the estimate is quoted on.
     pub sites_per_file_high: f64,
-    /// Input tokens the fix stage writes per site on the CLI backend (the CLI's own prompt of each
-    /// call is priced beside it).
-    pub fix_cli_input_tokens_per_site: f64,
-    /// Output tokens the fix stage writes per site on the CLI backend.
-    pub fix_cli_output_tokens_per_site: f64,
     /// Tokens a stage 2 call writes to the cache on the CLI backend before its site lines: the
     /// rule text and the CLI's own framing.
     pub group_review_cli_tokens_per_call: f64,
@@ -388,11 +376,6 @@ pub const RUN_FIT: RunFit = RunFit {
     // finished before the run was stopped): the largest rate seen in any run. That engine
     // calibrated about 12 percent more sites than today's, so it is a high side, not an expectation.
     sites_per_file_high: 3.45,
-    // The fix stage wrote 929, 955, 1,006 and 931 tokens to the cache per site beyond the CLI's own
-    // prompt of each call (the old 1,200 was 20 percent over the largest).
-    fix_cli_input_tokens_per_site: 1_010.0,
-    // 413, 456, 446 and 447 output tokens per site (the old 600 was a third over).
-    fix_cli_output_tokens_per_site: 460.0,
     // A stage 2 call wrote 1,176, 1,165, 1,174 and 1,157 tokens before its site lines (the old
     // 2,100, the rule text plus the 1,700 the CLI was thought to add, was 80 percent over).
     group_review_cli_tokens_per_call: 1_180.0,
@@ -415,17 +398,6 @@ pub struct GroupReviewEstimate {
 /// The CLI backend adds its own per-call prompt, written to the cache at twice the input price
 /// ([`CLI_CALL_OVERHEAD_TOKENS`]); the API backend sends the prompt once at the input price.
 pub fn group_review_estimate(
-    sites: f64,
-    rules: usize,
-    backend: ProjectBackend,
-) -> GroupReviewEstimate {
-    group_review_estimate_with(&RUN_FIT, sites, rules, backend)
-}
-
-/// [`group_review_estimate`] with the fitted constants given, so a fit made from some of the saved
-/// runs can be tried on one it was not made from.
-pub fn group_review_estimate_with(
-    fit: &RunFit,
     sites: f64,
     rules: usize,
     backend: ProjectBackend,
@@ -454,7 +426,7 @@ pub fn group_review_estimate_with(
         // (1,400 to 2,000 tokens a call written, 2,400 read, in the two runs measured). What a
         // call writes is its rule text, its site lines and the CLI's overhead.
         ProjectBackend::Cli => {
-            let own = calls * fit.group_review_cli_tokens_per_call
+            let own = calls * RUN_FIT.group_review_cli_tokens_per_call
                 + sites * GROUP_REVIEW_INPUT_TOKENS_PER_SITE;
             own * CLI_CACHE_WRITE_MULT
                 + GROUP_REVIEW_SYSTEM_TOKENS * CLI_CACHE_WRITE_MULT
@@ -1038,8 +1010,6 @@ const ALTERNATIVES_BATCH_RULES: usize = 25;
 /// `low`). Measured on both runs: 3.2k and 4.2k input, 0.7k and 1.0k output per finding.
 const FIX_INPUT_TOKENS_PER_FINDING: f64 = 3_000.0;
 const FIX_OUTPUT_TOKENS_PER_FINDING: f64 = 800.0;
-// The same on the CLI backend: see `RUN_FIT` (`fix_cli_input_tokens_per_site`, which writes what
-// it sends to the CLI's cache at `CLI_CACHE_WRITE_MULT`, and `fix_cli_output_tokens_per_site`).
 
 /// The clone judge: two calls on a fast model (measured: $0.009 on Haiku 4.5).
 const CLONE_JUDGE_CALLS: f64 = 2.0;
@@ -1289,7 +1259,12 @@ pub fn estimate_run_cost_bounds(
     }
 }
 
-/// [`estimate_audit_cost_by_repo`] for the run as it is executed: one estimate per repo, summed.
+/// [`estimate_audit_cost_by_repo`] for the run as it is executed: one estimate per repo, summed. It
+/// is the figure the cockpit shows before an inspection and the one the pre-flight and the command
+/// line print, at API prices whatever the project's backend (GitHub #336). The callers differ only
+/// in what they know: the cockpit has no file list, so it cannot run the rule router and counts
+/// each repo as ONE routing group, and it does not price the clone judge (two small calls). Both
+/// make its figure a little under the command line's for the same run.
 pub fn estimate_run_cost_by_repo(
     repos: &[RunRepoInput],
     mode: &str,
@@ -1319,32 +1294,6 @@ pub fn estimate_run_cost_by_repo(
     }
 }
 
-/// The cockpit's pre-audit estimate: [`estimate_run_cost_by_repo`] over the repos the cockpit
-/// knows, at the models it shows: the scan and calibration models, and the group reviewer, the
-/// rule fit judge, the duplicate check and the fix stage when the cockpit's model list prices
-/// them. The cockpit has no file list, so it cannot run the rule router: each repo counts as ONE
-/// routing group (the command line's pre-flight, which has the files, counts the real groups), and
-/// the clone judge (two small calls) is not priced. Both make the cockpit's figure a little under
-/// the command line's for the same run; the arithmetic is the same. The figure is at API prices
-/// whatever the project's backend (GitHub #336): priced in [`priced_mode`] with the API backend's
-/// arithmetic, so a CLI backend project is shown what the same run costs on the API, never the
-/// CLI's own call overhead and cache writes.
-pub fn cockpit_run_estimate(
-    repos: &[RunRepoInput],
-    mode: &str,
-    models: &RunModels<'_>,
-    flags: RunFlags,
-) -> AuditEstimate {
-    // GitHub #336: a shown estimate is at API prices, with the batch discount and the prompt
-    // cache the engine really applies, never at the CLI backend's own prices.
-    let mode = priced_mode(mode, flags.backend);
-    let flags = RunFlags {
-        backend: ProjectBackend::Api,
-        ..flags
-    };
-    estimate_run_cost_by_repo(repos, mode, models, flags)
-}
-
 /// One repository's share of the stages after the Agent finder's pieces, in US dollars. `None`
 /// for a stage whose model is not priced: the screen names it as not priced, never as free.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -1359,8 +1308,7 @@ pub struct AgentLaterStageDollars {
 /// One repository's share of the stages after the Agent finder's pieces (#891): the group review,
 /// the rule fit judge, the duplicate check and the fix stage, priced by the same arithmetic as the
 /// Engine finder's figure over the sites the run estimate expects for the files read, at each
-/// stage's effort, as the command line's pre-flight prices them. At API prices, as
-/// [`cockpit_run_estimate`] is. The Agent finder writes each finding whole, so there is no detail
+/// stage's effort, at API prices. The screen and the pre-flight both read it. The Agent finder writes each finding whole, so there is no detail
 /// step.
 pub fn agent_later_stages(
     repo: &RunRepoInput,
@@ -1368,9 +1316,7 @@ pub fn agent_later_stages(
     models: &RunModels<'_>,
     flags: RunFlags,
 ) -> AgentLaterStageDollars {
-    let mode = priced_mode(mode, flags.backend);
     let flags = RunFlags {
-        backend: ProjectBackend::Api,
         terse_output: false,
         deep: false,
         ..flags
@@ -1492,11 +1438,9 @@ fn estimate_run_stages_with_regeneration<'a>(
     const DEEP_PASSES: f64 = 3.0;
     const DEEP_OUT_TOKENS_PER_PASS: f64 = 8_000.0;
     const FIX_BATCH_FINDINGS: usize = 25;
-    // What the CLI's own prompt adds to every call, in full-price equivalents (zero on the API).
-    let cli_call = match flags.backend {
-        ProjectBackend::Cli => CLI_CALL_OVERHEAD_TOKENS * CLI_CACHE_WRITE_MULT,
-        ProjectBackend::Api => 0.0,
-    };
+    // GitHub #336: every figure is at API prices, whatever the project's backend. The backend only
+    // decides the mode the engine really runs, and so whether the batch discount applies.
+    let mode = priced_mode(mode, flags.backend);
 
     let selected = repo.selected;
     let (scan_in_price, scan_out_price) = (models.scan.price_in, models.scan.price_out);
@@ -1529,28 +1473,15 @@ fn estimate_run_stages_with_regeneration<'a>(
         if calls == 0 {
             return 0.0;
         }
-        match flags.backend {
-            ProjectBackend::Cli => prefix_tokens * CLI_CACHE_WRITE_MULT * calls as f64,
-            ProjectBackend::Api => {
-                prefix_tokens * CACHE_WRITE_MULT
-                    + prefix_tokens * CACHE_READ_MULT * (calls - 1) as f64
-            }
-        }
+        prefix_tokens * CACHE_WRITE_MULT + prefix_tokens * CACHE_READ_MULT * (calls - 1) as f64
     };
 
     // ── Scan passes (batch discount applies) and the resolution round (it never does). ──
-    // The pass's own prompt (system prompt, rules block, task) is written to the cache with the
-    // prefix on the CLI backend, at the CLI's write price.
-    let pass_overhead = match flags.backend {
-        ProjectBackend::Cli => PASS_OVERHEAD_TOKENS * CLI_CACHE_WRITE_MULT,
-        ProjectBackend::Api => PASS_OVERHEAD_TOKENS,
-    };
-    let scan_in = (prefix_billed(calls_per_chunk)
-        + calls_per_chunk as f64 * (pass_overhead + cli_call))
+    let scan_in = (prefix_billed(calls_per_chunk) + calls_per_chunk as f64 * PASS_OVERHEAD_TOKENS)
         * chunks as f64;
     let resolution_calls = if selected > 0 { passes } else { 0 };
     let resolution_in =
-        resolution_calls as f64 * (prefix_tokens * CACHE_READ_MULT + pass_overhead + cli_call);
+        resolution_calls as f64 * (prefix_tokens * CACHE_READ_MULT + PASS_OVERHEAD_TOKENS);
     let scan_out = (f64::from(SCAN_OUTPUT_TOKENS_PER_RULE) * selected as f64
         + OUTPUT_PER_CODE_TOKEN * code_tokens * calls_per_chunk as f64)
         * scan_scale
@@ -1565,7 +1496,7 @@ fn estimate_run_stages_with_regeneration<'a>(
     // and the site's own text; see [`calibration_estimate`]. ──
     // Nothing is scanned without rules, so nothing is calibrated.
     let sites = if selected > 0 { findings } else { 0.0 };
-    let calibration = calibration_estimate(sites, flags.backend);
+    let calibration = calibration_estimate(sites, ProjectBackend::Api);
     let cal_in = calibration.input_tokens;
     let cal_out = calibration.output_tokens * cal_scale
         + calibration.calls as f64 * extra(Effort::Calibration);
@@ -1573,7 +1504,7 @@ fn estimate_run_stages_with_regeneration<'a>(
     // ── Group review: stage 2 reads each rule once, in real time, on its own model. ──
     let (gr_in, gr_out, gr_dollars, gr_calls) = match models.group_review {
         Some(m) => {
-            let e = group_review_estimate_with(fit, sites, repo.selected, flags.backend);
+            let e = group_review_estimate(sites, repo.selected, ProjectBackend::Api);
             let gr_scale = output_scale(m.id);
             let gout = e.output_tokens * gr_scale + e.calls as f64 * extra(Effort::GroupReview);
             (
@@ -1595,14 +1526,7 @@ fn estimate_run_stages_with_regeneration<'a>(
     } else {
         0.0
     };
-    let alt_in = match flags.backend {
-        // Everything the call sends is written to the CLI's cache, at the CLI's write price.
-        ProjectBackend::Cli => {
-            (alt_calls as f64 * (prefix_tokens + CLI_CALL_OVERHEAD_TOKENS) + alt_own)
-                * CLI_CACHE_WRITE_MULT
-        }
-        ProjectBackend::Api => alt_calls as f64 * prefix_tokens + alt_own,
-    };
+    let alt_in = alt_calls as f64 * prefix_tokens + alt_own;
     // Not scaled by the model: the reply fills its per-rule allowance (6,800 output tokens a call
     // for 17 rules in the lumen run, 4,300 in the supabase-portal fixture's), where the model
     // scale was measured on the scan's replies.
@@ -1622,53 +1546,20 @@ fn estimate_run_stages_with_regeneration<'a>(
     };
     // The expected figure is the usual run's text; the model's scale applies to it. The ceiling
     // (every repeat round at the request cap) is already an upper bound and is not scaled.
-    let regen_in = match flags.backend {
-        ProjectBackend::Cli => {
-            (regen.input_tokens + regen.calls as f64 * CLI_CALL_OVERHEAD_TOKENS)
-                * CLI_CACHE_WRITE_MULT
-        }
-        ProjectBackend::Api => regen.input_tokens,
-    };
+    let regen_in = regen.input_tokens;
     let regen_out = if scale_regen_output {
         regen.output_tokens * scan_scale
     } else {
         regen.output_tokens
     } + regen.calls as f64 * extra(Effort::DetailRegeneration);
 
-    // The rates the fix stage and the clone judge are billed at: their own model's, except on the
-    // CLI backend, where the fast model was billed at the calibration model's rates in every run
-    // measured ([`CLI_FAST_MODEL_BILLED_AS_CALIBRATION`]).
-    let billed_as = |m: PricedModel<'a>| -> PricedModel<'a> {
-        if flags.backend == ProjectBackend::Cli
-            && CLI_FAST_MODEL_BILLED_AS_CALIBRATION
-            && m.id.contains("haiku")
-        {
-            PricedModel {
-                id: m.id,
-                price_in: models.calibration.price_in,
-                price_out: models.calibration.price_out,
-            }
-        } else {
-            m
-        }
-    };
     // ── Fix stage: one sentence per finding on the fix model. ──
-    let (fix_in, fix_out, fix_dollars, fix_calls) = match models.fix.map(billed_as) {
+    let (fix_in, fix_out, fix_dollars, fix_calls) = match models.fix {
         Some(m) if findings > 0.0 => {
             let batches = (findings as usize).div_ceil(FIX_BATCH_FINDINGS) as f64;
             let fix_extra = batches * extra(Effort::FixGeneration);
-            let (fin, fout) = match flags.backend {
-                ProjectBackend::Cli => (
-                    (findings * fit.fix_cli_input_tokens_per_site
-                        + batches * CLI_CALL_OVERHEAD_TOKENS)
-                        * CLI_CACHE_WRITE_MULT,
-                    findings * fit.fix_cli_output_tokens_per_site + fix_extra,
-                ),
-                ProjectBackend::Api => (
-                    findings * FIX_INPUT_TOKENS_PER_FINDING + batches * cli_call,
-                    findings * FIX_OUTPUT_TOKENS_PER_FINDING + fix_extra,
-                ),
-            };
+            let fin = findings * FIX_INPUT_TOKENS_PER_FINDING;
+            let fout = findings * FIX_OUTPUT_TOKENS_PER_FINDING + fix_extra;
             (
                 fin,
                 fout,
@@ -1689,19 +1580,14 @@ fn estimate_run_stages_with_regeneration<'a>(
     } else {
         0
     };
-    let (rf_in, rf_out, rf_dollars, rf_calls) = match models.rule_fit.map(billed_as) {
+    let (rf_in, rf_out, rf_dollars, rf_calls) = match models.rule_fit {
         Some(m) if assumed_problems > 0 => {
             // Each call that proposes rules is followed by one that checks them against their
             // full text, and a small share of both by a second call about the items left open.
             let pairs = assumed_problems.div_ceil(RULE_FIT_IDS_PER_CALL);
             let priced = pairs as f64 * (1.0 + RULE_FIT_SECOND_CALL_SHARE);
             let sent = RULE_FIT_INPUT_TOKENS_PER_CALL + RULE_FIT_CHECK_INPUT_TOKENS_PER_CALL;
-            let tin = match flags.backend {
-                ProjectBackend::Cli => {
-                    priced * (sent + 2.0 * CLI_CALL_OVERHEAD_TOKENS) * CLI_CACHE_WRITE_MULT
-                }
-                ProjectBackend::Api => priced * sent,
-            };
+            let tin = priced * sent;
             let tout = priced
                 * (RULE_FIT_OUTPUT_TOKENS_PER_CALL
                     + RULE_FIT_CHECK_OUTPUT_TOKENS_PER_CALL
@@ -1715,15 +1601,10 @@ fn estimate_run_stages_with_regeneration<'a>(
         }
         _ => (0.0, 0.0, 0.0, 0),
     };
-    let (dup_in, dup_out, dup_dollars, dup_calls) = match models.duplicate_check.map(billed_as) {
+    let (dup_in, dup_out, dup_dollars, dup_calls) = match models.duplicate_check {
         Some(m) if assumed_problems > 0 => {
             let calls = fit.duplicate_check.calls(assumed_problems);
-            // The fit was read from runs on the CLI, so the prompt of the CLI is in it.
-            let written = match flags.backend {
-                ProjectBackend::Cli => CLI_CACHE_WRITE_MULT,
-                ProjectBackend::Api => 1.0,
-            };
-            let tin = calls as f64 * fit.duplicate_check.input_tokens_per_call * written;
+            let tin = calls as f64 * fit.duplicate_check.input_tokens_per_call;
             let tout = calls as f64 * fit.duplicate_check.output_tokens_per_call;
             (
                 tin,
@@ -1736,16 +1617,9 @@ fn estimate_run_stages_with_regeneration<'a>(
     };
 
     // ── Clone judge: two small calls. ──
-    let (judge_tokens, judge_dollars, judge_calls) = match models.clone_judge.map(billed_as) {
+    let (judge_tokens, judge_dollars, judge_calls) = match models.clone_judge {
         Some(m) => {
-            let tin = match flags.backend {
-                ProjectBackend::Cli => {
-                    CLONE_JUDGE_CALLS
-                        * (CLONE_JUDGE_INPUT_TOKENS + CLI_CALL_OVERHEAD_TOKENS)
-                        * CLI_CACHE_WRITE_MULT
-                }
-                ProjectBackend::Api => CLONE_JUDGE_CALLS * CLONE_JUDGE_INPUT_TOKENS,
-            };
+            let tin = CLONE_JUDGE_CALLS * CLONE_JUDGE_INPUT_TOKENS;
             let tout = CLONE_JUDGE_CALLS * CLONE_JUDGE_OUTPUT_TOKENS;
             (
                 tin + tout,
@@ -4405,11 +4279,10 @@ mod tests {
         assert!(usd("claude-opus-5-5") > usd("claude-sonnet-5-5"));
     }
 
-    /// Batch mode halves the scan passes' price, the CLI
-    /// backend pays the cache write on every call: the run estimate keeps all three behaviours
-    /// of the older one.
+    /// Batch mode halves the scan passes' price and the deep tier adds to it, as in the older
+    /// estimate. The CLI backend changes no price (GitHub #336): it only has no batch.
     #[test]
-    fn batch_and_the_cli_backend_still_move_the_estimate() {
+    fn batch_and_deep_move_the_estimate_and_the_cli_backend_does_not() {
         let m = RunModels {
             scan: SONNET,
             calibration: SONNET,
@@ -4426,7 +4299,8 @@ mod tests {
             backend: ProjectBackend::Cli,
             ..flags()
         };
-        assert!(usd("parallel", cli) > usd("parallel", flags()));
+        assert_eq!(usd("parallel", cli), usd("parallel", flags()));
+        assert_eq!(usd("batch", cli), usd("parallel", flags()));
         let deep = RunFlags {
             deep: true,
             ..flags()
@@ -4454,7 +4328,7 @@ mod tests {
             fix,
             clone_judge: None,
         };
-        let est = cockpit_run_estimate(
+        let est = estimate_run_cost_by_repo(
             std::slice::from_ref(&unrouted),
             "parallel",
             &shown(Some(HAIKU)),
@@ -4483,7 +4357,7 @@ mod tests {
             est.dollars
         );
         // With no priced fix model the stage is left out, as the command line leaves it out.
-        let bare = cockpit_run_estimate(
+        let bare = estimate_run_cost_by_repo(
             std::slice::from_ref(&unrouted),
             "parallel",
             &shown(None),

@@ -1,4 +1,4 @@
-use camerata_api_types::decisions::{Decision, DecisionState, Scope};
+use camerata_api_types::decisions::{ClientAck, Decision, DecisionState, Scope};
 use camerata_api_types::review::{
     EscalationBudget, EscalationCandidate, EscalationReason, OutlierReason,
 };
@@ -327,6 +327,39 @@ fn a_decision_from_an_earlier_run_shows_stale_and_moved_and_applies_nothing() {
     let shell = compose(&reviewed, &stores, |c| c.shell());
     assert_eq!((shell.stale.stale_decisions, shell.stale.moved), (1, 1));
     assert_eq!(shell.counts.unresolved, 1);
+}
+
+#[test]
+fn an_ignored_problem_waits_for_the_client_until_the_clients_word_is_recorded() {
+    let report = sealed(
+        vec![
+            row("SEC-A-1", "src/a.ts", 1, "high"),
+            row("SEC-B-1", "src/b.ts", 2, "high"),
+        ],
+        |_| {},
+    );
+    let counts = |confirmed: bool| {
+        let records: Vec<Decision> = report
+            .findings
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let id = format!("dec-00000{i}");
+                let mut d = decision(&id, &f.site_key, DecisionState::Ignored, "insp-1");
+                d.confirmed_by_client = (confirmed && i == 0).then(|| ClientAck {
+                    by: "the client".to_string(),
+                    at: "2026-12-27T10:00:00Z".to_string(),
+                    note: String::new(),
+                });
+                d
+            })
+            .collect();
+        let reviewed = apply_overlay(&report, &records, &[], &[]);
+        let shell = compose(&reviewed, &Stores::default(), |c| c.shell());
+        (shell.counts.ignored, shell.counts.awaiting_client)
+    };
+    assert_eq!(counts(false), (2, 2));
+    assert_eq!(counts(true), (2, 1), "the confirmed one waits no longer");
 }
 
 #[test]

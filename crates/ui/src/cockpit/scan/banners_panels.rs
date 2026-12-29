@@ -553,12 +553,11 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                                 rsx! {
                                     label { class: "scan-resume-limit-row",
                                         span { class: "scan-resume-limit-label", "Spend limit in dollars (change it to raise the limit for this resume)" }
-                                        input {
+                                        crate::own_text_field::OwnTextField {
                                             class: "scan-resume-limit",
-                                            r#type: "text",
                                             inputmode: "decimal",
-                                            value: "{shown}",
-                                            oninput: move |e| limit_edit.set(Some(e.value())),
+                                            text: shown.clone(),
+                                            on_text: move |typed| limit_edit.set(Some(typed)),
                                         }
                                     }
                                     if let Some(why) = invalid {

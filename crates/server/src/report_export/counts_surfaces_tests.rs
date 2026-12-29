@@ -269,6 +269,7 @@ fn a_decision_on_an_old_whole_file_place_survives_the_re_merge_on_load() {
         crate::report_export::finding_key(&stored.findings[0]),
         DispositionWire {
             state: "Ignored".to_string(),
+            confirmed_by_client: true,
             reason: "we accept this one".to_string(),
             ..Default::default()
         },

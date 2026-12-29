@@ -2,6 +2,7 @@
 //! run-completeness gates, the disclaimers and the tool-coverage disclosures.
 
 use super::*;
+use camerata_api_types::package_paths::Sharing;
 
 /// A site the group reviewer escalated, as the PDF prints it, with the decision on it. Nothing the
 /// group reviewer wrote about the site (its reason, rank or words) is in it.
@@ -42,8 +43,10 @@ pub struct EscalatedSiteJson {
     /// parses nothing itself. Not serialized: [`render_data_json`] hands it to the template.
     #[serde(skip)]
     pub what_to_do_segments: Vec<fix_text::Seg>,
-    /// The Fix's effort band, in words; empty when it is not estimated.
+    /// The Fix's size (`low`, `medium` or `high`); empty when it is not estimated.
     pub effort: String,
+    /// The estimate of the Fix, as every surface prints it, under its name.
+    pub estimate_line: String,
 }
 
 /// The escalations section: the sentence the ledger states and the sites above the line.
@@ -72,6 +75,18 @@ pub const PDF_MAX_TASK_LINES: usize = 150;
 pub const PDF_MAX_HEALTHY_RULES: usize = 25;
 /// The most skipped files the PDF names; the Not checked sheet holds the rest.
 pub const PDF_MAX_SKIPPED_FILES: usize = 10;
+/// The endings of pictures and fonts. The PDF counts such a file among the skipped ones and doesn't
+/// name it: it holds no code. The Not checked sheet names it.
+const PICTURES_AND_FONTS: &[&str] = &[
+    "avif", "bmp", "eot", "gif", "heic", "icns", "ico", "jpeg", "jpg", "otf", "png", "psd", "svg",
+    "tif", "tiff", "ttf", "webp", "woff", "woff2",
+];
+
+/// Whether `path` is a picture or a font, by its ending.
+pub(crate) fn is_picture_or_font(path: &str) -> bool {
+    let ending = path.rsplit('/').next().and_then(|f| f.rsplit_once('.'));
+    ending.is_some_and(|(_, e)| PICTURES_AND_FONTS.contains(&e.to_ascii_lowercase().as_str()))
+}
 /// The most "not run" notes the PDF prints in the summary and in the methodology.
 pub const PDF_MAX_FAILED_PASS_NOTES: usize = 5;
 /// The most dependency advisories the PDF names; the Dependencies sheet holds the rest.
@@ -106,6 +121,9 @@ pub struct PatternJson {
     /// Every rule the Fix satisfies, by id, the worst first.
     pub rules: Vec<String>,
     pub label: String,
+    /// Whether a person wrote the label. The release gate compares no words of a person.
+    #[serde(skip)]
+    pub named_by_a_person: bool,
     pub cause: String,
     /// Why the Fix matters to the client's business. The PDF's data carries no other reason: not
     /// the reviewer's summary and not the technical reason.
@@ -414,8 +432,8 @@ pub struct ConfidentialityJson {
     /// "Confidential, prepared for <client> on <date>": every PDF page footer and every
     /// workbook sheet footer.
     pub line: String,
-    /// The first page's short handling note: who the report is for, and not to forward it
-    /// outside that company without consent.
+    /// The first page's short handling note: who the report is for, that it may be shared and who
+    /// may rely on it.
     pub handling_note: String,
 }
 
@@ -670,32 +688,33 @@ pub(crate) fn marking_date(provenance: &crate::onboard::ScanProvenance) -> Strin
         .to_string()
 }
 
+/// Who made the report: the brand when there is one, else the preparer.
+pub(crate) fn made_by(opts: &ReportOptions) -> String {
+    resolve_brand(opts, None).unwrap_or_else(|| resolve_prepared_by(opts, None))
+}
+
 /// THE producer of the confidentiality marking, shared by the PDF data ([`build_report_json`])
 /// and the workbook (`xlsx_export::build_workbook`), so the PDF footer and the sheet footers
 /// print the same line. A blank client name (reachable only when a caller bypasses
 /// [`require_client_name`], as unit tests do) yields "Confidential, prepared on <date>" rather
-/// than "prepared for .". Consent is the brand's to give when there is one, else the preparer's.
+/// than "prepared for .".
 pub fn confidentiality_marking(
     provenance: &crate::onboard::ScanProvenance,
     opts: &ReportOptions,
 ) -> ConfidentialityJson {
     let client = clean_client_name(&opts.client_name);
     let date = marking_date(provenance);
-    let consent_from = resolve_brand(opts, None).unwrap_or_else(|| resolve_prepared_by(opts, None));
+    let sharing = Sharing::new(&client, &made_by(opts)).first_page();
     if client.is_empty() {
         return ConfidentialityJson {
             line: format!("Confidential, prepared on {date}"),
-            handling_note: format!(
-                "This report is confidential. Please do not forward it without the written \
-                 consent of {consent_from}."
-            ),
+            handling_note: format!("This report is confidential. {sharing}"),
         };
     }
     ConfidentialityJson {
         line: marking_line(&client, &date),
         handling_note: format!(
-            "This report is confidential and was prepared for {client} only. Please do not \
-             forward it outside {client} without the written consent of {consent_from}."
+            "This report is confidential and was prepared for {client}. {sharing}"
         ),
     }
 }

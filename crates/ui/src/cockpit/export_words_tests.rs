@@ -115,7 +115,7 @@ async fn a_warning_comes_first_and_the_export_can_go_on_all_the_same() {
     let html = page
         .until("the warning", |h| h.contains("id=\"export-words\""))
         .await;
-    assert!(html.contains("1 text holds a word"), "{html}");
+    assert!(html.contains("1 text needs a look"), "{html}");
     assert_eq!(exports(), 0, "the warning comes before the export");
     page.click(control::ANYWAY);
     page.pump(200).await;
@@ -132,7 +132,7 @@ async fn the_window_shows_each_text_with_its_place_and_accepts_them_all() {
     EXPORTS.with(|e| e.set(0));
     let mut page = Mounted::mount_app(button);
     page.click(EXPORT_CONTROL);
-    page.until("the warning", |h| h.contains("2 texts hold a word"))
+    page.until("the warning", |h| h.contains("2 texts need a look"))
         .await;
     page.click(control::REVIEW);
     let html = page.until("the window", |h| h.contains(WINDOW_ID)).await;

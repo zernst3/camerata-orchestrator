@@ -42,11 +42,12 @@ mod raised;
 
 use super::{client_prose, DispositionWire};
 use crate::decisions::StoreDecisions;
+use crate::dep_upgrade_groups::UpgradeNames;
 use crate::edits::AddedFinding;
 use crate::engine_discard::RestoredKeys;
 use crate::onboard::{Finding, SealedReport};
 use crate::release_gate::evidence::ReviewerDecisions;
-use crate::review_tree::{ReviewTree, TextSource};
+use crate::review_tree::{ReviewTree, TextSource, TreeNode};
 
 pub(crate) mod splits;
 use splits::SplitMove;
@@ -167,6 +168,8 @@ pub struct ReviewedReport {
     client_texts: crate::client_wording::ClientTexts,
     /// What came of each rule, worked out on first use ([`Self::rule_outcomes`]).
     rule_outcomes: std::sync::OnceLock<super::rule_results::RuleOutcomes>,
+    /// What each dependency upgrade was made for, and which rows only stand in it.
+    upgrade_names: UpgradeNames,
 }
 
 impl ReviewedReport {
@@ -267,6 +270,24 @@ impl ReviewedReport {
         self.rule_outcomes = std::sync::OnceLock::new();
         self.client_texts = texts;
         self
+    }
+
+    /// Whether a person wrote the name of the rule group `node`, by splitting it off or in place of
+    /// the engine's own words. A check never compares such a name. Nor one of a group an earlier
+    /// build stored with several upgrades in it once a person put a problem there: nothing says
+    /// which of them names it.
+    pub(crate) fn is_named_by_a_person(&self, node: &TreeNode) -> bool {
+        splits::is_named_by_a_split(&node.id)
+            || self.client_texts.written(&node.label).next().is_some()
+            || self.upgrade_names.is_unclear(&node.id)
+                && (self.applied.iter())
+                    .any(|e| e.field == EditField::Subgroup && node.members.contains(&e.key))
+    }
+
+    /// Whether the advisory row `site_id` stands in an upgrade that is named by other rows: the
+    /// instruction of the upgrade is worked out from those.
+    pub(crate) fn stands_beside_its_upgrade(&self, site_id: &str) -> bool {
+        self.upgrade_names.is_beside(site_id)
     }
 
     /// What the Engine Check store holds about this run: the release gate holds every site the
@@ -433,6 +454,19 @@ impl ReviewedReport {
                 }
             });
         }
+        let dispositions = &self.dispositions;
+        let rules_an_advisory_out = self.report.findings.iter().any(|f| {
+            f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID && is_ruled_out(dispositions, f)
+        });
+        if rules_an_advisory_out {
+            let names = &mut self.upgrade_names;
+            let texts = self.applied.iter().filter(|e| e.field.is_node_scope());
+            let texts: HashSet<&str> =
+                splits::engines_nodes(texts.map(|e| e.key.as_str())).collect();
+            self.report = self
+                .report
+                .overlaid(|r| name_the_upgrades(r, names, dispositions, &texts));
+        }
         // #937: these rulings are the decisions now, so the Not reviewed rows about findings from
         // another check count the rows they leave. Copied only when the report has such a row.
         if carries_not_reviewed_rows(&self.report) {
@@ -582,6 +616,7 @@ pub fn apply_overlay_under_rules(
     let mut merges: Vec<MergeNote> = Vec::new();
     let mut superseded: Vec<SupersededNote> = Vec::new();
     let mut base_node_texts: HashMap<(String, EditField), String> = HashMap::new();
+    let mut upgrade_names = UpgradeNames::default();
     let dispositions = crate::decisions::wire_dispositions(&records);
     let decided_nodes: HashSet<&str> = records
         .iter()
@@ -665,9 +700,13 @@ pub fn apply_overlay_under_rules(
         {
             r.attach_tree();
         }
+        upgrade_names = UpgradeNames::before_the_moves(&r.findings);
+        // A text of the reviewer on a group they made is about that group, as a decision on it is.
+        let mut kept_nodes = decided_nodes.clone();
+        kept_nodes.extend(splits::groups_with_a_text(&summary_edits));
         if !outcome.splits.is_empty() {
             if let Some(tree) = r.tree.as_mut() {
-                splits::apply_splits(tree, &mut r.findings, &outcome.splits, &decided_nodes);
+                splits::apply_splits(tree, &mut r.findings, &outcome.splits, &kept_nodes);
                 // A split moves rows between sub-groups, so the Fixes are worked out again from
                 // the tree as it now stands.
                 let block = tree.refresh_fixes(&r.findings);
@@ -676,11 +715,12 @@ pub fn apply_overlay_under_rules(
                 r.ledger.record_place_merge(places);
             }
         }
-        // A tree stored before the split by repository (#612) holds a Fix over several repositories.
-        // The Fixes are worked out again here, so the app (which reads this overlay) and the export
-        // agree: one Fix for each repository.
+        // A tree stored before the split by repository (#612) holds a Fix over several repositories,
+        // and one stored before each open question was a Fix of its own holds several in one. The
+        // Fixes are worked out again here, so the app (which reads this overlay) and the export
+        // agree.
         if let Some(tree) = r.tree.as_mut() {
-            if tree.fixes_span_repos() {
+            if tree.fixes_are_stale() {
                 let block = tree.refresh_fixes(&r.findings);
                 r.ledger.record_fix_merge(block);
                 let places = tree.refresh_places(&r.findings);
@@ -696,6 +736,10 @@ pub fn apply_overlay_under_rules(
                 r.ledger.record_place_merge(block);
             }
         }
+        kept_nodes.extend(splits::engines_nodes(
+            summary_edits.iter().map(|e| e.key.as_str()),
+        ));
+        name_the_upgrades(r, &mut upgrade_names, &dispositions, &kept_nodes);
         // The reviewer's node summaries replace the model's, after the tree is in its final
         // shape (a rebuild or a split would otherwise carry the model's text over them). The base
         // text is the tree's text before any node text edit.
@@ -760,6 +804,7 @@ pub fn apply_overlay_under_rules(
         engine_check: crate::engine_check::EngineCheckEvidence::default(),
         client_texts: crate::client_wording::ClientTexts::default(),
         rule_outcomes: std::sync::OnceLock::new(),
+        upgrade_names,
     }
 }
 
@@ -847,7 +892,7 @@ fn compute_levels(
                             .as_ref()
                             .filter(|t| t.is_split_origin(node))
                             .zip(f.group_path.get(2))
-                            .and_then(|(t, sub)| t.fix_of_row(sub, &f.repo))
+                            .and_then(|(t, sub)| t.fix_of_row(sub, &f.repo, &f.site_key))
                             .map(|fx| fx.node_id());
                         Some(ReviewLevel::ReviewedAsPattern(
                             now.unwrap_or_else(|| (*node).to_string()),
@@ -933,6 +978,42 @@ fn free_site_key(f: &Finding, taken: &HashSet<String>) -> String {
         })
         .find(|k| !taken.contains(k))
         .unwrap_or_default()
+}
+
+/// Write the names of the upgrades from the advisories no ruling took out
+/// ([`UpgradeNames::write`]). A group a person named like one of them is
+/// part of it then, and its problems count for the name. `kept_nodes` are the ids of the nodes with
+/// a decision or a text of a person: they keep their problems.
+fn name_the_upgrades(
+    r: &mut crate::onboard::ScanReport,
+    names: &mut UpgradeNames,
+    dispositions: &HashMap<String, DispositionWire>,
+    kept_nodes: &HashSet<&str>,
+) {
+    let Some(tree) = r.tree.as_mut() else {
+        return;
+    };
+    let left = |f: &Finding| !is_ruled_out(dispositions, f);
+    let kept = |id: &str| splits::is_decided(id, kept_nodes);
+    let mut joined = false;
+    // Each turn puts at least one problem in an upgrade of the engine that it stays in.
+    loop {
+        let home = names.sent_home(tree, &r.findings, left, kept);
+        splits::put_into(tree, &mut r.findings, &home);
+        names.write(tree, &r.findings, left);
+        let by_name = splits::join_by_printed_name(tree, &mut r.findings, kept_nodes);
+        joined |= by_name || !home.is_empty();
+        if !by_name {
+            break;
+        }
+        names.write(tree, &r.findings, left);
+    }
+    if joined {
+        let block = tree.refresh_fixes(&r.findings);
+        r.ledger.record_fix_merge(block);
+        let places = tree.refresh_places(&r.findings);
+        r.ledger.record_place_merge(places);
+    }
 }
 
 /// The site key a finding added to a report holding `rows` gets: the normal key, with the lowest

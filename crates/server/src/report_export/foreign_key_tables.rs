@@ -91,14 +91,14 @@ mod tests {
     async fn a_table_the_quoted_code_does_not_show_is_never_guessed() {
         let line = fix("user_id uuid references users(id) on delete cascade").await;
         assert!(
-            line.contains("on `the affected table` that points to `users`"),
+            line.contains("on the affected table that points to `users`"),
             "{line}"
         );
         let two = "create table payments (user_id uuid references users on delete cascade, \
                    cart_id uuid references carts on delete cascade);";
         let two = fix(two).await;
         assert!(
-            two.contains("on `payments` that points to `the routine table`"),
+            two.contains("on `payments` that points to the routine table"),
             "{two}"
         );
         let none = fix("onDelete: 'CASCADE'").await;

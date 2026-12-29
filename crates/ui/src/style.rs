@@ -3147,6 +3147,7 @@ html, body {
 .det-tool-running .det-tool-glyph { color: var(--accent); }
 .det-tool-starting { opacity: .65; }
 .det-tool-not-checked .det-tool-glyph, .det-tool-not-checked .det-tool-state { color: #a86a12; }
+.det-tool-about { font-size: 11px; color: var(--ink-faint); margin-left: 22px; line-height: 1.4; }
 .det-tool-reason { font-size: 11px; color: var(--ink-faint); overflow-wrap: anywhere; }
 .det-progress-note { display: block; font-size: 11px; color: var(--ink-faint); margin-top: 9px; line-height: 1.5; }
 
