@@ -1944,7 +1944,8 @@ of whatever the cursor is on (a group or a place).
   dragged wider by the border of its header. The widths are kept for this table across reloads,
   and **Reset widths** above the table puts every column back to its default (it is off while
   nothing has been dragged). A cell that is longer than its column shows its full text when you
-  hover it, and words are never broken in the middle. **File:line** is cut from the left when it
+  hover it, and words are never broken in the middle. The heads **Kind**, **Stage 1** and **Stage 2**
+  and the cells under them also say what their words mean. **File:line** is cut from the left when it
   does not fit, so the end of the path and the line always show; hover it for the full path and the
   repository. The file name shows whole from a window about 1440 pixels wide (for example
   `api/src/users13.ts:341`), and more of the path shows the wider the window is. A badge is always
@@ -2068,7 +2069,8 @@ of whatever the cursor is on (a group or a place).
   sub-group made by a split has its own summary, edited the same way, and editing a summary again
   replaces your earlier text.
 
-**Markers (the chips on a row).** Each one has a hover text. In the order the screen draws them:
+**Markers (the chips on a row).** Each one has a hover text that says what to do. Every word is in
+[Every word of the table](#every-word-of-the-table). In the order the screen draws them:
 
 | Marker | What it means |
 |---|---|
@@ -2527,6 +2529,113 @@ banner with the server's reason and the field keeps what was typed.
   shows "Not saved yet. Press Enter to save."
 
 ---
+
+### Every word of the table
+
+Point at a word in the table and it says what it means and what to do about it. This goes for the
+heads **Kind**, **Stage 1** and **Stage 2**, for each cell under them, for each marker and for the
+flags of a group. The sentence comes first. Under it you read what the AI reviewer wrote about this
+row. With the keyboard, press Tab to reach the heads and the cells of the row you are on: the same
+text shows in a small box. Esc closes the box.
+
+A Stage 1 cell has two parts. `? low` means that the first AI reviewer is not sure the problem is real
+and that the fix is little work. It does not mean a low severity. The severity has its own column.
+
+The table has no **Confidence** column. When the confidence says more than the Stage 1 answer does,
+you read it when you point at Stage 1.
+
+The words `outlier in group`, `different object` and `a need for more code` ask for different things.
+An **outlier in group** does not belong with its group for a reason not on the list, so you read the
+remark. A **different object** is about another thing, such as another table or page, so you decide it
+on its own. **A need for more code** means the answer lies in code the AI reviewers did not see, so you
+open that code.
+
+The words in this table are the ones the screen uses. The in-app assistant explains them with the
+same sentences.
+
+| Where | Word | What it means and what to do |
+|---|---|---|
+| Column head | `Kind` | What sort of row this is: a fault (Defect) or a place that does it differently from the rest of the codebase (Deviation). |
+| Column head | `Stage 1` | The first AI reviewer read this place alone and says if the problem is real (Y yes, N no, ? not sure) and then how much work the fix is. |
+| Column head | `Stage 2` | The second AI reviewer read all rows of the rule together and says why you should look at this one or how it differs from its group. |
+| Column head | `Confidence` | How sure the first AI reviewer is that the problem is real, which you see when you point at Stage 1. |
+| Stage 1, first part | `Y` | The first AI reviewer says the problem is real, so decide what to do about it. |
+| Stage 1, first part | `N` | The first AI reviewer says this is not a real problem, so read its reason and rule the row out if you agree. |
+| Stage 1, first part | `?` | The first AI reviewer is not sure the problem is real, so read the code before you decide. |
+| Stage 1, first part | `unread` | The first AI reviewer did not read this row, so judge it from the code yourself. |
+| Stage 1, second part | `low` | Low is the work and not the severity, so expect a small fix. |
+| Stage 1, second part | `medium` | Medium is the work and not the severity, so plan some time for the fix. |
+| Stage 1, second part | `high` | High is the work and not the severity, so plan the fix as a task of its own. |
+| Confidence | `high` | The review found no doubt that the problem is real, so start from that. |
+| Confidence | `needs-review` | Something about this row is uncertain, for example because it is test code, so look at the code yourself. |
+| Confidence | `disputed` | The row was reported but the first AI reviewer does not believe it, so check it before you confirm it. |
+| Kind | `Defect` | This is a fault by any standard, so decide if and when it is fixed. |
+| Kind | `Deviation` | Most of this codebase does it another way, so decide if this place should follow. |
+| Kind | `Convention observed` | The whole codebase does this the same way, so there is nothing to decide. |
+| Kind | `No convention` | The codebase does this in several ways and none is the usual one, so choose one if it matters. |
+| Kind | `Not assessed` | This rule could not be checked, so do not read it as a clean result. |
+| Kind | `Unspecified` | The engine did not say what sort of row this is, so judge it by its text. |
+| Stage 2, asks you to look | `Unauthenticated reach` | Someone who is not signed in can reach this, so decide it first. |
+| Stage 2, asks you to look | `Secret exposure` | A password, a key or another secret is exposed, so decide it early and have the secret replaced. |
+| Stage 2, asks you to look | `Data loss` | This can delete or damage data, so decide it before the smaller problems. |
+| Stage 2, asks you to look | `Cross-tenant access` | One customer can reach the data of another, so decide it before the smaller problems. |
+| Stage 2, asks you to look | `Authorization bypass` | Someone can do more than their role allows, so look for the permission check that is missing. |
+| Stage 2, asks you to look | `Injection` | Text from outside can run as a command or a query, so check where that text comes from. |
+| Stage 2, asks you to look | `Conflicting verdicts` | The two AI reviewers do not agree about this row, so read both reasons and decide who is right. |
+| Stage 2, asks you to look | `A likely false alarm at high severity` | It is rated high or critical but looks like a false alarm, so check that it is real before you confirm it. |
+| Stage 2, asks you to look | `An outlier in its group` | It differs from its group in a way a person should judge, so decide this row on its own. |
+| Stage 2, asks you to look | `A rule misfit` | The rule does not suit this place, so rule the row out unless you see a real problem. |
+| Stage 2, asks you to look | `Unverified evidence` | The quoted code was not found in the file, so open the file before you decide. |
+| Stage 2, asks you to look | `A need for more code` | The answer lies in code the AI reviewers did not see, so open that code before you decide. |
+| Stage 2, differs from its group | `Severity raise held` | The first AI reviewer wanted a higher severity but the old one was kept, so check which one is right. |
+| Stage 2, differs from its group | `Different object` | It is about another thing than the rest of its group, for example another table or page, so decide it on its own. |
+| Stage 2, differs from its group | `Different construct` | The code is written another way than in the rest of its group, so check that the same fix works here. |
+| Stage 2, differs from its group | `Only site in file` | It is the only row of its group in this file, so look at the file before you decide it with the group. |
+| Stage 2, differs from its group | `Outlier in group` | It does not belong with its group for a reason not on this list, so read the reviewer's own words and decide it alone. |
+| Stage 2, differs from its group | `Precondition added` | The explanation adds a condition that the code does not show, so check if that condition is true. |
+| Stage 2, differs from its group | `Unverified name` | The names in the explanation and in the code do not match, so check them before you trust the text. |
+| Stage 2, differs from its group | `Fix not grounded` | The fix names something that is not in the code, so correct the fix before a client reads it. |
+| Stage 2, differs from its group | `Contradiction` | The fix asks for something the explanation says is already done, so correct one of the two. |
+| Stage 2, differs from its group | `Evidence unverified` | The quoted code was not found in the file, so check this row before you decide its group. |
+| Stage 2, differs from its group | `In test code` | It is in test code and not in the app itself, so decide if it matters at all. |
+| Stage 2, differs from its group | `Could be intentional` | Someone may have written it this way on purpose, so find out before you confirm it. |
+| Stage 2, differs from its group | `Wording flag` | The text tells how the problem was found and not what is wrong, so reword it before a client reads it. |
+| Stage 2, differs from its group | `(empty)` | The second AI reviewer has no remark on this row, so you can decide it with its group. |
+| Marker | `held` | This row stops the export, so decide it before you make the package. |
+| Marker | `Possible false positive` | The engine has reasons to doubt this row, so check that it is real before you confirm it. |
+| Marker | `ESC` | The second AI reviewer asks you to look at this row yourself, so decide these rows first. |
+| Marker | `candidate` | The second AI reviewer wanted you to look at it but more urgent rows filled the list, so take it after those. |
+| Marker | `over` | The list of rows for you was full but this reason is too serious to leave out, so decide it with the others on the list. |
+| Marker | `outlier` | This row differs from its group, so a group decision leaves it out unless you tick it. |
+| Marker | `new since` | This row came after you decided its group, so it needs a decision of its own. |
+| Marker | `stale` | The code changed after an earlier decision or edit, so apply that again, discard it or decide anew. |
+| Marker | `moved` | The code of this row changed place since the earlier inspection, so check that it still shows the problem. |
+| Marker | `Possible duplicate` | It may be the same problem as another row, so compare the two before you decide both. |
+| Marker | `carried` | Another row at this place covers this rule, so decide it there unless you want to decide this rule alone. |
+| Marker | `edited` | Someone changed a text or a value of this row by hand, so open it to see what changed. |
+| Marker | `also match` | Other rules found something at this place too, so a decision here can cover them as well. |
+| Marker | `added` | Someone added this row by hand because the engine did not report it, so decide it like any other row. |
+| Why a row is held | `junk text` | The text of this row is broken or empty, so correct it or rule the row out. |
+| Why a row is held | `evidence unverified` | The quoted code was not found near this line, so open the file and decide if the problem is there. |
+| Why a row is held | `put back after the engine threw it out, no decision` | You put this row back after the engine threw it out, so now decide it. |
+| Why a row is held | `split out of a ruled-out problem, no decision` | This row was split from a problem you ruled out, so it needs a decision of its own. |
+| Why a row is held | `merged with no decision record` | This row is merged into another but nobody gave a reason, so confirm the merge or undo it. |
+| Why a row is held | `Engine Check said No, no correction yet` | You said No to this row in the Engine Check, so correct it or decide it. |
+| Why a row is held | `critical, no decision` | This row is critical and has no decision yet, so decide it before you export. |
+| Why a row is held | `high, no decision` | This row is rated high and has no decision yet, so decide it before you export. |
+| Why a row is held | `the finder was unsure, no decision` | The engine was not sure that this problem is real, so read the code and decide. |
+| Flag on a text | `The summary does not name a place that differs` | The place named here differs from its group and the summary does not say so, so open that row and decide it on its own. |
+| Flag on a text | `The summary gives a count that the inspection does not have` | The number in the summary is not the number of rows, so trust the rows and correct the summary. |
+| Flag on a text | `The group review of this rule could be read only in part: some of what it said is missing` | Part of the second AI reviewer's answer was lost, so read the rows of this rule yourself. |
+| Flag on a text | `The explanation adds a condition that the finding does not state` | The explanation adds a condition that the finding does not have, so check the code and correct the explanation. |
+| Flag on a text | `The explanation leaves out a name that the finding states` | The finding names something that the explanation leaves out, so check that both are about the same code. |
+| Flag on a text | `The fix names something that was not found in the code` | The fix names something that is not in the code, so correct the fix before a client reads it. |
+| Flag on a text | `The fix asks for something that the explanation says is already done` | The fix asks for something the explanation says is already done, so correct one of the two. |
+| Flag on a text | `The fix says how the problem was found and not what to change` | The fix tells how the problem was found, so write what to change in its place. |
+| Flag on a text | `The text starts with a stand-in word` | The text looks unfinished, so read it and rewrite it if something is missing. |
+| Flag on a text | `The explanation calls the finding a stand-in` | The explanation calls this row a stand-in, so check that there is a real problem. |
+| Flag on a text | `The summary (or another text) says how the problem was found` | This text tells how the problem was found, so reword it or the client package leaves it out. |
+| Flag on a text | `The summary (or another text) cannot be shown to a client` | This text is broken or empty, so write it anew or the client package leaves it out. |
 
 ## 3b. The finder: agent or engine, and the stage models
 
@@ -4309,7 +4418,7 @@ read, the chat says so ("The focused context of this row could not be read (<rea
 sent about it. Click Ask on the row again to retry, or start a new chat to ask without it.") and
 sends nothing about the row. **New chat** drops the focus; the next **Ask** brings it back.
 
-When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
+When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). It also gets the sentence of each word on that row (see [Every word of the table](#every-word-of-the-table)) and the flags on the texts of the row's group, so you can ask what a word or a flag means. Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
 
 **Conversation context is retained** across messages; the operator can ask follow-up questions in the same session and the assistant remembers what was said earlier in the thread. The assistant is also **grounded on the operator's active project** (its repos, ruleset, onboarded state) and on **any issues the operator has pulled in** via the Issue Management panel.
 
@@ -6388,12 +6497,12 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   codebase follows it and nothing departs from it; the row says when some places do it another way), **No convention** (the codebase is split with no
   clear majority; one row per rule), **Not assessed** (the rule was armed but could not be evaluated;
   an honesty row), and **Unspecified** (a row that reached the screen with no kind: a gap in Camerata,
-  shown in the Queue with an alarm chip).
+  shown in the Queue with an alarm chip). What to do about each: [Every word of the table](#every-word-of-the-table).
 - **Severity**: Critical, High, Medium or Low (Info for an observation that is not a defect).
 - **Severity bounds**: the floor and ceiling a rule declares. The severity line says which one moved a
   row (§3a).
-- **Confidence** (a column of the Queue): **High**, **Needs review** (calibration was unsure), **Test**
-  (the finding is in test code) or **Unrated**.
+- **Confidence**: how sure the review is that the problem is real. The table has no column for it: you
+  see it when you point at **Stage 1**. The values are in [Every word of the table](#every-word-of-the-table).
 - **Authority**: who produced a row and how much it counts. **Rule · enforced** (deterministic floor),
   **Preview · not enforced until wired** (a linter run at scan time), **AI · advisory** (model-found).
 - **Enforcement**: **Enforced**, **Preview**, **Baseline debt**, **Waived**, **Self-referential**.
@@ -6418,16 +6527,19 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Needs a decision** (also **Needs review**): a reviewer must rule on the row before the client acts.
 - **Held**: the release gate refuses the row until it is decided (§3a lists the reasons). A decision on a Fix or a rule group covers the rows held only for being major (critical or high) or unsure; every other hold needs its own decision. The export panel lists held rows under **Held work by Fix**, one tree by Area, Fix, Rule group and place.
 - **Thrown out** (**Thrown out by the engine**): the engine dropped the row; it is in no package.
-- **Stage 1** (calibration): the per-place review. **Stage 2** (group review): the group reviewer.
+- **Stage 1** (calibration): the per-place review, called the first AI reviewer in the hover texts.
+  **Stage 2** (group review): the group reviewer, called the second AI reviewer there. Every word of the
+  two columns: [Every word of the table](#every-word-of-the-table).
 - **Disagreement**: stage 2 disagreeing with stage 1; stored beside stage 1's answer.
-- **Escalation** (**escalated**, **ESC**): a place the group reviewer picked for a person to read.
+- **Escalation** (**escalated**, **ESC**): a place the group reviewer picked for a person to read. Each
+  reason: [Every word of the table](#every-word-of-the-table).
 - **Escalation queue**, **the line**, **budget**: the queue holds the escalated places in rank order;
   the line is where the budget ends; the budget is the larger of the floor and the rate times the
   counted lines per 1,000.
 - **Over budget** (**over**): escalated past the budget for a reason that may exceed it.
 - **Candidate** (**below the line**): wanted by the group reviewer but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
-- **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out.
+- **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out. Each reason: [Every word of the table](#every-word-of-the-table).
 - **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity, with a decision record of their own. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record. A row decided only by a severity edit has no record to replace, so it is left as it is and no apply is offered for it.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
@@ -6437,6 +6549,8 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   place, which now heads it and carries the rest. **Ruling on the whole place**: a False positive or
   Ignored that says nothing is wrong at the place for any rule; never over a rule rated High or
   Critical, and never at a place whose heading row is so rated.
+- **Flag** (on a group or a row): a check found something odd in a text, for example a summary that does
+  not name a place that differs. Each flag and what to do: [Every word of the table](#every-word-of-the-table).
 - **Possible false positive** and **Possible duplicate**: the two review-aid flags (§3a).
 - **Engine Check**: the internal quality control sample. **Second look**: its check on rows the
   operator ruled out while they were flagged. **Verdict**: one Yes or No.
