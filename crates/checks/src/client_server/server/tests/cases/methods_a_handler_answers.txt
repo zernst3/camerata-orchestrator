@@ -1,0 +1,79 @@
+The methods a function in `pages/api` answers, and what it does with `req` and `res`. A `404` or `400` refuses a method only when nothing else is done for it.
+
+# Some methods get an answer.
+POST | if (req.method !== 'POST') return res.status(405).end(); res.json({});
+POST | if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); res.status(405).json({ e: 1 }); return; } res.json({});
+POST | if (req.method != 'POST') return res.status(405).end(); res.json({});
+POST | if ('POST' !== req.method) return res.status(405).end(); res.json({});
+POST | if (!(req.method === 'POST')) return res.status(405).end(); res.json({});
+GET|PUT | if (req.method === 'GET') return res.json({}); if (req.method === 'PUT') return res.json({}); return res.status(405).end();
+GET|PUT | if (req.method === 'GET') { res.json({}); } else if (req.method === 'PUT') { res.json({}); } else { res.status(405).end(); }
+GET|PUT | if (req.method === 'GET' || req.method === 'PUT') return res.json({}); res.status(405).end();
+GET|PUT | if (req.method !== 'GET' && req.method !== 'PUT') return res.status(405).end(); res.json({});
+GET | if (req.method === 'GET' && req.query.a) return res.json({}); res.status(405).end();
+GET|PUT | if (['GET', 'PUT'].includes(req.method)) return res.json({}); res.status(405).end();
+GET|PUT | if (!['GET', 'PUT'].includes(req.method)) return res.status(405).end(); res.json({});
+GET|PUT | const allowed = ['GET', 'PUT']; if (!allowed.includes(req.method)) return res.status(405).end(); res.json({});
+POST | const { method } = req; if (method !== 'POST') return res.status(405).end(); res.json({});
+POST | if (req.method !== 'POST') return res.status(501).end(); res.json({});
+POST | if (req.method !== 'POST') return res.status(404).end(); res.json({});
+POST | if (req.method !== 'POST') return res.status(400).end(); res.json({});
+POST | if (req.method !== 'POST') return res.sendStatus(405); res.json({});
+POST | if (req.method !== 'POST') { log(1); return res.status(405).end(); } res.json({});
+POST | if (req.method !== 'POST') { const a = 1; return res.status(404).end(); } res.json({});
+POST | if (req.method !== 'POST') { res.status(405).end(); } res.json({});
+POST | if (req.method !== 'POST') { res.status(405).end(); } else { res.json({}); }
+POST | if (req.method !== 'POST') return no(res); res.json({}); function no(r) { r.status(405).end(); }
+POST | if (req.method !== 'POST') throw new Error('x'); res.json({});
+POST | if (req.method !== 'POST') return ok ? res.status(405).end() : res.status(501).end(); res.json({});
+GET|PUT | switch (req.method) { case 'GET': return res.json({}); case 'PUT': return res.json({}); default: return res.status(405).end(); }
+GET|PUT | switch (req.method) { case 'GET': case 'PUT': return res.json({}); default: return res.status(405).end(); }
+GET|PUT | switch (req.method) { case 'GET': res.json({}); break; case 'PUT': { res.json({}); break; } default: res.status(405).end(); }
+GET|PUT | switch (req.method) { case 'GET': res.json({}); case 'PUT': return res.json({}); default: return res.status(405).end(); }
+GET | switch (req.method) { case 'GET': return res.json({}); } res.status(405).end();
+POST | try { if (req.method !== 'POST') return res.status(405).end(); res.json({}); } catch (e) { res.status(500).end(); }
+POST | try { if (req.method !== 'POST') throw new Error('x'); res.json({}); } catch (e) { res.status(405).end(); }
+POST | try { load(); } finally { log(1); } if (req.method !== 'POST') return res.status(405).end(); res.json({});
+POST | if (!req.query.a) return res.status(400).end(); if (req.method !== 'POST') return res.status(405).end(); res.json({});
+POST | list.forEach(() => { return 1; }); if (req.method !== 'POST') return res.status(405).end(); res.json({});
+POST | /* all */ ; if (req.method !== 'POST') return res.status(405).end(); /* end */ return res.json({});
+POST | { if (req.method !== 'POST') return res.status(405).end(); } res.json({});
+POST | if (req.method === 'POST') { run(req, res); return; } res.status(405).end();
+POST | if (req.method === 'POST') await run(req, res); else res.status(405).end();
+GET | res.setHeader('Allow', ['GET']); if (req.method !== 'GET') { res.status(405); return res.end(); } res.json({});
+
+# Any method may get one, or the code does not show it.
+ANY | try { if (req.method !== 'POST') return res.status(405).end(); } finally { res.json({}); }
+ANY | if (allowed.has(req.method)) return res.json({}); res.status(405).end();
+ANY | if (list.includes(req.method)) return res.json({}); res.status(405).end();
+ANY | if (req.method !== verb) return res.status(405).end(); res.json({});
+ANY | if (req.headers.method !== 'POST') return res.status(405).end(); res.json({});
+ANY | if (req.method !== 'POST') return res.status(401).end(); res.json({});
+ANY | if (req.method !== 'POST') return res.status(200).end(); res.json({});
+ANY | if (req.method !== 'POST') return res.end(); res.json({});
+ANY | if (req.method !== 'POST') return res.status(code).end(); res.json({});
+ANY | if (req.method !== 'POST') { const a = save(); return res.status(404).end(); } res.json({});
+ANY | if (req.method !== 'POST') return no(res); res.json({}); function no(r) { r.status(200).end(); }
+ANY | if (req.method !== 'POST') return no(res); res.json({});
+ANY | if (req.method !== 'POST') return no(); res.json({}); function no() { return 1; }
+ANY | if (req.method !== 'POST') return ok ? res.status(405).end() : res.json({}); res.json({});
+ANY | switch (req.method) { case 'GET': return res.json({}); case 'DELETE': return res.status(405).end(); default: return res.json({}); }
+ANY | switch (req.method) { case 'GET': return res.json({}); case verb: return res.json({}); default: return res.status(405).end(); }
+ANY | switch (true) { case req.method === 'GET': return res.json({}); default: return res.status(405).end(); }
+ANY | switch (req.query.a) { case 'GET': return res.json({}); default: return res.status(405).end(); }
+ANY | try { if (req.method !== 'POST') throw new Error('x'); res.json({}); } catch (e) { res.json({}); }
+ANY | for (const a of list) { if (req.method !== 'POST') return res.status(405).end(); } res.json({});
+ANY | while (x) { return res.json({}); } if (req.method !== 'POST') return res.status(405).end(); res.json({});
+ANY | const f = () => { return res.json({}); }; if (req.method !== 'POST') return res.status(405).end(); res.json({});
+ANY | res.status(405).end();
+ANY | res.status(404).end();
+ANY | throw new Error('x');
+ANY | return run(req, res);
+ANY | const run = handlers[req.method]; if (!run) return res.status(405).end(); run(req, res);
+ANY | res.statusCode = 405; if (req.method !== 'GET') return res.end(); res.statusCode = 200; res.end('x');
+
+# Wrong today: what the code says, and what is true in the line above each. A repair changes these rows.
+# Node gives `POST`, so no request gets past the first line.
+POST | const method = req.method; if (method !== 'post') return res.status(405).end(); res.json({});
+# `save()` does something for the other methods before it refuses them.
+POST | if (req.method !== 'POST') { save(); return res.status(404).end(); } res.json({});

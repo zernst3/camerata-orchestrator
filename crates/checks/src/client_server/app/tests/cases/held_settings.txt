@@ -1,0 +1,111 @@
+What happens to `const o = { method: 'POST' }` before `fetch('/v1/a', o)`. A row that makes its own `o` stands for both.
+`?` says that the method is not known, `body` that the fields sent are not known.
+
+# Plain code: the method stays the one that is written.
+POST | o.cache = 'x';
+POST | log(o.method);
+POST | change(o.headers);
+POST | Object.assign(o, { cache: 'x' });
+POST | const o = { method: 'POST' } as const; change(o);
+POST | const o = { method: 'POST', go() { return 1; } }; o.go();
+POST | const p = { ...o }; p.method = 'PUT';
+POST | const { method } = o;
+POST | const { ...p } = o; p.method = 'PUT';
+POST | const l = [o]; l.forEach((x) => { log(x.method); });
+POST | const l = { o }; l.p.method = 'PUT';
+POST | function f(x) { log(x.method); } f(o);
+POST | function f({ method }) { log(method); } f(o);
+POST | function f() { return 1; } f(o);
+POST | class A { constructor(x) { log(x.method); } } new A(o);
+POST | window.o = o;
+POST | for (const k in o) log(k);
+POST | if (o == null) log(1);
+POST | const t = `${o}`;
+POST | const t = typeof o;
+POST | const p = JSON.stringify(o); const q = structuredClone(o);
+POST | Object.keys(o);
+POST | Object.defineProperty(o, 'other', { value: 'PUT' });
+POST | const l = [o].map((x) => 1);
+POST | o.count++;
+POST | o.method.toLowerCase();
+POST | o.method.unknown();
+
+# Plain code: the method may be another one.
+? | o.method = 'PUT';
+? | o['method'] = 'PUT';
+? | Object.assign(o, { method: 'PUT' });
+? | delete o.method;
+? | const p = o; p.method = 'PUT';
+? | const l = [o]; l.forEach((x) => { x.method = 'PUT'; });
+? | const l = { o }; l.o.method = 'PUT';
+? | const [p] = [o]; p.method = 'PUT';
+? | function f(x) { x.method = 'PUT'; } f(o);
+? | function f(...x) { x[0].method = 'PUT'; } f(o);
+? | function f(x) { return x; } f(o).method = 'PUT';
+? | class A { constructor(private x) {} go() { this.x.method = 'PUT'; } } new A(o);
+? | if (x) o.method = 'PUT';
+? | const p = o ?? {}; p.method = 'PUT';
+? | const p = x ? o : {}; p.method = 'PUT';
+? | const p = x && o; p.method = 'PUT';
+? | const p = (x, o); p.method = 'PUT';
+? | const p = <any>o; p.method = 'PUT';
+? | const p = o!; p.method = 'PUT';
+? | let p; p = o; p.method = 'PUT';
+? | let p; p ||= o; p.method = 'PUT';
+? | const p = Promise.resolve(o); p.then((q) => { q.method = 'PUT'; });
+? | const f = () => o; f().method = 'PUT';
+? | const f = async () => o; f().then((q) => { q.method = 'PUT'; });
+? | (() => o)().method = 'PUT';
+? | Object.defineProperty(o, 'method', { value: 'PUT' });
+? | o.method += 'x';
+
+# Plain code: the whole object may be another one, so nothing is known about what is sent.
+? body | o[k] = 'PUT';
+? body | change(o);
+? body | Object.assign(o, other);
+? body | const o = { method: 'POST' } as Options; change(o);
+? body | const o = Object.freeze({ method: 'POST' });
+? body | const o = { method: 'POST', go() { this.method = 'PUT'; } }; o.go();
+? body | list.push(o);
+? body | function f() { arguments[0].method = 'PUT'; } f(o);
+? body | function* g() { yield o; }
+? body | throw o;
+? body | const l = [o]; Object.keys(l);
+? body | const l = [o].find((x) => x); l.method = 'PUT';
+? body | const l = [o].filter((x) => x); l[0].method = 'PUT';
+? body | const l = [o].reduce(f);
+? body | ({ m: o.method } = x);
+
+# Plain code: the method stays, and something more may be sent.
+POST body | for (const [k, v] of Object.entries(o)) log(k, v);
+POST body | Object.values(o);
+
+# React: the method stays the one that is written.
+POST | import { useState } from 'react';  function C() { const [s, setS] = useState(); setS(o); log(s.method); }
+POST | import { useEffect } from 'react';  function C() { useEffect(() => { log(1); }, [o]); }
+POST | const C = () => <div title={o} />;
+POST | const C = () => <div {...o} />;
+POST | const C = () => <><b>{o}</b></>;
+POST | const D = ({ x }) => { log(x.method); }; const C = () => <D x={o} />;
+POST | const D = (props) => { props.method = 'PUT'; }; const C = () => <D {...o} />;
+POST | import { memo } from 'react';  const D = memo(({ x }) => { log(x.method); }); const C = () => <D x={o} />;
+POST | class D extends React.Component { go() { log(this.props.x.method); } } const C = () => <D x={o} />;
+
+# React: the method may be another one.
+? | import { useState } from 'react';  function C() { const [s, setS] = useState(); setS(o); s.method = 'PUT'; }
+? | import { useCallback } from 'react';  function C() { const f = useCallback(() => o, []); f().method = 'PUT'; }
+? | const D = ({ x }) => { x.method = 'PUT'; }; const C = () => <D x={o} />;
+? | const D = (props) => { props.children.method = 'PUT'; }; const C = () => <D>{o}</D>;
+? | import { memo } from 'react';  const D = memo(({ x }) => { x.method = 'PUT'; }); const C = () => <D x={o} />;
+? | class D extends React.Component { go() { this.props.x.method = 'PUT'; } } const C = () => <D x={o} />;
+
+# React: the whole object may be another one, so nothing is known about what is sent.
+? body | import { useRef } from 'react';  function C() { const r = useRef(o); r.current.method = 'PUT'; }
+? body | import { useRef } from 'react';  function C() { const r = useRef(o); log(r.current.method); }
+? body | import { useState } from 'react';  function C() { const [s, setS] = useState(o); s.method = 'PUT'; }
+? body | import { useThing } from './x';  function C() { useThing(() => {}, [o]); }
+? body | const C = () => <div ref={o} />;
+? body | import D from './none';  const C = () => <D x={o} />;
+? body | const C = () => <ui.D x={o} />;
+? body | import { createContext } from 'react';  const X = createContext(o);
+? body | import { createContext } from 'react';  const X = createContext(); const C = () => <X.Provider value={o} />;

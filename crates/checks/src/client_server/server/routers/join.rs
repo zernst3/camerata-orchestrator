@@ -128,7 +128,7 @@ impl<'s> Routers<'_, 's> {
     }
 
     /// `app(req, res)`, and `handle(req, res)` of a Next.js app.
-    fn hands_to_server(&self, call: At) -> bool {
+    pub(super) fn hands_to_server(&self, call: At) -> bool {
         let program = self.program;
         let called = program.module(call.file).and_then(|m| {
             Some(At {

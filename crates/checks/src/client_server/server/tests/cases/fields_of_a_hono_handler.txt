@@ -1,0 +1,30 @@
+The fields that a function of Hono needs and gives, with what checks them before.
+
+gives[a] | (c) => c.json({ a: 1 })
+gives[a] | (c) => c.json({ a: 1 }, 201)
+gives[+] | (c) => c.json({ a: 1 }, 404)
+gives[+] | (c) => c.json({ a: 1 }, { status: 404 })
+gives[a +] | (c) => c.json({ a: 1 }, code)
+gives[+] | (c) => { c.status(404); return c.json({ a: 1 }); }
+gives[a] | (c) => { c.status(200); return c.json({ a: 1 }); }
+gives[+] | (c) => c.text('x')
+gives[+] | (c) => c.html('x')
+gives[+] | (c) => c.body('x')
+gives[+] | (c) => c.render('x')
+gives[+] | (c) => c.newResponse('x')
+gives[+] | (c) => c.notFound()
+gives[+] | (c) => c.redirect('/x')
+gives[+] | (c) => new Response('x')
+gives[+] | (c) => c.unknown({ a: 1 })
+gives[a] | (c) => { c.header('a', 'b'); c.set('a', 1); c.get('a'); return c.json({ a: 1 }); }
+gives[+] | (c) => streamText(c, f)
+needs[+] gives[b] | async (c) => { const b = await c.req.json(); if (!b.a) return c.json({}, 400); return c.json({ b: 1 }); }
+needs[+] gives[b] | async (c) => { const b = await c.req.parseBody(); if (!b.a) return c.json({}, 400); return c.json({ b: 1 }); }
+needs[+] gives[b] | async (c) => { const b = await c.req.text(); if (!b.a) return c.json({}, 400); return c.json({ b: 1 }); }
+needs[+] gives[b] | async (c) => { const b = c.req.query('a'); if (!b) return c.json({}, 400); return c.json({ b: 1 }); }
+needs[a] gives[b] | zValidator('json', z.object({ a: z.string() })), (c) => { const b = c.req.valid('json'); return c.json({ b: 1 }); }
+needs[a] gives[b] | zValidator('form', z.object({ a: z.string() })), (c) => { const b = c.req.valid('form'); return c.json({ b: 1 }); }
+needs[+] gives[b] | zValidator('query', z.object({ a: z.string() })), (c) => { const b = c.req.valid('query'); return c.json({ b: 1 }); }
+needs[+] gives[b] | zValidator('json', S), (c) => c.json({ b: 1 })
+needs[+] gives[b] | validator('json', (v, c) => v), (c) => { const b = c.req.valid('json'); if (!b.a) return c.json({}, 400); return c.json({ b: 1 }); }
+needs[+] gives[b +] | other('json', z.object({ a: z.string() })), (c) => c.json({ b: 1 })

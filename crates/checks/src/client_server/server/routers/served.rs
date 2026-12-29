@@ -50,7 +50,7 @@ pub(super) fn only_serves(program: &Program<'_>, call: At) -> bool {
     }
 }
 
-fn serves(specifier: &str) -> bool {
+pub(super) fn serves(specifier: &str) -> bool {
     is_node_http(specifier)
         || specifier.starts_with("hono/") && specifier != "hono/proxy"
         || specifier.starts_with("@sentry/")

@@ -1,0 +1,17 @@
+What the way a server is made does to its route `GET /a`.
+
+# hono
+nothing | new Hono({ strict: false })
+? /a needs[+]; open /: Rewrites | new Hono({ getPath: f })
+GET /v1/a | new Hono().basePath('/v1')
+
+# fastify
+nothing | Fastify({ logger: true })
+nothing | fastify()
+nothing | require('fastify')()
+nothing | Fastify({}).withTypeProvider()
+? /a needs[+]; open /: Rewrites | Fastify({ rewriteUrl })
+? /a needs[+]; open /: Rewrites | Fastify({ serverFactory: f })
+GET /a needs[+] | Fastify({ querystringParser: f })
+? /a needs[+]; open /: Rewrites | Fastify(options)
+? /a needs[+]; open /: Rewrites | Fastify({ ...options })

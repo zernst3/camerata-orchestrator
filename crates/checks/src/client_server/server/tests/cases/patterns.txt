@@ -1,0 +1,71 @@
+The addresses a pattern answers, framework by framework. What is not read opens the server there.
+
+# express
+/a | /a
+/a | /a/
+/ | //
+/A/b | /A/b
+/{value} | /:id
+/{value}/x | /:id/x
+/{value?} | /:id?
+/{value} | /:id(\d+)
+/{value}/x | /:id([a-z]+)/x
+/{value} | /a-:id
+/{value} | /:a-:b
+/{value} | /:a.:b
+/a.json | /a.json
+/files/{anything} | /files/*
+/files/{one or more} | /files/*path
+/files/{anything} | /files/{*path}
+/files/{value?} | /files{/:id}
+/files/{value} | /files/:name.:ext
+/a/{value?}/c | /a{/b}/c
+/{value?} | /{a}
+open /: NotRead | /(a|b)
+open /: NotRead | /a+
+open /: NotRead | /a?b
+/über/{value} | /über/:größe
+/{value} | /a::b
+/{value} | /:a::b
+/{anything}/x | /*/x
+/{anything} | *
+open /a: NotRead | /a/:rest*
+open /a: NotRead | /a/:rest+
+open /a: NotRead | /a/:x(*)
+/a_b/~c/%20 | /a_b/~c/%20
+/{value?} | /{:id}
+
+# fastify
+/a | /a
+/a | /a/
+/{value} | /:id
+/{value?} | /:id?
+/{value} | /:id(^\d+$)
+/{value} | /:id(^[a-z/]+$)
+/{value} | /a-:id
+/{value} | /:a-:b
+/{value} | /:file.:ext
+/files/{anything} | /files/*
+open /: NotRead | /a::b
+open /: NotRead | /:a::b
+/{anything} | *
+/über/{value} | /über/:größe
+open /{anything}/x: NotRead | /*/x
+/{a} | /{a}
+
+# hono
+/a | /a
+/a | /a/
+/{value} | /:id
+/{value?} | /:id?
+/{value} | /:id{[0-9]+}
+/{one or more} | /:id{[a-z/]+}
+/{one or more} | /:id{.+}
+/a/{one or more} | /a/:rest{.+\.png}
+/files/{anything} | /files/*
+open /a: NotRead | /a/:id{x}?
+/{anything} | *
+/über/{value} | /über/:größe
+/{value}/x | /*/x
+/a-:id | /a-:id
+open /: NotRead | /{a}

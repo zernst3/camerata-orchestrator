@@ -1,0 +1,51 @@
+One file of an app and what it does to a `fetch('/api/a')` in another file.
+
+# Requests go on as they are written.
+as written | const old = window.fetch; window.fetch = (url, options) => old(url, options);
+as written | const old = window.fetch; window.fetch = async (...all) => { const answer = await old(...all); log(answer.status); return answer; };
+as written | const old = window.fetch; window.fetch = function () { return old.apply(this, arguments); };
+as written | const old = window.fetch.bind(window); globalThis.fetch = (url, options) => old(url, options);
+as written | const old = window.fetch; window.fetch = (url, options = {}) => { options.headers = { a: 1 }; return old(url, options); };
+as written | const old = window.fetch; window.fetch = (url, options) => old(url, options).then((r) => r);
+as written | window.fetch = window.fetch;
+as written | const page = window; page.other = mine;
+as written | mine.fetch = other;
+as written | Object.defineProperty(window, 'other', { value: mine });
+as written | Object.assign(state, { fetch: mine });
+as written | XMLHttpRequest.prototype.open = mine;
+as written | import { http } from 'msw'; import { setupWorker } from 'msw/browser';
+as written | self.addEventListener('fetch', (event) => { event.respondWith(fetch(event.request)); });
+as written | self.addEventListener('fetch', (event) => { event.respondWith(new Response('x')); });
+as written | self.addEventListener('fetch', (event) => { event.respondWith(caches.match(event.request).then((hit) => hit || fetch(event.request))); });
+as written | self.addEventListener('fetch', (event) => { log(event.request.url); });
+as written | self.addEventListener('fetch', (event) => { const { request } = event; event.respondWith(fetch(request.clone())); });
+as written | self.addEventListener('push', (event) => { event.respondWith(fetch('/v2')); });
+as written | self.onfetch = (event) => { event.respondWith(fetch(event.request)); };
+as written | log(self.onfetch); fetch(other);
+
+# Any request may be another one.
+changed | window.fetch = (url, options) => old('/v2' + url, options); const old = window.fetch;
+changed | const old = window.fetch; window.fetch = function () { log(arguments[0]); return old.apply(this, arguments); };
+changed | const old = window.fetch; window.fetch = function () { change(arguments); return old.apply(this, arguments); };
+changed | const old = window.fetch; window.fetch = (url, options = {}) => { options.method = 'POST'; return old(url, options); };
+changed | const old = window.fetch; window.fetch = (url, options) => { url = '/v2' + url; return old(url, options); };
+changed | const old = window.fetch; window.fetch = (url, options) => { if (mock) return new Response('{}'); return old(url, options); };
+changed | const old = window.fetch; window.fetch = (url, options) => old(url, options).then((r) => new Response('{}'));
+changed | const old = window.fetch; window.fetch = (url) => old(url);
+changed | const old = window.fetch; window.fetch = function (url) { return old.call(window, url); };
+changed | fetch = mine;
+changed | globalThis['fetch'] = mine;
+changed | (window as any).fetch = mine;
+changed | const page = window; page.fetch = mine;
+changed | Object.defineProperty(window, 'fetch', { value: mine });
+changed | Object.assign(window, { fetch: mine });
+changed | Object.assign(window, { fetch });
+changed | Reflect.set(globalThis, 'fetch', mine);
+changed | self.addEventListener('fetch', (event) => { event.respondWith(fetch('/v2' + event.request.url)); });
+changed | self.onfetch = (event) => { event.respondWith(fetch('/v2' + event.request.url)); };
+changed | onfetch = (event) => { event.respondWith(fetch(new Request('/v2'))); };
+
+# Wrong today: what the code says, and what is true in the line above each. A repair changes these rows.
+# Every request becomes one for `/v2`. A file by its written name counts as a page for lost connections.
+as written | self.addEventListener('fetch', (event) => { event.respondWith(fetch('/v2')); });
+as written | self.onfetch = (event) => { event.respondWith(fetch('/v2')); };

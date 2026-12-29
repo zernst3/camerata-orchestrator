@@ -1,0 +1,19 @@
+The fields an app reads from an answer, and the code that reads them. `+` says that it may read more. `get` is `(u) => fetch(u).then((r) => r.json())`.
+
+a | const { data, mutate } = useSWR('/api/x', get); mutate(); return <p>{data.a}</p>;
+a + | const { data, mutate } = useSWR('/api/x', get); mutate({ b: 1 }); return <p>{data.a}</p>;
+a | const { data, mutate } = useSWR('/api/x', get); return <p onClick={() => mutate()}>{data.a}</p>;
+a + | const { data, mutate } = useSWR('/api/x', get); const go = async () => { const n = await mutate(); show(n); }; return <p>{data.a}</p>;
+a | const { data, error, isLoading } = useSWR('/api/x', get); if (error) return error.b; if (isLoading) return; return <p>{data.a}</p>;
+a + | const { data, mutate } = useSWR('/api/x', get); return <Q again={mutate}>{data.a}</Q>;
+a | const s = useSWR('/api/x', get); s.mutate(); return <p>{s.data.a}</p>;
+a | const s = useSWR('/api/x', get); return <p>{s.data?.a}</p>;
+a | const { data } = useSWR(id ? `/api/x/${id}` : null, get); return <p>{data.a}</p>;
+a | const { data } = useSWR(id && `/api/x/${id}`, get); return <p>{data.a}</p>;
+a | const { data } = useSWR(() => `/api/x/${id}`, get); return <p>{data.a}</p>;
+a | const { data } = useSWR(['/api/x', id], ([u]) => get(u)); return <p>{data.a}</p>;
+a | const { data } = useSWR({ url: '/api/x' }, get); return <p>{data.a}</p>;
+a | const { data } = useSWR(key, get); return <p>{data.a}</p>;
+a | const { trigger } = useSWRMutation('/api/x', get); const go = async () => { const n = await trigger({ z: 1 }); show(n.a); };
+a | const { data } = useSWR('/api/x', (u) => fetch(u).then((r) => r.json())); return <p>{data.a}</p>;
+a | const { data } = useSWRImmutable('/api/x', get); return <p>{data.a}</p>;

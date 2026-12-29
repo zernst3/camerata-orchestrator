@@ -1,0 +1,129 @@
+Addresses, piece by piece. Every app stands below a line with its name. Its last file, `expected`, is what the map must say.
+
+=== slashes and dots in a path
+--- a.ts
+fetch('/');
+fetch('//cdn.example.com/x');
+fetch('/api/orders/');
+fetch('/api/./orders');
+fetch('/api/orders/../users');
+fetch('/api/orders/');
+--- expected
+a.ts:1 GET /
+a.ts:2 GET [//cdn.example.com]/x
+a.ts:3 GET /api/orders/
+a.ts:4 GET /api/orders
+a.ts:5 GET /api/users
+a.ts:6 GET /api/orders/
+
+=== what follows a question mark
+--- a.ts
+fetch('/api/orders?page=1&sort=up#top');
+fetch(`/api/orders?page=1&${more}`);
+fetch(`/api/orders${suffix}`);
+fetch(`/api/orders/${id}`);
+fetch('/api/orders?&page=2');
+fetch('/api/orders#top?x=1');
+--- expected
+a.ts:1 GET /api/orders asks[page sort]
+a.ts:2 GET /api/orders asks[page +]
+a.ts:3 GET /api/orders{value} asks[+]
+a.ts:4 GET /api/orders/{value}
+a.ts:5 GET /api/orders asks[page]
+a.ts:6 GET /api/orders
+
+=== a setting with another value behind it
+--- a.ts
+const R = import.meta.env.VITE_ROOT || '/backend';
+const N = import.meta.env.VITE_ROOT || 'backend';
+const L = process.env.API || 'http://localhost:3001';
+fetch(R + '/orders');
+fetch(N + '/orders');
+fetch(L);
+fetch(`${L}${path}`);
+--- expected
+a.ts:4 GET [VITE_ROOT]/backend/orders
+a.ts:5 GET [VITE_ROOT]/orders
+a.ts:6 GET [API=local:3001]/
+a.ts:7 GET run time asks[+]
+
+=== hosts of this machine and of others
+--- a.ts
+fetch('http://[::1]:3001/orders');
+fetch('http://[::1]/orders');
+fetch('http://localhost/orders');
+fetch('HTTP://LOCALHOST:3001/orders');
+fetch('https://shop.example.com');
+fetch('https://shop.example.com/');
+--- expected
+a.ts:1 GET [local:3001]/orders
+a.ts:2 GET [local:?]/orders
+a.ts:3 GET [local:?]/orders
+a.ts:4 GET [//LOCALHOST:3001]/orders
+a.ts:5 GET [//shop.example.com]/
+a.ts:6 GET [//shop.example.com]/
+
+=== signs that are written in another way, or not English
+--- a.ts
+fetch('/api/%C3%BCbersicht');
+fetch(`/api/%zz/${id}`);
+fetch('/api/50%');
+fetch('/api/über/straße');
+fetch('ü/api');
+fetch('üüüüüüüü');
+--- expected
+a.ts:1 GET /api/übersicht
+a.ts:2 GET undecodable asks[+]
+a.ts:3 GET undecodable asks[+]
+a.ts:4 GET /api/über/straße
+a.ts:5 GET run time asks[+]
+a.ts:6 GET run time asks[+]
+
+=== a query that is made by an object
+--- a.ts
+import axios from 'axios';
+axios.get('/api/a?x=1', { params: { page: 1 } });
+const u = new URLSearchParams({ a: 1, b: 2 });
+fetch('/api/orders?' + u);
+fetch(`/api/orders?${new URLSearchParams({ a: 1 })}&c=3`);
+fetch('/api/orders?z=1&' + u);
+--- expected
+a.ts:2 GET /api/a asks[page x]
+a.ts:4 GET /api/orders asks[a b]
+a.ts:5 GET /api/orders asks[a c]
+a.ts:6 GET /api/orders asks[a b z]
+
+=== WRONG TODAY: `/tail` belongs to the value of `b` and is no name in the query
+--- a.ts
+const u = new URLSearchParams({ a: 1, b: 2 });
+fetch('/api/orders?z=1&' + u + '/tail');
+--- expected
+a.ts:2 GET /api/orders asks[/tail a b z]
+
+=== a host that is put together
+--- a.ts
+const API = process.env.API_URL;
+fetch(`https://shop.example.com${path}`);
+fetch(`https://shop.example.com` + '/x');
+fetch('https://' + 'shop.example.com' + '/x');
+fetch('https://api.' + region + '.example.com/x');
+--- expected
+a.ts:2 GET run time asks[+]
+a.ts:3 GET [//shop.example.com]/x
+a.ts:4 GET [//shop.example.com]/x
+a.ts:5 GET run time asks[+]
+
+=== a wrapper that changes the path it gets
+--- a.ts
+import axios from 'axios';
+const get = (path) => fetch(path.replace('a', 'b'));
+get('/api/orders');
+const go = (path) => fetch(`/api/${path.toLowerCase()}`);
+go('orders');
+const x = (path) => fetch(`/api/v1/${path.trim()}/list`);
+x('orders');
+--- expected
+a.ts:2 GET changed asks[+]
+a.ts:4 GET /api/{value}
+a.ts:6 GET /api/v1/{value}/list
+written a.ts:3 /api/orders

@@ -1,0 +1,48 @@
+One line of code in front of the only route of a server with Fastify, and what the map says then.
+`same` is the route as it stands alone: `POST /x needs[a] gives[b]`.
+
+# The route behind it stays as it is.
+same | app.addHook('onRequest', async (request, reply) => { request.user = 1; });
+same | app.addHook('onRequest', async (request, reply) => { if (!request.headers.a) return reply.code(401).send({}); });
+same | app.addHook('onResponse', async (request, reply) => { log(reply.statusCode); });
+same | app.addHook('onClose', async () => { db.end(); });
+same | app.decorate('db', db); app.decorateRequest('user', null); app.decorateReply('ok', f);
+same | app.setErrorHandler((e, request, reply) => { reply.code(500).send({ e: 1 }); });
+same | app.setNotFoundHandler((request, reply) => { reply.code(404).send({ e: 1 }); });
+same | app.addSchema({ $id: 'x' }); await app.ready(); app.log.info('x');
+same | app.register(helmet); import helmet from '@fastify/helmet';
+same | app.inject({ url: '/x' });
+
+# The route stays, and something stands beside it.
+ANY /{anything} needs[+] gives[+]; same | app.setNotFoundHandler((request, reply) => { reply.send({ e: 1 }); });
+ANY /{anything} needs[+] gives[+]; same | app.setNotFoundHandler((request, reply) => { reply.sendFile('index.html'); });
+same; open /: NotRead | app.register(import('./missing'));
+same; open /public: NotRead | app.register(require('@fastify/static'), { root: 'x', prefix: '/public/' });
+same; open /p: NotRead | app.register(proxy, { upstream: 'x', prefix: '/p' }); import proxy from '@fastify/http-proxy';
+same; open /: NotRead | app.register(autoload, { dir: 'routes' }); import autoload from '@fastify/autoload';
+same; open /u: NotRead | app.register(unknown, { prefix: '/u' }); import unknown from 'unknown';
+same; open /: NotRead | app.register((a, o, done) => { a.get('/in', async () => ({ c: 1 })); done(); }, { prefix: base });
+GET /y gives[c]; same | app.withTypeProvider().get('/y', async () => ({ c: 1 }));
+GET /y gives[c]; same | app.after(() => { app.get('/y', async () => ({ c: 1 })); });
+GET /y gives[c]; same | app.get('/y', { schema: { querystring: { type: 'object', required: ['q'], properties: { q: {} } } } }, async () => ({ c: 1 }));
+DELETE /y gives[+]; same | app.delete('/y', async (request, reply) => { reply.code(204); });
+GET /y gives[+]; same | app.get('/y', async (request, reply) => { return reply.redirect('/x'); });
+GET /y gives[+]; same | app.get('/y', (request, reply) => { reply.type('text/html').send('x'); });
+GET /y needs[+] gives[c +]; same | app.get('/y', { preHandler: async (request, reply) => { reply.send({ c: 2 }); } }, async () => ({ c: 1 }));
+
+# The route behind it may do something else.
+? /x needs[+] gives[b +]; open /: NotRead | app.addHook('onRequest', async (request, reply) => { reply.send({ e: 1 }); });
+POST /x needs[+] gives[b] | app.addHook('preHandler', (request, reply, done) => { request.body.a = 1; done(); });
+POST /x needs[a] gives[b +] | app.addHook('preSerialization', async (request, reply, payload) => ({ data: payload }));
+POST /x needs[a] gives[b +] | app.addHook('onSend', async (request, reply, payload) => payload);
+POST /x needs[a] gives[b +] | app.addHook('onSend', async (request, reply, payload) => pack(payload));
+POST /x needs[+] gives[b] | app.addHook('preParsing', async (request, reply, payload) => payload);
+? /x needs[+] gives[b +]; open /: NotRead | app.addHook('onRoute', (route) => { route.url = '/v1' + route.url; });
+? /x needs[+] gives[b +]; open /: NotRead | app.addHook('onRoute', (route) => { log(route.url); });
+? /x needs[+] gives[b +]; open /: NotRead | app.addHook('onRequest', check);
+? /x needs[+] gives[b +]; open /: NotRead | app.addHook(name, async () => {});
+? /x needs[+] gives[b +]; open /: NotRead | app.addHook('onRequest', app.authenticate);
+POST /x needs[+] gives[b] | app.addContentTypeParser('text/plain', (r, p, done) => done(null, {}));
+POST /x needs[+] gives[b] | app.setValidatorCompiler(({ schema }) => (data) => true);
+POST /x needs[a] gives[b +] | app.setSerializerCompiler(() => (d) => JSON.stringify(d));
+? /x needs[+] gives[b +]; ? /in needs[+] gives[c +]; open /: NotRead | app.register(async (a) => { a.addHook('onRequest', async (q, r) => { r.send({}); }); a.get('/in', async () => ({ c: 1 })); });

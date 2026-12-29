@@ -106,9 +106,44 @@ pub(crate) fn made_up_apps(text: &str) -> Vec<(&str, Vec<(&str, &str)>)> {
     first.split("\n=== ").map(app).collect()
 }
 
+/// Read every made-up app of `text` ([`made_up_apps`]) and compare the result with its last file,
+/// `--- expected`. All that differ are shown at once.
+#[cfg(test)]
+pub(crate) fn assert_apps(text: &str, read: impl Fn(&[(&str, &str)]) -> String) {
+    let mut wrong = String::new();
+    for (title, mut files) in made_up_apps(text) {
+        let expected = files.pop().filter(|(path, _)| *path == "expected");
+        let (_, expected) = expected.unwrap_or_else(|| panic!("no `--- expected` in {title:?}"));
+        let read = read(&files);
+        if read.trim() != expected.trim() {
+            wrong += &format!("=== {title}\n--- expected\n{expected}\n--- read\n{read}\n\n");
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// Read the code of every row `expected | code` of `text` and compare the result with what stands
+/// before it. The text before the first empty line says what the rows are, as `#` does.
+#[cfg(test)]
+pub(crate) fn assert_rows(text: &str, read: impl Fn(&str) -> String) {
+    let (_, rows) = text.split_once("\n\n").expect("rows below an empty line");
+    let mut wrong = String::new();
+    for row in rows
+        .lines()
+        .filter(|r| !r.is_empty() && !r.starts_with("# "))
+    {
+        let (expected, code) = row.split_once(" | ").expect("`expected | code`");
+        let read = read(code);
+        if read != expected {
+            wrong += &format!("{code}\n    expected {expected}\n    read     {read}\n");
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{holds_word, made_up_apps};
+    use super::{assert_apps, assert_rows, holds_word, made_up_apps};
 
     #[test]
     fn the_text_of_made_up_apps_is_read() {
@@ -117,6 +152,30 @@ mod tests {
         let first = vec![("a.ts", "x --- y\nz"), ("b.ts", ""), ("c.ts", "")];
         let second = vec![("d.ts", "w\n")];
         assert_eq!(apps, [("GOOD 01 one", first), ("BAD 02", second)]);
+    }
+
+    const APPS: &str = "=== one\n--- a.ts\nx\n--- expected\na.ts x\n";
+
+    #[test]
+    fn rows_and_apps_that_are_read_as_expected() {
+        let lines = |files: &[(&str, &str)]| {
+            let line = |(path, code): &(&str, &str)| format!("{path} {code}\n");
+            files.iter().map(line).collect()
+        };
+        assert_apps(APPS, lines);
+        assert_rows("What.\n\n# Loud.\nA | a\n\nB|C | b|c\n", str::to_uppercase);
+    }
+
+    #[test]
+    #[should_panic(expected = "read     a")]
+    fn a_row_that_is_read_another_way_fails() {
+        assert_rows("What.\n\nA | a\n", str::to_string);
+    }
+
+    #[test]
+    #[should_panic(expected = "--- read\ny")]
+    fn an_app_that_is_read_another_way_fails() {
+        assert_apps(APPS, |_| "y".to_string());
     }
 
     #[test]

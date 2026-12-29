@@ -1,0 +1,81 @@
+What a `middleware.ts` of Next.js does to the addresses, and its code.
+
+# It changes no address.
+nothing | export function middleware(request) { return NextResponse.next(); }
+nothing | export function middleware(request) { }
+nothing | export function middleware(request) { return; }
+nothing | export function middleware(request) { return undefined; }
+nothing | export function middleware(request) { return null; }
+nothing | export default function (request) { return NextResponse.next(); }
+nothing | export const middleware = (request) => NextResponse.next();
+nothing | export function middleware(request) { const response = NextResponse.next(); response.cookies.set('a', 'b'); return response; }
+nothing | export function middleware(request) { let response; response = NextResponse.next({ request }); return response; }
+nothing | export function middleware(request) { if (!request.cookies.a) return NextResponse.redirect(new URL('/login', request.url)); }
+nothing | export function middleware(request) { if (!request.cookies.a) return NextResponse.redirect(new URL(`/login?from=${request.url}`, request.url)); }
+nothing | export function middleware(request) { if (!request.cookies.a) return NextResponse.redirect(new URL('/api/auth/signin', request.url)); }
+nothing | export function middleware(request) { if (!request.cookies.a) return NextResponse.redirect('/login'); }
+nothing | export function middleware(request) { const url = request.nextUrl.clone(); url.pathname = '/login'; return NextResponse.redirect(url); }
+nothing | export function middleware(request) { const url = new URL('/login', request.url); return NextResponse.redirect(url); }
+nothing | export function middleware(request) { return request.a ? NextResponse.next() : NextResponse.redirect(new URL('/login', request.url)); }
+nothing | export function middleware(request) { if (!request.a) return NextResponse.json({ e: 1 }, { status: 401 }); return NextResponse.next(); }
+nothing | export function middleware(request) { if (!request.a) return new Response('no', { status: 403 }); }
+nothing | export function middleware(request) { if (request.method === 'OPTIONS') return new Response(null, { status: 204 }); }
+nothing | export function middleware(request) { return check(request); } function check(r) { return NextResponse.next(); }
+nothing | import { updateSession } from '@supabase/ssr'; export const middleware = updateSession;
+nothing | import { clerkMiddleware } from '@clerk/nextjs/server'; export default clerkMiddleware();
+nothing | import { clerkMiddleware } from '@clerk/nextjs/server'; export default clerkMiddleware(async (auth, request) => { await auth.protect(); });
+nothing | import { clerkMiddleware } from '@clerk/nextjs/server'; export default clerkMiddleware({ debug: true });
+
+# It may answer some addresses.
+open /api/old | export function middleware(request) { if (request.nextUrl.pathname.startsWith('/api/old')) return NextResponse.rewrite(new URL('/api/a', request.url)); return NextResponse.next(); }
+open /api/old | export function middleware(request) { if (request.nextUrl.pathname === '/api/old') return NextResponse.rewrite(new URL('/api/a', request.url)); return NextResponse.next(); }
+open /api/ping | export function middleware(request) { const { pathname } = request.nextUrl; if (pathname == '/api/ping') return NextResponse.json({ ok: 1 }); }
+open /api/ping; open /api/pong | export function middleware(request) { const { pathname } = request.nextUrl; if (['/api/ping', '/api/pong'].includes(pathname)) return NextResponse.json({ ok: 1 }); }
+open /api/ping | export function middleware(request) { const { pathname } = request.nextUrl; if (pathname.startsWith('/api/ping') && request.a) return NextResponse.json({ ok: 1 }); }
+open /api/ping | export function middleware(request) { const { pathname } = request.nextUrl; if (request.a && pathname.startsWith('/api/ping')) return NextResponse.json({ ok: 1 }); }
+open /api | export function middleware(request) { const { pathname } = request.nextUrl; if (pathname.startsWith('/api/v')) return NextResponse.json({ ok: 1 }); }
+open /api | export function middleware(request) { const { pathname } = request.nextUrl; if (pathname.startsWith('/api/v1')) return NextResponse.json({ ok: 1 }); }
+open /api | export function middleware(request) { const { pathname } = request.nextUrl; if (pathname.startsWith('/api/')) return NextResponse.json({ ok: 1 }); }
+open /api/ping | export function middleware(request) { if (request.nextUrl.pathname === '/api/ping') { if (request.a) return NextResponse.json({ ok: 1 }); } }
+open /old | export function middleware(request) { if (request.nextUrl.pathname === '/old') return NextResponse.redirect(new URL('/new', request.url)); }
+open /api/v2 | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: '/api/v2/:path*' };
+open /api/v2; open /files | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: ['/api/v2/:path*', '/files/(.*)'] };
+open / but ["api", "my-files"] | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: ['/((?!api|_next/static|favicon.ico|my-files).*)'] };
+open / but ["api"] | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: ['/((?!api|).*)'] };
+
+# It may answer any address.
+open / | export function other(request) { return NextResponse.next(); }
+open / | export function middleware(request) { let response = NextResponse.next(); if (request.a) { response = NextResponse.rewrite(new URL('/api/b', request.url)); } return response; }
+open / | export function middleware(request) { return NextResponse.rewrite(new URL('/v2' + request.nextUrl.pathname, request.url)); }
+open / | export function middleware(request) { const { pathname } = request.nextUrl; if (LIST.includes(pathname)) return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { const { pathname } = request.nextUrl; if ([].includes(pathname)) return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { const { pathname } = request.nextUrl; if ([A, '/b'].includes(pathname)) return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { const { pathname } = request.nextUrl; if (pathname !== '/api/ping') return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { const { pathname } = request.nextUrl; if (pathname.startsWith('/api/ping') || request.a) return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { const { pathname } = request.nextUrl; if (pathname.endsWith('/ping')) return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { if (request.host.startsWith('/api')) return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { if (request.nextUrl.pathname === '/api/ping') return NextResponse.next(); else return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { if (!request.cookies.a) return NextResponse.redirect(new URL(`/${request.locale}/login`, request.url)); }
+open / | export function middleware(request) { if (!request.cookies.a) return NextResponse.redirect(new URL('/api/v2/orders', request.url)); }
+open / | export function middleware(request) { if (!request.cookies.a) return NextResponse.redirect(); }
+open / | export function middleware(request) { const url = request.nextUrl.clone(); url.pathname = '/v2' + url.pathname; return NextResponse.redirect(url); }
+open / | export function middleware(request) { const url = request.nextUrl.clone(); url.search = ''; return NextResponse.redirect(url); }
+open / | export function middleware(request) { const url = request.nextUrl.clone(); url.pathname = '/login'; if (request.a) url.pathname = request.a; return NextResponse.redirect(url); }
+open / | export function middleware(request) { return request.a ? NextResponse.next() : NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { return new NextResponse('yes'); }
+open / | export function middleware(request) { if (request.method !== 'OPTIONS') return new Response(null, { status: 204 }); }
+open / | export function middleware(request) { return check(request); } function check(r) { return NextResponse.json({ ok: 1 }); }
+open / | export function middleware(request) { return check(request); }
+open / | export function middleware(request) { return [request]; }
+open / | import { updateSession } from '@supabase/ssr-other'; export const middleware = updateSession;
+open / | import { clerkMiddleware } from '@clerk/nextjs/server'; export default clerkMiddleware((auth, request) => { return NextResponse.json({ ok: 1 }); });
+open / | import { withThing } from 'next-thing'; export default withThing((request) => NextResponse.next());
+open / | import NextAuth from 'next-auth'; const { auth } = NextAuth({}); export default auth((request) => { if (!request.auth) return NextResponse.redirect(new URL('/login', request.url)); });
+open / | import NextAuth from 'next-auth'; const { auth } = NextAuth({}); export { auth as middleware };
+open / | export { auth as middleware } from '@/auth';
+open / | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: ['/api/v2/:path*', '/:path*'] };
+open / | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: [] };
+open / | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: list };
+open / | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { other: '/a' };
+open / | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: ['/((?!api)x.*)'] };
+open / | export function middleware(request) { return NextResponse.rewrite(x); } export const config = { matcher: [{ source: '/api/v2/:path*' }] };

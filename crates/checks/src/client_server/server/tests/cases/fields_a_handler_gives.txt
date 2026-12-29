@@ -1,0 +1,57 @@
+The fields of the answer of a function of Express. An error says nothing about them.
+
+a | res.json({ a: 1 });
+a | res.send({ a: 1 });
+a | res.jsonp({ a: 1 });
+a b-c + | res.json({ a, 'b-c': 1, d() {} });
+a + | res.json({ ...x, a: 1 });
+a + | res.json({ [k]: 1, a: 1 });
++ | res.json([{ a: 1 }]);
++ | res.json();
++ | res.json(null);
++ | res.send('x');
++ | res.end('x');
++ | res.end();
++ | res.json(400, { a: 1 });
+a | res.status(200).json({ a: 1 });
+a | res.status(201).json({ a: 1 });
++ | res.status(404).json({ a: 1 });
+a + | res.status(code).json({ a: 1 });
+a + | res.status(x ? 200 : 404).json({ a: 1 });
+a | res.set('a', 'b').type('x').json({ a: 1 });
+a + | res.vary('a').cookie('a', 'b').status(200).json({ a: 1 });
++ | res.unknown().json({ a: 1 });
++ | res.status(404); res.json({ a: 1 });
++ | res.statusCode = 404; res.json({ a: 1 });
+a | res.statusCode = 200; res.json({ a: 1 });
+a + | if (x) { res.status(404); } res.json({ a: 1 });
+a | if (x) { res.status(404); return res.json({ b: 1 }); } res.json({ a: 1 });
+a b | if (x) return res.json({ b: 1 }); res.json({ a: 1 });
+a | if (x) return res.status(404).json({ b: 1 }); res.json({ a: 1 });
+a | const f = () => { res.status(404); }; res.json({ a: 1 });
++ | res.writeHead(200); res.end('x');
++ | res.write('x'); res.end();
++ | res.render('x');
++ | res.sendFile('x');
++ | res.download('x');
++ | res.redirect('/x');
++ | stream.pipe(res);
++ | give(res);
+a | give(res); function give(r) { r.json({ a: 1 }); }
+a | const out = { a: 1 }; res.json(out);
+a + | const out = { a: 1 }; out.b = 1; res.json(out);
+a + | const out = { a: 1 }; change(out); res.json(out);
++ | const out = {}; out[k] = 1; res.json(out);
++ | const out = await load(); res.json(out);
+a | const out = await load(); res.json({ a: out.a });
++ | const out = x ? { a: 1 } : { b: 1 }; res.json(out);
++ | res.json(x ? { a: 1 } : { b: 1 });
++ | res.json(x && { a: 1 });
++ | res.json(make()); function make() { return { a: 1 }; }
+a | load().then((out) => res.json({ a: out }));
+a | load((e, out) => { if (e) return res.status(500).json({ e }); res.json({ a: 1 }); });
+a | try { res.json({ a: 1 }); } catch (e) { res.status(500).json({ b: 1 }); }
+a b | try { res.json({ a: 1 }); } catch (e) { res.json({ b: 1 }); }
+a b | if (req.method === 'OPTIONS') return res.json({ b: 1 }); res.json({ a: 1 });
++ | return { a: 1 };
++ | log(1);

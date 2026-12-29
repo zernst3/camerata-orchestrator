@@ -1,0 +1,93 @@
+One line of code in front of the only route of a server with Express, and what the map says then.
+`same` is the route as it stands alone: `POST /x needs[a] gives[b]`.
+
+# The route behind it stays as it is.
+same | app.use((req, res, next) => { req.url.replace('a', 'b'); next(); });
+same | app.use((req, res, next) => { log(req.body.a); next(); });
+same | app.use((req, res, next) => { console.log(req.body); next(); });
+same | app.use((req, res, next) => { req.headers['x-user'] = 1; next(); });
+same | app.use((req, res, next) => { Object.defineProperty(req, 'user', { value: {} }); next(); });
+same | app.use((req, res, next) => { check(req.headers); next(); });
+same | app.use((req, res, next) => { check(req.path, req.method); next(); });
+same | app.use((req, res, next) => { req.pipe(target); next(); });
+same | app.use((req, res, next) => { req.user = req.get('x-user'); next(); });
+same | app.use((req, res, next) => { res.locals.user = 1; res.statusCode = 200; next(); });
+same | app.use((req, res, next) => { res.setHeader('a', 'b'); res.set('a', 'b'); res.header('a', 'b'); next(); });
+same | app.use((req, res, next) => { res.on('finish', () => log(res.statusCode)); next(); });
+same | app.use((req, res, next) => { if (!req.headers.a) return res.status(401).json({ error: 1 }); next(); });
+same | app.use((req, res, next) => { if (!req.headers.a) return res.redirect('/login'); next(); });
+same | app.use((req, res, next) => { if (!req.headers.a) return next(new Error('x')); next(); });
+same | app.use((req, res, next) => { try { verify(req.headers.a); next(); } catch (e) { res.sendStatus(401); } });
+same | app.use((err, req, res, next) => { res.status(500).json({ error: 1 }); });
+same | app.use((err, req, res, next) => { next(err); });
+same | app.use((req, res) => { res.status(404).json({ error: 1 }); });
+same | app.use('*', (req, res) => { res.status(404).end(); });
+same | app.use(async (req, res, next) => { req.user = await find(req.headers.a); next(); });
+same | app.use(function (req, res, next) { next(); });
+same | app.use(guard); function guard(req, res, next) { next(); }
+same | app.use(guard); const guard = (role) => (req, res, next) => next();
+same | app.use(guard('x')); const guard = (role) => (req, res, next) => { if (req.user !== role) return res.status(403).end(); next(); };
+same | app.use('/y', express.static('public'));
+same | app.use(helmet()); import helmet from 'helmet';
+same | app.use(cors()); import cors from 'cors';
+same | app.use(morgan('dev')); import morgan from 'morgan';
+same | app.use(rateLimit({ windowMs: 1 })); import rateLimit from 'express-rate-limit';
+same | app.use(cookieParser()); app.use(session({ secret: 'x' })); import cookieParser from 'cookie-parser'; import session from 'express-session';
+same | app.use(passport.initialize()); import passport from 'passport';
+same | app.use(compression()); import compression from 'compression';
+same | app.set('trust proxy', 1); app.disable('x-powered-by'); app.enable('strict routing');
+same | app.locals.title = 'x'; app.set('view engine', 'ejs');
+same | app.param('id', (req, res, next, id) => { req.id = id; next(); });
+
+# The route stays, and something stands beside it.
+same; open /: NotRead | app.use((req, res, next) => { req.app.get('db'); next(); });
+ANY /{anything} gives[a]; same | app.use((req, res, next) => { res.json({ a: 1 }); });
+ANY /x/{anything}; same | app.use('/x', (req, res, next) => { res.json({}); });
+ANY /y/{anything}; same | app.use('/y', (req, res, next) => { res.json({}); });
+same; open /p: NotRead | app.use('/p', createProxyMiddleware({ target: 'http://localhost:4000' })); import { createProxyMiddleware } from 'http-proxy-middleware';
+POST /x needs[+] gives[+]; same | app.post('/x', auth, (req, res, next) => { next(); });
+POST /x gives[+]; same | app.post('/x', (req, res, next) => { req.body.a = 1; next(); });
+ANY /x gives[+]; same | app.all('/x', (req, res, next) => { next(); });
+ANY /{anything} gives[+]; same | app.all('*', (req, res, next) => { next(); });
+ANY /x gives[+]; same | app.route('/x').all((req, res, next) => next());
+same; GET /more needs[+] gives[+] | setup(app); function setup(a) { a.use((req, res, next) => next()); a.get('/more', h); }
+GET /debug needs[+] gives[+]; same | if (process.env.NODE_ENV !== 'production') { app.get('/debug', h); }
+GET /beta needs[+] gives[+]; same | if (flags.beta) { app.get('/beta', h); }
+GET /{value} gives[+]; same | app.get('/:page', (req, res) => { res.sendFile(req.params.page); });
+GET /y gives[+]; same | app.get('/y', (req, res) => { res.redirect('/x'); });
+GET /y gives[+]; same | app.get('/y', (req, res) => res.render('x', { a: 1 }));
+
+# The route behind it may do something else.
+? /x needs[+] gives[b +]; open /: Rewrites | app.use((req, res, next) => { req.url = '/v2' + req.url; next(); });
+? /x needs[a] gives[b] | app.use((req, res, next) => { req.method = 'GET'; next(); });
+POST /x needs[+] gives[b] | app.use((req, res, next) => { req.body = open(req.body); next(); });
+POST /x needs[+] gives[b] | app.use((req, res, next) => { req.body.a = 1; next(); });
+POST /x needs[+] gives[b] | app.use((req, res, next) => { log(req.body); next(); });
+? /x needs[+] gives[b] | app.use((req, res, next) => { req.headers['X-HTTP-Method-Override'] = 'PUT'; next(); });
+? /x needs[+] gives[b] | app.use((req, res, next) => { req.headers[name] = 'PUT'; next(); });
+POST /x needs[+] gives[b] | app.use((req, res, next) => { Object.defineProperty(req, 'query', { value: {} }); next(); });
+? /x needs[+] gives[b +]; open /: Rewrites | app.use((req, res, next) => { Object.defineProperty(req, key, { value: {} }); next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { check(req); next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { req.pipe(target); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { req.unknown(1); next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { req.app.handle(req, res); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { req.app.emit('x'); next(); });
+POST /x needs[a] gives[b +] | app.use((req, res, next) => { const old = res.json.bind(res); res.json = (body) => old({ data: body }); next(); });
+POST /x needs[a] gives[b +] | app.use((req, res, next) => { const old = res.json; res.json = function (body) { log(1); return old.call(this, body); }; next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { res[key] = 1; next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { watch(res); next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { if (req.path === '/ping') return res.json({ a: 1 }); next(); });
+? /x needs[+] gives[b +]; open /: Rewrites | app.use((req, res, next) => { if (req.path === '/old') return res.redirect('/new'); next(); });
+? /x needs[+] gives[b +]; open /: Rewrites | app.use((req, res, next) => { res.redirect('/new'); });
+? /x needs[+] gives[b +]; open /: Rewrites | app.use((req, res, next) => { if (!req.headers.a) return res.redirect(`/login?to=${req.originalUrl}`); next(); });
+? /x needs[+] gives[b +]; open /: NotRead | app.use(guard); 
+POST /x needs[+] gives[b] | app.use(express.static('public'));
+POST /x needs[+] gives[b] | app.use(express.static('public', { index: false }));
+? /x needs[+] gives[b +]; open /: NotRead | app.use(x()); import x from 'x-unknown';
+POST /x needs[+] gives[b] | app.use(express.urlencoded({ extended: true })); app.use(express.text());
+? /x needs[+] gives[b +]; open /: NotRead | app.handle(req, res);
+? /x needs[+] gives[b +]; open /: NotRead | setup(app);
+? /x needs[+] gives[b +]; open /: NotRead | const wrap = (f) => (req, res, next) => f({ url: '/other' }, res, next); app.use(wrap((req, res, next) => next()));
+same | const wrap = (f) => (req, res, next) => f(req, res, next); app.use(wrap((req, res, next) => next()));
+? /x needs[+] gives[b +]; open /: NotRead | app.use((req, res, next) => { if (!req.user) { res.writeHead(400); res.end(); return; } next(); });
+same | app.use((req, res, next) => { if (!req.user) { res.statusCode = 404; return res.end(); } next(); });

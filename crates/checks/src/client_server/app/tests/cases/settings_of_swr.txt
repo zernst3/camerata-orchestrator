@@ -1,0 +1,18 @@
+What the settings of SWR say about the fields an app reads: only `x`, or perhaps more (`x +`).
+
+# Settings of one call. `none` stands for no settings.
+x | none
+x | { refreshInterval: 1, 'dedupingInterval': 2, onError(e) {}, suspense }
+x + | { onSuccess: g }
+x + | { fallbackData: g }
+x + | { [k]: 1 }
+x + | { ...o }
+x + | undefined
+x + | o
+
+# Settings for all calls.
+x | <SWRConfig value={{ suspense: true }}><C /></SWRConfig>
+x + | <SWRConfig value={{ onSuccess: g }}><C /></SWRConfig>
+x + | <SWRConfig value={v}><C /></SWRConfig>
+x + | <SWRConfig {...v}><C /></SWRConfig>
+x + | make(SWRConfig)

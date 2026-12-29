@@ -264,8 +264,11 @@ impl<'s> Module<'s> {
                 | "generator_function"
                 | "arrow_function"
                 | "method_definition" => self.read_params(id),
+                // What a loop gives its name is known inside it, also when the name is an older one:
+                // see `read_writes`. `for (all.first of list)` names nothing.
                 "for_in_statement" => {
-                    if let Some(left) = self.tree.child(id, "left") {
+                    let left = self.tree.child(id, "left");
+                    if let Some(left) = left.filter(|l| !self.is_member(*l)) {
                         self.shadow(id, left);
                     }
                 }
@@ -279,20 +282,20 @@ impl<'s> Module<'s> {
         }
     }
 
+    fn names_in(&self, pattern: NodeId) -> Vec<&'s str> {
+        let is_name = |n: &NodeId| {
+            matches!(
+                self.tree.kind(*n),
+                "identifier" | "shorthand_property_identifier_pattern"
+            )
+        };
+        let all = self.tree.subtree(pattern).filter(is_name);
+        all.map(|n| self.tree.text(n)).collect()
+    }
+
     /// Every name in `pattern` is declared in `scope` with no value to read.
     fn shadow(&mut self, scope: NodeId, pattern: NodeId) {
-        let names: Vec<&'s str> = self
-            .tree
-            .subtree(pattern)
-            .filter(|n| {
-                matches!(
-                    self.tree.kind(*n),
-                    "identifier" | "shorthand_property_identifier_pattern"
-                )
-            })
-            .map(|n| self.tree.text(n))
-            .collect();
-        for name in names {
+        for name in self.names_in(pattern) {
             self.declare(scope, name, Binding::Other);
         }
     }
@@ -698,6 +701,7 @@ impl<'s> Module<'s> {
                         self.write(left, None);
                     }
                 }
+                "for_in_statement" => self.write_in_loop(id),
                 "update_expression" | "unary_expression" => {
                     let is_write = self.tree.is(id, "update_expression")
                         || self.tree.text(id).starts_with("delete");
@@ -717,6 +721,31 @@ impl<'s> Module<'s> {
                 _ => {}
             }
         }
+    }
+
+    /// `for (name of list)` gives a name from before the loop another value, and so does `var`,
+    /// which belongs to the whole function.
+    fn write_in_loop(&mut self, id: NodeId) {
+        let kind = self.tree.child(id, "kind").map(|k| self.tree.text(k));
+        let left = self.tree.child(id, "left");
+        let Some(left) = left.filter(|_| matches!(kind, None | Some("var"))) else {
+            return;
+        };
+        if self.is_member(left) {
+            return self.write(left, None);
+        }
+        for name in self.names_in(left) {
+            if let Some(key) = self.key_of(name, self.tree.parent(id)) {
+                *self.written.entry(key).or_default() += 1;
+            }
+        }
+    }
+
+    fn is_member(&self, node: NodeId) -> bool {
+        matches!(
+            self.tree.kind(self.bare(node)),
+            "member_expression" | "subscript_expression"
+        )
     }
 
     fn write(&mut self, target: NodeId, value: Option<NodeId>) {

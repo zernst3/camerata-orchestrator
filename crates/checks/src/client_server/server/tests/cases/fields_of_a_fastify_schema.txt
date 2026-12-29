@@ -1,0 +1,28 @@
+The fields that the `schema` of an address of Fastify says it needs and gives.
+
+needs[a] gives[+] | { body: { type: 'object', required: ['a'], properties: { a: {}, b: {} } } }
+gives[+] | { body: { type: 'object', required: ['a'], properties: { a: { default: 1 } } } }
+needs[a +] gives[+] | { body: { type: 'object', required: ['a', key], properties: { a: {} } } }
+needs[+] gives[+] | { body: { type: 'object', required: list } }
+gives[+] | { body: { type: 'object', properties: { a: {} } } }
+needs[a +] gives[+] | { body: { type: 'object', required: ['a'], allOf: [{}] } }
+needs[+] gives[+] | { body: { $ref: 'x#' } }
+needs[+] gives[+] | { body: { type: 'object', required: ['a'], properties } }
+needs[+] gives[+] | { body: { type: 'object', required: ['a'], properties: { ...more } } }
+needs[+] gives[+] | { body: Type.Object({ a: 1 }) }
+needs[+] gives[+] | { body: S }
+gives[+] | { querystring: { type: 'object', required: ['a'] } }
+gives[a] | { response: { 200: { type: 'object', properties: { a: {} } } } }
+gives[a +] | { response: { 200: { type: 'object', properties: { a: {} }, additionalProperties: true } } }
+gives[a] | { response: { 200: { type: 'object', properties: { a: {} }, additionalProperties: false } } }
+gives[a +] | { response: { 200: { type: 'object', properties: { a: {} }, patternProperties: {} } } }
+gives[a] | { response: { '2xx': { type: 'object', properties: { a: {} } } } }
+gives[a b +] | { response: { 200: { type: 'object', properties: { a: {} } }, 201: { type: 'object', properties: { b: {} } } } }
+gives[a +] | { response: { 200: { type: 'object', properties: { a: {} } }, 404: { type: 'object', properties: { b: {} } } } }
+gives[+] | { response: { 404: { type: 'object', properties: { b: {} } } } }
+gives[b] | { response: { default: { type: 'object', properties: { b: {} } } } }
+gives[+] | { response: { [code]: { type: 'object', properties: { b: {} } } } }
+gives[+] | { response: { 200: { type: 'array' } } }
+gives[+] | { response: { 200: R } }
+gives[+] | { response: R }
+gives[+] | S

@@ -1,0 +1,123 @@
+What the map says of one line of code: names that hide each other, values that change, texts that are put together, and every way to write a call.
+
+GET /v1/b; GET /v1/a | const p = '/v1/a'; { const p = '/v1/b'; fetch(p); } fetch(p);
+GET run time asks[+]; GET /v1/a | const p = '/v1/a'; function f(p) { fetch(p); } fetch(p);
+GET run time asks[+]; GET /v1/a | const p = '/v1/a'; try { x(); } catch (p) { fetch(p); } fetch(p);
+GET run time asks[+]; GET /v1/a | const p = '/v1/a'; for (const p of list) { fetch(p); } fetch(p);
+GET run time asks[+]; GET /v1/a | const p = '/v1/a'; for (const p in list) fetch(p); fetch(p);
+GET /v1/b; GET /v1/a | const p = '/v1/a'; function f() { var p = '/v1/b'; fetch(p); } fetch(p);
+GET /v1/b; GET /v1/a | const p = '/v1/a'; function f() { if (x) { var p = '/v1/b'; } fetch(p); } fetch(p);
+GET run time asks[+] reads[+]; GET /v1/a | const p = '/v1/a'; const f = ({ p }) => fetch(p); fetch(p);
+GET run time asks[+] reads[+]; GET /v1/a | const p = '/v1/a'; const f = ({ q: p }) => fetch(p); fetch(p);
+GET /v1/a; GET /v1/b | const p = '/v1/a'; const f = ({ p = '/v1/b' }) => fetch(p); f({}); fetch(p);
+GET run time asks[+] reads[+]; GET /v1/a | const p = '/v1/a'; const f = ([p]) => fetch(p); fetch(p);
+GET run time asks[+] reads[+]; GET /v1/a | const p = '/v1/a'; const f = (...p) => fetch(p); fetch(p);
+GET /v1/a; GET /v1/b | const p = '/v1/a'; class A { p = '/v1/b'; go() { fetch(p); fetch(this.p); } }
+GET /v1/a | fetch(p); const p = '/v1/a';
+GET /v1/a | fetch(f()); function f() { return '/v1/a'; }
+GET /v1/a or /v1/b | fetch(f()); function f() { if (x) return '/v1/a'; return '/v1/b'; }
+GET run time asks[+] | fetch(f()); function f() { }
+GET /v1/a | fetch(f('a')); const f = (x) => `/v1/${x}`;
+GET /v1/a; GET /v1/b | fetch(f('a')); const f = (x = 'b') => '/v1/' + x; fetch(f());
+GET /v1/a | fetch(f({ x: 'a' })); const f = ({ x }) => '/v1/' + x;
+GET /v1/{value} | fetch(f(...['a'])); const f = (x) => '/v1/' + x;
+GET /v1/a | const f = async () => '/v1/a'; fetch(await f());
+GET /v1/a | const { p } = { p: '/v1/a' }; fetch(p);
+GET /v1/a | const { p: q } = { p: '/v1/a' }; fetch(q);
+GET /v1/a; written /v1/b | const { p = '/v1/b' } = { p: '/v1/a' }; fetch(p);
+GET run time asks[+]; written /v1/b | const { p = '/v1/b' } = {}; fetch(p);
+GET run time asks[+]; written /v1/b | const { p = '/v1/b' } = x; fetch(p);
+GET /v1/a | const { a: { p } } = { a: { p: '/v1/a' } }; fetch(p);
+GET run time asks[+]; written /v1/a | const { ...o } = { p: '/v1/a' }; fetch(o.p);
+GET run time asks[+]; GET run time asks[+]; written /v1/a; written /v1/b | const [p, q] = ['/v1/a', '/v1/b']; fetch(p); fetch(q);
+GET /v1/b; written /v1/a | const o = { p: '/v1/a', p: '/v1/b' }; fetch(o.p);
+GET /v1/a | const b = { p: '/v1/a' }; const o = { ...b, q: 1 }; fetch(o.p);
+GET /v1/b; written /v1/a | const b = { p: '/v1/a' }; const o = { ...b, p: '/v1/b' }; fetch(o.p);
+GET run time asks[+]; written /v1/b | const o = { p: '/v1/b', ...x }; fetch(o.p);
+GET /v1/b | const o = { ...x, p: '/v1/b' }; fetch(o.p);
+GET /v1/a | const o = { [k]: 1, p: '/v1/a' }; fetch(o.p);
+GET run time asks[+]; written /v1/a | const o = { p: '/v1/a', [k]: 1 }; fetch(o.p);
+GET run time asks[+]; written /v1/a | const o = { 'p-q': '/v1/a' }; fetch(o['p-q']);
+GET /v1/a | const o = { p() { return '/v1/a'; } }; fetch(o.p());
+GET run time asks[+]; written /v1/a | const o = { get p() { return '/v1/a'; } }; fetch(o.p);
+GET /v1/a | const p = '/v1/a'; const o = { p }; fetch(o.p);
+GET run time asks[+] | const o = {}; o.p = '/v1/a'; fetch(o.p);
+GET run time asks[+]; written /v1/a; written /v1/b | const o = { p: '/v1/a' }; Object.assign(o, { p: '/v1/b' }); fetch(o.p);
+GET run time asks[+]; written /v1/a | const o = { p: '/v1/a' }; delete o.p; fetch(o.p);
+GET run time asks[+]; written /v1/a | const o = { p: '/v1/a' }; o.p += 'b'; fetch(o.p);
+GET /v1/a | const o = { p: '/v1/a' }; o.n++; fetch(o.p);
+GET run time asks[+]; written /v1/a | const o = { p: '/v1/a' }; o[k] = 1; fetch(o.p);
+GET /v1/a; GET /v1/a; GET /v1/a; GET /v1/a | const o = { p: '/v1/a' }; fetch(o?.p); fetch(o!.p); fetch((o as any).p); fetch((o).p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; p += '/b'; fetch(p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; p++; fetch(p);
+GET run time asks[+] | let p; p = '/v1/a'; fetch(p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; [p] = x; fetch(p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; ({ p } = x); fetch(p);
+GET run time asks[+]; written /v1/a; written /v1/b | var p = '/v1/a'; var p = '/v1/b'; fetch(p);
+GET /v1/a; GET run time asks[+]; GET run time asks[+] | enum P { A = '/v1/a', B } fetch(P.A); fetch(P.B); fetch(P.C);
+GET /v1/a | const enum P { A = '/v1/a' } fetch(P.A);
+GET run time asks[+] | namespace N { export const p = '/v1/a'; } fetch(N.p);
+GET /v1/a; GET /v1/b | class A { static p = '/v1/a'; static f() { return '/v1/b'; } } fetch(A.p); fetch(A.f());
+GET /v1/a | class A { p = '/v1/a'; } class B extends A { go() { fetch(this.p); } }
+GET /v1/b; written /v1/a | class A { p = '/v1/a'; } class B extends A { p = '/v1/b'; go() { fetch(this.p); } }
+GET run time asks[+] | class A { constructor() { this.p = '/v1/a'; } go() { fetch(this.p); } }
+GET run time asks[+]; written /v1/a | class A { constructor(p = '/v1/a') { this.p = p; } go() { fetch(this.p); } }
+GET run time asks[+]; written /v1/a | class A { constructor(private p = '/v1/a') {} go() { fetch(this.p); } }
+GET run time asks[+]; written /v1/a | class A { get p() { return '/v1/a'; } go() { fetch(this.p); } }
+GET /v1/a | class A { #p = '/v1/a'; go() { fetch(this.#p); } }
+GET /v1/a; GET /v1/b | class A { go(p) { return fetch('/v1' + p); } } new A().go('/a'); const a = new A(); a.go('/b');
+GET /v1/a | class A { static go(p) { return fetch('/v1' + p); } } A.go('/a');
+GET /v1/a | class A { go = (p) => fetch('/v1' + p); } new A().go('/a');
+GET /v1/a | class A { go(p) { return this.send(p); } send(p) { return fetch('/v1' + p); } } new A().go('/a');
+GET /v1{value} asks[+] reads[+] | const f = (p) => fetch('/v1' + p); f.call(null, '/a'); f.apply(null, ['/b']); f.bind(null, '/c')();
+GET /v1/a | const f = function (p) { return fetch('/v1' + p); }; f('/a');
+GET /v1/a reads[+] | const f = async function* (p) { yield fetch('/v1' + p); }; f('/a');
+GET /v1{value} asks[+] reads[+] | const f = memo((p) => fetch('/v1' + p)); f('/a');
+GET /v1{value} asks[+] reads[+] | const f = x ? (p) => fetch('/v1' + p) : g; f('/a');
+GET /v1/a | (function (p) { fetch('/v1' + p); })('/a');
+GET run time asks[+] reads[+]; GET /v1/c reads[+]; GET /v1/d reads[+]; written /v1/a; written /v1/b | ['/v1/a', '/v1/b'].map((p) => fetch(p)); Promise.all([fetch('/v1/c'), fetch('/v1/d')]);
+GET /v1{value} asks[+] | const f = (a, ...r) => fetch('/v1' + r[0]); f(1, '/a');
+POST /v1/a | const g = (m, p) => fetch('/v1' + p, { method: m }); const post = (...a) => g('POST', ...a); post('/a');
+GET /v1/a/b or /v1/b | fetch('/v1' + (x ? '/a' : '') + '/b');
+GET /v1/a or /v1 | fetch('/v1' + (x && '/a')); fetch(null); fetch(undefined); fetch(false);
+GET /v1/1; GET /v1/{value}; GET /v1/12 | fetch('/v1/' + 1); fetch('/v1/' + -1); fetch('/v1/' + (1 + 2));
+GET run time asks[+]; GET run time asks[+]; GET run time asks[+]; GET run time asks[+] | fetch(a + b); fetch(a + '/v1/a'); fetch(`${a}/v1/a`); fetch('a' + b);
+GET /v1/{value}/x/{value} asks[q] | fetch('/v1/' + id + '/x/' + id2 + '?q=' + q);
+GET /v1/a; GET /v1/a; GET /v1/a; GET run time asks[+] | fetch(location.origin + '/v1/a'); fetch(window.location.origin + '/v1/a'); fetch(`${document.location.origin}/v1/a`); fetch(location.host + '/v1/a');
+GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a; GET [API]/v1/a | fetch(process.env.API + '/v1/a'); fetch(process.env['API'] + '/v1/a'); fetch(import.meta.env.API + '/v1/a'); fetch(Bun.env.API + '/v1/a'); fetch(Deno.env.get('API') + '/v1/a'); fetch(process.env?.API + '/v1/a');
+GET run time asks[+] | fetch(process.env[API] + '/v1/a');
+GET [API]/v1/a | fetch(process.env[`API`] + '/v1/a');
+GET [API]/v1/a; GET [X]/v1/a | const { API } = process.env; fetch(API + '/v1/a'); const { X: Y } = import.meta.env; fetch(Y + '/v1/a');
+GET [API=local:3001]/v1/a | const API = process.env.API ?? 'http://localhost:3001'; fetch(API + '/v1/a');
+GET [API=local:3001]/v1/a or [B=local:3001]/v1/a | const API = process.env.API ?? process.env.B ?? 'http://localhost:3001'; fetch(API + '/v1/a');
+GET [API]/v1/a | const API = process.env.API || ''; fetch(API + '/v1/a');
+GET [local:3001]/v1/a or [//api.example.com]/v1/a | const API = x ? 'http://localhost:3001' : 'https://api.example.com'; fetch(API + '/v1/a');
+GET /api/v1/a or [local:3001]/v1/a | const API = process.env.NODE_ENV === 'production' ? '/api' : 'http://localhost:3001'; fetch(API + '/v1/a');
+GET [local:3001]/v1/a; GET /v1/a | if (typeof window === 'undefined') { fetch('http://localhost:3001/v1/a'); } else { fetch('/v1/a'); }
+GET [API]/v1/a asks[+]; GET /v1/a asks[+]; GET run time asks[+]; GET [local:3001]/v1/a asks[+]; GET run time asks[+]; GET run time asks[+] | fetch(new URL('/v1/a', process.env.API)); fetch(new URL('/v1/a', location.href)); fetch(new URL('v1/a', 'http://localhost:3001/x/')); fetch(new URL('http://localhost:3001/v1/a')); fetch(new URL(p, 'http://localhost:3001')); fetch(new URL(`/v1/${id}`, API));
+GET run time asks[+]; GET run time asks[+]; GET run time asks[+]; written /v1/a; written /v1/a; written /v1/a | fetch(new Other('/v1/a')); fetch(other('/v1/a')); fetch(URL('/v1/a'));
+GET /v1/a; GET /v1/a/; GET run time asks[+]; GET run time asks[+]; GET run time asks[+] | fetch('/v1/a'.replace(/\/$/, '')); fetch('/v1/a/'.replace(/\/+$/, '')); fetch(p.replace(/^\/+/, '')); fetch('/v1/a'.replace(/\/$/, 'x')); fetch('/v1/a'.replace('/', ''));
+GET /v1/a; GET /v1/a; GET /v1/{value}/x; GET run time asks[+]; GET run time asks[+]; written /v1/a | fetch('/v1/a'.toString()); fetch(encodeURI('/v1/a')); fetch('/v1/'.concat(id, '/x')); fetch('/v1/a'.slice(1)); fetch('/v1/a'.padEnd(9));
+GET /v1/a or /v1/b or /v1/c or /v1/d | fetch(a ? '/v1/a' : b ? '/v1/b' : c ? '/v1/c' : '/v1/d');
+GET run time asks[+]; GET run time asks[+] reads[+]; written /v1/a; written /v1/b | const K = { a: '/v1/a', b: '/v1/b' }; fetch(K[x]); Object.values(K).forEach((p) => fetch(p));
+? /v1/a sends[+]; ? /v1/b sends[+]; ? /v1/c sends[+] | fetch('/v1/a', x ? { method: 'POST' } : { method: 'PUT' }); fetch('/v1/b', x ? { method: 'POST' } : undefined); fetch('/v1/c', x && { method: 'POST' });
+POST|PUT /v1/a; ? /v1/b; ? /v1/c sends[+]; PUT /v1/d; ? /v1/e; PUT /v1/f | fetch('/v1/a', { method: x ? 'POST' : 'PUT' }); fetch('/v1/b', { method: x || 'PUT' }); fetch('/v1/c', { ['method']: 'PUT' }); fetch('/v1/d', { 'method': 'PUT' }); fetch('/v1/e', { method }); fetch('/v1/f', { method: `PUT` });
+GET /v1/c; GET /v1/d; GET /v1/e; GET /v1/f; written /v1/a; written /v1/b; written /v1/g; written /v1/h | import x from 'x'; x.fetch('/v1/a'); fetch.call(null, '/v1/b'); fetch?.('/v1/c'); (fetch)('/v1/d'); await fetch('/v1/e'); void fetch('/v1/f'); (0, fetch)('/v1/g'); new fetch('/v1/h');
+written /v1/a | const fetch = mine; fetch('/v1/a');
+written /v1/a | function fetch() {} fetch('/v1/a');
+written /v1/a | import { fetch } from './x'; fetch('/v1/a');
+GET /v1/a; GET /v1/b | const send = fetch; send('/v1/a'); const { fetch: s } = window; s('/v1/b');
+written /v1/a | const go = (fetch) => fetch('/v1/a');
+GET /v1/a; GET /v1/b; GET /v1/c; GET /v1/d; GET /v1/e | fetch<Order>('/v1/a'); fetch('/v1/b' as string); fetch('/v1/c'!); fetch(('/v1/d')); fetch('/v1/e' satisfies string);
+PUT /v1/a | fetch(/* where */ '/v1/a', /* how */ { method: 'PUT' }); // fetch('/v1/b')
+nothing | const s = "fetch('/v1/a')"; const r = /fetch('\/v1\/b')/;
+
+GET run time asks[+]; written /v1/a | var p = '/v1/a'; for (var p of list) { log(p); } fetch(p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; for ({ p } of list) { log(p); } fetch(p);
+GET run time asks[+]; written /v1/a | let p = '/v1/a'; for (p of list) { fetch(p); }
+
+# Wrong today: what the code says, and what is true in the line above each. A repair changes these rows.
+# `p` is the function itself inside it.
+GET /v1/a; GET /v1/a | const p = '/v1/a'; const f = function p() { fetch(p); }; fetch(p);
+# JavaScript makes `/v1null` and `/v1undefined` of them.
+GET /v1; GET /v1 | fetch('/v1' + null); fetch('/v1' + undefined);

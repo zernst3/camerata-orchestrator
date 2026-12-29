@@ -1,0 +1,330 @@
+Servers and the addresses they answer. Every app stands below a line with its name. Its last file, `expected`, is what the map must say.
+
+=== Express in several files with renamed imports
+--- package.json
+{"dependencies":{"express":"5"}}
+--- src/index.ts
+import express from 'express';
+import { router as ordersRouter } from './routes/orders';
+import users from './routes/users.js';
+const app = express();
+app.use('/api/orders', ordersRouter);
+app.use('/api', users);
+export default app;
+--- src/routes/orders.ts
+import { Router } from 'express';
+export const router = Router();
+router.get('/', list);
+router.route('/:id').get(one).put(change).delete(drop);
+--- src/routes/users.ts
+import express from 'express';
+const router = express.Router({ mergeParams: true });
+router.post('/users', (req, res) => { const { name, note = '' } = req.body; if (!name) return res.status(400).json({ error: 'x' }); res.status(201).json({ id: 1, name }); });
+router.all('/any', (req, res) => { res.sendStatus(204); });
+export default router;
+--- expected
+Express in ""
+src/routes/users.ts:3 POST /api/users needs[name] gives[id name]
+src/routes/users.ts:4 ANY /api/any gives[+]
+src/routes/orders.ts:3 GET /api/orders needs[+] gives[+]
+src/routes/orders.ts:4 DELETE /api/orders/{value} needs[+] gives[+]
+src/routes/orders.ts:4 PUT /api/orders/{value} needs[+] gives[+]
+src/routes/orders.ts:4 GET /api/orders/{value} needs[+] gives[+]
+
+=== Express with require
+--- server.ts
+const express = require('express');
+const app = express();
+const router = express.Router();
+router.get('/a', (req, res) => res.json({ a: 1 }));
+module.exports = router;
+app.use('/v1', router);
+app.get(['/b', '/c'], (req, res) => res.send('x'));
+app.get(/x/, h);
+app.get('/d' + '/e', (req, res) => res.send({ a: 1 }));
+app['get']('/f', (req, res) => res.end());
+--- expected
+Express in ""
+server.ts:7 ? /b needs[+] gives[+]
+server.ts:7 ? /c needs[+] gives[+]
+server.ts:9 ? /d/e needs[+] gives[a +]
+server.ts:4 ? /v1/a needs[+] gives[a +]
+server.ts:10 open /: NotRead
+server.ts:8 open /: NotRead
+
+=== Express with methods from a loop
+--- server.ts
+import express from 'express'; const app = express();
+for (const v of ['get', 'post']) app[v]('/a', h);
+--- expected
+Express in ""
+server.ts:2 open /a: NotRead
+
+=== Express with addresses from a list
+--- server.ts
+import express from 'express'; const app = express();
+const routes = [['/a', h], ['/b', g]];
+routes.forEach(([path, handler]) => app.get(path, handler));
+--- expected
+Express in ""
+server.ts:3 open /: NotRead
+
+=== names that are not English
+--- server.ts
+import express from 'express';
+const app = express();
+app.get('/über/:größe', (req, res) => { res.json({ größe: 1 }); });
+--- expected
+Express in ""
+server.ts:3 GET /über/{value} gives[größe]
+
+=== Express asks for fields in many ways
+--- server.ts
+import express from 'express'; const app = express(); app.use(express.json());
+app.post('/a', (req, res) => { if (!req.body.a || !req.body.b) return res.status(400).end(); res.json({ c: 1 }); });
+app.post('/b', (req, res) => { const { a, b } = req.body; if (!a) { res.status(422).json({}); return; } if (typeof b !== 'string') return res.sendStatus(400); res.json({ c: 1, ...more }); });
+app.post('/c', (req, res) => { const { a } = req.body; if (a === undefined) throw new Error('x'); res.json(result); });
+app.post('/d', (req, res) => { if (req.body.a == null) return res.status(400).end(); if (req.body.b) log(1); res.json({ c: 1 }); });
+app.post('/e', (req, res) => { if (!('a' in req.body)) return res.status(400).end(); res.json([1]); });
+app.post('/f', (req, res) => { if (req.query.a === undefined) return res.status(400).end(); res.json({ c: 1 }); });
+app.post('/g', (req, res) => { const body = schema.parse(req.body); res.json({ c: body.a }); });
+--- expected
+Express in ""
+server.ts:2 POST /a needs[a b] gives[c]
+server.ts:3 POST /b needs[a b] gives[c +]
+server.ts:4 POST /c needs[a] gives[+]
+server.ts:5 POST /d needs[a] gives[c]
+server.ts:6 POST /e needs[+] gives[+]
+server.ts:7 POST /f gives[c]
+server.ts:8 POST /g needs[+] gives[c]
+
+=== a schema of zod says which fields are needed
+--- server.ts
+import express from 'express'; import { z } from 'zod'; const app = express(); app.use(express.json());
+const Order = z.object({ a: z.string(), b: z.number().optional(), c: z.string().default('x'), d: z.string().nullable(), e: z.string().nullish() });
+app.post('/a', (req, res) => { const o = Order.parse(req.body); res.json({ id: o.a }); });
+app.post('/b', (req, res) => { const o = Order.safeParse(req.body); if (!o.success) return res.status(400).end(); res.json({ id: 1 }); });
+app.post('/c', (req, res) => { const o = Order.partial().parse(req.body); res.json({ id: 1 }); });
+app.post('/d', (req, res) => { const o = Order.extend({ f: z.string() }).parse(req.body); res.json({ id: 1 }); });
+app.post('/e', (req, res) => { const o = Order.pick({ a: true }).parse(req.body); res.json({ id: 1 }); });
+app.post('/f', (req, res) => { const o = Order.omit({ a: true }).parse(req.body); res.json({ id: 1 }); });
+app.post('/g', (req, res) => { const o = z.object({ q: z.string() }).strict().passthrough().parse(req.body); res.json({ id: 1 }); });
+--- expected
+Express in ""
+server.ts:3 POST /a needs[a d] gives[id]
+server.ts:4 POST /b needs[a d] gives[id]
+server.ts:5 POST /c gives[id]
+server.ts:6 POST /d needs[a d f] gives[id]
+server.ts:7 POST /e needs[+] gives[id]
+server.ts:8 POST /f needs[+] gives[id]
+server.ts:9 POST /g needs[q] gives[id]
+
+=== Fastify with all its ways to add an address
+--- server.ts
+import Fastify from 'fastify'; import cors from '@fastify/cors';
+const app = Fastify({ logger: true });
+await app.register(cors, { origin: true });
+app.register(async (one) => { one.get('/a', async () => ({ x: 1 })); one.post('/b', { schema: { body: { type: 'object', required: ['q'], properties: { q: {}, r: {} } }, response: { 200: { type: 'object', properties: { y: {} } } } } }, async (req, reply) => reply.send({ y: 1 })); }, { prefix: '/v1' });
+app.route({ method: ['GET', 'POST'], url: '/c', handler: async (req, reply) => { reply.code(201); return { z: 1 }; } });
+app.route({ method: 'PUT', url: '/d/:id', handler });
+app.all('/e', async () => ({}));
+app.get('/f', { preHandler: [auth] }, async () => ({ w: 1 }));
+--- expected
+Fastify in ""
+server.ts:5 GET|POST /c needs[+] gives[z]
+server.ts:6 PUT /d/{value} needs[+] gives[+]
+server.ts:7 ANY /e
+server.ts:8 GET /f needs[+] gives[w +]
+server.ts:4 GET /v1/a gives[x]
+server.ts:4 POST /v1/b needs[+] gives[y +]
+
+=== Fastify with plugins in other files
+--- a/app.ts
+import Fastify from 'fastify'; import orders from './orders'; import fp from './shared';
+const app = Fastify(); app.register(orders, { prefix: '/orders' }); app.register(fp);
+--- a/orders.ts
+export default async function orders(app) { app.get('/', async () => ({ a: 1 })); app.get('/:id', async (req, reply) => { if (!req.params.id) return reply.code(404).send(); return { b: 1 }; }); }
+--- a/shared.ts
+import plugin from 'fastify-plugin';
+export default plugin(async (app) => { app.get('/health', async () => 'ok'); });
+--- expected
+Fastify in ""
+a/shared.ts:2 GET /health gives[+]
+a/orders.ts:1 GET /orders gives[a]
+a/orders.ts:1 GET /orders/{value} gives[b]
+
+=== Hono with all its ways to add an address
+--- server.ts
+import { Hono } from 'hono'; import { cors } from 'hono/cors'; import { zValidator } from '@hono/zod-validator'; import { z } from 'zod';
+const app = new Hono().basePath('/api');
+app.use('*', cors());
+app.get('/a', (c) => c.json({ a: 1 }));
+app.post('/b', zValidator('json', z.object({ q: z.string() })), async (c) => { const b = await c.req.json(); return c.json({ ok: true }, 201); });
+app.on(['GET', 'PUT'], '/c', (c) => c.text('x'));
+app.on('DELETE', ['/d', '/e'], (c) => c.body(null, 204));
+app.all('/f', (c) => c.notFound());
+const sub = new Hono(); sub.get('/x', (c) => c.json({ x: 1 })); app.route('/sub', sub);
+app.mount('/old', other.fetch);
+export default app;
+--- expected
+Hono in ""
+server.ts:4 GET /api/a gives[a]
+server.ts:5 POST /api/b needs[q] gives[ok]
+server.ts:6 GET|PUT /api/c gives[+]
+server.ts:7 DELETE /api/d gives[+]
+server.ts:7 DELETE /api/e gives[+]
+server.ts:8 ANY /api/f gives[+]
+server.ts:9 GET /api/sub/x gives[x]
+server.ts:10 open /api/old: NotRead
+
+=== Hono in one chain, which starts with an address
+--- server.ts
+import { Hono } from 'hono';
+const app = new Hono().get('/a', (c) => c.json({ a: 1 })).post('/b', (c) => c.json({ b: 1 })).patch(h).delete('/c', h);
+export default { port: 3009, fetch: app.fetch };
+--- expected
+Hono in ""
+server.ts:2 DELETE /c needs[+] gives[+]
+server.ts:2 PATCH /b needs[+] gives[+]
+server.ts:2 POST /b gives[b]
+server.ts:2 GET /a gives[a]
+
+=== Next.js with both of its folders
+--- web/package.json
+{"dependencies":{"next":"16"}}
+--- web/src/app/api/orders/route.ts
+import { NextResponse } from 'next/server';
+export async function GET() { return NextResponse.json({ orders: [] }); }
+export const POST = async (request: Request) => { const { a, b } = await request.json(); if (!a) return NextResponse.json({ error: 'x' }, { status: 400 }); return NextResponse.json({ id: 1 }, { status: 201 }); };
+export const dynamic = 'force-dynamic';
+--- web/src/app/(shop)/api/[id]/[...rest]/route.js
+export function DELETE() { return new Response(null, { status: 204 }); }
+--- web/src/app/api/[[...all]]/route.ts
+export { GET, handler as PATCH } from '@/lib/h';
+--- web/src/app/_private/route.ts
+export function GET() {}
+--- web/src/app/api/orders/helper.ts
+export function GET() {}
+--- web/src/pages/api/old/[id].ts
+export default function handler(req, res) { if (req.method !== 'POST') return res.status(405).end(); res.status(200).json({ a: 1 }); }
+--- web/src/pages/api/old/index.ts
+export default function handler(req, res) { switch (req.method) { case 'GET': return res.json({ a: 1 }); case 'POST': return res.json({ b: 1 }); default: return res.status(405).end(); } }
+--- expected
+Next.js in "web" on 3000
+web/src/app/api/orders/route.ts:2 GET /api/orders gives[orders]
+web/src/app/api/orders/route.ts:3 POST /api/orders needs[a] gives[id]
+web/src/app/(shop)/api/[id]/[...rest]/route.js:1 DELETE /api/{value}/{one or more} gives[+]
+web/src/app/api/[[...all]]/route.ts:1 GET /api/{anything} needs[+] gives[+]
+web/src/app/api/[[...all]]/route.ts:1 PATCH /api/{anything} needs[+] gives[+]
+web/src/pages/api/old/[id].ts:1 POST /api/old/{value} gives[a]
+web/src/pages/api/old/index.ts:1 GET|POST /api/old gives[a b]
+
+=== Next.js sends addresses elsewhere
+--- package.json
+{"dependencies":{"next":"16"}}
+--- next.config.mjs
+/** @type {import('next').NextConfig} */
+const nextConfig = { basePath: '/shop', async rewrites() { return { beforeFiles: [{ source: '/a/:p*', destination: '/api/a/:p*' }], afterFiles: [{ source: '/b', destination: 'https://b.example.com/x', has: [{ type: 'host', value: 'x' }] }], fallback: [{ source: '/c', destination: process.env.C + '/x', missing: [{ type: 'host', value: 'x' }] }] }; }, async redirects() { return [{ source: '/d', destination: '/api/d', permanent: true }]; } };
+export default nextConfig;
+--- app/api/a/route.ts
+export async function GET() { return Response.json({ a: 1 }); }
+--- expected
+Next.js in "" on 3000 below Known("/shop")
+app/api/a/route.ts:1 GET /api/a gives[a]
+next.config.mjs:2 rewrites /a/:p* to Inside("/api/a/:p*")
+next.config.mjs:2 rewrites /b to Outside at times
+next.config.mjs:2 rewrites /c to NotShown at times
+next.config.mjs:2 rewrites /d to Inside("/api/d")
+
+=== settings of Next.js that are wrapped
+--- package.json
+{"dependencies":{"next":"16"}}
+--- next.config.ts
+import withX from '@next/bundle-analyzer';
+export default withX({ enabled: true })({ basePath: '', rewrites: async () => [...common, { source: '/a', destination: '/api/a' }] });
+--- app/api/a/route.ts
+export async function GET() { return Response.json({ a: 1 }); }
+--- expected
+Next.js in "" on 3000
+app/api/a/route.ts:1 GET /api/a gives[a]
+next.config.ts:1 open /: Rewrites
+
+=== settings of Next.js that a function makes
+--- package.json
+{"dependencies":{"next":"16"}}
+--- next.config.js
+module.exports = (phase) => ({ basePath: '/x', rewrites: () => [{ source: '/a', destination: '/api/a' }] });
+--- app/api/a/route.ts
+export async function GET() { return Response.json({ a: 1 }); }
+--- expected
+Next.js in "" on 3000 below Known("/x")
+app/api/a/route.ts:1 GET /api/a gives[a]
+next.config.js:1 rewrites /a to Inside("/api/a")
+
+=== settings of Next.js that cannot be read
+--- package.json
+{"dependencies":{"next":"16"}}
+--- next.config.js
+module.exports = { basePath: 
+--- app/api/a/route.ts
+export async function GET() { return Response.json({ a: 1 }); }
+--- expected
+Next.js in "" on 3000 below NotShown
+app/api/a/route.ts:1 GET /api/a gives[a]
+next.config.js:1 open /: Rewrites
+next.config.js:1 open /: NotRead
+
+=== a broken file that adds no address opens nothing
+--- package.json
+{"dependencies":{"next":"16"}}
+--- lib/a.ts
+export const x = {{{ router
+--- app/api/a/route.ts
+export async function GET() { return Response.json({ a: 1 }); }
+--- expected
+Next.js in "" on 3000
+app/api/a/route.ts:1 GET /api/a gives[a]
+
+=== a broken file beside Express
+--- package.json
+{"dependencies":{"express":"5"}}
+--- app.ts
+import express from 'express'; const app = express(); app.get('/a', (q, s) => s.json({ a: 1 }));
+--- b.ts
+import { app } from './app'; app.get('/b', {{{ 
+--- c.ts
+const x = {{{ ;
+--- expected
+Express in ""
+app.ts:1 GET /a gives[a]
+
+=== a handler of Hono with no address before it answers the first one only
+--- server.ts
+import { Hono } from 'hono';
+const app = new Hono();
+app.get((c) => c.json({ a: 1 }));
+export default app;
+--- expected
+Hono in ""
+server.ts:3 GET / gives[a]
+
+=== a handler of Hono without an address below a base
+--- server.ts
+import { Hono } from 'hono';
+const app = new Hono().basePath('/v2');
+app.get((c) => c.json({ a: 1 }));
+export default app;
+--- expected
+Hono in ""
+server.ts:3 GET /v2 gives[a]
+
+=== a handler of Hono without an address behind one that goes before everything
+--- server.ts
+import { Hono } from 'hono';
+const app = new Hono();
+app.use(async (c, next) => { await next(); });
+app.get((c) => c.json({ a: 1 }));
+export default app;
+--- expected
+Hono in ""
+server.ts:4 GET /{anything} gives[a]

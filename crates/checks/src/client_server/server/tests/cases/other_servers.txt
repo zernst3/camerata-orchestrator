@@ -1,0 +1,278 @@
+Servers the map knows and does not read, each beside code that only looks like one. Every app stands below a line with its name. Its last file, `expected`, is what the map must say.
+
+=== Express without an import
+--- server.ts
+const app = require('express')();
+app.get('/a', (req, res) => { if (!req.body.x) return res.status(400).end(); res.json({ y: 1 }); });
+app.listen(3000);
+--- expected
+Express in "" on 3000
+server.ts:2 GET /a needs[x] gives[y]
+
+=== other servers by package
+--- package.json
+{"dependencies":{"koa":"2","@hapi/hapi":"21","h3":"1","nitropack":"2","elysia":"1","@adonisjs/core":"6","@strapi/strapi":"5","firebase-functions":"6"}}
+--- expected
+other server OtherServer { name: "AdonisJS", file: "package.json" }
+other server OtherServer { name: "Elysia", file: "package.json" }
+other server OtherServer { name: "Firebase functions", file: "package.json" }
+other server OtherServer { name: "Koa", file: "package.json" }
+other server OtherServer { name: "Nitro", file: "package.json" }
+other server OtherServer { name: "Strapi", file: "package.json" }
+other server OtherServer { name: "h3", file: "package.json" }
+other server OtherServer { name: "hapi", file: "package.json" }
+
+=== other servers by package in a folder
+--- apps/api/package.json
+{"devDependencies":{"koa":"2"}}
+--- apps/b/package.json
+{"dependencies":{"koa-body":"2"}}
+--- expected
+other server OtherServer { name: "Koa", file: "apps/api/package.json" }
+
+=== other servers by code
+--- a/main.go
+import "net/http"
+--- b/Orders.java
+@RestController class A {}
+--- c/A.cs
+app.MapGet("/a", () => 1);
+--- d/web.php
+Route::get('/a', f);
+--- e/routes.rb
+get '/a'
+--- f/main.rs
+use axum::Router;
+--- g/app.py
+from flask import Flask
+--- h/urls.py
+from django.urls import path
+--- i/app.py
+from starlette.applications import Starlette
+--- j/wrangler.toml
+name = "a"
+--- src/routes/+server.ts
+export const GET = 1;
+--- netlify/functions/a.ts
+export const handler = 1;
+--- expected
+other server OtherServer { name: "ASP.NET", file: "c/A.cs" }
+other server OtherServer { name: "Cloudflare Workers", file: "j/wrangler.toml" }
+other server OtherServer { name: "Django", file: "h/urls.py" }
+other server OtherServer { name: "Flask", file: "g/app.py" }
+other server OtherServer { name: "Netlify functions", file: "netlify/functions/a.ts" }
+other server OtherServer { name: "Spring", file: "b/Orders.java" }
+other server OtherServer { name: "Starlette", file: "i/app.py" }
+other server OtherServer { name: "SvelteKit", file: "src/routes/+server.ts" }
+other server OtherServer { name: "a server in Go", file: "a/main.go" }
+other server OtherServer { name: "a server in PHP", file: "d/web.php" }
+other server OtherServer { name: "a server in Ruby", file: "e/routes.rb" }
+other server OtherServer { name: "a server in Rust", file: "f/main.rs" }
+
+=== other servers by code, second words
+--- a/main.go
+import "github.com/go-chi/chi/v5"
+--- b/Orders.kt
+@RequestMapping("/a") class A
+--- c/A.cs
+[ApiController] class A {}
+--- d/web.php
+$app->get('/a', f);
+--- e/app.rb
+require 'Sinatra'
+--- g/app.py
+import flask
+--- x/netlify/functions/a.js
+exports.handler = 1;
+--- expected
+other server OtherServer { name: "ASP.NET", file: "c/A.cs" }
+other server OtherServer { name: "Flask", file: "g/app.py" }
+other server OtherServer { name: "Netlify functions", file: "x/netlify/functions/a.js" }
+other server OtherServer { name: "Spring", file: "b/Orders.kt" }
+other server OtherServer { name: "a server in Go", file: "a/main.go" }
+other server OtherServer { name: "a server in PHP", file: "d/web.php" }
+other server OtherServer { name: "a server in Ruby", file: "e/app.rb" }
+
+=== code that only looks like a server
+--- a/main.go
+import "fmt"
+--- b/Orders.java
+class A {}
+--- c/A.cs
+class A {}
+--- d/web.php
+echo 1;
+--- e/app.rb
+puts 1
+--- f/main.rs
+use tokio::fs;
+--- g/app.py
+import os
+--- h/views.py
+from django.urls import path
+--- i/urls.py
+paths = []
+--- j/app.toml
+name = "a"
+--- src/server.ts
+export const GET = 1;
+--- api/a.ts
+export const GET = 1;
+--- src/pages/a.ts
+export const GET = 1;
+--- server/api/a.ts
+export const GET = 1;
+--- app/routes/a.tsx
+export function loader() {}
+--- expected
+
+
+=== vercel functions
+--- vercel.json
+{}
+--- api/a.ts
+export default (req, res) => res.json({});
+--- api/b.ts
+const helper = 1;
+--- expected
+other server OtherServer { name: "Vercel functions", file: "api/a.ts" }
+
+=== vercel json elsewhere
+--- web/vercel.json
+{}
+--- api/a.ts
+export default (req, res) => res.json({});
+--- expected
+
+
+=== vercel api without export
+--- vercel.json
+{}
+--- api/a.ts
+const helper = 1;
+--- expected
+
+
+=== astro
+--- package.json
+{"dependencies":{"astro":"5"}}
+--- src/pages/a.ts
+export const GET = 1;
+--- expected
+other server OtherServer { name: "Astro", file: "src/pages/a.ts" }
+
+=== astro in a folder
+--- web/package.json
+{"dependencies":{"astro":"5"}}
+--- web/src/pages/a.ts
+export const GET = 1;
+--- expected
+other server OtherServer { name: "Astro", file: "web/src/pages/a.ts" }
+
+=== astro pages at the top
+--- package.json
+{"dependencies":{"astro":"5"}}
+--- pages/a.ts
+export const GET = 1;
+--- expected
+other server OtherServer { name: "Astro", file: "pages/a.ts" }
+
+=== astro elsewhere
+--- package.json
+{"dependencies":{"astro":"5"}}
+--- src/lib/a.ts
+export const GET = 1;
+--- expected
+
+
+=== nuxt
+--- package.json
+{"dependencies":{"nuxt":"3"}}
+--- server/api/a.ts
+export default defineEventHandler(() => 1);
+--- expected
+other server OtherServer { name: "Nuxt", file: "server/api/a.ts" }
+
+=== nuxt routes
+--- package.json
+{"dependencies":{"nuxt":"3"}}
+--- server/routes/a.ts
+export default defineEventHandler(() => 1);
+--- expected
+other server OtherServer { name: "Nuxt", file: "server/routes/a.ts" }
+
+=== nuxt utils
+--- package.json
+{"dependencies":{"nuxt":"3"}}
+--- server/utils/a.ts
+export default 1;
+--- expected
+
+
+=== remix
+--- package.json
+{"dependencies":{"@remix-run/node":"2"}}
+--- app/routes/a.tsx
+export function loader() {}
+--- expected
+other server OtherServer { name: "Remix or React Router", file: "app/routes/a.tsx" }
+
+=== react router
+--- package.json
+{"dependencies":{"@react-router/node":"7"}}
+--- app/routes/a.tsx
+export const action = async () => {};
+--- expected
+other server OtherServer { name: "Remix or React Router", file: "app/routes/a.tsx" }
+
+=== remix loader const
+--- package.json
+{"dependencies":{"@react-router/node":"7"}}
+--- app/routes/a.js
+export const loader = async () => {};
+--- expected
+other server OtherServer { name: "Remix or React Router", file: "app/routes/a.js" }
+
+=== remix action function
+--- package.json
+{"dependencies":{"@react-router/node":"7"}}
+--- app/routes/a.jsx
+export async function action() {}
+--- expected
+other server OtherServer { name: "Remix or React Router", file: "app/routes/a.jsx" }
+
+=== remix page only
+--- package.json
+{"dependencies":{"@remix-run/node":"2"}}
+--- app/routes/a.tsx
+export default function Page() {}
+--- expected
+
+
+=== remix other folder
+--- package.json
+{"dependencies":{"@remix-run/node":"2"}}
+--- app/lib/a.tsx
+export function loader() {}
+--- expected
+
+
+=== remix css
+--- package.json
+{"dependencies":{"@remix-run/node":"2"}}
+--- app/routes/a.mdx
+export function loader() {}
+--- expected
+
+
+=== two in one folder
+--- package.json
+{"dependencies":{"next":"16","express":"5"}}
+--- app/api/a/route.ts
+export async function GET() { return Response.json({}); }
+--- server.ts
+import express from 'express'; const app = express(); app.get('/b', (q, s) => s.json({})); app.listen(4000);
+--- expected
+Next.js and Express in "" on 4000
+app/api/a/route.ts:1 GET /api/a
+server.ts:1 GET /b

@@ -1,0 +1,56 @@
+The fields that `POST(request)` in a `route.ts` needs and gives.
+
+# Functions that get a `request` and give a `Response`.
+gives[a] | return Response.json({ a: 1 });
+gives[a] | return NextResponse.json({ a: 1 }, { status: 201 });
+gives[+] | return NextResponse.json({ a: 1 }, { status: 400 });
+gives[a] | return NextResponse.json({ a: 1 }, { status: StatusCodes.CREATED });
+gives[a] | return NextResponse.json({ a: 1 }, { status: StatusCodes.OK });
+gives[a] | return NextResponse.json({ a: 1 }, { status: StatusCodes.ACCEPTED });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.NOT_FOUND });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.BAD_REQUEST });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.UNAUTHORIZED });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.FORBIDDEN });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.CONFLICT });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.METHOD_NOT_ALLOWED });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.UNPROCESSABLE_ENTITY });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.TOO_MANY_REQUESTS });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.INTERNAL_SERVER_ERROR });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.NOT_IMPLEMENTED });
+gives[+] | return NextResponse.json({ a: 1 }, { status: StatusCodes.SERVICE_UNAVAILABLE });
+gives[a +] | return NextResponse.json({ a: 1 }, { status: StatusCodes.OTHER });
+gives[a +] | return NextResponse.json({ a: 1 }, { status: Codes.CREATED });
+gives[a] | return NextResponse.json({ a: 1 }, { headers: {} });
+gives[a +] | return NextResponse.json({ a: 1 }, options);
+gives[a] | return new Response(JSON.stringify({ a: 1 }));
+gives[+] | return new Response(JSON.stringify({ a: 1 }), { status: 500 });
+gives[+] | return new Response(pack({ a: 1 }));
+gives[+] | return new Response('x');
+gives[+] | return new Response(null, { status: 204 });
+gives[+] | return new Response();
+gives[+] | return new Response(stream);
+gives[+] | return Response.error();
+gives[+] | return Response.redirect('/x');
+gives[+] | return NextResponse.redirect(new URL('/x', request.url));
+gives[+] | return { a: 1 };
+needs[+] gives[+] | return give(); function give() { return Response.json({ a: 1 }); }
+gives[+] | return give();
+needs[+] gives[a b] | if (x) return Response.json({ b: 1 }); return Response.json({ a: 1 });
+gives[a] | if (x) return Response.json({ b: 1 }, { status: 404 }); return Response.json({ a: 1 });
+gives[+] | const out = Response.json({ a: 1 }); out.headers.set('a', 'b'); return out;
+gives[a] | try { return Response.json({ a: 1 }); } catch (e) { return Response.json({ b: 1 }, { status: 500 }); }
+gives[+] | return x ? Response.json({ a: 1 }) : Response.json({ b: 1 });
+gives[+] | throw new Error('x');
+needs[a] gives[b] | const { a } = await request.json(); if (!a) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+needs[a] gives[b] | const body = await request.json(); if (!body.a) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+gives[b] | const body = await request.formData(); if (!body.get('a')) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+gives[b] | const body = await request.text(); if (!body.a) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+gives[b] | const body = await context.json(); if (!body.a) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+gives[b] | const body = await request.json(1); if (!body.a) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+needs[+] gives[b] | const body = await request.json().catch(() => null); if (!body.a) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+needs[a] gives[b] | const body = z.object({ a: z.string() }).parse(await request.json()); return Response.json({ b: 1 });
+needs[a] gives[b] | const p = z.object({ a: z.string() }).safeParse(await request.json()); if (!p.success) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+gives[b] | const { searchParams } = new URL(request.url); if (!searchParams.get('a')) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
+needs[+] gives[b] | await save(await request.json()); return Response.json({ b: 1 });
+gives[b] | const { a } = await request.json(); await save(a); return Response.json({ b: 1 });
+gives[b] | return Response.json({ b: 1 });

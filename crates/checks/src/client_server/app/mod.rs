@@ -25,7 +25,7 @@ pub(crate) mod typed;
 mod written;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::client_server) mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

@@ -1,0 +1,236 @@
+Functions that stand between a call and its answer. Every app stands below a line with its name. Its last file, `expected`, is what the map must say.
+
+=== hooks of ofetch in one call
+--- a.ts
+import { ofetch } from 'ofetch';
+export const a = async () => { const d = await ofetch('/a', { method: 'POST', body: { x: 1 }, onRequest({ options }) { options.headers = {}; } }); d.b; };
+export const b = async () => { const d = await ofetch('/b', { method: 'POST', body: { x: 1 }, onRequest({ options }) { options.body = pack(options.body); } }); d.b; };
+export const c = async () => { const d = await ofetch('/c', { method: 'POST', body: { x: 1 }, onResponse({ response }) { response._data = open(response._data); } }); d.b; };
+export const d = async () => { const d = await ofetch('/d', { method: 'POST', body: { x: 1 }, onResponse({ response }) { log(response.status); } }); d.b; };
+export const e = async () => { const d = await ofetch('/e', { method: 'POST', body: { x: 1 }, onResponse: check }); d.b; };
+export const f = async () => { const d = await ofetch('/f', { method: 'POST', body: { x: 1 }, onRequest: [stamp, mark] }); d.b; };
+--- expected
+a.ts:2 POST /a sends[x] reads[b]
+a.ts:3 POST /b sends[+] reads[b]
+a.ts:4 POST /c sends[x] reads[+]
+a.ts:5 POST /d sends[x] reads[b]
+a.ts:6 POST /e sends[x] reads[+]
+a.ts:7 ? changed sends[+] asks[+] reads[b]
+
+=== a hook for all answers of ofetch that is not shown
+--- a.ts
+import { ofetch } from 'ofetch';
+const api = ofetch.create({ baseURL: '/v1', onResponse: check });
+export const a = async () => { const d = await api('/a', { method: 'POST', body: { x: 1 } }); d.b; };
+--- expected
+a.ts:3 POST /v1/a sends[x] reads[+]
+
+=== a hook for all requests of ofetch that is not shown
+--- a.ts
+import { ofetch } from 'ofetch';
+const api = ofetch.create({ baseURL: '/v1', onRequest: check });
+export const a = async () => { const d = await api('/a', { method: 'POST', body: { x: 1 } }); d.b; };
+--- expected
+a.ts:3 ? changed sends[+] asks[+] reads[b]
+
+=== functions that read the answer
+--- a.ts
+import { ofetch } from 'ofetch';
+export const a = async () => { const d = await ofetch('/a', { parseResponse: JSON.parse }); d.b; };
+export const b = async () => { const d = await ofetch('/b', { parseResponse: devalue }); d.b; };
+export const c = async () => { const d = await ofetch('/c', { onRequest: undefined, onResponse: null }); d.b; };
+--- expected
+a.ts:2 GET /a reads[b]
+a.ts:3 GET /b reads[+]
+a.ts:4 GET /c reads[b]
+
+=== functions that write the query
+--- a.ts
+import axios from 'axios';
+import qs from 'qs';
+axios.get('/a', { params: { x: 1 }, paramsSerializer: (p) => qs.stringify(p) });
+axios.get('/b', { params: { x: 1 }, paramsSerializer: (p) => JSON.stringify(p) });
+axios.get('/c', { params: { x: 1 }, paramsSerializer: { serialize: (p) => qs.stringify(p, { arrayFormat: 'repeat' }) } });
+axios.get('/d', { params: { x: 1 }, paramsSerializer: { serialize: (p) => short(p) } });
+axios.get('/e', { params: { x: 1 }, paramsSerializer: { encode: short } });
+axios.get('/f', { params: { x: 1 }, paramsSerializer: { indexes: null } });
+axios.get('/g', { params: { x: 1 }, paramsSerializer: short });
+axios.get('/h', { params: { x: 1 }, paramsSerializer: (p) => new URLSearchParams(p).toString() });
+axios.get('/i', { params: { x: 1 }, paramsSerializer: (p) => { log(p); } });
+axios.get('/j', { params: { x: 1 }, paramsSerializer: (p) => qs.stringify(other) });
+axios.get('/k', { params: { x: 1 }, paramsSerializer: { serialize } });
+--- expected
+a.ts:3 GET /a asks[x]
+a.ts:4 GET /b asks[+]
+a.ts:5 GET /c asks[x]
+a.ts:6 GET /d asks[+]
+a.ts:7 GET /e asks[+]
+a.ts:8 GET /f asks[x]
+a.ts:9 GET /g asks[+]
+a.ts:10 GET /h asks[x]
+a.ts:11 GET /i asks[+]
+a.ts:12 GET /j asks[+]
+a.ts:13 GET /k asks[+]
+
+=== functions that change what is sent or read
+--- a.ts
+import axios from 'axios';
+export const a = async () => { const { data } = await axios.post('/a', { x: 1 }, { transformResponse: (d) => JSON.parse(d) }); data.b; };
+export const b = async () => { const { data } = await axios.post('/b', { x: 1 }, { transformRequest: pack }); data.b; };
+export const c = async () => { const { data } = await axios.post('/c', { x: 1 }, { transformResponse: [] }); data.b; };
+--- expected
+a.ts:2 POST /a sends[x] reads[+]
+a.ts:3 POST /b sends[+] reads[b]
+a.ts:4 POST /c sends[x] reads[+]
+
+=== hooks that give the same request back
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.request.use((c) => c.ok ? c : Promise.reject(new Error('x')));
+api.interceptors.request.use((c) => Promise.resolve(c));
+api.interceptors.request.use(async (c) => { const t = await token(); c.headers.a = t; return c; });
+api.interceptors.request.use((c) => token().then((t) => { c.headers.a = t; return c; }));
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:7 POST /v1/a sends[x] reads[b]
+
+=== a hook that may give another request back
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.request.use((c) => c || other);
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[b]
+
+=== a hook that gives another address
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.request.use((c) => token().then((t) => ({ ...c, url: t })));
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST changed sends[x] asks[+] reads[b]
+
+=== a hook that promises another request
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.request.use((c) => Promise.resolve(make(c)));
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[b]
+
+=== a hook that only looks at the answer
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.response.use((r) => { if (r.status === 204) log(r.config.url); return r; }, (e) => Promise.reject(e));
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[b]
+
+=== a hook that puts other data into the answer
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.response.use((r) => { r.data = camel(r.data); return r; });
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[+]
+
+=== a hook that changes something below the data
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.response.use((r) => { r.data.list.push(1); r.data.at = new Date(r.data.at); return r; });
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[+]
+
+=== a hook that sorts the data
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.response.use((r) => { r.data.sort(); return r; });
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[+]
+
+=== a hook that replaces the answer
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.response.use((r) => { r = camel(r); return r; });
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[+]
+
+=== a hook that gives the data to other code
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.response.use((r) => { show(r.data); return r; });
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[+]
+
+=== a hook that gives one field to other code
+--- a.ts
+import axios from 'axios';
+const api = axios.create({ baseURL: '/v1' });
+api.interceptors.response.use((r) => { show(r.data.message); return r; });
+export const a = async () => { const { data } = await api.post('/a', { x: 1 }); data.b; };
+--- expected
+a.ts:4 POST /v1/a sends[x] reads[b]
+
+=== hooks of ky that only set a header or look
+--- a.ts
+import ky from 'ky';
+const api = ky.create({ prefixUrl: '/v1', hooks: { beforeRequest: [(request) => { request.headers.set('a', 'b'); }], afterResponse: [(q, o, response) => { log(response.status); }] } });
+export const a = async () => { const d = await api.post('a', { json: { x: 1 } }).json(); d.b; };
+--- expected
+a.ts:3 POST /v1/a sends[x] reads[b]
+
+=== a hook of ky that asks another address
+--- a.ts
+import ky from 'ky';
+const api = ky.create({ prefixUrl: '/v1', hooks: { beforeRequest: [(request) => new Request('/other', request)] } });
+export const a = async () => { const d = await api.post('a', { json: { x: 1 } }).json(); d.b; };
+--- expected
+a.ts:3 ? changed sends[+] asks[+] reads[b]
+written a.ts:2 /other
+
+=== a hook of ky that copies the request
+--- a.ts
+import ky from 'ky';
+const api = ky.create({ prefixUrl: '/v1', hooks: { beforeRequest: [(request) => new Request(request, { headers: {} })] } });
+export const a = async () => { const d = await api.post('a', { json: { x: 1 } }).json(); d.b; };
+--- expected
+a.ts:3 ? changed sends[+] asks[+] reads[b]
+
+=== a hook of ky that answers by itself
+--- a.ts
+import ky from 'ky';
+const api = ky.create({ prefixUrl: '/v1', hooks: { beforeRequest: [(request) => new Response('{}')] } });
+export const a = async () => { const d = await api.post('a', { json: { x: 1 } }).json(); d.b; };
+--- expected
+a.ts:3 ? changed sends[+] asks[+] reads[+]
+
+=== a hook of ky that gives another answer
+--- a.ts
+import ky from 'ky';
+const api = ky.create({ prefixUrl: '/v1', hooks: { afterResponse: [async (q, o, r) => new Response(JSON.stringify(camel(await r.json())))] } });
+export const a = async () => { const d = await api.post('a', { json: { x: 1 } }).json(); d.b; };
+--- expected
+a.ts:3 POST /v1/a sends[x] reads[+]
+
+=== hooks of ky from a package
+--- a.ts
+import ky from 'ky';
+import { hooks } from 'our-hooks';
+const api = ky.create({ prefixUrl: '/v1', hooks });
+export const a = async () => { const d = await api.post('a', { json: { x: 1 } }).json(); d.b; };
+--- expected
+a.ts:4 ? changed sends[+] asks[+] reads[+]
