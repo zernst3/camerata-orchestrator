@@ -11,6 +11,7 @@ use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
 
 fn req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        seen_severity: None,
         replaces: None,
         ruling_scope: None,
         scope: Scope::Site,

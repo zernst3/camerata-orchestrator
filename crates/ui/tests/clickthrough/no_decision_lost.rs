@@ -564,3 +564,38 @@ fn a_group_decision_taken_back_while_it_waited_does_not_come_back() {
     free_for_the_next_decision(&stack, &row);
     stack.assert_no_model_calls();
 }
+
+/// The row on the screen becomes critical in another window. A decision made on what the screen shows
+/// is refused with the place and both severities; the row is read again and can be decided.
+#[test]
+fn a_decision_on_a_row_that_became_critical_elsewhere_says_so() {
+    let stack = open(SAVED);
+    let row = row_in(&stack, COVERED);
+    let (path, line) = row.place.rsplit_once(':').expect("a place");
+    let line = line.parse().expect("a line");
+    let (category, rule, sub, rows) = node_path_of(&stack, RULE, path, line);
+    open_subgroup(&stack, &category, &rule, &sub, rows);
+    let look = || {
+        stack.click(".site-row .col-loc", &row.place);
+        stack.wait_text(".site-detail .site-detail-where", path);
+    };
+    look();
+    let worse = json!({ "key": row.key, "field": "severity", "new": "critical",
+                        "reason": "Anyone can call it.", "by": "reviewer" });
+    elsewhere(&stack, "edits", &worse);
+    decide(&stack, "Confirmed");
+    let said = format!("{} is critical now and was ", row.place);
+    stack.wait_for("what changed", &super::queue_store::screen_says(&said));
+    assert!(on(&stack.try_store("decisions").unwrap_or_default(), &row).is_empty());
+
+    // The row shows it now, and the same decision is taken.
+    stack.wait_for(
+        "the row as it is",
+        "T.has('.site-detail .tree-badge', 'Critical')",
+    );
+    decide(&stack, "Confirmed");
+    stack.wait_for_store("the decision", "decisions", |held| {
+        !on(held, &row).is_empty()
+    });
+    stack.assert_no_model_calls();
+}

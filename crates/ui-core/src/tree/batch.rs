@@ -655,6 +655,7 @@ pub fn decision_request(
         });
     }
     Ok(NewDecisionReq {
+        seen_severity: None,
         replaces: None,
         ruling_scope: plan.ruling_scope,
         scope: Scope::Node(plan.node.clone()),
@@ -716,6 +717,7 @@ pub fn site_decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
+        seen_severity: Some(seen.severity.clone()).filter(|s| !s.is_empty()),
         seen_decision: Some(seen.decision.clone()),
         seen_members: None,
         replaces: Some(seen.stale.clone()).filter(|id| !id.is_empty()),

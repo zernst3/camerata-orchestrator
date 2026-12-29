@@ -1227,6 +1227,7 @@ impl Seeding {
         // What a screen would show on the site when it is decided.
         let seen = self.shown_on(&key, false);
         let req = NewDecisionReq {
+            seen_severity: None,
             seen_decision: Some(seen.decision),
             seen_members,
             replaces: Some(seen.stale).filter(|id| !id.is_empty()),

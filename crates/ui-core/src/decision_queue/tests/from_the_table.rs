@@ -239,3 +239,32 @@ fn one_refused_for_want_of_an_inspection_is_sent_again_after_a_read() {
     send(&queue, &store);
     assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
 }
+
+/// How severe the screen showed the row waits with the decision and is sent with it, also after the
+/// app was closed: the server compares it when the decision arrives at last.
+#[test]
+fn one_that_waited_still_says_how_severe_the_row_was_shown() {
+    let member = camerata_api_types::decisions::SeenMember {
+        severity: "medium".into(),
+        ..camerata_api_types::decisions::SeenMember::undecided("a", false)
+    };
+    let mut req =
+        crate::tree::batch::site_decision_request(&member, DecisionState::Confirmed, "", "insp-1");
+    req.decided_at = NOW.to_string();
+    let mut bridge = crate::decisions::DecisionBridge::from_decisions(&[]);
+    let confirmed = crate::triage::Disposition {
+        state: CONFIRMED,
+        ..Default::default()
+    };
+    bridge.decision_unanswered(&req, &confirmed);
+    let pending = HashMap::from([("a".to_string(), confirmed)]);
+    let saved = serde_json::to_string(&bridge.draft_queue(&pending).stamps).expect("a draft");
+    let read: HashMap<String, crate::decisions::Stamp> = serde_json::from_str(&saved).expect("it");
+    let mut next = crate::decisions::DecisionBridge::from_decisions(&[]);
+    next.restore_stamps(&read, &pending);
+    let ops = next.next_ops(&pending);
+    let [crate::decisions::BridgeOp::Post { request, .. }] = ops.as_slice() else {
+        panic!("one decision goes out: {ops:?}")
+    };
+    assert_eq!(request.seen_severity.as_deref(), Some("medium"));
+}

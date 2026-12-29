@@ -440,6 +440,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
     // A server error is not a refusal: the change stays queued, and the next one goes on.
     let boom = transport
         .post(&camerata_api_types::decisions::NewDecisionReq {
+            seen_severity: None,
             seen_decision: None,
             seen_members: None,
             replaces: None,

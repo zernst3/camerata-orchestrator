@@ -136,6 +136,7 @@ async fn a_text_and_apply_to_them_too_do_not_wait_for_ever() {
 async fn a_decision_is_posted_as_json_and_the_record_comes_back() {
     let server = MockServer::start().await;
     let req = NewDecisionReq {
+        seen_severity: None,
         seen_decision: None,
         seen_members: None,
         replaces: None,
@@ -662,6 +663,7 @@ async fn the_client_acknowledgement_posts_who_and_the_note_on_the_decision() {
     let dec = FixtureReviewSource::base()
         .recorded
         .post_decision(NewDecisionReq {
+            seen_severity: None,
             seen_decision: None,
             seen_members: None,
             replaces: None,
@@ -988,6 +990,7 @@ async fn an_opened_inspection_rides_on_every_read_and_every_write() {
     assert!(src.tree().await.is_ok());
     let refused = src
         .post_decision(NewDecisionReq {
+            seen_severity: None,
             seen_decision: None,
             seen_members: None,
             scope: Scope::Site,

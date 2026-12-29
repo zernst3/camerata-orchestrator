@@ -452,6 +452,12 @@ pub struct NewDecisionReq {
     /// seen, as blank does. On a node decision each row's is in [`SeenMember::decision`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_decision: Option<String>,
+    /// Site scope: how severe the screen showed the row. A row that is critical or high by now and
+    /// was shown less severe is not decided on that screen (`members_changed`). Absent means that
+    /// the sender does not say, and nothing is compared. On a node decision each row's is in
+    /// [`SeenMember::severity`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_severity: Option<String>,
 }
 
 /// One row of a node the screen showed when the reviewer decided it (#1215): the row's site key
@@ -1180,6 +1186,7 @@ mod tests {
     #[test]
     fn the_route_bodies_wire_shapes_are_pinned() {
         let new = NewDecisionReq {
+            seen_severity: None,
             seen_members: None,
             seen_decision: None,
             replaces: None,

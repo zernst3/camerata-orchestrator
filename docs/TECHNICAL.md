@@ -10396,7 +10396,7 @@ locked write (`crates/server/src/decisions/seen.rs`), so the order of two reques
 
 | Request | What it names |
 |---|---|
-| a row, a merge, a restore, an Engine Check correction | `seen_decision`: the id of the decision on the row, blank for none |
+| a row, a merge, a restore, an Engine Check correction | `seen_decision`: the id of the decision on the row, blank for none. `seen_severity`: how severe the screen showed the row |
 | a group, a Fix, a place | `seen_members`: each row with its hold, its decision and the stale decision that waits on it |
 | an undo | the ids it takes back. What was decided on their rows since stays, and the answer lists it (`decided_since`) |
 | Move to Unresolved | the decision the row showed, with `whole_row` |
@@ -10406,7 +10406,10 @@ locked write (`crates/server/src/decisions/seen.rs`), so the order of two reques
 A request that does not match is refused as a whole with 409 (`decision_changed`, `replaces_changed`,
 `ruling_changed`) and writes nothing. The message names the rows and what they are now
 (`decision_changed_words` in `crates/api-types/src/decisions.rs`), the screen reads them again and
-the reviewer can decide again. A row whose hold went away because it was ruled on elsewhere is named
+the reviewer can decide again. A row that is critical or high now and was shown less severe is refused
+with `members_changed` in the same way (`raised_since_shown`, for a single row
+`row_raised_since_shown`). A sender that says no severity is not compared: the Queue's own list does not
+send one. A decision that waited keeps what it was shown (`Stamp::seen_severity`). A row whose hold went away because it was ruled on elsewhere is named
 in the same way. The same decision sent twice (same state, reason and `decided_at`) is answered with
 the record that is there. One that was taken back since is not stored again: the answer is 409
 `already_taken_back`. Decided again by the reviewer it has a moment of its own and stands; the app

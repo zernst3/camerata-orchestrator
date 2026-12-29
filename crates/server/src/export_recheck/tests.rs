@@ -906,6 +906,7 @@ async fn the_package_route_records_a_new_hold_refuses_it_and_releases_it_once_de
         .record_site(
             &id,
             &camerata_api_types::decisions::NewDecisionReq {
+                seen_severity: None,
                 scope: camerata_api_types::decisions::Scope::Site,
                 key: finding_key(row(&sealed, "src/gone.ts", "AI-RAW-SQL")),
                 state: camerata_api_types::decisions::DecisionState::Confirmed,

@@ -254,6 +254,12 @@ pub(crate) fn write_site(
     req: &NewDecisionReq,
 ) -> Result<DecisionRecorded, Response> {
     let key = req.key.trim();
+    // Sent again after its first answer was lost, or taken back since: the store says so itself.
+    if !state.decisions.has_seen_request(id, key, req) {
+        if let Some(refused) = row_raised_since_shown(state, id, latest, key, req) {
+            return Err(refused);
+        }
+    }
     let when = now();
     let run = req.run_id.trim();
     let to = (!run.is_empty() && run != latest)
@@ -1109,6 +1115,19 @@ fn raised_since_shown(
         })
         .collect();
     (!raised.is_empty()).then(|| severity_changed(&raised))
+}
+
+/// The same for a decision on the one row `key`, which says how severe its screen showed the row.
+fn row_raised_since_shown(
+    state: &AppState,
+    id: &str,
+    latest: &str,
+    key: &str,
+    req: &NewDecisionReq,
+) -> Option<Response> {
+    let was = req.seen_severity.as_deref().map(str::trim)?;
+    let review = crate::kept_review::review(state, id, latest)?;
+    raised_since_shown(review.reviewed(), &BTreeMap::from([(key, was)]), |_| true)
 }
 
 fn severity_now(f: &crate::onboard::Finding, was: &str) -> String {

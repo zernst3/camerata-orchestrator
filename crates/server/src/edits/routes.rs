@@ -851,6 +851,7 @@ pub(crate) async fn post_merge(
     // A merge is a decision on the row that is merged away, so it is written as every other one
     // is: over what its sender saw there, naming the stale decision it replaces (#798, #1713).
     let decision = NewDecisionReq {
+        seen_severity: None,
         seen_decision: req.seen_decision.clone(),
         seen_members: None,
         replaces: req.replaces.clone(),

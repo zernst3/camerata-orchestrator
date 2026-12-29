@@ -776,6 +776,21 @@ impl DecisionStore {
             .is_some_and(|pd| was_taken_back(&pd.decisions, req))
     }
 
+    /// Whether the store knows the decision `req` on the row `key` already: it is the one in force
+    /// there, or it was taken back.
+    pub(crate) fn has_seen_request(
+        &self,
+        project_id: &str,
+        key: &str,
+        req: &NewDecisionReq,
+    ) -> bool {
+        let guard = self.lock();
+        guard.get(project_id).is_some_and(|pd| {
+            latest_on_row(&pd.decisions, key).is_some_and(|d| is_this_decision(d, req))
+                || was_taken_back(&pd.decisions, req)
+        })
+    }
+
     /// The rows an apply of the group decision `node` to its kept rows would still change, with
     /// the decision each has: what the offer sends back.
     pub(crate) fn kept_rows(&self, project_id: &str, node: &Decision) -> Vec<KeptRow> {

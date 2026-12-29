@@ -67,6 +67,7 @@ pub(crate) fn decide(saved: &Saved, undecided: &[usize]) {
             _ => (DecisionState::Confirmed, ""),
         };
         NewDecisionReq {
+            seen_severity: None,
             scope: Scope::Site,
             key,
             state,

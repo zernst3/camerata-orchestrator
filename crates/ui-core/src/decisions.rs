@@ -215,6 +215,10 @@ pub struct Stamp {
     /// and the store refuses the change when another one waits there by then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    /// How severe the screen showed the row, when it said so: the store refuses the change when the
+    /// row is critical or high by then and was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_severity: Option<String>,
 }
 
 impl Stamp {
@@ -224,6 +228,7 @@ impl Stamp {
             run_id: String::new(),
             at: String::new(),
             seen: None,
+            seen_severity: None,
             replaces: None,
         }
     }
@@ -481,6 +486,7 @@ impl DecisionBridge {
                         at: now.to_string(),
                         seen,
                         replaces,
+                        seen_severity: None,
                     },
                 )
             });
@@ -542,6 +548,7 @@ impl DecisionBridge {
                 key: key.clone(),
                 disposition: d.clone(),
                 request: Box::new(NewDecisionReq {
+                    seen_severity: stamp.and_then(|s| s.seen_severity.clone()),
                     seen_decision: stamp.and_then(|s| s.seen.clone()),
                     seen_members: None,
                     replaces: stamp.and_then(|s| s.replaces.clone()),
@@ -660,6 +667,7 @@ impl DecisionBridge {
             at: req.decided_at.clone(),
             seen: req.seen_decision.clone().or(last_live),
             replaces: req.replaces.clone(),
+            seen_severity: req.seen_severity.clone(),
         };
         self.stamps
             .insert(req.key.clone(), (disposition.clone(), stamp));
