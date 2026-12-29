@@ -454,7 +454,7 @@ impl Checks<'_, '_> {
 
     /// Whether nobody comes to `at` when a setting isn't there.
     fn is_there(&self, source: &Source, name: &str, at: usize) -> bool {
-        is_asked_before(source, name, at) || self.judge.is_asked_at_the_start(name)
+        is_asked_before(source, name, at) || self.judge.is_asked_at_the_start(name, source)
     }
 
     /// The same for one value. `if (!key) return` in front of it asks for all that is behind it.

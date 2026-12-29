@@ -15,6 +15,7 @@ use regex::Regex;
 
 use super::answers::{By, Hop};
 use super::source::Source;
+use super::starts::Starts;
 use crate::name_links::{self, Constants, Kind, NameLinks, Side, Word};
 use crate::two_ends::RepoCode;
 
@@ -60,6 +61,7 @@ pub struct Suppliers<'a> {
     /// Of all repositories: a package of names is often one of its own.
     constants: Constants,
     unread: Vec<Unread>,
+    pub(super) starts: Starts,
 }
 
 /// A file that may hold code and that the agent is not shown.
@@ -106,6 +108,7 @@ impl<'a> Suppliers<'a> {
             repos: repos.collect(),
             constants,
             unread,
+            starts: Starts::default(),
         }
     }
 

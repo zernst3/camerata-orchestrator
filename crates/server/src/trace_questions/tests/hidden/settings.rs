@@ -185,3 +185,68 @@ async fn an_answer_that_is_kept_has_to_be_a_good_one() {
     ])
     .await;
 }
+
+/// `src/sign.ts` with `lines` at its top compares a key, and `path` asks for the setting.
+fn elsewhere(what: &'static str, lines: &str, path: &str, code: &str) -> Hidden {
+    let line = "if (!checkSignature(req)) return;";
+    let sign = format!("{lines}export function checkSignature(req) {{\n  return req.headers.key === process.env.HOOK_SECRET;\n}}\n");
+    let one = plus(
+        c(what, "signature", line, 2, "checkSignature(req)"),
+        "src/sign.ts",
+        &sign,
+    );
+    plus(one, path, code)
+}
+
+#[tokio::test]
+async fn a_question_in_a_file_that_is_not_brought_in_asks_nothing() {
+    const ASKS: &str = "if (!process.env.HOOK_SECRET) throw new Error('not set');\nexport const env = { a: 1 };\nexport type Env = typeof env;\n";
+    const SCHEMA: &str =
+        "export const env = z.object({ HOOK_SECRET: z.string().min(9) }).parse(process.env);\n";
+    let env = |what, lines: &str| elsewhere(what, lines, "src/env.ts", ASKS);
+    stay_open(vec![
+        elsewhere("a script", "", "scripts/seed.ts", ASKS),
+        elsewhere("a script beside the tables", "", "prisma/seed.ts", ASKS),
+        elsewhere("another app", "", "apps/admin/src/env.ts", ASKS),
+        elsewhere(
+            "another app with a schema",
+            "",
+            "apps/admin/src/env.ts",
+            SCHEMA,
+        ),
+        elsewhere(
+            "a script that brings it in",
+            "",
+            "scripts/seed.ts",
+            &format!("import {{ checkSignature }} from '../src/sign';\n{ASKS}"),
+        ),
+        elsewhere(
+            "another file with the name",
+            "import { env } from './env';\nenv.a;\n",
+            "apps/admin/src/env.ts",
+            ASKS,
+        ),
+        env("nobody", ""),
+        env("a type", "import type { Env } from './env';\n"),
+        env(
+            "a type in brackets",
+            "import { type Env } from './env';\nexport const a = (b: Env) => b;\n",
+        ),
+        env(
+            "a name that is only a type",
+            "import { Env } from './env';\nexport const a = (b: Env) => b;\n",
+        ),
+        env("a name that nobody uses", "import { env } from './env';\n"),
+        env("later", "export const load = () => import('./env');\n"),
+        env(
+            "later by the old way",
+            "export function load() {\n  return require('./env');\n}\n",
+        ),
+        env(
+            "with an error that is caught",
+            "try {\n  require('./env');\n} catch {}\n",
+        ),
+        env("in a comment", "// import './env';\n"),
+    ])
+    .await;
+}

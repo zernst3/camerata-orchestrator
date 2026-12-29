@@ -32,6 +32,8 @@ const OPEN: &[&str] = &[
     "a hash",
     // Only the functions of a few packages are known to throw.
     "a function of a package that throws",
+    // The file that compares doesn't bring in the one that asks, which may belong to another app.
+    "a shared key that the start of the app asks for",
 ];
 
 const FINISH: &str = "web/finish.ts";
@@ -723,7 +725,7 @@ async fn good_answers_settle_but_for_the_ones_that_are_listed() {
         .chain(more)
         .flatten()
         .collect();
-    assert_eq!(all.len(), 100);
+    assert_eq!(all.len(), 103);
     let mut open = Vec::new();
     for one in all {
         let files: Vec<(&str, &str)> = one

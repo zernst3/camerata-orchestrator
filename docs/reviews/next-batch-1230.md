@@ -30,6 +30,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | The words beside a run's cost say what the figure is | Cost words 2. Only its own commits. The ones on the same branch about the open points of the row conversations weren't part of the review, so they stay out | `ed57adf25` | none |
 | Cost words: the removal ledger knows the new test on the engine finder | Written for this batch: a test of the cost words names the engine finder, and the list of its callers had no row for that file. The author's branch needs the row too | not reviewed by another session yet | none |
 | A key asked for elsewhere, and a secret in a YAML file, no longer clear a finding | Trace open questions 6, the next round, still switched off | `dce6197d0` | none |
+| Only a file that is brought in asks for a setting | Trace open questions 7, the next round, still switched off | `8b534a224` | none |
 | Rescan: a method that isn't shown makes no other call's place | Rescan units 2, the next round | `ee09ac37c` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
@@ -93,7 +94,7 @@ so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 29, 22:15 UTC.
+Looked at on December 29, 22:45 UTC.
 
 | Piece | State |
 |---|---|

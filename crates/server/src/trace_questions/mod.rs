@@ -50,6 +50,7 @@ mod settings;
 pub mod sheet;
 mod signatures;
 mod source;
+mod starts;
 mod stores;
 pub mod suppliers;
 #[cfg(test)]
