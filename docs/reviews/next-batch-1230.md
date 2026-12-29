@@ -60,11 +60,28 @@ At `1ca6bebd1`, after the first three commits of the table:
 | All tests of `camerata-checks` | 4,935 pass |
 | 516 server tests: tools first, rescan, units, the app and server comparison, Firebase | pass |
 
-The two "next round" commits came last and aren't compiled or tested yet.
+Format and clippy, as above, are clean with every commit of the table.
 
-At `7d5302836`, with every other piece of the table: format and clippy as above are clean. The tests are running, and their
-results will stand here. The complete server suite isn't part of them. The
-commits on this branch carry `[skip ci]` at their head, so CI hasn't run for it. No model was run.
+At `7d5302836`, before the two "next round" commits:
+
+| Checks | Result |
+|---|---|
+| All tests of `camerata-checks` | 5,017 pass |
+| `camerata-api-types`, `camerata-ui-core`, `camerata-llm` | 2,397 pass |
+| `camerata-test-env`, `camerata-rules` | 728 pass |
+| The guards that read the whole source tree, the client package, the agent finder on the command line | 82 pass |
+| 5,454 server tests: chat, review, rescan, remediation, the agent finder, tracing, stored runs, the inspection | 5,450 pass, 4 fail |
+| All UI tests without a browser | 2,505 pass |
+
+**The four failures:** one was real, `a_full_inspection_is_given_what_it_was_given_before`. It is the last but one commit
+of the table, and passes with it. The other three come from this container:
+`the_session_runs_in_isolation_with_the_room_as_its_folder` fails here on earlier commits too, and
+`a_link_inside_a_mirror_is_removed_not_followed` and
+`after_a_delete_no_copy_of_the_clients_files_remains_under_the_state_folders` fail because everything runs as root here.
+
+**Still running:** the click-throughs for chat, groups and severities. After them come the tests that the two "next
+round" commits touch. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
+so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
