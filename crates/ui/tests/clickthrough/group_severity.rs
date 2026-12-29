@@ -272,3 +272,63 @@ fn a_group_set_to_medium_and_then_confirmed_ships_confirmed_and_medium() {
     }
     stack.assert_no_model_calls();
 }
+
+/// Both steps taken back in the app, with no Undo bar in time: the group's pane refuses the severity
+/// while the decision stands and says what to press, takes the decision back, then the severity.
+#[test]
+fn a_severity_and_the_decision_on_top_are_taken_back_from_the_groups_pane() {
+    let stack = open(GROUP_UNDECIDED);
+    let before = severities(&stack.store("edits")).len();
+    let gate = || {
+        let gate = get_json(&format!("{}/review/export-gate", stack.api));
+        gate["held"].as_array().expect("held rows").len()
+    };
+    let held = gate();
+    assert!(held > 0);
+    open_the_form(&stack);
+    choose(&stack, "medium");
+    stack.type_into(".queue-reason-input", "", WHY);
+    stack.read_the_plan();
+    stack.key("Enter");
+    stack.wait_for_store("the severities", "edits", |e| severities(e).len() > before);
+    stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
+    stack.wait_for(
+        "the form closes",
+        "T.count('[data-control=\"group-severity-form\"]') === 0",
+    );
+    stack.key("c");
+    stack.wait_for(
+        "the plan",
+        "T.has('.batch-sentence', 'set together: medium')",
+    );
+    stack.read_the_plan();
+    stack.click(".queue-prompt-commit", "");
+    let taken_back = "[data-control=\"node-unresolved\"]";
+    stack.wait_for(
+        "the group is decided",
+        &format!("T.count({}) === 1", js_str(taken_back)),
+    );
+    let severity_back = "[data-control=\"group-severity-back\"]";
+    stack.click(severity_back, "Take the severity back");
+    stack.wait_for(
+        "why not, and what to press",
+        &super::queue_store::screen_says("press Take the group decision back"),
+    );
+    assert!(severities(&stack.store("edits")).len() > before);
+
+    stack.click(taken_back, "Take the group decision back");
+    stack.wait_for(
+        "the group is not decided",
+        &format!("T.count({}) === 0", js_str(taken_back)),
+    );
+    stack.click(severity_back, "Take the severity back");
+    stack.wait_for_store("the severities went", "edits", |e| {
+        severities(e).len() == before
+    });
+    stack.wait_for(
+        "nothing is left to take back",
+        &format!("T.count({}) === 0", js_str(severity_back)),
+    );
+    assert_eq!(gate(), held, "the rows wait as before");
+    stack.assert_no_model_calls();
+}

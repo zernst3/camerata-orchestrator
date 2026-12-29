@@ -2193,9 +2193,13 @@ each row. Then:
   with **C** for example: the decision goes on top, the severity and its reason stay, and the form says
   so ("12 rows, their severity was set together: medium."). A decision on another group leaves these
   rows as they are, and so does every group decision for a row whose severity you set on the row itself.
-- To take both back, undo the decision first, then the severity. While the decision stands the severity
-  stays wherever a row would be critical or high again without it, because nobody decided the row like
-  that. The message names the rows.
+- **Take the severity back** stands in the group's pane for as long as the severity counts, beside what
+  was set ("12 rows had their severity set together: medium."). Every row then has the severity it had
+  before, except one you changed again since. To take back a decision you made on top as well, press
+  **Take the group decision back** first, then **Take the severity back**. While the decision stands the
+  severity stays wherever a row would be critical or high again without it, because the group was not
+  decided like that. The message names the rows. After the next inspection the severity is each row's
+  own: change it on the row then.
 - When a row changed since you opened the form (in another window, for example), nothing is written.
   The message names the row, the form shows it as it is now, and what you typed is still there.
 - As with a decision on a group, nothing is saved in the first third of a second after the rows came

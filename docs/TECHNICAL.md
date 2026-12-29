@@ -9944,12 +9944,21 @@ calls these two.
   `SiteRow::severity_set_on`, read by `batch_plan` and `place_plan`). A decision on any other node, and
   one over a severity set on the row itself, leaves the row alone. The sender names the severity it
   showed (`SeenMember::severity`): another one by now is 409 `members_changed`, and a sender that says
-  none leaves the row as it is.
+  none leaves the row as it is. The same answer meets every row the decision would write that is critical
+  or high now and was shown less severe, whatever its severity comes from (`raised_since_shown`): one that
+  was decided before is held in neither state, so its hold cannot tell.
+- **Only in its own inspection.** `Edit::group_node` is a number inside a rule that every inspection
+  gives anew. `ReviewedReport::with_group_severities` reads it only from edits made in the inspection
+  the report is of (`Edit::run_id`, which `set` stamps itself). After the next one the severity is
+  the row's own.
 - **Undo under a decision.** `group_severity::decided_since` works out the review without the edits
   that would go. A row that was decided with its group under them and would be critical or high again
   refuses the undo, of the group and of one row (409 `decided_since`). For a severity that goes another
   way (two requests at once, an edit gone stale) `overlay::raised::mark_decided_under_a_severity` marks
   the row as raised, so the group decision does not count for it and the gate asks again.
+- **The way back that stays.** `TreeNodeView::severity_together` names the last write on the node that
+  still counts on a row, and the pane shows it with **Take the severity back** (`SetTogether`). The Undo
+  bar lasts five seconds and stands for the last step only.
 - **The form.** `SeverityPlan` and `SeverityForm` (`crates/ui-core/src/tree/group_severity.rs`) work
   out the rows, the count sentence and the request; `crates/ui/src/cockpit/tree/group_severity.rs`
   draws and sends it. Rows that have the severity already are counted and not sent. An outlier that

@@ -26,6 +26,7 @@ fn node(id: &str, level: TreeLevel, parent: Option<&str>, label: &str) -> TreeNo
         summary_edit: None,
         why_business_edit: None,
         why_technical_edit: None,
+        severity_together: None,
     }
 }
 

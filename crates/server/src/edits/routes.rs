@@ -180,6 +180,7 @@ pub(super) fn overlay_with(
         &crate::conventions::rulings_ever_for_run(&state.decisions.standards(id), inspection),
         rules,
     )
+    .with_group_severities(inspection, edits)
     .with_engine_check(
         state
             .engine_check

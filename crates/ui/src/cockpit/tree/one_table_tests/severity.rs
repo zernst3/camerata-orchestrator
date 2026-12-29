@@ -6,7 +6,7 @@ use camerata_api_types::review_view::EditView;
 use camerata_ui_core::palette::PaletteAction;
 use camerata_ui_core::tree::keys::{TreeCommand, GROUP_EDIT_HINT};
 
-use super::super::group_severity::{GROUP_SEVERITY, SEVERITY_CHOICE, SEVERITY_OWN};
+use super::super::group_severity::{GROUP_SEVERITY, SEVERITY_BACK, SEVERITY_CHOICE, SEVERITY_OWN};
 use super::super::UNDO_CONTROL;
 use super::*;
 
@@ -277,9 +277,32 @@ async fn an_undo_that_is_refused_says_what_to_undo_first() {
     on.page.pump(50).await;
     on.page.click(PROMPT_COMMIT);
     on.page.pump(200).await;
-    let first = "Undo the decision on the group first, then the severity.";
+    let first = "Open the group: press Take the group decision back, then Take the severity back.";
     *on.writes.refuse.borrow_mut() = Some(first.to_string());
     on.page.click(UNDO_CONTROL);
     on.page.pump(200).await;
     assert!(on.toasts().contains(first), "{}", on.toasts());
+}
+
+/// The way back that stays: the group's pane says what was set on its rows together and takes it
+/// back with one press, long after the bar with the Undo has gone.
+#[tokio::test(flavor = "current_thread")]
+async fn the_pane_of_the_group_takes_its_severity_back() {
+    let (mut data, node, _) = group(false);
+    let view = data.tree.nodes.iter_mut().find(|n| n.id == node).unwrap();
+    view.severity_together = Some(camerata_api_types::review_view::SeverityTogetherView {
+        group: "group-edit-000007".into(),
+        severity: "medium".into(),
+        rows: 2,
+    });
+    let mut on = Page::over(data, Some(Door::Node { id: node })).await;
+    let said = "2 rows had their severity set together: medium.";
+    assert!(on.html().contains(said), "{}", on.html());
+    on.page.click(SEVERITY_BACK);
+    on.page.pump(200).await;
+    let log = on.written();
+    assert!(
+        matches!(&log[..], [Written::DiscardEditGroup(id)] if id == "group-edit-000007"),
+        "{log:?}"
+    );
 }

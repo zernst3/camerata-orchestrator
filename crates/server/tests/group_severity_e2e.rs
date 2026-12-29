@@ -366,6 +366,13 @@ async fn undo_severity(t: &Triaged, done: &Value) -> (StatusCode, Value) {
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
+/// What the pane of `node` says was set on its rows together.
+async fn together(t: &Triaged, node: &str) -> Value {
+    let tree = t.get("/review/tree").await;
+    let mut nodes = tree["nodes"].as_array().unwrap().iter();
+    nodes.find(|n| n["id"] == node).unwrap()["severity_together"].clone()
+}
+
 fn is_confirmed(row: &SiteRow) -> bool {
     let confirmed = camerata_api_types::decisions::DecisionState::Confirmed;
     row.decision.as_ref().is_some_and(|d| d.state == confirmed)
@@ -438,7 +445,8 @@ async fn a_group_set_to_medium_is_confirmed_on_top_and_ships_both() {
         words.contains("src/a.rs:4 is high, src/b.rs:4 is high again"),
         "{words}"
     );
-    assert!(words.contains("Undo the decision on the group first, then the severity."));
+    let what = "press Take the group decision back, then Take the severity back.";
+    assert!(words.contains(what), "{words}");
     let one = done["edits"][0]["id"].as_str().unwrap();
     let path = format!("/edits/{one}/discard");
     let (status, _) = t.bytes("POST", &path, Some(json!({}))).await;
@@ -450,9 +458,14 @@ async fn a_group_set_to_medium_is_confirmed_on_top_and_ships_both() {
     t.post(&format!("/decisions/{id}/revoke"), json!({})).await;
     let a = t.row_at("src/a.rs").await;
     assert!(a.decision.is_none() && a.severity == "medium", "{a:?}");
+    let still = together(&t, &group).await;
+    assert_eq!(still["group"], done["group"], "the group still offers it");
+    assert_eq!(still["severity"], "medium");
+    assert_eq!(still["rows"], 3, "one row got another one since");
     assert_eq!(undo_severity(&t, &done).await.0, StatusCode::OK);
     assert_eq!(severity_of(&t, "src/a.rs").await, "high");
     assert_eq!(t.gate().await.held.len(), 2, "a and b wait again");
+    assert!(together(&t, &group).await.is_null());
 }
 
 /// The severity was given on the Fix, so a decision on the Fix covers the rows, and one on its rule
@@ -568,4 +581,90 @@ async fn a_group_confirmed_before_its_severity_keeps_the_decision() {
     let a = t.row_at("src/a.rs").await;
     assert!(is_confirmed(&a) && a.severity == "high", "{a:?}");
     assert!(t.gate().await.held.is_empty());
+}
+
+/// A decided critical group shown as low: the severity is taken back in another window, for the
+/// group or for one row, and the group is decided from the screen that still shows it. Nothing is
+/// written, and the answer names the rows. Decided again on the rows as they are, it counts.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_group_is_not_decided_over_rows_that_were_shown_less_severe() {
+    for one_row in [false, true] {
+        let t = triaged(vec![
+            row(PLAIN_RULE, "src/a.rs", 4, "critical"),
+            row(PLAIN_RULE, "src/b.rs", 4, "critical"),
+        ]);
+        let [_, group] = groups_of(&t, "src/a.rs").await;
+        let (status, _) = confirm(&t, &group, members(&t.table().await)).await;
+        assert_eq!(status, StatusCode::OK);
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        let rows = seen(&t, &["src/a.rs", "src/b.rs"]).await;
+        let (_, done) = send(&t, &group, "low", rows).await;
+        let screen = members(&t.table().await);
+        if one_row {
+            let id = done["edits"][0]["id"].as_str().unwrap();
+            t.post(&format!("/edits/{id}/discard"), json!({})).await;
+        } else {
+            assert_eq!(undo_severity(&t, &done).await.0, StatusCode::OK);
+        }
+        let before = t.get("/decisions").await;
+        let rule_out = |seen: Vec<Value>| {
+            json!({ "scope": { "node": group }, "key": group, "state": "false_positive",
+                    "reason": "test code", "except": [], "seen_members": seen })
+        };
+        let body = Some(rule_out(screen));
+        let (status, said) = t.bytes("POST", "/decisions", body).await;
+        let said: Value = serde_json::from_slice(&said).unwrap();
+        assert_eq!(status, StatusCode::CONFLICT, "{said}");
+        assert_eq!(said["code"], "members_changed");
+        let words = said["message"].as_str().unwrap();
+        let path = done["edits"][0]["key"].as_str().unwrap();
+        let path = path.split('\0').nth(1).unwrap();
+        let named = format!("{path}:4 is critical now and was low");
+        assert!(words.contains(&named), "{words}");
+        assert_eq!(
+            words.matches("is critical now").count(),
+            2 - usize::from(one_row)
+        );
+        assert_eq!(t.get("/decisions").await, before, "nothing was written");
+
+        let now = members(&t.table().await);
+        t.post("/decisions", rule_out(now)).await;
+        assert!(!is_confirmed(&t.row_at(path).await));
+    }
+}
+
+/// The next inspection numbers its groups anew, so a severity set on group 0 of the last one was
+/// not set on group 0 of this one. The rows keep it as their own, and a decision leaves them alone.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_severity_counts_for_its_group_only_in_the_inspection_it_was_set_in() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "high"),
+        row(PLAIN_RULE, "src/b.rs", 4, "high"),
+        row(PLAIN_RULE, "src/c.rs", 4, "medium"),
+    ]);
+    let [_, group] = groups_of(&t, "src/a.rs").await;
+    let rows = seen(&t, &["src/a.rs", "src/b.rs"]).await;
+    // Whatever run the sender names: the group is one of the latest inspection.
+    let body =
+        json!({ "node": group, "severity": "low", "reason": WHY, "rows": rows, "run_id": "x" });
+    let done = t.post("/edits/group-severity", body).await;
+    assert_eq!(together(&t, &group).await["rows"], 2);
+    let set_on = t.row_at("src/a.rs").await.severity_set_on;
+    assert_eq!(set_on.as_deref(), Some(group.as_str()));
+
+    let store = t.state.inspections();
+    store.append(store.latest(&t.project_id).unwrap()).unwrap();
+    let a = t.row_at("src/a.rs").await;
+    assert_eq!(a.group_path[2], group, "another group with the same number");
+    assert_eq!(a.severity, "low", "the severity stays");
+    assert_eq!(a.severity_set_on, None);
+    assert!(together(&t, &group).await.is_null());
+    let (status, decided) = confirm(&t, &group, members(&t.table().await)).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    assert_eq!(decided["inherited_count"], 1, "{decided}");
+    assert!(t.row_at("src/a.rs").await.decision.is_none());
+    assert!(is_confirmed(&t.row_at("src/c.rs").await));
+    assert_eq!(undo_severity(&t, &done).await.0, StatusCode::OK);
 }

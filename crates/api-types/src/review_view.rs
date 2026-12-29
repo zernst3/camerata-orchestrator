@@ -897,6 +897,20 @@ pub struct TreeNodeView {
     /// The reviewer's edit of the technical reason, applied or stale.
     #[serde(default)]
     pub why_technical_edit: Option<EditView>,
+    /// The severity that was set on the rows of this node together, while it counts on some.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity_together: Option<SeverityTogetherView>,
+}
+
+/// One severity a person set on the rows of a group together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeverityTogetherView {
+    /// What takes it back ([`crate::edits::Edit::group`]).
+    pub group: String,
+    pub severity: String,
+    /// The rows whose severity it is now.
+    pub rows: usize,
 }
 
 /// `GET /api/projects/:id/review/tree`: nodes, counts and markers only; never sites (spec U1).

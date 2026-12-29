@@ -161,7 +161,8 @@ pub(crate) async fn set(
                 &severity,
                 &req.reason,
                 &req.by,
-                &req.run_id,
+                // The group is one of this inspection, whatever the sender's screen was about.
+                &latest.id,
             );
             drafts.push((draft, newest.map(str::to_string)));
         }
@@ -269,7 +270,8 @@ fn decided_since_words(rows: &[String]) -> String {
     let named = rows[..rows.len().min(NAMED)].join(", ");
     format!(
         "The severity stays: the group was decided after it was set. Without it {named}{more} \
-         again, and nobody decided that. Undo the decision on the group first, then the severity."
+         again, and the group was not decided like that. Open the group: press Take the group \
+         decision back, then Take the severity back."
     )
 }
 

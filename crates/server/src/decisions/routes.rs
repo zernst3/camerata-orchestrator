@@ -20,9 +20,9 @@ use axum::Json;
 use super::{
     decision_changed_words, disposition_state, rows_now_words, translate_draft, ApplyKeptReq,
     Decision, DecisionCtx, DecisionError, DecisionRecorded, DecisionState, DecisionStoreError,
-    DecisionsResp, DraftDisposition, KeptRow, MigrateDraftReq, MigrationOutcome, Moves,
-    NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, RowNow, Scope,
-    ALREADY_TAKEN_BACK_START, MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY,
+    DecisionsResp, DraftDisposition, MigrateDraftReq, MigrationOutcome, Moves, NewDecisionReq,
+    PostDecisionsReq, RevokeReq, RevokeResp, RowNow, Scope, ALREADY_TAKEN_BACK_START,
+    MEMBERS_CHANGED_FRAGMENT, MIGRATED_BY, MIGRATED_DATED_BY,
 };
 use crate::served_inspection::{served_name, writable, InspectionQuery};
 use crate::AppState;
@@ -645,6 +645,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             {
                 return refused;
             }
+            // A row can be more severe than it was on the sender's screen: a severity taken back
+            // in another window. What the decision would write is compared whatever it was held for.
+            if let Some(refused) =
+                raised_since_shown(reviewed, &shown, |key| written.contains(&key))
+            {
+                return refused;
+            }
             let moved_onto = || crate::kept_review::moved_onto(state, id, &latest.id, None);
             let written = linked_as_written(moved_onto, |moves| {
                 state
@@ -1051,7 +1058,8 @@ pub(crate) async fn apply_to_kept(
             allowed.retain(|k| own.contains(k.as_str()));
         }
     }
-    if let Some(refused) = raised_since_shown(reviewed, seen, &allowed) {
+    let shown = seen.iter().map(|s| (s.key.as_str(), s.severity.trim()));
+    if let Some(refused) = raised_since_shown(reviewed, &shown.collect(), |k| allowed.contains(k)) {
         return refused;
     }
     // One that waited was decided when the reviewer asked for it, not when it arrived.
@@ -1077,27 +1085,26 @@ pub(crate) async fn apply_to_kept(
     }
 }
 
-/// The refusal of an apply over a row that is critical or high now and was less severe on the screen
-/// the reviewer pressed it on ([`KeptRow::severity`]). A group decision is refused there too, because
-/// it names the holds. `allowed` are the rows the apply would change.
+/// The refusal of a decision over a row that is critical or high now and was less severe on the
+/// screen it was made on. `shown` is the severity each row had there (blank when the sender said
+/// none), `writes` says which rows the decision would change.
 fn raised_since_shown(
     reviewed: &crate::report_export::ReviewedReport,
-    seen: &[KeptRow],
-    allowed: &std::collections::HashSet<String>,
+    shown: &BTreeMap<&str, &str>,
+    writes: impl Fn(&str) -> bool,
 ) -> Option<Response> {
     use crate::severity_bounds::settle::{is_major, rank_of};
-    let shown: BTreeMap<&str, &str> = seen
-        .iter()
-        .filter(|s| !s.severity.trim().is_empty() && allowed.contains(&s.key))
-        .map(|s| (s.key.as_str(), s.severity.trim()))
-        .collect();
     let raised: Vec<String> = reviewed
         .report()
         .findings
         .iter()
         .filter_map(|f| {
-            let was = *shown.get(f.site_key.as_str())?;
+            let key = f.site_key.as_str();
+            let was = *shown.get(key).filter(|was| !was.is_empty())?;
             let now = f.severity.as_str();
+            if !writes(key) {
+                return None;
+            }
             (is_major(now) && rank_of(now) < rank_of(was)).then(|| severity_now(f, was))
         })
         .collect();

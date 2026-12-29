@@ -1,12 +1,13 @@
 //! One severity for a whole group: the form in the group's pane, and its write. What it covers and
 //! what it says is worked out in `camerata_ui_core::tree::group_severity`.
 
-use camerata_api_types::review_view::TreeNodeView;
+use camerata_api_types::review_view::{SeverityTogetherView, TreeNodeView};
 use camerata_ui::review_io::{read_all_sites, ReviewApi, ReviewWrites};
 use camerata_ui_core::tree::after_decision::GroupSent;
 use camerata_ui_core::tree::batch::{batch_blocked_reason, TreeUndo};
 use camerata_ui_core::tree::group_severity::{
-    saved_message, severities_for, severity_plan, SeverityForm, SeverityPlan, SeverityRow,
+    saved_message, set_together_sentence, severities_for, severity_plan, SeverityForm,
+    SeverityPlan, SeverityRow,
 };
 use camerata_ui_core::tree::state::TreeState;
 use camerata_ui_core::tree::{severity_badge, severity_label, thousands};
@@ -22,6 +23,8 @@ use crate::toast::ToastKind;
 pub(crate) const SEVERITY_CHOICE: &str = "group-severity-choice";
 pub(crate) const SEVERITY_OWN: &str = "group-severity-own";
 pub(crate) const GROUP_SEVERITY: &str = "group-severity";
+/// The `data-control` mark of the button that takes back what was set on the group.
+pub(crate) const SEVERITY_BACK: &str = "group-severity-back";
 
 /// What the reviewer asks for: the form, or a change in it. Its reason and its Save are the
 /// prompt's.
@@ -30,6 +33,33 @@ pub(crate) enum SeverityAsk {
     Open,
     Choose(String),
     WithOwn(bool),
+    /// Take back the severity of this write.
+    TakeBack(String),
+}
+
+/// What was set on the rows of the group together, with the way back. It stays for as long as the
+/// severity counts, unlike the Undo bar.
+#[component]
+pub(super) fn SetTogether(
+    set: Option<SeverityTogetherView>,
+    on_severity: Callback<SeverityAsk>,
+) -> Element {
+    let Some(set) = set else {
+        return rsx! {};
+    };
+    let group = set.group.clone();
+    rsx! {
+        p { class: "node-kept-own",
+            span { "{set_together_sentence(&set)}" }
+            button {
+                class: "btn-edit-sm",
+                "data-control": SEVERITY_BACK,
+                title: "Take this severity back: every row has the severity again that it had before. A row you changed since keeps yours.",
+                onclick: move |_| on_severity.call(SeverityAsk::TakeBack(group.clone())),
+                "Take the severity back"
+            }
+        }
+    }
 }
 
 /// The form in the group's pane; without a `form` its rows are still being read.
@@ -198,12 +228,50 @@ impl GroupSeverity {
         }) = open.as_mut()
         {
             match ask {
-                SeverityAsk::Open => {}
+                SeverityAsk::Open | SeverityAsk::TakeBack(_) => {}
                 SeverityAsk::Choose(severity) => form.severity = severity,
                 SeverityAsk::WithOwn(yes) => form.with_own = yes,
             }
             form.error = None;
         }
+    }
+
+    /// Take the severity of the write `group` back, from the group's pane.
+    pub fn take_back(&self, group: String) {
+        let this = self.clone();
+        self.writes.run(async move {
+            let writes = &this.writes;
+            match discard(&*this.api.writes, &group).await {
+                Ok(since) => {
+                    if writes.here() {
+                        if let Some(words) = since {
+                            writes.toast(ToastKind::Warning, words);
+                        }
+                        // A bar that offers the same undo has nothing left to take back.
+                        let mut undo = this.undo;
+                        let spent = undo.peek().clone();
+                        if let Some(mut bar) =
+                            spent.filter(|u| u.edit_group.as_deref() == Some(group.as_str()))
+                        {
+                            bar.spend();
+                            bar.mark_undone();
+                            undo.set(Some(bar));
+                        }
+                    }
+                    writes.changed();
+                }
+                Err(failure) if failure.unanswered => {
+                    let message = format!("{} {OUTCOME_UNKNOWN}", failure.message);
+                    writes.failed(TAKE_BACK, &message);
+                    writes.read_when_answered(&*this.api.reads).await;
+                }
+                Err(failure) => {
+                    writes.failed(TAKE_BACK, &failure.message);
+                    // Taken back in another window: the pane shows it as it is now.
+                    writes.changed();
+                }
+            }
+        });
     }
 
     /// Save what the form of `node` (called `place`) says.
@@ -287,6 +355,14 @@ pub(super) async fn take_back(
         let since = revoke_undo(writes, entry).await?;
         return Ok(camerata_api_types::decisions::decided_since_words(&since));
     };
+    discard(writes, group).await
+}
+
+/// What a message about the button names.
+const TAKE_BACK: &str = "Take the severity back";
+
+/// Take the edits of one write back. Answers which rows were changed again since.
+async fn discard(writes: &dyn ReviewWrites, group: &str) -> Result<Option<String>, UndoFailure> {
     match writes.discard_edit_group(group).await {
         Ok(done) if done.edited_since.is_empty() => Ok(None),
         Ok(done) => Ok(Some(format!(

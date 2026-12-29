@@ -62,7 +62,7 @@ use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
 use camerata_ui::review_source::ReviewSourceError;
-use group_severity::{GroupSeverity, GroupSeverityForm, SeverityAsk, GROUP_SEVERITY};
+use group_severity::{GroupSeverity, GroupSeverityForm, SetTogether, SeverityAsk, GROUP_SEVERITY};
 
 /// The DOM id of the tree's focusable region. Tabbing into it arms the keys.
 pub(crate) const TREE_REGION_ID: &str = "camerata-tree-region";
@@ -850,6 +850,7 @@ fn NodeSide(
                     }
                 }
             }
+            SetTogether { set: node.severity_together.clone(), on_severity }
             if let Some((decision_id, sentence)) = kept_here {
                 p { class: "node-kept-own",
                     span { "{sentence}" }
@@ -2678,6 +2679,10 @@ pub(crate) fn TreeHost(
     });
 
     let on_severity = use_callback(move |ask: SeverityAsk| {
+        if let SeverityAsk::TakeBack(group) = ask {
+            super::viewer::focus_element_in_place(TREE_REGION_ID);
+            return group_severity.take_back(group);
+        }
         if ask != SeverityAsk::Open {
             group_severity.change(ask);
             return;

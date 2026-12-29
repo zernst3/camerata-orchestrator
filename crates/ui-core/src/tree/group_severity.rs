@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::decisions::DecisionState;
 use camerata_api_types::edits::{EditField, GroupSeverityReq, SeveritySeen};
-use camerata_api_types::review_view::{HoldReason, SiteRow};
+use camerata_api_types::review_view::{HoldReason, SeverityTogetherView, SiteRow};
 
 use super::batch::covers_needing_decision;
 use super::views::ViewState;
@@ -288,6 +288,17 @@ impl SeverityRefusal {
             }
         }
     }
+}
+
+/// `12 rows had their severity set together: medium.`
+pub fn set_together_sentence(set: &SeverityTogetherView) -> String {
+    format!(
+        "{} {} had {} severity set together: {}.",
+        thousands(set.rows),
+        rows_word(set.rows),
+        if set.rows == 1 { "its" } else { "their" },
+        set.severity
+    )
 }
 
 /// The bar after it was saved: `3 rows set to medium.`

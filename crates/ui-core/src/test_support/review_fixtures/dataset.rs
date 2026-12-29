@@ -1705,6 +1705,7 @@ fn assemble(
                 summary_edit: None,
                 why_business_edit: None,
                 why_technical_edit: None,
+                severity_together: None,
                 why_business: None,
                 why_technical: None,
             });
