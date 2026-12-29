@@ -1891,6 +1891,8 @@ it waits at the spend limit, or why it failed. Nothing has to be loaded again fi
 home, and come back: the rules you ticked, the options you picked, your decisions, the review time
 and what you typed for the client package are there. A rule you added or removed on the **Rules**
 screen meanwhile is ticked or unticked here too.
+A summary you wrote yourself for the client package belongs to one inspection. The next one starts
+without it, and it is there again when you open the earlier inspection.
 
 **The table and half a reason stay too.** The search, the filters, the open groups, the row you were
 on and the scroll are as you left them. A reason you began to type is kept without asking: when you

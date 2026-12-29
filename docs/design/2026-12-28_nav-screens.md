@@ -46,7 +46,7 @@ Made without asking, each the careful way.
 - An earlier inspection lists the texts that were typed there and never stored, to copy.
 - A form with a **Save** of its own keeps what was typed and not saved: the list of excluded files, a rule of your own, a ruleset to import, the product brief, the operating principles, the project memory, the limits, the model bands, the L3 review and the stall thresholds. A ruleset that was refused stays in its field too; before, it was cleared.
 - The forms of Governed Development are not kept. That part is off in version one.
-- The texts typed for an export are kept for each project and opened inspection.
+- The project title and **Prepared by** typed for an export are kept for the project. An **Executive summary override** stays with the inspection it was written for: the next inspection starts without one, and the text is there again when the earlier inspection is opened. An export that meets a newer inspection goes without it and says so.
 - An undo in the code viewer closes its prompt and keeps the text.
 - The dialog for writing a convention into a repository and a prompt that still reads its rows ("Planning") are not kept.
 - An edit form of the side pane is kept with its table. Esc in it still cancels it, as before.

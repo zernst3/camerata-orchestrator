@@ -1340,6 +1340,9 @@ pub(in crate::cockpit) async fn poll_job(job: AuditJob, jobs: AuditJobs, run: Ru
                 }
                 match js.job.status.as_str() {
                     "done" => {
+                        if let Some(exports) = try_consume_context::<Exports>() {
+                            exports.new_report(&job.project);
+                        }
                         audit.set(js.job.report);
                         auditing.set(false);
                         job_progress.set(None);

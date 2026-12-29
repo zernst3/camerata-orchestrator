@@ -617,6 +617,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let folder = use_app_folder();
     let folder_complete = folder.clone();
     let (kept_restart, kept_complete) = (kept.clone(), kept.clone());
+    let above_restart = use_kept_above();
+    let above_complete = above_restart.clone();
     use_context_provider(|| review_now);
     use_context_provider(|| DeskOnScreen(desk));
     // `None` while the store is still being read: the Queue waits for it.
@@ -1861,6 +1863,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     onclick: move |_| {
                         if restart_arm() {
                             let (folder, kept_anew) = (folder.clone(), kept_restart.clone());
+                            let above = above_restart.clone();
                             let desk = desk.peek().clone();
                             spawn(async move {
                                 let project = match desk {
@@ -1875,6 +1878,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                     Ok(()) => {
                                         run.start_anew();
                                         kept_anew.start_anew();
+                                        above.start_anew(&project);
                                         onboard_scan.set(None);
                                     }
                                     Err(why) => crate::toast::push_toast(
@@ -1897,6 +1901,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                     onclick: move |_| {
                         let (saves, folder) = (saves_complete.clone(), folder_complete.clone());
                         let kept_done = kept_complete.clone();
+                        let above = above_complete.clone();
                         finishing.set(true);
                         complete_refusal.set(None);
                         spawn(async move {
@@ -1906,6 +1911,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");
                                     run.start_anew();
                                     kept_done.start_anew();
+                                    if let Some(project) = project_here.peek().as_deref() {
+                                        above.start_anew(project);
+                                    }
                                     onboard_scan.set(None);
                                     view.set(CockpitView::Stories);
                                 }

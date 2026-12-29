@@ -6,8 +6,9 @@ use serde_json::json;
 
 use super::inspection_screen_tests::Screen;
 use super::job_of_project_tests::{
-    go_to, scan, shows, started_in_p1, until, Camerata, REPORT, START, STOP,
+    go_to, scan, shows, start_in_p1, started_in_p1, until, Camerata, REPORT, START, STOP,
 };
+use super::SUMMARY_OVERRIDE;
 
 /// Another screen of the project, from which nothing of the inspection is drawn.
 async fn leave(screen: &mut Screen) {
@@ -215,4 +216,39 @@ async fn results_open_from_the_menu_although_a_folder_is_not_linked() {
         html.contains("audit-export-panel"),
         "the export is there: {html}"
     );
+}
+
+const SUMMARY: &str = "Three critical problems, all in the orders module.";
+
+/// A summary typed for an inspection is kept over another screen and is not offered for the next
+/// inspection, whether it was started from the results or set up anew.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_summary_is_not_offered_for_the_next_inspection() {
+    let own = Camerata::on("ours");
+    let server = own.serve().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = started_in_p1().await;
+    for set_up_anew in [false, true] {
+        own.end_the_job();
+        until(&mut screen, "the report", |html| shows(html, REPORT)).await;
+        assert!(!screen.html().contains(SUMMARY), "anew: {set_up_anew}");
+        screen.type_into(SUMMARY_OVERRIDE, SUMMARY);
+        screen.pump(100).await;
+        leave(&mut screen).await;
+        come_back(&mut screen).await;
+        until(&mut screen, "the summary", |html| html.contains(SUMMARY)).await;
+        if set_up_anew {
+            screen.click_control(super::rule_draft::CTRL_START_OVER);
+            screen.pump(100).await;
+            screen.click_control(super::rule_draft::CTRL_START_OVER);
+            until(&mut screen, "the empty page", |html| !html.contains(START)).await;
+            screen.click_control(super::onboard::CTRL_PROPOSE);
+            until(&mut screen, "the rules", |html| html.contains(START)).await;
+        }
+        start_in_p1(&mut screen).await;
+    }
+    own.end_the_job();
+    until(&mut screen, "the last report", |html| shows(html, REPORT)).await;
+    assert!(!screen.html().contains(SUMMARY), "{}", screen.html());
 }

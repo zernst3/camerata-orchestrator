@@ -82,6 +82,8 @@ impl ExportTexts {
 struct Held {
     states: RefCell<HashMap<Exported, ExportState>>,
     texts: RefCell<HashMap<Exported, ExportTexts>>,
+    /// The saved id of each project's latest inspection, as the server last named it.
+    latest: RefCell<HashMap<String, String>>,
     last_folder: OnceCell<Signal<Option<PathBuf>>>,
 }
 
@@ -108,6 +110,43 @@ impl Exports {
             .borrow_mut()
             .entry((project_id.to_string(), opened.map(str::to_string)))
             .or_insert_with(ExportTexts::of_the_app)
+    }
+
+    /// A new inspection of the project has its report: what was typed for the latest one was typed
+    /// for the one before.
+    pub fn new_report(&self, project_id: &str) {
+        let before = self.0.latest.borrow_mut().remove(project_id);
+        self.summary_stays_with(project_id, before.as_deref());
+    }
+
+    /// The server names `inspection` as the project's latest. `true` when that is another one than
+    /// before and a summary went with the one before.
+    pub fn latest_is(&self, project_id: &str, inspection: &str) -> bool {
+        let named = (project_id.to_string(), inspection.to_string());
+        let before = self.0.latest.borrow_mut().insert(named.0, named.1);
+        match before.filter(|before| before != inspection) {
+            Some(before) => self.summary_stays_with(project_id, Some(&before)),
+            None => false,
+        }
+    }
+
+    /// A summary says what one inspection found, so it is never offered for the next: it is there
+    /// when `before`, the one it was typed for, is opened. The title and the name are the
+    /// project's and stay for the next one as well.
+    fn summary_stays_with(&self, project_id: &str, before: Option<&str>) -> bool {
+        let latest = (project_id.to_string(), None);
+        let typed = self.0.texts.borrow().get(&latest).copied();
+        let Some(mut typed) = typed.filter(|typed| !typed.summary.peek().is_empty()) else {
+            return false;
+        };
+        if let Some(before) = before {
+            let mut its = self.texts(project_id, Some(before));
+            its.summary.set(typed.summary.peek().clone());
+            its.title.set(typed.title.peek().clone());
+            its.prepared_by.set(typed.prepared_by.peek().clone());
+        }
+        typed.summary.set(String::new());
+        true
     }
 
     /// The folder the last package was saved in.
@@ -149,8 +188,14 @@ pub(super) async fn saved_id(project_id: &str, opened: Option<String>) -> Option
 }
 
 /// [`saved_id`] for as long as the panel is on the screen, asked again when another inspection
-/// takes the place of the one it shows. `None` until the server has answered.
-pub(super) fn use_saved_id(project_id: &str, opened: Option<String>) -> Signal<Option<String>> {
+/// takes the place of the one it shows. `None` until the server has answered. `exports` hears which
+/// one is the latest.
+pub(super) fn use_saved_id(
+    exports: &Exports,
+    project_id: &str,
+    opened: Option<String>,
+) -> Signal<Option<String>> {
+    let exports = exports.clone();
     let on_screen = try_use_context::<InspectionSignal>();
     let mut known = use_signal(|| opened.clone());
     let mut asked = use_hook(|| CopyValue::new(0u32));
@@ -167,9 +212,17 @@ pub(super) fn use_saved_id(project_id: &str, opened: Option<String>) -> Signal<O
             if *known.peek() != opened {
                 known.set(opened.clone());
             }
+            let exports = exports.clone();
             spawn(async move {
+                let is_latest = opened.is_none();
                 let id = saved_id(&project_id, opened).await;
-                if *asked.peek() == this_one && *known.peek() != id {
+                if *asked.peek() != this_one {
+                    return;
+                }
+                if let (true, Some(id)) = (is_latest, &id) {
+                    exports.latest_is(&project_id, id);
+                }
+                if *known.peek() != id {
                     known.set(id);
                 }
             });

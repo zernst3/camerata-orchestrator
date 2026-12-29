@@ -194,6 +194,11 @@ pub const PROJECT_NOT_OPEN: &str =
 /// The short message of a refused export. The whole answer stands under the button.
 pub const REFUSED_TOAST: &str = "The export was refused. The reasons are under the export button.";
 
+/// Another inspection was saved while the panel stood there: its package gets no summary that was
+/// written for the one before.
+pub const SUMMARY_STAYED: &str = "A newer inspection was saved meanwhile. The summary you wrote \
+     stays with the earlier one, and this package has the automatic summary.";
+
 /// The heading above the server's answer to a refused export.
 pub const REFUSED_HEAD: &str = "The last export was refused:";
 

@@ -16,7 +16,10 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::package_place::SAVE_HERE;
-use super::{AuditReportExportPanel, Exports, InspectionSignal, EXPORT_CONTROL};
+use super::{
+    AuditReportExportPanel, Exports, InspectionSignal, EXPORT_CONTROL, PREPARED_BY,
+    SUMMARY_OVERRIDE,
+};
 use crate::click_harness::{dialog, Mounted};
 use crate::cockpit::review_shell::OpenInspection;
 use crate::cockpit::tree::ShellRefresh;
@@ -376,4 +379,64 @@ async fn a_package_that_waits_for_its_place_is_told_and_asked_about_later() {
     assert!(!html.contains("package-in-repository"), "{html}");
     let written = std::fs::read(&place).expect("the package");
     assert_eq!(written, b"PK the package");
+}
+
+const SUMMARY: &str = "Three critical problems, all in the orders module.";
+const NAME: &str = "Example Reviewer";
+
+/// The app with a summary and a name typed for the package of the latest inspection.
+async fn typed(server: &MockServer) -> (camerata_test_env::EnvGuard, Mounted) {
+    let env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(app);
+    page.until("the export button", |h| h.contains(EXPORT_CONTROL))
+        .await;
+    page.pump(200).await;
+    page.type_text(SUMMARY_OVERRIDE, SUMMARY);
+    page.type_text(PREPARED_BY, NAME);
+    page.pump(50).await;
+    (env, page)
+}
+
+/// Another screen keeps a summary, a newer inspection does not get it, and it is still there when
+/// the inspection it was written for is opened. Who prepared the package stays.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_summary_stays_with_the_inspection_it_was_written_for() {
+    let (server, server_side) = Exporting::server(Duration::ZERO).await;
+    let (_env, mut page) = typed(&server).await;
+    show(&mut page, false);
+    page.until("the other screen", |h| h.contains("Another screen"))
+        .await;
+    show(&mut page, true);
+    page.until("the summary again", |h| h.contains(SUMMARY))
+        .await;
+
+    let html = inspect_again(&mut page, &server_side).await;
+    assert!(!html.contains(SUMMARY), "not of this one: {html}");
+    assert!(html.contains(NAME), "{html}");
+    open(&mut page, Some("insp-1")).await;
+    page.until("the summary", |h| h.contains(SUMMARY)).await;
+    open(&mut page, None).await;
+    assert!(!page.html().contains(SUMMARY), "{}", page.html());
+}
+
+/// A newer inspection was saved while the panel stood there with the summary of the one before:
+/// the package that is asked for now is of the newer one, and goes without it.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_package_of_a_newer_inspection_goes_without_the_summary() {
+    let (server, server_side) = Exporting::server(Duration::ZERO).await;
+    let (_env, mut page) = typed(&server).await;
+    server_side.inspect_again();
+    page.click(EXPORT_CONTROL);
+    page.until("why it went without", |h| {
+        h.contains(camerata_ui_core::export_panel::SUMMARY_STAYED)
+    })
+    .await;
+    page.until("the answer", |h| h.contains(REFUSAL)).await;
+    let requests = server.received_requests().await.unwrap_or_default();
+    let export = requests.iter().find(|r| r.method.as_str() == "POST");
+    let sent = String::from_utf8_lossy(&export.expect("the export").body).into_owned();
+    assert!(!sent.contains(SUMMARY), "{sent}");
+    assert!(sent.contains(NAME), "{sent}");
 }

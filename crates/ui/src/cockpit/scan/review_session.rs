@@ -72,7 +72,7 @@ kept_signals! {
         last_saved: Option<String> = None,
         save_error: Option<String> = None,
         /// The saves that were started: the first goes on until the newest draft is saved.
-        saving: Vec<Task> = Vec::new(),
+        saving: Vec<(u32, Task)> = Vec::new(),
 
         /// The decisions on the screen, and how the store last answered.
         decided: HashMap<String, Disposition> = HashMap::new(),
@@ -209,7 +209,7 @@ impl ReviewSession {
 
     fn start_again(&self) {
         // A save that waits holds the draft that was just thrown away.
-        for save in self.now.saving.peek().iter() {
+        for (_, save) in self.now.saving.peek().iter() {
             save.cancel();
         }
         self.saves.replace(Default::default());
@@ -233,9 +233,15 @@ impl ReviewSession {
 
     /// Run `save` to its end whichever screen shows by then, unless the project starts anew.
     pub(super) fn save_with(&self, save: impl std::future::Future<Output = ()> + 'static) {
-        let task = Runtime::current().in_scope(self.scope, || dioxus::prelude::spawn(save));
         let mut saving = self.now.saving;
-        saving.write().push(task);
+        let nth = saving.peek().last().map_or(0, |(last, _)| last + 1);
+        let task = Runtime::current().in_scope(self.scope, || {
+            dioxus::prelude::spawn(async move {
+                save.await;
+                saving.write().retain(|(other, _)| *other != nth);
+            })
+        });
+        saving.write().push((nth, task));
     }
 
     pub(super) fn view_control(&self) -> ViewControl {

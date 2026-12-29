@@ -270,6 +270,7 @@ pub(super) fn cockpit() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(CockpitScreen::InProject));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    use_context_provider(super::Exports::default);
     crate::cockpit::project_menu::tests::provide_for_settings();
     rsx! { CockpitShell {} }
 }
@@ -310,27 +311,37 @@ pub(super) async fn inspection_screen() -> Screen {
 /// The Inspection screen of `p1`, with the pre-flight open.
 async fn pre_flight_of_p1() -> Screen {
     let mut screen = inspection_screen().await;
-    until(&mut screen, "the rules of p1", |html| html.contains(START)).await;
+    open_the_pre_flight(&mut screen).await;
+    screen
+}
+
+async fn open_the_pre_flight(screen: &mut Screen) {
+    until(screen, "the rules of p1", |html| html.contains(START)).await;
     screen.pump(300).await;
     screen.type_into("inspection-spend-limit", "50");
     screen.pump(200).await;
     screen.click_tour("run-inspection");
-    until(&mut screen, "the pre-flight", |html| {
+    until(screen, "the pre-flight", |html| {
         html.contains("Projected cost")
     })
     .await;
-    screen
 }
 
 /// The Inspection screen of `p1`, with an inspection started and running.
 pub(super) async fn started_in_p1() -> Screen {
-    let mut screen = pre_flight_of_p1().await;
+    let mut screen = inspection_screen().await;
+    start_in_p1(&mut screen).await;
+    screen
+}
+
+/// Start an inspection from the results of `p1`.
+pub(super) async fn start_in_p1(screen: &mut Screen) {
+    open_the_pre_flight(screen).await;
     screen.click("preflight-start");
-    until(&mut screen, "the run", |html| {
+    until(screen, "the run", |html| {
         html.contains(STOP) && html.contains("2/7 passes")
     })
     .await;
-    screen
 }
 
 /// Open `project` from the Rules screen and go to its Inspection screen.

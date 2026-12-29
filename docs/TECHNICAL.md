@@ -10427,8 +10427,13 @@ made. When the store cannot be read, nothing is exported and the panel says so
 (`export_panel::DECISIONS_NOT_READ`). A request that arrives in the moment between that read and the
 package is still in it: the server cannot know that it was taken back.
 
-What was typed for the package is kept with `Exports` in `CockpitShell`, by project and by the
-inspection it was typed for (`Exports::texts`).
+What was typed for the package is kept with `Exports` in `CockpitShell`, by project and, for an
+opened inspection, by its id (`Exports::texts`). The texts of the latest inspection stand under the
+project alone, because its id is known only a moment after the panel is up. A summary says what one
+inspection found, so it goes to the id of the inspection it was written for as soon as there is a
+newer one: when a followed run brings its report (`Exports::new_report`), and when the server names
+another latest inspection to the panel or to an export (`Exports::latest_is`). The project title and
+the name stay for the next inspection.
 
 Under **Saved inspections** no results are on the screen, so the panel takes the project's desk from
 `DecisionDesks` and does the same (`DecisionDesks::off_screen` in `cockpit/scan/decision_desk.rs`).

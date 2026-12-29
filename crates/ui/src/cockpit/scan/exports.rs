@@ -443,6 +443,8 @@ const EXPORT_WAITS: std::time::Duration = if cfg!(test) {
 pub(in crate::cockpit) const EXPORT_CONTROL: &str = "export-package";
 /// The mark of the field for who prepared the package.
 pub(in crate::cockpit) const PREPARED_BY: &str = "export-prepared-by";
+/// The mark of the field for a summary of one's own.
+pub(in crate::cockpit) const SUMMARY_OVERRIDE: &str = "export-summary";
 
 /// The product-export panel: client-editable report framing (all optional) + a single export
 /// button. The export reads the decisions stored for the project and the release gate refuses it
@@ -472,7 +474,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     // The app holds what an export says, by the inspection's own id: the export goes on when this
     // panel goes, and says nothing under another inspection (#1715).
     let exports = use_hook(|| try_consume_context::<Exports>().unwrap_or_default());
-    let mut saved_id = use_saved_id(&project_id, opened.clone());
+    let mut saved_id = use_saved_id(&exports, &project_id, opened.clone());
     let state = exports.of(&project_id, saved_id().as_deref());
     let ExportState {
         running,
@@ -509,8 +511,21 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
         let panel = std::rc::Rc::downgrade(&on_screen);
         // Not a task of the panel: one of those would end with it, and the export with the task.
         dioxus::core::spawn_forever(async move {
-            // Asked now: the latest inspection may be another one than when the panel was drawn.
+            // Asked now: the latest inspection may be another one than when the panel was drawn. The
+            // summary was not written for that one.
+            let is_latest = opened.is_none();
             let inspection = super::running_export::saved_id(&pid, opened).await;
+            let so = match &inspection {
+                Some(id) if is_latest && exports.latest_is(&pid, id) => {
+                    crate::toast::push_toast(
+                        toasts,
+                        crate::toast::ToastKind::Info,
+                        camerata_ui_core::export_panel::SUMMARY_STAYED,
+                    );
+                    String::new()
+                }
+                _ => so,
+            };
             if let Ok(mut saved_id) = saved_id.try_write() {
                 saved_id.clone_from(&inspection);
             }
@@ -682,6 +697,8 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 div { class: "audit-model-row",
                     label { class: "audit-model-label", "Executive summary override" }
                     textarea {
+                        id: SUMMARY_OVERRIDE,
+                        "data-control": SUMMARY_OVERRIDE,
                         class: "audit-export-summary",
                         rows: "8",
                         placeholder: "Optional — leave blank for the auto-generated summary. A multi-sentence narrative that replaces the report's executive summary section verbatim.",
