@@ -38,7 +38,7 @@ fn at(path: &str, line: usize) -> Value {
 }
 
 /// A statement on a place of the made-up rule, with an accepted way as its proof.
-fn correct(path: &str, line: usize, reason: &str) -> Value {
+pub(super) fn correct(path: &str, line: usize, reason: &str) -> Value {
     json!({"path": path, "line": line, "reason": reason, "way": "exception"})
 }
 
@@ -49,7 +49,7 @@ fn quoting(path: &str, text: &str, line: usize, reason: &str) -> Value {
 }
 
 /// The rows of `rule` with their lines, whoever wrote them.
-fn rows_of<'a>(r: &'a FinderResult, rule: &str) -> Vec<&'a Finding> {
+pub(super) fn rows_of<'a>(r: &'a FinderResult, rule: &str) -> Vec<&'a Finding> {
     r.0.iter().filter(|f| f.rule_id == rule).collect()
 }
 
@@ -205,7 +205,7 @@ async fn four_rooms_and_an_export_in_batches_are_no_finding() {
     assert!(rows.iter().all(|f| f.line != rooms), "{rows:?}");
 }
 
-const RULE: &str = "ACME-ROWS-1";
+pub(super) const RULE: &str = "ACME-ROWS-1";
 
 fn way(id: &str, violates: bool, text: &str) -> RuleOption {
     RuleOption {
@@ -223,7 +223,7 @@ fn way(id: &str, violates: bool, text: &str) -> RuleOption {
 }
 
 /// A made-up rule with a right way, an exception and a way that is always wrong.
-fn made_up(security: bool, wrong: &str) -> RuleSet {
+pub(super) fn made_up(security: bool, wrong: &str) -> RuleSet {
     let mut set = RuleSet::default();
     let mut r = camerata_rules::bare_rule(RULE, "universal");
     r.options = vec![
@@ -238,8 +238,8 @@ fn made_up(security: bool, wrong: &str) -> RuleSet {
     set
 }
 
-const WRONG: &str = "It is high when a sum is wrong and medium otherwise.";
-const FILE: &str = "src/a.rs";
+pub(super) const WRONG: &str = "It is high when a sum is wrong and medium otherwise.";
+pub(super) const FILE: &str = "src/a.rs";
 
 /// Inspect a file of 40 lines, where the lines of `ways` use the right way,
 /// the exception and the wrong way.
@@ -262,12 +262,30 @@ async fn inspect_counted(
     said: Value,
     problems: &[(usize, usize, &str)],
 ) -> FinderResult {
+    let numbers = [ways[0].len(), ways[1].len(), count];
+    inspect_ways(corpus, ways, Some(numbers), said, problems).await
+}
+
+/// [`inspect_counted`] with a number for each way, or with an answer that names no way at all.
+pub(super) async fn inspect_ways(
+    corpus: &RuleSet,
+    ways: [&[usize]; 3],
+    numbers: Option<[usize; 3]>,
+    said: Value,
+    problems: &[(usize, usize, &str)],
+) -> FinderResult {
+    let [right, exception, wrong] = numbers.unwrap_or_default();
     let places = |lines: &[usize]| lines.iter().map(|l| at(FILE, *l)).collect::<Vec<_>>();
     let options = json!([
-        {"id": "right", "count": ways[0].len(), "places": places(ways[0])},
-        {"id": "exception", "count": ways[1].len(), "places": places(ways[1])},
-        {"id": "wrong", "count": count, "places": places(ways[2]), "correct_here": said}
+        {"id": "right", "count": right, "places": places(ways[0])},
+        {"id": "exception", "count": exception, "places": places(ways[1])},
+        {"id": "wrong", "count": wrong, "places": places(ways[2]), "correct_here": said}
     ]);
+    let options = if numbers.is_some() {
+        options
+    } else {
+        json!([])
+    };
     let files = [(FILE.to_string(), rust_file(40))];
     let text = |line: usize| files[0].1.lines().nth(line - 1).unwrap().to_string();
     let numbered = || (1u32..).zip(problems);
@@ -298,7 +316,7 @@ async fn inspect_counted(
     .await
 }
 
-fn held_lines(r: &FinderResult) -> Vec<usize> {
+pub(super) fn held_lines(r: &FinderResult) -> Vec<usize> {
     let held: Vec<&Finding> = r.0.iter().filter(|f| is_held_row(f)).collect();
     lines(&held)
 }
@@ -830,7 +848,7 @@ async fn only_the_places_that_are_called_correct_go() {
 }
 
 /// Whether a row only tells which way the app does it.
-fn is_note(kind: &FindingKind) -> bool {
+pub(super) fn is_note(kind: &FindingKind) -> bool {
     matches!(
         kind,
         FindingKind::NoConvention(_) | FindingKind::ConventionObserved(_)

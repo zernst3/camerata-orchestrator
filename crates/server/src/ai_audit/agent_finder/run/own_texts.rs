@@ -148,6 +148,15 @@ pub(super) fn write_on_held(held: &mut Finding, own: &PlaceText, texts: &mut Own
     if said.is_empty() {
         return;
     }
+    // The words of one entry never lower the row below what another entry gives alone.
+    let mut alone = Vec::new();
+    if !own.beside.is_empty() {
+        for one in own.one_by_one() {
+            let mut row = held.clone();
+            write_on_held(&mut row, &one, &mut OwnTexts::default());
+            alone.push((row.detail, row.snippet));
+        }
+    }
     let (without, snippet) = (held.detail.clone(), held.snippet.clone());
     let said = reply::lead_text(&said.join(" "));
     held.detail = format!("{without} The reviewer wrote about it: {said}");
@@ -157,6 +166,9 @@ pub(super) fn write_on_held(held: &mut Finding, own: &PlaceText, texts: &mut Own
         held.snippet = format!("{snippet}: {title}");
     }
     texts.hold_up(held, without, snippet);
+    for (detail, snippet) in alone {
+        texts.hold_up(held, detail, snippet);
+    }
 }
 
 /// The finding `place` would be if it were a problem of its own: its text and its rating go the
