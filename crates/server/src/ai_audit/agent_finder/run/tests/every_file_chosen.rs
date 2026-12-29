@@ -172,8 +172,10 @@ const FIRST_LIMITS: &str =
 
 /// Everything the three calls are given, without and with the names of files no room shows. The
 /// values were taken on the state this work was joined with (1b01cc3aa), which has no run over
-/// chosen files.
-const GIVEN: [&str; 2] = ["74acd40642810310", "4f8465895edeeff4"];
+/// chosen files. Since then one thing changed on purpose: the checklist says what to do with a
+/// place under an option that is always wrong. Without that passage the values are the old ones,
+/// 74acd40642810310 and 4f8465895edeeff4.
+const GIVEN: [&str; 2] = ["07f2a0f9bfee520b", "0d1e3b40f6517c40"];
 
 fn digest(text: &str) -> String {
     use sha2::{Digest, Sha256};
