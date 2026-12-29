@@ -31,6 +31,25 @@ const REVIEW_OPEN_ID: &str = "review-open";
 /// The `data-control` mark of the **Retry** that reads the decision store again.
 pub(in crate::cockpit) const DECISIONS_RETRY_CONTROL: &str = "decisions-retry";
 
+/// Waits for the decisions that are on their way, and says for which project and whether the server
+/// has every one: only then may the saved draft be thrown away.
+async fn decisions_are_stored(
+    desk: Option<DecisionDesk>,
+    given: Option<String>,
+    folder: &AppFolder,
+    writes: &crate::cockpit::tree::WritesOut,
+    shown: Signal<std::collections::HashMap<String, Disposition>>,
+) -> (String, bool) {
+    let project = match &desk {
+        Some(desk) => desk.project_id().await,
+        None => project_of(given, folder).await.unwrap_or_default(),
+    };
+    // A decision of the table is in the queue only when it got no answer.
+    let over = writes.over(&project, super::exports::WRITES_WAIT).await;
+    let stored = over && !desk.is_some_and(|desk| desk.holds_alone(shown));
+    (project, stored)
+}
+
 /// Renders one brownfield scan's results: the audit summary, the findings table,
 /// and the proposed-rules table. Keyed by the parent so a new scan remounts the
 /// chorale tables with fresh rows.
@@ -662,7 +681,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         try_consume_context::<crate::cockpit::tree::WritesOut>()
             .unwrap_or_else(|| provide_context(crate::cockpit::tree::WritesOut::default()))
     });
-    // **Set up a new inspection** throws the draft away: not while only the draft has a decision.
+    let writes_complete = writes_out.clone();
+    // **Set up a new inspection** and **Complete onboarding** throw the draft away: not while only
+    // the draft has a decision.
     let anew_waits = use_memo(move || {
         let _ = (waiting_changed(), bridge_tick(), sync_errors.read().len());
         desk.read()
@@ -1896,17 +1917,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             let desk = desk.peek().clone();
                             let writes = writes_out.clone();
                             spawn(async move {
-                                let project = match &desk {
-                                    Some(desk) => desk.project_id().await,
-                                    None => {
-                                        let given = project_here.peek().clone();
-                                        project_of(given, &app_folder()).await.unwrap_or_default()
-                                    }
-                                };
+                                let given = project_here.peek().clone();
+                                let (project, stored) =
+                                    decisions_are_stored(desk, given, &folder, &writes, dispositions).await;
                                 restart_arm.set(false);
-                                // A decision of the table is in the queue only when it got no answer.
-                                let stored = writes.over(&project, super::exports::WRITES_WAIT).await;
-                                if !stored || desk.is_some_and(|desk| desk.holds_alone(dispositions)) {
+                                if !stored {
                                     crate::toast::push_toast(
                                         toasts,
                                         crate::toast::ToastKind::Error,
@@ -1937,14 +1952,25 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                 button {
                     class: "btn-run",
                     "data-control": CTRL_COMPLETE,
-                    disabled: finishing(),
+                    disabled: finishing() || anew_waits(),
                     onclick: move |_| {
                         let (saves, folder) = (saves_complete.clone(), folder_complete.clone());
                         let kept_done = kept_complete.clone();
                         let above = above_complete.clone();
+                        let (desk, writes) = (desk.peek().clone(), writes_complete.clone());
                         finishing.set(true);
                         complete_refusal.set(None);
                         spawn(async move {
+                            let given = project_here.peek().clone();
+                            if !decisions_are_stored(desk, given, &folder, &writes, dispositions).await.1 {
+                                crate::toast::push_toast(
+                                    toasts,
+                                    crate::toast::ToastKind::Error,
+                                    project_inspection::ANEW_WAITS,
+                                );
+                                finishing.set(false);
+                                return;
+                            }
                             draft_is_saved(&saves, finish_waits).await;
                             match complete_onboarding(&folder).await {
                                 Ok(()) => {

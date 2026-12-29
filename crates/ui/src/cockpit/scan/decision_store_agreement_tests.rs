@@ -96,6 +96,8 @@ struct Held {
     /// The draft the screen saved last, and how often the draft was thrown away.
     saved: Value,
     thrown_away: usize,
+    /// How often onboarding was completed, which throws the draft away too.
+    completed: usize,
     /// The row an export's evidence check holds, and whether an export has found it.
     evidence_gone_at: Option<usize>,
     hold_found: bool,
@@ -175,6 +177,7 @@ impl Server {
         let app = Router::new()
             .route("/api/onboard/draft", get(draft).post(save_draft))
             .route("/api/onboard/draft/clear", post(throw_away))
+            .route("/api/onboard/complete", post(complete))
             .route("/api/projects", get(projects))
             .route("/api/projects/active", get(active).post(opened))
             .route("/api/projects/:id/decisions", post(decide).get(decisions))
@@ -506,6 +509,11 @@ async fn save_draft(State(server): State<Server>, Json(draft): Json<Value>) -> &
 async fn throw_away(State(server): State<Server>) -> &'static str {
     server.with(|held| held.thrown_away += 1);
     "{}"
+}
+
+async fn complete(State(server): State<Server>) -> &'static str {
+    server.with(|held| held.completed += 1);
+    r#"{"ok":true}"#
 }
 
 async fn active(State(server): State<Server>) -> Answer {

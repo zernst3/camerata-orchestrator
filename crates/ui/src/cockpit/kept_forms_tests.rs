@@ -257,3 +257,43 @@ async fn an_import_empties_its_field_only_of_what_it_took() {
         assert!(!holds(&page, "the first one"), "{}", page.html());
     }
 }
+
+/// How far two colours (`#rrggbb`) are apart, as WCAG counts it: 1 to 21.
+fn contrast(a: &str, b: &str) -> f64 {
+    let light = |hex: &str| -> f64 {
+        [(1, 0.2126), (3, 0.7152), (5, 0.0722)]
+            .iter()
+            .map(|(at, share)| {
+                let c = u8::from_str_radix(&hex[*at..at + 2], 16).expect("a colour");
+                let c = f64::from(c) / 255.0;
+                let c = if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                };
+                c * share
+            })
+            .sum()
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The value of `name` after `start` in the stylesheet.
+fn css(start: &str, name: &str) -> &'static str {
+    let css = crate::style::GLOBAL_CSS;
+    let block = &css[css.find(start).expect(start)..];
+    let block = &block[..block.find('}').expect("its end")];
+    let at = block.find(name).expect(name) + name.len();
+    block[at..].trim_start_matches([':', ' ']).get(..7).unwrap()
+}
+
+/// Review 3: these lines were dark red on a nearly black page, which is hard to read.
+#[test]
+fn the_lines_that_something_is_not_saved_can_be_read() {
+    assert!((contrast("#ffffff", "#000000") - 21.0).abs() < 0.01);
+    for line in ["\n.form-not-saved {", "\n.onboard-save-error {"] {
+        let ratio = contrast(css(line, " color"), css(":root", "--paper"));
+        assert!(ratio >= 4.5, "{line}: {ratio:.1} to 1");
+    }
+}

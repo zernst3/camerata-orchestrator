@@ -2690,7 +2690,7 @@ html, body {
   margin: 12px 0 4px;
 }
 .onboard-actionbar-spacer { flex: 1 1 auto; }
-.form-not-saved { font-size: 12px; font-weight: 600; color: #b42318; margin-left: 10px; }
+.form-not-saved { font-size: 12px; font-weight: 600; color: #f87171; margin-left: 10px; }
 .onboard-anew-hint { font-size: 11.5px; color: var(--ink-soft); }
 /* Drop btn-run's standalone bottom margin so "Complete onboarding" lines up with "Set up a new inspection". */
 .onboard-actionbar .btn-run { margin-bottom: 0; }
@@ -2698,7 +2698,7 @@ html, body {
   font-size: 12px; font-weight: 600; color: #2f8f5b;
 }
 .onboard-save-error {
-  font-size: 12px; font-weight: 600; color: #b42318;
+  font-size: 12px; font-weight: 600; color: #f87171;
 }
 .onboard-option-conflicts {
   margin: 4px 0 12px; padding: 10px 12px; border: 1px solid #b42318; border-radius: 9px;
