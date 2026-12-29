@@ -10,7 +10,8 @@ use super::form::{
     Comparison, Ends, Kind, Missing, Near, Need, NotCompared, NotRead, OtherName, Read, Set,
     SettingName, Why,
 };
-use super::names::near;
+use super::mentions::is_for_a_try;
+use super::names::{is_plural, near};
 use crate::client_server::server::packages::within;
 use crate::client_server::Place;
 use crate::extract::resolver::directory_of;
@@ -117,6 +118,8 @@ struct Look<'e> {
     files_whole: bool,
     /// The names of the example files, each for its own package.
     examples: BTreeSet<(&'e str, &'e SettingName)>,
+    /// Which file names what.
+    named_in: BTreeSet<(&'e str, &'e SettingName)>,
     set_by_code: BTreeSet<&'e SettingName>,
     /// What a compose file, `fly.toml` or a `Dockerfile` gives the app of a package.
     deployed: BTreeSet<(&'e str, &'e SettingName)>,
@@ -228,6 +231,11 @@ impl<'e> Look<'e> {
             ends,
             files_whole,
             on_page: of(Kind::Page).map(|s| &s.name).collect(),
+            named_in: ends
+                .sets
+                .iter()
+                .map(|s| (s.place.file.as_str(), &s.name))
+                .collect(),
             set_by_code: of(Kind::Code).map(|s| &s.name).collect(),
             deployed: of(Kind::Deployment)
                 .map(|s| (s.unit.as_str(), &s.name))
@@ -248,7 +256,11 @@ impl<'e> Look<'e> {
 
     fn judge(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
         if self.examples.contains(&(unit, name)) {
-            return Outcome::Agree;
+            return match self.beside(unit, name) {
+                Some((Near::Slip, set)) => Outcome::Other(Near::Slip, set),
+                Some((_, set)) => Outcome::Not(Why::SetElsewhere, Some(set)),
+                None => Outcome::Agree,
+            };
         }
         if is_given(reads) {
             return Outcome::Given;
@@ -259,7 +271,15 @@ impl<'e> Look<'e> {
         let need = need.unwrap_or(Need::CanDoWithout);
         // A setting the code can do without may well have a sister in the example.
         let partner = self.partner(unit, name);
-        let partner = partner.filter(|(n, _, _)| *n != Near::SameEnds || need >= Need::Needed);
+        let partner = match partner {
+            Some((Near::SameEnds, set, is_only)) if need < Need::Needed => {
+                if is_only && !by_code && !is_deployed {
+                    return Outcome::Not(Why::SimilarName, Some(set));
+                }
+                None
+            }
+            partner => partner,
+        };
         let Some((near, set, is_only)) = partner else {
             return if by_code || is_deployed {
                 Outcome::Agree
@@ -273,7 +293,7 @@ impl<'e> Look<'e> {
             // Whatever else sets the right name, the example has a mistake in it, and no part that is
             // not read asks for that one.
             None
-        } else if by_code || self.ends.valued.contains(name) {
+        } else if self.has_value(name) && !is_plural(name.as_str(), set.name.as_str()) {
             Some(Why::SetElsewhere)
         } else if !self.files_whole {
             Some(Why::ListCutOff)
@@ -286,6 +306,35 @@ impl<'e> Look<'e> {
             Some(why) => Outcome::Not(why, Some(set)),
             None => Outcome::Other(near, set),
         }
+    }
+
+    /// The name like `name` in a second file of the package that doesn't name `name` itself, while
+    /// another file has it right. Only one letter is enough on a page or in a compose file, which
+    /// name settings of others too.
+    fn beside(&self, unit: &str, name: &SettingName) -> Option<(Near, &'e Set)> {
+        let mut fits = self.unused.iter().filter_map(|set| {
+            let near = near(name.as_str(), set.name.as_str())?;
+            let is_example = matches!(set.kind, Kind::Example | Kind::EnvFile);
+            let counts = near == Near::Slip || (is_example && near < Near::SameEnds);
+            let is_beside = set.unit == unit
+                && counts
+                && !self.ends.used_by_tests.contains(&set.name)
+                && !self.named_in.contains(&(set.place.file.as_str(), name));
+            is_beside.then_some((near, *set))
+        });
+        let (first, set) = fits.next()?;
+        // Another name that is read, or is unused, and fits as well leaves nothing to say.
+        let is_other = |n: &SettingName| n != name && near(n.as_str(), set.name.as_str()).is_some();
+        let is_only = fits.all(|(_, other)| other.name == set.name)
+            && !self.ends.reads.iter().any(|r| is_other(&r.name));
+        is_only.then_some((first, set))
+    }
+
+    /// Whether code of the app sets the name, or a file gives it a value.
+    fn has_value(&self, name: &SettingName) -> bool {
+        let mut by_code = self.ends.sets.iter().filter(|s| s.kind == Kind::Code);
+        self.ends.valued.contains(name)
+            || by_code.any(|s| s.name == *name && !is_for_a_try(&s.place.file))
     }
 
     /// Whether code that puts names together may ask for `other`, which the example names. It may
@@ -334,7 +383,9 @@ impl<'e> Look<'e> {
             None => return Outcome::LeftOut(Why::NothingSetsIt),
             Some(need) => need == Need::ToStart || self.complete.contains(unit),
         };
-        if !has_example || !is_sure {
+        // Who sets up the app reads the page.
+        let is_told = self.ends.on_pages.contains(name);
+        if !has_example || !is_sure || is_told {
             Outcome::Not(Why::StopsSomewhere, None)
         } else if !self.files_whole {
             Outcome::Not(Why::ListCutOff, None)

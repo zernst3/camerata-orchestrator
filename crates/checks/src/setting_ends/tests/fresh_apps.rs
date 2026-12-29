@@ -104,3 +104,84 @@ fn a_first_step_for_a_reader_is_beside_the_app() {
         assert_eq!(found.len(), count, "{path}: {found:?}");
     }
 }
+
+#[test]
+fn a_second_file_with_a_wrong_letter_is_a_fault_of_its_own() {
+    let code = "import os\nos.environ['MAIL_HOST']\nos.environ.get('MAIL_PORT')\n";
+    let of = |path: &str, text: &str| {
+        let right = "MAIL_HOST=\nMAIL_PORT=\n";
+        lines(&compared(&[
+            (".env.example", right),
+            ("app/a.py", code),
+            (path, text),
+        ]))
+    };
+    let compose = |name: &str| {
+        format!("services:\n  web:\n    build: .\n    environment:\n      {name}: a\n")
+    };
+    let page = |name: &str| {
+        format!("| Name | For |\n|---|---|\n| `{name}` | a |\n| `MAIL_PORT` | b |\n| `MAIL_OLD` | c |\n")
+    };
+    for (path, wrong, right) in [
+        (
+            "deploy/.env.example",
+            "MAIL_HST=\n".into(),
+            "MAIL_HOST=\n".into(),
+        ),
+        ("compose.yml", compose("MAIL_HST"), compose("MAIL_HOST")),
+        ("README.md", page("MAIL_HST"), page("MAIL_HOST")),
+    ] {
+        let found = of(path, &wrong);
+        assert_eq!(found.len(), 1, "{path}: {found:?}");
+        assert!(found[0].starts_with("other name: MAIL_HOST"), "{found:?}");
+        assert!(found[0].contains(path), "{found:?}");
+        assert_eq!(of(path, &right), NONE, "{path}");
+    }
+}
+
+#[test]
+fn a_second_file_with_another_name_is_open() {
+    let code =
+        "import os\nos.environ['MAIL_KEY']\nos.environ['SHOP_A_URL']\nos.environ['SHOP_B_URL']\n";
+    let right = "MAIL_KEY=\nSHOP_A_URL=\nSHOP_B_URL=\n";
+    let of = |text: &str| {
+        lines(&compared(&[
+            (".env.example", right),
+            ("app/a.py", code),
+            ("deploy/.env.example", text),
+        ]))
+    };
+    let found = of("MAIL_KEYS=\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("not compared: MAIL_KEY"), "{found:?}");
+    // The file names both, two names fit, or none does.
+    assert_eq!(of("MAIL_KEY=\nMAIL_KEYS=\n"), NONE);
+    assert_eq!(of("SHOP_C_URL=\n"), NONE);
+    assert_eq!(of("SMTP_HOST=\n"), NONE);
+}
+
+#[test]
+fn a_setting_that_a_page_tells_to_set_is_not_missing_for_certain() {
+    let code = "import os\nif not os.getenv('SHOP_MODEL'):\n    raise ValueError('SHOP_MODEL')\n";
+    let of = |path: &str, text: &str| {
+        let files = [
+            (".env.example", "MAIL_FROM=\n"),
+            ("shop/a.py", code),
+            (path, text),
+        ];
+        let found = compared(&files);
+        (found.missing.len(), found.not_compared.len())
+    };
+    assert_eq!(of("README.md", "Set the model.\n"), (1, 0));
+    assert_eq!(of("README.md", "The error says `SHOP_MODEL`.\n"), (1, 0));
+    for (path, text) in [
+        (
+            "README.md",
+            "```bash\nSHOP_MODEL=large  # for the shop\n```\n",
+        ),
+        ("docs/setup.md", "- `SHOP_MODEL`: the model\n"),
+        ("docs/setup.rst", "export SHOP_MODEL=large\n"),
+    ] {
+        assert_eq!(of(path, text), (0, 1), "{path}");
+    }
+}

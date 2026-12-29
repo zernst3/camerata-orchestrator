@@ -184,7 +184,61 @@ Reasons were repaired after looking at the first draw, so only the second one is
 not looked at, and it is of the same apps. In four of the general notes of the first draw only an example script or nothing at
 all uses the setting, so the app has no fault. In the workflows ten more changes hit a word that is no command and are not counted.
 
-The one certain row on an unchanged app is true: old code reads a name with a prefix that the example
+### Apps that nobody had looked at
+
+After that step the check met two more groups of 204 published packages each. The first look at a group is
+the honest number, and what was repaired afterwards is counted on its own.
+
+| Group | When | Certain rows on unchanged apps | Of them false | "Can't tell" for each app |
+|---|---|---|---|---|
+| First 204 | first look | 47 | 38, in 5 apps | 0.59 |
+| First 204 | after the repairs | 9 | 0 | 0.56 |
+| Second 204 | first look | 3 | 1 | 0.26 |
+| Second 204 | after the repairs | 2 | 0 | 0.26 |
+
+One of the 9 depends on how a page is read: it lists a longer name than the one the code reads.
+
+The false rows came from these causes, each repaired with a test that failed before:
+
+- A settings class whose values come from a vault or a file as well, or that is only made inside a function,
+  stops nothing on load (31 rows in one app).
+- A word that the code puts something in front of (`f"{start}_{name}"`) was taken for another name (4 rows).
+- The start of a word with small letters on a page (`SHOP_TableId`) was taken for a setting.
+- A folder of first steps for a reader was taken for a part of the app.
+- A name that the README tells people to set was called missing, because the example file leaves it out.
+
+Random changes, as above, two draws for each group:
+
+| Group and state | Changes | Certain | For a person | Can't tell | Only a general note |
+|---|---|---|---|---|---|
+| First 204, first look, one draw | 182 | 139 | 13 | 22 | 8 |
+| Second 204, first look | 466 | 349 | 10 | 87 | 20 |
+| First 204, now | 369 | 300 | 12 | 43 | 14 |
+| Second 204, now | 466 | 369 | 13 | 64 | 20 |
+
+So **75 of 100** was the number for settings in apps that nobody had looked at, and 80 of 100 is what the two
+groups give after the repairs made from them. Schedules gave 53 certain of 81 changes in the second group.
+Of the other 28, 25 hit a word that is no command, such as `install` in a comment. The rest are in one
+app that fetches its files with `git clone`, so what lies there is "can't tell".
+
+What was repaired for the changes that were not certain:
+
+- **A plural is a mistake whatever gives the right name a value.** `MAIL_KEYS` in the example, which nothing uses,
+  beside `MAIL_KEY` in the code and in a compose file. It gave no new row on 578 unchanged apps.
+- **A value for a test, for a run that only checks the code, or in an example holds no pair.**
+- **A second file with a wrong letter is a fault of its own**, also when the example has the right name: another
+  example, a compose file, or the list of a README.
+- **Another kind of key with a default** (`MAIL_API_TOKEN` for `MAIL_API_KEY`) is "can't tell", and no longer only a note.
+- **The settings of `openai`, `anthropic` and `together` are listed by their exact names**, so a wrong one is certain.
+- **A workflow's files are looked for where its checkout puts them** (`path:`), and another repository beside
+  the own one hides only its own folder. A `config-file:` that an action is given has to be there.
+- **A script with one wrong letter beside the right one** is certain, also when the job loads files or when some file
+  of the repository was not read.
+
+The program that counts (`ends_count`) left out files of tests, and with them every workflow called `tests.yml`. The
+inspection hands them over. The program does so too now, and all rows marked "now" are counted that way.
+
+The one certain row on an unchanged app of the first 170 is true: old code reads a name with a prefix that the example
 file doesn't have, and nothing uses the name in the example.
 
 What changed:
@@ -243,9 +297,9 @@ a tenth of one.
 
 ### For the owner
 
-1. Settings reach 76 of 100 on random changes. What is left are mostly names where two real settings are
-   possible. **A:** leave them as "can't tell" (as now: no false row on 170 unchanged apps). **B:** say a
-   plural or a missing word for certain also when another file gives the right name a value: about 8 more
+1. Settings reach 75 to 80 of 100 on random changes. What is left are mostly names where two real settings are
+   possible. **A:** leave them as "can't tell" (as now: no false row left on 578 unchanged apps). **B:** say a
+   missing word for certain also when another file gives the right name a value: about 3 more
    of 100, but then a correct app that sets the right name itself and still has an old
    name in its example gets a false row. The first review had such an app. The author chose A.
 2. The apps are published packages. Practice on full checkouts needs access to a few public repositories

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use super::form::{Address, Call, Ends, NotRead, Target, Why};
 use super::shell::{commands, inside, without_how, CODE};
 use super::starts::{at, is_near, shown, End, Start, Thing};
+use super::steps::{clock, jobs, join, Job, Step};
 use super::times::{self, Form};
 use crate::client_server::Place;
 
@@ -121,138 +122,6 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     }
 }
 
-/// The times under `schedule:`, with their lines.
-fn clock(text: &str) -> Vec<(usize, &str)> {
-    let mut found = Vec::new();
-    let mut around: Option<usize> = None;
-    for (line, i) in text.lines().zip(1..) {
-        let inner = line.trim_start();
-        if inner.is_empty() || inner.starts_with('#') {
-            continue;
-        }
-        let depth = line.len() - inner.len();
-        if let Some(outer) = around {
-            // The list may stand as deep as its key.
-            if depth > outer || (depth == outer && inner.starts_with('-')) {
-                let item = inner.trim_start_matches('-').trim_start();
-                found.extend(item.strip_prefix("cron:").map(|time| (i, value(time))));
-                continue;
-            }
-        }
-        if inner.starts_with("jobs:") {
-            break;
-        }
-        around = (inner.trim_end() == "schedule:").then_some(depth);
-    }
-    found
-}
-
-/// The value behind a key, without its quotes and a comment.
-fn value(text: &str) -> &str {
-    let text = text.trim();
-    if let Some(inner) = times::quoted(text) {
-        return inner;
-    }
-    text.split(" #").next().unwrap_or(text).trim_end()
-}
-
-#[derive(Default)]
-struct Job<'t> {
-    /// The folder that every step starts in, when the job says one.
-    folder: Option<&'t str>,
-    steps: Vec<Step<'t>>,
-}
-
-/// One item under `steps:`.
-#[derive(Default)]
-struct Step<'t> {
-    folder: Option<&'t str>,
-    uses: Option<(usize, &'t str)>,
-    /// `with:` names another repository, another state of it, or another folder for it.
-    is_other_checkout: bool,
-    /// The lines of `run:`.
-    script: Vec<(usize, &'t str)>,
-}
-
-/// Read by how deep the lines stand. What this doesn't know, it leaves out.
-fn jobs(text: &str) -> Vec<Job<'_>> {
-    let mut jobs: Vec<Job<'_>> = Vec::new();
-    let mut for_all: Option<&str> = None;
-    // How deep `jobs:`' own keys, the list of steps, and an open script stand.
-    let (mut in_jobs, mut of_job, mut of_list) = (false, None, None);
-    let mut script: Option<usize> = None;
-    for (line, i) in text.lines().zip(1..) {
-        let inner = line.trim_start();
-        let depth = line.len() - inner.len();
-        if inner.is_empty() {
-            continue;
-        }
-        if script.is_some_and(|key| depth > key) {
-            let step = jobs.last_mut().and_then(|j| j.steps.last_mut());
-            if let Some(step) = step {
-                step.script.push((i, inner));
-            }
-            continue;
-        }
-        script = None;
-        if inner.starts_with('#') {
-            continue;
-        }
-        if depth == 0 {
-            in_jobs = inner.starts_with("jobs:");
-            continue;
-        }
-        if in_jobs && depth <= *of_job.get_or_insert(depth) {
-            jobs.push(Job {
-                folder: for_all,
-                ..Job::default()
-            });
-            of_list = None;
-            continue;
-        }
-        if inner.trim_end() == "steps:" {
-            of_list = Some(None);
-            continue;
-        }
-        let is_item = inner.starts_with("- ");
-        if let (Some(list), true) = (of_list.as_mut(), is_item) {
-            if depth <= *list.get_or_insert(depth) {
-                if let Some(job) = jobs.last_mut() {
-                    job.steps.push(Step::default());
-                }
-            }
-        }
-        let item = inner.strip_prefix("- ").unwrap_or(inner);
-        let key_depth = depth + inner.len() - item.len();
-        let Some((key, rest)) = item.trim_start().split_once(':') else {
-            continue;
-        };
-        let written = value(rest);
-        let job = jobs.last_mut();
-        let step = job
-            .and_then(|j| j.steps.last_mut())
-            .filter(|_| of_list.is_some());
-        match (key, step) {
-            ("working-directory", Some(step)) => step.folder = Some(written),
-            ("working-directory", None) => match jobs.last_mut() {
-                Some(job) => job.folder = Some(written),
-                None => for_all = Some(written),
-            },
-            ("uses", Some(step)) => step.uses = Some((i, written)),
-            ("repository" | "ref" | "path", Some(step)) => step.is_other_checkout = true,
-            ("run", Some(step)) => {
-                if rest.trim_start().starts_with(['|', '>']) {
-                    script = Some(key_depth);
-                } else {
-                    step.script.push((i, written));
-                }
-            }
-            _ => {}
-        }
-    }
-    jobs
-}
-
 struct Reader<'a, 'f> {
     tree: &'a Tree<'f>,
     path: &'a str,
@@ -262,29 +131,31 @@ struct Reader<'a, 'f> {
 }
 
 impl Reader<'_, '_> {
-    /// Whether the job works on the files of this repository as they are.
-    fn has_the_files(&self) -> bool {
-        let is_checkout = |s: &&Step<'_>| {
-            s.uses
-                .is_some_and(|(_, u)| u.starts_with("actions/checkout"))
-        };
-        let mut all = self.job.steps.iter().filter(is_checkout).peekable();
-        all.peek().is_some() && all.all(|s| !s.is_other_checkout)
-    }
-
     fn step(&mut self, step: &Step<'_>) {
         if let Some((line, used)) = step.uses {
             if let Some(folder) = used.strip_prefix("./") {
-                let folder = folder.trim_end_matches('/');
+                let (folder, is_known) = self.job.here(folder.trim_end_matches('/'));
                 let mut own = ["action.yml", "action.yaml"].iter();
                 let is_there =
                     own.any(|f| self.tree.paths.contains(format!("{folder}/{f}").as_str()));
                 let end = match is_there {
                     true => End::Found,
-                    false => self.missing_action(folder),
+                    false if is_known => self.missing_action(&folder),
+                    false => End::NotShown(Why::MadeWhileItRuns),
                 };
                 self.start(Thing::File, used, line, end);
             }
+        }
+        for (line, file) in &step.files {
+            let Some(path) = join("", file) else {
+                continue;
+            };
+            let (path, is_known) = self.job.here(&path);
+            let end = match self.tree.paths.contains(path.as_str()) {
+                true => End::Found,
+                false => sure(self.missing_file(&path), file, is_known, false),
+            };
+            self.start(Thing::File, file, *line, end);
         }
         let mut folder = join("", step.folder.or(self.job.folder).unwrap_or("."));
         let mut lines = step.script.iter().peekable();
@@ -344,24 +215,23 @@ impl Reader<'_, '_> {
             self.asks(rest, line);
             return;
         }
-        let Some((thing, name, end)) = self.started(program, rest, folder) else {
+        let Some((thing, name, end, is_known)) = self.started(program, rest, folder) else {
             return;
         };
-        let end = match end {
-            // The right file stands beside it, whatever else was not read.
-            End::Missing(Some(near)) if self.has_the_files() && is_slip(&name, &near.file) => {
-                End::NotThere(Some(near))
-            }
-            End::Missing(_) | End::NotThere(_) if is_tolerated || !self.has_the_files() => {
-                End::NotShown(Why::MadeWhileItRuns)
-            }
-            end => end,
-        };
+        let end = sure(end, &name, is_known, is_tolerated);
         self.start(thing, &name, line, end);
     }
 
-    /// What a command starts, when that is something of the repository.
-    fn started(&self, program: &str, rest: &[&str], folder: &str) -> Option<(Thing, String, End)> {
+    /// What a command starts, when that is something of the repository, and whether the job shows
+    /// that its files are there.
+    fn started(
+        &self,
+        program: &str,
+        rest: &[&str],
+        folder: &str,
+    ) -> Option<(Thing, String, End, bool)> {
+        let (inside, is_known) = self.job.here(folder);
+        let known = |(thing, name, end)| (thing, name, end, is_known);
         let plain: Vec<&str> = rest
             .iter()
             .copied()
@@ -369,8 +239,10 @@ impl Reader<'_, '_> {
             .collect();
         let name = program.rsplit('/').next().unwrap_or(program);
         match name {
-            "npm" | "pnpm" | "yarn" | "bun" => return self.script(name, rest, &plain, folder),
-            "make" => return self.target(rest, folder),
+            "npm" | "pnpm" | "yarn" | "bun" => {
+                return self.script(name, rest, &plain, &inside).map(known)
+            }
+            "make" => return self.target(rest, &inside).map(known),
             _ => {}
         }
         let is_interpreter = matches!(
@@ -393,7 +265,7 @@ impl Reader<'_, '_> {
                 | "."
         );
         if name.starts_with("python") && rest.first() == Some(&"-m") {
-            return self.module(rest.get(1)?, folder);
+            return self.module(rest.get(1)?, &inside).map(known);
         }
         let is_code = |w: &&&str| CODE.iter().any(|end| w.ends_with(end));
         let file = if is_interpreter {
@@ -410,10 +282,12 @@ impl Reader<'_, '_> {
         let Some(path) = join(folder, file) else {
             let is_absolute = file.starts_with(['/', '~']);
             let end = End::NotShown(Why::NameNotShown);
-            return (!is_absolute).then(|| (Thing::File, file.to_string(), end));
+            return (!is_absolute).then(|| (Thing::File, file.to_string(), end, is_known));
         };
+        let (path, is_known) = self.job.here(&path);
         if !self.tree.paths.contains(path.as_str()) {
-            return Some((Thing::File, file.to_string(), self.missing_file(&path)));
+            let end = self.missing_file(&path);
+            return Some((Thing::File, file.to_string(), end, is_known));
         }
         if file.ends_with("manage.py") {
             let after = rest.iter().position(|w| *w == file).map_or(0, |i| i + 1);
@@ -422,9 +296,10 @@ impl Reader<'_, '_> {
                 Thing::Command,
                 (*command).to_string(),
                 self.of_django(command),
+                is_known,
             ));
         }
-        Some((Thing::File, file.to_string(), End::Found))
+        Some((Thing::File, file.to_string(), End::Found, is_known))
     }
 
     /// The folder of an own action that isn't there.
@@ -436,7 +311,7 @@ impl Reader<'_, '_> {
                 own.rsplit_once('/').unwrap_or(("", own)).0 == around && is_slip(name, own)
             })
         });
-        match actions.next().filter(|_| self.has_the_files()) {
+        match actions.next() {
             Some(near) => End::NotThere(Some(at(near, 1))),
             None => self.missing_file(folder),
         }
@@ -465,15 +340,14 @@ impl Reader<'_, '_> {
             let line = line.trim().trim_matches('/');
             !line.is_empty() && (line == name || parts.contains(&line) || line == path)
         });
-        if is_built
-            || is_made
-            || is_written
-            || is_ignored
-            || self.text.contains("download-artifact")
-        {
+        let near = self.tree.nearest(path);
+        // What is loaded may have any name, but hardly that of a file here with a letter wrong.
+        let is_loaded = self.text.contains("download-artifact")
+            && !near.as_ref().is_some_and(|n| is_slip(name, &n.file));
+        if is_built || is_made || is_written || is_ignored || is_loaded {
             return End::NotShown(Why::MadeWhileItRuns);
         }
-        End::Missing(self.tree.nearest(path))
+        End::Missing(near)
     }
 
     /// `python -m app.jobs.clean`.
@@ -677,23 +551,19 @@ impl Reader<'_, '_> {
     }
 }
 
-/// `folder` and what a command names from there. `None` when that leaves the repository or holds a
-/// part that only the run knows.
-fn join(folder: &str, more: &str) -> Option<String> {
-    if more.starts_with(['/', '~']) || more.contains(['$', '*', '`', '{']) {
-        return None;
-    }
-    let mut parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
-    for part in more.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
+/// What is sure of a start without its other end. A step that may fail is no fault, unless the right
+/// file stands beside it.
+fn sure(end: End, name: &str, is_known: bool, is_tolerated: bool) -> End {
+    match end {
+        // Whatever else was not read.
+        End::Missing(Some(near)) if is_known && is_slip(name, &near.file) => {
+            End::NotThere(Some(near))
         }
+        End::Missing(_) | End::NotThere(_) if is_tolerated || !is_known => {
+            End::NotShown(Why::MadeWhileItRuns)
+        }
+        end => end,
     }
-    Some(parts.join("/"))
 }
 
 /// Whether the last part of `name` is that of `near` with a letter wrong, and no other number of a

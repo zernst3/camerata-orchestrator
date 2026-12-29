@@ -173,7 +173,8 @@ fn has_value(word: &str, before: &str, after: &str, next: &str) -> bool {
 }
 
 pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
-    let described = files.iter().filter(|(path, _)| deploys(path));
+    let described = files.iter();
+    let described = described.filter(|(path, _)| deploys(path) && !skipped(path));
     ends.described
         .extend(described.map(|(path, _)| packages.folder_of(path).to_string()));
     let wanted: BTreeSet<&str> = ends
@@ -222,6 +223,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         }
         // What a workflow sets is for its own steps, and no host of the app.
         let (is_workflow, is_code) = (path.starts_with(".github/"), has_reader(path));
+        let is_try = is_for_a_try(path);
         let next = text.lines().skip(1).chain(std::iter::once(""));
         for ((line, at), next) in text.lines().zip(1..).zip(next) {
             for (word, before, after) in words(line).filter(|(w, _, _)| wanted.contains(w)) {
@@ -233,7 +235,8 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                 };
                 if sets && !is_workflow && matches!(does, Does::Sets | Does::Both) {
                     elsewhere.insert(word);
-                    if is_env_file(path) || has_value(word, before, after, next) {
+                    let is_env = is_env_file(path);
+                    if !is_try && (is_env || has_value(word, before, after, next)) {
                         valued.insert(word);
                     }
                 }
@@ -295,8 +298,23 @@ fn from_outside<'n>(
     beside.into_keys().collect()
 }
 
+/// Whether the file at `path` belongs to a test, a run that only checks the code, or an example. What
+/// it sets says nothing about the app that somebody sets up.
+pub(super) fn is_for_a_try(path: &str) -> bool {
+    let is_sign = |word: &str| {
+        matches!(
+            word,
+            "ci" | "e2e" | "example" | "examples" | "sample" | "samples" | "test" | "tests"
+        )
+    };
+    skipped(path)
+        || path
+            .split(['/', '.', '-', '_'])
+            .any(|word| is_sign(&word.to_ascii_lowercase()))
+}
+
 /// A page tells a person about a setting, and does nothing with it.
-fn is_page(path: &str) -> bool {
+pub(super) fn is_page(path: &str) -> bool {
     [".md", ".mdx", ".rst", ".txt", "PKG-INFO"]
         .iter()
         .any(|end| path.ends_with(end))

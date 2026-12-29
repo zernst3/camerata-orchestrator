@@ -38,7 +38,7 @@ const NAMES_NOTHING: &[&str] = &[
     ".crt", ".cer", ".der", ".p12", ".pfx", ".gitkeep", ".keep", ".mo", ".pyc", ".pyd", ".so",
     ".dll", ".dylib", ".exe", ".wasm", ".whl", ".dxt", ".mcpb", ".vsix", ".db", ".sqlite",
     ".sqlite3", ".po", ".pot", ".parquet", ".npy", ".npz", ".pkl", ".onnx", ".bin", ".heic",
-    ".flac", ".mkv",
+    ".flac", ".mkv", ".ttc", ".crl", "-shm", "-wal",
 ];
 
 /// The same for files known by their whole name.
@@ -53,6 +53,9 @@ const NAMES_NOTHING_BY_NAME: &[&str] = &[
     "codeowners",
     "package-lock.json",
     "pnpm-lock.yaml",
+    "tsconfig.tsbuildinfo",
+    ".coverage",
+    ".ds_store",
 ];
 
 /// Whether a file may name something at all: a message, a setting, an address. Test code and
@@ -104,6 +107,13 @@ mod tests {
             ("docs/a.md", false, false),
             ("LICENSE", false, false),
             ("app/style.css", false, false),
+            (".coverage", false, false),
+            ("app/.DS_Store", false, false),
+            ("db.sqlite3-wal", false, false),
+            ("web/tsconfig.tsbuildinfo", false, false),
+            ("fonts/a.ttc", false, false),
+            ("tls/a.crl", false, false),
+            ("app/coverage.py", true, true),
             ("tests/jobs.test.ts", false, false),
             ("dist/server.js", false, false),
         ] {

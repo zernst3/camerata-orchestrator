@@ -1,9 +1,11 @@
 //! Each planted fault has a correct twin, and each doubt ends as "not compared" with its reason.
 
+mod checkouts;
 mod differences;
 mod doubt;
 mod final_run;
 mod last_look;
+mod named_tests;
 pub(crate) mod proof_apps;
 mod review;
 mod second_review;

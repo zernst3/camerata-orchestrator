@@ -6,6 +6,7 @@ use std::io;
 use std::path::Path;
 
 use camerata_checks::ends_files::may_name_something;
+use camerata_checks::extract::paths::is_test_path;
 
 #[derive(Default)]
 pub struct Folder {
@@ -161,7 +162,7 @@ fn record_links(root: &Path, folder: &mut Folder, links: Vec<String>) {
     }
 }
 
-fn keep_file(path: &str) -> bool {
+pub(crate) fn keep_file(path: &str) -> bool {
     // The inspection also hands over its ordinary text. A comment or README can
     // turn a missing message into a question for a person.
     let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
@@ -171,7 +172,8 @@ fn keep_file(path: &str) -> bool {
         "bin" | "exe" | "dll" | "so" | "dylib" | "class" | "pyc" | "wasm" | "sqlite"
         | "sqlite3" => false,
         "md" | "mdx" | "txt" | "css" | "scss" | "less" => true,
-        _ => lower == "readme" || may_name_something(path),
+        // A workflow may be called `tests.yml`, and a value for a test is told from one for the app.
+        _ => lower == "readme" || may_name_something(path) || is_test_path(path),
     }
 }
 

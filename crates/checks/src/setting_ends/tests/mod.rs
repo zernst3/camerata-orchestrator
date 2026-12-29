@@ -16,6 +16,7 @@ mod silent;
 mod slips;
 mod third_review;
 mod values;
+mod values_elsewhere;
 
 use super::form::Comparison;
 use super::{in_repo, read};

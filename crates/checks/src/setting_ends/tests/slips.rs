@@ -61,15 +61,15 @@ fn a_name_that_is_only_handed_on_or_listed_has_no_value_there() {
         let file = compose(value);
         let more = [("compose.yml", file.as_str())];
         assert_eq!(
-            found("QUEUE_HOSTS=\n", &more),
-            other("QUEUE_HOSTS"),
+            found("QUEUE_MAIN_HOST=\n", &more),
+            other("QUEUE_MAIN_HOST"),
             "{value}"
         );
     }
     for value in ["queue", "${QUEUE_HOST_OF_ALL}", "${MAIN_HOST}"] {
         let file = compose(value);
         let more = [("compose.yml", file.as_str())];
-        assert_eq!(found("QUEUE_HOSTS=\n", &more), open(SET), "{value}");
+        assert_eq!(found("QUEUE_MAIN_HOST=\n", &more), open(SET), "{value}");
     }
     for (path, text) in [
         (
@@ -91,8 +91,8 @@ fn a_name_that_is_only_handed_on_or_listed_has_no_value_there() {
         ("check.sh", "for v in QUEUE_HOST; do test_it; done\n"),
     ] {
         assert_eq!(
-            found("QUEUE_HOSTS=\n", &[(path, text)]),
-            other("QUEUE_HOSTS"),
+            found("QUEUE_MAIN_HOST=\n", &[(path, text)]),
+            other("QUEUE_MAIN_HOST"),
             "{text}"
         );
     }
@@ -110,7 +110,7 @@ fn a_name_that_is_only_handed_on_or_listed_has_no_value_there() {
         ("Dockerfile", "ENV QUEUE_HOST queue\n"),
     ] {
         assert_eq!(
-            found("QUEUE_HOSTS=\n", &[(path, text)]),
+            found("QUEUE_MAIN_HOST=\n", &[(path, text)]),
             open(SET),
             "{text}"
         );

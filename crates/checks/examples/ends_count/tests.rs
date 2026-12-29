@@ -102,7 +102,7 @@ fn shop_has_a_difference_at_both_places_and_storage_only_counts() {
     assert!(messages.differences[0].contains("src/work.ts:3"));
 
     let settings = counts::in_folder(Check::Settings, &app);
-    assert_eq!((settings.agree, settings.held), (1, 1));
+    assert_eq!((settings.agree, settings.certain, settings.held), (1, 1, 0));
     assert!(settings.differences[0].contains("src/mail.ts:2"));
     assert!(settings.differences[0].contains(".env.example:2"));
 
@@ -201,4 +201,19 @@ fn timeout_is_reported_instead_of_empty_counts() {
     let json = serde_json::to_value(run).unwrap();
     assert_eq!(json["reason"], "took too long, not compared");
     assert!(json.get("agree").is_none());
+}
+
+#[test]
+fn files_of_tests_are_handed_over_as_in_the_inspection() {
+    for path in [
+        ".github/workflows/a.yml",
+        ".github/workflows/tests.yml",
+        "tests/test_mail.py",
+        "app/a.py",
+    ] {
+        assert!(super::shared::keep_file(path), "{path}");
+    }
+    for path in ["app/logo.png", "a.sqlite3"] {
+        assert!(!super::shared::keep_file(path), "{path}");
+    }
 }

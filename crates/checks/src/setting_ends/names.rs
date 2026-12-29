@@ -63,6 +63,15 @@ pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     (has_more && holds_all).then_some(Near::Similar)
 }
 
+/// Whether the names differ only in one word that is a plural on one side.
+pub(super) fn is_plural(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    let start = short.bytes().zip(long.bytes());
+    let start = start.take_while(|(x, y)| x == y).count();
+    let rest = long[start..].strip_prefix('S');
+    rest.is_some_and(|rest| rest == &short[start..] && (rest.is_empty() || rest.starts_with('_')))
+}
+
 /// Two names that differ in one word. Short words differ by one letter and mean two things, as
 /// `APP` and `API` do, and a digit counts something.
 fn of_words(a: &str, b: &str) -> Option<Near> {

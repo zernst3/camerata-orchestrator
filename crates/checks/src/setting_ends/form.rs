@@ -128,6 +128,8 @@ pub struct Ends {
     pub put_together: BTreeSet<SettingName>,
     /// Those of them whose other part stands in no file, so only a value from outside makes them.
     pub from_outside: BTreeSet<SettingName>,
+    /// The names that any page lists or shows with a value.
+    pub on_pages: BTreeSet<SettingName>,
     /// Names of an example file that something else than the code may read.
     pub may_read: BTreeMap<SettingName, Reader>,
     /// Code whose names stand nowhere as a word may use any.

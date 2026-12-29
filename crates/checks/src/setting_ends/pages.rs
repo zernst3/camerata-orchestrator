@@ -3,6 +3,7 @@
 
 use super::example_file::at;
 use super::form::{Ends, Kind, Set, SettingName};
+use super::mentions::is_page;
 use crate::client_server::server::packages::Packages;
 use crate::model_calls::skipped;
 
@@ -14,6 +15,9 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         let file = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
         file.starts_with("readme") && !skipped(path)
     };
+    let pages = files.iter().filter(|(path, _)| is_page(path));
+    let lines = pages.flat_map(|(_, text)| text.lines());
+    ends.on_pages.extend(lines.filter_map(listed));
     for (path, text) in files.iter().filter(|(path, _)| is_readme(path)) {
         let unit = packages.folder_of(path).to_string();
         let names = text.lines().zip(1..);
