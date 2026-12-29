@@ -95,3 +95,40 @@ impl<T: PartialEq + 'static> DecideGuard<T> {
 pub(in crate::cockpit) fn is_held_to_decide(e: &KeyboardEvent, decides: bool) -> bool {
     held_key_decides(e.is_auto_repeating(), decides)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What came up by itself is not decided by a press at once, with the words why. Once the
+    /// reviewer has pointed at it, it is. Nothing is decided while an answer is being saved.
+    #[test]
+    fn what_the_reviewer_pointed_at_is_decided_at_once() {
+        fn app() -> Element {
+            let guard = use_decide_guard::<&'static str>("It only just came up.");
+            let row = Some(&"row");
+            use_hook(|| {
+                assert!(guard.ask(row, false).is_ok(), "chosen by the reviewer");
+                guard.came_up(Some("row"));
+                assert_eq!(
+                    guard.ask(row, false).err(),
+                    Some(Some("It only just came up."))
+                );
+                assert!(guard.ask(Some(&"another"), false).is_ok());
+                guard.came_up(Some("row"));
+                guard.chosen();
+                assert_eq!(guard.ask(row, true).err(), Some(None), "still saving");
+                assert!(guard.ask(row, false).is_ok());
+                // A Down right after is the step to it, made already; the next Down is another.
+                guard.came_up(Some("row"));
+                assert!(guard.stepped(row));
+                assert!(!guard.stepped(row));
+                assert!(guard.ask(row, false).is_ok());
+            });
+            rsx! { "asked" }
+        }
+        let mut vdom = VirtualDom::new(app);
+        vdom.rebuild_in_place();
+        assert_eq!(dioxus_ssr::render(&vdom), "asked");
+    }
+}

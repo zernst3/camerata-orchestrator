@@ -387,6 +387,11 @@ async fn a_second_commit_is_the_first_decision_again() {
         .unwrap();
     let first = first_decision(&writes);
     assert!(!first.decided_at.is_empty());
+    // Kept for the second press: without it that one would be a second decision.
+    assert_eq!(
+        *sent.borrow(),
+        Some(CorrectionRequest::Decision(first.clone()))
+    );
 
     // Its moment is a while ago by now.
     let mut long_ago = first.clone();
