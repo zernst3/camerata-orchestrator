@@ -32,7 +32,7 @@ fn folder(name: &str, files: &[(&str, &str)]) -> Folder {
             .iter()
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect(),
-        not_given: Vec::new(),
+        ..Folder::default()
     }
 }
 

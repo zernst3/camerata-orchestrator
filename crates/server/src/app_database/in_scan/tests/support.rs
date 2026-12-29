@@ -115,6 +115,7 @@ pub async fn compared(files: &[(String, String)]) -> AppDatabase {
     let none = Vec::new();
     let left_out = LeftOut {
         files: [("not read", &none); 7],
+        read_here: Vec::new(),
     };
     let mut both = AppDatabase::default();
     let read = of_repo(files, &[], &left_out).await;

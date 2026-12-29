@@ -38,6 +38,7 @@ async fn report(schema_left_out: bool, repo_missing: bool) -> ScanReport {
             rest,
             rest,
         ],
+        read_here: Vec::new(),
     };
     let read = of_repo(&all, &[], &left_out).await;
     report.app_database = Some(AppDatabase {
@@ -102,6 +103,7 @@ async fn a_query_in_a_generated_file_is_never_a_difference() {
     let none = Vec::new();
     let left_out = LeftOut {
         files: [("not read", &none); 7],
+        read_here: Vec::new(),
     };
     let mut both = AppDatabase::default();
     let read = of_repo(&own, &generated, &left_out).await;

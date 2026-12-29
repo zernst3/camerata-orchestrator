@@ -3250,6 +3250,10 @@ pub async fn audit_repos_with_llm_controlled(
                             ("it says that it is generated", &generated),
                             ("links are not followed", &symlinks),
                         ],
+                        read_here: crate::app_database::large_sql::read(
+                            &repo_root_for_history,
+                            &[&skipped_oversize, &skipped_long_line],
+                        ),
                     };
                     let read =
                         crate::app_database::of_repo(&files, &reference_files, &left_out).await;

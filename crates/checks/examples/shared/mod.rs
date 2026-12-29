@@ -12,6 +12,8 @@ pub struct Folder {
     pub name: String,
     pub files: Vec<(String, String)>,
     pub not_given: Vec<(String, String)>,
+    /// SQL files over the limits, which the comparison with the database reads on its own.
+    pub large_sql: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,6 +125,13 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
         }
     };
     if inspection {
+        let is_sql = path.ends_with(".sql");
+        if is_sql && entry.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
+            let text = fs::read_to_string(entry.path());
+            folder
+                .large_sql
+                .extend(text.ok().map(|text| (path.clone(), text)));
+        }
         missing(folder, path, why);
     } else if [
         ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte",

@@ -11,6 +11,7 @@
 //! ([`camerata_api_types::features::Feature::CompareAppAndDatabase`]).
 
 pub(crate) mod in_scan;
+pub(crate) mod large_sql;
 mod notes;
 mod review;
 mod rows;
@@ -33,6 +34,8 @@ type Files = [(String, String)];
 /// The files that the inspection did not read, each list with its reason.
 pub(crate) struct LeftOut<'a> {
     pub(crate) files: [(&'static str, &'a Vec<String>); 7],
+    /// Those of them that are read here after all.
+    pub(crate) read_here: Vec<(String, String)>,
 }
 
 /// What one repository asks its database for and what its files say that the database holds.
@@ -43,7 +46,7 @@ pub(crate) async fn of_repo(
     generated: &Files,
     left_out: &LeftOut<'_>,
 ) -> Saved<RepoDatabase> {
-    let all: Vec<(String, String)> = files.iter().chain(generated).cloned().collect();
+    let all: Vec<(String, String)> = [files, generated, &left_out.read_here].concat();
     let read = tokio::task::spawn_blocking(move || code::read(&all, &code::readers())).await;
     let mut found = read.unwrap_or_else(|e| {
         let why = crate::crash_text::of_join(&e);
@@ -51,7 +54,9 @@ pub(crate) async fn of_repo(
     });
     found = code::without_queries_of(found, generated.iter().map(|(path, _)| path.as_str()));
     for (why, paths) in left_out.files {
-        found.add(code::left_out(paths, why));
+        let is_read = |path: &&String| left_out.read_here.iter().any(|(read, _)| read == *path);
+        let paths: Vec<String> = paths.iter().filter(|p| !is_read(p)).cloned().collect();
+        found.add(code::left_out(&paths, why));
     }
     Saved::Read(found)
 }

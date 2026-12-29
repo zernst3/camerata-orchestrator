@@ -12,8 +12,10 @@ use super::counts::Counts;
 use super::Folder;
 
 pub(super) fn count(folder: &Folder) -> Counts {
-    let mut read = app_database::read(&folder.files, &app_database::readers());
-    for (path, why) in &folder.not_given {
+    let files = [folder.files.as_slice(), &folder.large_sql].concat();
+    let mut read = app_database::read(&files, &app_database::readers());
+    let is_read = |path: &String| folder.large_sql.iter().any(|(large, _)| large == path);
+    for (path, why) in folder.not_given.iter().filter(|(path, _)| !is_read(path)) {
         read.add(app_database::left_out(std::slice::from_ref(path), why));
     }
     let tables = read.schemas.iter().map(|s| s.tables.len() + s.views.len());
