@@ -3167,9 +3167,13 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
 asynchronously). The **CLI** backend drives the operator's own Claude Code subscription; it is for
 the operator's own development only (a client engagement refuses it), it has no batch discount, and
-each call is its own subprocess. The app's estimate is at API prices for either backend (on the CLI
-backend it is the real-time run's API price, since that backend cannot batch); the command line
-pre-flight still prices the backend in use. On the command line
+each call is its own subprocess. Every estimate is at API prices for either backend (on the CLI
+backend it is the real-time run's API price, since that backend cannot batch): the figure above the
+button, the pre-flight, the command line's plan, the lowest spend limit that is accepted and a resume
+all show the same one. What a run has spent is counted from its tokens at the same list prices. On the
+CLI backend a run sends more tokens than the estimate counts, because the tool adds its own text to
+each call and stores it for an hour at twice the price, so it can cost more than the estimate. The
+suggested spend limit leaves room for that. On the command line
 `--backend api` is the default and `--backend cli` is an explicit choice for internal runs.
 
 ---

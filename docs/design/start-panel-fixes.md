@@ -86,6 +86,8 @@ Start compares once more when it is pressed. A look at another repository's rule
 
 ## 3. Two estimates on one screen
 
+This part describes the state before the repair.
+
 **Cause.** Both figures use the same number of problems, the same fix model and the same arithmetic. They
 differ in the prices for a project whose Backend is **CLI**:
 
@@ -143,8 +145,30 @@ lowest accepted limit should use the prices of the box, for both backends. `CLI_
 and the extra CLI prices of the stages after the finder then go, and the label "projected, API prices" is true.
 The rule for the lowest accepted limit stays; its figure goes down with the estimate.
 
-**Not done yet.** The change is in files this work was told to leave alone (`run_plan.rs`, the wording of the
-pre-flight's prices and `ui-core/src/scan.rs`). It waits for the word of the person who set that limit.
+**Done**, after the owner approved the one cost figure on 2026-12-28.
+
+- One calculation: the pre-flight adds up the same function the box reads (`agent_later_stages` in
+  `ui-core/src/scan.rs`, and `estimate_run_cost_by_repo` for the engine finder). The estimate has no CLI
+  prices left. `CLI_FAST_MODEL_BILLED_AS_CALIBRATION` is gone.
+- The lowest accepted limit is worked out as before, from the new figure. `run_plan.rs` and `cost_cap.rs`
+  needed no change. The spent figure and how a run stops at its limit are the same as before.
+- A made-up run of two small repositories on the CLI backend with a Haiku fix stage read $9.54 in the box
+  and $15.08 in the pre-flight. Both read $9.54 now.
+- A test reads one run on both backends from the box, the pre-flight, the command line's text, the lowest
+  limit, the saved offer and the resume plan: three sizes, two fix models, new and resumed.
+
+**What was not done.** The shares of the stages were not fitted again; one run is not enough for that.
+
+**A known difference in one word.** For a repository of one or two files the fixes can cost under half a
+cent. The box and the pre-flight then say "about", and the saved offer and the resume plan say "at least"
+with the same amount. That is an earlier decision (#1104) and was so on the API backend before.
+
+**What it means for a run on the CLI backend.** It can cost more than the estimate, because the tool adds
+tokens to each call and stores them at twice the price. The first measured point above cost 1.01 times the
+box's figure. On five older recorded runs of the engine finder the estimate was 1.0 to 1.5 times the cost
+with the CLI prices and is 0.75 to 1.06 times the cost now. The suggested limit, 1.5 times the estimate,
+covers all six. A run at the lowest accepted limit can pause before its end, more often than before on this
+backend. The pre-flight warns of that for every limit under the suggested one.
 
 ## 4. The pre-flight took long
 
@@ -191,9 +215,8 @@ requests.
 | The limit field of a resume (second review) | done |
 | A test for a file that imports the piece (first "Later" of the review) | done |
 | The other "Later" points | written down under point 1 |
-| One cost figure (point 3) | **not done**: it needs files the owner of the project put out of reach |
+| One cost figure (point 3) | done, after the owner's word |
 
 ## Open questions
 
-1. Point 3: may `run_plan.rs`, `cost_cap` and `ui-core/src/scan.rs` be changed for it?
-2. Point 4: is one of the three proposals wanted?
+1. Point 4: is one of the three proposals wanted? Not for now: the owner's word covers point 3 only.

@@ -254,7 +254,7 @@ fn run_flags(backend: ProjectBackend) -> RunFlags {
 }
 
 fn shown(mode: &str, backend: ProjectBackend) -> AuditEstimate {
-    cockpit_run_estimate(
+    estimate_run_cost_by_repo(
         &[acme_repo()],
         mode,
         &RunModels {
@@ -291,22 +291,6 @@ fn a_cli_backend_project_is_shown_the_estimate_at_api_prices_never_command_line_
         on_cli.dollars,
         at_api.dollars
     );
-    // The command line arithmetic is a different figure, so the test can tell.
-    let command_line = estimate_run_cost_by_repo(
-        &[acme_repo()],
-        "parallel",
-        &RunModels {
-            scan: SONNET_AT_API,
-            calibration: SONNET_AT_API,
-            group_review: None,
-            rule_fit: None,
-            duplicate_check: None,
-            fix: None,
-            clone_judge: None,
-        },
-        run_flags(ProjectBackend::Cli),
-    );
-    assert!(command_line.dollars > at_api.dollars + 1e-6);
 }
 
 #[test]

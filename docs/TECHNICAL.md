@@ -5280,7 +5280,7 @@ kept and only the unanswered findings are asked again, once. ONE run estimate ex
 (`camerata_ui_core::scan::estimate_run_cost_bounds`): it counts the fix stage, the clone
 judge, the routing groups, the alternatives digest re-send and a per-model output scale.
 The command line's pre-flight, the cockpit's cost readout
-(`cockpit_run_estimate`, with each repo as one routing group because the cockpit has no
+(`estimate_run_cost_by_repo`, with each repo as one routing group because the cockpit has no
 file list to route, and without the clone judge) and the batch gate's fallback projection
 (`ai_audit::batch_estimate_usd`) all price from it.
 
@@ -10944,15 +10944,27 @@ pins the same number as the count, the plan and the report.
 **The cost basis.** Every cost estimate the app shows is at API prices, with the batch discount and the
 prompt caching the engine really applies, never the CLI backend's own prices.
 `ui_core::scan::priced_mode` is the mode the engine really runs (`estimate_mode`, then batch on the CLI
-backend, which cannot use Message Batches, as parallel), and `cockpit_run_estimate` prices it with the
-API backend's arithmetic whatever the project's backend. The label says its basis
+backend, which cannot use Message Batches, as parallel), and the run estimate
+(`estimate_run_cost_by_repo` for the engine finder, `agent_later_stages` for the stages after the agent
+finder's pieces) prices that mode at API prices whatever the project's backend. The screen, the
+pre-flight, the command line's plan, the cost checkpoint's plan (so the lowest accepted limit) and a
+resume all read these two functions. The label says its basis
 (`scan::inspection_run::engine_basis_line`): "At API prices with prompt caching. The batch discount is
 applied: the scan is half price." when the priced mode is batch, else "At API prices with prompt
 caching. The run is real time, so the scan is full price."; the agent finder's figure carries
 `AGENT_ESTIMATE_BASIS` ("At API prices. The finder stage is not batched: each piece is a live
-conversation."). Not changed by #336: the spend limit's reserve (`usage_meter`) and the command line
-pre-flight (`crates/cli/src/inspect_cmd/preflight.rs`) still price a CLI backend run with the CLI's
-own arithmetic (its plan only output is already labelled "projected, API prices").
+conversation."). `ui/src/cockpit/scan/one_figure_tests.rs` reads one run on both backends from every
+place and holds them to one number, stage by stage.
+
+Two things are not the estimate and keep their own arithmetic. What a run has spent is counted from its
+recorded tokens at list prices (`usage_cost_usd`). And before the group review starts, a run under a
+limit asks what that one stage may cost on the backend in use (`group_review_estimate`), with what the
+CLI adds to each call.
+
+A run on the CLI backend sends more tokens than an estimate at API prices counts: the CLI adds its own
+prompt to each call and writes its cache for an hour, at twice the input price. On the five recorded
+engine finder runs (`ui-core/src/scan/saved_runs_tests.rs`) the estimate is 0.75 to 1.06 times the cost.
+The suggested limit, 1.5 times the estimate, covers all five. The fitted constants were not fitted again.
 
 ### The pre-flight estimate
 
@@ -11037,8 +11049,7 @@ tokens. The ceiling beside the estimate uses the highest figures of any of these
 rows close together in many files can cost more. Until 2026-12-25 every assumed problem was priced
 as one full call, many times what the check cost, and because the smallest spend
 limit the pre-flight accepts is built on the same figure, a sufficient limit was refused. Each
-stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), with the CLI
-backend's call overhead and cache write price when that backend runs. A model with no list price
+stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), at API prices on either backend. A model with no list price
 leaves its stage out of the figure, and the figure says so: the stage's model is named on its own
 line when that happens.
 
@@ -11047,7 +11058,8 @@ is the token fit of section 6e (tokens per 1,000 counted lines and per piece, pr
 model, plus a figure per joints call, with a low and a high multiple, the range applying to the
 finder stage alone). The group review, the rule fit judge, the duplicate check and the fix stage
 (and the clone judge when a clone rule is selected) are priced by the engine finder's arithmetic
-over the same plan (`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the
+over the same plan (`preflight::wording::agent_later_stages`, which adds up the screen's own
+`camerata_ui_core::scan::agent_later_stages`): the
 problems the run estimate expects for the files read (`estimated_sites`), at each stage's model and
 effort, at API prices. The rule fit judge and the duplicate check are priced from these problems
 as described above, at
@@ -11064,7 +11076,7 @@ The cockpit screen's own figure prices the same stages (`agent_estimate_block`,
 `dup_check_model`, with the stages on a line of their own: "Finder stage about $F, group review
 about $G, rule fit judge about $R, duplicate check about $D, fix stage about $X.", and a line
 naming the fix stage model: "Fix stage on Claude Haiku 5.5."). The Engine finder's screen figure
-(`cockpit_run_estimate`) prices the rule fit judge and the duplicate check too. The screen does not
+(`estimate_run_cost_by_repo`) prices the rule fit judge and the duplicate check too. The screen does not
 price the clone judge, which the pre-flight does when a clone rule is selected. A repository whose
 rules are not chosen yet has its later stages named as not priced. The fix stage model is the one
 the server resolves with the same resolver and `fix_on_haiku` setting the run uses and reports on
