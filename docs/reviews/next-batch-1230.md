@@ -26,9 +26,22 @@ test file outside of that, `tool_ends/tests/cases/loops_with_an_older_name.txt` 
 commits, so it comes with them. Until then no test here holds that the comparison of AI tools isn't changed by the
 repair of the loops; the reviewer compared 22 small apps for that.
 
+## What I ran
+
+At `1ca6bebd1`, the last commit with code:
+
+| Checks | Result |
+|---|---|
+| Format, and clippy for the whole workspace with `--tests` and `-D warnings` | clean |
+| All tests of `camerata-checks` | 4,935 pass |
+| 516 server tests: tools first, rescan, units, the app and server comparison, Firebase | pass |
+
+Not run: the complete server suite, the UI tests and the click-throughs. None of the three commits touches the UI. The
+commits on this branch carry `[skip ci]` at their head, so CI hasn't run for it. No model was run.
+
 ## What waits for an approval
 
-Looked at on December 29, 15:40 UTC.
+Looked at on December 29, 16:35 UTC.
 
 | Piece | State |
 |---|---|
@@ -36,7 +49,8 @@ Looked at on December 29, 15:40 UTC.
 | Trace open questions | 3 was CHANGES (`b9bd0c89b`) |
 | Chat per row | 2 was CHANGES (`40b3e1844`) |
 | Always wrong way | 1 was CHANGES (`34d476305`) |
-| Text per place 2 | ready (`d1817b385`), no review yet |
+| Text per place | 2 was CHANGES (`d1817b385`) |
+| Next rules drafts | 4 was CHANGES |
 | Depends on a check 2 | ready (`44c29087d`), no review yet |
 | Missing tests comparisons | being written |
 
