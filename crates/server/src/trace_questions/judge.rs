@@ -8,6 +8,7 @@ use super::answers::{
     Answer, Asks, BarrierKind, By, From, Hop, Possible, Quoted, Supplier, Tie, Verdict, YesNo,
 };
 use super::columns;
+use super::second_says::Worst;
 use super::source::{squeezed, Source};
 use super::suppliers::{last_name, Place, Suppliers};
 use crate::two_ends::{own_words, RepoCode};
@@ -29,6 +30,8 @@ pub struct Settled {
     pub nobody: bool,
     /// The code that ruled the finding out for the second reader, when one was asked.
     pub ruled_out: Vec<Quoted>,
+    /// The worst that can still happen for the second reader, below the rating the row has.
+    pub worst: Option<Worst>,
     /// How the place belongs to the answer when its own file does not have the name, with the path
     /// of that file.
     pub tie: Option<(String, Tie)>,
@@ -136,6 +139,7 @@ impl Judge<'_> {
                     keeps_rating: lacks.rating.first().cloned(),
                     nobody: self.finds_nobody(answer),
                     ruled_out: Vec::new(),
+                    worst: None,
                     tie: tie.map(|tie| (row.path.clone(), tie)),
                 })),
             },

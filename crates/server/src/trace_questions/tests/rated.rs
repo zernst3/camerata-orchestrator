@@ -11,15 +11,20 @@ use crate::onboard::Finding;
 const RULE: &str = "NO-FREE-PATH-1";
 const SAYS: &str = "A path from outside is critical without a login and high otherwise. \
                     A value that is taken without a look at it is medium or low. \
-                    Look at every place that takes a path from a caller.";
+                    Look at every place that takes a path from a caller. \
+                    Keep the number of open places low.";
 const LEFT: &str = "A value that is taken without a look at it is medium or low.";
 
 fn library() -> camerata_rules::RuleSet {
+    library_that(SAYS)
+}
+
+fn library_that(says: &str) -> camerata_rules::RuleSet {
     let mut rule = camerata_rules::bare_rule(RULE, "test");
     rule.options = vec![camerata_rules::RuleOption {
         id: "look".to_string(),
         label: "Look at it".to_string(),
-        directive: SAYS.to_string(),
+        directive: says.to_string(),
         why: String::new(),
         remediation: None,
         finding_headline: None,
@@ -96,6 +101,29 @@ async fn after(files: Files<'_>, answer: Value) -> After {
     run_with(&repos, rows, says(&[answer]), controls, Some(&library), 0.0).await
 }
 
+#[tokio::test]
+async fn a_rule_that_names_no_severity_lowers_nothing() {
+    let says = "Look at every place that takes a path from a caller.";
+    let library = library_that(says);
+    let mut rating = rating();
+    rating["rule_says"] = json!(says);
+    let answer = with(behind_the_column("low"), "rating", rating);
+    let repos = [(SHOP, FILES)];
+    let controls = RunControls::default();
+    let agent = super::support::says(&[answer]);
+    let after = run_with(
+        &repos,
+        vec![high_row()],
+        agent,
+        controls,
+        Some(&library),
+        0.0,
+    )
+    .await;
+    assert_eq!(after.findings[0].severity, "high", "{:?}", after.lines);
+    assert!(after.findings[0].detail.contains(EFFECT));
+}
+
 /// A finding that is rated lower with everything that takes.
 pub async fn a_lower_one() -> After {
     after(FILES, with(behind_the_column("low"), "rating", rating())).await
@@ -149,6 +177,10 @@ async fn a_rating_stays_when_any_part_of_the_proof_is_missing() {
             changed("disproved_by", nowhere),
         ),
         ("nothing left", changed("left", json!(""))),
+        (
+            "a sentence that only has the word",
+            changed("rule_says", json!("Keep the number of open places low.")),
+        ),
         (
             "no words of the rule",
             changed("rule_says", json!("Such a value is always low.")),
@@ -262,16 +294,16 @@ async fn a_rating_nobody_looked_at_is_asked_about_once_and_keeps_nothing_open() 
 }
 
 #[tokio::test]
-async fn a_sentence_that_is_not_right_any_more_goes() {
+async fn an_answer_takes_no_sentence_of_the_problem_away() {
     let mut answer = behind_the_column("high");
-    answer["outdated"] = json!([
-        "The number is taken as it is stored.",
-        "It never said this."
-    ]);
+    // A key of an earlier form of the answer, which took sentences out.
+    answer["outdated"] = json!(["The number is taken as it is stored."]);
     let after = after(FILES, answer).await;
     let row = &after.findings[0];
-    assert!(!row.detail.contains("as it is stored"), "{}", row.detail);
+    assert!(row.detail.contains("as it is stored"), "{}", row.detail);
     assert!(row.detail.contains(EFFECT), "{}", row.detail);
+    let new = "Anybody can send any number.";
+    assert!(row.detail.ends_with(new), "{}", row.detail);
     let before = Traced::of(row).unwrap().text_before;
     assert_eq!(before.as_deref(), Some(high_row().detail.as_str()));
 }

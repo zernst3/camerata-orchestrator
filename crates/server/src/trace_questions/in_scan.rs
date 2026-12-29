@@ -178,7 +178,10 @@ pub(crate) async fn trace(
                     }
                     ended[asked.question][asked.at] = settled;
                 }
-                second::read_again(these, &questions, &mut ended, &judge, &reading, in_scan).await;
+                second::read_again(
+                    these, &questions, &mut ended, &others, &judge, &reading, in_scan,
+                )
+                .await;
             }
             Looked::GivenUp { .. } => {
                 let why = "the call for this question failed, and failed again on a resume";
@@ -206,9 +209,9 @@ fn all_open(ended: &mut [Vec<Ended>], these: &[usize], why: &str) {
 }
 
 /// The other rows an answer names, for the row it is about.
-struct Beside {
-    row: usize,
-    same_as: Option<usize>,
+pub(super) struct Beside {
+    pub row: usize,
+    pub same_as: Option<usize>,
     disagrees: Vec<(usize, String)>,
 }
 
@@ -283,7 +286,9 @@ fn settle_rows(
             match ended {
                 Ended::Open(why) => line.left = Some(why.clone()),
                 Ended::Settled(settled) => {
+                    // The second reader may have said that they are two problems.
                     let same_as = beside.and_then(|b| b.same_as);
+                    let same_as = same_as.filter(|_| settled.answer.same_as.is_some());
                     let is_fault = settled.answer.answer == Verdict::Fault;
                     if let (Some(other), true, true) = (same_as, is_fault, super::is_a_lead(f)) {
                         reported.push((lines.len(), rows.len(), row, other, settled));

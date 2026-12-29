@@ -1,5 +1,5 @@
 //! The second reader, in front of any agent that answers the questions. Unless a test scripts it, it
-//! finds no way round and quotes the line of the finding.
+//! agrees with whatever it is asked and quotes the line of the finding.
 
 use std::cell::RefCell;
 
@@ -34,14 +34,30 @@ fn sheet_of(room: &Room) -> Option<String> {
     room.read(SHEET_PATH, 1, 100_000).ok().map(|read| read.text)
 }
 
-/// "I found no way", for every finding on the sheet.
+/// "I found no way", "the worst is low" and "the same problem", for every finding on the sheet.
 fn agrees(room: &Room, sheet: &str) -> Vec<Value> {
     let mut answers: Vec<Value> = Vec::new();
     for line in sheet.lines() {
         let line = line.split_once('\t').map_or(line, |(_, own)| own);
         if let Some(n) = line.strip_prefix("## Finding ") {
             let n: u32 = n.trim().parse().unwrap();
-            answers.push(json!({ "n": n, "answer": "cannot_happen", "how": "", "shown_by": [] }));
+            answers.push(json!({
+                "n": n, "answer": "cannot_happen", "how": "every way to it is closed",
+                "only_line": "the reported line closes them", "shown_by": [],
+            }));
+        }
+        if let Some(answer) = answers.last_mut() {
+            if line.starts_with("What is the worst") {
+                answer["answer"] = json!("worst");
+                answer["severity"] = json!("low");
+            } else if line.starts_with("Is this the same problem") {
+                answer["answer"] = json!("same_problem");
+            }
+            // The sentence of the rule that rates something as low.
+            let says = line.strip_prefix("- ").filter(|says| says.contains("low"));
+            if let Some(says) = says.filter(|_| answer["rule_says"].is_null()) {
+                answer["rule_says"] = json!(says);
+            }
         }
         let place = line
             .strip_prefix("Place: ")

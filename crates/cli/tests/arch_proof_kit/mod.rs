@@ -373,7 +373,10 @@ fn find_no_way(room: &Room) -> Vec<Vec<Value>> {
     for line in sheet.lines().filter_map(|l| l.split_once('\t')) {
         if let Some(n) = line.1.strip_prefix("## Finding ") {
             let n: u32 = n.parse().unwrap();
-            answers.push(json!({"n": n, "answer": "cannot_happen", "how": "", "shown_by": []}));
+            answers.push(json!({
+                "n": n, "answer": "cannot_happen", "how": "every way to it is closed",
+                "only_line": "the reported line closes them", "shown_by": [],
+            }));
         }
         let place = line
             .1

@@ -33,6 +33,7 @@ mod rating;
 pub mod record;
 pub mod saved;
 pub(crate) mod second;
+pub mod second_says;
 pub mod sheet;
 mod source;
 pub mod suppliers;

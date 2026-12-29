@@ -266,9 +266,6 @@ pub struct Answer {
     /// Why the finding may be rated lower than it is.
     #[serde(default)]
     pub rating: Option<Rating>,
-    /// Sentences of the finding that are no longer right, copied from it.
-    #[serde(default)]
-    pub outdated: Vec<String>,
     #[serde(default)]
     pub to_check: Option<ToCheck>,
     /// The problem in one line, for a question that nobody reported as a problem yet.

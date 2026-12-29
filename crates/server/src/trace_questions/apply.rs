@@ -66,16 +66,28 @@ pub(crate) fn apply(
             }
             let is_lower = rank(&given) < rank(&before);
             let keeps = is_lower && settled.keeps_rating.is_some();
-            let given = if keeps { before.clone() } else { given };
+            // It falls only as far as the second reader rates what can still happen.
+            let worst = settled
+                .worst
+                .as_ref()
+                .and_then(|w| Some((w, w.severity.clone()?)));
+            let worst = worst.filter(|(_, worst)| rank(worst) > rank(&given));
+            let given = match &worst {
+                _ if keeps => before.clone(),
+                Some((_, worst)) => worst.clone(),
+                None => given,
+            };
             let is_proven = is_lower && !keeps && !is_lead;
             traced.keeps_rating = settled.keeps_rating.clone().filter(|_| keeps);
             traced.lowered = answer
                 .rating
                 .as_ref()
                 .filter(|_| is_proven)
-                .map(|rating| lowered_by(rating, code));
+                .map(|rating| lowered_by(rating, worst.as_ref().map(|(w, _)| *w), code));
             if !is_lead {
-                traced.text_before = super::wording::settle(f, question, answer, is_proven);
+                // An effect goes from the text only when both readers rate what is left alike.
+                let is_gone = is_proven && worst.is_none();
+                traced.text_before = super::wording::settle(f, question, answer, is_gone);
             }
             without_doubt(f, &given);
             rate(f, &given, corpus);
@@ -319,7 +331,12 @@ fn record_of(question: &str, settled: &Settled, before: &str, code: &[RepoCode])
     }
 }
 
-fn lowered_by(rating: &super::answers::Rating, code: &[RepoCode]) -> Lowered {
+/// `worst` is what the second reader says, when it rates what is left higher.
+fn lowered_by(
+    rating: &super::answers::Rating,
+    worst: Option<&super::second_says::Worst>,
+    code: &[RepoCode],
+) -> Lowered {
     let at = &rating.disproved_by;
     let (repo, path) = match out_of_room(code, &at.path) {
         Some((repo, own)) => (repo.repo.clone(), own.to_string()),
@@ -331,8 +348,11 @@ fn lowered_by(rating: &super::answers::Rating, code: &[RepoCode]) -> Lowered {
         path,
         line: at.line,
         quote: crate::two_ends::own_words(&crate::name_links::cut(&at.quote, 300)),
-        left: clean(&rating.left),
-        rule_says: crate::two_ends::own_words(&crate::name_links::cut(&rating.rule_says, 400)),
+        left: clean(worst.map_or(&rating.left, |worst| &worst.how)),
+        rule_says: {
+            let says = worst.map_or(&rating.rule_says, |worst| &worst.rule_says);
+            crate::two_ends::own_words(&crate::name_links::cut(says, 400))
+        },
     }
 }
 

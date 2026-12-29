@@ -1,7 +1,9 @@
 //! The text of a finding once its question is settled. It no longer says that something could not be
-//! seen, and a sentence that was disproved goes. What stood there is kept in the record.
+//! seen. Any other sentence stays, and what was found out is added behind it. Only the effect of a
+//! rating that fell goes, once two readers agree that it can't happen. What stood there is kept in
+//! the record.
 
-use super::answers::{Answer, Verdict};
+use super::answers::Answer;
 use crate::ai_audit::agent_finder::reply::{FINDER_BUSINESS_CAPTURE, FINDER_WHY_CAPTURE};
 use crate::ai_audit::agent_finder::unsettled::without_the_open_state;
 use crate::ai_audit::{title_and_explanation, HEADLINE_SEP};
@@ -78,7 +80,6 @@ fn without_the_doubt(sentence: &str) -> Option<String> {
 /// What an answer takes out of the texts of a finding.
 struct Goes<'a> {
     open: Vec<&'a str>,
-    outdated: Vec<&'a str>,
     effect: Option<&'a str>,
 }
 
@@ -86,9 +87,7 @@ impl Goes<'_> {
     fn left(&self, text: &str) -> String {
         let is_out = |sentence: &str| {
             let same = |other: &&str| super::normal(other) == super::normal(sentence);
-            self.open.iter().any(same)
-                || self.outdated.iter().any(same)
-                || self.effect.is_some_and(|effect| says(sentence, effect))
+            self.open.iter().any(same) || self.effect.is_some_and(|effect| says(sentence, effect))
         };
         let left = sentences(text).into_iter().filter(|s| !is_out(s));
         left.filter_map(without_the_doubt)
@@ -106,16 +105,9 @@ pub(super) fn settle(
     lowered: bool,
 ) -> Option<String> {
     let before = f.detail.clone();
-    let is_fault = answer.answer == Verdict::Fault;
     let rating = answer.rating.as_ref().filter(|_| lowered);
     let goes = Goes {
         open: sentences(open),
-        // What was no fault after all is kept with what was said about it.
-        outdated: if is_fault {
-            answer.outdated.iter().map(String::as_str).collect()
-        } else {
-            Vec::new()
-        },
         effect: rating.map(|rating| rating.effect.as_str()),
     };
     let plain = without_the_open_state(&f.detail);

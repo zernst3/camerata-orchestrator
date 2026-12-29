@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use super::super::in_scan::notes;
 use super::super::record::Outcome;
+use super::readers;
 use super::support::*;
 use crate::ai_audit::agent_finder::unsettled;
 use crate::ai_audit::OPEN_QUESTION_RULE;
@@ -182,6 +183,53 @@ async fn a_problem_that_has_a_row_makes_that_row_stronger_and_no_second_one() {
     let wrong = with(same, "same_as", json!(9));
     let after = run(FILES, vec![asks_for_the_path()], says(&[wrong])).await;
     assert_eq!(after.findings, [asks_for_the_path()]);
+}
+
+#[tokio::test]
+async fn a_place_goes_to_another_finding_only_when_a_second_reader_sees_one_problem() {
+    let mut retry = open_at(JOB, 5, "");
+    retry.captures.clear();
+    retry.severity = "low".to_string();
+    retry.detail =
+        "The job has no retry limit \u{2014} It runs again and again for the path of a file \
+                    that is gone."
+            .to_string();
+    let rows = || vec![asks_for_the_path(), retry.clone()];
+    let senders = [safe("1-shop/web/finish.ts"), hook("")];
+    let same = with(fault(&senders, "high"), "same_as", json!(1));
+    let titled = with(
+        same.clone(),
+        "title",
+        json!("The job removes any path a webhook names."),
+    );
+    let sheets = readers::sheets(run(FILES, rows(), says(std::slice::from_ref(&titled)))).await;
+    assert!(sheets[0].contains("Is this the same problem"), "{sheets:?}");
+    assert!(sheets[0].contains("The other finding: The job has no retry limit"));
+    assert!(!sheets[0].contains("a webhook names"), "{sheets:?}");
+
+    let how = "one is about retries and the other about whose file goes";
+    let says_two = |word: &str| says(&[json!({ "n": 1, "answer": word, "how": how })]);
+    let after = readers::read_by(
+        says_two("two_problems"),
+        run(FILES, rows(), says(&[titled])),
+    )
+    .await;
+    assert_eq!(after.findings.len(), 2, "{:?}", after.lines);
+    let own = &after.findings[0];
+    assert!(
+        own.detail.starts_with("The job removes any path"),
+        "{}",
+        own.detail
+    );
+    assert_eq!(own.severity, "high");
+    assert_eq!(after.findings[1], retry);
+    // Without words of its own it waits as it was.
+    for word in ["two_problems", "perhaps"] {
+        let step = run(FILES, rows(), says(std::slice::from_ref(&same)));
+        let after = readers::read_by(says_two(word), step).await;
+        assert_eq!(after.findings, rows(), "{:?}", after.lines);
+        assert!(after.open().contains(how), "{}", after.open());
+    }
 }
 
 #[tokio::test]

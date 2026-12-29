@@ -36,11 +36,82 @@ fn letters(text: &str) -> usize {
     text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
-/// The severities a sentence names.
+/// Words behind which a severity rates something: "is high", "low or medium", "at least medium".
+const RATES: &[&str] = &[
+    "is",
+    "are",
+    "be",
+    "it's",
+    "stays",
+    "rated",
+    "severity",
+    "and",
+    "or",
+    "but",
+    "so",
+    "to",
+    "of",
+    "both",
+    "always",
+    "only",
+    "least",
+    "most",
+    "otherwise",
+];
+/// Words before which it does: "critical when", "high otherwise".
+const GOES_ON: &[&str] = &[
+    "when",
+    "if",
+    "for",
+    "at",
+    "as",
+    "in",
+    "with",
+    "without",
+    "otherwise",
+    "and",
+    "or",
+    "because",
+    "only",
+    "under",
+    "severity",
+    "on",
+    "also",
+    "unless",
+    "where",
+    "but",
+    "while",
+    "until",
+    "behind",
+];
+
+/// The severities a sentence gives. "Keep the number of open places low" gives none.
 fn severities(text: &str) -> Vec<u8> {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
     let find = FIND.get_or_init(|| Regex::new(r"(?i)\b(?:critical|high|medium|low)\b").ok());
+    let word = |text: &str| {
+        let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+        text.to_ascii_lowercase()
+    };
     let hits = find.iter().flat_map(|find| find.find_iter(text));
+    let hits = hits.filter(|hit| {
+        let before = text[..hit.start()].trim_end();
+        let starts = before.is_empty()
+            || before.ends_with(['.', ':', ',', ';', '('])
+            || before
+                .split_whitespace()
+                .next_back()
+                .is_some_and(|w| RATES.contains(&&*word(w)));
+        let after = &text[hit.end()..];
+        let ends = after.trim().is_empty()
+            || after.starts_with(['.', ',', ';', ':', ')'])
+            || after.starts_with(char::is_whitespace)
+                && after
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|w| GOES_ON.contains(&&*word(w)));
+        starts && ends
+    });
     hits.filter_map(|hit| rank(hit.as_str())).collect()
 }
 
@@ -59,7 +130,7 @@ fn says_correct(sentence: &str) -> bool {
 }
 
 /// Whether `rule_says` stands in the rule and gives `severity` for what is left.
-fn rule_gives(rule: &str, rule_says: &str, severity: &str) -> Result<(), String> {
+pub(super) fn rule_gives(rule: &str, rule_says: &str, severity: &str) -> Result<(), String> {
     let said = plain(rule_says);
     if letters(&said) < SHORTEST_SENTENCE || !plain(rule).contains(&said) {
         return Err(
@@ -70,10 +141,13 @@ fn rule_gives(rule: &str, rule_says: &str, severity: &str) -> Result<(), String>
     }
     let given = rank(severity);
     let named = severities(rule_says);
+    if severities(rule).is_empty() {
+        return Err(
+            "the finding's rule names no severity, so nothing gives it a lower one".to_string(),
+        );
+    }
     let fits = if !named.is_empty() {
         given.is_some_and(|given| named.contains(&given))
-    } else if severities(rule).is_empty() {
-        true
     } else {
         says_correct(rule_says) && given == rank("low")
     };
@@ -227,8 +301,37 @@ mod tests {
         ));
         assert!(!gives("medium or low", "low"));
         assert!(!gives("A value that nobody sees is always low.", "low"));
-        // A rule without any rating leaves it to the answer.
-        let rule = "Take no path from a caller without looking at it.";
-        assert!(rule_gives(rule, rule, "low").is_ok());
+        // A rule without any rating lowers nothing.
+        for rule in [
+            "Take no path from a caller without looking at it.",
+            "Look at every place that takes a path from a caller. Keep the number of open places low.",
+            "It sets the limit so high that nothing is refused, on a low-level path.",
+        ] {
+            assert!(rule_gives(rule, rule, "low").is_err(), "{rule}");
+            assert!(rule_gives(rule, rule, "high").is_err(), "{rule}");
+        }
+    }
+
+    #[test]
+    fn a_severity_is_read_only_where_it_rates() {
+        for (text, all) in [
+            (
+                "It is high when anybody can call it, and medium otherwise.",
+                vec![3, 2],
+            ),
+            (
+                "Severity is critical without a login (medium behind one).",
+                vec![4, 2],
+            ),
+            ("At most a recommendation and low at most.", vec![1]),
+            (
+                "Critical when anybody can read it: high for the others.",
+                vec![4, 3],
+            ),
+            ("Keep the number of open places low.", vec![]),
+            ("High level tests keep the debt low but slow.", vec![]),
+        ] {
+            assert_eq!(super::severities(text), all, "{text}");
+        }
     }
 }
