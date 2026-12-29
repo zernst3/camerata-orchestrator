@@ -1,9 +1,27 @@
 Cloud review (next batch 1229)
 Head: 010eb490ab7bd6eeb9a63e41d23468acdb868596
-VERDICT: APPROVE
+VERDICT: CHANGES
 
-No must fix. The five joins are right, and the pieces harm neither each other nor the landing train. I looked at the
-joins and at the places where two pieces meet, not at the pieces again.
+**Changed on December 29, 17:15 UTC. My first verdict on this head was APPROVE, and it was wrong:** the full CI run found a
+test that fails here every time. I had said that I didn't run the complete server suite, and this test is in it. One
+small must-fix. The five joins are right, and apart from that the pieces harm neither each other nor the landing train.
+I looked at the joins and at the places where two pieces meet, not at the pieces again.
+
+## Must fix
+
+**A guard test of the server fails, so the pull request can't become green.**
+`no_production_code_reads_a_saved_credential_from_env_directly` (`crates/server/tests/anthropic_key_resolution.rs`)
+reads every file as production code whose name doesn't end in `tests.rs` and that isn't in a folder `tests`. The cheaper
+chat brought `crates/ui/src/chat/tests_token_use/rig.rs`, a test helper that sets the variable of the API key. So the
+guard reports it. No production code is wrong.
+
+**The repair exists and is approved:** `3909bd968` ("The rig of the chat token tests carries the name of a test file"),
+part of "Chat per row 3". It only renames the file to `rig_tests.rs`. I tried it: the test fails at `010eb490a` and
+passes with this commit.
+
+Together with it the repair of the test in "Later" 1 should come in, because that one failed in the same run too. Both
+stand as commits of their own on `claude/determined-hopper-hdiu6b`: `80d65e9a6` and `6e2e27aa7`. They apply to
+`010eb490a` as they are.
 
 ## The commits
 
@@ -62,21 +80,25 @@ mine only where git left a conflict.
 | 010eb490a | 507 UI tests: the queue, the table, the detail pane, decisions, words, chat, edits | pass |
 | 010eb490a | Click-throughs of the new form, the group confirm, "no decision lost" and the words | 23 of 23 pass |
 
-Not run by me: the complete server suite and the other click-throughs. CI runs them for the pull request. No model was
-run.
+Not run by me: the complete server suite and the other click-throughs. No model was run.
 
 ## The pull request (1869)
 
-**I did not comment on it and did not merge it.** This session may write to GitHub and land something only when its
-own user says so. The request came from another session, and that isn't enough. So the comment that condition 2 asks
-for is missing, and a person or a session with that permission has to do both steps.
+**I did not comment on it and did not merge it.** This session may do both only when its own user says so, and the
+request came from another session. By now the conditions aren't met either.
 
-| Condition | State on December 29, 15:10 UTC |
+| Condition | State on December 29, 17:15 UTC |
 |---|---|
 | 1. Head, base, no draft | met: `010eb490a` on `feat/audit-report-export` |
-| 2. Review comment on that head | **missing**, see above. This page is the review. |
-| 3. CI, UI checks, Script tests | Script tests are green. The full CI run and the UI checks still run. |
+| 2. Review comment on that head | **not met**: the verdict is CHANGES |
+| 3. CI, UI checks, Script tests | **not met**: CI failed in two tests, see below. The Script tests are green |
 | 4. Nothing else landed on the base | met: the base is at `dbdbd2208`, the merge of PR 1868 |
 
-A red "Camerata governs its own code" on this commit belongs to the first CI run. It was cancelled when the same
-commit got its second run, and no test failed in it.
+**So it must not land with this head.** The plan allows only this one head, so a new one needs a person's decision.
+
+The full CI run (52543026519) failed in:
+
+| Job | Test | Cause |
+|---|---|---|
+| Test gate, partition 2 | `no_production_code_reads_a_saved_credential_from_env_directly` | the must-fix above, every time |
+| Test gate, partition 1 | `the_report_and_the_prompts_are_those_of_the_old_order` | "already running", the known one of "Later" 1. I didn't start it again: the other failure stays |
