@@ -12,7 +12,8 @@
 //!
 //! Style: plain English for a tired reader, one sentence, no dash and no comma before the last
 //! "and" of a list. "You" is the person at the table. The two AI reviewers are always called the
-//! first and the second AI reviewer, never "the reviewer" alone.
+//! first and the second AI reviewer, never "the reviewer" alone. A sentence is true for every row
+//! that shows its word: it names a reviewer only where nothing but that reviewer sets the word.
 
 use crate::audit::{FindingKind, UNSPECIFIED_KIND_TAG};
 use crate::flag_words::flag_words;
@@ -29,6 +30,8 @@ pub enum WordPlace {
     Kind,
     Escalation,
     Outlier,
+    /// A Stage 2 cell with nothing in it.
+    Stage2Empty,
     Marker,
     Hold,
     Flag,
@@ -36,7 +39,7 @@ pub enum WordPlace {
 
 impl WordPlace {
     /// Every part, in the order the guide lists them.
-    pub const ALL: [WordPlace; 10] = [
+    pub const ALL: [WordPlace; 11] = [
         Self::Column,
         Self::Stage1,
         Self::Effort,
@@ -44,6 +47,7 @@ impl WordPlace {
         Self::Kind,
         Self::Escalation,
         Self::Outlier,
+        Self::Stage2Empty,
         Self::Marker,
         Self::Hold,
         Self::Flag,
@@ -57,8 +61,9 @@ impl WordPlace {
             Self::Effort => "Stage 1, second part",
             Self::Confidence => "Confidence",
             Self::Kind => "Kind",
-            Self::Escalation => "Stage 2, asks you to look",
+            Self::Escalation => "Stage 2, why to look at it",
             Self::Outlier => "Stage 2, differs from its group",
+            Self::Stage2Empty => "Stage 2, empty cell",
             Self::Marker => "Marker",
             Self::Hold => "Why a row is held",
             Self::Flag => "Flag on a text",
@@ -113,16 +118,16 @@ impl ColumnWord {
     pub fn sentence(self) -> &'static str {
         match self {
             Self::Kind => {
-                "What sort of row this is: a fault (Defect) or a place that does it differently \
-                 from the rest of the codebase (Deviation)."
+                "What sort of row this is, for example a fault (Defect) or a place that departs \
+                 from the standard used for its rule (Deviation)."
             }
             Self::Stage1 => {
-                "The first AI reviewer read this place alone and says if the problem is real (Y \
+                "What the first AI reviewer said about this place alone: if the problem is real (Y \
                  yes, N no, ? not sure) and then how much work the fix is."
             }
             Self::Stage2 => {
-                "The second AI reviewer read all rows of the rule together and says why you \
-                 should look at this one or how it differs from its group."
+                "Why a person should look at this row or how it differs from its group, as the \
+                 second AI reviewer or the engine saw it."
             }
             Self::Confidence => {
                 "How sure the first AI reviewer is that the problem is real, which you see when \
@@ -244,24 +249,25 @@ pub fn kind_word(tag: &str) -> (&'static str, &'static str) {
     match tag {
         "defect" => (
             "Defect",
-            "This is a fault by any standard, so decide if and when it is fixed.",
+            "This row reports a fault and not a matter of style, so decide if and when it is fixed.",
         ),
         "deviation" => (
             "Deviation",
-            "Most of this codebase does it another way, so decide if this place should follow.",
+            "This place departs from the standard this inspection used for the rule, so decide if \
+             it should follow.",
         ),
         "convention_observed" => (
             "Convention observed",
-            "The whole codebase does this the same way, so there is nothing to decide.",
+            "This tells what the codebase does and reports no fault, so there is nothing to fix \
+             here.",
         ),
         "no_convention" => (
             "No convention",
-            "The codebase does this in several ways and none is the usual one, so choose one if \
-             it matters.",
+            "No single standard is set for this rule here, so choose one if it matters.",
         ),
         "not_assessed" => (
             "Not assessed",
-            "This rule could not be checked, so do not read it as a clean result.",
+            "This check gave no answer, so do not read it as a clean result.",
         ),
         _ => (
             "Unspecified",
@@ -272,10 +278,21 @@ pub fn kind_word(tag: &str) -> (&'static str, &'static str) {
 
 // ── Stage 2 ───────────────────────────────────────────────────────────────────────────────
 
-/// What an empty Stage 2 cell means.
+/// What an empty Stage 2 cell means. The cell is also empty when the second reviewer never read the
+/// row (no group review, a rule it failed for, a row added by hand), so it is no clean result.
 pub const STAGE2_EMPTY: &str =
-    "The second AI reviewer has no remark on this row, so this column gives you nothing more to check.";
+    "The second AI reviewer left no remark in this column or did not read the row, so judge it by \
+     the rest of the row and the code.";
 
+/// What an empty Stage 2 cell means when the second reviewer rated the severity one step off, which
+/// puts the row on no list. The detail shows both ratings.
+pub const STAGE2_OTHER_SEVERITY: &str =
+    "The second AI reviewer gave this row another severity, so open the row and compare the two \
+     ratings.";
+
+/// Why the row is on the list of rows to look at. The engine puts rows there too: a severity a
+/// floor raised (`ConflictingVerdicts`), a quote that was not found (`EvidenceUnverified`) and a
+/// row whose problem another rule covers (`RuleMisfit`). Those three name no reviewer.
 pub fn escalation_sentence(reason: EscalationReason) -> &'static str {
     match reason {
         EscalationReason::UnauthenticatedReach => {
@@ -300,19 +317,20 @@ pub fn escalation_sentence(reason: EscalationReason) -> &'static str {
              from."
         }
         EscalationReason::ConflictingVerdicts => {
-            "The two AI reviewers do not agree about this row, so read both reasons and decide \
-             who is right."
+            "Two judgments of this row do not agree, for example on its severity, so read the \
+             reason and decide which one is right."
         }
         EscalationReason::LikelyFalseAlarmAtHighSeverity => {
-            "It is rated high or critical but looks like a false alarm, so check that it is real \
-             before you confirm it."
+            "It sounds serious but may be a false alarm, so check that it is real before you \
+             confirm it."
         }
         EscalationReason::OutlierInGroup => {
             "It differs from its group in a way a person should judge, so decide this row on its \
              own."
         }
         EscalationReason::RuleMisfit => {
-            "The rule does not suit this place, so rule the row out unless you see a real problem."
+            "The rule does not suit what was found here, so rule this row out unless it shows a \
+             problem that no other row has."
         }
         EscalationReason::EvidenceUnverified => {
             "The quoted code was not found in the file, so open the file before you decide."
@@ -393,34 +411,35 @@ pub fn marker_label(marker: Marker) -> &'static str {
     }
 }
 
+/// What the marker says and what to do. The engine sets most markers without a reviewer, so none
+/// of these sentences says who set it.
 pub fn marker_sentence(marker: Marker) -> &'static str {
     match marker {
         Marker::Held => "This row stops the export, so decide it before you make the package.",
         Marker::PossibleFalsePositive => {
-            "The engine has reasons to doubt this row, so check that it is real before you \
-             confirm it."
+            "There is a reason to doubt this row, so check that it is real before you confirm it."
         }
         Marker::Escalated => {
-            "The second AI reviewer asks you to look at this row yourself, so decide these rows \
-             first."
+            "This row is on the list of rows a person should look at, so decide the rows with \
+             this mark first."
         }
         Marker::Candidate => {
-            "The second AI reviewer wanted you to look at it but more urgent rows filled the \
-             list, so take it after those."
+            "This row is worth a look but the list of rows to look at was full without it, so \
+             take it after those."
         }
         Marker::OverBudget => {
-            "The list of rows for you was full but this reason is too serious to leave out, so \
-             decide it with the others on the list."
+            "The list of rows to look at was full but this place may not be left out, so decide \
+             it with the others on the list."
         }
         Marker::Outlier => {
-            "This row differs from its group, so a group decision leaves it out unless you tick \
-             it."
+            "Something sets this row apart from its group and a group decision can leave it out, \
+             so decide it on its own."
         }
         Marker::NewSinceDecision => {
             "This row came after you decided its group, so it needs a decision of its own."
         }
         Marker::Stale => {
-            "The code changed after an earlier decision or edit, so apply that again, discard it \
+            "An earlier decision or edit no longer fits this row, so apply it again, discard it \
              or decide anew."
         }
         Marker::Moved => {
@@ -615,7 +634,12 @@ pub fn all_words() -> Vec<Word> {
     all.extend(KINDS.map(kind_entry));
     all.extend(EscalationReason::ALL.map(escalation_word));
     all.extend(OutlierReason::ALL.map(outlier_word));
-    all.push(Word::new(P::Outlier, "(empty)", STAGE2_EMPTY));
+    all.push(Word::new(P::Stage2Empty, "(empty)", STAGE2_EMPTY));
+    all.push(Word::new(
+        P::Stage2Empty,
+        "(empty, another severity in the detail)",
+        STAGE2_OTHER_SEVERITY,
+    ));
     all.extend(Marker::PRECEDENCE.map(marker_word));
     all.push(Word::new(P::Marker, ALSO_MATCH_LABEL, ALSO_MATCH));
     all.push(Word::new(P::Marker, ADDED_LABEL, ADDED));

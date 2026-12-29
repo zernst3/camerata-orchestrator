@@ -3,14 +3,17 @@
 //!
 //! The sentences are the ones the screen shows on hover ([`camerata_api_types::triage_words`]), so
 //! the assistant and the screen never explain a word in two ways. Only the words on this one row
-//! go along, each once, and at most [`MAX_FLAGS`] flags: the text rides with every question about
+//! go along, each once, and at most [`MAX_FLAGS`] flags of the row and as many of its groups: the text rides with every question about
 //! the row.
 
 use camerata_api_types::flag_words::flag_words;
 use camerata_api_types::review_view::SiteRow;
-use camerata_api_types::triage_words::{flag_sentence, words_on_row, UNKNOWN_FLAG};
+use camerata_api_types::triage_words::{
+    flag_sentence, words_on_row, Word, WordPlace, UNKNOWN_FLAG,
+};
 
-/// The most flags of a group listed. The ones that name the row come first.
+/// The most flags listed, of the row itself and of its groups each. Of a group's, the ones that
+/// name the row come first.
 const MAX_FLAGS: usize = 6;
 
 /// The flags of one group node the row is in, by their stored names.
@@ -27,15 +30,42 @@ pub(crate) fn words_section(row: &SiteRow, groups: &[GroupFlags]) -> String {
         "\nWhat the words on this row mean on the review screen (explain them with these \
          sentences):\n",
     );
-    for w in words_on_row(row) {
+    let (own_flags, words): (Vec<Word>, Vec<Word>) = words_on_row(row)
+        .into_iter()
+        .partition(|w| w.place == WordPlace::Flag);
+    for w in &words {
+        out.push_str(&word_line(w.place, &format!("\"{}\"", w.word), w.sentence));
+    }
+    out.push_str(&own_flags_lines(&own_flags));
+    out.push_str(&flags_section(row, groups));
+    out
+}
+
+fn word_line(place: WordPlace, words: &str, sentence: &str) -> String {
+    format!("  - {} {words}: {sentence}\n", place.title())
+}
+
+/// The flags on the row's own texts: at most [`MAX_FLAGS`], and the ones with the same sentence
+/// share it. One explanation can leave out a whole list of names.
+fn own_flags_lines(flags: &[Word]) -> String {
+    let mut by_sentence: Vec<(&str, Vec<String>)> = Vec::new();
+    for w in flags.iter().take(MAX_FLAGS) {
+        let quoted = format!("\"{}\"", w.word);
+        match by_sentence.iter_mut().find(|(s, _)| *s == w.sentence) {
+            Some((_, words)) => words.push(quoted),
+            None => by_sentence.push((w.sentence, vec![quoted])),
+        }
+    }
+    let mut out: String = by_sentence
+        .iter()
+        .map(|(sentence, words)| word_line(WordPlace::Flag, &words.join(", "), sentence))
+        .collect();
+    if flags.len() > MAX_FLAGS {
         out.push_str(&format!(
-            "  - {} \"{}\": {}\n",
-            w.place.title(),
-            w.word,
-            w.sentence
+            "  - and {} more flags on this row\n",
+            flags.len() - MAX_FLAGS
         ));
     }
-    out.push_str(&flags_section(row, groups));
     out
 }
 

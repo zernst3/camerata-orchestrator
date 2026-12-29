@@ -4,11 +4,11 @@
 //! The sentences are the one list of [`camerata_api_types::triage_words`]; this file only puts
 //! them together for a cell, a chip or a flag.
 
-use camerata_api_types::review::EscalationReason;
+use camerata_api_types::review::{DisagreementField, EscalationReason};
 use camerata_api_types::review_view::{Marker, SiteRow};
 use camerata_api_types::triage_words::{
     self as words, flag_hover, hold_sentence, kind_word, marker_sentence, outlier_sentence,
-    stage1_words, stage2_word, ColumnWord, Stage1Answer, STAGE2_EMPTY,
+    stage1_words, stage2_word, ColumnWord, Stage1Answer, STAGE2_EMPTY, STAGE2_OTHER_SEVERITY,
 };
 
 use super::{escalation_rank_of, stage1_cell, stage2_cell};
@@ -44,12 +44,7 @@ pub fn stage1_hover(row: &SiteRow) -> String {
 /// reviewer's own reason for it. An empty cell says what empty means.
 pub fn stage2_hover(row: &SiteRow) -> String {
     let Some(word) = stage2_word(row) else {
-        // The engine marks outliers too, and those have no reason in this column.
-        return if row.markers.contains(&Marker::Outlier) {
-            marker_sentence(Marker::Outlier).to_string()
-        } else {
-            STAGE2_EMPTY.to_string()
-        };
+        return empty_stage2_hover(row);
     };
     // The reason of the phrase the cell shows: an outlier's own, when the row is no candidate.
     let why = row.stage2.as_ref().map_or("", |s| {
@@ -60,6 +55,29 @@ pub fn stage2_hover(row: &SiteRow) -> String {
         }
     });
     format!("{}\n{}", word.sentence, with_reason(&stage2_cell(row), why))
+}
+
+/// The hover of an empty Stage 2 cell: what is known about the row although the cell is empty,
+/// else what an empty cell means.
+fn empty_stage2_hover(row: &SiteRow) -> String {
+    let mut known: Vec<&str> = Vec::new();
+    // The engine marks outliers too, and those have no reason in this column.
+    if row.markers.contains(&Marker::Outlier) {
+        known.push(marker_sentence(Marker::Outlier));
+    }
+    // One step off in the severity puts the row on no list; the detail says it (`severity_note`).
+    let another_severity = row.stage2.as_ref().is_some_and(|s| {
+        s.disagreements
+            .iter()
+            .any(|d| d.field == DisagreementField::Severity)
+    });
+    if another_severity {
+        known.push(STAGE2_OTHER_SEVERITY);
+    }
+    if known.is_empty() {
+        known.push(STAGE2_EMPTY);
+    }
+    known.join("\n")
 }
 
 /// The hover of a Kind chip: its label, which a narrow column cuts, and its sentence.

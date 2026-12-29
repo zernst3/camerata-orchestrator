@@ -37,8 +37,9 @@ fn every_closed_list_is_on_the_list() {
     let all = all_words();
     let count = |p: WordPlace| all.iter().filter(|w| w.place == p).count();
     assert_eq!(count(WordPlace::Escalation), EscalationReason::ALL.len());
-    // One more: the empty cell.
-    assert_eq!(count(WordPlace::Outlier), OutlierReason::ALL.len() + 1);
+    assert_eq!(count(WordPlace::Outlier), OutlierReason::ALL.len());
+    // The empty cell, and the one of a row the second reviewer rated one step off.
+    assert_eq!(count(WordPlace::Stage2Empty), 2);
     // Two more: "also match" and "added", which are chips and no markers.
     assert_eq!(count(WordPlace::Marker), Marker::PRECEDENCE.len() + 2);
     assert_eq!(count(WordPlace::Hold), HoldReason::ALL.len());
@@ -65,6 +66,82 @@ fn no_two_words_of_one_part_read_the_same() {
         escalation_sentence(EscalationReason::OutlierInGroup),
         outlier_sentence(OutlierReason::Stage2Outlier)
     );
+}
+
+/// The engine puts rows on the list of rows to look at itself (`rank_candidates` in the server): a
+/// severity a floor raised, a quote that was not found and a row whose problem another rule covers.
+/// It sets the markers of that list, and most others, too. A sentence that names a reviewer there is
+/// untrue for such a row.
+#[test]
+fn a_word_the_engine_sets_names_no_reviewer() {
+    let mut sentences: Vec<(String, &str)> = Marker::PRECEDENCE
+        .iter()
+        .map(|m| (format!("{m:?}"), marker_sentence(*m)))
+        .collect();
+    for reason in [
+        EscalationReason::ConflictingVerdicts,
+        EscalationReason::EvidenceUnverified,
+        EscalationReason::RuleMisfit,
+    ] {
+        sentences.push((format!("{reason:?}"), escalation_sentence(reason)));
+    }
+    for (word, sentence) in sentences {
+        assert!(!sentence.contains("reviewer"), "{word}: {sentence}");
+    }
+    // The part and the head say it of every row under them.
+    assert!(!WordPlace::Escalation.title().contains("asks"));
+    assert!(ColumnWord::Stage2.sentence().contains("or the engine"));
+    // Every row of a place is over the budget for the reason of one of them.
+    assert!(!marker_sentence(Marker::OverBudget).contains("reason"));
+}
+
+/// An empty cell is no clean result: the second reviewer may never have read the row.
+#[test]
+fn an_empty_stage_2_cell_is_no_clean_result() {
+    assert!(
+        STAGE2_EMPTY.contains("did not read the row"),
+        "{STAGE2_EMPTY}"
+    );
+    for word in ["nothing", "with its group"] {
+        assert!(!STAGE2_EMPTY.contains(word), "{STAGE2_EMPTY}");
+    }
+}
+
+/// The kinds say no more than the engine knows. A standard can be the reviewer's ruling, the rule's
+/// default or an earlier choice (`StandardSource`), so a deviation says nothing about the most of
+/// the codebase; places that do it another way or were not checked can stand beside an observed
+/// convention (`other_places`, `open_places`); a rule left to the client has no standard whatever
+/// the places do (`left_to_client`); and a row that reports a fault can be a false alarm.
+#[test]
+fn no_kind_claims_more_than_the_engine_knows() {
+    let mut sentences: Vec<&str> = KINDS.iter().map(|k| kind_word(k).1).collect();
+    sentences.push(ColumnWord::Kind.sentence());
+    for sentence in sentences {
+        for claim in [
+            "Most of",
+            "most of",
+            "whole codebase",
+            "same way",
+            "rest of the codebase",
+            "consistently",
+            "no exceptions",
+            "none is the usual",
+            "This is a fault",
+        ] {
+            assert!(!sentence.contains(claim), "{claim:?} in {sentence}");
+        }
+    }
+    assert!(kind_word("deviation").1.contains("standard"));
+}
+
+/// A tick does not put a high, critical or unsure outlier into a group decision, so no text on the
+/// row may promise that it does.
+#[test]
+fn an_outlier_is_not_promised_to_a_group_decision() {
+    for word in all_words() {
+        assert!(!word.sentence.contains("tick"), "{word:?}");
+    }
+    assert!(marker_sentence(Marker::Outlier).contains("on its own"));
 }
 
 /// "? low" was read as a low severity: each effort says that it is the work and not the severity.

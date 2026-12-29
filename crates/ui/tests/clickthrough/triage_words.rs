@@ -190,3 +190,62 @@ fn the_keyboard_gets_the_same_text_and_keeps_the_tables_keys() {
     );
     stack.assert_no_model_calls();
 }
+
+/// A scroll takes the row in hand off the page, and with it the cell that has the focus. The
+/// browser then leaves the focus on nothing, so the arrow keys did nothing until a click. The
+/// grouped order keeps the row drawn; the flat one does not.
+#[test]
+fn a_scroll_that_takes_the_focused_cell_away_leaves_the_keys_with_the_table() {
+    let stack = Stack::open(Seed::Base);
+    super::page_stays::flat(&stack);
+    stack.wait_for("a first row", "T.count('.site-row .col-loc') > 0");
+    stack.click(".site-row .col-loc", "");
+    let cell = "document.querySelector('.site-row.focused .col-s1')";
+    stack.wait_for("the row in hand", &format!("!!{cell}"));
+    let first = stack.js_string("document.querySelector('.site-row.focused .site-loc').id");
+    stack.js("document.getElementById('camerata-tree-region').focus()");
+    tab_to(&stack, cell);
+    stack.wait_for("the box of the cell", &format!("{BOX} !== ''"));
+
+    // Count what the script reads of the heads while only rows change under them.
+    stack.js(
+        "(() => { const all = document.querySelectorAll.bind(document); window.__headReads = 0; \
+         document.querySelectorAll = (q) => { \
+           if (q === '.review-table thead th') window.__headReads += 1; return all(q); }; \
+         return true; })()",
+    );
+    stack.js(
+        "(() => { const s = document.querySelector('#camerata-tree-region .review-table \
+         [id^=\"chorale-scroll-\"]:not([id$=\"-kb\"])'); s.scrollTop = s.scrollHeight; \
+         return s.scrollTop; })()",
+    );
+    stack.wait_for(
+        "the row in hand off the page",
+        &format!("!document.getElementById({})", js_str(&first)),
+    );
+    stack.wait_for(
+        "the focus on the table and no box",
+        &format!("{BOX} === '' && document.activeElement.id === 'camerata-tree-region'"),
+    );
+    assert_eq!(
+        stack.js("window.__headReads").as_i64(),
+        Some(0),
+        "the heads are the same, so they are not read again"
+    );
+
+    // The next key moves on from the row that was in hand, and the one after that too.
+    let mut before = first;
+    for _ in 0..2 {
+        stack.key("ArrowDown");
+        stack.wait_for(
+            "the next row in hand",
+            &format!(
+                "!!document.querySelector('.site-row.focused .site-loc') && \
+                 document.querySelector('.site-row.focused .site-loc').id !== {}",
+                js_str(&before)
+            ),
+        );
+        before = stack.js_string("document.querySelector('.site-row.focused .site-loc').id");
+    }
+    stack.assert_no_model_calls();
+}

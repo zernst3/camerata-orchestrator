@@ -142,6 +142,72 @@ fn the_words_are_the_ones_on_the_row_and_no_others() {
     assert!(text.len() < 2_500, "{} characters", text.len());
 }
 
+/// The two rows the engine puts on the list of rows to look at without any reviewer: a severity a
+/// floor raised after the review, and a quote that was not found. The assistant explains the words
+/// with these sentences, so none of them may say that the second AI reviewer asked for a look.
+#[test]
+fn a_row_the_engine_put_on_the_list_is_not_said_to_come_from_a_reviewer() {
+    let raised = |f: &mut crate::onboard::Finding| {
+        f.captures.insert(
+            crate::ai_audit::STAGE1_CAPTURE.to_string(),
+            serde_json::json!({"real": "yes", "reason": "reachable", "severity": "medium"})
+                .to_string(),
+        );
+    };
+    let unfound = |f: &mut crate::onboard::Finding| {
+        f.captures.insert(
+            crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE.to_string(),
+            "true".to_string(),
+        );
+    };
+    let cases: [(&dyn Fn(&mut crate::onboard::Finding), EscalationReason); 2] = [
+        (&raised, EscalationReason::ConflictingVerdicts),
+        (&unfound, EscalationReason::EvidenceUnverified),
+    ];
+    for (mark, reason) in cases {
+        let (row, text) = section(|report| {
+            mark(&mut report.findings[0]);
+            let tree = report.tree.as_mut().expect("a tree");
+            tree.candidates = crate::review_tree::rank_candidates(
+                &tree.nodes,
+                &report.findings,
+                &Default::default(),
+            )
+            .candidates;
+        });
+        assert!(
+            row.markers.contains(&Marker::Escalated),
+            "{:?}",
+            row.markers
+        );
+        assert!(text.contains(escalation_sentence(reason)), "{text}");
+        for claim in ["second AI reviewer", "two AI reviewers", "asks you"] {
+            assert!(!text.contains(claim), "{reason:?}: {claim:?} in {text}");
+        }
+    }
+}
+
+/// One explanation can leave out many names, and each is a flag on the row: six go along, with their
+/// sentence once.
+#[test]
+fn many_flags_on_the_row_itself_are_cut_and_share_their_sentence() {
+    let (row, _) = section(|_| {});
+    let mut row = row;
+    row.review_flags = (0..40)
+        .map(|n| flag_words(&format!("unverified_name:some_long_name_{n}")))
+        .collect();
+    let text = words_section(&row, &[]);
+    assert_eq!(text.matches("some_long_name_").count(), MAX_FLAGS, "{text}");
+    assert_eq!(
+        text.matches(flag_sentence("unverified_name").unwrap())
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(text.contains("and 34 more flags on this row"), "{text}");
+    assert!(text.len() < 2_500, "{} characters", text.len());
+}
+
 /// Every flag the server can put on a row or a group has a sentence of its own. The names of the
 /// row flags are read from the source that declares them, so a new one fails here.
 #[test]

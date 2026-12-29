@@ -9,8 +9,13 @@ use camerata_ui_core::tree::word_help::head_hovers;
 
 /// The script of one mounted review table. It gives the heads their hover text and a tab stop,
 /// shows the bubble for a head or a cell that has the keyboard focus, and gives the focus back to
-/// the tree on the next key, so a row that scrolls out of the table never takes the keys with it.
-/// Esc hides the bubble and Tab goes on.
+/// the tree on the next key. Esc hides the bubble and Tab goes on.
+///
+/// A scroll can take the row with the focus out of the table, or draw another row in its place.
+/// The browser then leaves the focus on `body` and says nothing, and the tree would get no key
+/// any more. So the script remembers the word that has the focus (`held`) and gives the focus to
+/// the tree as soon as that word is gone. A person who clicks away leaves the word on the page,
+/// so nothing is taken back from them.
 pub(super) fn word_help_js(region_id: &str) -> String {
     let heads = serde_json::to_string(&head_hovers()).unwrap_or_else(|_| "[]".to_string());
     WORD_HELP_JS
@@ -23,7 +28,7 @@ const WORD_HELP_JS: &str = r#"
   if (window.__camerataWordHelpOff) window.__camerataWordHelpOff();
   const heads = new Map(HEADS_JSON);
   const spot = '.review-table [data-word-help][tabindex]';
-  let bubble = null, of = null, check = null;
+  let bubble = null, of = null, check = null, held = null, row = null, cells = [];
   const hide = () => {
     clearInterval(check);
     if (bubble) bubble.remove();
@@ -50,8 +55,26 @@ const WORD_HELP_JS: &str = r#"
     // A row that is drawn again or taken away sends no focusout.
     check = setInterval(() => { if (document.activeElement !== el) hide(); }, 250);
   };
+  const toTree = () => {
+    const region = document.getElementById('REGION_ID');
+    if (region) region.focus({ preventScroll: true });
+  };
+  const isSpot = (el) => el.isConnected && el.matches(spot);
+  const lost = () => {
+    if (!held || isSpot(held)) return;
+    const now = document.activeElement;
+    const nowhere = !now || now === document.body || now === held;
+    held = null;
+    if (nowhere) { hide(); toTree(); }
+  };
+  const sameHeads = () => row && row.isConnected && row.children.length === cells.length &&
+    cells.every(([th, text], i) => th === row.children[i] && th.textContent === text);
   const label = () => {
-    for (const th of document.querySelectorAll('.review-table thead th')) {
+    if (sameHeads()) return;
+    const ths = [...document.querySelectorAll('.review-table thead th')];
+    row = ths.length ? ths[0].parentElement : null;
+    cells = ths.map((th) => [th, th.textContent]);
+    for (const th of ths) {
       const text = heads.get(th.textContent.trim());
       if (text && th.title !== text) {
         th.title = text;
@@ -65,7 +88,13 @@ const WORD_HELP_JS: &str = r#"
   const spotOf = (e) => e.target && e.target.closest ? e.target.closest(spot) : null;
   const focused = (e) => {
     const el = spotOf(e);
-    if (el && el === e.target && el.matches(':focus-visible')) show(el); else hide();
+    held = el && el === e.target ? el : null;
+    if (held && el.matches(':focus-visible')) show(el); else hide();
+  };
+  const left = () => {
+    hide();
+    // The word is still on the page, so the person took the focus away: nothing is lost.
+    setTimeout(() => { if (held && isSpot(held) && document.activeElement !== held) held = null; }, 0);
   };
   const key = (e) => {
     if (e.key === 'Escape') hide();
@@ -73,21 +102,20 @@ const WORD_HELP_JS: &str = r#"
     if (!spotOf(e)) return;
     hide();
     setTimeout(() => {
-      const region = document.getElementById('REGION_ID');
       const now = document.activeElement;
-      if (region && (!now || now === document.body || now.matches(spot))) region.focus({ preventScroll: true });
+      if (!now || now === document.body || now.matches(spot)) toTree();
     }, 0);
   };
-  const watch = new MutationObserver(label);
+  const watch = new MutationObserver(() => { label(); lost(); });
   let tries = 0, start = null;
   const attach = () => {
     const table = document.querySelector('.review-table');
-    if (table) { watch.observe(table, { childList: true, subtree: true }); label(); }
+    if (table) { watch.observe(table, { childList: true, subtree: true, attributes: true, attributeFilter: ['tabindex'] }); label(); }
     else if (tries++ < 100) start = setTimeout(attach, 20);
   };
   attach();
   document.addEventListener('focusin', focused, true);
-  document.addEventListener('focusout', hide, true);
+  document.addEventListener('focusout', left, true);
   document.addEventListener('keydown', key, true);
   document.addEventListener('scroll', place, true);
   window.__camerataWordHelpOff = () => {
@@ -95,7 +123,7 @@ const WORD_HELP_JS: &str = r#"
     clearTimeout(start);
     watch.disconnect();
     document.removeEventListener('focusin', focused, true);
-    document.removeEventListener('focusout', hide, true);
+    document.removeEventListener('focusout', left, true);
     document.removeEventListener('keydown', key, true);
     document.removeEventListener('scroll', place, true);
     window.__camerataWordHelpOff = null;

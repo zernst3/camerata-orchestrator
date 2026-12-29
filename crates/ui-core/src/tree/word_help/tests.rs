@@ -1,9 +1,11 @@
 use camerata_api_types::flag_words::flag_words;
-use camerata_api_types::review::{EscalationReason, EscalationState, OutlierReason};
+use camerata_api_types::review::{
+    DisagreementField, EscalationReason, EscalationState, OutlierReason, Stage2Disagreement,
+};
 use camerata_api_types::review_view::{HoldReason, Marker, SiteRow, Stage2View};
 use camerata_api_types::triage_words::{
     effort_sentence, escalation_sentence, hold_sentence, marker_sentence, outlier_sentence,
-    Stage1Answer, KINDS, STAGE2_EMPTY,
+    Stage1Answer, KINDS, STAGE2_EMPTY, STAGE2_OTHER_SEVERITY,
 };
 
 use super::*;
@@ -128,6 +130,32 @@ fn an_empty_stage_2_cell_says_what_empty_means() {
     // An outlier the engine marked has no reason in this column, and it is no row to pass over.
     row.markers = vec![Marker::Outlier];
     assert_eq!(stage2_hover(&row), marker_sentence(Marker::Outlier));
+}
+
+/// The second reviewer rated the severity one step off. That puts the row on no list, so the cell is
+/// empty, but there is a remark and the detail shows it.
+#[test]
+fn an_empty_stage_2_cell_says_when_the_second_reviewer_gave_another_severity() {
+    let mut row = row();
+    let s = stage2(&mut row, EscalationState::NotACandidate);
+    s.disagreements = vec![Stage2Disagreement {
+        field: DisagreementField::Severity,
+        stage1: "medium".into(),
+        mine: "low".into(),
+        why: "only an admin reaches it".into(),
+    }];
+    assert_eq!(stage2_cell(&row), "");
+    assert_eq!(stage2_hover(&row), STAGE2_OTHER_SEVERITY);
+    assert!(
+        crate::edits::severity_note(&row).is_some(),
+        "the detail says it"
+    );
+    // An outlier of the engine besides: both are known.
+    row.markers = vec![Marker::Outlier];
+    let hover = stage2_hover(&row);
+    assert!(hover.contains(marker_sentence(Marker::Outlier)), "{hover}");
+    assert!(hover.contains(STAGE2_OTHER_SEVERITY), "{hover}");
+    assert!(!hover.contains(STAGE2_EMPTY), "{hover}");
 }
 
 #[test]

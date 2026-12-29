@@ -24,7 +24,8 @@ The hover text of a cell showed only what the AI reviewer wrote about the row. T
 | Confidence | high, needs-review, disputed |
 | Kind | the five kinds and Unspecified |
 | Escalation reasons | all 12 |
-| Outlier reasons | all 13 and the empty Stage 2 cell |
+| Outlier reasons | all 13 |
+| Empty Stage 2 cell | with no remark and with another severity |
 | Markers | all 12, "also match" and "added" |
 | Hold reasons | all 9 |
 | Flags | the 10 with a name of their own and the 2 checks on the texts of a group |
@@ -44,10 +45,10 @@ What keeps the list whole:
 - **Heads.** Kind, Stage 1 and Stage 2 have a hover text. The table crate draws a head as plain text with no place for one, so a small script in `crates/ui/src/cockpit/tree/word_help.rs` puts it there when the table is drawn.
 - **Cells.** The sentence comes first, then the cell in words with the AI reviewer's own reason. For `? low`: "The first AI reviewer is not sure the problem is real, so read the code before you decide. Low is the work and not the severity, so expect a small fix. ? low effort: the caller is not in view".
 - **An outlier's own reason** now shows. The Stage 2 hover read only the reason of an escalation, so for a row that is only an outlier it was empty.
-- **An empty Stage 2 cell** says that the second AI reviewer has no remark on the row. An outlier that the engine marked has no reason in this column, so its cell says what an outlier is.
+- **An empty Stage 2 cell** says that the second AI reviewer left no remark in this column or did not read the row. It is no clean result. An outlier that the engine marked has no reason in this column, so its cell says what an outlier is. When the second AI reviewer only gave another severity, the cell says that and the detail shows both ratings.
 - **Markers, the lock, ESC and "+N"** say their sentence first and then what is known about the row.
 - **Flags** say their sentence on the group row and in the pane.
-- **Keyboard.** The heads and the three cells of the row in hand are Tab stops. The text shows in a small box, Esc closes it. The next key goes to the table as before. Only the row in hand has the stops, so Tab still leaves the table quickly.
+- **Keyboard.** The heads and the three cells of the row in hand are Tab stops. The text shows in a small box and Esc closes it. The next key goes to the table as before. Only the row in hand has the stops, so Tab still leaves the table quickly. When a scroll takes that row off the page, the table gets the keyboard back at once.
 
 ### Why the cell still says `? low`
 
@@ -64,6 +65,8 @@ When the chat is focused on a row, its context now ends with two short parts (`c
 1. The sentence of each word on this row, and of no other word.
 2. The flags on the texts of the row's group and of its rule, each in words with its sentence. At most six. A flag that names this very row comes first.
 
+The flags on the row itself are among its words. At most six of them go along, and flags with the same sentence share it.
+
 A test holds the words part under 2,500 characters for a row with an escalation and an outlier. The files that build the chat's requests are not touched.
 
 ## What does not change
@@ -74,11 +77,32 @@ No rule text, no severity, no prompt of the inspection and no text of the client
 
 None is expected. No visible text, size or color of the table changes. What is new shows only under a pointer (the hover text and a question mark cursor) or with the keyboard on a head or a cell (the box), and the pictures are taken without either. No picture was updated. The comparison itself runs in CI with the pinned browser and was not run here.
 
+## A sentence is true for every row that shows its word
+
+The first version gave some words the usual reason and not every reason. For the repair, each place in the code that sets a marker, an escalation reason or a kind was read. A sentence now names a reviewer only where nothing but that reviewer sets the word.
+
+| Word | Who else sets it | What the sentence says now |
+|---|---|---|
+| `ESC`, `candidate` | The engine, for a severity that was raised after the review and for quoted code that was not found | The row is on the list, or was too late for it. No reviewer is named. |
+| Conflicting verdicts | The engine, for the raised severity | Two judgments do not agree. It speaks of no two reviewers. |
+| `over` | Another row at the same place can be the serious one | This place may not be left out. |
+| A rule misfit | The engine, when a row of a security rule at the place covers the problem | Rule it out unless it shows a problem that no other row has. |
+| A likely false alarm at high severity | Nothing checks that the rating is high | It sounds serious. |
+| `outlier` | The engine, for doubts about the text or the evidence too | Something sets the row apart. It promises nothing about a tick, because a high, critical or unsure outlier always stays out of a group decision. |
+| `Possible false positive`, `stale` | Several causes | No cause is named. |
+| Defect | The row can be a false alarm | It reports a fault. |
+| Deviation, head Kind | The standard can be a ruling, a default or an earlier choice | It departs from the standard used for the rule. |
+| Convention observed | Some places can do it another way or were not checked | It reports no fault. |
+| No convention | The rule can be left to the client | No single standard is set. |
+| Not assessed | One file and not the whole rule can be the one with no answer | This check gave no answer. |
+| Heads Stage 1 and Stage 2 | Rows that a reviewer did not read, and rows of the engine | What was said and by whom, without a claim that each row was read. |
+
 ## Checks
 
 - Unit tests hold the list, the hover texts, the drawn table and the text for the assistant.
-- Two click-through tests use a real browser. One moves the pointer over the three heads and three cells. The other does the same with the keyboard.
-- With the old table code and the old chat context put back, the tests of the drawn table, both click-throughs and the test of the chat's text fail.
+- Three click-through tests use a real browser. One moves the pointer over the three heads and three cells. One does the same with the keyboard. One puts the keyboard on a cell in the flat order, scrolls to the end and checks that the arrow keys still move the row in hand.
+- With the old table code and the old chat context put back, the tests of the drawn table, the first two click-throughs and the test of the chat's text fail.
+- With the old sentences, the old script and the old list for the assistant put back, the tests for the repairs fail.
 - `scripts/test-cargo-disk-guard.sh` fails on a Linux machine without this change too, with the same six lines. It is not touched here.
 
 ## Open choices
