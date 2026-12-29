@@ -208,6 +208,22 @@ impl<'p, 's> Code<'p, 's> {
             Value::Param(file, param) => {
                 return self.sent_by_callers(&ParamRef::new(file, &param), by, left, found);
             }
+            // `JSON.stringify(new Paid(1))` writes what its `toJSON` gives.
+            made @ Value::Instance(_) => {
+                let written = match program.member_of(made, "toJSON") {
+                    Value::Code(method) if is_function(program.kind(method)) => {
+                        program.returns(method)
+                    }
+                    _ => Vec::new(),
+                };
+                if written.is_empty() {
+                    found.push(Item::NotShown);
+                }
+                for back in written {
+                    self.sent_in(back, by, left, found);
+                }
+                return;
+            }
             _ => return found.push(Item::NotShown),
         };
         let Some(module) = program.module(target.file) else {

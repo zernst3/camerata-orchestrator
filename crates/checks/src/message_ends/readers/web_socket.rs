@@ -2,11 +2,13 @@
 //! `socket.send(JSON.stringify({ type: "paid", ... }))`. That field is the name, and which field
 //! it is counts as the channel.
 
+mod kept;
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{Library, Use};
 use crate::client_server::app::flow::{Act, Start};
-use crate::client_server::syntax::{At, Value};
+use crate::client_server::syntax::{plain_key, At, Value};
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::kinds::{kinds, Others, KEYS};
@@ -14,6 +16,7 @@ use crate::message_ends::fields::taken::Wire;
 use crate::message_ends::fields::Body;
 use crate::message_ends::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Fit, Pattern};
+use kept::Kept;
 
 pub(in crate::message_ends) const TO_APP: Road = Road {
     name: "Web sockets, server to app",
@@ -88,6 +91,7 @@ struct Walk<'c, 'p, 's> {
     /// Every call and every handler that was looked at.
     seen: HashSet<(At, Part)>,
     parts: BTreeMap<Part, BTreeSet<At>>,
+    kept: Kept<'s>,
 }
 
 fn read(code: &Code<'_, '_>, lists: &mut Lists) {
@@ -96,6 +100,7 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
         lists,
         seen: HashSet::new(),
         parts: BTreeMap::new(),
+        kept: Kept::default(),
     };
     for call in code.calls() {
         walk.made_by(call);
@@ -207,6 +212,9 @@ impl<'s> Walk<'_, '_, 's> {
 
     fn follow(&mut self, start: Start<'s>, at: At, part: Part, is_elsewhere: bool) {
         self.parts.entry(part).or_default().insert(at);
+        if let Start::Param(function, 0) = start {
+            self.keep(function, part);
+        }
         let before = self.seen.len() + self.lists.gaps.len();
         for (path, act) in self.code.uses(start) {
             let path = match path.as_slice() {
@@ -258,12 +266,14 @@ impl<'s> Walk<'_, '_, 's> {
         let Some((object, method)) = self.code.method(call) else {
             return;
         };
-        let is_socket = self.code.last_name(object).is_some_and(is_called_a_socket)
+        let is_kept = self.is_kept(object);
+        let is_named = self.code.last_name(object).is_some_and(is_called_a_socket)
             && self.code.maker(object).is_open();
-        if !is_socket || self.seen.iter().any(|(seen, _)| *seen == call) {
+        if !(is_named || is_kept) || self.seen.iter().any(|(seen, _)| *seen == call) {
             return;
         }
-        let Some(part) = self.part_of(call) else {
+        let kept = self.kept.part().filter(|_| is_kept);
+        let Some(part) = kept.or_else(|| self.part_of(call)) else {
             return;
         };
         match method {

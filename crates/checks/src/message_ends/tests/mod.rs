@@ -28,6 +28,7 @@ mod usable_review_1;
 mod usable_sockets;
 mod usable_tasks;
 mod usable_types;
+mod usable_ways;
 mod usable_wrapped;
 mod whole_app;
 
