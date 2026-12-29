@@ -15,6 +15,7 @@ use crate::ai_audit::agent_finder::run::with_agent_override;
 use crate::ai_audit::agent_finder::{PieceAgent, ScriptStep, ScriptedAgent};
 use crate::ai_audit::{FailedPass, UsageMeter};
 use crate::cost_cap::RunControls;
+use crate::llm::{Backend, BackendResolution};
 use crate::more_ends::Repo;
 use crate::onboard::Finding;
 use crate::review_tree::SubgroupAllocator;
@@ -199,6 +200,20 @@ pub fn owned(files: Files<'_>) -> Vec<(String, String)> {
 /// The step over several repositories, in a run that has spent `spent` US dollars before it.
 pub async fn run_with(
     repos: &[(&str, Files<'_>)],
+    findings: Vec<Finding>,
+    agent: impl PieceAgent + 'static,
+    controls: RunControls,
+    corpus: Option<&camerata_rules::RuleSet>,
+    spent: f64,
+) -> After {
+    let api = BackendResolution::Api;
+    run_on(&api, repos, findings, agent, controls, corpus, spent).await
+}
+
+/// The same on one of the two backends.
+pub async fn run_on(
+    backend: &BackendResolution,
+    repos: &[(&str, Files<'_>)],
     mut findings: Vec<Finding>,
     agent: impl PieceAgent + 'static,
     controls: RunControls,
@@ -211,7 +226,11 @@ pub async fn run_with(
     if spent > 0.0 {
         crate::two_ends::in_scan::test_support::spend(&meter, spent);
     }
-    let llm = crate::llm::Llm::for_backend(crate::llm::Backend::Api, None);
+    let of_the_model = match backend {
+        BackendResolution::Cli => Backend::Cli,
+        _ => Backend::Api,
+    };
+    let llm = crate::llm::Llm::for_backend(of_the_model, None);
     let (mut failed, mut nodes, mut discarded) = (Vec::new(), Vec::new(), Vec::new());
     let mut ledger = ScanLedger::new();
     let mut groups = SubgroupAllocator::new();
@@ -219,7 +238,7 @@ pub async fn run_with(
         run: OfRun {
             llm: &llm,
             controls: &controls,
-            backend: &crate::llm::BackendResolution::Api,
+            backend,
             meter: &meter,
         },
         corpus,

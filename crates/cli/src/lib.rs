@@ -42,6 +42,7 @@ pub mod schedule_cmd;
 /// `camerata seed-review`: write a demo review project into a data directory (no model).
 pub mod seed_review_cmd;
 pub mod tools_cmd;
+pub mod trace_questions_cmd;
 pub mod tree_stop;
 pub mod worktracker_demo;
 pub mod worktracker_live;

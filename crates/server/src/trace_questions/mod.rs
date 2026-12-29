@@ -23,6 +23,7 @@ pub(crate) mod in_scan;
 pub mod judge;
 mod quoted;
 pub mod record;
+pub mod saved;
 pub mod sheet;
 pub mod suppliers;
 #[cfg(test)]

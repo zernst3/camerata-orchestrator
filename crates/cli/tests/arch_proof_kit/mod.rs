@@ -19,7 +19,7 @@ use camerata::inspect_cmd::{run_inspect_pipeline_with, InspectArgs, InspectOutco
 use camerata_server::ai_audit::agent_finder::api_agent::scripted::{ScriptedFailure, ScriptedWire};
 use camerata_server::ai_audit::agent_finder::api_agent::ApiPieceAgent;
 use camerata_server::ai_audit::agent_finder::brief_text::{
-    COMPARE_BRIEF, DATABASE_BRIEF, JOINTS_BRIEF,
+    COMPARE_BRIEF, DATABASE_BRIEF, JOINTS_BRIEF, TRACE_BRIEF,
 };
 use camerata_server::ai_audit::agent_finder::run::{
     with_agent_factory_override, AgentFactoryOverride,
@@ -115,6 +115,9 @@ pub struct Answer {
     /// the option that three other places use, then the option that this place uses.
     #[serde(default)]
     pub ways: Option<[String; 2]>,
+    /// Why the finder is not sure. Without it, it is.
+    #[serde(default)]
+    pub unsure_why: Option<String>,
 }
 
 /// The saved answers of every app under `answers`.
@@ -333,6 +336,33 @@ pub struct Compared {
     /// The answers about the database, and the names the reviewer searches the schema files for.
     pub database: Vec<Value>,
     pub database_names: Vec<String>,
+    /// What the agent that traces open questions answers.
+    pub traced: Vec<Value>,
+}
+
+/// The agent that traces open questions: it reads its questions and every place it names, and
+/// answers.
+pub fn trace(room: &Room, answers: &[Value]) -> Vec<Vec<Value>> {
+    let read = |path: &str| {
+        assert!(room.contains(path), "{path} is in the agent's room");
+        rehearsal::tool("Read", json!({"file_path": path}))
+    };
+    let suppliers = answers.iter().filter_map(|a| a["suppliers"].as_array());
+    let files: BTreeSet<&str> = suppliers
+        .flatten()
+        .filter_map(|s| s["path"].as_str())
+        .collect();
+    vec![
+        vec![read("_camerata/trace/questions.md")],
+        files.into_iter().map(read).collect(),
+        vec![rehearsal::tool(
+            "Write",
+            json!({
+                "file_path": "_camerata/out/answers-1.json",
+                "content": json!(answers).to_string(),
+            }),
+        )],
+    ]
 }
 
 /// The reviewer of the differences: it reads its questions and every file it answers from, where
@@ -434,13 +464,18 @@ fn script_for(
             .lock()
             .unwrap()
             .insert((answer.app.clone(), answer.path.clone(), *line));
-        problems.push(json!({
+        let mut problem = json!({
             "n": n, "path": answer.path, "line": line, "end_line": line,
             "severity": answer.severity, "title": answer.title,
             "code": answer.quote.as_deref().unwrap_or(&answer.code).trim(),
             "what": answer.what, "why": answer.why, "business": answer.business,
             "fix": answer.fix, "sure": "yes", "effort": "medium", "label": answer.label,
-        }));
+        });
+        if let Some(why) = &answer.unsure_why {
+            problem["sure"] = json!("unsure");
+            problem["unsure_why"] = json!(why);
+        }
+        problems.push(problem);
     }
     turns.push(vec![write(
         "problems-1.json",
@@ -557,6 +592,8 @@ impl PieceAgent for Playback {
         } else if brief.starts_with(DATABASE_BRIEF) {
             let (answers, words) = (&self.compared.database, &self.compared.database_names);
             second_look(room, answers, "schema", words)
+        } else if brief.starts_with(TRACE_BRIEF) {
+            trace(room, &self.compared.traced)
         } else {
             script_for(
                 room,

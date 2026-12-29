@@ -107,7 +107,8 @@ async fn a_sender_in_another_repository_counts() {
     assert!(after.open().contains("1-admin/src/again.ts line 2"));
     let after = of(fault(&[ours, theirs], "high")).await;
     let text = &after.findings[0].detail;
-    assert!(text.contains("src/again.ts:2"), "{text}");
+    assert!(text.contains("src/again.ts:2 in acme/admin"), "{text}");
+    assert!(text.contains("web/finish.ts:3: "), "{text}");
     assert!(!text.contains("1-admin/"), "{text}");
     let theirs = &after.traced().suppliers[1];
     assert_eq!((theirs.repo.as_str(), theirs.line), ("acme/admin", 2));
@@ -427,4 +428,20 @@ export const queueCleaning = (path: string) =>
     run(files, vec![row()], agent).await;
     let asked = asked.messages().join("");
     assert!(asked.contains("packages/queue/index.ts line 3"), "{asked}");
+}
+
+#[tokio::test]
+async fn the_command_line_backend_gives_the_same_as_the_api() {
+    let files: Files<'_> = &[(JOB, JOB_CODE), ("web/again.ts", UNSAFE_CODE)];
+    let on = |backend| async move {
+        let answer = fault(&[unsafe_one("1-shop/web/again.ts")], "high");
+        let controls = crate::cost_cap::RunControls::default();
+        let (repos, rows) = ([(SHOP, files)], vec![open_row()]);
+        run_on(&backend, &repos, rows, says(&[answer]), controls, None, 0.0).await
+    };
+    let api = on(crate::llm::BackendResolution::Api).await;
+    let cli = on(crate::llm::BackendResolution::Cli).await;
+    assert_eq!(cli.findings, api.findings);
+    assert_eq!(cli.lines, api.lines);
+    assert_eq!(cli.findings[0].severity, "high");
 }

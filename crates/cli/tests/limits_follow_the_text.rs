@@ -208,6 +208,7 @@ impl Fault {
             business: "Customers lose trust.".to_string(),
             fix: "Do it the way the rest of the app does.".to_string(),
             ways: Some(self.ways().await),
+            unsure_why: None,
         }
     }
 }

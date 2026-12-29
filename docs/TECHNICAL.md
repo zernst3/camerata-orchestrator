@@ -8650,6 +8650,47 @@ second look (`AgentFinderEstimate::with_comparison`, `AGENT_FINDER_COMPARISON_*`
 The calls of the second look are priced with the joints calls of the plan. Off, no figure and no line
 of the pre-flight changes.
 
+### Open questions are traced (off by default)
+
+Behind `CAMERATA_FEATURE_TRACE_OPEN_QUESTIONS=true`, with the agent finder only. A run keeps the setting
+it started with (`ModelsRecord::trace_open_questions`). Design, open choices and cost:
+`docs/design/2026-12-29_trace-open-questions.md`. The code is in `crates/server/src/trace_questions/`
+and `crates/server/src/name_links/`.
+
+* **Neighbours by name** (`name_links/`). A part's context held only files linked by an import. With the
+  switch on, a file that sends an event, a job, a message or a request by name is a neighbour of the
+  file that receives it. `shapes.rs` is a table with one line for each form of a library (library, kind,
+  side, pattern); another library is one more line. A name may be a text or a constant, also one of
+  another file or repository.
+* **Which findings** (`trace_questions::collect`). Problems of an agent with `sure: "unsure"` and an
+  `unsure_why` that may be about code. Equal reasons about the same name or file and the places of one
+  problem are one question. `PER_SHEET` questions go into one call.
+* **When.** `in_scan::trace` runs after the joints and after the comparisons of two ends, and before the
+  group review. It uses the same call machinery as their second look (`agent_finder/run/compare.rs`):
+  room, metering, spend limit, activity, one more round for what an answer lacks, checkpoint
+  `finder_trace-questions`, keys `trace:...`. A call that fails is a failed part of the run. It changes
+  no finding, and a resume asks it again.
+* **What an answer needs** (`judge.rs`). Every place named must exist and hold the quoted code, and a
+  comment is no proof. The code's own search (`suppliers.rs`) looks up every name the value passes: a
+  place it finds that the answer doesn't name is asked for once more, then the question stays open. "No
+  fault" also needs `others_can_send: "no"`, no supplier from outside without a check or a signature, no
+  file that has the name and was shown to nobody, and no value that arrives at an open address. A fault
+  is rated lower than before only when every supplier is known.
+* **What happens to a row** (`apply.rs`). Each row of a question is judged alone, within the severity
+  limits of its rule. A fault loses the mark. "No fault" is an engine discard (`TRACED_NO_FAULT`), so it
+  is kept in `ScanReport::discarded`, counted and restorable. "Can't tell" writes the condition into the
+  text. The capture `traced-question` (`record.rs`, `Traced`) holds the question, the way back, the
+  suppliers and the check with its answers in fields of their own.
+* **On a saved run** (`saved.rs`, `camerata trace-questions`). The same step on the report, the rules and
+  the folders of a finished run. It refuses when a folder is not at the inspected code, writes nothing
+  into the report and keeps no answer. The files of the command line backend stand in the run's folder,
+  so deleting the source of the run deletes them too.
+
+The estimate and the plan hold the calls (`AgentFinderEstimate::with_open_questions`). The figures are
+calculated and not measured. With the switch off nothing changes:
+`crates/cli/tests/both_comparisons_off.rs` holds prompts, stored keys, record, estimate and report byte
+for byte.
+
 ### The app compared with its database (off by default, #1776)
 
 Behind `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE=true`, on either finder and also without the AI
@@ -10729,6 +10770,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
 | `camerata run compare RUN [RUN...] [--baseline A B [C...]] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, every run in one table: what it lacks, rates on the other side of critical and high or holds of the problems the baseline runs share, with the critical and high ones by name. A count, not a verdict. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared, 1 the deterministic checks differ between runs of one build, 2 could not compare or refused |
+| `camerata trace-questions --run <RUN-ID> --max-cost-usd <USD>` | Run only the step that traces open questions on a finished, saved run, to measure it. Paid. Prints the number of questions and the estimate first, and refuses without `--max-cost-usd`, above it, or when a repository is not at the inspected code. Then each question with the places that supply the value, the answer and the old and new severity. The saved run is not changed and the feature switch is not needed. Flags: `--backend`, `--finder-model`, `--json`, `--internal`. See "Open questions are traced". | 0 every question was asked, 1 a call failed or was not made, 2 refused |
 | `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small cases of each rule with that rule alone selected, and say whether the AI finds the planted fault, rates it as severe as the case says and reports nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed, rated its fault too low or too severe, had it held for review or shares its row with another rule, so its severity cannot be told (`--status`: one is not proven), 2 refused, not judged or not kept |
 | `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |

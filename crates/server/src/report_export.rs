@@ -3151,6 +3151,7 @@ mod wo9 {
     mod sites_tests;
     mod stage2_tests;
     pub(super) mod support;
+    mod traced_question_tests;
     mod tree_tests;
     mod why_tests;
     mod workbook_tests;

@@ -81,6 +81,7 @@ fn answer(side: &str, code: &str, label: &str) -> Answer {
         business: "Customers see a slow site when the carrier is slow.".to_string(),
         fix: "Hand the call to a thread and await it.".to_string(),
         ways: None,
+        unsure_why: None,
     }
 }
 
@@ -802,6 +803,7 @@ fn card((case, code): (&str, &str), severity: &str) -> Answer {
         business: "The business has to answer for lost cards.".to_string(),
         fix: "Let the browser hand the card to Stripe and take a payment method id.".to_string(),
         ways: None,
+        unsure_why: None,
     }
 }
 
@@ -1046,6 +1048,7 @@ impl Quoted {
             business: "The school has to report the leak.".to_string(),
             fix: "Let each user read only their own entries.".to_string(),
             ways: None,
+            unsure_why: None,
         }
     }
 }

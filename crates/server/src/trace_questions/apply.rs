@@ -49,7 +49,7 @@ pub(crate) fn apply(
             }
             add_to_text(
                 f,
-                &format!("{} {}", sentence(&traced.why), came_from(&traced)),
+                &format!("{} {}", sentence(&traced.why), came_from(&traced, &f.repo)),
             );
             crate::engine_discard::mark(f, crate::engine_discard::TRACED_NO_FAULT);
         }
@@ -63,7 +63,7 @@ pub(crate) fn apply(
             rate(f, &given, corpus);
             add_to_text(
                 f,
-                &format!("{} {}", came_from(&traced), sentence(&traced.why)),
+                &format!("{} {}", came_from(&traced, &f.repo), sentence(&traced.why)),
             );
         }
         Verdict::CannotTell => {
@@ -208,8 +208,9 @@ fn record_of(question: &str, settled: &Settled, before: &str, code: &[RepoCode])
 /// How many suppliers the text names. All of them are in the record.
 const MOST_NAMED: usize = 4;
 
-/// "The value comes from the app itself at web/start.ts:12 (built from the stored row)".
-fn came_from(traced: &Traced) -> String {
+/// "The value comes from the app itself at web/start.ts:12: built from the stored row". A place in
+/// another repository than `repo`, the one of the finding, is named with its repository.
+fn came_from(traced: &Traced, repo: &str) -> String {
     let mut named: Vec<String> = traced
         .suppliers
         .iter()
@@ -227,7 +228,11 @@ fn came_from(traced: &Traced) -> String {
                     format!(", behind {}", all.collect::<Vec<_>>().join(" and "))
                 }
             };
-            format!("{} at {}:{}{between}{how}", s.from, s.path, s.line)
+            let of = match s.repo == repo || s.repo.is_empty() {
+                true => String::new(),
+                false => format!(" in {}", s.repo),
+            };
+            format!("{} at {}:{}{of}{between}{how}", s.from, s.path, s.line)
         })
         .collect();
     let more = traced.suppliers.len().saturating_sub(MOST_NAMED);
