@@ -101,13 +101,15 @@ pub(super) async fn summary_for<C: ChatCaller>(
     }
     let prompt = format!("TURN:\n{}", turn.full_text());
     match caller
-        .call(
-            &settings.router_model,
-            SUMMARY_SYSTEM,
-            &prompt,
-            ctx.project_id(),
-            Vec::new(),
-        )
+        .call(ChatAsk {
+            model: &settings.router_model,
+            system: SUMMARY_SYSTEM,
+            prompt: &prompt,
+            project_id: ctx.project_id(),
+            // A turn is summarized once: nothing reads this text again.
+            once: true,
+            ..ChatAsk::default()
+        })
         .await
     {
         Ok(r) if !r.text.trim().is_empty() => r
@@ -148,13 +150,16 @@ impl ChatContext {
                 )
             })
             .collect();
-        Some(Source::new(
-            "turn",
-            &format!("Earlier turns of this chat ({earlier})"),
-            true,
-            client,
-            pieces,
-        ))
+        Some(
+            Source::new(
+                "turn",
+                &format!("Earlier turns of this chat ({earlier})"),
+                true,
+                client,
+                pieces,
+            )
+            .per_question(),
+        )
     }
 
     /// The summaries of the earlier turns for the system prompt, newest kept first when they

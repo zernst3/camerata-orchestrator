@@ -45,14 +45,14 @@ impl Rec {
 }
 
 impl ChatCaller for Rec {
-    async fn call(
-        &self,
-        model: &str,
-        system: &str,
-        prompt: &str,
-        _project_id: Option<&str>,
-        history: Vec<ChatHistoryTurn>,
-    ) -> Result<ChatResp, String> {
+    async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String> {
+        let ChatAsk {
+            model,
+            system,
+            prompt,
+            history,
+            ..
+        } = ask;
         self.seen.lock().unwrap().push(Seen {
             model: model.to_string(),
             system: system.to_string(),
@@ -69,6 +69,7 @@ impl ChatCaller for Rec {
         Ok(ChatResp {
             text,
             backend: String::new(),
+            ..ChatResp::default()
         })
     }
 }
@@ -113,12 +114,14 @@ fn history_of(n: usize) -> Vec<ChatHistoryTurn> {
             content: r.user.clone(),
             summary: None,
             project: None,
+            sent: Vec::new(),
         });
         h.push(ChatHistoryTurn {
             role: "assistant",
             content: r.assistant.clone(),
             summary: r.summary.clone(),
             project: None,
+            sent: Vec::new(),
         });
     }
     h
@@ -141,12 +144,14 @@ async fn a_summary_is_requested_once_per_finished_turn_and_stored() {
             text: turn.user.clone(),
             summary: None,
             project: None,
+            sent: Vec::new(),
         },
         Turn {
             role: "ai",
             text: turn.assistant.clone(),
             summary: None,
             project: None,
+            sent: Vec::new(),
         },
     ];
     store_summary(&mut turns, 1, got.clone());

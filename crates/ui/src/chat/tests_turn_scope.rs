@@ -45,14 +45,14 @@ impl Rec {
 }
 
 impl ChatCaller for Rec {
-    async fn call(
-        &self,
-        _model: &str,
-        system: &str,
-        prompt: &str,
-        project_id: Option<&str>,
-        history: Vec<ChatHistoryTurn>,
-    ) -> Result<ChatResp, String> {
+    async fn call(&self, ask: ChatAsk<'_>) -> Result<ChatResp, String> {
+        let ChatAsk {
+            system,
+            prompt,
+            project_id,
+            history,
+            ..
+        } = ask;
         self.seen.lock().unwrap().push(Seen {
             system: system.to_string(),
             prompt: prompt.to_string(),
@@ -69,6 +69,7 @@ impl ChatCaller for Rec {
         Ok(ChatResp {
             text,
             backend: String::new(),
+            ..ChatResp::default()
         })
     }
 }
@@ -111,12 +112,14 @@ fn history(project: Option<&str>, n: usize) -> Vec<ChatHistoryTurn> {
             content: format!("QMARK-{i}"),
             summary: None,
             project: None,
+            sent: Vec::new(),
         });
         h.push(ChatHistoryTurn {
             role: "assistant",
             content: format!("AMARK-{i}"),
             summary: Some(format!("SMARK-{i}")),
             project: project.map(str::to_string),
+            sent: Vec::new(),
         });
     }
     h
@@ -325,6 +328,7 @@ fn a_summary_past_the_end_of_a_cleared_chat_is_ignored() {
         text: "a".into(),
         summary: None,
         project: None,
+        sent: Vec::new(),
     }];
     store_summary(&mut one, 5, "late".into());
     assert_eq!(one[0].summary, None);

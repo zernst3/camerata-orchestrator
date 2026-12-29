@@ -11,8 +11,8 @@ mod tests;
 pub use registry::{Fetched, FetchedPiece, PanelRow, PieceSpec, Registry, RegistryError, Source};
 pub use router::{
     assemble, choose_model, keyword_in, keyword_pick, parse_followup, parse_router_reply,
-    router_prompt, router_system_prompt, strip_followup, Assembled, Followup, RouterFailure,
-    RouterPick, FOLLOWUP_FETCH_CAP, FOLLOWUP_MAX_PIECES,
+    router_request, strip_followup, Assembled, Followup, PromptParts, RouterFailure, RouterPick,
+    FOLLOWUP_FETCH_CAP, FOLLOWUP_MAX_PIECES,
 };
 pub use router::{
     initial_picker_value, is_router_choice, picker_to_choice, ROUTER_CHOICE, ROUTER_CHOICE_LABEL,
@@ -128,6 +128,23 @@ pub fn is_project_free_piece_header(line: &str) -> bool {
 pub const DEFAULT_ROUTER_MODEL: &str = "claude-haiku-5-5";
 /// The share of the budget the directory and fixed instructions may use before a test fails.
 pub const DIRECTORY_BUDGET_SHARE_PERCENT: u64 = 50;
+/// The share of the budget the listing of one question's own sources may use.
+pub const QUESTION_DIRECTORY_SHARE_PERCENT: u64 = 20;
+/// The most the answering model's list of names may take, in estimated tokens. The router reads
+/// the whole directory; the answering model needs only enough to ask for one more piece.
+pub const ANSWER_DIRECTORY_TOKENS: u64 = 3_000;
+/// How much of the "Chat context budget" one answer's context may use. The pieces get the room
+/// they had when the whole directory stood beside them (half the budget), so a broad pick does
+/// not grow into the room the directory left. `row` is what the instructions, the notes and the
+/// row asked about need: the row is sent whole while the budget holds it.
+pub fn answer_budget(budget: u64, row: u64) -> u64 {
+    let pieces = budget - budget * DIRECTORY_BUDGET_SHARE_PERCENT / 100;
+    (pieces + ANSWER_DIRECTORY_TOKENS)
+        .max(row + ANSWER_ROW_RESERVE_TOKENS)
+        .min(budget)
+}
+/// Kept beside the row asked about, for its header and the note on what was left out.
+const ANSWER_ROW_RESERVE_TOKENS: u64 = 400;
 /// The largest single piece, in estimated tokens.
 pub const MAX_PIECE_TOKENS: u64 = 4_000;
 

@@ -1,4 +1,5 @@
 use super::*;
+use camerata_ui_core::chat_router::{Assembled, PromptParts};
 
 // ── system prompt assembly ────────────────────────────────────────────────────
 
@@ -95,32 +96,87 @@ impl ChatContext {
         self.project.as_ref().map(|p| p.id.as_str())
     }
 
-    /// The system prompt for the next message: the fixed instructions, the directory and only the
-    /// pieces picked (plus the focused finding when one is asked about), never over `budget`.
+    /// The context of the next message: the fixed instructions, the names of the sources and only
+    /// the pieces picked (plus the focused finding when one is asked about), never over `budget`.
     /// Content enters ONLY as registry pieces.
+    ///
+    /// Stable text comes first ([`Assembled`]): what every question repeats, then the row and the
+    /// pieces sent with it, which a further question about the row repeats, then this question's
+    /// own.
     pub(crate) fn routed_prompt(
         &self,
         picked: &[String],
         question: &str,
         budget: u64,
-    ) -> camerata_ui_core::chat_router::Assembled {
+    ) -> Assembled {
+        let ids = self.registry().expand(picked, question, 3);
+        if self.finding.is_some() {
+            self.context_text(&ids, &[], budget)
+        } else {
+            self.context_text(&[], &ids, budget)
+        }
+    }
+
+    /// The same context for a further question about the row, built on what an earlier answer was
+    /// given: the row and the `sent` pieces as they stood, then only the pieces that are new. The
+    /// start is then the text the cache already holds. `None` when there is nothing to build on
+    /// or a piece would not fit whole.
+    pub(crate) fn continued_prompt(
+        &self,
+        sent: &[String],
+        picked: &[String],
+        question: &str,
+        budget: u64,
+    ) -> Option<Assembled> {
+        if self.finding.is_none() || sent.is_empty() {
+            return None;
+        }
+        let sent: Vec<String> = sent
+            .iter()
+            .filter(|id| *id != FOCUSED_FINDING_PIECE)
+            .cloned()
+            .collect();
+        let mut new = self.registry().expand(picked, question, 3);
+        new.retain(|id| !sent.contains(id));
+        let a = self.context_text(&sent, &new, budget);
+        let whole =
+            a.dropped.is_empty() && a.cut.is_empty() && sent.iter().all(|id| a.shared.contains(id));
+        whole.then_some(a)
+    }
+
+    fn context_text(&self, shared: &[String], fresh: &[String], budget: u64) -> Assembled {
+        use camerata_ui_core::chat_router::{answer_budget, estimate_tokens};
         let registry = self.registry();
         let allowed = self.client_allowed();
+        let stable = format!(
+            "{}\n\n{}",
+            fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
+            registry.names_directory(allowed)
+        );
+        let notes = self.earlier_turns_block(budget);
         let mut ids: Vec<String> = Vec::new();
         if self.finding.is_some() {
             ids.push(FOCUSED_FINDING_PIECE.to_string());
         }
-        ids.extend(registry.expand(picked, question, 3));
-        let fetched = registry.fetch(&ids, allowed);
+        // The row asked about is sent whole: it may use what the pieces may not.
+        let row: u64 = registry
+            .fetch(&ids, allowed)
+            .pieces()
+            .iter()
+            .map(|p| estimate_tokens(p.text()))
+            .sum();
+        ids.extend(shared.iter().cloned());
+        let shared = registry.fetch(&ids, allowed);
+        let fresh = registry.fetch(fresh, allowed);
+        let fixed = estimate_tokens(&stable) + estimate_tokens(&notes);
         camerata_ui_core::chat_router::assemble(
-            &registry.directory_for_budget(allowed, budget),
-            &format!(
-                "{}{}",
-                fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
-                self.earlier_turns_block(budget)
-            ),
-            fetched.pieces(),
-            budget,
+            PromptParts {
+                stable: &stable,
+                shared: shared.pieces(),
+                notes: &notes,
+                fresh: fresh.pieces(),
+            },
+            answer_budget(budget, fixed + row),
         )
     }
 

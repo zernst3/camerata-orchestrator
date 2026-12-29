@@ -33,13 +33,12 @@
 //!
 //! ## Prompt-cache strategy
 //!
-//! Layers 1 and 2 are STATIC within a session: they are assembled once and do
-//! not change across turns (the rules catalog is fetched once; TECHNICAL_DOC is
-//! compile-time). The Anthropic API automatically caches stable system-prompt
-//! prefixes, so these layers benefit from caching without any explicit
-//! `cache_control` annotation needed. Layer 3 (UoW snapshot) is refreshed per
-//! turn — it is the tail of the system prompt and does not disturb the cached
-//! prefix.
+//! Each request leads with the text the next one repeats byte for byte. The router's is its
+//! instructions and the directory. The answer's is its instructions and the names of the sources,
+//! then the row asked about with the pieces sent with it; what belongs to one question (the
+//! earlier turns, further pieces, the question) comes last. The app tells the server where each
+//! part ends, and the server decides by price what is written to the cache (`chat_cache.rs`
+//! there).
 //!
 //! ## Honesty guardrail
 //!
@@ -572,7 +571,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: Vec::new() });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -604,7 +603,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         }
                                         let reply_text = chat_reply_text(run.reply.clone());
                                         let ai_index = turns.read().len();
-                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project() });
+                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project(), sent: run.sent() });
                                         // The finished turn is summarized once and the summary is
                                         // stored with it (#1136).
                                         let summary = run.summary(&prompt, &reply_text).await;
@@ -645,7 +644,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: Vec::new() });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -674,7 +673,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                         }
                                         let reply_text = chat_reply_text(run.reply.clone());
                                         let ai_index = turns.read().len();
-                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project() });
+                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project(), sent: run.sent() });
                                         // The finished turn is summarized once and the summary is
                                         // stored with it (#1136).
                                         let summary = run.summary(&prompt, &reply_text).await;
@@ -737,6 +736,8 @@ mod tests_round2;
 pub(crate) mod tests_router;
 #[cfg(test)]
 mod tests_settings_fields;
+#[cfg(test)]
+mod tests_token_use;
 #[cfg(test)]
 mod tests_turn_scope;
 #[cfg(test)]
