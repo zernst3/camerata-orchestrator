@@ -166,7 +166,28 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
     lists
 }
 
-/// Whether a file that is no text holds data: translations (`de.mo`), a picture, an archive.
+/// Whether a file only holds texts in the languages of the people who use the app. It neither sends
+/// nor receives, however large it is, and there may be hundreds of them.
+fn is_translation(path: &str) -> bool {
+    const FOLDERS: &[&str] = &[
+        "i18n",
+        "l10n",
+        "lang",
+        "langs",
+        "languages",
+        "locale",
+        "locales",
+        "translations",
+    ];
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+    match name.rsplit_once('.').map_or("", |(_, end)| end) {
+        "po" | "pot" | "mo" | "xlf" | "xliff" | "arb" | "ftl" => true,
+        "json" | "yml" | "yaml" => folders.split('/').any(|f| FOLDERS.contains(&f)),
+        _ => false,
+    }
+}
+
+/// Whether a file that wasn't given holds no code: a translation, a picture, an archive.
 fn is_data(path: &str, why: &str) -> bool {
     const OF_CODE: &[&str] = &[
         "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "vue", "svelte", "astro", "mdx",
@@ -175,7 +196,8 @@ fn is_data(path: &str, why: &str) -> bool {
     ];
     let name = path.rsplit('/').next().unwrap_or(path);
     let end = name.rsplit_once('.').map(|(_, end)| end);
-    why.contains("read as text") && end.is_some_and(|end| !OF_CODE.contains(&end))
+    is_translation(path)
+        || why.contains("read as text") && end.is_some_and(|end| !OF_CODE.contains(&end))
 }
 
 /// The names that the repositories give their own packages. One may use a package of another one.
@@ -273,7 +295,10 @@ fn may_be_code(path: &str) -> bool {
         "PKG-INFO",
         "ignore",
     ];
-    !is_installed(path) && !is_test_path(path) && !NO_CODE.iter().any(|end| path.ends_with(end))
+    !is_installed(path)
+        && !is_test_path(path)
+        && !is_translation(path)
+        && !NO_CODE.iter().any(|end| path.ends_with(end))
 }
 
 /// Whether a file that isn't read may name a message on purpose. A type, a picture and what a
@@ -299,7 +324,10 @@ fn may_tell(path: &str) -> bool {
         "NOTICE",
         "ignore",
     ];
-    !is_installed(path) && !is_test_path(path) && !NOTHING.iter().any(|end| path.ends_with(end))
+    !is_installed(path)
+        && !is_test_path(path)
+        && !is_translation(path)
+        && !NOTHING.iter().any(|end| path.ends_with(end))
 }
 
 /// A folder that a package manager or a framework fills.

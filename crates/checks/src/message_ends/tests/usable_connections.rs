@@ -227,9 +227,33 @@ fn a_file_that_was_not_given_hides_only_when_somebody_may_have_written_code_in_i
     assert_eq!(of("web/de.mo", "it could not be read as text"), 1);
     assert_eq!(of("web/map.js", "it is too large to read"), 1);
     assert_eq!(of("web/map.js", "a line in it is too long"), 1);
+    for path in [
+        "web/de.po",
+        "all.pot",
+        "web/locales/de/main.json",
+        "config/locales/de.yml",
+    ] {
+        assert_eq!(of(path, "it is too large to read"), 1, "{path}");
+    }
+    assert_eq!(of("web/settings.json", "it is too large to read"), 0);
+    assert_eq!(of("web/locales/index.ts", "it is too large to read"), 0);
     assert_eq!(of("web/old.js", "it could not be read as text"), 0);
     assert_eq!(of("web/big.ts", "it is too large to read"), 0);
     assert_eq!(of("web/old.js", "excluded by agreement"), 0);
+}
+
+#[test]
+fn a_translation_neither_sends_nor_receives() {
+    let of = |path: &str| {
+        let text = "msgid \"order:leave\"\n";
+        repo(&[("server/io.ts", SERVER), ("web/a.ts", APP), (path, text)])
+            .differences()
+            .len()
+    };
+    assert_eq!(of("web/de.po"), 1);
+    assert_eq!(of("web/locales/de.yml"), 1);
+    // A setting may name it for a program.
+    assert_eq!(of("deploy/worker.yml"), 0);
 }
 
 #[test]

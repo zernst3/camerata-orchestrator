@@ -173,6 +173,8 @@ fn an_import_that_leads_to_this_file() {
     };
     run("import Box from \"./ui/Box.vue\";", &[]);
     run("import Box from \"./ui/Box\";", &[]);
+    let two = "import { box as _box } from \"some-package\";\nimport Box from \"./ui/Box.vue\";";
+    run(two, &[]);
     run("import Box from \"@/web/ui/Box.vue\";", &[]);
     run(
         "import { Box } from \"./ui\";",

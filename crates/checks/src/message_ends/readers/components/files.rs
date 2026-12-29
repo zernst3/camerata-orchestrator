@@ -103,9 +103,13 @@ impl<'t> Files<'t> {
             })?;
             Some(words(name_at(part)))
         });
-        let import = file.imports.iter().find(|(name, _)| {
-            let name = words(name);
-            name == wanted || Some(&name) == another.as_ref()
+        // `import { tags as _tags }` is none of the names of `<Tags>`.
+        let mut all = file.imports.iter();
+        let import = all.clone().find(|(name, _)| name == tag).or_else(|| {
+            all.find(|(name, _)| {
+                let name = words(name);
+                name == wanted || Some(&name) == another.as_ref()
+            })
         });
         let Some((name, from)) = import else {
             let known = self.by_name.get(&wanted).map_or(&[][..], Vec::as_slice);
