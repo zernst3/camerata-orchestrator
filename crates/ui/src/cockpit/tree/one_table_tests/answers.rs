@@ -203,3 +203,83 @@ async fn the_needed_me_box_writes_on_the_decision_of_its_row() {
     on.page.pump(200).await;
     assert!(on.toasts().contains(LOCKED), "{}", on.toasts());
 }
+
+/// A reason of a group that the client workbook prints is edited in the pane: what is written is
+/// the text that was typed, for the field that was opened. The same text again writes nothing and
+/// says so.
+#[tokio::test(flavor = "current_thread")]
+async fn an_edited_reason_of_a_group_is_written_for_its_own_field() {
+    use crate::cockpit::tree::TreePrompt;
+    use camerata_api_types::edits::EditField;
+    for field in [EditField::WhyBusiness, EditField::WhyTechnical] {
+        let title = "Why the text was wrong (required)";
+        let (data, node, _) = group_with_major_rows();
+        let index = TreeIndex::new(&data.tree);
+        let view = index.node(&node).expect("the group");
+        let was = camerata_ui_core::tree::batch::why_text(view, field).to_string();
+        let mut on = Page::over(data, Some(Door::Node { id: node.clone() })).await;
+        let mut prompt = on.kept(|k| k.prompt);
+        on.page.vdom.in_scope(ScopeId::APP, || {
+            prompt.set(Some(TreePrompt::Why {
+                node: node.clone(),
+                field,
+                text: was.clone(),
+                reason: String::new(),
+                error: None,
+            }));
+        });
+        on.page.pump(100).await;
+        on.page.type_text(PROMPT_REASON, "it named another table");
+        on.page.pump(50).await;
+        on.page.click(PROMPT_COMMIT);
+        on.page.pump(200).await;
+        assert!(on.written().is_empty(), "nothing was changed");
+        assert!(on.html().contains(title), "the form stays");
+        // The box for the text is drawn right before the one for the reason.
+        let text = on.page.listening("input") - 2;
+        on.page
+            .send_nth("input", text, "A customer can be charged twice.");
+        on.page.pump(50).await;
+        on.page.click(PROMPT_COMMIT);
+        on.page.pump(200).await;
+        let written = on.written();
+        let [Written::Edit(edit)] = written.as_slice() else {
+            panic!("one edit: {written:?}");
+        };
+        assert_eq!((&edit.key, edit.field), (&node, field));
+        assert_eq!(edit.new, "A customer can be charged twice.");
+        assert_eq!(edit.reason, "it named another table");
+        assert!(!on.html().contains(title), "and it closes");
+    }
+}
+
+/// "Now" or "later" on a row of tech debt is refused: it is said, and the table is read again when
+/// the row's decision has changed since.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_change_of_when_a_debt_is_done_is_said() {
+    use camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE;
+    let mut data = dataset_base();
+    let own = data.rows.iter().find_map(|r| r.decision.clone());
+    let row = open_row(&data);
+    let decided = data
+        .rows
+        .iter_mut()
+        .find(|r| r.site_key == row.site_key)
+        .expect("the row");
+    decided.decision = own.map(|mut own| {
+        own.scope = Scope::Site;
+        own.inherited_from = None;
+        own.state = DecisionState::TechDebtLater;
+        own
+    });
+    for (why, reads_again) in [(LOCKED, false), (REPLACES_CHANGED_MESSAGE, true)] {
+        let mut on = Page::over(data.clone(), Some(door_to(&row))).await;
+        *on.writes.refuse.borrow_mut() = Some(why.to_string());
+        let read = on.kept(|k| *k.reads.peek());
+        on.page.click(DEBT_BUCKET);
+        on.page.pump(300).await;
+        assert!(on.toasts().contains(why), "{}", on.toasts());
+        assert!(on.undo().is_none(), "nothing to take back");
+        assert_eq!(on.kept(|k| *k.reads.peek()) > read, reads_again, "{why}");
+    }
+}
