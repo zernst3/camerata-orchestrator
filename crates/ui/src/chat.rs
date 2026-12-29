@@ -571,7 +571,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: Vec::new() });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: SentPieces::default() });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();
@@ -644,7 +644,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
                                     let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: Vec::new() });
+                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: SentPieces::default() });
                                     draft.set(String::new());
                                     sending.set(true);
                                     let sent_generation = generation();

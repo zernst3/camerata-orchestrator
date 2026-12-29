@@ -16,7 +16,32 @@ pub(super) struct ChatResp {
     /// The pieces a further question about the same row can build on. Filled in by the turn,
     /// never by the server.
     #[serde(skip)]
-    pub(super) sent: Vec<String>,
+    pub(super) sent: SentPieces,
+}
+
+/// The pieces an answer was given together with the row it is about. They say which row that is,
+/// so what was picked for one row never goes out beside another.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct SentPieces {
+    row: String,
+    ids: Vec<String>,
+}
+
+impl SentPieces {
+    pub(super) fn new(row: Option<&FindingContext>, ids: Vec<String>) -> Self {
+        Self {
+            row: row.map(FindingContext::row).unwrap_or_default(),
+            ids,
+        }
+    }
+
+    /// The pieces, when they went out with `row`.
+    pub(super) fn with_row(&self, row: Option<&FindingContext>) -> Vec<String> {
+        match row {
+            Some(row) if row.row() == self.row => self.ids.clone(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// One turn in the local transcript.
@@ -32,7 +57,7 @@ pub(super) struct Turn {
     pub(super) project: Option<String>,
     /// The pieces this answer was given together with the row it is about, so the next question
     /// about the row can build on them.
-    pub(super) sent: Vec<String>,
+    pub(super) sent: SentPieces,
 }
 
 // ── network helpers ───────────────────────────────────────────────────────────
@@ -293,7 +318,7 @@ pub(super) struct ChatHistoryTurn {
     pub(super) project: Option<String>,
     /// The pieces the answer was given with its row; kept local, never sent to the server.
     #[serde(skip)]
-    pub(super) sent: Vec<String>,
+    pub(super) sent: SentPieces,
 }
 
 /// Build the history payload from the current turns signal.
@@ -348,7 +373,7 @@ pub(super) struct TurnRun {
 
 impl TurnRun {
     /// The pieces a further question about the same row can build on (none after a failure).
-    pub(super) fn sent(&self) -> Vec<String> {
+    pub(super) fn sent(&self) -> SentPieces {
         self.reply
             .as_ref()
             .map(|r| r.sent.clone())

@@ -134,12 +134,12 @@ pub const QUESTION_DIRECTORY_SHARE_PERCENT: u64 = 20;
 /// the whole directory; the answering model needs only enough to ask for one more piece.
 pub const ANSWER_DIRECTORY_TOKENS: u64 = 3_000;
 /// How much of the "Chat context budget" one answer's context may use. The pieces get the room
-/// they had when the whole directory stood beside them (half the budget), so a broad pick does
-/// not grow into the room the directory left. `row` is what the instructions, the notes and the
-/// row asked about need: the row is sent whole while the budget holds it.
-pub fn answer_budget(budget: u64, row: u64) -> u64 {
-    let pieces = budget - budget * DIRECTORY_BUDGET_SHARE_PERCENT / 100;
-    (pieces + ANSWER_DIRECTORY_TOKENS)
+/// they had when the whole directory stood beside them: what the budget leaves after the
+/// `directory` as it is really listed for this budget. The answer has the `names` in its place, so
+/// a broad pick does not grow into the room the directory left. `row` is what the instructions,
+/// the notes and the row asked about need: the row is sent whole while the budget holds it.
+pub fn answer_budget(budget: u64, directory: u64, names: u64, row: u64) -> u64 {
+    (budget.saturating_sub(directory) + names)
         .max(row + ANSWER_ROW_RESERVE_TOKENS)
         .min(budget)
 }

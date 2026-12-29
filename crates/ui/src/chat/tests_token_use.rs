@@ -5,6 +5,7 @@
 use super::*;
 
 mod cost;
+mod guards;
 mod rig;
 use cost::*;
 use rig::*;
@@ -44,6 +45,7 @@ async fn ten_questions_get_the_pieces_they_got_and_cost_under_a_third() {
             assert!(now.contains(id), "{q}: {id} is missing from {now:?}");
         }
         assert!(answer.text().contains(&row), "{q}: the row is sent whole");
+        assert_each_piece_once(answer);
 
         let mut none = Cache::default();
         let was = (none.price(&old_router), none.price(&old_answer));
@@ -66,6 +68,13 @@ async fn ten_questions_get_the_pieces_they_got_and_cost_under_a_third() {
             );
         }
     }
+}
+
+/// No piece stands twice in a request.
+fn assert_each_piece_once(sent: &Sent) {
+    let all = pieces_in(sent);
+    let each: std::collections::HashSet<&String> = all.iter().collect();
+    assert_eq!(all.len(), each.len(), "a piece is sent twice: {all:?}");
 }
 
 fn finding_text_of(ctx: &ChatContext) -> String {

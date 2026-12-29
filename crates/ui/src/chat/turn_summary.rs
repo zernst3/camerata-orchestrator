@@ -189,7 +189,7 @@ impl ChatContext {
         );
         if omitted > 0 {
             out.push_str(&format!(
-                "(the {omitted} oldest summaries are not shown: turn:1 to turn:{omitted} are in the directory)\n"
+                "(the {omitted} oldest summaries are not shown: fetch turn:1 to turn:{omitted} to read one)\n"
             ));
         }
         for l in lines {
