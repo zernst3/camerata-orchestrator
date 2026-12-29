@@ -173,14 +173,18 @@ backend. The pre-flight warns of that for every limit under the suggested one.
 
 **The words beside the figure** (2026-12-29; no figure changed). The box says on the CLI backend that the run
 can cost more than its figure. After the run the words under "Actual cost" follow the backend each call ran
-on, as the run recorded it: only calls on the API are called billed, and "1.25x" for a cache write stands
-only where every write had that price. A Message Batch can keep its cache for an hour too, so there the words
+on, as the run recorded it. Only calls on the API are called billed. A call through Claude Code is called
+neither billed nor free: a Console login, a cloud provider or usage credits are paid for in money, and the
+app does not know how that program is signed in. "1.25x" for a cache write stands only for a run that made
+all its calls on the API in real time. A Message Batch can keep its cache for an hour too, so there the words
 are "up to 2x", on the API as well. For the engine finder the box can be a few cents lower than the other
 places, and the guide says so.
 
 **Open in the words.** The help topic about the estimate still says that the clone judge is in the
 pre-flight's figure and not in the box's. That is true for the engine finder only. "0.1x" for tokens read
-from the cache is not exact for a model with its own price for them.
+from the cache is not exact for a model with its own price for them. And "1.25x" is wrong when
+`CAMERATA_ANTHROPIC_CACHE_TTL_1H` is switched on, which no guide names: the amount counts the double price
+then, the words don't.
 
 ## 4. The pre-flight took long
 

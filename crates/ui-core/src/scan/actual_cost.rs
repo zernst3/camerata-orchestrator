@@ -1,10 +1,11 @@
 //! The words under a finished run's "Actual cost" on the Inspection screen: what the amount is and
 //! what the prompt cache did.
 //!
-//! The amount is always the run's tokens at list prices. On the API that is what is billed. On a
-//! Claude Code subscription nobody is billed it, so the words say so there. Which backend ran a call
-//! is read from the run's own figures, never from the project's setting: the setting may have changed
-//! since, and a resumed run can have used both.
+//! The amount is always the run's tokens at list prices. On the API that is what is billed. What is
+//! paid for a call through Claude Code depends on how that program is signed in, which the app does
+//! not know, so the words name both cases there. Which backend ran a call is read from the run's own
+//! figures, never from the project's setting: the setting may have changed since, and a resumed run
+//! can have used both.
 
 use camerata_api_types::run_figures::{CLI_MODEL_MARK, MODE_BATCH};
 
@@ -12,13 +13,13 @@ use crate::run_figures::ReportFigures;
 
 /// Where a run's model calls went, as its saved figures say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaidBy {
+pub enum RanOn {
     /// Every call went to the API.
     Api,
-    /// Every call ran on the operator's Claude Code subscription.
-    Subscription,
-    /// Some calls ran on the subscription and some did not, or it is not known of the others.
-    PartlySubscription,
+    /// Every call went through the operator's Claude Code.
+    ClaudeCode,
+    /// Some calls went through Claude Code and some did not, or it is not known of the others.
+    PartlyClaudeCode,
     /// The run did not record it for every call.
     NotRecorded,
 }
@@ -26,7 +27,7 @@ pub enum PaidBy {
 /// What the words need to know about how a run called the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunCalls {
-    pub paid_by: PaidBy,
+    pub ran_on: RanOn,
     /// Some calls were rows of a Message Batch, which may keep its cache for an hour.
     pub batched: bool,
 }
@@ -53,22 +54,22 @@ impl RunCalls {
             let modes = stage.usage.modes.as_ref();
             batch += modes.and_then(|m| m.get(MODE_BATCH)).copied().unwrap_or(0);
         }
-        let paid_by = match (cli > 0, api > 0, unknown > 0) {
-            (true, false, false) => PaidBy::Subscription,
-            (true, _, _) => PaidBy::PartlySubscription,
-            (false, true, false) => PaidBy::Api,
-            (false, _, _) => PaidBy::NotRecorded,
+        let ran_on = match (cli > 0, api > 0, unknown > 0) {
+            (true, false, false) => RanOn::ClaudeCode,
+            (true, _, _) => RanOn::PartlyClaudeCode,
+            (false, true, false) => RanOn::Api,
+            (false, _, _) => RanOn::NotRecorded,
         };
         Self {
-            paid_by,
+            ran_on,
             batched: batch > 0,
         }
     }
 
     /// What a token written to the cache cost against a plain input token. A write kept for an hour
-    /// costs twice the price: a subscription call can ask for that, and so does a batch.
+    /// costs twice the price: a call through Claude Code can ask for that, and so does a batch.
     fn cache_write_price(self) -> &'static str {
-        if self.paid_by == PaidBy::Api && !self.batched {
+        if self.ran_on == RanOn::Api && !self.batched {
             "1.25x"
         } else {
             "up to 2x"
@@ -91,20 +92,22 @@ pub fn actual_cost_note(tokens: RunTokens, complete: bool, calls: RunCalls) -> S
     let count = super::human_tokens;
     let (input, output) = (count(tokens.input), count(tokens.output));
     let at_list_prices = format!("This run's tokens ({input} in / {output} out) at list prices.");
-    let what = match (complete, calls.paid_by) {
+    let what = match (complete, calls.ran_on) {
         (false, _) => "Real token usage shown. A dollar figure needs every call to report cost, \
                        and some did not, so it is left out rather than understated."
             .to_string(),
-        (true, PaidBy::Api) => {
+        (true, RanOn::Api) => {
             format!("Real billed usage for this run ({input} in / {output} out).")
         }
-        (true, PaidBy::Subscription) => format!(
-            "{at_list_prices} It ran on a Claude Code subscription, so nobody is billed this amount."
+        (true, RanOn::ClaudeCode) => format!(
+            "{at_list_prices} It ran through Claude Code. A subscription covers this within its \
+             limits. With an API login or usage credits it can be billed."
         ),
-        (true, PaidBy::PartlySubscription) => format!(
-            "{at_list_prices} The part that ran on a Claude Code subscription is not billed."
+        (true, RanOn::PartlyClaudeCode) => format!(
+            "{at_list_prices} A part of it ran through Claude Code. A subscription covers that part \
+             within its limits. With an API login or usage credits it can be billed."
         ),
-        (true, PaidBy::NotRecorded) => at_list_prices,
+        (true, RanOn::NotRecorded) => at_list_prices,
     };
     let cache = if tokens.cache_read > 0 || tokens.cache_written > 0 {
         format!(
@@ -152,52 +155,61 @@ mod tests {
         let old = stage(1, json!({}), json!({}));
         let of = |stages: Vec<&serde_json::Value>| {
             let c = calls(json!(stages));
-            (c.paid_by, c.batched)
+            (c.ran_on, c.batched)
         };
-        assert_eq!(of(vec![&api]), (PaidBy::Api, false));
-        assert_eq!(of(vec![&api, &batch]), (PaidBy::Api, true));
-        assert_eq!(of(vec![&cli]), (PaidBy::Subscription, false));
-        assert_eq!(of(vec![&cli, &api]), (PaidBy::PartlySubscription, false));
-        assert_eq!(of(vec![&cli, &old]), (PaidBy::PartlySubscription, false));
-        assert_eq!(of(vec![&api, &old]), (PaidBy::NotRecorded, false));
-        assert_eq!(of(vec![]), (PaidBy::NotRecorded, false));
+        assert_eq!(of(vec![&api]), (RanOn::Api, false));
+        assert_eq!(of(vec![&api, &batch]), (RanOn::Api, true));
+        assert_eq!(of(vec![&cli]), (RanOn::ClaudeCode, false));
+        assert_eq!(of(vec![&cli, &api]), (RanOn::PartlyClaudeCode, false));
+        assert_eq!(of(vec![&cli, &old]), (RanOn::PartlyClaudeCode, false));
+        assert_eq!(of(vec![&api, &old]), (RanOn::NotRecorded, false));
+        assert_eq!(of(vec![]), (RanOn::NotRecorded, false));
         assert_eq!(
-            RunCalls::of(&ReportFigures::default()).paid_by,
-            PaidBy::NotRecorded
+            RunCalls::of(&ReportFigures::default()).ran_on,
+            RanOn::NotRecorded
         );
     }
 
     #[test]
     fn only_a_run_on_the_api_is_called_billed() {
-        let note = |paid_by, batched| actual_cost_note(TOKENS, true, RunCalls { paid_by, batched });
+        let note = |ran_on, batched| actual_cost_note(TOKENS, true, RunCalls { ran_on, batched });
         assert_eq!(
-            note(PaidBy::Api, false),
+            note(RanOn::Api, false),
             "Real billed usage for this run (1.2M in / 45k out). Prompt cache: 300k tok written \
              (1.25x), 800k tok read (0.1x). The deterministic security floor ran free."
         );
         assert_eq!(
-            note(PaidBy::Subscription, false),
-            "This run's tokens (1.2M in / 45k out) at list prices. It ran on a Claude Code \
-             subscription, so nobody is billed this amount. Prompt cache: 300k tok written (up to \
-             2x), 800k tok read (0.1x). The deterministic security floor ran free."
+            note(RanOn::ClaudeCode, false),
+            "This run's tokens (1.2M in / 45k out) at list prices. It ran through Claude Code. A \
+             subscription covers this within its limits. With an API login or usage credits it can \
+             be billed. Prompt cache: 300k tok written (up to 2x), 800k tok read (0.1x). The \
+             deterministic security floor ran free."
         );
-        let partly = note(PaidBy::PartlySubscription, false);
+        let partly = note(RanOn::PartlyClaudeCode, false);
         assert!(
-            partly.contains("The part that ran on a Claude Code subscription is not billed."),
+            partly
+                .contains("A part of it ran through Claude Code. A subscription covers that part"),
             "{partly}"
         );
-        for paid_by in [
-            PaidBy::Subscription,
-            PaidBy::PartlySubscription,
-            PaidBy::NotRecorded,
+        for ran_on in [
+            RanOn::ClaudeCode,
+            RanOn::PartlyClaudeCode,
+            RanOn::NotRecorded,
         ] {
-            let text = note(paid_by, false);
+            let text = note(ran_on, false);
             assert!(text.contains("at list prices"), "{text}");
             assert!(!text.contains("Real billed"), "{text}");
             assert!(!text.contains("1.25x"), "{text}");
+            // How Claude Code is signed in is not known, so nobody is told that nothing is paid.
+            assert!(!text.contains("not billed"), "{text}");
+            assert!(!text.contains("nobody"), "{text}");
+        }
+        for ran_on in [RanOn::ClaudeCode, RanOn::PartlyClaudeCode] {
+            let text = note(ran_on, false);
+            assert!(text.contains("it can be billed."), "{text}");
         }
         // A batch may keep its cache for an hour, at twice the price.
-        let batched = note(PaidBy::Api, true);
+        let batched = note(RanOn::Api, true);
         assert!(batched.starts_with("Real billed usage"), "{batched}");
         assert!(batched.contains("written (up to 2x)"), "{batched}");
     }
@@ -205,7 +217,7 @@ mod tests {
     #[test]
     fn without_an_amount_or_a_cache_neither_is_spoken_of() {
         let calls = RunCalls {
-            paid_by: PaidBy::Subscription,
+            ran_on: RanOn::ClaudeCode,
             batched: false,
         };
         let no_amount = actual_cost_note(TOKENS, false, calls);
@@ -225,15 +237,15 @@ mod tests {
 
     #[test]
     fn no_word_here_has_a_dash_or_the_retired_verb() {
-        for paid_by in [
-            PaidBy::Api,
-            PaidBy::Subscription,
-            PaidBy::PartlySubscription,
-            PaidBy::NotRecorded,
+        for ran_on in [
+            RanOn::Api,
+            RanOn::ClaudeCode,
+            RanOn::PartlyClaudeCode,
+            RanOn::NotRecorded,
         ] {
             for complete in [true, false] {
                 let calls = RunCalls {
-                    paid_by,
+                    ran_on,
                     batched: true,
                 };
                 let text = actual_cost_note(TOKENS, complete, calls);

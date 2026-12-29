@@ -61,11 +61,14 @@ async fn note_of(backends: &[&str]) -> String {
 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn a_run_on_a_subscription_is_never_called_billed() {
+async fn a_run_through_claude_code_can_be_billed_or_not() {
     let note = note_of(&["cli", "cli"]).await;
     assert!(note.contains("$3.00"), "{note}");
     assert!(
-        note.contains("at list prices. It ran on a Claude Code subscription, so nobody is billed this amount."),
+        note.contains(
+            "at list prices. It ran through Claude Code. A subscription covers this within its \
+             limits. With an API login or usage credits it can be billed."
+        ),
         "{note}"
     );
     assert!(!note.contains("Real billed"), "{note}");
@@ -73,7 +76,7 @@ async fn a_run_on_a_subscription_is_never_called_billed() {
 
     let resumed_on_the_api = note_of(&["cli", "api"]).await;
     assert!(
-        resumed_on_the_api.contains("The part that ran on a Claude Code subscription is not"),
+        resumed_on_the_api.contains("A part of it ran through Claude Code."),
         "{resumed_on_the_api}"
     );
 }

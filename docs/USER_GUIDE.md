@@ -3002,10 +3002,11 @@ and prices no fix stage rather than guessing. If a saved limit cannot be read, t
 **Actual cost**: the run's tokens at list prices, with calls and "est. was ~$Y"; if some calls reported
 no cost the dollar figure shows "n/a" rather than understating. The words follow the backend the calls
 really ran on, also after a resume or a changed setting. On the API it is "Real billed usage for this
-run". On a Claude Code subscription it says that nobody is billed this amount, and when only a part ran
-there, that this part is not billed. A second sentence has the prompt cache written and read. A token
+run". When it ran through Claude Code, or a part of it did, it says so. Camerata does not know how that
+program is signed in: a subscription covers the run within its limits, and with an API login (a Console
+account or a cloud provider) or with usage credits it can be billed. A second sentence has the prompt cache written and read. A token
 written costs 1.25 times the input price on real-time API calls, and "up to 2x" where the cache can be
-kept for an hour (the subscription and a Message Batch).
+kept for an hour (Claude Code and a Message Batch).
 
 **4. The spend limit.** A client inspection (the project's **Client engagement** on, or no project)
 does not start without a spend limit above zero; the job fails at once with the reason and nothing is
