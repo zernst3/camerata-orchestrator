@@ -40,7 +40,8 @@ fn places(report: &ScanReport, are_questions: bool) -> Vec<(String, usize)> {
 }
 
 async fn play(story: &Story<'_>) {
-    let Played { rig, mut still, .. } = rescanned(story).await;
+    // On the heap, here and below: a test plays up to three stories on the 2 MiB stack of its thread.
+    let Played { rig, mut still, .. } = Box::pin(rescanned(story)).await;
     // Nobody can compare a call whose address the code doesn't show, so a full inspection has no row.
     still.retain(|(path, line)| {
         let text = std::fs::read_to_string(rig.fx.checkout.join(path)).unwrap();
@@ -51,7 +52,7 @@ async fn play(story: &Story<'_>) {
 
 /// Where a full inspection of the changed code finds the differences.
 async fn in_full(rig: &Rig, places_now: &[(String, usize)]) {
-    with_agent_override(agent(), inspect_in_full(rig)).await;
+    Box::pin(with_agent_override(agent(), inspect_in_full(rig))).await;
     assert_eq!(places(&latest(rig), false), places_now, "in full");
 }
 
@@ -78,7 +79,7 @@ impl Played {
             }
         }
         commit_all(dir, "a change");
-        let after = with_agent_override(agent(), rescan(rig)).await;
+        let after = Box::pin(with_agent_override(agent(), rescan(rig))).await;
 
         let still = now.iter().flatten();
         let mut still: Vec<_> = still
@@ -116,7 +117,7 @@ async fn rescanned(story: &Story<'_>) -> Played {
     commit_all(dir, "an app and its server");
     select_with_the_agent(&rig, &[RULE]);
     let_the_groups_be_read(&rig);
-    with_agent_override(agent(), inspect_in_full(&rig)).await;
+    Box::pin(with_agent_override(agent(), inspect_in_full(&rig))).await;
     let (state, project) = (&rig.fx.state, &rig.fx.project_id);
     let base = state.inspections.latest(project).unwrap();
     let all = story.found.iter().map(|(path, line)| {

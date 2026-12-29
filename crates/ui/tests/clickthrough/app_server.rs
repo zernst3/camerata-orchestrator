@@ -903,6 +903,13 @@ impl AppServer {
         self._tools.tooling()
     }
 
+    /// Where the pinned tools are downloaded from. The reinstall lane holds the download that comes
+    /// after eslint's install, so the scan tools can't start before it changed that install.
+    #[allow(dead_code)]
+    pub fn downloads(&self) -> &camerata_server::pinned_tools::fixtures::FakeSource {
+        &self._tools.source
+    }
+
     /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the
     /// seed's. (Saving a provider key in the seed makes the app read that provider's model list.)
     pub fn opened(&self) {
