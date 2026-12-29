@@ -58,3 +58,30 @@ Nothing.
 ## Where this is
 
 This session may push only to `claude/laughing-gates-9m24gu`. Its reviews are there, not on `claude/usable-review-a`.
+
+## An early look at the unfinished version, before the first marker
+
+Not a review and no verdict: a measurement at `a6c8fe4cac53e4b1fc463cb568a7f89fbcdf3365`, so that its author need not wait
+for a round to hear this.
+
+| First set of apps | Start | Early look |
+|---|---|---|
+| Planted, reported for certain | 7 of 24 | 15 of 24 |
+| Planted, can't tell | 16 | 9 |
+| Planted, passed over | 1 | 0 |
+| Correct look-alikes reported | 0 of 22 | 0 of 22 |
+| Names reported on the unchanged apps | 0 | **32 reports of 9 names, all in one app** |
+| Can't tell on the unchanged apps | 27.8 per app | 20.8 per app (5, 8, 26, 39, 26) |
+
+**The 32 reports would be false (point 1).** In that app the database was evidently changed by hand: two tables it uses
+are made by no file, and it reads and writes the 9 names in many places. The clearest sign stands in the SQL files
+themselves: an index and the body of a function name some of these columns, and no file makes them. So the files
+are known to be behind the database, and "no file makes this name" proves nothing about a table they are behind on.
+
+What still tells a real fault from this, in general words: a name that the files show was renamed or taken away, a
+needed value that is left out, and a name that only one place uses while the others use a near one. What should not be lost:
+the operator should still hear, once per table and not per place, that the files are behind the database.
+
+**Most of the "can't tell" left** comes from three causes of the start: the address of the client that may be another
+project (more than half), a row or a list of names that the code does not show whole, and conditions that a function in
+another file adds.
