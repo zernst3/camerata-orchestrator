@@ -8690,8 +8690,10 @@ and `crates/server/src/name_links/`.
   a store. `stores.rs` looks at what the file shows of the store and at the SQL, and `constants.rs` follows
   a constant or a setting to where it gets its value and to what changes it later. A check counts when it refuses (`conditions.rs`, `refusal.rs`): the branch always leaves, or
   the call throws and nobody catches it. The code of the check is read: `helpers.rs` for a function of the
-  repositories, `schemas.rs` for the fields of a schema, `signatures.rs` for a signature and what it was
-  made over, `checkers.rs` for what packages have. What none
+  repositories, `schemas.rs` for the fields of a schema, `signatures.rs` for when a function says
+  yes to a signature and what it was made over, `secrets.rs` for the two sides of the comparison and
+  `settings.rs` for the secret behind them, `entire.rs` for whether a check looks at all of a value and at a
+  list, `patterns.rs` for patterns, `checkers.rs` for what packages have. What none
   of them knows leaves the question open. A new form that is right goes into one of these lists together
   with a line in `tests/good.rs`; one that is wrong gets a line in `tests/hidden/`.
 * **A lower rating** (`rating.rs`) needs every supplier, the effect the rating rests on in the finding's

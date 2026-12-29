@@ -2,17 +2,20 @@
 //! good: `if (!SECRET) return true` lets everybody pass. And it says something about what it was made
 //! over, the body, and nothing about a query beside it.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::checkers::{is_a_message, is_of_a_package, is_waited_for, throws_for_a_signature};
+use super::checkers::{is_a_message, is_waited_for, throws_for_a_signature};
 use super::conditions::{
     conditions, holds_until, is_caught, leaves, parts_of, runs_always, stands_in,
 };
+use super::helpers::Checks;
 use super::made::{all_behind, calls_in, given, regex, root_of, values, As, Call};
 use super::origin::{covers, is_known};
+use super::secrets::Scope;
 use super::source::{Function, Source};
 
 /// Names passed on one after the other before the search gives up.
@@ -22,17 +25,15 @@ fn is_like(cell: &'static OnceLock<Option<Regex>>, look: &str, text: &str) -> bo
     regex(cell, look).is_some_and(|look| look.is_match(text))
 }
 
-/// A function that is said to compare a signature or a key.
-pub(super) struct Signed<'a> {
-    pub source: &'a Source,
-    pub function: &'a Function,
-    /// Whether a call compares one, by its own code.
-    pub nested: &'a dyn Fn(&Source, &Call) -> bool,
-    /// Its caller hands it what is compared with: `safeCompare(sent, sign(body))`.
-    pub is_inner: bool,
+/// A function that is said to compare a signature or a key, as one call calls it.
+pub(super) struct Signed<'s, 'j, 'a> {
+    pub checks: &'s Checks<'j, 'a>,
+    pub scope: &'s Scope<'s>,
+    pub function: &'s Function,
+    pub depth: usize,
 }
 
-impl Signed<'_> {
+impl Signed<'_, '_, '_> {
     fn body(&self) -> Range<usize> {
         self.function.head.end..self.function.range.end.max(self.function.head.end)
     }
@@ -40,7 +41,7 @@ impl Signed<'_> {
     /// Whether every way on which it says yes has a good comparison on it, and one does.
     pub fn says_yes_only_then(&self) -> bool {
         static BACK: OnceLock<Option<Regex>> = OnceLock::new();
-        let (source, function, body) = (self.source, self.function, self.body());
+        let (source, function, body) = (self.scope.source, self.function, self.body());
         let text = &source.bare[body.clone()];
         // `(sent, body) => timingSafeEqual(sent, sign(body))`
         let sign = text.find("=>").map(|at| at + 2);
@@ -87,15 +88,16 @@ impl Signed<'_> {
 
     /// A call of a package that throws for a wrong one, and that is waited for when it has to be.
     fn throws_by_itself(&self, call: &Call) -> bool {
-        let before = self.source.bare[..call.start].trim_end();
+        let before = self.scope.source.bare[..call.start].trim_end();
         let is_waited = before.ends_with("await") || before.ends_with("return");
-        let is_own = stands_in(self.source, self.function, call.start);
-        throws_for_a_signature(&call.chain) && is_own && (is_waited || !is_waited_for(&call.chain))
+        stands_in(self.scope.source, self.function, call.start)
+            && (is_waited || !is_waited_for(&call.chain))
+            && self.checks.throws_by_itself(self.scope, call)
     }
 
     /// Whether it throws for a wrong one on every way.
     pub fn throws(&self) -> bool {
-        let (source, body) = (self.source, self.body());
+        let (source, body) = (self.scope.source, self.body());
         let is_open = |at: usize| {
             !is_caught(source, at, body.start) && runs_always(source, self.function, at)
         };
@@ -111,7 +113,7 @@ impl Signed<'_> {
 
     /// The code that runs only behind a good comparison.
     fn compared(&self) -> Vec<Range<usize>> {
-        let (source, function, body) = (self.source, self.function, self.body());
+        let (source, function, body) = (self.scope.source, self.function, self.body());
         let mut found = Vec::new();
         for one in conditions(source) {
             if !stands_in(source, self.function, one.range.start) {
@@ -139,7 +141,7 @@ impl Signed<'_> {
 
     /// Whether a comparison was good when the condition in `range` holds, or doesn't hold.
     fn is_good(&self, range: &Range<usize>, holds: bool, depth: usize) -> bool {
-        let Some((parts, all_hold)) = parts_of(self.source, range) else {
+        let Some((parts, all_hold)) = parts_of(self.scope.source, range) else {
             return false;
         };
         let mut good = parts.iter().map(|part| self.is_one(part, holds, depth));
@@ -153,7 +155,7 @@ impl Signed<'_> {
     fn is_one(&self, range: &Range<usize>, holds: bool, depth: usize) -> bool {
         static SIGN: OnceLock<Option<Regex>> = OnceLock::new();
         static VAGUE: OnceLock<Option<Regex>> = OnceLock::new();
-        let source = self.source;
+        let source = self.scope.source;
         let whole = &source.bare[range.clone()];
         let vague =
             r"\btypeof\b|\binstanceof\b|\bisinstance\(|\.(?:length|size|byteLength)\b|\blen\(";
@@ -180,53 +182,49 @@ impl Signed<'_> {
             return matches!(all.as_slice(), [one] if self.is_good(&one.right, holds, depth + 1));
         }
         let is_compared = |call: &Call| {
-            let before = source.bare[..call.start].trim_end();
-            if is_waited_for(&call.chain) && !before.ends_with("await") {
-                return false;
-            }
-            is_of_a_package(&call.chain, true)
-                && (self.is_inner || !is_an_equal(&call.chain) || is_ours(source, call))
-                || (self.nested)(source, call)
+            let looks = self.checks.compares(self.scope, call, self.depth + 1);
+            // A promise is there whatever it brings.
+            let is_there = source.bare[..call.start].trim_end().ends_with("await");
+            looks.is_some_and(|looks| is_there || !looks.is_async)
         };
         let calls = calls_in(source, range);
         if calls.iter().any(is_compared) {
             return holds;
         }
-        // `own !== sent`: both come from somewhere, and one of them is a signature or a key.
+        // `own !== sent`: one of them is a signature or a key of the app.
         let sign = regex(&SIGN, r"([!=])==?").and_then(|look| look.captures(whole));
         let Some(sign) = sign else {
             return false;
         };
         let at = range.start + sign.get(0).map_or(0, |hit| hit.start());
         let end = range.start + sign.get(0).map_or(0, |hit| hit.end());
-        let sides = [range.start..at, end..range.end];
-        let code = |side: &Range<usize>| {
-            let own = values(source, side, As::Value);
-            let more = own.iter().flat_map(|value| {
-                let all = given(source, root_of(value), &self.function.range).into_iter();
-                all.map(|one| source.code[one.right].to_string())
-            });
-            let more: Vec<String> = more.collect();
-            format!("{} {}", &source.code[side.clone()], more.join(" "))
-        };
-        let is_empty = |side: &Range<usize>| {
-            let has_a_value =
-                !values(source, side, As::Value).is_empty() || !calls_in(source, side).is_empty();
-            !has_a_value
-        };
-        let is_of_one = |side: &Range<usize>| self.is_inner || is_made_with_a_secret(&code(side));
-        // One side is what was sent: it goes back to something the function is handed.
-        let is_handed = |side: &Range<usize>| {
-            let own = values(source, side, As::Value);
-            let all = all_behind(source, own, &self.function.range);
-            let mut all = all.iter().map(|value| root_of(value));
-            all.any(|root| self.function.params.iter().any(|p| p == root))
-        };
-        !sides.iter().any(is_empty)
-            && sides.iter().any(is_of_one)
-            && sides.iter().any(is_handed)
-            && holds == (&sign[1] == "=")
+        let sides = (&(range.start..at), &(end..range.end));
+        holds == (&sign[1] == "=") && self.checks.is_a_good_pair(self.scope, sides, true)
     }
+}
+
+/// The code of everything that a function gives back.
+pub(super) fn gives_back(source: &Source, function: &Function) -> Vec<Range<usize>> {
+    static BACK: OnceLock<Option<Regex>> = OnceLock::new();
+    let body = function.head.end..function.range.end.max(function.head.end);
+    let text = &source.bare[body.clone()];
+    let sign = text.find("=>").map(|at| at + 2);
+    let is_short =
+        |at: &usize| !text[..*at].contains('{') && !text[*at..].trim_start().starts_with('{');
+    if let Some(at) = sign.filter(is_short) {
+        let from = body.start + at;
+        return std::iter::once(from..source.end_of(from).min(body.end)).collect();
+    }
+    let back = regex(&BACK, r"\breturn\b").into_iter();
+    back.flat_map(|back| back.find_iter(text))
+        .filter(|hit| stands_in(source, function, body.start + hit.start()))
+        .map(|hit| {
+            let from = body.start + hit.end();
+            let line = source.line_range(source.line(from)).end;
+            let end = source.end_of(from).min(body.end);
+            from..if source.by_indent { end.min(line) } else { end }.max(from)
+        })
+        .collect()
 }
 
 fn is_in_no_branch(source: &Source, function: &Function, at: usize) -> bool {
@@ -252,90 +250,31 @@ pub(super) fn is_an_equal(chain: &str) -> bool {
     !throws_for_a_signature(chain) && !chain.to_ascii_lowercase().ends_with("verify")
 }
 
-/// Whether some code makes a signature or names a secret of the app. A hash alone is none: anybody
-/// can make one.
-fn is_made_with_a_secret(code: &str) -> bool {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    let look = r"(?i:hmac|\bsign\w*\()|\bcompute\w*\(|\b[A-Z0-9_]*(?:SECRET|KEY|TOKEN)[A-Z0-9_]*\b|(?i:config|settings|env)\b[\w.]*(?i:secret|key|token)";
-    is_like(&FIND, look, code)
-}
-
-/// Whether one of the things a call compares is a signature or a key of the app, by its own code or
-/// that of the names in it.
-pub(super) fn is_ours(source: &Source, call: &Call) -> bool {
-    let inside = call.open + 1..call.close;
-    let range = source.around(call.start);
-    let range = range
-        .last()
-        .map_or(0..source.bare.len(), |f| f.range.clone());
-    let all = all_behind(source, values(source, &inside, As::Value), &range);
-    let behind = all
-        .iter()
-        .flat_map(|value| given(source, root_of(value), &range));
-    is_made_with_a_secret(&source.code[inside])
-        || behind
-            .into_iter()
-            .any(|one| is_made_with_a_secret(&source.code[one.right]))
-}
-
-/// Whether the secret of a signature comes with the request: whoever sends it makes the signature.
-pub(super) fn is_with_a_sent_secret(source: &Source, proof: &Range<usize>) -> bool {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    let range = source.around(proof.start);
-    let range = range
-        .last()
-        .map_or(0..source.bare.len(), |f| f.range.clone());
-    let all = all_behind(source, values(source, proof, As::Value), &range);
-    all.iter().any(|value| {
-        let last = value.rsplit('.').next().unwrap_or(value);
-        let is_sent = ["req.", "request.", "body.", "query.", "params.", "headers."]
-            .iter()
-            .any(|of| value.starts_with(of));
-        is_sent && is_like(&FIND, r"(?i:secret|^key$|_key$|apikey)|Key$", last)
-    })
-}
-
-/// Whether a comparison is made over a message, so that it says nothing about the rest of a request.
-/// A shared key says who sends all of it.
-pub(super) fn is_over_a_message(source: &Source, proof: &Range<usize>) -> bool {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    let look = r"(?i)hmac|createHash|sha\d|signature|webhook|constructEvent|\bsign\(";
-    if is_like(&FIND, look, &source.code[proof.clone()]) {
-        return true;
-    }
-    let range = source.around(proof.start);
-    let range = range
-        .last()
-        .map_or(0..source.bare.len(), |f| f.range.clone());
-    let own = values(source, proof, As::Value);
-    own.iter().any(|value| {
-        let all = given(source, root_of(value), &range).into_iter();
-        let mut all = all.map(|one| &source.code[one.right]);
-        all.any(|code| is_like(&FIND, look, code))
-    })
-}
-
 /// The first value in `used` that does not come out of the body the signature in `proof` was made
-/// over, or out of what it gave back.
+/// over, or out of what it gave back. `over` has the values of each signature that was compared.
 pub(super) fn not_signed(
     source: &Source,
     proof: &Range<usize>,
     used: &Range<usize>,
     is: As,
+    over: &[BTreeSet<String>],
 ) -> Option<String> {
     let around = source.around(used.start);
     let range = around
         .last()
         .map_or(0..used.end, |f| f.range.start..used.end);
-    let messages = all_behind(source, values(source, proof, As::Value), &range);
-    let messages: Vec<&String> = messages.iter().filter(|one| is_of_the_body(one)).collect();
     // A signature over `body.id` says nothing about `body.path`.
+    let over: Vec<BTreeSet<String>> = over
+        .iter()
+        .map(|one| all_behind(source, one.clone(), &range))
+        .collect();
     let is_in_it = |value: &str| {
-        let mut all = messages.iter();
-        messages.is_empty() || all.any(|one| is_the_whole_body(one) || covers(one, value))
+        let has_it =
+            |one: &String| is_of_the_body(one) && (is_the_whole_body(one) || covers(one, value));
+        over.iter().all(|one| one.iter().any(has_it))
     };
     let mut left: Vec<String> = values(source, used, is).into_iter().collect();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     while let Some(value) = left.pop() {
         if !seen.insert(value.clone()) {
             continue;

@@ -13,6 +13,8 @@ const KIND: Kind<'static> = Kind {
         })
     },
     throws: &|_| None,
+    is_list: &|_, _| true,
+    same: None,
 };
 
 #[test]
@@ -26,7 +28,7 @@ fn a_function_throws_for_what_it_looks_at() {
         "export async function own(user, path) {\n  const full = resolve(path);\n  \
          if (!full.startsWith(ROOT)) throw new Error('no');\n}\n",
     );
-    assert_eq!(second, Some(BTreeSet::from([1])));
+    assert_eq!(second, Some(BTreeSet::from([(1, String::new())])));
     for code in [
         "function own(path) {\n  if (!path.startsWith(ROOT)) return false;\n}\n",
         "function own(path) {\n  if (!ready) throw new Error('no');\n}\n",
@@ -50,7 +52,11 @@ fn a_function_is_a_check_only_when_what_it_is_handed_decides() {
         "function own(path) {\n  return path.startsWith(ROOT);\n}\n",
         "function own(path) {\n  if (!path.startsWith(ROOT)) return false;\n  return true;\n}\n",
     ] {
-        assert_eq!(of(code), Some(BTreeSet::from([0])), "{code}");
+        assert_eq!(
+            of(code),
+            Some(BTreeSet::from([(0, String::new())])),
+            "{code}"
+        );
     }
     for code in [
         "const own = (path) => true;\n",
@@ -65,5 +71,5 @@ fn a_function_is_a_check_only_when_what_it_is_handed_decides() {
         assert_eq!(of(code), None, "{code}");
     }
     let second = "function own(path, user) {\n  return user.id === LAST;\n}\n";
-    assert_eq!(of(second), Some(BTreeSet::from([1])));
+    assert_eq!(of(second), Some(BTreeSet::from([(1, ".id".to_string())])));
 }

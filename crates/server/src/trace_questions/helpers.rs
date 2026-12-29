@@ -1,6 +1,7 @@
 //! What a function of the repositories does as a check. Its name is not enough: `isOwnPath` counts
 //! when what it gives back, or when it throws, depends on a look that a wrong value fails.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -11,11 +12,13 @@ use super::checkers::{
     is_a_check, is_a_signature, is_of_a_package, is_waited_for, throws_for_a_signature,
 };
 use super::conditions::{conditions, holds_until, is_caught, leaves, runs_always, stands_in};
+use super::entire::{behind, handed};
 use super::judge::Judge;
-use super::made::{all_behind, all_values, calls_in, root_of, As, Call};
-use super::refusal::{is_a_schema, kept_by, looks_at, Kind, Looks};
-use super::signatures::{is_an_equal, is_ours, Signed};
-use super::source::{parts, words, Function, Source};
+use super::made::{all_behind, all_values, calls_in, As, Call};
+use super::refusal::{is_a_schema, kept_by, looks_at, Handed, Kind, Looks};
+use super::secrets::Scope;
+use super::signatures::Signed;
+use super::source::{words, Function, Source};
 use super::suppliers::last_name;
 
 /// Checks that ask other checks are followed so far.
@@ -27,6 +30,12 @@ pub(super) struct Checks<'j, 'a> {
     pub is_signature: bool,
     /// The fields that have to be right: `path` for `event.data.path`.
     pub fields: BTreeSet<String>,
+    /// The code that uses the value in the file of the check: its bytes, and what it does with it.
+    pub uses: Vec<(Range<usize>, As)>,
+    /// What each signature that was compared is made over, by the names at the place that asks.
+    pub over: RefCell<Vec<BTreeSet<String>>>,
+    /// The check stands in a function whose callers are looked at later.
+    pub trusts: bool,
 }
 
 impl Checks<'_, '_> {
@@ -43,59 +52,50 @@ impl Checks<'_, '_> {
             return None;
         }
         if !self.is_signature && super::schemas::is_asked(chain) {
-            let is_limited = self.judge.is_limited(source, call, &self.fields);
+            let is_limited = {
+                // A schema that another function asks stands in another file than the use.
+                let uses: &[_] = if depth == 0 { &self.uses } else { &[] };
+                self.judge.is_limited(source, call, &self.fields, uses)
+            };
             return is_limited.then(Looks::default);
         }
         if self.is_signature {
-            return self.compares(source, call, depth, false);
+            let scope = Scope::at(source, call.start, self.trusts);
+            return self.compares(&scope, call, depth);
         }
         self.each_definition(chain, |source, function| {
             let kind = Kind {
                 counts: &|source, call| self.looks_of(source, call, depth + 1),
                 throws: &|_| None,
+                is_list: &|source, range| self.is_a_list(source, range),
+                same: None,
             };
             decides(source, function, &kind).or_else(|| throws_for(source, function, &kind))
         })
         .unwrap_or_else(|| is_of_a_package(chain, self.is_signature).then(Looks::default))
     }
 
-    /// The same for a signature or a key. What is compared with has to be one of the app, and a function
-    /// that only compares two texts leaves that to `is_inner`, the one that calls it.
-    fn compares(
-        &self,
-        source: &Source,
-        call: &Call,
-        depth: usize,
-        is_inner: bool,
-    ) -> Option<Looks> {
+    /// The same for a signature or a key: both sides of the comparison have to be what they should.
+    pub fn compares(&self, scope: &Scope, call: &Call, depth: usize) -> Option<Looks> {
         let chain = call.chain.as_str();
         if !is_a_signature(chain) || depth > DEEPEST {
             return None;
         }
-        let by_its_code = |is_inner: bool| {
-            self.each_definition(chain, |source, function| {
-                let signed = Signed {
-                    source,
-                    function,
-                    nested: &|source, call| {
-                        self.compares(source, call, depth + 1, is_inner).is_some()
-                    },
-                    is_inner,
-                };
-                let is_right = signed.says_yes_only_then() || signed.throws();
-                mentions(source, function).filter(|_| is_right)
-            })
-        };
-        let is_ours = || is_inner || is_ours(source, call);
-        match by_its_code(is_inner) {
-            Some(Some(looks)) => Some(looks),
-            Some(None) if !is_inner && is_ours() => by_its_code(true).flatten(),
-            Some(None) => None,
-            None => {
-                let is_known = is_of_a_package(chain, true);
-                (is_known && (!is_an_equal(chain) || is_ours())).then(|| of_its_name(chain))
-            }
-        }
+        let by_its_code = self.each_definition(chain, |source, function| {
+            let own = Scope::of(source, function, Some((scope, call)));
+            let signed = Signed {
+                checks: self,
+                scope: &own,
+                function,
+                depth,
+            };
+            let is_right = signed.says_yes_only_then() || signed.throws();
+            mentions(source, function).filter(|_| is_right)
+        });
+        by_its_code.unwrap_or_else(|| {
+            let is_right = is_of_a_package(chain, true) && self.is_a_good_call(scope, call);
+            is_right.then(|| of_its_name(chain))
+        })
     }
 
     /// Whether the function called like this throws for a wrong value: every definition of the name
@@ -106,17 +106,20 @@ impl Checks<'_, '_> {
         }
         let found = self.each_definition(chain, |source, function| {
             if self.is_signature {
+                let scope = Scope::of(source, function, None);
                 let signed = Signed {
-                    source,
+                    checks: self,
+                    scope: &scope,
                     function,
-                    nested: &|source, call| self.compares(source, call, 1, false).is_some(),
-                    is_inner: false,
+                    depth: 1,
                 };
                 return mentions(source, function).filter(|_| signed.throws());
             }
             let kind = Kind {
                 counts: &|source, call| self.looks_of(source, call, 1),
                 throws: &|_| None,
+                is_list: &|source, range| self.is_a_list(source, range),
+                same: None,
             };
             throws_for(source, function, &kind)
         });
@@ -128,7 +131,7 @@ impl Checks<'_, '_> {
     fn each_definition(
         &self,
         chain: &str,
-        look: impl Fn(&Source, &Function) -> Option<BTreeSet<usize>>,
+        look: impl Fn(&Source, &Function) -> Option<Handed>,
     ) -> Option<Option<Looks>> {
         let name = last_name(chain);
         let all = self.judge.suppliers.definitions(name);
@@ -145,7 +148,7 @@ impl Checks<'_, '_> {
             let of = look(&source, function)?;
             Some((is_async(&source, function), of))
         });
-        let each: Option<Vec<(bool, BTreeSet<usize>)>> = each.collect();
+        let each: Option<Vec<(bool, Handed)>> = each.collect();
         Some(each.and_then(|each| {
             let of = each.iter().map(|(_, of)| of.clone());
             let of = of.reduce(|a, b| &a & &b).filter(|of| !of.is_empty())?;
@@ -175,33 +178,14 @@ fn body_of(function: &Function) -> Range<usize> {
     function.head.end..function.range.end.max(function.head.end)
 }
 
-/// Which of the things a function is handed go into `looked`.
-fn of_the_handed(
-    source: &Source,
-    function: &Function,
-    looked: &BTreeSet<String>,
-) -> BTreeSet<usize> {
-    let roots: BTreeSet<&str> = looked.iter().map(|value| root_of(value)).collect();
-    let head = function.head.start + 1..function.head.end.max(function.head.start + 2) - 1;
-    let head = source.bare.get(head).unwrap_or_default();
-    let all = parts(head).into_iter().enumerate();
-    let own = all.filter(|(_, part)| words(part).any(|word| roots.contains(word)));
-    own.map(|(n, _)| n).collect()
-}
-
-/// Which of the things a function is handed the values in `about` are made of.
-fn handed_in(source: &Source, function: &Function, about: BTreeSet<String>) -> BTreeSet<usize> {
-    let all = all_behind(source, about, &function.range);
-    of_the_handed(source, function, &all)
+/// Which of the things a function is handed the values in `about` are, whole.
+fn handed_in(source: &Source, function: &Function, about: BTreeSet<String>) -> Handed {
+    handed(source, function, &behind(source, about, &function.range))
 }
 
 /// Which of the things a function is handed it throws for when they are wrong. `None` when it
 /// throws for none, or catches the error itself.
-pub(super) fn throws_for(
-    source: &Source,
-    function: &Function,
-    kind: &Kind<'_>,
-) -> Option<BTreeSet<usize>> {
+pub(super) fn throws_for(source: &Source, function: &Function, kind: &Kind<'_>) -> Option<Handed> {
     let body = body_of(function);
     let mut about = BTreeSet::new();
     for one in conditions(source) {
@@ -223,7 +207,7 @@ pub(super) fn throws_for(
             && runs_always(source, function, call.start)
             && (kind.counts)(source, &call).is_some()
         {
-            about.extend(looks_at(source, &call, &None));
+            about.extend(looks_at(source, &call, &None, true));
         }
     }
     Some(handed_in(source, function, about)).filter(|of| !of.is_empty())
@@ -231,11 +215,7 @@ pub(super) fn throws_for(
 
 /// Which of the things a function is handed have to be right for it to say yes. `None` when it
 /// says yes to a wrong value: `(path) => true`, `(path) => !!path`.
-pub(super) fn decides(
-    source: &Source,
-    function: &Function,
-    kind: &Kind<'_>,
-) -> Option<BTreeSet<usize>> {
+pub(super) fn decides(source: &Source, function: &Function, kind: &Kind<'_>) -> Option<Handed> {
     static BACK: OnceLock<Option<Regex>> = OnceLock::new();
     let body = body_of(function);
     let text = source.bare.get(body.clone())?;
@@ -265,7 +245,7 @@ pub(super) fn decides(
             Some((one.then.end..until.max(one.then.end), about))
         })
         .collect();
-    let mut found: Option<BTreeSet<usize>> = None;
+    let mut found: Option<Handed> = None;
     let back = BACK
         .get_or_init(|| Regex::new(r"\breturn\b").ok())
         .as_ref()?;
@@ -330,14 +310,14 @@ fn is_yes(word: &str) -> bool {
 
 /// Which of the things a function is handed stand in what it gives back or in a condition that
 /// leaves it. A signature is compared in more ways than the code can follow.
-fn mentions(source: &Source, function: &Function) -> Option<BTreeSet<usize>> {
+fn mentions(source: &Source, function: &Function) -> Option<Handed> {
     let body = body_of(function);
     let text = source.bare.get(body.clone())?;
     let mut looked: BTreeSet<String> = BTreeSet::new();
     let mut look = |range: Range<usize>| {
         looked.extend(all_values(source, &range, As::Value));
         for call in calls_in(source, &range) {
-            looked.extend(looks_at(source, &call, &None));
+            looked.extend(looks_at(source, &call, &None, false));
         }
     };
     for (at, word) in text.match_indices("return").chain(text.match_indices("=>")) {
@@ -349,7 +329,11 @@ fn mentions(source: &Source, function: &Function) -> Option<BTreeSet<usize>> {
             look(one.range);
         }
     }
-    let of = of_the_handed(source, function, &looked);
+    let of = handed(
+        source,
+        function,
+        &all_behind(source, looked, &function.range),
+    );
     (!of.is_empty()).then_some(of)
 }
 

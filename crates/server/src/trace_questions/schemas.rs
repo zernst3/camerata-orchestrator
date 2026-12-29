@@ -7,9 +7,10 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::checkers::is_tight;
+use super::entire::fields_of;
 use super::judge::Judge;
-use super::made::{calls_in, root_of, Call};
+use super::made::{calls_in, root_of, As, Call};
+use super::patterns::is_tight;
 use super::source::{parts, Source};
 use super::suppliers::last_name;
 
@@ -55,7 +56,72 @@ impl Judge<'_> {
         source: &Source,
         call: &Call,
         fields: &BTreeSet<String>,
+        uses: &[(Range<usize>, As)],
     ) -> bool {
+        // A field that goes on and that the schema doesn't name is any text.
+        let (mut own, mut is_all) = (BTreeSet::new(), uses.is_empty());
+        for (used, is) in uses {
+            let (more, is_whole) = fields_of(source, call, used, *is);
+            is_all |= is_whole || more.is_empty();
+            own.extend(more);
+        }
+        let mut own = own.into_iter();
+        self.is_limited_in(source, call, fields)
+            && own.all(|field| self.is_limited_in(source, call, &BTreeSet::from([field])))
+            && !(is_all && self.lets_others_in(source, call))
+    }
+
+    /// Whether the schema hands on fields that it doesn't name.
+    fn lets_others_in(&self, source: &Source, call: &Call) -> bool {
+        static LOOSE: OnceLock<Option<Regex>> = OnceLock::new();
+        let is_loose = |code: &str| {
+            let look = r#"\.passthrough\(|\.loose\(|\b[lL]ooseObject\(|\)\s*\.unknown\(|extra\s*=\s*["']?(?:Extra\.)?allow|["']extra["']\s*:\s*["']allow"#;
+            is_like(&LOOSE, look, code)
+                || code.contains("yup.object") && !code.contains("noUnknown")
+        };
+        if is_loose(&source.code[call.start..call.close]) {
+            return true;
+        }
+        let mut names: Vec<String> = call.chain.split('.').map(str::to_string).collect();
+        let mut seen = BTreeSet::new();
+        while let Some(name) = names.pop() {
+            if seen.len() > 20 || !seen.insert(name.clone()) {
+                continue;
+            }
+            for one in self.suppliers.definitions(&name) {
+                let Some(source) = self.source(&one.path) else {
+                    return true;
+                };
+                let from = source.line_range(one.from).start;
+                let mut to = source.line_range(one.to).end.max(source.end_of(from));
+                if source.by_indent {
+                    let below = (one.to + 1..).map(|n| source.line_range(n));
+                    let below = below.take_while(|line| {
+                        line.start < source.bare.len()
+                            && (source.indent(line.start) > source.indent(from)
+                                || source.bare[line.clone()].trim().is_empty())
+                    });
+                    to = below.last().map_or(to, |line| line.end);
+                }
+                let code = &source.code[from..to];
+                if is_loose(code) {
+                    return true;
+                }
+                let is_schema = |word: &&str| {
+                    let word = word.to_ascii_lowercase();
+                    word.contains("schema") || word.contains("shape")
+                };
+                names.extend(
+                    super::source::words(code)
+                        .filter(is_schema)
+                        .map(str::to_string),
+                );
+            }
+        }
+        false
+    }
+
+    fn is_limited_in(&self, source: &Source, call: &Call, fields: &BTreeSet<String>) -> bool {
         const PACKAGES: &[&str] = &["z", "yup", "Joi", "joi", "v", "t", "s", "zod"];
         let object = call.chain.rsplit_once('.').map_or("", |(object, _)| object);
         if PACKAGES.contains(&root_of(object)) {
@@ -119,6 +185,7 @@ impl Judge<'_> {
             "pipe",
             "preprocess",
             "catch",
+            "omit",
         ];
         let is_outside = |at: usize| {
             let mut pairs = source.pairs.iter().filter(|p| range.contains(&p.open));

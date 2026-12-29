@@ -218,6 +218,11 @@ const CHECKS: &[(&str, &str)] = &[
         "assertOwnPath",
         "export function assertOwnPath(path) {\n  if (!path.startsWith(ROOT)) throw new Error('no');\n}",
     ),
+    ("KEY", "export const KEY = process.env.HOOK_KEY;"),
+    (
+        "sign",
+        "export const sign = (body) => createHmac('sha256', process.env.HOOK_SECRET).update(body).digest('hex');",
+    ),
     (
         "verifySignature",
         "export const verifySignature = (sent, body) => timingSafeEqual(sent, sign(body));",
@@ -227,9 +232,14 @@ const CHECKS: &[(&str, &str)] = &[
 /// The files with a file of the checks and constants they use and nobody defines.
 fn with_checks(files: Vec<(String, String)>) -> Vec<(String, String)> {
     let has = |text: String| files.iter().any(|(_, code)| code.contains(&text));
+    // `verifySignature` asks `sign`.
+    let signs = has("verifySignature(".to_string());
     let missing = CHECKS.iter().filter(|(name, _)| {
         let is_constant = *name == name.to_uppercase();
-        (is_constant || has(format!("{name}(")) || has(format!("{name}.")))
+        (is_constant
+            || signs && *name == "sign"
+            || has(format!("{name}("))
+            || has(format!("{name}.")))
             && !has(format!("function {name}"))
             && !has(format!("const {name}"))
     });
