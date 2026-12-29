@@ -150,7 +150,7 @@ fn what_is_only_here_is_still_held_after_the_project_was_left() {
     desk.asking(waits, "Is a reachable?", None).expect("asked");
     let saved = desk.take_in("p", "b", opened("b", &[("insp-1", Some("yes"))]));
     desk.show(Some(waits), String::new());
-    desk.leave_project();
+    desk.leave_project("p", String::new());
     assert_eq!(desk.shown(), None);
     assert_eq!(desk.talk(saved), None, "it is read from disk again");
     // Another project has a row with the same key, and its conversation the same number.
@@ -171,10 +171,89 @@ fn a_deleted_source_takes_the_conversations_held_about_its_rows() {
     let other_repo = of("acme/api", "p", "b");
     let other_project = of("acme/app", "q", "a");
     desk.show(Some(gone), String::new());
-    assert!(desk.drop_repo("p", "Acme/App"), "it was on screen");
+    assert!(desk.shows_repo("p", "Acme/App"));
+    desk.drop_repo("p", "Acme/App");
     assert_eq!(desk.talk(gone), None);
     assert!(desk.talk(other_repo).is_some() && desk.talk(other_project).is_some());
-    assert!(!desk.drop_repo("p", "acme/app"));
+    assert!(!desk.shows_repo("p", "acme/app"));
+}
+
+#[test]
+fn a_text_that_was_not_sent_comes_back_with_its_own_project_only() {
+    let mut desk = Desk::default();
+    let a = desk.take_in("p", "a", opened("a", &[("insp-1", Some("yes"))]));
+    assert_eq!(desk.show(Some(a), String::new()), "");
+    // The general chat of p gets a text, then the row does, and p is left from the row.
+    desk.show_general("on the row".to_string());
+    desk.park("in the general chat".to_string());
+    let on_the_row = desk.show(Some(a), String::new());
+    assert_eq!(on_the_row, "on the row");
+    desk.leave_project("p", on_the_row);
+
+    assert_eq!(
+        desk.enter_project("q", "typed at home".to_string()),
+        "typed at home"
+    );
+    let again = desk.take_in("q", "a", opened("a", &[]));
+    assert_eq!(desk.show(Some(again), String::new()), "");
+    desk.leave_project("q", String::new());
+
+    assert_eq!(
+        desk.enter_project("p", String::new()),
+        "in the general chat"
+    );
+    assert_eq!(
+        desk.enter_project("p", String::new()),
+        "",
+        "given back once"
+    );
+    let a = desk.take_in("p", "a", opened("a", &[("insp-1", Some("yes"))]));
+    assert_eq!(desk.show(Some(a), String::new()), "on the row");
+}
+
+#[test]
+fn a_saved_conversation_can_be_opened_beside_one_that_could_not_be_saved() {
+    let mut desk = Desk::default();
+    let has_one = || opened("a", &[("insp-1", Some("yes"))]);
+    let saved = desk.take_in("p", "a", has_one());
+    let fresh = desk.afresh(saved).expect("a new one");
+    let ask = desk.asking(fresh, "And now?", None).expect("asked");
+    let asked = desk.asked_mut(fresh, ask).expect("held");
+    (asked.waiting, asked.problem) = (false, Some("The disk is full.".to_string()));
+    desk.is_not_kept(fresh);
+
+    let named = desk.take_in_named("p", "a", has_one());
+    desk.show(Some(named), String::new());
+    assert_eq!(questions(&desk), ["question 0 on a"]);
+    // A row is opened on what was asked last.
+    assert_eq!(desk.take_in("p", "a", has_one()), fresh);
+}
+
+/// The server knows nothing of a question that could not be saved, so the chat compares the line.
+#[test]
+fn an_unsaved_conversation_says_which_of_several_equal_lines_it_was_about() {
+    let stands = |line: usize, places: usize| {
+        let mut opened = opened("a", &[]);
+        let row = opened.place.row.as_mut().expect("a row");
+        (row.line, row.places) = (line, Some(places));
+        opened
+    };
+    let mut desk = Desk::default();
+    let no = desk.take_in("p", "a", stands(10, 2));
+    let ask = desk.asking(no, "Is it reachable?", None).expect("asked");
+    desk.is_not_kept(no);
+    let asked = desk.asked_mut(no, ask).expect("held");
+    (asked.waiting, asked.problem) = (false, Some("The disk is full.".to_string()));
+    let mut said = |opened| {
+        assert_eq!(desk.take_in("p", "a", opened), no);
+        desk.talk(no).expect("held").place.other_place_than
+    };
+    assert_eq!(said(stands(10, 2)), None);
+    assert_eq!(said(stands(50, 2)), Some(10));
+    assert_eq!(said(stands(40, 1)), Some(10), "it stood in two places");
+    // Asked again there, it is about that one.
+    desk.is_not_kept(no);
+    assert_eq!(desk.talk(no).expect("held").place.other_place_than, None);
 }
 
 #[test]

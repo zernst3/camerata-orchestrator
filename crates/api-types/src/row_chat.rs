@@ -36,6 +36,15 @@ pub struct ChatRow {
     pub places: Option<usize>,
 }
 
+impl ChatRow {
+    /// The line this row stood in when it was asked about, when `now` can be another one: the code
+    /// stood or stands in several places of the file, and `now` is not in that line.
+    pub fn other_place_than(&self, now: &ChatRow) -> Option<usize> {
+        let several = |row: &ChatRow| row.places.is_some_and(|n| n > 1);
+        (now.line != self.line && (several(self) || several(now))).then_some(self.line)
+    }
+}
+
 /// One conversation about one row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowChat {
@@ -85,8 +94,8 @@ pub struct RowPlace {
     /// (RFC 3339), or blank when it is not kept any more.
     #[serde(default)]
     pub earlier: Option<String>,
-    /// The line the last question was about, when the number of places with that code has changed
-    /// since. The key no longer says which of them the conversation is about.
+    /// The line the last question was about, when the row can be another one by now
+    /// ([`ChatRow::other_place_than`]).
     #[serde(default)]
     pub other_place_than: Option<usize>,
 }

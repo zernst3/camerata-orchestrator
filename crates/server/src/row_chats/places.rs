@@ -5,9 +5,10 @@
 //! decisions go by too). The moved rows of an inspection are worked out once and only when a
 //! conversation's key is not there any more.
 //!
-//! A key counts the places of a file that have the same code from the top. When their number has
-//! changed, the same count can mean another one of them. The conversation is still shown there,
-//! and the place says which line it was asked about.
+//! A key counts the places of a file that have the same code from the top. When one of them goes
+//! or comes, the same count can mean another one, also when their number is the same again. So a
+//! row that has moved while its code stood or stands in several places says which line it was
+//! asked about.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -101,8 +102,7 @@ pub(crate) fn place(
     }
 }
 
-/// The line `chat` was last asked about, when `found` has its key and the number of places with
-/// that code is another one by now.
+/// The line `chat` was last asked about, when `found` can be another place with the same code.
 fn other_place_than(
     state: &AppState,
     project: &str,
@@ -110,14 +110,16 @@ fn other_place_than(
     chat: &RowChat,
     found: &Finding,
 ) -> Option<usize> {
-    let asked = &chat.row;
-    if found.site_key != asked.key {
+    let (mut asked, mut now) = (chat.row.clone(), chat_row(found));
+    if now.line == asked.line {
+        // Most rows: the places are not counted for them.
         return None;
     }
-    let count = |inspection: &str| state.inspections.places_of(project, inspection, &asked.key);
+    let count = |inspection: &str, key: &str| state.inspections.places_of(project, inspection, key);
     let asked_on = &chat.exchanges.last()?.inspection;
-    let then = asked.places.or_else(|| count(asked_on))?;
-    (count(&latest.id)? != then).then_some(asked.line)
+    asked.places = asked.places.or_else(|| count(asked_on, &asked.key));
+    now.places = count(&latest.id, &now.key);
+    asked.other_place_than(&now)
 }
 
 /// Where `found` stands, with nothing asked about it on an earlier inspection.

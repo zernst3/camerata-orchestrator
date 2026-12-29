@@ -124,11 +124,16 @@ pub(crate) async fn open_route(
         (None, Some(key)) => chats.into_iter().filter(|c| is_on(c, key)).max_by(by_age),
         (None, None) => return refusal(StatusCode::BAD_REQUEST, "no_row", "No row was named."),
     };
-    let place = match (&chat, &latest) {
+    let mut place = match (&chat, &latest) {
         (Some(chat), latest) => place(&state, &id, latest.as_ref(), chat),
         (None, Some(l)) => place_of(l, q.key.as_deref().and_then(|key| l.row(key))),
         (None, None) => RowPlace::default(),
     };
+    if let Some(row) = &mut place.row {
+        // For a question that cannot be saved: the chat compares its row itself.
+        let inspections = &state.inspections;
+        row.places = inspections.places_of(&id, &place.inspection, &row.key);
+    }
     Json(OpenedRowChat { chat, place }).into_response()
 }
 

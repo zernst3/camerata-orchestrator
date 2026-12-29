@@ -194,3 +194,50 @@ async fn a_conversation_leaves_the_screen_when_the_source_is_deleted() {
         page.html()
     );
 }
+
+/// What stands in the compose box and was not sent, in the general chat and on a row, is there
+/// again when the person comes back to the project.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn typed_texts_are_still_there_after_the_project_was_left() {
+    let stub = AskStub::start().await;
+    let _env = bff(&stub);
+    let a = row(0);
+    let mut page = AskPage::mount(StackRoot).await;
+    ask_on(&mut page, &a).await;
+    page.click(mark::TO_GENERAL).await;
+    page.type_text("TYPED-IN-THE-GENERAL-CHAT").await;
+    ask_on(&mut page, &a).await;
+    page.type_text("TYPED-ON-ROW-A").await;
+    page.click(PROJECT_MARK).await;
+    let html = page.html();
+    assert!(!html.contains("TYPED-"), "{html}");
+
+    page.click(PROJECT_MARK).await;
+    page.settle_until("TYPED-IN-THE-GENERAL-CHAT", 4000).await;
+    let html = page.html();
+    assert!(html.contains("TYPED-IN-THE-GENERAL-CHAT"), "{html}");
+    ask_on(&mut page, &a).await;
+    assert!(page.html().contains("TYPED-ON-ROW-A"), "{}", page.html());
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_text_of_the_general_chat_survives_the_deletion_of_a_source() {
+    let stub = AskStub::start().await;
+    let a = row(0);
+    keeps(&stub, &a, "insp-1", Some("AN-ANSWER-WITH-CODE"));
+    let _env = bff(&stub);
+    let mut page = AskPage::mount(StackRoot).await;
+    ask_on(&mut page, &a).await;
+    page.click(mark::TO_GENERAL).await;
+    page.type_text("TYPED-IN-THE-GENERAL-CHAT").await;
+    ask_on(&mut page, &a).await;
+    page.type_text("TYPED-ON-ROW-A").await;
+    page.click(SOURCE_DELETED_MARK).await;
+    let html = page.html();
+    assert!(
+        html.contains("TYPED-IN-THE-GENERAL-CHAT") && !html.contains("TYPED-ON-ROW-A"),
+        "{html}"
+    );
+}

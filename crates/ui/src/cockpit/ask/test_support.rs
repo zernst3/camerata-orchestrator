@@ -260,6 +260,11 @@ impl AskPage {
 
     /// The same, without waiting for what comes of it.
     pub(crate) async fn send(&mut self, text: &str) {
+        self.type_text(text).await;
+        self.click(CHAT_SEND_MARK).await;
+    }
+
+    pub(crate) async fn type_text(&mut self, text: &str) {
         let input = self.mark(CHAT_INPUT_MARK);
         self.fire(
             "input",
@@ -270,7 +275,6 @@ impl AskPage {
             )),
         );
         self.settle(200).await;
-        self.click(CHAT_SEND_MARK).await;
     }
 }
 

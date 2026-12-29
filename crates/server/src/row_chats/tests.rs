@@ -323,10 +323,10 @@ async fn after_another_inspection_a_conversation_stays_with_its_finding() {
     );
 }
 
-/// The key counts equal lines of a file from the top. When their number changed, the conversation
-/// is still shown at the row with its key, with the line it was asked about.
+/// The key counts equal lines of a file from the top, so it can mean another one of them once one
+/// went or came. The conversation is still shown there, with the line it was asked about.
 #[tokio::test]
-async fn when_the_number_of_equal_lines_changed_the_line_asked_about_is_said() {
+async fn a_row_with_equal_lines_that_moved_says_which_line_was_asked_about() {
     const TEN: Row = ("SEC-1", "src/a.rs", 10, "query(input);");
     const FIFTY: Row = ("SEC-1", "src/a.rs", 50, "query(input);");
     let rig = rig();
@@ -351,10 +351,15 @@ async fn when_the_number_of_equal_lines_changed_the_line_asked_about_is_said() {
     let on_fifty = rig.ask(&two[1], &Value::Null, "Is the one in 50?").await;
     assert_eq!(place(&rig.open(&two[0]).await), (json!(10), Value::Null));
 
-    // The same number: they moved, and nothing is said.
+    // Line 10 is fixed and there is a new one in line 70: as many as before.
     let moved = |(rule, path, line, code): Row<'static>, by: usize| (rule, path, line + by, code);
-    rig.inspect(3, &[moved(TEN, 2), moved(FIFTY, 2)]);
-    assert_eq!(place(&rig.open(&two[1]).await), (json!(52), Value::Null));
+    rig.inspect(3, &[FIFTY, moved(TEN, 60)]);
+    let same = keys(&rig);
+    assert_eq!(same, two);
+    let opened = rig.open(&same[0]).await;
+    assert_eq!(opened["chat"]["id"], on_ten["chat"]);
+    assert_eq!(place(&opened), (json!(50), json!(10)));
+    assert_eq!(place(&rig.open(&same[1]).await), (json!(70), json!(50)));
 
     // The first one is fixed. What is in line 40 now was in line 50.
     rig.inspect(4, &[("SEC-1", "src/a.rs", 40, "query(input);")]);

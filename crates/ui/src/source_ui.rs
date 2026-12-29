@@ -1003,6 +1003,7 @@ pub fn FinishDeleting(
     let mut typed = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut result = use_signal(|| Option::<Result<String, String>>::None);
+    let chats = crate::chat::use_row_chat_marks();
     let finished = matches!(result(), Some(Ok(_)));
 
     let confirm = {
@@ -1031,6 +1032,7 @@ pub fn FinishDeleting(
                 let line = outcome.clone();
                 result.set(Some(outcome));
                 busy.set(false);
+                chats.source_deleted(&pid, &rp).await;
                 if let Ok(line) = line {
                     on_done.call(line);
                 }

@@ -213,7 +213,7 @@ pub(in crate::chat) fn TalkTurns(
         }
         if let Some(line) = other_place_than {
             p { class: "chat-earlier", "data-test": "chat-other-place",
-                "The number of places in this file with the same code has changed, so this can be another one of them. The last question was asked about line {line}."
+                "This code stood or stands in more than one place in this file, so this can be another one of them. The last question was asked about line {line}."
             }
         }
     }

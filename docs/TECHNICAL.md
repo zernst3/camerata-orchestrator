@@ -17045,9 +17045,9 @@ fails is refused and changes nothing in memory; a file that cannot be parsed is 
 | `POST /api/projects/:id/chats/:chat_id/delete` | delete one conversation |
 
 None of them asks a model. `row_chats/places.rs` finds where a conversation's row stands in the latest
-inspection: by its key (an ordinal at its end counts equal code in the file from the top, so when the
-number of those rows changed since the last question, `RowPlace::other_place_than` has the line it was
-asked about and the chat says so), or by the key that `review_tree::match_runs` gives for the inspections since
+inspection: by its key (an ordinal at its end counts equal code in the file from the top, so it can mean
+another one of those rows by now; when the code stood or stands in several places and the row is in
+another line, `RowPlace::other_place_than` has the line that was asked about and the chat says so), or by the key that `review_tree::match_runs` gives for the inspections since
 the last question (cached until the project's inspections change). `RowPlace::row` is empty when the
 finding could not be found again, and `RowPlace::earlier` is set when something was asked on an earlier inspection.
 In the UI `chat/row_chats.rs` holds the open conversations (`Desk`, `Talk`), so an answer is addressed
@@ -17058,8 +17058,10 @@ the list, the strip and the messages, and `row_chats/marks.rs` the contexts the 
 When the answer of `/ask` names another inspection than the one the focused finding was read from,
 the finding is read again before the model is asked. `run_turn` gets the project of the conversation
 and stops before the first model call when the context it has just read is another project's, or could
-not be read. `Desk::leave_project` keeps what still waits or could not be saved, so a running question
-is found again. A conversation deleted before the server had named it is deleted once it has, and
+not be read. `Desk::leave_project` keeps what still waits, what could not be saved and what was typed
+and not sent (the general chat's text by project, given back by `Desk::enter_project`), so a running
+question is found again. A conversation opened from the list is held by its id only
+(`Desk::take_in_named`); a row opens the newest one held for it. A conversation deleted before the server had named it is deleted once it has, and
 nothing is asked. `RowAnswer::sent` keeps the pieces an answer was
 given, so a further question soon after can still read the prompt cache; earlier turns follow the rule
 of `turn_summary.rs`. A row starts another conversation with an ask that names none, and its newest

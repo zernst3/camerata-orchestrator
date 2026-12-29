@@ -5,6 +5,8 @@
 //! is what is on the way: a question is addressed by its conversation and its own number, so an
 //! answer lands on the question it belongs to, whichever row is on screen when it comes.
 
+use std::collections::HashMap;
+
 use camerata_api_types::row_chat::{
     AskedRowChat, ChatId, ChatRow, ExchangeId, OpenedRowChat, RowAnswer, RowChat, RowPlace,
 };
@@ -120,9 +122,34 @@ impl Talk {
         history
     }
 
+    /// The row stands at `place` in the latest inspection. The server compares it with the last
+    /// question it holds; when a later one is only here, it is compared with that one.
+    fn stands_at(&mut self, place: RowPlace) {
+        self.place = place;
+        if self.asked.last().is_some_and(|a| a.kept.is_none()) {
+            let now = self.place.row.as_ref();
+            self.place.other_place_than = now.and_then(|now| self.row.other_place_than(now));
+        }
+    }
+
+    /// It is about a row of `repo`; a row that names no repository is taken for one.
+    fn is_of(&self, project: &str, repo: &str) -> bool {
+        let named = &self.row.repo;
+        self.project == project && (named.is_empty() || named.eq_ignore_ascii_case(repo))
+    }
+
     /// Something of it is only here, not on disk or not yet.
     fn only_here(&self) -> bool {
         self.waiting() || self.asked.iter().any(|a| a.problem.is_some())
+    }
+}
+
+/// Two texts that belong in one compose box, so that neither is lost.
+fn joined(first: String, then: String) -> String {
+    match (first.is_empty(), then.is_empty()) {
+        (true, _) => then,
+        (_, true) => first,
+        _ => format!("{first}\n{then}"),
     }
 }
 
@@ -133,6 +160,8 @@ pub(super) struct Desk {
     talks: Vec<Talk>,
     shown: Option<TalkId>,
     general_draft: String,
+    /// The text left in the general chat of a project, by project.
+    left: HashMap<String, String>,
     /// What was on screen has been put by, and what comes next is not there yet.
     parked: bool,
 }
@@ -183,11 +212,7 @@ impl Desk {
             Some(talk) => std::mem::take(&mut talk.draft),
             None => std::mem::take(&mut self.general_draft),
         };
-        if typed.is_empty() {
-            kept
-        } else {
-            typed
-        }
+        joined(kept, typed)
     }
 
     /// Put the general chat on screen. `draft` stays with the conversation left.
@@ -196,28 +221,48 @@ impl Desk {
         self.show(None, typed)
     }
 
-    /// Hold what the server has for a row, on the conversation held for it already when something
-    /// of that one is only here.
+    /// Hold what the server has for the row `key`, on the conversation held for it already when
+    /// something of that one is only here: the newest one, also one that has no id yet.
     pub(super) fn take_in(&mut self, project: &str, key: &str, opened: OpenedRowChat) -> TalkId {
+        self.take(project, key, opened, |t| t.id.is_none() && t.row.key == key)
+    }
+
+    /// Hold the conversation that was asked for by its id, and no other one of its row.
+    pub(super) fn take_in_named(
+        &mut self,
+        project: &str,
+        key: &str,
+        opened: OpenedRowChat,
+    ) -> TalkId {
+        self.take(project, key, opened, |_| false)
+    }
+
+    /// `or_it` says which conversations without the id of the opened one are meant as well.
+    fn take(
+        &mut self,
+        project: &str,
+        key: &str,
+        opened: OpenedRowChat,
+        or_it: impl Fn(&Talk) -> bool,
+    ) -> TalkId {
         let OpenedRowChat { chat, place } = opened;
         let id = chat.as_ref().map(|c| c.id.clone());
-        let is_it = |t: &&mut Talk| {
-            let unnamed = t.id.is_none() && !t.asked.is_empty() && t.row.key == key;
-            t.project == project && ((id.is_some() && t.id == id) || unnamed)
-        };
-        let held = self.talks.iter_mut().filter(|t| t.only_here()).find(is_it);
-        if let Some(talk) = held {
-            talk.place = place;
+        // Ids count from 1 in every project.
+        let is_it = |t: &Talk| t.project == project && ((id.is_some() && t.id == id) || or_it(t));
+        let mut newest_first = self.talks.iter_mut().rev();
+        if let Some(talk) = newest_first.find(|t| t.only_here() && is_it(t)) {
+            talk.stands_at(place);
             return talk.no;
         }
         // Nothing was asked here yet, or it is read again: what stands in its compose box stays.
-        let is_same = |t: &Talk| {
-            let empty = t.asked.is_empty() && t.row.key == key;
-            // Ids count from 1 in every project.
-            t.project == project && (empty || (id.is_some() && t.id == id))
-        };
-        let same = self.talks.iter().position(is_same);
-        let draft = same.map(|i| self.talks.remove(i).draft);
+        let mut draft = String::new();
+        self.talks.retain_mut(|t| {
+            let again = is_it(t);
+            if again {
+                draft = joined(std::mem::take(&mut draft), std::mem::take(&mut t.draft));
+            }
+            !again
+        });
         let no = TalkId(self.number());
         let row = place.row.clone().or(chat.as_ref().map(|c| c.row.clone()));
         let row = row.unwrap_or_else(|| ChatRow {
@@ -232,7 +277,7 @@ impl Desk {
             row,
             place,
             asked,
-            draft: draft.unwrap_or_default(),
+            draft,
         });
         no
     }
@@ -271,16 +316,15 @@ impl Desk {
         self.talks.retain(|t| t.no != no);
     }
 
+    /// A conversation about a row of `repo` is on screen.
+    pub(super) fn shows_repo(&self, project: &str, repo: &str) -> bool {
+        self.shown().is_some_and(|t| t.is_of(project, repo))
+    }
+
     /// The source of `repo` was deleted: every conversation about its rows goes, a question on its
-    /// way included. The answer is whether one of them was on screen.
-    pub(super) fn drop_repo(&mut self, project: &str, repo: &str) -> bool {
-        let is_of = |t: &Talk| {
-            let unnamed = t.row.repo.is_empty();
-            t.project == project && (unnamed || t.row.repo.eq_ignore_ascii_case(repo))
-        };
-        let shown = self.shown().is_some_and(is_of);
-        self.talks.retain(|t| !is_of(t));
-        shown
+    /// way included. The one on screen is put by first ([`Self::show_general`]).
+    pub(super) fn drop_repo(&mut self, project: &str, repo: &str) {
+        self.talks.retain(|t| !t.is_of(project, repo));
     }
 
     /// A question is on its way. One asked again leaves its place.
@@ -322,14 +366,41 @@ impl Desk {
         }
     }
 
-    /// The project that was open is left: everything of it leaves the screen. What is only here
-    /// stays held, so a question that still waits for its answer is found again when the person
-    /// comes back, and so is what could not be saved.
-    pub(super) fn leave_project(&mut self) {
-        self.talks.retain(Talk::only_here);
-        self.shown = None;
-        self.general_draft.clear();
-        self.parked = false;
+    /// The question goes out without being saved, about the row as it was opened. From here on the
+    /// conversation is about that row.
+    pub(super) fn is_not_kept(&mut self, no: TalkId) {
+        let Some(talk) = self.talk_mut(no) else {
+            return;
+        };
+        if let Some(row) = &talk.place.row {
+            talk.row = row.clone();
+        }
+        talk.place.other_place_than = None;
+    }
+
+    /// `project` is left: everything of it leaves the screen, `draft` in the compose box included.
+    /// What is only here stays held: a question that still waits for its answer, what could not be
+    /// saved and every text that was typed and not sent.
+    pub(super) fn leave_project(&mut self, project: &str, draft: String) {
+        let general = self.show_general(draft);
+        self.talks.retain(|t| t.only_here() || !t.draft.is_empty());
+        // Without a project nobody could say later where it belongs.
+        if !general.is_empty() && !project.is_empty() {
+            self.left.insert(project.to_string(), general);
+        }
+    }
+
+    /// `project` is open. The answer is what belongs in the compose box, where `draft` stands: the
+    /// text left in the general chat of this project comes back.
+    pub(super) fn enter_project(&mut self, project: &str, draft: String) -> String {
+        let Some(left) = self.left.remove(project) else {
+            return draft;
+        };
+        if self.shown.is_none() && !self.parked {
+            return joined(left, draft);
+        }
+        self.general_draft = joined(left, std::mem::take(&mut self.general_draft));
+        draft
     }
 }
 

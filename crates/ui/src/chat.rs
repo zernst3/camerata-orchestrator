@@ -293,6 +293,11 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     use_effect(move || {
         if let Some(project) = named_id() {
             marks.open(&project);
+            let typed = draft.peek().clone();
+            let now = desk.write().enter_project(&project, typed.clone());
+            if now != typed {
+                draft.set(now);
+            }
             spawn(async move { marks.read_again(&project).await });
         }
     });
@@ -332,9 +337,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         let Some((project, repo)) = deleted.read().clone() else {
             return;
         };
-        if desk.write().drop_repo(&project, &repo) {
+        if desk.peek().shows_repo(&project, &repo) {
             to_general();
         }
+        desk.write().drop_repo(&project, &repo);
     });
     // A new ask ("Ask about this finding" on a row, #454) opens the panel on that row's own
     // conversation. The last one is kept by its row and which ask it is, so a re-render is none.
@@ -393,7 +399,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                 ..FindingContext::of_row(&wanted.project, row)
             }));
         }
-        let no = desk.write().take_in(&wanted.project, &key, read);
+        let mut held = desk.write();
+        let no = match &wanted.wanted {
+            Wanted::OfRow(_) => held.take_in(&wanted.project, &key, read),
+            Wanted::Chat(_) => held.take_in_named(&wanted.project, &key, read),
+        };
+        drop(held);
         let typed = draft.peek().clone();
         let kept = desk.write().show(Some(no), typed);
         draft.set(kept);
@@ -463,8 +474,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             general.clear();
             // The ask stays spent: coming back to the project does not re-open it. An answer on
             // its way about a row is still kept with the row.
+            // What was typed and not sent stays with its project.
             to_general();
-            desk.write().leave_project();
+            let project = marks.now.peek().project.clone();
+            desk.write().leave_project(&project, draft.peek().clone());
             draft.set(String::new());
             marks.open("");
             if let Some(mut door) = row_door {

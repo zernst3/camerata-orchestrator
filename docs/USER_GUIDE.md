@@ -4331,12 +4331,14 @@ goes to the row you asked it on. A line at the top of the chat names the row, wi
   finding as it is now; the assistant is told that the answers so far were about an earlier
   inspection. When the finding could not be found again, the conversation can still be read from the
   list, and no further question can be asked. Findings on several lines of a file with the same code
-  are told apart by their order. When their number has changed, the conversation says which line it
-  was asked about, because it can stand at another one of them now.
+  are told apart by their order, so after another inspection a conversation can stand at another one of
+  them. When such a finding is in another line than before, the conversation says which line it was
+  asked about.
 - **Another project.** A question about a row is asked only while its project is open. When you opened
   another one before it went out, the chat says "Another project was opened, so this question was not
   asked." and keeps it with **Ask again**. A question that is on its way when you leave the project
-  goes on, and its answer is there when you come back.
+  goes on, and its answer is there when you come back. So is a text you typed and did not send, on a row
+  or in the general chat of the project, until the app closes.
 - **Where it is kept.** On this computer, in the project's data folder, with known secrets replaced
   before writing. It is your own working material: it is in no client package, CSV file, ticket or
   log, and a project export does not contain it. **Delete project and all its data** deletes it, and
