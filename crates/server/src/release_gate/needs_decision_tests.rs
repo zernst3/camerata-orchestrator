@@ -240,7 +240,7 @@ fn the_export_panel_lists_the_rows_the_gate_refuses() {
 /// The review budget and the reviewed count are printed in the PDF's data and in the workbook, in
 /// the same words, so a blank "Reviewed in person" cell is explained.
 #[test]
-fn the_budget_and_the_reviewed_count_are_printed_in_the_pdf_and_the_workbook() {
+fn the_reviewed_count_is_in_the_pdf_and_the_workbook_and_the_budget_in_the_workbook_only() {
     let row = critical_below_the_line();
     // A real run carries its review tree, which holds the budget.
     let mut report = report_with(row.clone());
@@ -258,15 +258,15 @@ fn the_budget_and_the_reviewed_count_are_printed_in_the_pdf_and_the_workbook() {
         .review_budget
         .expect("the review tree holds the budget");
     assert!(tree_budget > 0);
-    assert!(
-        budget.contains(&format!(
-            "review budget for this inspection is {tree_budget} places"
-        )),
-        "{budget}"
-    );
+    assert!(!budget.contains("review budget"), "{budget}");
     assert!(package.data_json.contains(&budget), "the PDF data");
+    // The budget itself is for the reader of the workbook.
     let cells = xlsx_strings(&package.xlsx).expect("the workbook strings");
-    assert!(cells.contains(&budget), "the workbook: {cells:?}");
+    let said = format!("review budget for this inspection is {tree_budget} places");
+    assert!(
+        cells.iter().any(|c| c.contains(&said)),
+        "the workbook: {cells:?}"
+    );
     // And the template prints it.
     let template = include_str!("../../templates/audit_report.typ");
     assert!(template.contains("d.escalations.review_line"));

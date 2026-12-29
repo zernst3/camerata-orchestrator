@@ -1848,6 +1848,11 @@ fn assemble(
             unresolved,
             confirmed,
             ignored,
+            awaiting_client: live
+                .iter()
+                .filter_map(|r| r.decision.as_ref())
+                .filter(|d| d.state == DecisionState::Ignored && d.confirmed_by_client.is_none())
+                .count(),
             false_positive,
             tech_debt,
             merged,

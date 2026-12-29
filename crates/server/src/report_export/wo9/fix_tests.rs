@@ -141,7 +141,7 @@ fn six_rules_at_one_line_and_the_file_are_one_fix_everywhere() {
         );
     }
     assert!(description.contains(v::TICKET_CLOSES), "{description}");
-    assert_eq!(t[1][col(&t, "Estimate")], "2 to 4 hours per place");
+    assert_eq!(t[1][col(&t, "Estimate")], "2 to 4 hours");
     assert_eq!(
         t[1][5],
         plan[1][col(&plan, v::H_FIX_ID)],
@@ -288,16 +288,12 @@ fn a_decided_member_and_an_open_member_show_open_with_counts_and_keep_the_place_
         .iter()
         .enumerate()
         .map(|(i, f)| {
-            decision(
-                &format!("dec-{i:06}"),
-                &f.site_key,
-                if i == 0 {
-                    DecisionState::Ignored
-                } else {
-                    DecisionState::Confirmed
-                },
-                "reviewed",
-            )
+            let id = format!("dec-{i:06}");
+            if i == 0 {
+                accepted(&id, &f.site_key, "reviewed")
+            } else {
+                decision(&id, &f.site_key, DecisionState::Confirmed, "reviewed")
+            }
         })
         .collect();
     let mixed = sheet(&reviewed_of(&sealed, &all), v::FIX_PLAN);
@@ -747,13 +743,12 @@ fn top_three_places(rows: Vec<(&str, &str, &str, usize)>) -> Vec<(String, usize)
 
 #[test]
 fn a_chosen_whole_file_blocks_the_lines_of_its_file_and_a_chosen_line_blocks_the_whole_file() {
-    // The file alone, then a Fix holding line 6 of that file and another file: the file is chosen
-    // first (its line sorts first), so line 6 of it is skipped and the next Fix's other place is
-    // taken. Only the file guard does this: the chosen Fix holds `a.ts:0` and nothing else.
+    // The file alone, then a less severe Fix holding line 6 of that file and another file: the file
+    // is chosen first, so line 6 of it is skipped and the next Fix's other place is taken. Only the file guard does this: the chosen Fix holds `a.ts:0` and nothing else.
     let places = top_three_places(vec![
         ("SEC-FILE-1", "critical", "a.ts", 0),
-        ("SEC-LINES-1", "critical", "a.ts", 6),
-        ("SEC-LINES-1", "critical", "b.ts", 1),
+        ("SEC-LINES-1", "high", "a.ts", 6),
+        ("SEC-LINES-1", "high", "b.ts", 1),
     ]);
     assert_eq!(
         places,

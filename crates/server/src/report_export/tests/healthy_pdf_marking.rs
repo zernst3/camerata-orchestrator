@@ -700,39 +700,46 @@ async fn the_bundled_fonts_alone_render_the_report_in_inter_and_jetbrains_mono()
 }
 
 /// Confidentiality (2026-10-24 decision): the marking names the client and the SCAN date
-/// (not the wall clock), consent belongs to the brand when there is one and else to the
-/// preparer, and a blank client never prints "prepared for .".
+/// (not the wall clock), the brand answers for it when there is one and else the preparer, and a
+/// blank client never prints "prepared for .".
 #[test]
-fn the_confidentiality_marking_names_the_client_the_scan_date_and_who_consents() {
+fn the_confidentiality_marking_names_the_client_the_scan_date_and_who_answers_for_it() {
     let mut provenance = ScanProvenance {
         finished_at: "2026-10-21T09:30:00Z".to_string(),
         ..ScanProvenance::default()
     };
     let mut opts = empty_opts();
-    opts.client_name = "  Example Client Ltd ".to_string();
+    opts.client_name = "  Example Client ".to_string();
     opts.brand = "Cantus Works".to_string();
     let m = confidentiality_marking(&provenance, &opts);
     assert_eq!(
         m.line,
-        "Confidential, prepared for Example Client Ltd on 21 October 2026"
+        "Confidential, prepared for Example Client on 21 October 2026"
     );
     assert_eq!(
         m.handling_note,
-        "This report is confidential and was prepared for Example Client Ltd only. Please \
-             do not forward it outside Example Client Ltd without the written consent of \
-             Cantus Works."
+        "This report is confidential and was prepared for Example Client. Example Client may \
+         share it as it sees fit. It names the exact places of weaknesses, so we suggest sharing \
+         it only with people you trust until they are fixed. It was written for Example Client \
+         alone: Cantus Works accepts no responsibility to anybody else who relies on it."
     );
 
     opts.brand = String::new();
     opts.prepared_by = "A. Reviewer".to_string();
     assert!(confidentiality_marking(&provenance, &opts)
         .handling_note
-        .ends_with("written consent of A. Reviewer."));
+        .contains("alone: A. Reviewer accepts no responsibility"));
 
     opts.client_name = "   ".to_string();
     provenance.finished_at = "2026-03-02T00:00:00Z".to_string();
     let blank = confidentiality_marking(&provenance, &opts);
     assert_eq!(blank.line, "Confidential, prepared on 2 March 2026");
+    assert!(blank
+        .handling_note
+        .contains("The company it was made for may share it as it sees fit."));
+    assert!(blank
+        .handling_note
+        .contains("It was written for the company it was made for alone: A. Reviewer"));
     assert!(!blank.line.contains("prepared for"));
     for text in [&blank.line, &blank.handling_note, &m.line, &m.handling_note] {
         assert!(

@@ -635,7 +635,7 @@ fn problem_projection() -> Projection {
         c("Line", line_text),
         c("Area", |r| text(r, "category")),
         c("Effort", |r| text(r, "effort")),
-        c("Estimated hours", |r| text(r, "est_hours")),
+        c("Estimated hours of the fix", |r| text(r, "est_hours")),
         c("Confidence", |r| match text(r, "confidence").as_str() {
             "needs-review" => "Low".to_string(),
             other => title_case(other),
@@ -651,12 +651,10 @@ fn problem_projection() -> Projection {
             let written = [text(r, "fix_specific"), text(r, "fix")]
                 .into_iter()
                 .find(|t| !t.is_empty());
-            let serious = matches!(text(r, "severity").as_str(), "critical" | "high");
             // The data file leaves a missing fix empty; the sheet says it in words (#1772).
             match written {
                 Some(fix) => fix,
-                None if serious => NO_FIX_WRITTEN.to_string(),
-                None => String::new(),
+                None => NO_FIX_WRITTEN.to_string(),
             }
         }),
         c("Kind", |r| text(r, "kind")),
@@ -891,7 +889,7 @@ fn check_finding_datasets(
     const GATHERED: [&str; 10] = [
         "Area",
         "Effort",
-        "Estimated hours",
+        "Estimated hours of the fix",
         "Needs a decision",
         "Standard cited",
         "Standard links",

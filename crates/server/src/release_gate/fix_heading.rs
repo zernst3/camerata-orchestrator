@@ -24,7 +24,7 @@ use super::counts_check::{array_of, column_of, problem, text};
 use super::reading::{count, json_of, Rows, Work};
 use super::Problem;
 use crate::onboard::ScanReport;
-use crate::report_export::heading_fix::WRITTEN_FOR_CAPTURE;
+use crate::report_export::heading_fix::{is_copied_guidance, WRITTEN_FOR_CAPTURE};
 use crate::report_export::AuditReportJson;
 use crate::xlsx_export::vocabulary as v;
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON};
@@ -73,16 +73,16 @@ pub struct OwnFix {
 }
 
 /// The rows of `report` (its reviewed rows, so a reviewer's own text is the row's), each with the
-/// fix written for it. A text copied from another place's row was not written for this one.
+/// fix written for it. A text copied from another place's row was not written for this one, and
+/// neither was a copy of the rule's guidance: the export prints that guidance as it is now.
 pub(super) fn own_fixes(report: &ScanReport) -> Vec<OwnFix> {
     crate::report_export::sanitize_report_findings(report)
         .findings
         .iter()
         .map(|f| {
-            let written = f
-                .fix_specific
-                .as_deref()
-                .filter(|_| !f.captures.contains_key(WRITTEN_FOR_CAPTURE));
+            let written = f.fix_specific.as_deref().filter(|_| {
+                !f.captures.contains_key(WRITTEN_FOR_CAPTURE) && !is_copied_guidance(f)
+            });
             OwnFix {
                 site_id: crate::report_export::site_id(&f.site_key),
                 repo: f.repo.clone(),
@@ -311,24 +311,37 @@ fn wrong(said: &str, own: &[&Value], all: &Fixes<'_>, must_say: bool) -> Option<
         // The owner's name can hold ": " itself, so every one is tried as the end of it.
         Some(after_a_name(rest).any(|text| all.any_alike(text)))
     };
+    // A reviewer can begin a fix with such words, and then it is a row's own text. The export puts
+    // "Also" before the second text at a place.
+    let begins_so = || {
+        said.strip_prefix(ALSO_FLAGGED)
+            .is_some_and(|rest| all.any_alike(&said) || all.any_alike(&format!("{FLAGGED}{rest}")))
+    };
     match borrowed(WRITTEN_FOR).or_else(|| borrowed(ALSO_FLAGGED)) {
         Some(true) => None,
+        Some(false) if begins_so() => None,
         _ => Some("stands over the fix of another problem, or of none, and does not say so"),
     }
 }
 
 /// Why the texts of `said` (several, each cut and under the name of its rule; the first name's
 /// opening word is off) may not stand under a heading whose rows are `own`: the first is a text of
-/// those rows, and each other one the text of a row of the package or named in one of theirs.
+/// those rows or of another row of the same rule at their place, and each other one the text of a
+/// row of the package or named in one of theirs.
 fn each_names_its_own(said: &str, own: &[&Value], all: &Fixes<'_>) -> Option<&'static str> {
     let next = format!(" {ALSO_FLAGGED}");
     let mut parts = said.split(next.as_str()).map(printed);
     let first = parts.next().unwrap_or_default();
     let texts = |part: &str| after_a_name(part).map(str::to_string).collect::<Vec<_>>();
-    if !texts(&first)
-        .iter()
-        .any(|cut| own.iter().any(|r| opens_with(&fix_of(r), cut)))
-    {
+    let first = texts(&first);
+    let has_it = |r: &Value| {
+        let fix = fix_of(r);
+        first.iter().any(|cut| opens_with(&fix, cut))
+    };
+    let problem_of = |r: &Value| (place_of(r), text(r, "rule_id"));
+    // The second look reads every row, so it is taken only when the first finds nothing.
+    let beside = |r: &Value| own.iter().any(|o| problem_of(o) == problem_of(r)) && has_it(r);
+    if !own.iter().any(|r| has_it(r)) && !all.rows.iter().any(beside) {
         return Some("stands over the fix of another problem");
     }
     parts
@@ -396,8 +409,7 @@ fn sheet_problems(xlsx_name: &str, xlsx: &[u8], rows: &[Value], fixes: &Fixes<'_
             (!starts_alike(&fix, &said) && !opens_with(&said, first))
                 .then_some("does not open with its own fix")
         } else {
-            let serious = matches!(text(row, "severity").as_str(), "critical" | "high");
-            wrong(&said, &[row], fixes, serious)
+            wrong(&said, &[row], fixes, true)
         };
         if let Some(why) = why {
             out.push(problem(

@@ -38,6 +38,7 @@
 mod archive;
 mod at;
 mod consistency;
+mod contradictions;
 #[allow(
     dead_code,
     reason = "built but not yet enforced: work order C wires the counts check into gate_report"
@@ -58,6 +59,7 @@ pub mod needs_decision;
 mod operator_only;
 // Public so a test can check the operator roots the gate builds (#592), not a copy of them.
 pub mod operator_paths;
+mod plan_check;
 mod reading;
 mod report;
 pub mod rule_claim;
@@ -499,6 +501,7 @@ pub(crate) fn assemble_package(
     provenance.earlier.clone_from(&options.earlier);
     let client = crate::report_export::clean_client_name(&options.client_name);
     provenance.client_name = (!client.is_empty()).then_some(client);
+    provenance.made_by = crate::report_export::made_by(options);
     // A new report version's seal is the operator's (#646): an internal package only.
     if options.internal {
         provenance.replaces_report_seal = report
@@ -1366,6 +1369,9 @@ pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod package_fixes_tests;
 
 #[cfg(test)]
 mod package_layout_tests;

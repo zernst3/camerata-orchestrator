@@ -18,6 +18,7 @@ mod fixes;
 mod grouping;
 mod mapping;
 mod places;
+pub(crate) mod questions;
 mod types;
 mod unfold;
 #[cfg(test)]

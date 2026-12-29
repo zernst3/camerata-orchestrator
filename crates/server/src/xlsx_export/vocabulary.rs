@@ -299,10 +299,17 @@ pub const H_WHY_BUSINESS: &str = "Why it matters to the business";
 pub const H_WHY_TECHNICAL: &str = "Why it matters technically";
 pub const H_WHAT_TO_DO: &str = "What to do";
 pub const H_WHAT_TO_DO_HERE: &str = "What to do here";
-pub const H_EXAMPLE: &str = "Example from your code";
+pub const H_GENERAL_ADVICE: &str = "General advice";
+/// The General advice cell of a Fix whose "What to do" is that advice.
+pub const GENERAL_IS_WHAT_TO_DO: &str =
+    "What to do holds the general advice: no fix was written for this code.";
+/// The General advice cell of a Fix whose rule has no advice beside the fix written for this code.
+pub const NO_GENERAL_ADVICE: &str = "None beside What to do.";
 pub const H_SEVERITY: &str = "Severity";
 pub const H_EFFORT: &str = "Effort";
-pub const H_ESTIMATED_HOURS: &str = "Estimated hours";
+/// The Tasks sheet's and the ticket file's column: the estimate of every Fix of the Task, once each.
+pub const H_ESTIMATE: &str = "Estimate";
+pub const H_ESTIMATED_HOURS: &str = "Estimated hours of the fix";
 pub const H_CONFIDENCE: &str = "Confidence";
 pub const H_PLACES: &str = "Places";
 /// The ticket file's list of the places a ticket names (`csv/tickets.csv`), one per line. The
@@ -549,6 +556,29 @@ pub const EDITED_NOT_DECIDED: &str = "Reviewed and edited by the reviewer, no de
 /// The one sentence that explains [`EDITED_NOT_DECIDED`], where the other one stands.
 pub const EDITED_NOT_DECIDED_MEANING: &str = "A reviewer read it and changed its text or another \
      detail of it, but has not confirmed it, ruled it out or decided it in any other way.";
+/// The state of a row the reviewer proposes to accept as a risk before the client has confirmed it.
+/// Only the client can take a risk, so the row is open until then.
+pub const NEEDS_CLIENT_CONFIRMATION: &str = "Needs client confirmation";
+/// The one sentence that explains [`NEEDS_CLIENT_CONFIRMATION`], where the other ones stand.
+pub const NEEDS_CLIENT_CONFIRMATION_MEANING: &str = "The reviewer proposes to accept the risk. \
+     Until the client confirms that, it stays open: it counts as open and stays in its fix and its \
+     ticket.";
+/// Whether a row's decision text says that it waits for the client's confirmation.
+pub fn waits_for_the_client(decision: &str) -> bool {
+    decision.starts_with(NEEDS_CLIENT_CONFIRMATION)
+}
+/// The line of a ticket whose Fix has `waiting` of its `of` problems waiting for the client.
+pub fn waits_for_the_client_line(waiting: usize, of: usize) -> String {
+    let which = match (waiting, of) {
+        (1, 1) => "this risk".to_string(),
+        (w, o) if w == o => format!("this risk in all {o} problems"),
+        (w, o) => format!("this risk in {w} of {o} problems"),
+    };
+    format!(
+        "{NEEDS_CLIENT_CONFIRMATION}: the reviewer proposes to accept {which}. Until you confirm \
+         that, the work stays open."
+    )
+}
 /// Whether a row's decision text says that nobody decided it, edited or not. The counts, the
 /// workbook and the release gate's own recount all read this one text.
 pub fn is_undecided(decision: &str) -> bool {
@@ -579,8 +609,6 @@ pub const LEVEL_AREA: &str = "Area";
 pub const LEVEL_RULE: &str = "Rule";
 pub const LEVEL_RULE_GROUP: &str = "Rule group";
 pub const LEVEL_FIX: &str = "Fix";
-/// The tickets file's estimate suffix for a fix with several places.
-pub const PER_PLACE: &str = "per place";
 /// What the manifest says the tickets file is.
 pub const TICKETS_FILE_PURPOSE: &str = concat!(
     "One ticket for each ",
@@ -730,9 +758,13 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
         " {unread} were checked by the engine against the code where they quote a line \
          of it, so their {H_REVIEWED_IN_PERSON} cell is blank."
     ));
-    for sentence in [&c.edited_not_decided, &c.not_individually_reviewed]
-        .into_iter()
-        .filter_map(undecided_line)
+    for sentence in [
+        &c.waiting_for_the_client,
+        &c.edited_not_decided,
+        &c.not_individually_reviewed,
+    ]
+    .into_iter()
+    .filter_map(undecided_line)
     {
         out.push(' ');
         out.push_str(&sentence);
@@ -776,8 +808,8 @@ pub fn place_label(line: usize) -> String {
     }
 }
 
-/// What stands where a problem has no fix text at all: a critical or high problem is never printed
-/// with nothing under "What to do" (#1772).
+/// What stands where a problem has no fix text at all: no problem is ever printed with nothing
+/// under "What to do" (#1772).
 pub const NO_FIX_WRITTEN: &str = "No fix was written for this place in this inspection. Start \
      from the explanation of the problem on the All problems sheet.";
 
@@ -864,12 +896,31 @@ pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize)
 
 // ── The Task: every sentence that names it ──────────────────────────────────────────────
 
-/// The note under the PDF's area scorecard: what it counts, and what the cover counts.
-pub fn scorecard_footnote() -> String {
+/// The note under the PDF's area scorecard: what it counts, and what the cover counts. `areas` is
+/// the sum of all areas and `total` the problems with the known vulnerabilities, each once.
+pub fn scorecard_footnote(areas: usize, total: usize) -> String {
+    let twice = match areas_add_up_line(areas, total) {
+        line if line.is_empty() => String::new(),
+        line => format!(" {line}"),
+    };
     format!(
         "Each count is the number of problems in that area. A problem with rules from several \
-         areas is counted in each. Security also counts every known vulnerability in a package \
-         you use. The cover counts {TASKS}: one thing to do, however many places it covers."
+         areas is counted in each.{twice} Security also counts every known vulnerability in a \
+         package you use. The cover counts {TASKS}: one thing to do, however many places it covers."
+    )
+}
+
+/// Why the areas of the scorecard add up to more than its total. Empty when they don't. The PDF
+/// prints it under the scorecard and the workbook under the Total row.
+pub fn areas_add_up_line(areas: usize, total: usize) -> String {
+    if areas <= total {
+        return String::new();
+    }
+    format!(
+        "The areas add up to {} and the total is {}, because a problem in several areas counts \
+         once in the total.",
+        super::sheets::thousands(areas),
+        super::sheets::thousands(total),
     )
 }
 
@@ -973,29 +1024,46 @@ pub fn same_rule_task_what_to_do(rule_title: &str, fixes: usize, repos: &[String
     )
 }
 
-/// The Estimate of a ticket of several Fixes: the true total over its Fixes. Each Fix that has an
-/// estimate counts its per-place band once for every place of it, and the total is stated for those
-/// places and Fixes. The Fixes that have no estimate are counted apart, never folded in. `None`
-/// hours when no Fix of it is estimated.
-pub fn task_estimate(
-    hours: Option<(u32, u32)>,
-    places: usize,
-    estimated: usize,
-    not_estimated: usize,
-) -> String {
+/// The estimate of the Fix a place belongs to, under the place.
+pub fn estimate_line(effort: &str) -> String {
+    format!(
+        "{H_ESTIMATED_HOURS}: {}",
+        crate::report_export::estimate::words(effort)
+    )
+}
+
+/// The dependency upgrades that stand among the three things on the Fix plan.
+pub fn upgrades_among_the_three(n: usize) -> String {
     use crate::report_export::counts_prose::noun;
-    let Some((low, high)) = hours else {
-        return "not estimated this run".to_string();
-    };
+    if n == 0 {
+        return String::new();
+    }
+    format!(
+        "The Fix plan also puts {} this early. Dependencies lists {}.",
+        noun(n, "dependency upgrade", "dependency upgrades"),
+        if n == 1 { "it" } else { "them" }
+    )
+}
+
+/// The Estimate of a ticket of several Fixes: the sum of the estimate of each Fix, once. The Fixes
+/// that have no estimate are counted apart, never folded in.
+pub fn task_estimate(total: &crate::report_export::estimate::Total) -> String {
+    use crate::report_export::counts_prose::noun;
+    let not_estimated = total.not_estimated.len();
+    if total.fixes_estimated == 0 {
+        return crate::report_export::NOT_ESTIMATED.to_string();
+    }
     let mut text = format!(
-        "{low} to {high} hours in total for {} in {}",
-        places_count(places),
-        noun(estimated, "Fix", "Fixes")
+        "{} to {} hours in total for {}",
+        total.hours_min,
+        total.hours_max,
+        noun(total.fixes_estimated, "Fix", "Fixes")
     );
     if not_estimated > 0 {
         text.push_str(&format!(
-            "; {} not estimated this run",
-            noun(not_estimated, "more Fix is", "more Fixes are")
+            "; {} {}",
+            noun(not_estimated, "more Fix is", "more Fixes are"),
+            crate::report_export::NOT_ESTIMATED
         ));
     }
     text
@@ -1451,6 +1519,13 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "The Decision so far column of Fix plan, All problems, Your conventions and Dependencies; How this was done in the report; the files for tools",
     ),
     e(
+        NEEDS_CLIENT_CONFIRMATION,
+        "The reviewer proposes to accept the risk, and you have not confirmed that yet. Until you \
+         do, the problem is open: it counts as open and stays in its fix and its ticket. How many \
+         there are is on Start here.",
+        "The Decision so far column of Fix plan, All problems, Your conventions and Dependencies; the tickets; the files for tools",
+    ),
+    e(
         EDITED_NOT_DECIDED,
         concat!(
             "A reviewer read it and changed its text or another detail of it, but has not confirmed it, ruled it out or decided it in any other way. ",
@@ -1620,13 +1695,13 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Effort",
-        "A rough size of the change for one place: low, medium or high.",
+        "A rough size of the change: low, medium or high. On All problems it is the size at this place, on the Fix plan the size of the whole fix.",
         "Fix plan; All problems",
     ),
     e(
-        "Estimated hours",
-        "The range of hours the effort stands for, for one place.",
-        "All problems",
+        "Estimated hours of the fix",
+        "The range of hours for the whole fix, however many places it has. It is the same at every place of the fix, so count it once.",
+        "Tasks; Fix plan; All problems",
     ),
     e(
         "Confidence",
@@ -1708,8 +1783,9 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "How problems were grouped",
     ),
     e(
-        H_EXAMPLE,
-        "A fix written for the code at one place in your repo.",
+        H_GENERAL_ADVICE,
+        "What the rule advises for any code, cut to the languages and frameworks we found in your \
+         repo. It stands behind the fix written for your code.",
         "Fix plan",
     ),
     e(
@@ -2510,8 +2586,8 @@ pub const CONCEPTS: &[Concept] = &[
     ),
     k("who found it", "Source", &["provenance"]),
     k(
-        "the hours a size of change stands for",
-        "Estimated hours",
+        "the hours a fix is estimated at",
+        "Estimated hours of the fix",
         &["est. hours"],
     ),
     k("the short code naming a rule", "Rule id", &["Rule ID"]),
@@ -2672,7 +2748,7 @@ mod tests {
             "fix order",
             "severity",
             "effort",
-            "estimated hours",
+            "estimated hours of the fix",
             "confidence",
             "needs a decision",
             "ruled out",
@@ -2683,7 +2759,7 @@ mod tests {
             "related standard",
             "reviewed in person",
             "engine verified",
-            "example from your code",
+            "general advice",
             "standard fix",
             "kind",
             "carried from an earlier inspection",

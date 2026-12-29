@@ -14,18 +14,18 @@ EXPORT BLOCKED by the release gate for acme-inspection (3 problems)
                  the report version or its dates on the cover disagree with the manifest
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === an inspection.json that does not parse
-WARNING: the package holds words that sound like a certificate. Read these places before you send it:
-  json/inspection.json › line 20694: er reads the value from the request and passes it on as it is.", "repo": "acme/s
-  json/inspection.json › line 20719: er reads the value from the request and passes it on as it is. Nothing between the two
-  json/inspection.json › line 20847: er reads the value from the request and passes it on as it is.", "repo": "acme/s
-  json/inspection.json › line 20872: er reads the value from the request and passes it on as it is. Nothing between the two
-  json/inspection.json › line 21003: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+WARNING: the package holds words that sound like a certificate or gaps that were never filled in. Read these places before you send it:
+  json/inspection.json › line 20817: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › line 20842: er reads the value from the request and passes it on as it is. Nothing between the two
+  json/inspection.json › line 20970: er reads the value from the request and passes it on as it is.", "repo": "acme/s
+  json/inspection.json › line 20995: er reads the value from the request and passes it on as it is. Nothing between the two
+  json/inspection.json › line 21126: er reads the value from the request and passes it on as it is.", "repo": "acme/s
   json/inspection.json › (the rest of the file): 109 more forms of "passes" in the same file, 114 in all
 EXPORT BLOCKED by the release gate for acme-inspection (4 problems)
   [dataset parity] json/inspection.json › dataset parity
                  json/inspection.json or json/all-findings.json does not parse
   [severity and kind counts] json/inspection.json › counts
-                 the counts cannot be recounted from the package: the file does not parse (EOF while parsing a string at line 30825 column 20)
+                 the counts cannot be recounted from the package: the file does not parse (EOF while parsing a string at line 30929 column 118)
   [decision records behind merged rows] json/inspection.json › merge check
                  the merge check cannot read json/inspection.json (it does not parse), so it cannot confirm that every merged row has its decision. Rebuild the package
   [manifest    ] json/inspection.json › sha256
@@ -47,7 +47,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a key in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [secrets     ] acme-inspection-findings.xlsx › shared string #7808
+  [secrets     ] acme-inspection-findings.xlsx › shared string #7844
                  Stripe live secret key present in a client file: sk_live_…FtVR (77 chars)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a key in the PDF's data
@@ -71,7 +71,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a recorded key value in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [secrets     ] acme-inspection-findings.xlsx › shared string #7808
+  [secrets     ] acme-inspection-findings.xlsx › shared string #7844
                  holds the wallet private key the secret search found at acme/portal: src/signer.ts, line 1; no file may ship a key value the search found (value-aware seal sweep): wallet private key at acme/portal: src/signer.ts, line 1
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a recorded key value in the PDF's data
@@ -95,7 +95,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a long dash in the workbook
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [client text style] acme-inspection-findings.xlsx › shared string #7808
+  [client text style] acme-inspection-findings.xlsx › shared string #7844
                  an em dash (U+2014) in a client file; write a comma, a colon or a full stop (or "by" for a multiplication sign): one — two
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a long dash in the PDF's data
@@ -104,24 +104,24 @@ EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
                  an em dash (U+2014) in a client file; write a comma, a colon or a full stop (or "by" for a multiplication sign): one — two
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a claim in a row of json/inspection.json
-WARNING: the package holds words that sound like a certificate. Read these places before you send it:
+WARNING: the package holds words that sound like a certificate or gaps that were never filled in. Read these places before you send it:
   json/inspection.json › $.findings[427].headline: the product is certified
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
   [dataset parity] json/inspection.json › findings[427]
                  json/inspection.json disagrees with json/all-findings.json
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a claim in a cell of csv/all-findings.csv
-WARNING: the package holds words that sound like a certificate. Read these places before you send it:
+WARNING: the package holds words that sound like a certificate or gaps that were never filled in. Read these places before you send it:
   csv/all-findings.csv › row 428, column "headline": the product is certified
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
   [dataset parity] csv/all-findings.csv › row 428, column "headline"
                  the cell differs between the CSV and the JSON
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a claim in the workbook
-WARNING: the package holds words that sound like a certificate. Read these places before you send it:
-  acme-inspection-findings.xlsx › shared string #7808: the product is certified
+WARNING: the package holds words that sound like a certificate or gaps that were never filled in. Read these places before you send it:
+  acme-inspection-findings.xlsx › shared string #7844: the product is certified
 === a claim in the PDF's data
-WARNING: the package holds words that sound like a certificate. Read these places before you send it:
+WARNING: the package holds words that sound like a certificate or gaps that were never filled in. Read these places before you send it:
   PDF data (data.json) › $.a_field_added_tomorrow: the product is certified
 === an operator-only name in a row of json/inspection.json
 EXPORT BLOCKED by the release gate for acme-inspection (2 problems)
@@ -198,7 +198,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (3 problems)
                  the PDF has 400 rows here and json/all-findings.json has 401
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a severity of its own in ten rows
-EXPORT BLOCKED by the release gate for acme-inspection (41 problems)
+EXPORT BLOCKED by the release gate for acme-inspection (42 problems)
   [dataset parity] csv/all-findings.csv › row 1, column "severity"
                  the cell differs between the CSV and the JSON
   [dataset parity] csv/all-findings.csv › row 2, column "severity"
@@ -238,17 +238,17 @@ EXPORT BLOCKED by the release gate for acme-inspection (41 problems)
   [severity and kind counts] PDF data › severity high, kind defect
                  the PDF has 401 rows here and json/all-findings.json has 391
   [severity and kind counts] PDF data › priority_grid.critical
-                 the severity by effort matrix counts 0 problems here (1 more are left out of it) and the problems count 10
+                 the severity by effort matrix counts 0 problems here (0 more are left out of it) and the problems count 10
   [severity and kind counts] PDF data › priority_grid.high
-                 the severity by effort matrix counts 379 problems here (21 more are left out of it) and the problems count 391
+                 the severity by effort matrix counts 401 problems here (0 more are left out of it) and the problems count 391
   [severity and kind counts] json/inspection.json › counts.problems.by_severity.critical
                  json/inspection.json states 0 and the files in the package give 10
   [severity and kind counts] json/inspection.json › counts.problems.by_severity.high
                  json/inspection.json states 401 and the files in the package give 391
   [severity and kind counts] json/inspection.json › counts.fixes.by_severity.critical
-                 json/inspection.json states 0 and the files in the package give 4
+                 json/inspection.json states 0 and the files in the package give 5
   [severity and kind counts] json/inspection.json › counts.fixes.by_severity.high
-                 json/inspection.json states 146 and the files in the package give 142
+                 json/inspection.json states 151 and the files in the package give 146
   [severity and kind counts] json/inspection.json › counts.tasks.by_severity.critical
                  json/inspection.json states 0 and the files in the package give 2
   [severity and kind counts] json/inspection.json › counts.tasks.by_severity.high
@@ -258,13 +258,13 @@ EXPORT BLOCKED by the release gate for acme-inspection (41 problems)
   [severity and kind counts] PDF data › cover.stats.high
                  the cover states 4 and the counts give 2
   [severity and kind counts] PDF data › cover.strip
-                 the PDF data reads "16 Tasks: 0 critical · 4 high · 8 medium · 4 low · 26 Fixes with nothing left to do · 0 dependency advisories" and the counts give "16 Tasks: 2 critical · 2 high · 8 medium · 4 low · 26 Fixes with nothing left to do · 0 dependency advisories"
+                 the PDF data reads "16 Tasks: 0 critical · 4 high · 8 medium · 4 low · 0 dependency advisories" and the counts give "16 Tasks: 2 critical · 2 high · 8 medium · 4 low · 0 dependency advisories"
   [severity and kind counts] acme-inspection-findings.xlsx › sheet "Start here" scorecard Total
                  the scorecard Total states [0, 401, 312, 142, 855] and the counts give [10, 391, 312, 142, 855]
   [severity and kind counts] acme-inspection-findings.xlsx › sheet "Start here" Tasks by severity
                  the Tasks row states [0, 4, 8, 4, 16] and the counts give [2, 2, 8, 4, 16]
   [severity and kind counts] acme-inspection-findings.xlsx › sheet "Start here" Fixes by severity
-                 the Fixes row states [0, 146, 282, 131, 559] and the counts give [4, 142, 282, 131, 559]
+                 the Fixes row states [0, 151, 297, 137, 585] and the counts give [5, 146, 297, 137, 585]
   [severity and kind counts] csv/tickets.csv › ticket 12de180960e5
                  the ticket's Priority is "High" and its Fixes give "Highest"
   [severity and kind counts] csv/tickets.csv › ticket 379dc44fb267
@@ -280,7 +280,9 @@ EXPORT BLOCKED by the release gate for acme-inspection (41 problems)
   [severity and kind counts] PDF data › tasks, 379dc44fb267
                  the line is "High" and its Fixes give "critical"; only critical and high are listed
   [severity and kind counts] PDF data › executive_summary.narrative
-                 the narrative reads "The engine analyzed 0 files and found 855 problems. 810 are for action (336 First, 0 Next, 474 Later), 0 need a reviewer's decision, 0 are information only and 45 are accepted risk. 0 dependency advisories are listed separately. The work is 16 Tasks (4 high, 8 medium and 4 low), covering 559 Fixes. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Not counted above: 26 Fixes whose problems are all accepted as risk or covered by a waiver or a baseline record. 45 source rows were ruled out after review; each is listed with the reason on the Ruled out sheet." and the counts give "The engine analyzed 0 files and found 855 problems. 810 are for action (336 First, 0 Next, 474 Later), 0 need a reviewer's decision, 0 are information only and 45 are accepted risk. 0 dependency advisories are listed separately. The work is 16 Tasks (2 critical, 2 high, 8 medium and 4 low), covering 559 Fixes. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. Not counted above: 26 Fixes whose problems are all accepted as risk or covered by a waiver or a baseline record. 45 source rows were ruled out after review; each is listed with the reason on the Ruled out sheet."
+                 the narrative reads "The engine analyzed 0 files and found 855 problems. 855 are for action (358 First, 0 Next, 497 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 16 Tasks (4 high, 8 medium and 4 low), covering 585 Fixes. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. 45 source rows were ruled out after review; each is listed with the reason on the Ruled out sheet." and the counts give "The engine analyzed 0 files and found 855 problems. 855 are for action (358 First, 0 Next, 497 Later), 0 need a reviewer's decision, 0 are information only and 0 are accepted risk. 0 dependency advisories are listed separately. The work is 16 Tasks (2 critical, 2 high, 8 medium and 4 low), covering 585 Fixes. A Task is one thing a developer needs to do. It covers one or more Fixes and counts once, at its highest severity. 45 source rows were ruled out after review; each is listed with the reason on the Ruled out sheet."
+  [severity and kind counts] PDF data › executive_summary.opening
+                 the first paragraph reads "No critical problem is open, but the code has serious ones: 4 high severity tasks are open and should be done soon. This inspection read the code and did not test the live app, so it is unknown whether anybody has used any of this." and the counts give "The code has critical problems: 2 critical tasks are open. This inspection read the code and did not test the live app, so it is unknown whether anybody has used any of this."
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === another confidentiality line
 EXPORT BLOCKED by the release gate for acme-inspection (16 problems)
@@ -319,7 +321,7 @@ EXPORT BLOCKED by the release gate for acme-inspection (16 problems)
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === a provenance line in the README
 EXPORT BLOCKED by the release gate for acme-inspection (1 problem)
-  [provenance  ] README.txt › line 84
+  [provenance  ] README.txt › line 90
                  a client README carries no provenance line, and this one opens with "Engine version:": the models, the corpus, the engine commit and the release checks are in manifest.json
 Nothing was written. Any value above is shown redacted; the finding's own file:line names where it lives in the client's code. Fix the producer, rescan or re-export, and the gate runs again.
 === another date on the cover

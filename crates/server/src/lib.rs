@@ -5647,17 +5647,27 @@ pub fn product_export_readme(
         .as_ref()
         .map(|named| format!("{}\n", named.readme_line()))
         .unwrap_or_default();
+    let sharing = indented(
+        &package_paths::Sharing::new(
+            provenance.client_name.as_deref().unwrap_or_default(),
+            &provenance.made_by,
+        )
+        .readme(),
+    );
     let files = format!(
         "Codebase Inspection - Product Export\n\
          =====================================\n\
          \n\
          This ZIP holds the files below. All of them come from the same inspection.\n\
          {earlier}\n\
+         Sharing this package\n\
+{sharing}\
+         \n\
          {pdf}\n\
          \x20 The report to read first. It has the cover, the executive summary, the scorecard by\n\
          \x20 area, the severity by effort matrix, the problems with their citations and fixes,\n\
          \x20 what is healthy, the dependency snapshot and how the inspection was done. It is\n\
-         \x20 written for a board, a buyer or a decision maker. Problems ruled out are left out\n\
+         \x20 written for the people who decide about the fixes. Problems ruled out are left out\n\
          \x20 and counted once, in the methodology section.\n\
          \n\
          {workbook}\n\
@@ -5714,9 +5724,9 @@ pub fn product_export_readme(
          \x20 the ticket addresses, one to a line. To import the file:\n\
          \x20 - Jira: map {title} to Summary, {description} to Description, {priority} to Priority\n\
          \x20   (Highest, High, Medium or Low), {labels} to Labels (split on commas) and {place_list} to\n\
-         \x20   any text field. {estimate} is text, not a duration: for one fix it is the estimate\n\
-         \x20   for one place, and for a ticket of several fixes it is the total: each fix's\n\
-         \x20   estimate for one place times its places, added up.\n\
+         \x20   any text field. {estimate} is text, not a duration. It is for the whole ticket:\n\
+         \x20   a fix is one change with one estimate, however many places it has. A ticket of\n\
+         \x20   several fixes adds their estimates up.\n\
          \x20 - Linear: {title}, {description} and {labels} map to the fields of the same name.\n\
          \x20   {priority} maps as Highest to Urgent, High to High, Medium to Medium and Low to\n\
          \x20   Low.\n\
@@ -5914,6 +5924,9 @@ pub struct ManifestProvenance {
     /// 22c: who the inspection was prepared for (the inspection setup's client name, the same
     /// name the confidentiality marking prints). `None` only for a caller that set none.
     pub client_name: Option<String>,
+    /// Who made the package: the brand, else the preparer. The README names them, as the first
+    /// page of the PDF does.
+    pub made_by: String,
     /// 22c: how many corpus rules the inspection applied (the distinct audited rule ids found
     /// in the loaded corpus). `None` when no corpus was loaded.
     pub corpus_rules_applied: Option<usize>,
@@ -6247,6 +6260,20 @@ pub const BUILD_LINE_PACKAGE: &str = "Package built with: ";
 pub const INTERNAL_INCOMPLETE_README_LINE: &str = "INTERNAL INCOMPLETE: this inspection did not \
      run to completion and is not for a client.";
 
+/// `text` in lines of at most 88 characters, two blanks before each, as the README's paragraphs are.
+fn indented(text: &str) -> String {
+    let mut lines = vec![String::from(" ")];
+    for word in text.split_whitespace() {
+        if lines.last().map_or(0, String::len) + 1 + word.len() > 88 {
+            lines.push(String::from(" "));
+        }
+        let line = lines.last_mut().expect("there is always a line");
+        line.push(' ');
+        line.push_str(word);
+    }
+    lines.join("\n") + "\n"
+}
+
 /// The README line that states the inspection was stopped by the operator's spend limit. Printed
 /// only when [`ManifestProvenance::cost_cap_reached`] is true; the release gate parses it back.
 pub const COST_CAP_README_LINE: &str = "Spend limit: reached. This inspection is INCOMPLETE; the \
@@ -6263,7 +6290,7 @@ pub const COST_CAP_UNENFORCED_README_LINE: &str = "Spend limit: could not be enf
 fn manifest_file_facts(path: &str) -> (String, Option<String>) {
     let base = path.rsplit('/').next().unwrap_or(path);
     let purpose = if path.ends_with(".pdf") {
-        "The report for a decision maker: the problems, their fixes and how the inspection was done."
+        "The report for the people who decide about the fixes: the problems, their fixes and how the inspection was done."
     } else if path.ends_with(".xlsx") {
         "The complete working list, sheet by sheet, for the engineers doing the fixes."
     } else if path == INSPECTION_JSON {

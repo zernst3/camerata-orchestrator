@@ -400,7 +400,7 @@ impl<'a> ReviewComposer<'a> {
         let fix = self
             .tree
             .zip(f.group_path.get(2))
-            .and_then(|(tree, sub)| tree.fix_of_row(sub, &f.repo));
+            .and_then(|(tree, sub)| tree.fix_of_row(sub, &f.repo, &f.site_key));
 
         SiteRow {
             site_key: f.site_key.clone(),
