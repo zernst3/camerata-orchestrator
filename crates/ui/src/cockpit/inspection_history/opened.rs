@@ -59,6 +59,7 @@ pub(super) fn OpenedInspection(
     use_context_provider(|| ViewerHubOpen(hub_open));
     let door = use_signal(|| Option::<Door>::None);
     use_context_provider(|| DoorRequest(door));
+    crate::chat::use_chat_door(door);
     let refresh = use_signal(|| 0u32);
     use_context_provider(|| ShellRefresh(refresh));
     use_context_provider(crate::cockpit::export_gate::HeldRows::new);

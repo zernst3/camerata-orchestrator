@@ -208,6 +208,8 @@ fn AppShell() -> Element {
 
     let ask_finding = use_signal(|| Option::<chat::FindingContext>::None);
     use_context_provider(|| ask_finding);
+    // Which rows have a conversation of their own in the chat, and the way back to such a row.
+    chat::provide_row_chats();
 
     // Governance rules catalog (the chat assistant's Layer-2 context) fetched ONCE at app scope
     // and shared via context, so it is available to the chat anywhere in the app and SURVIVES

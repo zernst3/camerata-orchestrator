@@ -285,7 +285,7 @@ pub(crate) fn injection_key(f: &FindingContext) -> String {
 pub(crate) struct FocusFetch {
     pub site_key: String,
     pub serial: u64,
-    pub result: Result<String, String>,
+    pub result: Result<FocusedText, String>,
 }
 
 /// Where the focused context of the asked-about row stands.
@@ -314,7 +314,7 @@ pub(crate) fn focus_read(
     };
     match fetched {
         Some(r) if r.site_key == f.site_key && r.serial == f.serial => match &r.result {
-            Ok(text) if !text.trim().is_empty() => FocusRead::Ready(text.clone()),
+            Ok(read) if !read.text.trim().is_empty() => FocusRead::Ready(read.text.clone()),
             Ok(_) => FocusRead::Failed("the server sent an empty context".to_string()),
             Err(e) => FocusRead::Failed(e.clone()),
         },
@@ -353,7 +353,7 @@ pub(crate) fn focus_failure(read: &FocusRead) -> Option<String> {
     match read {
         FocusRead::Failed(why) => Some(format!(
             "The focused context of this row could not be read ({why}), so nothing was sent about \
-             it. Click Ask on the row again to retry, or start a new chat to ask without it."
+             it. Click Ask on the row again to retry, or go to the general chat to ask without it."
         )),
         _ => None,
     }

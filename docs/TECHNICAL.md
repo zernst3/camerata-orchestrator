@@ -13466,6 +13466,7 @@ JSON files in `dirs::data_dir()/camerata/`:
 | `inspections/rule-snapshots/sha256-<hex>.json` | `InspectionStore::keep_rule_snapshot` (`crates/server/src/inspections/rule_snapshots.rs`) | The rule snapshot of each inspection's run, copied when the inspection is recorded, one file per distinct rule library. Every export and review screen reads its rules from here (section 14). |
 | `schedules/<project_id>.json` | `ScheduleStore` (`crates/server/src/schedules.rs`) | One file per project: the project's inspection schedule (`version` and the record: run kind, day, local time, release tag pattern, paused flag). No model, rule, spend figure or secret, and the keys are a closed set. A malformed file is treated as no schedule. Written atomically (temp file and rename) under an OS lock on `schedules.lock` beside the folder. Written by `camerata schedule`; not wired into the app state yet (#500). See 6v. |
 | `schedule-history/<project_id>.jsonl` | `ScheduleHistoryStore` (`crates/server/src/schedule_history.rs`) | One append-only JSON lines file per project (the name through `inspections::file_stem`): one line per event of a scheduled slot (the slot, the trigger, the time, the run id once a run exists, the claim or the outcome and one reason sentence). Lines are only added, each in one write under an exclusive file lock and synced (with the folder when the file is new). A slot's first line (the claim or Missed) is written only through the claim, which writes every line of one decision or none of them, only when none of their slots has a line, checked under that lock (section 6x); the plain append refuses those two. No in-memory mirror. Operator only, never in a client file (section 6w). Not opened by `AppState` yet: #499 wires it in. |
+| `row-chats/<project_id>.json` | `RowChatStore` (`crates/server/src/row_chats.rs`) | One file per project: the chat's conversation of each review row, with known secrets redacted. Never exported; deleted with the project. |
 | `source-records.json` | `SourceRecordStore` (`crates/server/src/client_source/records.rs`) | Machine-local proof of source deletion (`DeletionRecord`: what was removed from where and when, byte and file counts, outcome per location, the method sentence, residuals) and re-fetch records. Per-project strictly increasing `seq` decides whether a repo is deleted or fetched back; timestamps are never compared. Never exported with a project. |
 | `scan-cache.json` | `ScanCacheStore` (`crates/server/src/scan_cache.rs`) | Per-project incremental-scan manifest (file fingerprints and the last AI findings). Holds finding excerpts, so source deletion purges the repo's slice (`remove_repo`). |
 
@@ -15654,6 +15655,7 @@ Project **config** (transferable) and project **data** (local) are kept in separ
 | Story spine | `stories.json` (`InMemoryStoryStore`) | NO |
 | Onboarding draft | `onboarding-draft-<project>.json` (one per project) | NO |
 | Local repo paths | `settings.json` (`repo_paths`) | NO |
+| Chat conversations about rows | `row-chats/<project_id>.json` | NO (the reviewer's own working material) |
 
 UoWs carry in-progress dev-lifecycle state (stage, branch, gate provenance, decision records, run
 history, sign-off). Transferring them would cause two developers who import the same project to
@@ -17013,18 +17015,53 @@ stacked view's cards (`StackCardView::ask`, from `AskTarget::of_finding`). A cli
 (no cursor move, no tick) and `ask_about` writes the app's `Signal<Option<FindingContext>>` (provided
 in `main.rs`) with the row's key, the open project from the review shell's `ReviewProject` context and
 a new `serial`; the views stay props only (two context reads, one signal write, no I/O). The
-`ChatBubble` injects a new ask when `injection_key` (rule, path, line, key, serial) changes: it opens,
-clears the transcript, bumps the conversation's `generation` (so a reply still in flight for the
-earlier row is dropped, never shown in the new conversation or sent as its history) and reads `GET /api/projects/:id/chat/finding?key=` (`fetch_focused_finding`) in
+`ChatBubble` injects a new ask when `injection_key` (rule, path, line, key, serial) changes: it opens
+on the row's own conversation (below) and reads `GET /api/projects/:id/chat/finding?key=` (`fetch_focused_finding`) in
 a resource. `focus_read` turns the answer into `FocusRead` (`NotAsked`, `Reading`, `Ready`, `Failed`),
 matched to the ask by key and serial so a late answer for an earlier row is never used; `with_focus`
 puts the text in `FindingContext.focused`; `focus_block` disables Send while reading or after a
-failure, and `focus_failure` is the line the transcript shows. **New chat** and leaving the project
+failure, and `focus_failure` is the line the transcript shows. **General chat** and leaving the project
 drop the focus without re-applying the same ask. Tests: `cockpit::ask::tests` mounts the real tree,
 queue, Flat view (each triage table) and stack beside the real `ChatBubble` against a stub server and
 clicks Ask; `a_failed_focused_read_says_so_and_sends_nothing`;
-`a_late_reply_for_one_row_never_lands_in_the_next_rows_chat`; and
-`chat::focus_tests::a_focused_read_for_another_row_or_another_ask_is_still_reading`.
+and `chat::focus_tests::a_focused_read_for_another_row_or_another_ask_is_still_reading`.
+
+**A conversation per row.** The wire types are `camerata_api_types::row_chat`. The server's
+`RowChatStore` (`crates/server/src/row_chats.rs`) keeps one file per project,
+`row-chats/<project_id>.json`: each `RowChat` has an id that is never used twice, the row (`ChatRow`:
+key, rule, place) and its `RowExchange`s, each with the inspection it was asked on. A question is
+written before it is sent and its answer when it comes, both through `redact_visible`. A write that
+fails is refused and changes nothing in memory; a file that cannot be parsed is set aside as
+`.json.corrupt` and the list says so. The routes (`row_chats/routes.rs`):
+
+| Route | What it does |
+|---|---|
+| `GET /api/projects/:id/chats` | the conversations, newest first, each with its place now |
+| `GET /api/projects/:id/chats/open?key=` or `?chat=` | the newest conversation of a row, or one by id |
+| `POST /api/projects/:id/chats/ask` | keep a question (`chat` empty: start one; `again`: in place of an unanswered one) |
+| `POST /api/projects/:id/chats/:chat_id/answer` | keep an answer, and again with its summary |
+| `POST /api/projects/:id/chats/:chat_id/delete` | delete one conversation |
+
+None of them asks a model. `row_chats/places.rs` finds where a conversation's row stands in the latest
+inspection: by its key, or by the key that `review_tree::match_runs` gives for the inspections since
+the last question (cached until the project's inspections change). `RowPlace::row` is empty when the
+finding is gone, and `RowPlace::earlier` is set when something was asked on an earlier inspection.
+In the UI `chat/row_chats.rs` holds the open conversations (`Desk`, `Talk`), so an answer is addressed
+by conversation and question and lands there wherever the person is by then. `row_chats/send.rs` has
+the one path for a question (keep, ask, keep the answer, summarize, keep that), `row_chats/view.rs`
+the list, the strip and the messages, and `row_chats/marks.rs` the contexts the review screen shares:
+`RowChatMarks` for the **Ask** buttons and `ChatDoor`, which hands a row to the table's `DoorRequest`.
+When the answer of `/ask` names another inspection than the one the focused finding was read from,
+the finding is read again before the model is asked. `RowAnswer::sent` keeps the pieces an answer was
+given, so a further question soon after can still read the prompt cache; earlier turns follow the rule
+of `turn_summary.rs`. A row starts another conversation with an ask that names none, and its newest
+one is the one that opens.
+The conversations are never exported: not in the project export (which is built from the project record
+alone), not in the client package, a CSV, a ticket or a log. The project deletion counts the file as
+"chat conversations", and an answer that arrives during or after it is refused.
+Tests: `row_chats/tests.rs`, `version_one_path_tests.rs` (every file of the client package),
+`client_source/delete_project_tests.rs`, `cockpit/ask/row_chat_tests.rs`, `chat/row_chats/tests.rs` and
+the click-through `each_row_keeps_its_own_conversation_also_after_a_restart`.
 
 **The chat's backend and model while a project is open.** `AppState::chat_llm_for(Some(project))` is
 `llm_for_project(Some(project))`, the rule the project's inspection follows: the project's own

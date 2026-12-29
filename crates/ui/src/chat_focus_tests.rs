@@ -74,7 +74,10 @@ fn a_focused_read_for_another_row_or_another_ask_is_still_reading() {
     let answer = |key: &str, serial: u64, result: Result<String, String>| FocusFetch {
         site_key: key.to_string(),
         serial,
-        result,
+        result: result.map(|text| FocusedText {
+            text,
+            ..FocusedText::default()
+        }),
     };
     let other_row = "acme/app\u{0}src/other.rs\u{0}00000000000000bb\u{0}0";
     let ok = || Ok("FOCUSED-CONTEXT".to_string());

@@ -60,6 +60,7 @@ mod context_layers;
 mod prompt;
 mod registry_build;
 mod routed_turn;
+pub(crate) mod row_chats;
 mod settings_fields;
 pub(crate) mod turn_summary;
 mod wire;
@@ -71,11 +72,28 @@ pub(crate) use settings_fields::ChatRouterSettings;
 pub(crate) use turn_summary::*;
 pub(crate) use wire::*;
 
+use camerata_api_types::row_chat::{ChatRow, RowChatLine};
+pub(crate) use row_chats::marks::{
+    provide_row_chats, use_chat_door, use_chat_door_view, use_row_chat_marks, use_row_chats_of,
+    words, ChatDoor, RowChatMarks,
+};
+use row_chats::send::{GeneralChat, Question, RowQuestion};
+#[cfg(test)]
+pub(crate) use row_chats::view::mark;
+use row_chats::view::{
+    go_to_row, gone_block, Afresh, AfreshQuestion, RowStrip, TalkList, TalkTurns,
+};
+use row_chats::wire::Wanted;
+use row_chats::{AskNo, Desk, Talk, TalkId};
+
 // ── component ─────────────────────────────────────────────────────────────────
 
-/// The `data-test` marks of the compose box and the Send button.
+/// The `data-test` marks of the compose box, of Send and New chat, and of the way to read a row's
+/// conversation again.
 pub(crate) const CHAT_INPUT_MARK: &str = "chat-input";
 pub(crate) const CHAT_SEND_MARK: &str = "chat-send";
+pub(crate) const CHAT_NEW_MARK: &str = "chat-new";
+pub(crate) const CHAT_OPEN_AGAIN_MARK: &str = "chat-open-again";
 
 /// Props for `ChatBubble`. The optional `finding` prop wires the
 /// "Ask about this finding" path: when present the assistant receives an
@@ -175,9 +193,14 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         .map(|m| m.backend.clone())
         .unwrap_or_default();
 
-    let mut turns = use_signal(Vec::<Turn>::new);
+    // The general chat, which is about no row, and beside it the conversations about rows.
+    let general = GeneralChat {
+        turns: use_signal(Vec::new),
+        sending: use_signal(|| false),
+        generation: use_signal(|| 0u32),
+    };
+    let mut desk = use_signal(Desk::default);
     let mut draft = use_signal(String::new);
-    let mut sending = use_signal(|| false);
     // Toast surface, for the "Add to learnings" affordance on AI replies (#112).
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     // Collapsed by default: the "what this assistant can see" strip shows the top few items + a
@@ -265,30 +288,108 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             }
         }
     });
-    // Layer 4: track the last-injected finding by a stable key (its row and which ask it is) to
-    // avoid re-opening/re-clearing on unrelated re-renders. A new ask ("Ask about this finding"
-    // on a row, #454) opens the panel on a fresh conversation focused on that row.
-    let mut last_injected_finding = use_signal(|| Option::<String>::None);
-    // Bumped whenever the conversation is cleared (a new ask, New chat, leaving the project), so
-    // a reply still in flight when it happens is dropped instead of landing in the new (cleared)
-    // transcript, where it would also ride as history on the next question.
-    let mut generation = use_signal(|| 0u32);
-    // The finding in scope for the current chat session. Set when a new finding is injected via
-    // props; cleared when the user explicitly starts a new chat (which does not re-apply the
-    // same ask: only the next click does).
+    let marks = use_row_chat_marks();
+    let row_door = try_use_context::<ChatDoor>();
+    use_effect(move || {
+        if let Some(project) = named_id() {
+            marks.open(&project);
+            spawn(async move { marks.read_again(&project).await });
+        }
+    });
+    // The finding the chat is about (Layer 4): the row of the conversation on screen.
     let mut active_finding: Signal<Option<FindingContext>> = use_signal(|| None);
+    // The conversation being read from disk, or why it could not be read.
+    let mut opening = use_signal(|| Option::<Opening>::None);
+    let mut opening_failed = use_signal(|| Option::<String>::None);
+    // Counts what is opened, so the answer to an earlier one is never taken for this one.
+    let mut opened = use_signal(|| 0u64);
+    // The conversation a person asked to start afresh, until they say what becomes of it.
+    let mut afresh = use_signal(|| Option::<TalkId>::None);
+    let mut go_to = move |project: String, wanted: Wanted, finding: Option<FindingContext>| {
+        *opened.write() += 1;
+        let serial = *opened.peek();
+        let typed = desk.write().park(draft.peek().clone());
+        draft.set(typed);
+        afresh.set(None);
+        opening_failed.set(None);
+        active_finding.set(finding.map(|f| FindingContext { serial, ..f }));
+        opening.set(Some(Opening {
+            serial,
+            project,
+            wanted,
+        }));
+    };
+    let mut to_general = move || {
+        opening.set(None);
+        opening_failed.set(None);
+        afresh.set(None);
+        active_finding.set(None);
+        let kept = desk.write().show_general(draft.peek().clone());
+        draft.set(kept);
+    };
+    // A new ask ("Ask about this finding" on a row, #454) opens the panel on that row's own
+    // conversation. The last one is kept by its row and which ask it is, so a re-render is none.
+    let mut last_injected_finding = use_signal(|| Option::<String>::None);
     if let Some(ref f) = props.finding {
         if !f.rule_id.is_empty() {
             let key = injection_key(f);
             if last_injected_finding() != Some(key.clone()) {
                 last_injected_finding.set(Some(key));
                 open.set(true);
-                turns.write().clear();
-                *generation.write() += 1;
-                active_finding.set(Some(f.clone()));
+                if f.site_key.is_empty() {
+                    general.clear();
+                    active_finding.set(Some(f.clone()));
+                } else {
+                    let of_row = Wanted::OfRow(f.site_key.clone());
+                    go_to(f.project_id.clone(), of_row, Some(f.clone()));
+                }
             }
         }
     }
+    let opened_res = use_resource(move || {
+        let wanted = opening();
+        async move {
+            let wanted = wanted?;
+            let read = row_chats::wire::open(&wanted.project, &wanted.wanted).await;
+            Some((wanted, read))
+        }
+    });
+    use_effect(move || {
+        let Some((wanted, read)) = opened_res.read().clone().flatten() else {
+            return;
+        };
+        if opening.peek().as_ref() != Some(&wanted) {
+            return;
+        }
+        let read = match read {
+            Ok(read) => read,
+            Err(e) => {
+                opening_failed.set(Some(e.message));
+                return;
+            }
+        };
+        let key = match &wanted.wanted {
+            Wanted::OfRow(key) => key.clone(),
+            Wanted::Chat(_) => read
+                .chat
+                .as_ref()
+                .map(|c| c.row.key.clone())
+                .unwrap_or_default(),
+        };
+        // A conversation opened from the list: its row is the one the latest inspection has.
+        if active_finding.peek().is_none() {
+            let row = read.place.row.as_ref();
+            active_finding.set(row.map(|row| FindingContext {
+                serial: wanted.serial,
+                ..FindingContext::of_row(&wanted.project, row)
+            }));
+        }
+        let no = desk.write().take_in(&wanted.project, &key, read);
+        let typed = draft.peek().clone();
+        let kept = desk.write().show(Some(no), typed);
+        draft.set(kept);
+        opening.set(None);
+    });
 
     // The row's focused context (#454), read from the server by its site key whenever a new row
     // is asked about. Until it is read, nothing about the row is sent; a failed read says so.
@@ -310,6 +411,14 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         focus_res.read().as_ref().and_then(Option::as_ref),
     );
     let finding_now = with_focus(active_finding.read().clone(), &focus);
+    let read_on = match focus_res.read().as_ref().and_then(Option::as_ref) {
+        Some(FocusFetch {
+            result: Ok(read), ..
+        }) => read.inspection.clone(),
+        _ => String::new(),
+    };
+    let talk = desk.read().shown().cloned();
+    let on_row = talk.is_some() || opening.read().is_some();
 
     // The ONE context the panel shows and the next message is built from (see `ChatContext`).
     let fetched_ctx = ctx_res.read().clone().flatten();
@@ -326,7 +435,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     // The panel lists the same sources as the directory, the earlier-turns source included: the
     // turns that would ride a send now, filtered the same way (#1136).
     let chat_ctx = {
-        let panel_history = scope_history(turns_to_history(&turns.read()), chat_ctx.project_id());
+        let history = match &talk {
+            Some(talk) => talk.history(),
+            None if on_row => Vec::new(),
+            None => turns_to_history(&general.turns.read()),
+        };
+        let panel_history = scope_history(history, chat_ctx.project_id());
         let records = history_to_records(&panel_history);
         chat_ctx.with_turns(records)
     };
@@ -337,10 +451,16 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     let mut was_open = use_signal(|| props.project_open);
     if was_open() != props.project_open {
         if was_open() && !props.project_open {
-            turns.write().clear();
-            *generation.write() += 1;
-            // The ask stays spent: coming back to the project does not re-open it.
-            active_finding.set(None);
+            general.clear();
+            // The ask stays spent: coming back to the project does not re-open it. An answer on
+            // its way about a row is still kept with the row.
+            to_general();
+            desk.write().clear();
+            draft.set(String::new());
+            marks.open("");
+            if let Some(mut door) = row_door {
+                door.0.set(None);
+            }
         }
         was_open.set(props.project_open);
     }
@@ -348,27 +468,116 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
     let project_line = chat_ctx.project_line();
     // The focused context comes first: a row whose context is still being read, or could not be
     // read, sends nothing about it.
-    let send_block = focus_block(&focus).or_else(|| chat_ctx.send_block());
+    let send_block = opening_block(&opening.read(), &opening_failed.read())
+        .or_else(|| talk.as_ref().and_then(gone_block))
+        .or_else(|| focus_block(&focus))
+        .or_else(|| chat_ctx.send_block());
     let focus_failed = focus_failure(&focus);
     // The first three rows are always visible; the rest sit behind "see more".
     const CTX_ALWAYS_ROWS: usize = 3;
     let ctx_extra_rows = ctx_rows.len().saturating_sub(CTX_ALWAYS_ROWS);
-    let catalog_kd = rules_catalog.clone();
-    let catalog_btn = rules_catalog;
-    let project_open_kd = props.project_open;
-    let project_open_btn = props.project_open;
     // The models the router may choose between (the registry's), for the question's difficulty.
-    let allowed_kd: Vec<String> = models
+    let allowed_models: Vec<String> = models
         .as_ref()
         .map(|m| m.models.iter().map(|o| o.id.clone()).collect())
         .unwrap_or_default();
-    let allowed_btn = allowed_kd.clone();
     // The model a turn uses when the router names none (never the picker's router sentinel).
     let fallback_model = default_model
         .clone()
         .unwrap_or_else(|| camerata_api_types::project::DEFAULT_MODEL.to_string());
-    let block_kd = send_block.clone();
-    let block_btn = send_block.clone();
+    let busy = match &talk {
+        Some(talk) => talk.waiting(),
+        None => (general.sending)(),
+    };
+    // Both ways to send a question, and asking an unanswered one again. A client engagement on
+    // the command line cannot send: the line above the transcript says why.
+    let blocked = send_block.is_some();
+    let project_open = props.project_open;
+    let send = use_callback(move |again: Option<AskNo>| {
+        if busy || blocked {
+            return;
+        }
+        let talk = desk.peek().shown().cloned();
+        let of_again = again.and_then(|no| talk.as_ref()?.asked.iter().find(|a| a.no == no));
+        let text = match of_again {
+            Some(a) => a.question.clone(),
+            None => draft.peek().trim().to_string(),
+        };
+        if text.is_empty() {
+            return;
+        }
+        let (header_model, header_override) =
+            camerata_ui_core::chat_router::picker_to_choice(&model(), &fallback_model);
+        let question = Question {
+            text,
+            project_open,
+            catalog: rules_catalog.clone(),
+            choice: ModelChoice {
+                header_model,
+                header_override,
+                allowed_models: allowed_models.clone(),
+            },
+            finding: finding_now.clone(),
+        };
+        if again.is_none() {
+            draft.set(String::new());
+        }
+        afresh.set(None);
+        let folder = app_folder();
+        match talk {
+            None => spawn(general.send(folder, question)),
+            Some(talk) => {
+                let row = RowQuestion {
+                    desk,
+                    marks,
+                    talk: talk.no,
+                    again,
+                };
+                spawn(row.send(folder, question, read_on.clone()))
+            }
+        };
+    });
+    // The row is started afresh: what was asked so far is deleted, or stays in the list.
+    let start_afresh = use_callback(move |choice: Afresh| {
+        let asked = afresh.take();
+        let Some(no) = asked.filter(|_| choice != Afresh::Cancel) else {
+            return;
+        };
+        let mut start = move || {
+            let fresh = desk.write().afresh(no);
+            desk.write().show(fresh, String::new());
+        };
+        let of = desk
+            .peek()
+            .talk(no)
+            .map(|t| (t.project.clone(), t.id.clone()));
+        match of {
+            Some((project, Some(id))) if choice == Afresh::Delete => {
+                spawn(async move {
+                    match row_chats::wire::delete(&app_folder(), &project, &id).await {
+                        Err(e) if !e.is_gone() => crate::toast::push_toast(
+                            toasts,
+                            crate::toast::ToastKind::Error,
+                            format!("The conversation was not deleted. {}", e.message),
+                        ),
+                        _ => {
+                            if desk.peek().shown().is_some_and(|t| t.no == no) {
+                                start();
+                            }
+                            desk.write().drop_talk(no);
+                            marks.read_again(&project).await;
+                        }
+                    }
+                });
+            }
+            Some((_, None)) if choice == Afresh::Delete => {
+                start();
+                desk.write().drop_talk(no);
+            }
+            Some(_) => start(),
+            None => {}
+        }
+    });
     // Marks for the mounted tests that drive the panel from another screen (#454).
     let input_mark = CHAT_INPUT_MARK;
     let send_mark = CHAT_SEND_MARK;
@@ -478,9 +687,52 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                     }
                 }
 
+                if props.project_open {
+                    TalkList {
+                        marks: marks.now.read().clone(),
+                        shown: talk.as_ref().and_then(|t| t.id.clone()),
+                        on_open: move |line: RowChatLine| {
+                            if let Some(row) = &line.place.row {
+                                go_to_row(row_door, row, &line.place.node_id);
+                            }
+                            let project = marks.now.peek().project.clone();
+                            go_to(project, Wanted::Chat(line.id), None);
+                        },
+                        on_general: move |()| to_general(),
+                    }
+                }
+                if let Some(row) = strip_row(talk.as_ref(), active_finding.read().as_ref()).filter(|_| on_row) {
+                    RowStrip {
+                        row,
+                        on_row: talk.as_ref().and_then(|t| Some((t.place.row.clone()?, t.place.node_id.clone()))).map(|(row, node)| {
+                            EventHandler::new(move |()| go_to_row(row_door, &row, &node))
+                        }),
+                        on_general: move |()| to_general(),
+                    }
+                }
+
                 // ── transcript ──────────────────────────────────────────────
                 div {
                     class: "chat-log",
+                    if let Some(why) = opening_failed() {
+                        div { class: "chat-turn ai",
+                            div { class: "chat-turn-text",
+                                "The conversation about this row could not be read: {why}"
+                            }
+                            button {
+                                class: "chat-context-toggle",
+                                "data-test": CHAT_OPEN_AGAIN_MARK,
+                                onclick: move |_| {
+                                    let failed = opening.peek().clone();
+                                    if let Some(o) = failed {
+                                        let finding = active_finding.peek().clone();
+                                        go_to(o.project, o.wanted, finding);
+                                    }
+                                },
+                                "Try again"
+                            }
+                        }
+                    }
                     if let Some(why) = focus_failed {
                         div { class: "chat-turn ai chat-focus-failed",
                             div { class: "chat-turn-text", "{why}" }
@@ -491,7 +743,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             div { class: "chat-turn-text dim", "{FOCUS_READING}" }
                         }
                     }
-                    if turns().is_empty() {
+                    if transcript_empty(talk.as_ref(), on_row, &general.turns.read()) {
                         p {
                             class: "chat-empty",
                             if active_finding.read().as_ref().map(|f| !f.rule_id.is_empty()).unwrap_or(false) {
@@ -501,44 +753,32 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             }
                         }
                     }
-                    for (i, t) in turns().iter().enumerate() {
-                        div {
-                            key: "{i}",
-                            class: if t.role == "you" { "chat-turn you" } else { "chat-turn ai" },
+                    if let Some(talk) = talk.clone() {
+                        TalkTurns {
+                            talk,
+                            blocked,
+                            on_again: move |no| send.call(Some(no)),
+                        }
+                    }
+                    if !on_row {
+                        for (i, t) in general.turns.read().iter().enumerate() {
                             if t.role == "ai" {
-                                div {
-                                    class: "chat-turn-text md chat-ai-md",
-                                    dangerous_inner_html: md_to_html(&t.text)
-                                }
-                                button {
-                                    class: "chat-add-learning",
-                                    title: "Add this reply to project memory",
-                                    onclick: {
-                                        let txt = t.text.clone();
-                                        move |_| {
-                                            let txt = txt.clone();
-                                            spawn(async move {
-                                                let ok = add_chat_learning(&txt).await;
-                                                crate::toast::push_toast(
-                                                    toasts,
-                                                    if ok { crate::toast::ToastKind::Info } else { crate::toast::ToastKind::Error },
-                                                    if ok { "Added to project memory." } else { "No active project, or the add failed." },
-                                                );
-                                            });
-                                        }
-                                    },
-                                    "+ Add to learnings"
-                                }
+                                AiTurn { key: "{i}", text: t.text.clone() }
                             } else {
-                                div { class: "chat-turn-text", "{t.text}" }
+                                div { key: "{i}", class: "chat-turn you",
+                                    div { class: "chat-turn-text", "{t.text}" }
+                                }
+                            }
+                        }
+                        if busy {
+                            div { class: "chat-turn ai",
+                                div { class: "chat-turn-text dim", "thinking…" }
                             }
                         }
                     }
-                    if sending() {
-                        div { class: "chat-turn ai",
-                            div { class: "chat-turn-text dim", "thinking…" }
-                        }
-                    }
+                }
+                if afresh().is_some() && afresh() == talk.as_ref().map(|t| t.no) {
+                    AfreshQuestion { on_choice: move |choice| start_afresh.call(choice) }
                 }
 
                 // ── compose bar ─────────────────────────────────────────────
@@ -550,68 +790,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                         rows: "2",
                         placeholder: "Ask anything about Camerata… (Enter to send, Shift+Enter for newline)",
                         value: "{draft}",
-                        onkeydown: {
-                            let catalog_kd2 = catalog_kd;
-                            let allowed_kd2 = allowed_kd;
-                            let fallback_kd = fallback_model.clone();
-                            let finding_kd = finding_now.clone();
-                            move |e: Event<KeyboardData>| {
-                                if e.key() == Key::Enter && !e.modifiers().shift() {
-                                    e.prevent_default();
-                                    let prompt = draft().trim().to_string();
-                                    // A client engagement on the CLI cannot send: the line above says why.
-                                    if prompt.is_empty() || sending() || block_kd.is_some() {
-                                        return;
-                                    }
-                                    let (mdl, picked_in_header) = camerata_ui_core::chat_router::picker_to_choice(
-                                        &model(),
-                                        &fallback_kd,
-                                    );
-                                    let allowed_send = allowed_kd2.clone();
-                                    // Snapshot prior turns BEFORE appending the new user message —
-                                    // the server renders history + the new prompt separately.
-                                    let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: SentPieces::default() });
-                                    draft.set(String::new());
-                                    sending.set(true);
-                                    let sent_generation = generation();
-                                    let catalog_send = catalog_kd2.clone();
-                                    let finding_send = finding_kd.clone();
-                                    spawn(async move {
-                                        // The Bombe is reserved for AI work: hold a loading guard
-                                        // for the whole chat turn so the machine runs while the
-                                        // assistant is thinking and stops when the reply returns.
-                                        let _guard = crate::loading::LoadingGuard::new();
-                                        let run = run_turn(
-                                            app_folder(),
-                                            project_open_kd,
-                                            catalog_send,
-                                            finding_send,
-                                            &prompt,
-                                            ModelChoice {
-                                                header_model: mdl,
-                                                header_override: picked_in_header,
-                                                allowed_models: allowed_send,
-                                            },
-                                            history,
-                                        )
-                                        .await;
-                                        sending.set(false);
-                                        // Drop the reply if the conversation was cleared meanwhile.
-                                        if generation() != sent_generation {
-                                            return;
-                                        }
-                                        let reply_text = chat_reply_text(run.reply.clone());
-                                        let ai_index = turns.read().len();
-                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project(), sent: run.sent() });
-                                        // The finished turn is summarized once and the summary is
-                                        // stored with it (#1136).
-                                        let summary = run.summary(&prompt, &reply_text).await;
-                                        if generation() == sent_generation {
-                                            store_summary(&mut turns.write(), ai_index, summary);
-                                        }
-                                    });
-                                }
+                        onkeydown: move |e: Event<KeyboardData>| {
+                            if e.key() == Key::Enter && !e.modifiers().shift() {
+                                e.prevent_default();
+                                send.call(None);
                             }
                         },
                         oninput: move |e| draft.set(e.value()),
@@ -624,80 +806,104 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             // `if {} else {}` text into the CSS string (no `{}` interpolation), so it
                             // was never valid CSS and the button never visibly dimmed.
                             class: "chat-send",
-                            disabled: sending() || draft().trim().is_empty() || send_block.is_some(),
+                            disabled: busy || draft().trim().is_empty() || send_block.is_some(),
                             title: send_block.unwrap_or_default(),
                             "data-test": send_mark,
-                            onclick: {
-                                let catalog_btn2 = catalog_btn;
-                                let allowed_btn2 = allowed_btn;
-                                let finding_btn = finding_now;
-                                move |_| {
-                                    let prompt = draft().trim().to_string();
-                                    if prompt.is_empty() || sending() || block_btn.is_some() {
-                                        return;
-                                    }
-                                    let (mdl, picked_in_header) = camerata_ui_core::chat_router::picker_to_choice(
-                                        &model(),
-                                        &fallback_model,
-                                    );
-                                    let allowed_send = allowed_btn2.clone();
-                                    // Snapshot prior turns BEFORE appending the new user message —
-                                    // the server renders history + the new prompt separately.
-                                    let history = turns_to_history(&turns.read());
-                                    turns.write().push(Turn { role: "you", text: prompt.clone(), summary: None, project: None, sent: SentPieces::default() });
-                                    draft.set(String::new());
-                                    sending.set(true);
-                                    let sent_generation = generation();
-                                    let catalog_send = catalog_btn2.clone();
-                                    let finding_send = finding_btn.clone();
-                                    spawn(async move {
-                                        let _guard = crate::loading::LoadingGuard::new();
-                                        let run = run_turn(
-                                            app_folder(),
-                                            project_open_btn,
-                                            catalog_send,
-                                            finding_send,
-                                            &prompt,
-                                            ModelChoice {
-                                                header_model: mdl,
-                                                header_override: picked_in_header,
-                                                allowed_models: allowed_send,
-                                            },
-                                            history,
-                                        )
-                                        .await;
-                                        sending.set(false);
-                                        // Drop the reply if the conversation was cleared meanwhile.
-                                        if generation() != sent_generation {
-                                            return;
-                                        }
-                                        let reply_text = chat_reply_text(run.reply.clone());
-                                        let ai_index = turns.read().len();
-                                        turns.write().push(Turn { role: "ai", text: reply_text.clone(), summary: None, project: run.project(), sent: run.sent() });
-                                        // The finished turn is summarized once and the summary is
-                                        // stored with it (#1136).
-                                        let summary = run.summary(&prompt, &reply_text).await;
-                                        if generation() == sent_generation {
-                                            store_summary(&mut turns.write(), ai_index, summary);
-                                        }
-                                    });
-                                }
-                            },
+                            onclick: move |_| send.call(None),
                             "Send"
                         }
                         button {
                             class: "chat-clear-btn",
-                            title: "Clear conversation",
+                            title: "Start this conversation afresh",
+                            "data-test": CHAT_NEW_MARK,
+                            disabled: on_row && talk.as_ref().is_none_or(|t| t.asked.is_empty()),
                             onclick: move |_| {
-                                turns.write().clear();
-                                *generation.write() += 1;
-                                // The ask stays spent: only the next click on a row focuses again.
-                                active_finding.set(None);
+                                let shown = desk.peek().shown().map(|t| t.no);
+                                match shown {
+                                    Some(no) => afresh.set(Some(no)),
+                                    // The ask stays spent: only the next click on a row focuses
+                                    // again.
+                                    None => {
+                                        general.clear();
+                                        active_finding.set(None);
+                                    }
+                                }
                             },
                             "New chat"
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A conversation about a row that is being read from disk.
+#[derive(Clone, Debug, PartialEq)]
+struct Opening {
+    serial: u64,
+    project: String,
+    wanted: Wanted,
+}
+
+/// Why nothing can be sent while a row's conversation is being read, or could not be.
+fn opening_block(opening: &Option<Opening>, failed: &Option<String>) -> Option<String> {
+    opening.as_ref()?;
+    Some(match failed {
+        None => "Reading this row's conversation first.".to_string(),
+        Some(why) => format!(
+            "The conversation about this row could not be read ({why}), so nothing is sent."
+        ),
+    })
+}
+
+/// The row the strip names: the conversation's, or the one asked about while it is being read.
+fn strip_row(talk: Option<&Talk>, finding: Option<&FindingContext>) -> Option<ChatRow> {
+    if let Some(talk) = talk {
+        return Some(talk.row.clone());
+    }
+    finding.map(|f| ChatRow {
+        key: f.site_key.clone(),
+        rule_id: f.rule_id.clone(),
+        severity: f.severity.clone(),
+        repo: f.repo.clone(),
+        path: f.path.clone(),
+        line: f.line,
+    })
+}
+
+fn transcript_empty(talk: Option<&Talk>, on_row: bool, general: &[Turn]) -> bool {
+    match talk {
+        Some(talk) => talk.asked.is_empty(),
+        None => !on_row && general.is_empty(),
+    }
+}
+
+/// An answer, with the way to keep it as a learning of the project.
+#[component]
+pub(crate) fn AiTurn(text: String) -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    rsx! {
+        div { class: "chat-turn ai",
+            div {
+                class: "chat-turn-text md chat-ai-md",
+                dangerous_inner_html: md_to_html(&text)
+            }
+            button {
+                class: "chat-add-learning",
+                title: "Add this reply to project memory",
+                onclick: move |_| {
+                    let text = text.clone();
+                    spawn(async move {
+                        let ok = add_chat_learning(&text).await;
+                        crate::toast::push_toast(
+                            toasts,
+                            if ok { crate::toast::ToastKind::Info } else { crate::toast::ToastKind::Error },
+                            if ok { "Added to project memory." } else { "No active project, or the add failed." },
+                        );
+                    });
+                },
+                "+ Add to learnings"
             }
         }
     }

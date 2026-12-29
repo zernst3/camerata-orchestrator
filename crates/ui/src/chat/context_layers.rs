@@ -509,6 +509,20 @@ impl FindingContext {
             key => format!("{project} {key}"),
         }
     }
+
+    /// The row of a conversation kept for `project_id`, its text still to be read.
+    pub(crate) fn of_row(project_id: &str, row: &camerata_api_types::row_chat::ChatRow) -> Self {
+        Self {
+            rule_id: row.rule_id.clone(),
+            severity: row.severity.clone(),
+            path: row.path.clone(),
+            line: row.line,
+            repo: row.repo.clone(),
+            project_id: project_id.to_string(),
+            site_key: row.key.clone(),
+            ..Self::default()
+        }
+    }
 }
 
 /// How the assistant answers about a focused finding (#454): the explanation modes the reviewer

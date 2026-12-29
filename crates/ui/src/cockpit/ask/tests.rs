@@ -159,7 +159,7 @@ async fn ask_on_an_escalation_queue_row_opens_the_chat_focused_on_that_row() {
 // ── The Flat view: the five triage tables ────────────────────────────────────────────────
 
 /// Three findings of one repo, keyed the way the server keys them.
-fn flat_findings() -> Vec<FindingView> {
+pub(super) fn flat_findings() -> Vec<FindingView> {
     (0..3usize)
         .map(|i| {
             let path = format!("src/handlers/h{i}.ts");
@@ -240,7 +240,7 @@ async fn ask_on_a_row_of_each_flat_view_table_opens_the_chat_focused_on_that_row
 // ── The stacked group view ───────────────────────────────────────────────────────────────
 
 #[component]
-fn StackRoot() -> Element {
+pub(super) fn StackRoot() -> Element {
     let undo_entry = use_signal(|| Option::<UndoEntry>::None);
     let now_ms = use_signal(|| 0u64);
     let cards: Vec<_> = flat_findings()
@@ -334,67 +334,5 @@ async fn a_failed_focused_read_says_so_and_sends_nothing() {
     assert!(
         stub.chat_posts().await.is_empty(),
         "nothing is sent without the row's context"
-    );
-}
-
-// ── A late reply ─────────────────────────────────────────────────────────────────────────
-
-/// A reply still in flight for row A when the reviewer asks about row B is dropped: it never
-/// shows in B's conversation and never rides as history on B's next question.
-#[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(process_env)]
-async fn a_late_reply_for_one_row_never_lands_in_the_next_rows_chat() {
-    use super::test_support::ask_mark;
-    use wiremock::matchers::{method, path};
-    use wiremock::Mock;
-    const LATE: &str = "LATE-REPLY-ABOUT-ROW-A";
-    let stub = AskStub::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/chat"))
-        .respond_with(crate::chat::tests_router::RoutedResponder {
-            text: LATE.to_string(),
-            delay_ms: 2500,
-        })
-        .with_priority(1)
-        .mount(&stub.server)
-        .await;
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", stub.server.uri());
-    let row_a = AskTarget::of_finding(&flat_findings()[0]);
-    let row_b = AskTarget::of_finding(&flat_findings()[1]);
-    let mut page = AskPage::mount(StackRoot).await;
-
-    page.click(&ask_mark(&row_a)).await;
-    page.settle_until("Project open: Acme review", 3000).await;
-    page.settle(300).await;
-    page.ask_the_chat("Is row A reachable?").await;
-    assert_eq!(
-        stub.chat_posts().await.len(),
-        1,
-        "row A's question went out"
-    );
-
-    // Row B is asked about while row A's reply is still on its way; then the reply arrives.
-    page.click(&ask_mark(&row_b)).await;
-    page.settle(3500).await;
-    let html = page.html();
-    assert!(
-        !html.contains(LATE),
-        "row A's late reply landed in row B's conversation: {html}"
-    );
-
-    page.ask_the_chat("And row B?").await;
-    let posts = stub.chat_posts().await;
-    assert_eq!(posts.len(), 2, "row B's question went out: {posts:?}");
-    let history = posts[1]["history"].to_string();
-    assert!(
-        !history.contains(LATE) && !history.contains("Is row A reachable?"),
-        "row B's question carries row A's conversation: {history}"
-    );
-    assert!(
-        posts[1]["system"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(&format!("Rule: {}", row_b.rule_id)),
-        "row B's question is about row B"
     );
 }
