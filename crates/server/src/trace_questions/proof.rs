@@ -180,7 +180,7 @@ impl Judge<'_> {
         } else {
             is_signature(bare, &source.code[proof.clone()])
         };
-        kind.or_else(|why| not(why))?;
+        kind.or_else(&not)?;
 
         // In the file of the supplier, and in the one of the finding, it stands before the use.
         let mut uses = Vec::new();
@@ -199,10 +199,10 @@ impl Judge<'_> {
         if uses.is_empty() {
             return self
                 .is_on_the_way(&source, &proof, path, supplier, answer, rows)
-                .or_else(|why| not(why));
+                .or_else(&not);
         }
         for used in uses {
-            is_before(&source, &proof, &used).or_else(|why| not(why))?;
+            is_before(&source, &proof, &used).or_else(&not)?;
             let is_here = supplier.at.path == *path;
             if barrier.kind == BarrierKind::Check && is_here {
                 let looks_at: Vec<String> =

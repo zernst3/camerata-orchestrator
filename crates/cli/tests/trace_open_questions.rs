@@ -90,7 +90,7 @@ fn found() -> Vec<Value> {
         one(
             1,
             "file/replaced",
-            ("src/routes/replace.ts", 6, "data: { path: row.oldPath }"),
+            ("src/routes/replace.ts", 7, "data: { path: row.oldPath }"),
             json!({ "answer": "no_fault", "why": "the only sender takes the path from its own row" }),
         ),
         one(
@@ -220,7 +220,7 @@ fn the_command_traces_a_saved_run_and_changes_nothing_in_it() {
         assert_eq!(code, 0, "{text}");
         for part in [
             "who choose the path",
-            "src/routes/replace.ts:6: data: { path: row.oldPath }",
+            "src/routes/replace.ts:7: data: { path: row.oldPath }",
             "answer: no fault: the only sender takes the path from its own row",
             "src/jobs/clear-copy.ts:8 ARCH-BOUNDARY-VALIDATION-1: medium -> no problem",
             "src/routes/sign-up.ts:9: data: { to: email, link }",

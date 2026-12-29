@@ -135,6 +135,11 @@ async fn a_value_from_a_request_read_before() {
             "body.path",
         ),
         of(
+            "a row that was just changed",
+            &["const row = await db.files.findOneAndUpdate(id, { path: req.body.path });"],
+            "row.path",
+        ),
+        of(
             "input",
             &["const input = schemaless(await req.json());"],
             "input.path",

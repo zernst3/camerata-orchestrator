@@ -52,12 +52,13 @@ fn call() -> Call {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
 enum Can {
-    CanHappen,
-    CannotHappen,
+    #[serde(rename = "can_happen")]
+    Happen,
+    #[serde(rename = "cannot_happen")]
+    Never,
     #[serde(other)]
-    CannotTell,
+    NobodyKnows,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -223,7 +224,7 @@ fn lacking(judge: &Judge<'_>, sheet: &Sheet<Challenge>, runs: &[AgentRun]) -> Ve
             lacks.push(format!("finding {n}: there is no answer"));
             continue;
         };
-        if answer.answer == Can::CannotTell {
+        if answer.answer == Can::NobodyKnows {
             continue;
         }
         if answer.shown_by.is_empty() {
@@ -249,12 +250,12 @@ fn verdict(judge: &Judge<'_>, answer: Option<&SecondAnswer>) -> Result<Vec<Quote
     let holds = |at: &&Quoted| shows_nothing(judge, at).is_none();
     let first = answer.shown_by.iter().find(holds);
     match (answer.answer, first) {
-        (Can::CanHappen, Some(at)) => Err(format!(
+        (Can::Happen, Some(at)) => Err(format!(
             "a second reader, who saw no answer, names a way in which it can still happen: {how} \
              ({})",
             shown(at)
         )),
-        (Can::CannotHappen, Some(_)) if answer.shown_by.iter().all(|at| holds(&at)) => {
+        (Can::Never, Some(_)) if answer.shown_by.iter().all(|at| holds(&at)) => {
             Ok(answer.shown_by.clone())
         }
         _ => Err(match how {

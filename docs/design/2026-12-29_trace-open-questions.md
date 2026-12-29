@@ -47,7 +47,7 @@ Types of TypeScript, the head of a function and statements that say something ab
 
 - a login or a check in front of all routes (middleware, a gateway, a decorator that is not named like a check);
 - a check whose name says nothing of what it does, such as `prepare(input)`;
-- a row looked up with a value from the request through a function that isn't named like a lookup, such as `loadRow(req.body.id)` (`find`, `select` and their like are known);
+- a row looked up with a value from the request through a function that isn't named like a lookup, such as `loadRow(req.body.id)` (`find`, `select` and their like are known, and those that also write, such as `findOneAndUpdate`, don't count);
 - a column in SQLite, which takes any text whatever its type, unless the table is strict;
 - an event beside a sender whose name is only known while the code runs, unless the answer says why that one can't send it.
 

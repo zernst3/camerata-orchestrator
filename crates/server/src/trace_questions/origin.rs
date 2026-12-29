@@ -81,7 +81,11 @@ fn is_like(cell: &'static OnceLock<Option<Regex>>, look: &str, text: &str) -> bo
 
 fn is_lookup(callee: &str) -> bool {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
+    // `findOneAndUpdate` and `findOrCreate` may give back what they were handed.
+    static WRITES: OnceLock<Option<Regex>> = OnceLock::new();
+    let writes = r"(?i)(?:updat|replac|creat|insert|upsert|modif|sav|build)\w*$";
     regex(&FIND, LOOKUPS).is_some_and(|look| look.is_match(callee))
+        && !is_like(&WRITES, writes, callee)
 }
 
 /// Where the code of `range` reads a request, by the byte. What a lookup in a store is asked with
@@ -151,7 +155,7 @@ pub fn values(source: &Source, range: &Range<usize>) -> BTreeSet<String> {
         }
         if after.starts_with('(') {
             // `row.path.trim()` is about `row.path`. The call that sends is about what it is given.
-            let has_none = after[1..].trim_start().starts_with(')');
+            let has_none = after.trim_start_matches('(').trim_start().starts_with(')');
             let object = chain.rsplit_once('.').map(|(object, _)| object.to_string());
             found.extend(object.filter(|_| has_none || n > 0));
             continue;

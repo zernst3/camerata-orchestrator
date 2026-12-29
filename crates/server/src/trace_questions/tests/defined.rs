@@ -45,7 +45,7 @@ fn of_the_helper() -> Value {
 #[tokio::test]
 async fn a_question_about_what_a_helper_does_needs_its_definition_and_no_caller() {
     let answer = says_what_it_does(&[of_the_helper()]);
-    let after = run(FILES, vec![row()], says(&[answer.clone()])).await;
+    let after = run(FILES, vec![row()], says(std::slice::from_ref(&answer))).await;
     assert_eq!(after.discarded.len(), 1, "{:?}", after.lines);
     assert_eq!(after.traced_away().shown_by[0].path, LOG);
     let text = &after.discarded[0].detail;

@@ -115,7 +115,7 @@ pub(super) fn changes(judge: &Judge<'_>, table: &str, column: &str, at: &Quoted)
             };
             if !path.ends_with(".sql") {
                 if !is_own && is_migration(path) {
-                    let has = |line: &str| words(line).any(|word| is_table(word));
+                    let has = |line: &str| words(line).any(&is_table);
                     if let Some(line) = text.lines().position(has) {
                         add(line + 1);
                     }
