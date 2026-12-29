@@ -86,3 +86,24 @@ The "can't tell" went up because tools are read now that no line spoke of before
    from a package; the arguments go to a list that only keeps a record of them.
 
 **Stored data** has not moved yet: its two causes of the start (what stands inside a value; a key with one end) stay.
+
+### The same look at `0855c83004424742f73b4ef3dc057dbe404c99f7`
+
+Nothing changed on the first set: 5 of 24 for certain, 75 "can't tell" (17, 20, 4, 2, 0, 32), no false report. The
+causes were taken up, but the real apps have a further turn in each of them, and one turn is enough to stop. In general
+words, what a small test of the same cause may lack:
+
+1. **32, tools taken in one by one (Python).** The registering call gets one object with name, description, schema and
+   code by keyword. One function for all tools looks the object up by its name in a module-wide table, turns
+   the arguments from a text into an object **only if they are a text**, checks that they are an object, and then calls the
+   code that the object holds, with a context **first** and the arguments **second**.
+2. **20, own form of a call.** A function per provider turns the answer of the model into the app's own list of
+   calls, each with a name and the parsed arguments under **new field names**, and gives it back as one field of an
+   object. A second function tries several providers and gives back what the first one answers. Only then a
+   loop runs the calls.
+3. **17, functions handed to a class.** The list of tools and the function that runs a tool both reach the class
+   as **arguments of its constructor**, the list as a function that builds it. The loop calls them later through a
+   field of a context object. The calls are first sorted into two lists (reading and writing).
+4. **4, a list of objects with a map.** The name and the schema stand **one level down** in the object, beside
+   the code, and the model gets only that inner part. Before the code runs, the name and the arguments also go to a
+   `yield` and to a function that asks a person for consent.

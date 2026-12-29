@@ -85,3 +85,9 @@ the operator should still hear, once per table and not per place, that the files
 **The 104 "can't tell" left**, by cause: the address of the client may be another project (45), the code does not
 show all names of a row or a list (24), the name is put together while the app runs (13), a condition in a function of
 another file adds to the query (12), several used tables that no file makes (9), other (1).
+
+### The same look at `2e46103c78a8a139d5d0d88f9b39b6faeb9524a6`
+
+15 of 24 for certain, 9 "can't tell", none passed over; no look-alike reported. "Can't tell" on the unchanged apps:
+18.0 per app (1, 8, 26, 39, 16). The 32 reports in one app are still there, as described above. Of the 90 left,
+the address of the client is the largest cause; it also holds back four of the nine planted faults.
