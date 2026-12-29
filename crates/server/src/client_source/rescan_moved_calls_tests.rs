@@ -458,14 +458,17 @@ async fn a_mended_difference_goes_beside_another_call_with_the_same_address() {
 
 const PAGE: &str = "export const page = 1;\n";
 
+/// The files of one commit, each with its new text, or none when it is deleted.
+type Edits<'a> = &'a [(&'a str, Option<&'a str>)];
+
 /// A story with two commits, up to the second rescan. The difference is at line 1 of `src/api.ts` first.
 /// After the second commit the server's file is `server` with one more line. The first one touches it too,
 /// but not when the second one mends it: the rescan would find the difference itself then.
 async fn rescanned_twice(
     before: &[(&str, &str)],
-    first: (&[(&str, Option<&str>)], (&str, usize)),
+    first: (Edits<'_>, (&str, usize)),
     server: &str,
-    second: (&[(&str, Option<&str>)], Option<(&str, usize)>),
+    second: (Edits<'_>, Option<(&str, usize)>),
 ) -> Played {
     let commented = format!("// The orders.\n{}", GIVES_NO_DUE.1);
     let mut after = first.0.to_vec();
