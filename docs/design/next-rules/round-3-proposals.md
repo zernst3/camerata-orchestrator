@@ -1,17 +1,24 @@
 # Round 3 of the rule changes: proposals
 
-December 29, 2026, second version. Nothing here is in the library yet. Each changed text waits as a patch in
+December 29, 2026, third version. Nothing here is in the library yet. Each changed text waits as a patch in
 `round-3/library/` and each new test case in `round-3/cases/`. The four changes to the engine are commits of their own on this
-branch, two of them with a repair. For each a patch in `round-3/leave-out/` takes it out again.
+branch, two of them with repairs. For each a patch in `round-3/leave-out/` takes it out again.
 
-## What the first review changed
+## What the reviews changed
 
-An independent review read the first version and asked for six changes. All six are made:
+**The second review** called all rule texts, advice texts and cases fine. It asked for one change in the engine, commit 0a06067d6:
+
+- The list of words that make a redirect more than a plain one was too short. It now knows `code` as a parameter, one-time codes,
+  SAML, invitation links, more ways to open an address in the browser and faults that only name a redirect.
+- The check on a customer's "low" had a shorter list of its own. Both now ask the same function, so they can't drift apart.
+- While testing I found one more: a finding that says "the password goes along" could stay low too. It no longer can.
+
+**The first review** asked for six changes. All six are made:
 
 | Nr | What the review found | What changed |
 | --- | --- | --- |
-| 1 | A redirect that leaks a sign-in code or a session cookie lost its minimum too | It keeps it (commit a8e6fa6ba) |
-| 2 | The word "low" anywhere in a customer's rule could hold a leaked session token at low | "Low" counts only where the text rates a plain redirect with it (commit efac7a37e) |
+| 1 | A redirect that leaks a sign-in code or a session cookie lost its minimum too | It keeps it (commits a8e6fa6ba and 0a06067d6) |
+| 2 | The word "low" anywhere in a customer's rule could hold a leaked session token at low | "Low" counts only where the text rates a plain redirect with it (commits efac7a37e and 0a06067d6) |
 | 3 | No severity for a private bucket that all signed-in users share and that people without an account can read | The storage rule names it: high |
 | 4 | The sentence on Python made a slow report medium too | A call that can take two seconds or more stays high |
 | 5 | The command in CICD-PIN-THIRD-PARTY-ACTIONS-1 also printed other versions | It names one version |
@@ -31,10 +38,10 @@ a counter.
 | 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | Others can read files that aren't sensitive: high, where the text gave no severity | Severity up | Yes |
 | 3 | Engine, commit 3dd5d2f50 | A redirect that also takes over an account keeps its rating | Severity up | Yes |
 | 3 | Engine, commit da6fa8201 | "Takes over any account" raises a rating as "take over any account" does today | Severity up | Yes |
-| 4 | Engine, commits 41e620128 and efac7a37e | A rule of the customer's own keeps the severity that its text names for a redirect | Severity up or down, as the customer wrote | Yes |
+| 4 | Engine, commits 41e620128, efac7a37e and 0a06067d6 | A rule of the customer's own keeps the severity that its text names for a redirect | Severity up or down, as the customer wrote | Yes |
 | 5 | SUPABASE-REALTIME-AUTHORIZATION-1 | Who is online on a public channel: medium, and high with contact data, a location or where being there is private | Severity up | Yes |
 | 6 | SEC-SIGNIN-RETURN-ADDRESS-EXACT-1 | The highest severity is high, as its text says | Severity down | Yes |
-| 6 | Engine, commits 20b6a4ae1 and a8e6fa6ba | "Without authentication" no longer lifts a plain redirect to high | Severity down | Your decision, I lean to yes |
+| 6 | Engine, commits 20b6a4ae1, a8e6fa6ba and 0a06067d6 | "Without authentication" no longer lifts a plain redirect to high | Severity down | Your decision, I lean to yes |
 | 7 | SUPABASE-REALTIME-AUTHORIZATION-1 | The gap for the topic | Wording only | Yes |
 | 7 | SUPABASE-STORAGE-OBJECT-POLICY-1 | The gap for the bucket, with an example in the commands | Wording only | Yes |
 | 7 | SQL-DB-INDEX-1 | The two gaps for the table and its column | Wording only | Yes |
@@ -262,10 +269,15 @@ may change only where the rule's own text names that severity.
 or "low severity". When the redirect hands a credential over, high stays the minimum, and the customer's text can only raise it.
 A text such as "traffic is low" still counts as a rating. It has an effect only when the AI itself rated a plain redirect low.
 
+**Commit 0a06067d6** says what a plain redirect is: the wording names no credential, code, personal data, write or script, and none of
+the other words on the list of point 6. In all other cases a customer's "low" doesn't count, and the finding is at least medium.
+"Rate a redirect low." and "Redirect findings: low" don't count as a rating yet. Such a finding stays medium, the safe side.
+
 **One limit of it.** The start page of the app hands an inspection only rules of the library today. A rule of the customer's
 own arrives when the request for the inspection holds it. The change works there and has no effect elsewhere.
 
-**Tests.** `severity_ceiling_open_redirect_follows_the_customers_own_rule` and, through the whole severity check with a
+**Tests.** `severity_ceiling_open_redirect_follows_the_customers_own_rule`,
+`severity_ceiling_lets_a_customers_low_hold_only_for_a_plain_redirect` and, through the whole severity check with a
 stand-in for the AI, `the_severity_check_keeps_what_the_customers_own_rule_says_about_a_redirect`.
 
 ## Point 5: a public channel that shows who is online
@@ -368,6 +380,10 @@ along or when the target can run as script. The first version knew few of these 
 minimum, and so does a fault that only names a redirect, such as an open admin list that "should redirect to the sign-in". Some
 plain redirects stay high by chance. That is the safe side.
 
+**Commit 0a06067d6** makes that list longer, after the second review. Three short words, OTP, SAML and nonce, count only where a word
+starts, because "footpath" holds one of them. `code=` counts as a sign-in code unless it is the status of the answer. The code of
+a plain redirect often names one, such as `RedirectResponse(to, status_code=302)`, and they would all have been high.
+
 **What speaks against it.** In doubt the rating should be too high. Here the text leaves no doubt, but it is your decision
 that is narrowed.
 
@@ -377,7 +393,8 @@ says "without authentication", it ends at high and not at medium. The two medium
 
 **Checked.** The harm of an open redirect is mainly phishing: [CWE-601](https://cwe.mitre.org/data/definitions/601.html).
 
-**Test and case.** `severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule`, and the case `link-in-the-letter`:
+**Tests and case.** `severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule` and
+`severity_floor_knows_the_words_for_more_than_a_plain_redirect`, and the case `link-in-the-letter`:
 medium, on a route without a sign-in. It no longer writes anything, because
 "writes" beside "without authentication" makes a finding high.
 
@@ -625,14 +642,16 @@ version 2 to 3
 ## After your yes
 
 **The engine.** The four changes are on this branch already. To take one out, apply its patch. They work in any order and
-together, and with all four the code of the engine is as it was before:
+together. Points 4 and 6 share a list of words, so each of their patches leaves it in place. When you take out both, apply the last
+patch after them. With all five the code of the engine is as it was before:
 
 | Commit | Patch in `round-3/leave-out/` |
 | --- | --- |
 | 3dd5d2f50 | `point-3-account.patch` |
 | da6fa8201 | `point-3-any-account.patch` |
-| 41e620128 and efac7a37e | `point-4-own-rules.patch` |
-| 20b6a4ae1 and a8e6fa6ba | `point-6-open-route.patch` |
+| 41e620128, efac7a37e and its part of 0a06067d6 | `point-4-own-rules.patch` |
+| 20b6a4ae1, a8e6fa6ba and its part of 0a06067d6 | `point-6-open-route.patch` |
+| The list in 0a06067d6, only after both patches above | `points-4-and-6-word-list.patch` |
 
 ```bash
 git apply docs/design/next-rules/round-3/leave-out/point-6-open-route.patch
@@ -675,22 +694,23 @@ SUPABASE-EXPOSURE-MATVIEW-1, SUPABASE-REALTIME-AUTHORIZATION-1 and SUPABASE-REAL
 
 ## What was run
 
-This is the second version of the page. All of it ran again on December 29, 2026.
+Everything ran on December 29, 2026.
 
-On this branch, with the library as it is:
+On this branch with the last change of the engine, and with the library as it is:
 
 | Check | Result |
 | --- | --- |
 | Tests of `camerata-rules` | 608 of 608 pass, and the example in the documentation |
-| Tests of `camerata-server`, without the two `30k_site` tests | 11,439 of 11,439 pass |
+| Tests of `camerata-server`, without the two `30k_site` tests | 11,441 of 11,441 pass |
 | Free check of the cases of `prove-rule` in the library | 18 of 18 pass |
 | `cargo clippy --workspace --all-targets` with `RUSTFLAGS="-D warnings"` | No warning |
 | `scripts/ci-script-tests.sh` | 32 of 32 pass |
 
-Each of the four patches in `leave-out` was also tried alone: the code builds without a warning. They apply in every order, and
-with all four the engine is as it was before.
+Each of the four patches for one point in `leave-out` was also tried alone, and both of points 4 and 6 together with the one for their
+list. The code builds without a warning each time. The patches apply in every order, and with all five the engine is as it was before.
 
-With all 24 patches and thirteen cases in place, for the time of the test only:
+With all 24 patches and thirteen cases in place, for the time of the test only. This ran before the last change of the engine. The
+texts and cases haven't changed since:
 
 - The lock took 24 new versions, and all 608 tests of `camerata-rules` pass.
 - All 11,439 tests of `camerata-server` pass, with the recorded snapshot written again.

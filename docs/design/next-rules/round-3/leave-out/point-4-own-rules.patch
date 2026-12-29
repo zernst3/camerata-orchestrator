@@ -30,10 +30,10 @@ index 4f7e088f9..25c1572c8 100644
  }
  
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 8576c1a34..c1764bcd2 100644
+index 80647441c..f2ab019e4 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -945,14 +945,8 @@ pub(super) fn mentions_client_only_privilege_gate(text: &str) -> bool {
+@@ -899,14 +899,8 @@ pub(super) fn mentions_client_only_privilege_gate(text: &str) -> bool {
  /// finding's prose, and must never demote it). R3 is a full bidirectional clamp like R2; R4 is
  /// cap-only like R1. R1 is checked last.
  pub(crate) fn apply_severity_ceiling_rule(f: Finding) -> Finding {
@@ -49,7 +49,7 @@ index 8576c1a34..c1764bcd2 100644
      if out.severity != before {
          let why = out
              .calibration_rationale
-@@ -1071,85 +1065,7 @@ fn clamp_to(f: &mut Finding, target: &str, rationale: &str) {
+@@ -1025,40 +1019,6 @@ fn clamp_to(f: &mut Finding, target: &str, rationale: &str) {
      f.calibration_rationale = Some(rationale.to_string());
  }
  
@@ -79,15 +79,21 @@ index 8576c1a34..c1764bcd2 100644
 -            // The only one that lets a finding end below the redirect's own severity.
 -            "low" => {
 -                rates_with_low(&text)
--                    && !["token", "cookie", "secret", " code", "credential"]
--                        .iter()
--                        .any(|w| finding.contains(w))
+-                    && !finding.contains(" code")
+-                    && !speaks_for_more_than_a_redirect(&finding)
 -            }
 -            severity => crate::rated_text::names(&text, severity),
 -        })
 -        .collect()
 -}
 -
+ /// Words that speak for more than a plain redirect: a sign-in code, a token or another secret goes
+ /// along, the target runs as script, or the fault is none and only names a redirect. A space stands
+ /// for a hyphen too. They count inside other words (`id_token`): one word too many leaves the
+@@ -1146,50 +1106,7 @@ fn sets_a_code(text: &str) -> bool {
+     })
+ }
+ 
 -/// Whether `text` rates something low ("a redirect is low", "low: help pages", "low severity") and
 -/// doesn't merely use the word ("keep the number low", "low-traffic pages", "it is low effort"). The
 -/// words of `text` are in small letters and stand one space apart.
@@ -136,7 +142,7 @@ index 8576c1a34..c1764bcd2 100644
      // W31 — checked FIRST, and cap-only.
      //
      // A row the engine flagged as possibly deliberate cannot be told apart from a deliberate
-@@ -1298,40 +1214,6 @@ pub(super) fn apply_severity_ceiling_rule_inner(
+@@ -1338,40 +1255,6 @@ pub(super) fn apply_severity_ceiling_rule_inner(
          && !camerata_rules::rule_names::library().has_rule(&f.rule_id)
          && !hides_a_worse_effect
      {
@@ -177,7 +183,7 @@ index 8576c1a34..c1764bcd2 100644
          if redirect_target == "high" {
              clamp_to(
                  &mut f,
-@@ -1396,15 +1278,3 @@ pub fn apply_severity_ceiling_rules(findings: Vec<Finding>) -> Vec<Finding> {
+@@ -1436,15 +1319,3 @@ pub fn apply_severity_ceiling_rules(findings: Vec<Finding>) -> Vec<Finding> {
          .map(apply_severity_ceiling_rule)
          .collect()
  }
@@ -194,10 +200,10 @@ index 8576c1a34..c1764bcd2 100644
 -        .collect()
 -}
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index 295dedec7..c111ec0a2 100644
+index f30bd0efb..2ef0abe16 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -998,114 +998,6 @@ fn severity_ceiling_open_redirect_leaves_a_rule_of_the_library_alone() {
+@@ -998,141 +998,6 @@ fn severity_ceiling_open_redirect_leaves_a_rule_of_the_library_alone() {
      }
  }
  
@@ -287,6 +293,33 @@ index 295dedec7..c111ec0a2 100644
 -            "{other}"
 -        );
 -    }
+-}
+-
+-/// A customer's "A redirect is low." rates a plain redirect and nothing worse beside it. What counts as
+-/// worse is the same list that the floor reads.
+-#[test]
+-fn severity_ceiling_lets_a_customers_low_hold_only_for_a_plain_redirect() {
+-    let id = "CUSTOM-exact-targets";
+-    let rules = [(id.to_string(), "A redirect is low.".to_string())];
+-    let rated = |more: &str| {
+-        let f = finding_with_detail(id, "low", &format!("{OPEN_REDIRECT_TEXT} {more}"));
+-        apply_severity_ceiling_rules_with(vec![f], &rules)
+-            .remove(0)
+-            .severity
+-    };
+-    assert_eq!(rated("It is used after the sign-in."), "low");
+-    let low: Vec<&str> = [
+-        "The login ticket and the JWT go along.",
+-        "The page redirects with `window.location.assign(next)`.",
+-        "The OTP goes along.",
+-        "A code goes along.",
+-        "The password goes along.",
+-        "The same request can delete the entry.",
+-    ]
+-    .into_iter()
+-    .filter(|more| rated(more) == "low")
+-    .collect();
+-    assert!(low.is_empty(), "these stayed low: {low:#?}");
 -}
 -
 -/// The severity check hands the rules of the inspection on to the ceiling.

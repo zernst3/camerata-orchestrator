@@ -1,67 +1,21 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
-index 8576c1a34..6a3c16364 100644
+index 80647441c..5272a99e2 100644
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -406,70 +406,10 @@ pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
+@@ -406,24 +406,10 @@ pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
      }
  }
  
 -/// The rule on open redirects. Its text says "An open redirect is medium, also after a sign-in".
 -const OPEN_REDIRECT_RULE: &str = "SEC-NO-OPEN-REDIRECT-1";
 -
--/// Words that speak for more than a plain redirect: the cases that the rule's text calls high (a
--/// sign-in code, a token or another secret goes along, or the target runs as script) and a fault that
--/// is none and only names a redirect. They count inside other words too (`id_token`): one word too
--/// many leaves the severity too high and not too low.
--const MORE_THAN_A_PLAIN_REDIRECT: &[&str] = &[
--    "token",
--    "jwt",
--    "cookie",
--    "secret",
--    "ticket",
--    "credential",
--    "session id",
--    "sign-in code",
--    "signin code",
--    "sign in code",
--    "login code",
--    "log-in code",
--    "authorization code",
--    "authorisation code",
--    "auth code",
--    "one-time code",
--    "verification code",
--    "magic link",
--    "sign-in link",
--    "login link",
--    "reset link",
--    "window.location",
--    "location.href",
--    "location.assign",
--    "location.replace",
--    "javascript",
--    "fetches",
--    "returns the body",
--    "can be reached without",
--    "can be opened without",
--    "reachable without",
--];
--
 -/// Whether `f` is a plain open redirect under the rule that rates it: its wording or its code says
 -/// "redirect" and nothing in it speaks for more. A redirect takes nobody past a sign-in, so that its
 -/// route asks for none doesn't lift it above the severity of the rule's text.
--/// Anything worse in the wording still does: a credential or personal data, a write, a full
--/// compromise or an effect of its own such as script.
 -fn is_a_plain_redirect_of_its_rule(f: &Finding, text: &str) -> bool {
 -    f.rule_id == OPEN_REDIRECT_RULE
 -        && text.contains("redirect")
--        && !MORE_THAN_A_PLAIN_REDIRECT.iter().any(|w| text.contains(w))
--        && !mentions_escalating_data_class(text)
--        && !mentions_worse_effect_than_a_redirect(text)
--        && !FULL_COMPROMISE_PHRASES
--            .iter()
--            .chain(FINDER_WRITE_OR_PERSONAL_DATA_PHRASES)
--            .any(|p| contains_phrase_as_word(text, p))
+-        && !speaks_for_more_than_a_redirect(text)
 -}
 -
  /// R-8, the only wording floor an agent finder row still gets: unauthenticated access is at least High,
@@ -74,7 +28,7 @@ index 8576c1a34..6a3c16364 100644
          return None;
      }
      if finder_unauthenticated_is_only_high(f, text) {
-@@ -509,9 +449,7 @@ pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, S
+@@ -463,9 +449,7 @@ pub(crate) fn severity_calibration_floor(f: &Finding) -> Option<(&'static str, S
      if is_agent_finder_row(f) {
          return agent_row_unauthenticated_floor(f, &text);
      }
@@ -86,10 +40,10 @@ index 8576c1a34..6a3c16364 100644
              Some((
                  "high",
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-index 295dedec7..1fcc24eab 100644
+index f30bd0efb..fba78e9f7 100644
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1525,76 +1525,6 @@ fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {
+@@ -1552,128 +1552,6 @@ fn a_hygiene_rule_row_is_never_floored_by_any_phrase() {
      }
  }
  
@@ -161,6 +115,58 @@ index 295dedec7..1fcc24eab 100644
 -            );
 -        }
 -    }
+-}
+-
+-/// The rows of the second review: secrets under other names, script targets, and faults that are no
+-/// redirect. A short word counts only where a word starts, and a status code hands nothing over.
+-#[test]
+-fn severity_floor_knows_the_words_for_more_than_a_plain_redirect() {
+-    let rated = |text: &str| {
+-        let f = finding_with_detail("SEC-NO-OPEN-REDIRECT-1", "medium", text);
+-        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
+-    };
+-    let plain = "The route redirects the browser to any address in `to`, without authentication.";
+-    let more = [
+-        "The address goes out with the `code` parameter.",
+-        "It goes out with the code parameter.",
+-        "It goes to `${next}?code=${code}`.",
+-        "It goes out with the one time code.",
+-        "It passes the OTP on.",
+-        "It goes out with the passcode.",
+-        "It passes the SAML response on.",
+-        "It passes `SAMLResponse` on.",
+-        "It goes out with the state and nonce of the sign-in.",
+-        "It goes out with the invitation link.",
+-        "It redirects with `document.location = next`.",
+-        "It redirects with `location = next`.",
+-        "It redirects with `window.open(next)`.",
+-    ]
+-    .map(|s| format!("{plain} {s}"));
+-    let no_redirect = [
+-        "The invoice list is open without authentication and should redirect to the sign-in.",
+-        "The admin page loads without authentication; it lacks the redirect to the sign-in.",
+-        "The admin page loads without authentication; it lacks the redirect to the login.",
+-        "The proxy requests any address and follows a redirect to internal hosts, without \
+-         authentication.",
+-    ]
+-    .map(str::to_string);
+-    let lost: Vec<&String> = more
+-        .iter()
+-        .chain(&no_redirect)
+-        .filter(|text| !["high", "critical"].contains(&rated(text).as_str()))
+-        .collect();
+-    assert!(lost.is_empty(), "these lost their minimum: {lost:#?}");
+-    let lifted: Vec<String> = [
+-        "The page is about a footpath.",
+-        "`return RedirectResponse(to, status_code=302)`",
+-        "`return RedirectResponse(to, status_code=status.HTTP_303_SEE_OTHER)`",
+-        "`return redirect(to, code=302)`",
+-    ]
+-    .iter()
+-    .map(|s| format!("{plain} {s}"))
+-    .filter(|text| rated(text) != "medium")
+-    .collect();
+-    assert!(lifted.is_empty(), "still plain redirects: {lifted:#?}");
 -}
 -
  /// What a real bump must still catch: a security rule of the corpus, a security category, and
