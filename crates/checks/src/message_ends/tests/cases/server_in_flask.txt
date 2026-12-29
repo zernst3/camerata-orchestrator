@@ -1,0 +1,21 @@
+What a server of Flask-SocketIO does, beside a page that sends `join` and waits for `joined`. ` / ` ends a
+line of Python.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives to the app joined; receives to the server join; sends to the app joined; sends to the server join | @socketio.on("join") / def join(room): /     emit("joined", room)
+receives to the app joined alone ~jioned; receives to the server jion alone ~join; sends to the app jioned alone ~joined; sends to the server join open | @socketio.on("jion") / def join(room): /     emit("jioned", room, broadcast=True)
+receives to the app joined alone ~jioned; receives to the server jion alone ~join; sends to the app jioned alone ~joined; sends to the server join alone ~jion | @socketio.event / def jion(room): /     emit("jioned", room)
+receives to the app joined alone; receives to the server /admin#join open; sends to the app /admin#joined alone; sends to the server join open | @socketio.on("join", namespace="/admin") / def join(room): /     emit("joined", room)
+receives to the app joined; receives to the server /admin#join open; sends to the app joined; sends to the server join open | @socketio.on("join", namespace="/admin") / def join(room): /     emit("joined", room, namespace="/")
+receives to the app joined open; receives to the server json open; sends to the app {} open; sends to the server join alone | @socketio.on("json") / def json(data): /     send(data, json=True)
+receives to the app joined alone; receives to the server message open; sends to the app message open; sends to the server join alone | @socketio.on("message") / def message(data): /     send(data)
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | def tell(): /     emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined, message alone; sends to the server join open | def tell(): /     socketio.emit("jioned") /     socketio.send("a")
+receives to the app joined open; receives to the server jion alone ~join; sends to the server join open | socketio.on_event("jion", join)
+receives to the app joined open; receives to the server /admin#join open; sends to the server join open | socketio.on_event("join", join, namespace="/admin")
+receives to the app joined alone; receives to the server jion alone ~join; sends to the app {}#jioned alone; sends to the server join alone ~jion | socketio.on_namespace(Main("/")) / class Main(Namespace): /     def on_jion(self, data): /         emit("jioned")
+receives to the app joined open; sends to the server join open | @socketio.on_error() / def failed(e): /     pass
+receives to the app joined open; sends to the server join open | @socketio.on_error_default / def failed(e): /     pass
+receives to the app joined open; sends to the server join open | socketio.run(app) / socketio.init_app(app) / socketio.stop()
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | app.socketio = socketio / app.socketio.emit("jioned")

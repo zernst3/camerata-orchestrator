@@ -1,0 +1,63 @@
+Another file beside a queue `invoices`, queues `…:orders` and channels `room:…` that nobody empties or hears
+and a channel `lobby` that nobody sends to. Before the bar: those of which nobody can tell now because the
+file may hide their other end. `<NL>` ends a line.
+
+invoices | b.ts: relay("invoices");
+- | b.ts: relay("your invoices");
+invoices | b.ts: relay("the 'invoices' queue");
+- | b.ts: const run = { invoices: pay };
+- | b.ts: db.from("invoices").select();
+room:{} | b.ts: relay(`room:${id}`);
+room:{} | b.ts: relay("room:");
+room:{} | b.ts: relay("room:7");
+- | b.ts: relay("rooms:7");
+room:{} | b.ts: relay("the room:7");
+{}:orders | b.ts: relay(":orders");
+{}:orders | b.ts: relay("a:orders");
+- | b.ts: relay("a:orders:b");
+{}:orders | b.ts: relay(`${name}:orders`);
+- | b.ts: cache.get(`room:${id}`);
+- | b.ts: cache.set(`room:${id}`, 1);
+room:{} | b.ts: cache.publish(`room:${id}`, 1);
+- | b.ts: redis.del([`room:${id}`]);
+- | b.ts: localStorage.setItem(`room:${id}`, "1");
+mail | b.ts: useQuery({ queryKey: ["a", `room:${id}`] });
+- | b.ts: useQuery({ mutationKey: [`room:${id}`] });
+room:{} | b.ts: useQuery({ topic: [`room:${id}`] });
+- | b.ts: useQuery({ "queryKey": [`room:${id}`] });
+- | b.tsx: export const A = () => <div id={`room:${id}`} />;
+- | b.tsx: export const A = () => <div id="room:1" />;
+room:{} | b.tsx: export const A = () => <Room name={`room:${id}`} />;
+room:{} | b.tsx: export const A = () => <Ui.Room name={`room:${id}`} />;
+- | b.ts: // room:7
+lobby | b.ts: relay("lobby");
+lobby | b.ts: relay("LOBBY");
+- | b.sql: create policy a on realtime.messages using (realtime.topic() like 'room:%');
+- | b.sql: alter policy a on b using (topic like 'room:%');
+- | b.sql: CREATE<NL>POLICY a on b using (topic like 'room:%');
+- | b.sql: -- a rule<NL>create policy a on b using (topic like 'room:%');
+- | b.sql: insert into notes values ('room:7');
+room:{} | b.sql: insert into notes select realtime.send('{}', 'closed', 'room:7');
+room:{} | b.sql: select realtime.send('{}', 'closed', 'room:7');
+mail, room:{} | b.sql: select realtime.broadcast_changes('room:7', 'a');
+- | b.sql: select 'room:7';
+mail, room:{} | b.sql: insert into notes values ('a'); select realtime.send('{}', 'closed', 'room:7');
+mail, room:{} | b.sql: select realtime.send('{}', 'closed', 'a'); insert into notes values ('room:7');
+- | b.sql: create table invoices (a int);
+invoices | b.sql: select notify('invoices');
+invoices | b.py: relay("invoices")
+- | b.py: relay("room:7")
+- | b.py: import redis<NL>relay("room:7")
+room:{} | b.py: channel.send(type="broadcast", topic="room:7")
+- | b.py: invoices = 1
+- | b.html: <div id="room:7"></div>
+- | b.html: <x-room id="room:7"></x-room>
+- | b.html: <div data-id="room:7"></div>
+mail | b.html: <a href="room:7">a</a>
+room:{} | b.html: <script>channel("room:7").send({ type: "broadcast" })</script>
+- | b.html: <script>channel("room:7")</script>
+mail | b.htm: <div class="a" id='room:7'>
+- | b.vue: <div id="room:7"></div>
+- | b.yml: queue: invoices
+- | b.md: the `invoices` queue
+- | b.md: your invoices

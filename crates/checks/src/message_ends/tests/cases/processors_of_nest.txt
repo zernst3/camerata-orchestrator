@@ -1,0 +1,26 @@
+Ways to write a processor of Nest, beside a class that adds `paid` and `refund`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives paid, refund; sends paid, refund | @Processor("mail") export class P extends WorkerHost { async process(job) { switch (job.name) { case "paid": return pay(job.data); case "refund": return refund(job.data); } } }
+receives paid, refnud alone ~refund; sends paid, refund alone ~refnud | @Processor("mail") export class P extends WorkerHost { async process(job) { switch (job.name) { case "paid": return pay(job.data); case "refnud": return refund(job.data); } } }
+receives *; sends paid, refund | @Processor("mail") export class P extends WorkerHost { async process(job) { return pay(job.data); } }
+receives refnud alone ~refund; sends paid alone, refund alone ~refnud | @Processor("mail") class P extends WorkerHost { constructor(private a: A) { super(); } async process(job) { if (job.name === "refnud") return refund(job.data); } }
+receives refnud alone ~refund; sends paid alone, refund alone ~refnud | export @Processor("mail") class P extends WorkerHost { async process(job) { if (job.name === "refnud") return refund(job.data); } }
+receives refnud alone ~refund; sends paid alone, refund alone ~refnud | @Injectable() @Processor("mail") export class P extends WorkerHost { async process(job) { if (job.name === "refnud") return refund(job.data); } }
+receives refnud alone ~refund; sends paid alone, refund alone ~refnud | @Processor({ name: "mail" }) export class P extends WorkerHost { async process(job) { if (job.name === "refnud") return refund(job.data); } }
+receives refnud alone ~refund; sends paid alone, refund alone ~refnud | @Processor({ name: "mail", concurrency: 5 }) export class P extends WorkerHost { async process(job) { if (job.name === "refnud") return refund(job.data); } }
+receives refnud alone ~refund; sends paid alone, refund alone ~refnud | @Processor("mail", { concurrency: 5 }) export class P extends WorkerHost { async process(job) { if (job.name === "refnud") return refund(job.data); } }
+receives {}#refnud? open; sends paid alone, refund alone | @Processor(options) export class P extends WorkerHost { async process(job) { if (job.name === "refnud") return refund(job.data); } }
+receives default#refnud? open; sends paid alone, refund alone | @Processor() export class P extends WorkerHost { async process(job) { if (job.name === "refnud") return refund(job.data); } }
+receives mails#*? open; sends paid alone ~mails#*, refund alone | @Processor("mails") export class P extends WorkerHost { async process(job) { return pay(job.data); } }
+sends paid open, refund open | @Processor("mail") export class P extends Base { async process(job) { return pay(job.data); } }
+sends paid open, refund open | @Processor("mail") export class P { async process(job) { return pay(job.data); } }
+sends paid open, refund open | @Processor("mail") export class P extends WorkerHost { async handle(job) { return pay(job.data); } }
+sends paid open, refund open | @Processor("mail") export class P extends WorkerHost { process = async (job) => { return pay(job.data); }; }
+receives paid; sends paid, refund alone | @Processor("mail") export class P extends WorkerHost { @OnWorkerEvent("failed") failed(job) { report(job); } async process(job) { if (job.name === "paid") return pay(job.data); } }
+receives *; sends dead#failed outside, paid, refund | @Processor("mail") export class P extends WorkerHost { constructor(@InjectQueue("dead") private dead) { super(); } @OnWorkerEvent("failed") failed(job) { this.dead.add("failed", job); } async process(job) { return pay(job.data); } }
+receives *; sends dead#failed alone, paid, refund | @Processor("mail") export class P extends WorkerHost { constructor(@InjectQueue("dead") private dead) { super(); } @OnWorkerEvent("completed") failed(job) { this.dead.add("failed", job); } async process(job) { return pay(job.data); } }
+receives *; sends dead#failed outside, paid, refund | @Processor("mail") export class P extends WorkerHost { constructor(@InjectQueue("dead") private dead) { super(); } @OnWorkerEvent("error") failed(job) { this.dead.add("failed", job); } async process(job) { return pay(job.data); } }
+receives *; sends dead#failed outside, paid, refund | @Processor("mail") export class P extends WorkerHost { constructor(@InjectQueue("dead") private dead) { super(); } async process(job) { try { return await pay(job.data); } catch (e) { await this.dead.add("failed", job); } } }
+receives {} open; sends dead#failed alone, paid open, refund open | @Processor("mail") export class P extends WorkerHost { constructor(@InjectQueue("dead") private dead) { super(); } async process(job) { await this.dead.add("failed", job); } }

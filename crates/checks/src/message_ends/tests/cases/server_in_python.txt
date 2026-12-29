@@ -1,0 +1,79 @@
+What a server of python-socketio does with `sio`, beside a page that sends `join` and waits for `joined`.
+` / ` ends a line of Python.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives to the app joined; receives to the server join; sends to the app joined; sends to the server join | @sio.on("join") / async def join(sid, room): /     await sio.emit("joined", room)
+receives to the app joined alone ~jioned; receives to the server jion alone ~join; sends to the app jioned alone ~joined; sends to the server join open | @sio.on("jion") / async def join(sid, room): /     await sio.emit("jioned", room)
+receives to the app joined; receives to the server join; sends to the app joined; sends to the server join | @sio.event / async def join(sid, room): /     await sio.emit("joined", room)
+receives to the app joined; receives to the server jion alone ~join; sends to the app joined; sends to the server join alone ~jion | @sio.event / async def jion(sid, room): /     await sio.emit("joined", room)
+receives to the app joined open; receives to the server jion alone ~join; sends to the server join alone ~jion | @sio.event() / async def jion(sid, room): /     pass
+receives to the app joined open; receives to the server /admin#join alone; sends to the server join alone | @sio.event(namespace="/admin") / async def join(sid, room): /     pass
+receives to the app joined open; receives to the server /admin#join open; sends to the server join open | @sio.on("join", namespace="/admin") / async def join(sid, room): /     pass
+receives to the app joined open; receives to the server join; sends to the server join | @sio.on("join", namespace="/") / async def join(sid, room): /     pass
+receives to the app joined open; receives to the server {}#join open; sends to the server join open | @sio.on("join", namespace=NS) / async def join(sid, room): /     pass
+receives to the app joined open; receives to the server *; sends to the server join | @sio.on("*") / async def every(event, sid, data): /     pass
+receives to the app joined open; receives to the server connect of the library; sends to the server join open | @sio.on("connect") / async def connect(sid, env): /     pass
+receives to the app joined open; receives to the server disconnect of the library; sends to the server join open | @sio.on("disconnect") / async def gone(sid): /     pass
+receives to the app joined open; receives to the server connect of the library; sends to the server join open | @sio.event / async def connect(sid, env): /     pass
+receives to the app joined alone; receives to the server message open; sends to the app message open; sends to the server join alone | @sio.on("message") / async def message(sid, data): /     await sio.send(data)
+receives to the app joined open; receives to the server join; sends to the server join | sio.on("join", join)
+receives to the app joined open; receives to the server jion alone ~join; sends to the server join open | sio.on("jion", handler=join)
+receives to the app joined open; receives to the server jion alone ~join; sends to the server join open | sio.on(event="jion", handler=join)
+receives to the app joined open; receives to the server {} open; sends to the server join open | sio.on(NAME, join)
+receives to the app joined open; receives to the server jion alone ~join; sends to the server join open | NAME = "jion" / sio.on(NAME, join)
+receives to the app joined open; receives to the server {} open; sends to the server join open | NAME = "jion" / NAME = "join" / sio.on(NAME, join)
+receives to the app joined open; receives to the server {} open; sends to the server join open | sio.on("ji" + "on", join)
+receives to the app joined open; receives to the server join; sends to the server join | sio.on(f"join", join)
+receives to the app joined open; receives to the server join:{} open; sends to the server join open | sio.on(f"join:{room}", join)
+receives to the app joined open; receives to the server {} open; sends to the server join open | sio.on("join" if big else "jion", join)
+receives to the app joined open; receives to the server {} open; sends to the server join open | for name in NAMES: /     sio.on(name, join)
+receives to the app joined open; receives to the server {} open; sends to the server join open | for name in ("join", "jion"): /     sio.on(name, join)
+receives to the app joined open; receives to the server {}#{} open; sends to the server join open | sio.on(*pair)
+receives to the app joined; sends to the app joined; sends to the server join open | await sio.emit("joined", room)
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | await sio.emit("jioned", room)
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | await sio.emit("jioned", {"a": 1}, room=sid)
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | await sio.emit("jioned", to=sid, namespace="/")
+receives to the app joined alone; sends to the app /admin#joined alone; sends to the server join open | await sio.emit("joined", namespace="/admin")
+receives to the app joined open; sends to the app {}#joined open; sends to the server join open | await sio.emit("joined", namespace=NS)
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | await sio.emit(event="jioned", data=1)
+receives to the app joined open; sends to the app {} open; sends to the server join open | await sio.emit(name, room)
+receives to the app joined open; sends to the app {}#joined open; sends to the server join open | await sio.emit("joined", **options)
+receives to the app joined open; sends to the app {}#{} open; sends to the server join open | await sio.emit(*args)
+receives to the app joined open; sends to the app {} open; sends to the server join open | await sio.emit()
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | await sio.call("jioned", 1, sid=sid)
+receives to the app joined alone; sends to the app message alone; sends to the server join open | await sio.send("hello")
+receives to the app joined alone; sends to the app /admin#message alone; sends to the server join open | await sio.send("hello", namespace="/admin")
+receives to the app joined open; sends to the server join open | await sio.enter_room(sid, "jion") / await sio.leave_room(sid, "a") / await sio.disconnect(sid) / await sio.save_session(sid, {})
+receives to the app joined open; sends to the server join open | sio.start_background_task(run) / sio.sleep(1)
+receives to the app joined alone; receives to the server /admin#join alone; sends to the app /admin#joined alone; sends to the server join alone | sio.register_namespace(Admin("/admin")) / class Admin(socketio.AsyncNamespace): /     async def on_join(self, sid, data): /         await self.emit("joined", data)
+receives to the app joined alone ~jioned; receives to the server jion alone ~join; sends to the app jioned alone ~joined; sends to the server join alone ~jion | sio.register_namespace(Main("/")) / class Main(socketio.AsyncNamespace): /     async def on_jion(self, sid, data): /         await self.emit("jioned", data)
+receives to the app joined open; sends to the server join open | class Main(socketio.AsyncNamespace): /     async def on_jion(self, sid, data): /         pass
+receives to the app joined open; sends to the server join open | app = socketio.ASGIApp(sio)
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | app = socketio.ASGIApp(sio, other) / await sio.emit("jioned")
+receives to the app joined open; sends to the server join open | wrap(sio)
+receives to the app joined open; sends to the server join open | from watcher import watch / watch(sio)
+receives to the app joined open; sends to the app {} open; sends to the server join open | def tell(name, data): /     sio.emit(name, data) / tell("jioned", 1)
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | def tell(server): /     server.emit("jioned") / tell(sio)
+receives to the app joined open; sends to the server join open | def tell(sio): /     sio.emit("jioned") / tell(other)
+receives to the app joined open; sends to the server join open | def tell(): /     sio = other() /     sio.emit("jioned")
+receives to the app joined open; sends to the server join open | def tell(): /     sio.emit("jioned") /     sio = other()
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | live = sio / live.emit("jioned")
+receives to the app joined open; sends to the server join open | live = sio if big else None / live.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | class Live: /     def __init__(self): /         self.sio = sio /     def tell(self): /         self.sio.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | class Live: /     def __init__(self, sio): /         self.sio = sio /     def tell(self): /         self.sio.emit("jioned") / Live(sio)
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | app.state.sio = sio / app.state.sio.emit("jioned")
+receives to the app joined open; sends to the server join open | app["sio"] = sio / app["sio"].emit("jioned")
+receives to the app joined open; sends to the server join open | tell = sio.emit / tell("jioned")
+receives to the app joined open; sends to the server join open | getattr(sio, "emit")("jioned")
+receives to the app joined open; sends to the server join open | partial(sio.emit, "jioned")()
+receives to the app joined open; sends to the app jioned alone ~joined; sends to the server join open | print(sio) / sio.emit("jioned")
+receives to the app joined open; sends to the server join open | async with sio.session(sid) as session: /     session["a"] = 1
+receives to the app joined open; sends to the server join open | sio.handlers["/"]["jion"] = join
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | if sio: /     sio.emit("jioned")
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | return_value = [sio.emit("jioned") for _ in range(2)]
+receives to the app joined open; sends to the server join open | # sio.emit("joined") / pass
+receives to the app joined open; sends to the server join open | """sio.emit("joined")""" / pass
+receives to the app joined open; sends to the app jioned? open; sends to the server join open | def join(sid: /     sio.emit("jioned")
+receives to the app joined open; sends to the server join open | del sio
+receives to the app joined open; sends to the server join open | global sio

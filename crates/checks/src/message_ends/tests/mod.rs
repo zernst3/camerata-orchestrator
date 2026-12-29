@@ -1,6 +1,7 @@
 //! Each library has planted faults and, beside each, the same code written correctly.
 
 mod bullmq;
+mod cases;
 mod compare;
 mod handed_on;
 mod inngest;

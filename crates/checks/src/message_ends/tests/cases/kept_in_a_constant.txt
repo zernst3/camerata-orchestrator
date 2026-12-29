@@ -1,0 +1,161 @@
+Apps that keep a message, a job or what starts a function in a constant before they send or give it.
+What is said of each end, and what may hide one. GOOD: written correctly. BAD: at least one is a problem.
+HELD: nothing is said of the end in question, and something in the code hides it. OPEN: nobody can tell.
+WRONG TODAY: a fault that is passed over or left open.
+
+=== WRONG TODAY a message in a constant
+--- src/room.ts
+import { createClient } from "@supabase/supabase-js";
+const room = createClient(url, key).channel("room");
+const message = { type: "broadcast", event: "guest_left", payload };
+await room.send(message);
+--- src/screen.ts
+import { createClient } from "@supabase/supabase-js";
+createClient(url, key).channel("room").on("broadcast", { event: "guest_gone" }, drop).subscribe();
+--- expected
+src/room.ts:4 sends room#guest_left: can't tell, the name also stands here, and this is (src/room.ts:4)
+src/screen.ts:2 receives room#guest_gone: nobody sends it
+src/room.ts:4 may hide what sends or receives guest_left: the name also stands here, and this is
+
+=== GOOD a message in a constant
+--- src/room.ts
+import { createClient } from "@supabase/supabase-js";
+const room = createClient(url, key).channel("room");
+const message = { type: "broadcast", event: "guest_gone", payload };
+await room.send(message);
+--- src/screen.ts
+import { createClient } from "@supabase/supabase-js";
+createClient(url, key).channel("room").on("broadcast", { event: "guest_gone" }, drop).subscribe();
+--- expected
+src/room.ts:4 sends room#guest_gone: met
+src/screen.ts:2 receives room#guest_gone: met
+
+=== OPEN a message that also goes to code that is not read
+--- src/room.ts
+import { createClient } from "@supabase/supabase-js";
+import { relay } from "relay";
+const room = createClient(url, key).channel("room");
+const message = { type: "broadcast", event: "guest_left", payload };
+await room.send(message);
+relay(message);
+--- src/screen.ts
+import { createClient } from "@supabase/supabase-js";
+createClient(url, key).channel("room").on("broadcast", { event: "guest_gone" }, drop).subscribe();
+--- expected
+src/room.ts:5 sends room#guest_left: can't tell, the name also stands here, and this is (src/room.ts:5)
+src/screen.ts:2 receives room#guest_gone: nobody sends it
+src/room.ts:5 may hide what sends or receives guest_left: the name also stands here, and this is
+
+=== WRONG TODAY a message that is written out into another one
+--- src/room.ts
+import { createClient } from "@supabase/supabase-js";
+const room = createClient(url, key).channel("room");
+const left = { type: "broadcast", event: "guest_left" };
+await room.send({ ...left, payload });
+--- src/screen.ts
+import { createClient } from "@supabase/supabase-js";
+const filter = { event: "guest_gone" };
+createClient(url, key).channel("room").on("broadcast", filter, drop).subscribe();
+--- expected
+src/room.ts:4 sends room#guest_left: can't tell, the name also stands here, and this is (src/room.ts:4)
+src/screen.ts:3 receives room#guest_gone: can't tell, the name also stands here, and this is (src/screen.ts:3)
+src/screen.ts:3 may hide what sends or receives guest_gone: the name also stands here, and this is
+src/room.ts:4 may hide what sends or receives guest_left: the name also stands here, and this is
+
+=== WRONG TODAY a message with a type that a helper sends
+--- src/room.ts
+import { createClient } from "@supabase/supabase-js";
+const room = createClient(url, key).channel("room");
+const tell = (message) => room.send(message);
+const left = { type: "broadcast", event: "guest_left", payload };
+tell(left as Message);
+--- src/screen.ts
+import { createClient } from "@supabase/supabase-js";
+createClient(url, key).channel("room").on("broadcast", { event: "guest_gone" }, drop).subscribe();
+--- expected
+src/room.ts:5 sends room#guest_left: can't tell, the name also stands here, and this is (src/room.ts:5)
+src/screen.ts:2 receives room#guest_gone: nobody sends it
+src/room.ts:5 may hide what sends or receives guest_left: the name also stands here, and this is
+
+=== WRONG TODAY events in constants and in a list
+--- src/shop.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+const paid = { name: "shop/paid", data };
+const shipped = { name: "shop/shiped", data };
+await inngest.send([paid, shipped]);
+--- src/functions.ts
+import { inngest } from "./shop";
+const trigger = { event: "shop/paid" };
+inngest.createFunction({ id: "pay" }, trigger, pay);
+inngest.createFunction({ id: "ship" }, { event: "shop/shipped" }, ship);
+--- expected
+src/shop.ts:3 sends shop/paid: met
+src/shop.ts:4 sends shop/shiped: can't tell, the name also stands here, and this is (src/shop.ts:5)
+src/functions.ts:2 receives shop/paid: met
+src/functions.ts:4 receives shop/shipped: nobody sends it, nearly the name of src/shop.ts:4
+src/shop.ts:5 may hide what sends or receives shop/shiped: the name also stands here, and this is
+
+=== WRONG TODAY what starts and what ends a function, in constants
+--- src/shop.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+const triggers = [{ event: "shop/paid" }];
+const end = [{ event: "shop/closed" }];
+inngest.createFunction({ id: "pay", triggers, cancelOn: end }, pay);
+inngest.send({ name: "shop/paid", data });
+--- expected
+src/shop.ts:4 receives shop/closed: can't tell, the name also stands here, and this is (src/shop.ts:5)
+src/shop.ts:3 receives shop/paid: met
+src/shop.ts:6 sends shop/paid: met
+src/shop.ts:5 may hide what sends or receives shop/closed: the name also stands here, and this is
+
+=== HELD the data of an event names another one
+--- src/shop.ts
+import { Inngest } from "inngest";
+export const inngest = new Inngest({ id: "shop" });
+const paid = { name: "shop/paid", data: { next: "shop/shipped" } };
+await inngest.send(paid);
+inngest.createFunction({ id: "pay" }, { event: "shop/paid" }, pay);
+inngest.createFunction({ id: "ship" }, { event: "shop/shipped" }, ship);
+--- expected
+src/shop.ts:3 sends shop/paid: met
+src/shop.ts:5 receives shop/paid: met
+src/shop.ts:6 receives shop/shipped: can't tell, the name also stands here, and this is (src/shop.ts:3)
+src/shop.ts:3 may hide what sends or receives shop/shipped: the name also stands here, and this is
+
+=== WRONG TODAY jobs in a list
+--- src/mail.ts
+import { Queue, Worker } from "bullmq";
+const mail = new Queue("mail");
+const jobs = [{ name: "receipt", data }, { name: "remindr", data }];
+await mail.addBulk(jobs);
+new Worker("mail", async (job) => {
+  if (job.name === "receipt") await sendReceipt(job.data);
+  if (job.name === "reminder") await remind(job.data);
+});
+--- expected
+src/mail.ts:6 receives mail#receipt: met
+src/mail.ts:7 receives mail#reminder: nobody sends it, nearly the name of src/mail.ts:4
+src/mail.ts:4 sends mail#receipt: met
+src/mail.ts:4 sends mail#remindr: can't tell, the name also stands here, and this is (src/mail.ts:4)
+src/mail.ts:4 may hide what sends or receives remindr: the name also stands here, and this is
+
+=== WRONG TODAY a tree of jobs in constants
+--- src/mail.ts
+import { FlowProducer, Worker } from "bullmq";
+const flow = new FlowProducer();
+const children = [{ name: "remindr", queueName: "mail", data }];
+const tree = { name: "receipt", queueName: "mail", children };
+await flow.add(tree);
+new Worker("mail", async (job) => {
+  if (job.name === "receipt") await sendReceipt(job.data);
+  if (job.name === "reminder") await remind(job.data);
+});
+--- expected
+src/mail.ts:4 sends mail#receipt: met
+src/mail.ts:3 sends mail#remindr: can't tell, the queue or channel also stands here, and (src/mail.ts:5)
+src/mail.ts:7 receives mail#receipt: met
+src/mail.ts:8 receives mail#reminder: nobody sends it, nearly the name of src/mail.ts:3
+src/mail.ts:5 may hide what sends or receives mail#*: the queue or channel also stands here, and
+src/mail.ts:5 may hide what sends or receives remindr: the name also stands here, and this is

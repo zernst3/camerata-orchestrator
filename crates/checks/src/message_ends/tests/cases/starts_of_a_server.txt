@@ -1,0 +1,26 @@
+Ways to start a server of Socket.IO, beside a page that sends `join` and waits for `joined`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import * as sio from "socket.io"; const io = new sio.Server(http); io.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import sio from "socket.io"; const io = sio(http); io.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import sio from "socket.io"; const io = sio.listen(http); io.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | const { Server } = require("socket.io"); const io = new Server(http); io.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | const io = require("socket.io")(http); io.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | const io = require("socket.io").listen(http); io.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | const sio = require("socket.io"); const io = new sio.Server(http); io.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import { Server as Live } from "socket.io"; const live = new Live(http); live.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import { Server } from "socket.io"; let io; export function start(http) { io = new Server(http); } export const tell = () => io.emit("jioned");
+receives to the app joined alone ~jioned; receives to the server jion alone ~join, connection? of the library; sends to the app jioned alone ~joined; sends to the server join alone ~jion | import { Server } from "socket.io"; export class Live { private io: Server; constructor(http) { this.io = new Server(http); this.io.on("connection", (s) => this.take(s)); } take(s) { s.on("jion", () => this.io.emit("jioned")); } }
+receives to the app joined open; receives to the server jion alone ~join; sends to the server join alone ~jion | import { Server } from "socket.io"; export class Live { io = new Server(http); start() { this.io.on("connection", this.take); } take = (s) => { s.on("jion", go); }; }
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import { Emitter } from "@socket.io/redis-emitter"; const io = new Emitter(redis); io.to("a").emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | import { Emitter } from "@socket.io/postgres-emitter"; const io = new Emitter(pool); io.emit("jioned");
+receives to the app joined alone ~jioned; sends to the app jioned alone ~joined; sends to the server join open | const io = require("socket.io-emitter")(redis); io.emit("jioned");
+receives to the app joined open; sends to the server join open, {}#jioned? open | import { WebSocketGateway, WebSocketServer, SubscribeMessage } from "@nestjs/websockets"; @WebSocketGateway() export class Live { @WebSocketServer() io; @SubscribeMessage("jion") take() { this.io.emit("jioned"); } }
+receives to the app joined open, {}#jion? open; sends to the server join open, {}#jioned? open | import { Server } from "ws"; const io = new Server({ port: 1 }); io.on("connection", (s) => { s.on("jion", go); s.emit("jioned"); });
+receives to the app joined open; sends to the server join open | import { Server } from "http"; const io = new Server(); io.emit("jioned");
+receives to the app joined open, {}#jion? open; sends to the server join open, {}#jioned? open | import type { Socket } from "socket.io"; export function take(socket: Socket) { socket.on("jion", go); socket.emit("jioned"); }
+receives to the app joined open, {}#connection? open; sends to the server join open | import { Socket } from "socket.io"; export function take(socket: Socket) { socket.on("connection", go); }
+receives to the app joined open; sends to the server join open, {}#jioned? open | import { Namespace } from "socket.io"; export function tell(room: Namespace) { room.emit("jioned"); }
+receives to the app joined open; sends to the server join open | import { something } from "socket.io"; something(http);
+receives to the app joined open; receives to the server jion alone ~join; sends to the server join alone ~jion | import { Server } from "socket.io"; import { Hono } from "hono"; const io = new Server(); io.attach(http); io.on("connection", (s) => { s.on("jion", go); });

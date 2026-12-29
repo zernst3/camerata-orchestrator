@@ -1,0 +1,175 @@
+Another file beside code in which nobody receives `guest:left`, `refund` and `Closed` and nobody sends
+`send_receipt`. Before the bar: the names of which nobody can tell now because the file may hide their other
+end. `<NL>` ends a line.
+
+guest:left | b.ts: const NAME = "guest:left";
+guest:left | b.ts: const NAME = 'guest:left';
+guest:left | b.ts: const NAME = `guest:left`;
+guest:left | b.ts: relay("guest:left");
+guest:left | b.ts: relay("the guest:left event");
+- | b.ts: relay("guest:lefty");
+- | b.ts: relay("my-guest:left");
+- | b.ts: relay("guest:left:late");
+guest:left | b.ts: relay("guest:left.");
+- | b.ts: relay("Guest:Left");
+closed | b.ts: relay("CLOSED");
+- | b.ts: relay("room closed today");
+refund | b.ts: relay("'refund'");
+- | b.ts: relay("a refund for you");
+send_receipt | b.ts: relay("send_receipt now");
+- | b.ts: relay("send receipt now");
+guest:left | b.ts: relay(`event ${"guest:left"}`);
+guest:left | b.ts: relay(`guest:left ${name}`);
+- | b.ts: relay(/guest:left/);
+refund | b.ts: const run = { refund: pay };
+refund | b.ts: const run = { refund: () => pay() };
+refund | b.ts: const run = { refund() { pay(); } };
+- | b.ts: const run = { refund: true };
+- | b.ts: const run = { refund: 5, send_receipt: "a" };
+refund | b.ts: function pay() {} const run = { refund: pay };
+- | b.ts: const amount = 5; const run = { refund: amount };
+refund | b.ts: const run = { "refund": pay };
+guest:left | b.ts: const run = { "guest:left": show };
+refund | b.ts: function refund() {} const run = { refund };
+- | b.ts: const refund = 5; const run = { refund };
+refund | b.ts: import { refund } from "./pay"; const run = { refund };
+- | b.ts: function make(refund) { return { refund }; }
+refund | b.ts: const run = {}; run.refund = pay;
+- | b.ts: const run = {}; run.refund = 5;
+- | b.ts: const run = {}; run.total = run.refund;
+- | b.ts: run.refund();
+- | b.ts: class Pay { refund() {} }
+- | b.ts: class Pay { refund = () => {}; }
+- | b.ts: type Name = "guest:left" | "refund";
+- | b.ts: interface Names { "guest:left": string; "refund"(): void }
+- | b.ts: import { a } from "refund";
+- | b.ts: import a from "guest:left";
+- | b.ts: export { a } from "refund";
+- | b.ts: const a = require("refund");
+- | b.ts: const a = await import("refund");
+- | b.ts: console.log("guest:left");
+- | b.ts: console.error("guest:left", error);
+- | b.ts: console.log(`sent guest:left to ${name}`);
+guest:left | b.ts: logger.info("guest:left");
+guest:left | b.ts: log("guest:left");
+- | b.ts: const log = (text) => console.log(text); log("guest:left");
+guest:left | b.ts: const log = (text) => { console.log(text); send(text); }; log("guest:left");
+- | b.ts: const log = text => console.log(text); log("guest:left");
+- | b.ts: const log = (level, text) => console.log(text); log("guest:left", "a");
+guest:left | b.ts: const log = ({ text }) => console.log(text); log("guest:left");
+- | b.ts: const log = createLogger("refund"); log.info("a"); log.warn("b");
+refund | b.ts: const log = createLogger("refund"); log.info("a"); start(log);
+- | b.ts: const log = pino({ name: "refund" }); log.info("guest:left");
+- | b.ts: const log = pino({ name: "refund" }); log.child({ a: 1 }); log.fatal("a");
+- | b.ts: export const log = pino({ name: "refund" }); log.info("guest:left");
+- | b.ts: class Pay { log = new Logger("refund"); run() { this.log.info("guest:left"); } }
+- | b.ts: class Pay { #log = new Logger("refund"); run() { this.#log.info("guest:left"); } }
+guest:left | b.ts: throw new Error("guest:left");
+- | b.ts: db.from("refund").select();
+- | b.ts: db.from("refund").insert(row);
+refund | b.ts: db.from("refund").on("a", run);
+refund | b.ts: db.from("refund");
+refund | b.ts: db.from("x", "refund").select();
+refund | b.ts: db.to("refund").select();
+- | b.ts: import { pgTable } from "drizzle-orm/pg-core"; export const refunds = pgTable("refund", {});
+refund | b.ts: import { pgEnum } from "drizzle-orm/pg-core"; export const kind = pgEnum("refund", ["a"]);
+refund | b.ts: import { pgEnum } from "drizzle-orm/pg-core"; export const kind = pgEnum("kind", ["refund"]);
+refund | b.ts: import { pgTable } from "./tables"; export const refunds = pgTable("refund", {});
+- | b.ts: listen({ schema: "public", table: "refund" });
+refund | b.ts: listen({ table: "refund" });
+refund | b.ts: listen({ schema: "refund", table: "a" });
+- | b.ts: sql`select * from refund`;
+- | b.ts: db.query("select * from refund");
+refund | b.ts: db.query("select * from 'refund'");
+refund | b.ts: db.query("select 'refund' from a");
+refund | b.ts: db.query("select * from \"refund\"");
+- | b.ts: notify("from refund");
+- | b.ts: // guest:left
+- | b.ts: // tells guest:left to all<NL>const a = 1;
+- | b.ts: /* guest:left */
+- | b.ts: /**<NL> * guest:left<NL> */
+- | b.ts: const a = "https://x.example/a"; // guest:left
+- | b.ts: const a = 4 / 2; // guest:left
+- | b.ts: const a = /\/\/x/; // guest:left
+- | b.ts: // it's a refund
+- | b.ts: // the "refund" job
+- | b.ts: // send_receipt
+refund | b.tsx: export const A = () => <p title="refund">refund</p>;
+- | b.tsx: export const A = () => <p>guest:left</p>;
+guest:left | b.tsx: export const A = () => <Live event="guest:left" />;
+guest:left | b.js: exports.name = "guest:left";
+- | b.test.ts: relay("guest:left");
+- | tests/b.ts: relay("guest:left");
+- | node_modules/x/b.js: relay("guest:left");
+guest:left | dist/b.js: relay("guest:left");
+guest:left | b.py: relay("guest:left")
+- | b.py: # guest:left
+guest:left | b.py: #guest:left
+guest:left | b.py: x = 1  # guest:left
+guest:left | b.py: def on_guest_left(): pass
+guest:left | b.py: def guest_left(): pass
+guest:left | b.py: class GuestLeft: pass
+guest:left | b.py: guestLeft = 1
+refund | b.py: def on_refund(): pass
+refund | b.py: def refund(): pass
+- | b.py: refunds = 1
+guest:joined, guest:left | b.py: relay(f"guest:{kind}")
+guest:joined, guest:left | b.py: relay("guest:" + kind)
+- | b.py: relay(f"guests:{kind}")
+- | b.py: relay("guest: a")
+send_receipt | b.py: relay("sendReceipt")
+send_receipt | b.py: relay("SEND_RECEIPT")
+- | b.py: receipt_send = 1
+guest:left | b.go: conn.Emit("guest:left", guest)
+- | b.go: // guest:left
+guest:left | b.go: func OnGuestLeft() {}
+guest:left | b.rb: emit 'guest:left'
+guest:joined, guest:left | b.php: $io->emit('guest:' . $kind);
+guest:joined, guest:left | b.php: $io->emit("guest:$kind");
+guest:left | b.rs: emit("guest:left");
+guest:left | b.sql: select notify('guest:left');
+refund | b.sql: select notify('refund');
+- | b.sql: update refund set a = 1;
+- | b.sql: select refund from a;
+- | b.sql: select * from refund;
+- | b.sql: create table "refund" (a int);
+- | b.sql: create table public.refund (a int);
+- | b.sql: create table "public"."refund" (a int);
+refund | b.sql: insert into refund values ('refund');
+- | b.sql: -- 'refund'
+send_receipt | b.sql: select 'send_receipt';
+send_receipt | b.sql: select send_receipt();
+guest:left | b.sh: curl -d '{"event":"guest:left"}' $URL
+- | b.sh: # guest:left
+refund | b.sh: curl -d "{\"event\":\"refund\"}" $URL
+guest:left | b.yml: event: guest:left
+- | b.yml: # guest:left
+guest:left | b.json: {"event": "guest:left"}
+refund | b.json: {"note": "your refund"}
+- | b.md: `guest:left`
+- | b.md: a refund for you
+- | b.md: the "refund" job
+- | b.txt: guest:left
+- | CHANGELOG: guest:left
+- | CHANGES: guest:left
+guest:left | README: guest:left
+guest:left | b.html: <script>on("guest:left")</script>
+- | b.html: <!-- guest:left -->
+guest:left | b.html: <!-- a -->guest:left
+guest:left | b.vue: <script>on("guest:left")</script>
+guest:left | b.vue: <template><!-- guest:left --></template>
+- | b.vue: <!-- guest:left -->
+guest:left | b.svelte: <script>on("guest:left")</script>
+- | b.css: .refund { color: red }
+- | package.json: {"name": "refund", "scripts": {"a": "node a.js"}}
+refund | package.json: {"scripts": {"a": "node a.js refund"}}
+- | package.json: {"scripts": {"refund": "node a.js"}}
+refund | package.json: {"scripts": {"a": "node a.js \"x\" refund"}}
+- | package.json: {"config": {"scripts": {"a": "refund"}}, "scripts": {"b": "c"}}
+- | package.json: {"scripts": {"b": "c"}, "keywords": ["refund"], "description": "guest:left"}
+guest:left | .env: EVENT=guest:left
+guest:left | .github/workflows/a.yml: run: node a.js guest:left
+
+# Wrong today: a problem is reported that is none, because the other file isn't seen.
+# A file that gives the name away may send it.
+- | b.mjs: export default "guest:left";

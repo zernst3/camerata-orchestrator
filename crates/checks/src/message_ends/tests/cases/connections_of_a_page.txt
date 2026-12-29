@@ -1,0 +1,44 @@
+Ways to connect a page to Socket.IO, beside a server that takes `join` and sends `joined`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; io("https://live.example.com").emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; io("https://live.example.com/").emit("jion");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io("https://live.example.com/admin").emit("join");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io("//live.example.com/admin").emit("join");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; io("live.example.com:3000").emit("jion");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io("/admin").emit("join");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io("/admin/?token=1").emit("join");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io("/admin#a").emit("join");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; io("/").emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; io("").emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; io({ path: "/live" }).emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; io(process.env.URL).emit("jion");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io(process.env.URL + "/admin").emit("join");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io(`${URL}/admin`).emit("join");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io(`${URL}/admin?x=1`).emit("join");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; io(`${URL}admin`).emit("jion");
+receives to the server join alone; sends to the app joined open; sends to the server /rooms/{}#join alone | import { io } from "socket.io-client"; io(`/rooms/${id}`).emit("join");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; io(`https://${host}/admin`).emit("join");
+receives to the server join; sends to the app joined open; sends to the server jion alone, join | import { io } from "socket.io-client"; const open = (at) => io(at); open("/").emit("jion"); open("/admin").emit("join");
+receives to the server join alone; sends to the app joined open; sends to the server /admin#join alone | import { io } from "socket.io-client"; const open = (at) => io(at); open("/admin").emit("join");
+receives to the server join; sends to the app joined open; sends to the server join | import { io } from "socket.io-client"; io(big ? "/" : "/admin").emit("join");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import io from "socket.io-client"; io().emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import io from "socket.io-client"; io.connect("/").emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join, lvae alone | import * as client from "socket.io-client"; client.io().emit("jion"); client.connect().emit("lvae");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { connect } from "socket.io-client"; connect().emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { lookup } from "socket.io-client"; lookup("/").emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | const io = require("socket.io-client"); io("/").emit("jion");
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | const { io } = await import("socket.io-client"); io("/").emit("jion");
+receives to the app jioned alone ~joined; receives to the server join alone ~jion; sends to the app joined alone ~jioned; sends to the server jion alone ~join | const socket = io(); socket.emit("jion"); socket.on("jioned", go);
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | const socket = io.connect(); socket.emit("jion");
+receives to the server join open; sends to the app joined open, jion? open | const socket = window.io(); socket.emit("jion");
+receives to the server join open; sends to the app joined open | import { Manager } from "socket.io-client"; const socket = new Manager(at).socket("/"); socket.emit("jion");
+receives to the server join open; sends to the app joined open | import { io as open } from "https://cdn.socket.io/4.7.5/socket.io.esm.min.js"; open().emit("jion");
+receives to the server join open, jioned? open; sends to the app joined open, jion? open | import { useSocket } from "./provider"; export function Room() { const socket = useSocket(); socket.emit("jion"); socket.on("jioned", go); socket.off("left"); }
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; export class Live { socket = io(); join() { this.socket.emit("jion"); } }
+receives to the app jioned alone ~joined; receives to the server join open; sends to the app joined alone ~jioned | import { io } from "socket.io-client"; export class Live { constructor() { this.socket = io(); this.socket.on("jioned", go); } }
+receives to the server join alone ~jion; sends to the app joined open; sends to the server jion alone ~join | import { io } from "socket.io-client"; let socket = null; export const get = () => { if (!socket) socket = io(); return socket; }; get().emit("jion");
+receives to the app jioned alone ~joined; receives to the server join alone ~jion; sends to the app joined alone ~jioned; sends to the server jion alone ~join | import { io } from "socket.io-client"; const ref = useRef(null); useEffect(() => { ref.current = io(); ref.current.on("jioned", go); }, []); const send = () => ref.current.emit("jion");
+receives to the app jioned alone ~joined; receives to the server join alone ~jion; sends to the app joined alone ~jioned; sends to the server jion alone ~join | import { io } from "socket.io-client"; const [socket, setSocket] = useState(null); useEffect(() => { const s = io(); s.on("jioned", go); setSocket(s); }, []); const send = () => socket.emit("jion");
+receives to the server join open; sends to the app joined open | import { io } from "socket.io-client"; export const socket = io(); io.on("connection", go);

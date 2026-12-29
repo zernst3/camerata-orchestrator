@@ -1,0 +1,43 @@
+Ways to listen to a channel of Supabase, beside code that sends `joined` and `left`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives room#left, room#joined; sends room#joined, room#left | room.on("broadcast", { event: "joined" }, add).on("broadcast", { event: "left" }, drop).subscribe();
+receives room#lfet alone ~room#left, room#joined; sends room#joined, room#left alone ~room#lfet | room.on("broadcast", { event: "joined" }, add).on("broadcast", { event: "lfet" }, drop).subscribe();
+receives room#closed alone, room#joined; sends room#joined, room#left alone | room.on("broadcast", { event: "joined" }, add).on("broadcast", { event: "closed" }, drop).subscribe();
+receives room#join alone, room#joined; sends room#joined, room#left alone | room.on("broadcast", { event: "joined" }, add).on("broadcast", { event: "join" }, add).subscribe();
+receives room#*; sends room#joined, room#left | room.on("broadcast", { event: "*" }, add).subscribe();
+receives room#joined; sends room#joined, room#left alone | room.on("broadcast", { event: "Joined" }, add).subscribe();
+receives room#closed alone; sends room#joined alone, room#left alone | room.on("BROADCAST", { event: "closed" }, add).subscribe();
+receives room#{} open; sends room#joined open, room#left open | room.on("broadcast", { event: name }, add).subscribe();
+receives room#joined:{} open; sends room#joined alone, room#left alone | room.on("broadcast", { event: `joined:${id}` }, add).subscribe();
+receives room#{} open; sends room#joined open, room#left open | room.on("broadcast", {}, add).subscribe();
+receives room#{} open; sends room#joined open, room#left open | room.on("broadcast", filter, add).subscribe();
+receives room#{} open; sends room#joined open, room#left open | room.on("broadcast").subscribe();
+sends room#joined open, room#left open | room.on().subscribe();
+receives room#{} open; sends room#joined open, room#left open | room.on(kind, { event: "closed" }, add).subscribe();
+sends room#joined open, room#left open | room.on("presence", { event: "sync" }, add).subscribe();
+receives of the database room#* outside; sends room#joined open, room#left open | room.on("postgres_changes", { event: "INSERT", schema: "public", table: "orders" }, add).subscribe();
+receives room#closed alone; receives of the database room#* outside; sends room#joined alone, room#left alone | room.on("postgres_changes", { event: "*", schema: "public" }, add).on("broadcast", { event: "closed" }, drop).subscribe();
+sends room#joined open, room#left open | room.on("system", {}, add).subscribe();
+receives room#{} open; sends room#joined open, room#left open | room.on(REALTIME_LISTEN_TYPES.BROADCAST, { event: "closed" }, add).subscribe();
+receives room#{} open; sends room#joined open, room#left open | for (const event of ["joined", "closed"]) room.on("broadcast", { event }, add);
+receives room#joined, room#closed alone; sends room#joined, room#left alone | ["joined", "closed"].forEach((event) => room.on("broadcast", { event }, add));
+receives room#joined, room#closed alone; sends room#joined, room#left alone | const on = (event) => room.on("broadcast", { event }, add); on("joined"); on("closed");
+receives hall#joined alone; sends room#joined alone, room#left alone | supabase.channel("hall").on("broadcast", { event: "joined" }, add).subscribe();
+receives rooom#joined alone ~room#joined; sends room#joined alone ~rooom#joined, room#left alone | supabase.channel("rooom").on("broadcast", { event: "joined" }, add).subscribe();
+receives room:{}#joined alone ~room#joined; sends room#joined alone ~room:{}#joined, room#left alone | supabase.channel(`room:${id}`).on("broadcast", { event: "joined" }, add).subscribe();
+receives {}#joined open; sends room#joined open, room#left alone | supabase.channel(name).on("broadcast", { event: "joined" }, add).subscribe();
+receives {}#closed alone; sends room#joined alone, room#left alone | supabase.channel(name).on("broadcast", { event: "closed" }, add).subscribe();
+receives room#closed alone; sends room#joined alone, room#left alone | supabase.channel("room").on("broadcast", { event: "closed" }, add).subscribe();
+receives room#closed alone; sends room#joined alone, room#left alone | useEffect(() => { const r = supabase.channel("room").on("broadcast", { event: "closed" }, add).subscribe(); return () => { supabase.removeChannel(r); }; }, []);
+receives room#closed alone, hall#joined alone; sends room#joined alone, room#left alone | const open = (at) => supabase.channel(at); open("room").on("broadcast", { event: "closed" }, add); open("hall").on("broadcast", { event: "joined" }, add);
+receives {}#closed open; sends room#joined open, room#left open | const names = { a: "room", b: "hall" }; supabase.channel(names[kind]).on("broadcast", { event: "closed" }, add);
+receives room#joined, room#closed alone; sends room#joined, room#left alone | room.on("broadcast", { event: big ? "joined" : "closed" }, add).subscribe();
+sends room#joined open, room#left open | emitter.on("broadcast", { event: "closed" }, add);
+sends room#joined open, room#left open | getRoom().on("broadcast", { event: "closed" }, add);
+receives {}#closed alone; sends room#joined alone, room#left alone | export function listen(room: RealtimeChannel) { room.on("broadcast", { event: "closed" }, add); }
+sends room#joined open, room#left open | import { emitter } from "events-lib"; emitter.on("broadcast", { event: "closed" }, add);
+
+# Wrong today: a name that nobody sends or receives is passed over or left open.
+receives room#joined, room#closed old; sends room#joined, room#left alone | const on = (event, run) => room.on("broadcast", { event }, ({ payload }) => run(payload)); on("joined", (x) => add(x)); on("closed", (x) => drop(x));

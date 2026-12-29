@@ -1,0 +1,100 @@
+How `guest:left` is sent through what a file exports, and `>>` another file that may use it. Before the bar:
+what is sent of which nobody can tell now, `-` when nothing hides it.
+
+guest:joined, {} | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.vue: <script>tell("a")</script>
+- | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.vue: <script>retell("a"); tells("a"); $tell("a"); _tell()</script>
+guest:joined, {} | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.vue: <script>a.tell("a")</script>
+- | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.vue: <script>import * as a from "./live-room"</script>
+- | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.vue: <script>import * as a from "./other/room"</script>
+- | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.py: tell("a")
+- | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.go: tell("a")
+- | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.sql: select tell('a')
+guest:joined, {} | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.svelte: <script>tell("a")</script>
+guest:joined, {} | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.html: <button onclick="tell('a')">a</button>
+- | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.md: tell("a")
+- | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.ts: import { tell } from "./live-room"; tell("a");
+guest:joined, {} | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.ts: import { tell } from "./live-room"; tell(name);
+guest:joined, {} | export function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.ts: import { tell } from "./live-room"; run(tell);
+guest:joined, {} | function tell(name) { io.emit(name); } tell("guest:left"); >> src/b.vue: <script>tell("a")</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); export { tell }; >> src/b.vue: <script>tell("a")</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); export { tell as say }; >> src/b.vue: <script>say("a")</script>
+- | const tell = (name) => io.emit(name); tell("guest:left"); export { tell as say }; >> src/b.vue: <script>sing("a")</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); export const say = tell; >> src/b.vue: <script>say("a")</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); export const all = { say: tell }; >> src/b.vue: <script>x.say("a")</script>
+- | const tell = (name) => io.emit(name); tell("guest:left"); export const all = { tell }; >> src/b.vue: <script>all.run()</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); export default tell; >> src/b.vue: <script>import a from "./live-room"</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); export default tell; >> src/b.vue: <script>liveRoom("a")</script>
+- | const tell = (name) => io.emit(name); tell("guest:left"); export default tell; >> src/b.vue: <script>room("a")</script>
+- | const tell = (name) => io.emit(name); tell("guest:left"); export default { tell }; >> src/b.vue: <script>import a from "./live-room"</script>
+- | const tell = (name) => io.emit(name); tell("guest:left"); export default 5; >> src/b.vue: <script>import a from "./live-room"</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); export { tell as default }; >> src/b.vue: <script>import a from "@/live-room.js"</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); module.exports = tell; >> src/b.vue: <script>const a = require("./live-room")</script>
+- | const tell = (name) => io.emit(name); tell("guest:left"); module.exports = { tell }; >> src/b.vue: <script>const a = require("./live-room")</script>
+guest:joined, {} | const tell = (name) => io.emit(name); tell("guest:left"); exports.say = tell; >> src/b.vue: <script>say("a")</script>
+guest:joined, {} | export default (name) => io.emit(name); >> src/b.vue: <script>import a from "./live-room"; a("a")</script>
+guest:joined, {} | export const make = () => { const tell = (name) => io.emit(name); tell("guest:left"); return { tell }; }; >> src/b.vue: <script>tell("a")</script>
+- | export const make = () => { const tell = (name) => io.emit(name); tell("guest:left"); return { tell }; }; >> src/b.vue: <script>make().run()</script>
+guest:joined, {} | export const make = () => { const tell = (name) => io.emit(name); tell("guest:left"); return { say: tell }; }; >> src/b.vue: <script>say("a")</script>
+guest:joined, {} | export const make = () => { const tell = (name) => io.emit(name); tell("guest:left"); return tell; }; >> src/b.vue: <script>make()("a")</script>
+guest:joined, {} | export const make = () => { const tell = (name) => io.emit(name); tell("guest:left"); return [tell]; }; >> src/b.vue: <script>make()[0]("a")</script>
+- | export const make = () => { const tell = (name) => io.emit(name); tell("guest:left"); }; >> src/b.vue: <script>make()</script>
+- | export const make = () => { const tell = (name) => io.emit(name); tell("guest:left"); }; >> src/b.vue: <script>tell("a")</script>
+guest:joined, {} | export const make = () => { const tell = (name) => io.emit(name); tell("guest:left"); run(tell); }; >> src/b.vue: <script>make()</script>
+guest:joined, {} | export class Live { tell(name) { io.emit(name); } go() { this.tell("guest:left"); } } >> src/b.vue: <script>live.tell("a")</script>
+- | export class Live { tell(name) { io.emit(name); } go() { this.tell("guest:left"); } } >> src/b.vue: <script>live.go("a")</script>
+guest:joined, {} | export class Live { tell = (name) => io.emit(name); go() { this.tell("guest:left"); } } >> src/b.vue: <script>live.tell("a")</script>
+guest:joined, {} | export class Live { static tell(name) { io.emit(name); } } Live.tell("guest:left"); >> src/b.vue: <script>Live.tell("a")</script>
+guest:joined, {} | export const live = { tell(name) { io.emit(name); } }; live.tell("guest:left"); >> src/b.vue: <script>live.tell("a")</script>
+guest:joined, {} | export const live = { tell: (name) => io.emit(name) }; live.tell("guest:left"); >> src/b.vue: <script>const { tell: say } = live</script>
+- | export const live = { tell: (name) => io.emit(name) }; live.tell("guest:left"); >> src/b.vue: <script>live.stop()</script>
+guest:joined, guest:left, {} | export const live = {}; live.tell = (name) => io.emit(name); live.tell("guest:left"); >> src/b.vue: <script>live.tell("a")</script>
+guest:joined, {} | export function useLive() { const tell = useCallback((name) => io.emit(name), []); tell("guest:left"); return { tell }; } >> src/b.vue: <script>const { tell } = useLive()</script>
+guest:joined, {} | export function useLive() { const tell = useCallback((name) => io.emit(name), []); tell("guest:left"); return { tell }; } >> src/b.vue: <script>useLive()</script>
+guest:joined | export const live = io; io.emit("guest:left"); >> src/b.vue: <script>live.emit("a")</script>
+- | export const live = io; io.emit("guest:left"); >> src/b.vue: <script>alive.emit("a")</script>
+guest:joined | export { io }; io.emit("guest:left"); >> src/b.vue: <script>io.emit("a")</script>
+- | export { io }; io.emit("guest:left"); >> src/b.vue: <script>radio.emit("a")</script>
+guest:joined | io.emit("guest:left"); >> src/b.vue: <script>io.emit("a")</script>
+guest:joined | app.set("io", io); io.emit("guest:left"); >> src/b.vue: <script>app.get("io").emit("a")</script>
+guest:joined | globalThis.live = io; io.emit("guest:left"); >> src/b.vue: <script>live.emit("a")</script>
+guest:left | export const EVENTS = { left: "guest:left", late: "guest:late" }; io.emit(EVENTS.left); >> src/b.vue: <script>on(EVENTS.left)</script>
+- | export const EVENTS = { left: "guest:left", late: "guest:late" }; io.emit(EVENTS.left); >> src/b.vue: <script>on(EVENTS.late)</script>
+guest:left | export const EVENTS = { left: "guest:left", late: "guest:late" }; io.emit(EVENTS.left); >> src/b.vue: <script>on(EVENTS?.left)</script>
+guest:left | export const EVENTS = { left: "guest:left", late: "guest:late" }; io.emit(EVENTS.left); >> src/b.vue: <script>on(EVENTS["left"])</script>
+guest:left | export const EVENTS = { left: "guest:left", late: "guest:late" }; io.emit(EVENTS.left); >> src/b.vue: <script>each(EVENTS)</script>
+- | export const EVENTS = { left: "guest:left", late: "guest:late" }; io.emit(EVENTS.left); >> src/b.vue: <script>import { EVENTS } from "./live-room"</script>
+- | export const EVENTS = { left: "guest:left", late: "guest:late" }; io.emit(EVENTS.left); >> src/b.vue: <script>MY_EVENTS.left; EVENTS2.left</script>
+guest:left | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.vue: <script>on(LEFT)</script>
+- | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.vue: <script>on(LEFTY)</script>
+- | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.vue: <script>import { LEFT } from "./live-room"</script>
+guest:left | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.vue: <script>import { LEFT as L } from "./live-room"; on(L)</script>
+guest:left | const LEFT = "guest:left"; io.emit(LEFT); >> src/b.vue: <script>on(LEFT)</script>
+guest:left | export enum Event { Left = "guest:left" } io.emit(Event.Left); >> src/b.vue: <script>on(Event.Left)</script>
+- | export enum Event { Left = "guest:left" } io.emit(Event.Left); >> src/b.vue: <script>on(Event.Late)</script>
+guest:left | export class Names { static left = "guest:left"; } io.emit(Names.left); >> src/b.vue: <script>on(Names.left)</script>
+guest:left | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.ts: import { LEFT } from "./live-room"; relay(LEFT);
+- | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.ts: import { LEFT } from "./live-room"; console.log(LEFT);
+guest:left | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.ts: import { LEFT } from "./live-room"; if (name === LEFT) run();
+- | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.ts: import { LEFT } from "./live-room"; type A = typeof LEFT;
+guest:left | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.ts: import { LEFT } from "./live-room"; const LATE = LEFT; relay(LATE);
+- | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.ts: export { LEFT } from "./live-room";
+- | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.ts: export * from "./live-room";
+guest:left | export const EVENTS = { left: "guest:left" } as const; io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS.left);
+guest:left | export const EVENTS = { left: "guest:left" } as const; io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS);
+- | export const EVENTS = { left: "guest:left" } as const; io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS.late);
+guest:left | export const EVENTS = { left: "guest:left" } as const; io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS["left"]);
+guest:left | export const EVENTS = { left: "guest:left" } as const; io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS[name]);
+guest:left | export const EVENTS = { left: "guest:left" } as const; io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; const { left } = EVENTS; relay(left);
+- | export const EVENTS = { left: "guest:left" } as const; io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; const { late } = EVENTS; relay(late);
+guest:left | export const EVENTS = { left: "guest:left" } as const; io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; Object.values(EVENTS).forEach(relay);
+guest:joined, {} | export const EVENTS = Object.freeze({ left: "guest:left" }); io.emit(EVENTS.left); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS.left);
+guest:joined, {} | export const EVENTS = { room: { left: "guest:left" } }; io.emit(EVENTS.room.left); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS.room);
+- | export const EVENTS = { room: { left: "guest:left" }, late: {} }; io.emit(EVENTS.room.left); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS.late);
+guest:joined, {} | export const EVENTS = ["guest:left", "guest:late"]; io.emit(EVENTS[0]); >> src/b.ts: import { EVENTS } from "./live-room"; relay(EVENTS);
+guest:late, guest:left | export const LEFT = big ? "guest:left" : "guest:late"; io.emit(LEFT); >> src/b.ts: import { LEFT } from "./live-room"; relay(LEFT);
+- | export const LEFT = `${"guest"}:left`; io.emit(LEFT); >> src/b.ts: import { LEFT } from "./live-room"; relay(LEFT);
+guest:left | export const LEFT = "guest:left" as const; io.emit(LEFT); >> src/b.ts: import { LEFT } from "./live-room"; relay(LEFT);
+
+# Wrong today: a problem is reported that is none, because the other file isn't seen.
+# The other file hands the name to code that isn't read.
+- | export const LEFT = "guest:left"; io.emit(LEFT); >> src/b.ts: import * as names from "./live-room"; relay(names.LEFT);

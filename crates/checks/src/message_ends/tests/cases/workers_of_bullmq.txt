@@ -1,0 +1,47 @@
+Ways to start a worker of BullMQ, beside a queue that gets `paid` and `refund`.
+What is sent and received stands before the bar. A name alone has its other end. `alone`: nobody sends or
+receives it, `~`: nearly that name. `open`: nobody can tell. `?`: only perhaps a message. `old`: an old name.
+
+receives {} open; sends paid open, refund open | new Worker("mail", pay);
+receives {} open; sends paid open, refund open | new Worker("mail");
+receives {} open; sends paid open, refund open | new Worker("mail", "./sandboxed.js");
+receives {} open; sends paid open, refund open | new Worker("mail", new URL("./sandboxed.js", import.meta.url));
+receives mails#* alone ~paid; sends paid alone ~mails#*, refund alone | new Worker("mails", async (job) => pay(job.data));
+receives {}#* open; sends paid open, refund open | new Worker(NAME, async (job) => pay(job.data));
+receives {}#* open; sends paid open, refund open | new Worker(process.env.QUEUE, async (job) => pay(job.data));
+receives *, *; sends paid, refund | new Worker("mail", async (job) => pay(job.data)); new Worker("mail", async (job) => refund(job.data));
+receives *; sends paid, refund | new Worker("mail", async () => pay());
+receives paid; sends paid, refund alone | new Worker("mail", async ({ name, data }) => { if (name === "paid") await pay(data); });
+receives paid; sends paid, refund alone | new Worker("mail", async ({ name: kind, data }) => { switch (kind) { case "paid": return pay(data); } });
+receives *; sends paid, refund | new Worker("mail", async ({ data }) => pay(data));
+receives paid; sends paid, refund alone | new Worker("mail", async ({ data, ...job }) => { if (job.name === "paid") await pay(data); });
+receives paid; sends paid, refund alone | new Worker("mail", async function (job) { if (job.name === "paid") await pay(job.data); });
+receives paid; sends paid, refund alone | async function work(job) { if (job.name === "paid") await pay(job.data); } new Worker("mail", work);
+receives paid; sends paid, refund alone | const work = async (job) => { if (job.name === "paid") await pay(job.data); }; new Worker("mail", work, {});
+receives paid; sends paid, refund alone | const work = async (job) => { if (job.name === "paid") await pay(job.data); }; new Worker("mail", async (job) => work(job));
+receives *; sends paid, refund | const work = async (job) => { if (job.name === "paid") await pay(job.data); }; new Worker("mail", (job) => { work(job).catch(report); });
+receives {} open; sends paid open, refund open | const work = async (job) => { if (job.name === "paid") await pay(job.data); }; new Worker("mail", traced(work));
+receives paid; sends paid, refund alone | const work = async (name, data) => { if (name === "paid") await pay(data); }; new Worker("mail", (job) => work(job.name, job.data));
+receives *; sends paid, refund | const work = async (name, data) => { if (name === "paid") await pay(data); }; new Worker("mail", (job) => work(job.data.name, job.data));
+receives paid; sends paid, refund alone | class Mails { async work(job) { if (job.name === "paid") await pay(job.data); } } const mails = new Mails(); new Worker("mail", (job) => mails.work(job));
+receives paid; sends paid, refund alone | class Mails { async work(job) { if (job.name === "paid") await pay(job.data); } start() { new Worker("mail", this.work.bind(this)); } }
+receives paid; sends paid, refund alone | class Mails { start() { new Worker("mail", async (job) => this.work(job)); } async work(job) { if (job.name === "paid") await pay(job.data); } }
+sends paid open, refund open | class Mails extends Worker { constructor() { super("mail", async (job) => pay(job.data)); } }
+receives paid; sends paid, refund alone | const start = (name, run) => new Worker(name, run); start("mail", async (job) => { if (job.name === "paid") await pay(job.data); });
+receives {}#* open; sends paid open, refund open | for (const name of ["mail", "other"]) new Worker(name, async (job) => pay(job.data));
+receives *, other#* alone; sends paid, refund | ["mail", "other"].map((name) => new Worker(name, async (job) => pay(job.data)));
+receives {} open; sends paid open, refund open | const run = big ? pay : refund; new Worker("mail", run);
+receives {} open; sends paid open, refund open | const run = big ? (job) => { if (job.name === "paid") pay(job.data); } : (job) => { if (job.name === "refund") refund(job.data); }; new Worker("mail", run);
+receives paid; sends paid, refund alone | new Worker("mail", async (job) => { if (job.name === "paid") await pay(job.data); }).on("failed", report);
+receives paid; sends paid, refund open | const worker = new Worker("mail", async (job) => { if (job.name === "paid") await pay(job.data); }); worker.on("completed", (job) => { if (job.name === "refund") done(job); });
+receives *; sends paid, refund | const worker = new Worker("mail", async (job) => { throw Worker.RateLimitError(); });
+receives paid; sends paid, refund alone | import { Worker as Runner } from "bullmq"; new Runner("mail", async (job) => { if (job.name === "paid") await pay(job.data); });
+receives paid; sends paid, refund alone | import * as bull from "bullmq"; new bull.Worker("mail", async (job) => { if (job.name === "paid") await pay(job.data); });
+receives paid; sends paid, refund alone | const { Worker: Runner } = require("bullmq"); new Runner("mail", async (job) => { if (job.name === "paid") await pay(job.data); });
+receives paid; sends paid, refund alone | const { Worker: Runner } = await import("bullmq"); new Runner("mail", async (job) => { if (job.name === "paid") await pay(job.data); });
+sends paid open, refund open | import { Worker as Runner } from "bullmq-pro"; new Runner("mail", async (job) => { if (job.name === "paid") await pay(job.data); });
+sends paid open, refund open | import { WorkerPro } from "@taskforcesh/bullmq-pro"; new WorkerPro("mail", async (job) => { if (job.name === "paid") await pay(job.data); });
+sends paid open, refund open | import Bull from "bull"; new Bull("mail").process("paid", pay);
+sends paid open, refund open | import { Worker as Thread } from "node:worker_threads"; new Thread("mail", { workerData });
+sends paid open, refund open | import { QueueEvents } from "bullmq"; new QueueEvents("mail").on("completed", done);
+receives paid; sends paid, refund alone | import { QueueEvents } from "bullmq"; new QueueEvents("mail").on("completed", done); new Worker("mail", async (job) => { if (job.name === "paid") await pay(job.data); });
