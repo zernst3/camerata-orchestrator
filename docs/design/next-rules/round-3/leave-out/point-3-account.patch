@@ -1,19 +1,19 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -795,6 +795,2 @@
+@@ -799,6 +799,2 @@
      "bypass authentication",
 -    // Taking over an account is in `takes_over_an_account`.
 -    "sets a new password",
 -    "set a new password",
 -    "setting a new password",
  ];
-@@ -803,3 +799,3 @@
+@@ -807,3 +803,3 @@
  pub(super) fn mentions_worse_effect_than_a_redirect(text: &str) -> bool {
 -    names_an_effect_worse_than_a_redirect(text) || asserted_words::takes_over_an_account(text)
 +    names_an_effect_worse_than_a_redirect(text)
  }
-@@ -1330,8 +1326,3 @@
+@@ -1326,8 +1322,3 @@
      // finding that names a second, worse effect beside the redirect.
 -    // A redirect that itself takes over an account hands over what a sign-in gives, so it is at least
 -    // high. One that names a secret keeps a high rating.
@@ -26,7 +26,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1223,100 +1223,2 @@
+@@ -1267,120 +1267,2 @@
              }
 -        }
 -    }
@@ -51,6 +51,27 @@ diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/se
 -            "high",
 -        ),
 -        ("Phishing isn't needed to take over the account.", "high"),
+-        // The word alone doesn't say that the visitor gives a password away.
+-        (
+-            "Attackers can use it for phishing to take over an account.",
+-            "high",
+-        ),
+-        (
+-            "It hands the session on. A fake sign-in page isn't needed to take over the account.",
+-            "high",
+-        ),
+-        (
+-            "With one click on a fake login page a stranger takes over the account.",
+-            "high",
+-        ),
+-        (
+-            "A fake login page receives the code and takes over the account.",
+-            "high",
+-        ),
+-        (
+-            "The visitor is logged in already, and a fake login page takes over the account.",
+-            "high",
+-        ),
 -        (
 -            "A phishing link sends the reset token to a stranger, who takes over the account.",
 -            "high",
@@ -96,10 +117,9 @@ diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/se
 -#[test]
 -fn severity_ceiling_open_redirect_that_only_helps_phishing_stays_medium() {
 -    for effect in [
--        "Attackers can use it for phishing to take over an account.",
--        "It helps a phishing page to take over the account.",
--        "An attacker can take over an account by phishing.",
 -        "A fake sign-in page behind it can take over another user's account.",
+-        "Behind a fake login page the attacker can take over an account.",
+-        "An attacker can take over an account through a fake sign-in page.",
 -    ] {
 -        let text = format!("{OPEN_REDIRECT_TEXT} {effect}");
 -        for rated in ["critical", "high", "medium", "low"] {

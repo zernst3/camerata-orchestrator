@@ -1,14 +1,13 @@
 diff --git a/crates/server/src/ai_audit/asserted_words.rs b/crates/server/src/ai_audit/asserted_words.rs
 --- a/crates/server/src/ai_audit/asserted_words.rs
 +++ b/crates/server/src/ai_audit/asserted_words.rs
-@@ -8,3 +8,2 @@
+@@ -8,3 +8,3 @@
      names_an_effect_worse_than_a_redirect, phrase_stands_at, CREDENTIAL_DATA_PHRASES,
--    FULL_COMPROMISE_PHRASES,
+-    END_OF_DETAIL, FULL_COMPROMISE_PHRASES,
++    END_OF_DETAIL,
  };
-@@ -69,25 +68,2 @@
-     })
--}
--
+@@ -71,25 +71,2 @@
+ 
 -/// The ways to say that somebody takes over one account. Those for every account are in
 -/// [`FULL_COMPROMISE_PHRASES`].
 -const TAKEN_OVER_ACCOUNT: &[&str] = &[
@@ -30,4 +29,6 @@ diff --git a/crates/server/src/ai_audit/asserted_words.rs b/crates/server/src/ai
 -        .iter()
 -        .chain(FULL_COMPROMISE_PHRASES)
 -        .any(|p| claims(text, p))
- }
+-}
+-
+ /// Whether `text` holds `phrase` as a word at a place that neither denies it nor only says where

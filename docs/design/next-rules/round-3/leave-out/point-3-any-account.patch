@@ -34,7 +34,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -            .any(|p| counts_for_the_floor(text, p))
 +            .any(|p| contains_phrase_as_word(text, p))
  }
-@@ -290,12 +274,2 @@
+@@ -294,12 +278,2 @@
  
 -/// Whether `phrase` in `text` counts for the severity floor. One on a full compromise has to be claimed,
 -/// so a sentence that denies it raises nothing.
@@ -47,7 +47,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -}
 -
  pub(super) fn mentions_unauthenticated_or_full_compromise(text: &str) -> bool {
-@@ -303,3 +277,3 @@
+@@ -307,3 +281,3 @@
          .iter()
 -        .any(|p| counts_for_the_floor(text, p))
 +        .any(|p| contains_phrase_as_word(text, p))
@@ -55,7 +55,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1631,81 +1631,2 @@
+@@ -1695,108 +1695,2 @@
      assert_eq!(out.calibration_rationale, None);
 -}
 -
@@ -101,13 +101,12 @@ diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/se
 -        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
 -    };
 -    let raised: Vec<&str> = [
--        "PKCE prevents the recipient from taking over any account.",
 -        "The page shows the name without taking over any account.",
 -        "It does not allow an attacker to take over any account.",
 -        "The sender cannot impersonate any user.",
 -        "The code expires, so there is no account takeover.",
--        "The owner check stops a stranger from taking over any account.",
--        "It is an open redirect. A visitor can be phished, which leads to account takeover.",
+-        "There is no account takeover here.",
+-        "It is an open redirect. A fake login page behind it leads to account takeover.",
 -        "It is an open redirect. A fake sign-in page behind it can take over any account.",
 -    ]
 -    .into_iter()
@@ -129,7 +128,35 @@ diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/se
 -        "Without any phishing the sender can take over any account.",
 -        "The sender does not read mail. The sender takes over any account.",
 -        "There is no account takeover protection on the reset route.",
+-        // More follows, so the sentence isn't the last word.
+-        "The form cannot take over any account. The API can.",
+-        "Not able to take over any account by itself, an attacker asks the API to do so.",
+-        "There is no account takeover from the browser, the API allows it.",
+-        // What a protection is for says nothing about the code in front of it.
+-        "PKCE prevents the recipient from taking over any account.",
+-        "The state value prevents account takeover, the callback ignores it.",
+-        "A second factor stops account takeover, this route signs in without one.",
+-        "Two-factor sign-in blocks account takeover and is skipped for this address.",
+-        "The signature check prevents account takeover. This route returns before it runs.",
+-        "A signed link prevents account takeover, the link here is unsigned.",
+-        "The team stopped account takeover on the web page and left the phone app open.",
+-        "The signature check does not let anyone take over any account. This route skips it.",
+-        "The route should not allow an attacker to take over any account.",
+-        "Signed in or not an attacker can take over any account.",
+-        "There is no account takeover alarm on this route.",
+-        "No account takeover is logged.",
+-        // Here "never" and "without" belong to another word.
+-        "A session that never ends allows full account takeover.",
+-        "The reset code can be tried without end, allowing an attacker to take over any account.",
+-        "The code can be tried without end allowing an attacker to take over any account.",
+-        // A phishing mail carries the link, and the redirect does the rest.
+-        "The callback is an open redirect that hands the session to any address. Used for phishing, this ends in account takeover.",
+-        "The login is an open redirect. One click in a phishing mail is enough for a full account takeover.",
+-        "The login is an open redirect. With one phishing mail an attacker takes over any account, no password is typed.",
+-        "The login is an open redirect. A phishing mail is enough for account takeover, because the user id and the signature stand in the address.",
+-        "It is an open redirect. A visitor can be phished, which leads to account takeover.",
 -        // Only a redirect leaves it at phishing.
+-        "A fake sign-in page opens and the reset route takes over any account.",
 -        "The victim opens a phishing mail and the reset route takes over any account.",
 -    ]
 -    .into_iter()

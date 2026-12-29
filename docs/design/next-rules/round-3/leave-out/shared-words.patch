@@ -6,7 +6,19 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -pub(super) const FULL_COMPROMISE_PHRASES: &[&str] = &[
 +const FULL_COMPROMISE_PHRASES: &[&str] = &[
      "full account compromise",
-@@ -235,39 +235,42 @@
+@@ -167,6 +167,2 @@
+ 
+-/// Stands between what a finding says and its code, so that a check can see where the words end. No text
+-/// of a finding holds this character.
+-pub(super) const END_OF_DETAIL: &str = " \u{1e} ";
+-
+ /// The lowercased text a D5 floor rule scans: `detail` + `snippet` + `category`, concatenated —
+@@ -177,3 +173,3 @@
+     format!(
+-        "{}{END_OF_DETAIL}{} {}",
++        "{} {} {}",
+         f.detail,
+@@ -239,39 +235,42 @@
  pub(super) fn contains_phrase_as_word(text: &str, phrase: &str) -> bool {
 -    !phrase.is_empty()
 -        && text
@@ -84,7 +96,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 +    }
 +    false
  }
-@@ -757,7 +760,2 @@
+@@ -761,7 +760,2 @@
  pub(super) fn mentions_worse_effect_than_a_redirect(text: &str) -> bool {
 -    names_an_effect_worse_than_a_redirect(text)
 -}
@@ -92,6 +104,11 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -/// The same without the words for a taken over account, which have to be claimed.
 -pub(super) fn names_an_effect_worse_than_a_redirect(text: &str) -> bool {
      // Code follows the colon with no space, so this one is no word of its own.
+@@ -885,3 +879,3 @@
+     format!(
+-        "{}{END_OF_DETAIL}{} {}",
++        "{} {} {}",
+         &f.detail[..cut],
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
@@ -122,15 +139,16 @@ diff --git a/crates/server/src/ai_audit/asserted_words.rs b/crates/server/src/ai
 deleted file mode 100644
 --- a/crates/server/src/ai_audit/asserted_words.rs
 +++ /dev/null
-@@ -1,240 +0,0 @@
+@@ -1,218 +0,0 @@
 -//! What a finding's words claim about a taken over account and about a secret in a redirect.
 -//!
 -//! The severity steps read a finding's text for phrases. A phrase alone claims nothing when the
--//! sentence denies it ("PKCE prevents the recipient from taking over any account") or when it only says
+-//! sentence denies it ("the name is shown without taking over any account") or when it only says
 -//! where phishing can end. In doubt the phrase counts, so that the severity is too high and not too low.
 -
 -use super::severity_rules::{
 -    names_an_effect_worse_than_a_redirect, phrase_stands_at, CREDENTIAL_DATA_PHRASES,
+-    END_OF_DETAIL,
 -};
 -
 -/// The secrets that a redirect can hand over. A space stands for a hyphen too. They count inside other
@@ -200,13 +218,14 @@ deleted file mode 100644
 -        .filter(|(i, _)| phrase_stands_at(text, *i, phrase))
 -        .any(|(i, _)| {
 -            let (before, after) = sentence_around(text, i, i + phrase.len());
--            !is_denied(before, after) && !is_where_phishing_ends(text, before, after)
+-            !is_denied(before, &text[i + phrase.len()..])
+-                && !is_where_phishing_ends(text, before, after)
 -        })
 -}
 -
 -/// The parts of the sentence of `text` in front of `start` and behind `end`.
 -fn sentence_around(text: &str, start: usize, end: usize) -> (&str, &str) {
--    const ENDS: [&str; 5] = [". ", "; ", "! ", "? ", "\n"];
+-    const ENDS: [&str; 6] = [". ", "; ", "! ", "? ", "\n", END_OF_DETAIL];
 -    let from = ENDS
 -        .iter()
 -        .filter_map(|e| text[..start].rfind(e).map(|i| i + e.len()))
@@ -225,29 +244,31 @@ deleted file mode 100644
 -    ["not", "never", "without", "cannot", "no"].contains(&word) || word.ends_with("n't")
 -}
 -
--/// Whether the sentence says that it doesn't happen: "without taking over any account", "prevents the
--/// recipient from taking over any account".
--fn is_denied(before: &str, after: &str) -> bool {
--    // "Unless the code leaks", "but members can": part of it does happen.
--    const YET: [&str; 12] = [
--        "unless", "except", "until", "if", "when", "but", "while", "though", "although", "yet",
--        "however", "missing",
+-/// Whether the finding ends with the words that it doesn't happen: "without taking over any account", "there
+-/// is no account takeover". `rest` is all that follows the phrase, up to the code and to a note of the
+-/// calibration. When more follows, the phrase counts: "The form cannot take over any account. The API can."
+-///
+-/// "PKCE prevents account takeover" is no denial. A finding is often written just so: what a protection is
+-/// for, and then or before that it is missing.
+-fn is_denied(before: &str, rest: &str) -> bool {
+-    // "No account takeover protection" says that something is gone.
+-    const ENDS_WITH: [&str; 3] = ["here", "possible", "risk"];
+-    // "The route should not let anyone take over any account" says nothing about what it does.
+-    const UNSURE: [&str; 12] = [
+-        "should", "must", "would", "could", "might", "may", "supposed", "meant", "if", "that",
+-        "which", "or",
 -    ];
--    // "There is no account takeover protection" says that something is gone.
--    const GUARDS: [&str; 6] = [
--        "protection",
--        "prevention",
--        "detection",
--        "check",
--        "checks",
--        "alert",
--    ];
--    if words(after).any(|w| YET.contains(&w))
--        || words(after).next().is_some_and(|w| GUARDS.contains(&w))
--    {
--        return false;
--    }
--    is_denied_right_before(before) || is_prevented(before)
+-    let end = [END_OF_DETAIL, "[calibrated", "[needs review"]
+-        .iter()
+-        .filter_map(|m| rest.find(m))
+-        .min()
+-        .unwrap_or(rest.len());
+-    words(&rest[..end])
+-        .filter(|w| !w.is_empty())
+-        .enumerate()
+-        .all(|(i, w)| i == 0 && ENDS_WITH.contains(&w))
+-        && !words(before).any(|w| UNSURE.contains(&w))
+-        && is_denied_right_before(before)
 -}
 -
 -/// The words of `text` without the marks around them.
@@ -259,10 +280,10 @@ deleted file mode 100644
 -/// Walks back from the phrase over words that carry a "not" to it. Any other word and any mark ends the
 -/// walk: "not only", "doesn't stop anyone from", "without a check, ".
 -fn is_denied_right_before(before: &str) -> bool {
--    const CARRIES: [&str; 26] = [
+-    const CARRIES: [&str; 24] = [
 -        "a", "an", "the", "to", "any", "ever", "even", "actually", "full", "complete", "able",
--        "being", "in", "lead", "leads", "end", "ends", "result", "allow", "allows", "allowing",
--        "let", "letting", "anyone", "anybody", "attacker",
+-        "being", "in", "lead", "leads", "result", "allow", "allows", "allowing", "let", "letting",
+-        "anyone", "anybody", "attacker",
 -    ];
 -    for word in before.split_whitespace().rev() {
 -        if denies(word) {
@@ -275,68 +296,41 @@ deleted file mode 100644
 -    false
 -}
 -
--/// Whether something prevents it for certain. "Nothing prevents", "should prevent" and "the check that
--/// prevents ... is gone" say the opposite, and a check in the browser prevents nothing.
--fn is_prevented(before: &str) -> bool {
--    const PREVENTS: [&str; 6] = [
--        "prevents",
--        "prevented",
--        "stops",
--        "stopped",
--        "blocks",
--        "blocked",
--    ];
--    const UNSURE: [&str; 27] = [
--        "nothing",
--        "nobody",
--        "none",
--        "neither",
--        "nor",
--        "only",
--        "if",
--        "when",
--        "unless",
--        "once",
--        "until",
--        "should",
--        "would",
--        "could",
--        "might",
--        "may",
--        "must",
--        "hardly",
--        "barely",
--        "that",
--        "which",
--        "client",
--        "client-side",
--        "browser",
--        "missing",
--        "lacks",
--        "instead",
--    ];
--    let list: Vec<&str> = words(before).collect();
--    let Some(verb) = list.iter().rposition(|w| PREVENTS.contains(w)) else {
--        return false;
--    };
--    let between = &list[verb + 1..];
--    let reaches_the_phrase = between.last().is_none_or(|w| *w == "from")
--        || between
--            .iter()
--            .all(|w| ["a", "an", "the", "any", "full", "complete"].contains(w));
--    let after_the_verb = before.rfind(list[verb]).map_or("", |i| &before[i..]);
--    reaches_the_phrase
--        && between.len() <= 8
--        && !after_the_verb.contains([',', ':', '('])
--        && !list.iter().any(|w| UNSURE.contains(w) || denies(w))
--}
--
--/// Whether the sentence only says where phishing can end: "can be used for phishing to take over an
--/// account", "take over an account by phishing". Only a redirect leaves it at that. Not so when the finding
--/// also hands over a secret or names a worse effect of its own, because then nobody has to be tricked out
--/// of a password.
+-/// Whether the sentence only says where phishing can end: "a fake sign-in page behind it can take over an
+-/// account". There the visitor gives the password away, and the redirect hands over nothing. The word
+-/// phishing alone isn't enough, because a phishing mail often only carries the link. Nor is a fake page when
+-/// the finding also names a secret, a session, a single click or a worse effect of its own.
 -fn is_where_phishing_ends(text: &str, before: &str, after: &str) -> bool {
--    const TRICKS: [&str; 4] = ["phish", "fake sign-in", "fake login", "social engineering"];
+-    const TRICKS: [&str; 10] = [
+-        "fake sign-in",
+-        "fake signin",
+-        "fake login",
+-        "fake log-in",
+-        "fake page",
+-        "fake copy",
+-        "false sign-in",
+-        "false login",
+-        "lookalike",
+-        "look-alike",
+-    ];
+-    const NO_TRICK_NEEDED: [&str; 16] = [
+-        "session",
+-        "signature",
+-        "assertion",
+-        "fragment",
+-        "hash",
+-        "key",
+-        "code",
+-        "reset",
+-        "click",
+-        "user id",
+-        "signed in",
+-        "logged in",
+-        "already",
+-        "no password",
+-        "without a password",
+-        "without the password",
+-    ];
 -    let own_part = [", and ", ", or ", ", while ", ", but "]
 -        .iter()
 -        .filter_map(|c| before.rfind(c).map(|i| i + c.len()))
@@ -360,6 +354,7 @@ deleted file mode 100644
 -        .join(" ");
 -    text.contains("redirect")
 -        && (is_named(own_part) || (by.iter().any(|b| after.starts_with(b)) && is_named(&next)))
+-        && !NO_TRICK_NEEDED.iter().any(|w| text.contains(w))
 -        && !names_a_secret(text)
 -        && !names_an_effect_worse_than_a_redirect(text)
 -}
@@ -375,5 +370,5 @@ diff --git a/docs/design/engine-finder-removal-ledger.md b/docs/design/engine-fi
 +++ b/docs/design/engine-finder-removal-ledger.md
 @@ -87,3 +87,2 @@
  | `crates/server/src/ai_audit/alternatives.rs` | 1,223 | 0 | delete | 17 | 0 | 1,178 | 28 | The alternatives stage; only `audit_repo` calls `recommend_alternatives_in`. The run journal's `alternatives_system_prompt` and `is_recommendations_reply` serve only the resume of an Engine run, which #527 refuses. Carry over: `finding_evidence_texts` (17 kept lines), which the fix stage uses, moves to `fix_stage.rs`. Goes with the file (only Engine code and Engine-only tests use these): `recommend_alternatives`, `recommend_alternatives_in`, `build_alternatives_block`, `parse_alternative_recommendations`, `normalize_requested_path` (used by `audit_run.rs`), `trimmed_evidence`, `alternatives_cache_breakpoints`, `alternatives_system_prompt`, `is_recommendations_reply` and `build_rules_block`, whose other callers are the scan prompt's Engine-only `plan_scan_inputs` (`digest_parse.rs`) and `scan_passes.rs`'s `representative_scan_sample`, which goes after the #527 preflight change. `RuleAlternatives` is defined in `ai_audit.rs`, not here, and stays (the Agent finder's conventions read it). | #526 |
--| `crates/server/src/ai_audit/asserted_words.rs` | 264 | 0 | keep | 264 | 0 | 0 | 0 | Tells whether a text claims a harm or denies it; `severity_rules.rs`, which is kept, uses it. |  |
+-| `crates/server/src/ai_audit/asserted_words.rs` | 241 | 0 | keep | 241 | 0 | 0 | 0 | Tells whether a text claims a harm or denies it; `severity_rules.rs`, which is kept, uses it. |  |
  | `crates/server/src/ai_audit/audit_run.rs` | 980 | 0 | delete | 4 | 0 | 976 | 0 | `audit_repo`, the Engine finder's entry. Callers: the Engine branch of `onboard.rs` (through `consensus::run_audit_passes`) and the `rescan-alternatives` route; #525 removes the route and consensus, #526 the branch. | #526 |

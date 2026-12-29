@@ -1,7 +1,7 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -1004,40 +1004,2 @@
+@@ -1008,40 +1008,2 @@
      f.calibration_rationale = Some(rationale.to_string());
 -}
 -

@@ -1,10 +1,10 @@
 # Round 3 of the rule changes: proposals
 
-December 29, 2026, fourth version. Nothing here is in the library yet. Each changed text waits as a patch in
+December 29, 2026, fifth version. Nothing here is in the library yet. Each changed text waits as a patch in
 `round-3/library/` and each new test case in `round-3/cases/`. The four changes to the engine are commits of their own on this
 branch, with repairs. For each a patch in `round-3/leave-out/` takes it out again.
 
-**The fourth version** follows two outside reviewers who read the final wording. What they said, what was taken and why stands in
+**The fourth and fifth version** follow two outside reviewers who read the final wording, and a review of the changes. What they said, what was taken and why stands in
 [round-4-outside-readings.md](round-4-outside-readings.md). The sentences below are the new ones.
 
 ## What the reviews changed
@@ -40,9 +40,9 @@ a counter.
 | 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | People without an account can read a private bucket whose files aren't meant for everyone: named as a fault, high or critical | Catches more | Yes |
 | 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | People without an account see only the names of private files: named as a fault, medium | Catches more | Yes |
 | 2 | SUPABASE-STORAGE-OBJECT-POLICY-1 | Others can read files that aren't sensitive: high, where the text gave no severity | Severity up | Yes |
-| 3 | Engine, commits 3dd5d2f50 and b47385fdc | A redirect that also takes over an account is at least high, and medium when it only helps phishing | Severity up, and down for phishing | Yes |
-| 3 | Engine, commits da6fa8201 and b47385fdc | "Takes over any account" raises a rating as "take over any account" does today, and neither does where the sentence denies it | Severity up, and down for a denial | Yes |
-| 4 | Engine, commits 41e620128, efac7a37e, 0a06067d6 and e9a46da64 | A rule of the customer's own keeps the severity that its text names for a redirect | Severity up or down, as the customer wrote | Yes |
+| 3 | Engine, commits 3dd5d2f50, b47385fdc and 9758e6e69 | A redirect that also takes over an account is at least high, and medium when a fake sign-in page takes the password | Severity up, and down for the fake page | Yes |
+| 3 | Engine, commits da6fa8201, b47385fdc and 9758e6e69 | "Takes over any account" raises a rating as "take over any account" does today, and neither does where the finding ends by denying it | Severity up, and down for a denial | Yes |
+| 4 | Engine, commits 41e620128, efac7a37e, 0a06067d6, e9a46da64, 9758e6e69 and 71f7f23bd | A rule of the customer's own keeps the severity that its text names for a redirect | Severity up or down, as the customer wrote | Yes |
 | 5 | SUPABASE-REALTIME-AUTHORIZATION-1 | Who is online on a public channel: medium, and high with contact data, a location or where being there is private | Severity up | Yes |
 | 6 | SEC-SIGNIN-RETURN-ADDRESS-EXACT-1 | The highest severity is high, as its text says | Severity down | Yes |
 | 6 | Engine, commits 20b6a4ae1, a8e6fa6ba and 0a06067d6 | "Without authentication" no longer lifts a plain redirect to high | Severity down | Your decision, I lean to yes |
@@ -245,15 +245,16 @@ unless its words name something worse. "Account takeover" counted, the verb didn
 
 - **Commit 3dd5d2f50** adds the forms of "take over the account", "take over an account", "take over another user's account" and
   "set a new password" to the list of worse effects. It only keeps the rating that the AI gave. It never raises one.
-- **Commit b47385fdc** follows the outside reading. A redirect that takes over an account is at least high now. When the text says that it
-  only helps phishing to get there, it stays medium. **Less strict:** "account takeover" by phishing made such a finding critical
-  until now. A sign-in code or another secret that goes along keeps a high rating too.
+- **Commits b47385fdc and 9758e6e69** follow the outside reading. A redirect that takes over an account is at least high now. It is medium only
+  when the text names a fake sign-in page that takes the password. **Less strict:** the words "account takeover" made such a finding
+  critical until now. A sign-in code or another secret that goes along keeps a high rating too.
 - **Commit da6fa8201** lets such words raise a rating, which is the second half of your point. "Take over any account",
   "impersonate any user" and "assume any user's identity" already made a finding critical. Now their other forms do too:
   takes, taking and the like. One account isn't enough for that: "takes over the account that is signed in on it" stays as
   rated.
-- **Commit b47385fdc** also reads the sentence around such words. "PKCE prevents the recipient from taking over any account" raises
-  nothing now. **Less strict:** the older words, such as "take over any account", raised a rating there too. In doubt they still count.
+- **Commits b47385fdc and 9758e6e69** also read the sentence around such words. A finding that ends with "without taking over any account" isn't
+  raised now. **Less strict:** the older words, such as "take over any account", raised a rating there too. In all other sentences they
+  still count, also in "PKCE prevents the recipient from taking over any account".
 - A redirect that only stands behind a page for passwords stays medium. That is tested.
 - "Assuming any user's identity" ends at high, because "assuming" also opens a condition and a condition stops at high.
 
@@ -280,7 +281,8 @@ redirects, because its text rates the fault. A rule that the customer wrote has 
 | Names no severity | critical | medium | medium, as before |
 | "Keep the number of redirects low." | low | medium | medium, as before |
 | "A redirect is low.", and the finding leaks a session token | low | high | high, as before |
-| "A redirect that leaks a token is medium.", and the finding does | high | high | medium |
+| "A redirect that leaks a token is medium.", and the finding does | high | high | high, as before |
+| "A redirect that leaks a token is critical.", and the finding does | high | high | critical |
 
 **Commit 41e620128.** The reviewer wanted to exempt every rule of the customer's own. I chose the narrower way, because a limit
 may change only where the rule's own text names that severity.
@@ -293,9 +295,8 @@ A text such as "traffic is low" still counts as a rating. It has an effect only 
 the other words on the list of point 6. In all other cases a customer's "low" doesn't count, and the finding is at least medium.
 "Rate a redirect low." and "Redirect findings: low" don't count as a rating yet. Such a finding stays medium, the safe side.
 
-**Commit e9a46da64** follows the outside reading. What the customer's text says about redirects in general, at any severity, takes nothing
-from a high rating when the finding leaks a secret, runs script or takes over an account. When the text rates just that harm, as in "a
-redirect that leaks a token is medium", its severity holds, up and down. That goes further than efac7a37e. **It can be less strict,** as the customer wrote.
+**Commits e9a46da64, 9758e6e69 and 71f7f23bd** follow the outside reading. Nothing in the customer's text lowers a finding rated high that leaks a secret,
+runs script or takes over an account. A text for just that harm, such as "a redirect that leaks a token is critical", can raise it.
 
 **One limit of it.** The start page of the app hands an inspection only rules of the library today. A rule of the customer's
 own arrives when the request for the inspection holds it. The change works there and has no effect elsewhere.
@@ -678,13 +679,13 @@ nothing uses any more. With all seven the code of the engine is as it was before
 
 | Commit | Patch in `round-3/leave-out/` |
 | --- | --- |
-| 3dd5d2f50 and its part of b47385fdc | `point-3-account.patch` |
-| da6fa8201 and its part of b47385fdc | `point-3-any-account.patch` |
-| 41e620128, efac7a37e, e9a46da64 and its part of 0a06067d6 | `point-4-own-rules.patch` |
+| 3dd5d2f50 and its part of b47385fdc and 9758e6e69 | `point-3-account.patch` |
+| da6fa8201 and its part of b47385fdc and 9758e6e69 | `point-3-any-account.patch` |
+| 41e620128, efac7a37e, e9a46da64 and its part of 0a06067d6, 9758e6e69 and 71f7f23bd | `point-4-own-rules.patch` |
 | 20b6a4ae1, a8e6fa6ba, bb9a376c0 and its part of 0a06067d6 | `point-6-open-route.patch` |
 | The list in 0a06067d6, only after both patches of points 4 and 6 | `points-4-and-6-word-list.patch` |
 | The words for a taken over account, only after `point-3-account` and the one above | `points-3-4-and-6-account-words.patch` |
-| What is left of b47385fdc with the row of c5cf74ff9, only after all others | `shared-words.patch` |
+| What is left of b47385fdc and 9758e6e69 with the row of c5cf74ff9, only after all others | `shared-words.patch` |
 
 ```bash
 git apply docs/design/next-rules/round-3/leave-out/point-6-open-route.patch
@@ -743,7 +744,8 @@ Each of the four patches for one point in `leave-out` was also tried alone, and 
 that clean up. The code builds without a warning each time and the severity tests pass. The patches apply in each of the 226 allowed
 orders, and with all seven the engine is as it was before.
 
-With all 24 patches and 17 cases in place, for the time of the test only:
+With all 24 patches and 17 cases in place, for the time of the test only. This ran on the fourth version. The texts and cases are still
+the same, and only the engine changed after it, in 9758e6e69 and 71f7f23bd:
 
 - The lock took 24 new versions, and all 608 tests of `camerata-rules` pass.
 - All 11,447 tests of `camerata-server` pass, with the recorded snapshot written again.

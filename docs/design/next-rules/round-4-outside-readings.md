@@ -3,6 +3,9 @@
 December 29, 2026. Two outside reviewers read the final wording of [round 3](round-3-proposals.md). Below stands what was taken, what
 was left and why. I sorted by evidence and not by votes. Nothing here is in the library. You decide on each sentence at the end.
 
+**Fifth version.** A review of the fourth one approved the rule texts and found that the program believed too many words. Points 4, 5 and
+6 are repaired (commit 9758e6e69) and rate higher than before.
+
 **Both reviewers keep** the sentence of SQL-DB-NPLUSONE-1 and the maximum of high for SEC-SIGNIN-RETURN-ADDRESS-EXACT-1. Nothing
 changes there.
 
@@ -13,9 +16,9 @@ changes there.
 | 1 | The Supabase client in Python | In part | It waits as long as `psycopg2` does, so an ordinary query stays medium. "A whole table" was a poor example | [Measured](#1-the-supabase-client-in-python), [libpq](https://www.postgresql.org/docs/current/libpq-connect.html), [client](https://raw.githubusercontent.com/supabase/supabase-py/v2/src/postgrest/src/postgrest/_sync/request_builder.py) |
 | 2 | Files in Supabase Storage | Yes, with one sentence added | "Such a policy" pointed at writing, and a policy for downloads was excused for everybody | [Permissions](https://supabase.com/docs/guides/storage/security/permissions), [helper functions](https://supabase.com/docs/guides/storage/schema/helper-functions) |
 | 3 | Who is online | Yes, without the topic | "Tells something private" fits every channel for members | [Settings](https://supabase.com/docs/guides/realtime/settings), [Presence](https://supabase.com/docs/guides/realtime/presence) |
-| 4 | A redirect that takes over an account | Yes, both proposals | At least high when it does so itself, medium when it only helps phishing | Test, failed before |
-| 5 | "Takes over any account" makes critical | In part | Denied sentences raise nothing now, and neither does phishing behind a redirect. A chain of faults still counts. The maximum of a rule holds already | Test, failed before |
-| 6 | A customer's own severity | Yes, both proposals | "Medium" lowered a leaked sign-in ticket | Test, failed before |
+| 4 | A redirect that takes over an account | In part | At least high when it does so. Medium only when a fake sign-in page takes the password. The word phishing alone isn't enough | Test, failed before |
+| 5 | "Takes over any account" makes critical | In part | A finding that ends by denying it raises nothing. "PKCE prevents ..." and a chain of faults still count. The maximum of a rule holds already | Test, failed before |
+| 6 | A customer's own severity | In part | "Medium" lowered a leaked sign-in ticket. A rating of just that harm now only raises, because the words can't show what it covers | Test, failed before |
 | 7 | "Without authentication" | Left | A missing header beside a plain redirect keeps nothing high. The reviewer's fear isn't so | Test, passed before too |
 | 8 | CICD-PIN-THIRD-PARTY-ACTIONS-1 | Yes | The second line ran as a command of its own | Ran in a shell |
 | 9 | SQL-SOFT-DELETE-PARTIAL-INDEX-1 | Yes | The upsert changed the deleted row | Ran on PostgreSQL 16, [INSERT](https://www.postgresql.org/docs/current/sql-insert.html) |
@@ -25,14 +28,17 @@ changes there.
 
 ## Less strict than today
 
-"Today" means the library and the program as they were before round 3. Only these rate less or catch less than today:
+"Today" means the library and the program as they were before round 3. The table holds all of round 3 and round 4 that rates or catches
+less than today:
 
 | Where | What is less strict |
 | --- | --- |
 | Point 1 | A quick query through the Supabase client is medium. The AI could say high until now |
-| Point 4 | An open redirect with "account takeover" by phishing ends at medium. The word alone made it critical |
-| Point 5 | A sentence that denies a full compromise raises nothing. "Without taking over any account" isn't new to the program: "take over any account" and four more made a finding critical in every sentence |
-| Point 6 | A leaked token, script or a taken over account can end at medium or low when the customer's own rule rates just that harm so |
+| Point 4 | An open redirect with "account takeover" through a fake sign-in page ends at medium. The word alone made it critical |
+| Point 5 | A finding that ends by denying a full compromise raises nothing. The words alone made it critical |
+| Round 3, point 4 | A plain redirect that the AI rated low stays low when the customer's own rule rates redirects low. It was lifted to medium |
+| Round 3, point 6 | "Without authentication" no longer lifts a plain redirect to high. **Your decision**, because it narrows one that you made |
+| Round 3, point 6 | The highest severity of SEC-SIGNIN-RETURN-ADDRESS-EXACT-1 is high. The AI could say critical until now |
 
 Two more changes are milder than the third version of round 3 and still stricter than today:
 
@@ -99,6 +105,8 @@ Among what is correct:
 - **What I added:** the reviewer wrote that the list alone is no download, and gave no severity. The names are still a leak, so it is
   medium and not dropped. In a finding that says "without authentication" the program makes it high, as for every access without a
   sign-in.
+- **For you, not changed:** names such as `12.pdf` tell nothing, but a name can hold a person or an illness. The review suggests to add "and high
+  when the names themselves give away something sensitive" to the sentence on names. I lean to yes.
 - **What I kept:** "Medium." for the list of a public bucket holds also when the code doesn't say whom the files are for. The proposed
   words would have named a severity only for files that are meant for everyone.
 
@@ -174,7 +182,7 @@ Wording only, in both places.
 - Round 3: On a small table change the type with `ALTER TABLE orders ALTER COLUMN paid_at TYPE timestamptz USING paid_at AT TIME ZONE 'America/New_York'`, with your own names and the zone the values were written in.
 - Now: On a small table change the type with `ALTER TABLE orders ALTER COLUMN paid_at TYPE timestamptz USING paid_at AT TIME ZONE '...'`, with your own names. In place of the dots put the zone in which the values were written, such as `Europe/Berlin`. As long as the dots stand there, PostgreSQL refuses the command. A wrong zone moves every time by hours without an error.
 
-With `'...'` PostgreSQL 16 says "time zone "..." not recognized" and changes nothing.
+With `'...'` PostgreSQL 16 says "time zone "..." not recognized" and changes nothing. On a table without rows it runs, and there is no value to move.
 
 ### 12. SUPABASE-FUNC-SEARCH-PATH-1
 
@@ -205,56 +213,65 @@ number 11.**
 
 No rule text changes here. The words are read in a file of their own, `crates/server/src/ai_audit/asserted_words.rs`.
 
-### 4. A redirect that takes over an account (commit b47385fdc)
+### 4. A redirect that takes over an account (commits b47385fdc and 9758e6e69)
 
-**Severity up,** and **less strict** for phishing.
+**Severity up,** and **less strict** when a fake sign-in page takes the password.
 
 | Words beside the redirect | Rated | Today | Round 3 | Now |
 | --- | --- | --- | --- | --- |
 | "A stranger takes over the account of any user." | medium | medium | medium | high |
 | The same | critical | medium | critical | critical |
-| "Attackers can use it for phishing to take over an account." | critical | medium | critical | medium |
-| "A visitor can be phished, which leads to account takeover." | medium | critical | critical | medium |
-| "A phishing link sends the reset token to a stranger, who takes over the account." | medium | medium | medium | high |
+| "A fake sign-in page behind it can take over an account." | critical | medium | critical | medium |
+| "A fake sign-in page behind it leads to account takeover." | medium | critical | critical | medium |
+| "Attackers can use it for phishing to take over an account." | critical | medium | critical | critical |
+| The same | medium | medium | medium | high |
+| "A visitor can be phished, which leads to account takeover." | medium | critical | critical | critical |
 | "It appends the sign-in code." | high | medium | medium | high |
 
-- Phishing counts as the way only when it stands in the same sentence and the finding names no secret, no script and no other
-  such effect.
+- **Medium only with a fake page.** The sentence has to name one, such as "a fake sign-in page behind it can take over an account". There the
+  visitor gives the password away.
+- **What was left:** one reviewer wanted medium for every mention of phishing. But a phishing mail often only carries the link, and the
+  redirect does the rest. So the word alone keeps the finding high.
+- **Never medium** when the finding also names a session, a code, a signature, a secret, script or a single click.
 - "Sets a new password" keeps a higher rating and doesn't raise one, because many redirects stand behind such a page.
 - This holds for findings without a rule of the library behind them. Where SEC-NO-OPEN-REDIRECT-1 stands behind one, its text already
   says high for a sign-in code, a token or another secret.
 
-### 5. "Takes over any account" (commit b47385fdc)
+### 5. "Takes over any account" (commits b47385fdc and 9758e6e69)
 
-**Less strict** where the sentence denies it.
+**Less strict** where the finding ends by denying it.
 
-- **Taken:** "PKCE prevents the recipient from taking over any account" and "without taking over any account" raise nothing now. The AI's
-  own rating stays, so nothing is lowered.
-- **In doubt the words count:** "nothing prevents", "should prevent", "only the browser prevents", "unless the verifier leaks" and "no
-  account takeover protection" all still make it critical.
-- **Phishing, in part:** it counts as harmless only behind a redirect. In another fault a phishing mail is often just how the link
-  reaches the victim: "The victim opens a phishing mail and the reset route takes over any account."
+- **Taken:** "The page shows the name without taking over any account." raises nothing now. The AI's own rating stays, so nothing is
+  lowered. It holds only when "not", "no", "never" or "without" stands right before the words and nothing follows them.
+- **Left: "PKCE prevents the recipient from taking over any account".** It still makes a finding critical, as "take over any account" does
+  today. Findings are often written just so: "The state value prevents account takeover, the callback ignores it." The fourth version
+  believed such a sentence and missed the fault. Too high at times is what you see and can correct.
+- **Phishing, in part:** a fake sign-in page counts as harmless only behind a redirect, as in point 4.
 - **Chained claims, left:** "chained with the open reset route" is a way that exists in the code. The words can't show whether the other
   half exists, so in doubt it stays critical.
 - **The maximum of a rule:** the program respects it already. The minimum by wording can write critical first. The rule's own
   `max_severity` comes after it, before anybody sees the row. A finding of SEC-NO-OPEN-REDIRECT-1 ends at high. I added a test for it, and
   it passed before my change too.
 
-### 6. A customer's own severity (commit e9a46da64)
+### 6. A customer's own severity (commits e9a46da64, 9758e6e69 and 71f7f23bd)
 
-**Less strict** where the customer wrote it so, and stricter elsewhere.
+**Severity up.** The customer's text can raise a redirect with one of these harms and never lower it.
 
 | The customer's text | The finding | Rated | Round 3 | Now |
 | --- | --- | --- | --- | --- |
 | "A redirect is medium." | The login ticket stands in the address | high | medium | high |
-| "A redirect is medium." | It leaks the session token, runs script or takes over the account | high | high | high |
-| "A redirect that leaks a token is medium." | It leaks the session token | high | high | medium |
-| The same | It leaks the token and runs script | high | high | high |
-| "A redirect is medium unless it leaks a token." | It leaks the session token | high | high | high |
+| "A cookie banner is low. A redirect is medium." | It leaks the session cookie | high | medium | high |
+| "A redirect is medium." | It leaks the session token | high | high | high |
+| "A redirect that leaks a token is medium." | The same | high | high | high |
+| "A redirect that leaks a token is critical." | The same | high | high | critical |
 
 - "Info" isn't among the four severities that the program reads from a rule, so it has no effect.
-- A customer's text rates a harm only when one part of a sentence names both, such as "a redirect that leaks a token is medium". In
-  other wordings the finding stays high, the safe side.
+- **What was left:** one reviewer wanted a customer's rating of just that harm to hold downwards too. The fourth version did that, and it also
+  believed "a cookie banner is low" and "a redirect that hands a token to another app of ours is low". The words can't show whether such a
+  sentence covers the finding.
+- A text raises only when one part of a sentence names the redirect, the harm and the severity.
+
+**If you want it to lower as well,** it needs a setting that the customer chooses for the harm, and no reading of sentences.
 
 ### 7. "Without authentication" (commit bb9a376c0)
 
@@ -276,16 +293,29 @@ All of it ran on December 29, 2026. No paid model call was made, so `camerata pr
 
 | Check | Result |
 | --- | --- |
-| The seven new or changed tests of the program against the program of round 3 | Five fail. The two on the maximum and on a missing header pass, because nothing was wrong there |
+| The changed tests of the program against the program of the fourth version | Three fail, with 21 sentences rated too low in one of them. All pass now |
 | All severity tests with the new program | 356 of 356 pass |
 | `camerata-server`, without the two `30k_site` tests | 11,447 of 11,447 pass |
 | `camerata-rules` | 608 of 608 pass, and the example in the documentation |
 | `cargo clippy --workspace --all-targets` without warnings, and `scripts/ci-script-tests.sh` | Clean, and 32 of 32 pass |
-| With all 24 patches and all 17 cases in place, only for the test | The same numbers, and the free check of the cases passes |
+| With all 24 patches and all 17 cases in place, only for the test | The same numbers, and the free check of the cases passes. This ran on the fourth version, and the texts and cases are still the same |
 | Every change to the program taken out alone, and all together | Builds, its tests pass, and with all out the program is as before round 3 |
 
 Three server tests and the test of the disk guard ran in a special way on this machine.
 [Round 3](round-3-proposals.md#what-was-run) says how.
+
+**A test that fails at random.** `req_det_two_workbook_builds_of_one_report_are_byte_identical` failed once in a full run. It isn't from
+this branch: without any change to the program it failed 3 of 150 times, with them 2 of 60. Two exports of one report can differ in a few
+bytes. I left it alone, and someone should look at it.
+
+## What the review of the fourth version asked for
+
+| Must-fix | What changed |
+| --- | --- |
+| A customer's sentence about something else lowers a leaked session | The customer's text never lowers such a finding. All eleven sentences of the review are in the test |
+| "X prevents account takeover, the code ignores X" doesn't count | "Prevents" and the like are no denial any more. The other denials hold only at the end of the finding |
+| The word phishing lowers a redirect that hands over the session | Only a fake sign-in page explains the takeover, and never beside a session, a code, a signature or one click |
+| Two changes are missing under "Less strict than today" | Both are in the table, and a third that I found: a plain redirect that a customer rates low |
 
 ## How to say no to one of them
 

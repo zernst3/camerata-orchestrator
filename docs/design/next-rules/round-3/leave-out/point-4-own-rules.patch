@@ -1,7 +1,7 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -902,10 +902,4 @@
+@@ -906,10 +906,4 @@
  pub(crate) fn apply_severity_ceiling_rule(f: Finding) -> Finding {
 -    ceiling_with_own_rules(f, &[])
 -}
@@ -13,7 +13,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -    let mut out = apply_severity_ceiling_rule_inner(f, rules);
 +    let mut out = apply_severity_ceiling_rule_inner(f);
      if out.severity != before {
-@@ -1028,86 +1022,2 @@
+@@ -1032,78 +1026,2 @@
  
 -/// The text of the rule that the customer wrote and that `f` counts under, in small letters and with one
 -/// space between the words. `None` for a rule of the library and for an id with no rule behind it.
@@ -67,40 +67,32 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -    asserted_words::takes_over_an_account,
 -];
 -
--/// The severities that the text of a customer's rule names for just the harm that `finding` describes ("a
--/// redirect that leaks a token is medium"), most serious first. `None` when the finding describes no such
--/// harm or when the text leaves out one of them.
--fn severities_for_the_same_harm(rule: &str, finding: &str) -> Option<Vec<usize>> {
--    // "A redirect is low unless it leaks a token" rates the redirect without the harm.
+-/// The highest severity, as a place in [`crate::rated_text::SEVERITIES`], that the text of a customer's rule
+-/// names for a harm that `finding` describes ("a redirect that leaks a token is critical"). It only ever
+-/// raises a finding. Whether a sentence such as "a redirect that hands a token to another app of ours is low"
+-/// covers the finding can't be told from its words.
+-fn severity_for_the_same_harm(rule: &str, finding: &str) -> Option<usize> {
+-    // "A redirect is critical unless it leaks a token" rates the redirect without the harm.
 -    const OTHERWISE: [&str; 5] = ["unless", "except", "other", "else", "otherwise"];
 -    let mut parts = vec![rule];
 -    for end in [". ", "; ", ", ", " and ", " but ", " while "] {
 -        parts = parts.iter().flat_map(|p| p.split(end)).collect();
 -    }
 -    parts.retain(|p| {
--        !asserted_words::words(p).any(|w| asserted_words::denies(w) || OTHERWISE.contains(&w))
+-        p.contains("redirect")
+-            && !asserted_words::words(p)
+-                .any(|w| asserted_words::denies(w) || OTHERWISE.contains(&w))
 -    });
--    if names_an_effect_worse_than_a_redirect(finding) && !runs_as_script(finding) {
--        return None;
--    }
--    let mut named = Vec::new();
--    for names_it in HARMS_OF_A_REDIRECT.iter().filter(|h| h(finding)) {
--        let before = named.len();
--        named.extend((0..crate::rated_text::SEVERITIES.len()).filter(|i| {
--            parts
--                .iter()
--                .any(|p| names_it(p) && rates_with(p, crate::rated_text::SEVERITIES[*i]))
--        }));
--        if named.len() == before {
--            return None;
--        }
--    }
--    named.sort_unstable();
--    (!named.is_empty()).then_some(named)
+-    (0..crate::rated_text::SEVERITIES.len()).find(|i| {
+-        parts.iter().any(|p| {
+-            rates_with(p, crate::rated_text::SEVERITIES[*i])
+-                && HARMS_OF_A_REDIRECT.iter().any(|h| h(finding) && h(p))
+-        })
+-    })
 -}
 -
  /// Words that speak for more than a plain redirect, beside those for a secret: the target runs as
-@@ -1150,46 +1060,3 @@
+@@ -1146,46 +1064,3 @@
  
 -/// Whether `text` rates something with `severity` ("a redirect is low", "low: help pages", "low severity")
 -/// and doesn't merely use the word ("keep the number low", "low-traffic pages", "it is low effort"). The
@@ -148,45 +140,41 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -) -> Finding {
 +pub(super) fn apply_severity_ceiling_rule_inner(mut f: Finding) -> Finding {
      // W31 — checked FIRST, and cap-only.
-@@ -1340,37 +1207,2 @@
+@@ -1336,33 +1211,2 @@
      };
 -    let own_rule = text_of_the_customers_rule(&f, rules);
--    // A rule that the customer wrote for just this harm rates it, up and down.
+-    // A rule that the customer wrote for just this harm can raise it.
 -    if mentions_open_redirect(&text) && !floor_earned_critical {
--        if let Some(named) = own_rule
+-        let named = own_rule
 -            .as_deref()
--            .and_then(|rule| severities_for_the_same_harm(rule, &text))
--        {
--            let ranks = named
--                .iter()
--                .map(|i| severity_rank(crate::rated_text::SEVERITIES[*i]));
--            let rank = severity_rank(&f.severity);
--            let nearest = if ranks.clone().all(|r| r < rank) {
--                named.first()
--            } else if ranks.clone().all(|r| r > rank) {
--                named.last()
--            } else {
--                None
--            };
--            if let Some(i) = nearest {
--                clamp_to(
--                    &mut f,
--                    crate::rated_text::SEVERITIES[*i],
--                    "Severity ceiling: the text of the project's own rule rates this harm of a \
--                     redirect.",
--                );
--            }
+-            .and_then(|rule| severity_for_the_same_harm(rule, &text))
+-            .map(|i| crate::rated_text::SEVERITIES[i])
+-            .filter(|s| severity_rank(s) > severity_rank("medium"));
+-        if let Some(named) = named.filter(|s| severity_rank(s) > severity_rank(&f.severity)) {
+-            clamp_to(
+-                &mut f,
+-                named,
+-                "Severity floor: the text of the project's own rule rates this harm of a redirect.",
+-            );
 -            return f;
 -        }
 -    }
--    // What it says about redirects in general takes nothing from a high rating of such a harm.
+-    // Nothing that it says makes a high rating of such a harm milder.
 -    let is_a_harm = HARMS_OF_A_REDIRECT.iter().any(|h| h(&text));
 -    if own_rule.is_some() && is_a_harm && mentions_open_redirect(&text) && f.severity == "high" {
 -        return f;
 -    }
+-    let redirect_target = if own_rule.is_some()
+-        && is_a_harm
+-        && severity_rank(&f.severity) > severity_rank("medium")
+-    {
+-        "high"
+-    } else {
+-        redirect_target
+-    };
 -
      let hides_a_worse_effect = severity_rank(&f.severity) > severity_rank(redirect_target)
-@@ -1382,40 +1214,2 @@
+@@ -1374,40 +1218,2 @@
      {
 -        // A rule that the customer wrote rates its fault too. A severity that its text names stays,
 -        // and the limit is never below the highest one it names. A text without a severity changes
@@ -227,7 +215,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -            }
 -        }
          if redirect_target == "high" {
-@@ -1484,13 +1278 @@
+@@ -1476,13 +1282 @@
  }
 -
 -/// [`apply_severity_ceiling_rules`] with the texts of the rules this inspection holds the code
@@ -244,7 +232,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -997,201 +997,2 @@
+@@ -997,245 +997,2 @@
          }
 -    }
 -}
@@ -393,34 +381,78 @@ diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/se
 -            assert_eq!(rated("high", harm, rule), "high", "{harm} {rule}");
 -        }
 -    }
+-    // What it says about something else, about a narrower case or even about this harm lowers nothing.
 -    for (harm, rule) in [
--        (secret, "A redirect that leaks a token is SEVERITY."),
 -        (
--            script,
--            "A redirect is high, and one that runs script is SEVERITY.",
+-            secret,
+-            "A missing cookie flag is low. Redirects go only to our own pages.",
+-        ),
+-        (secret, "A cookie banner is low. A redirect is medium."),
+-        (
+-            secret,
+-            "A token in a log is medium. A redirect has to stay on our own pages.",
 -        ),
 -        (
--            account,
--            "A redirect that takes over the account is SEVERITY.",
+-            script,
+-            "A build script that fails is low. Redirects go only to our own pages.",
+-        ),
+-        (
+-            ticket,
+-            "The ticket system is low. Redirects have to stay on our own pages.",
 -        ),
 -        (
 -            secret,
--            "A redirect is low. SEVERITY severity: a token goes along.",
+-            "A redirect with a token to our own pages is low, any other is critical.",
 -        ),
+-        (
+-            secret,
+-            "A redirect that hands a token to another app of ours is low.",
+-        ),
+-        (secret, "A redirect that leaks an expired token is low."),
+-        (
+-            secret,
+-            "Rate a leaked token in a redirect as low if it lives under a minute.",
+-        ),
+-        (secret, "Only redirects free of tokens are low."),
+-        (secret, "Redirects that lose the token are low."),
+-        (secret, "A redirect that leaks a token is medium."),
+-        (script, "A redirect that runs script is low."),
+-        (account, "A redirect that takes over the account is medium."),
 -    ] {
--        for named in ["critical", "high", "medium", "low"] {
--            let rule = rule.replace("SEVERITY", named);
--            for given in ["critical", "high", "medium", "low"] {
--                assert_eq!(rated(given, harm, &rule), named, "{given}: {harm} {rule}");
--            }
+-        for given in ["critical", "high"] {
+-            let out = rated(given, harm, rule);
+-            assert!(
+-                ["critical", "high"].contains(&out.as_str()),
+-                "{given}: {harm} {rule}"
+-            );
 -        }
 -    }
--    // With two harms the text has to rate both.
--    let both = format!("{secret} {script}");
--    let one = "A redirect that leaks a token is medium.";
--    assert_eq!(rated("high", &both, one), "high");
--    let two = "A redirect that leaks a token is medium, one that runs script is high.";
--    assert_eq!(rated("critical", &both, two), "high");
+-    // Only a severity for just this harm raises it.
+-    for (harm, rule, expect) in [
+-        (
+-            secret,
+-            "A redirect that leaks a token is critical.",
+-            "critical",
+-        ),
+-        (
+-            script,
+-            "A redirect that runs script is critical.",
+-            "critical",
+-        ),
+-        (
+-            account,
+-            "A redirect that takes over the account is critical.",
+-            "critical",
+-        ),
+-        (secret, "A cookie without a flag is critical.", "high"),
+-        (
+-            secret,
+-            "A redirect that leaks no token is critical.",
+-            "high",
+-        ),
+-    ] {
+-        assert_eq!(rated("high", harm, rule), expect, "{harm} {rule}");
+-    }
 -    // A plain redirect follows the text as before.
 -    for named in ["medium", "low"] {
 -        let rule = format!("A redirect is {named}.");

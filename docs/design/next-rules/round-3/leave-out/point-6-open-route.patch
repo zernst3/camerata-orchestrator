@@ -1,7 +1,7 @@
 diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai_audit/severity_rules.rs
 --- a/crates/server/src/ai_audit/severity_rules.rs
 +++ b/crates/server/src/ai_audit/severity_rules.rs
-@@ -415,14 +415,2 @@
+@@ -419,14 +419,2 @@
  
 -/// The rule on open redirects. Its text says "An open redirect is medium, also after a sign-in".
 -const OPEN_REDIRECT_RULE: &str = "SEC-NO-OPEN-REDIRECT-1";
@@ -16,14 +16,14 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 -}
 -
  /// R-8, the only wording floor an agent finder row still gets: unauthenticated access is at least High,
-@@ -430,5 +418,3 @@
+@@ -434,5 +422,3 @@
  fn agent_row_unauthenticated_floor(f: &Finding, text: &str) -> Option<(&'static str, String)> {
 -    if !mentions_unauthenticated_or_full_compromise(text)
 -        || is_a_plain_redirect_of_its_rule(f, text)
 -    {
 +    if !mentions_unauthenticated_or_full_compromise(text) {
          return None;
-@@ -472,5 +458,3 @@
+@@ -476,5 +462,3 @@
      }
 -    let mut floor = if is_a_plain_redirect_of_its_rule(f, &text) {
 -        None
@@ -33,7 +33,7 @@ diff --git a/crates/server/src/ai_audit/severity_rules.rs b/crates/server/src/ai
 diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 --- a/crates/server/src/ai_audit/tests/severity_rule_cases.rs
 +++ b/crates/server/src/ai_audit/tests/severity_rule_cases.rs
-@@ -1746,155 +1746,2 @@
+@@ -1837,154 +1837,2 @@
  
 -/// SEC-NO-OPEN-REDIRECT-1 says "An open redirect is medium, also after a sign-in", so that its route
 -/// needs no sign-in is no reason to lift it. What makes the redirect worse still does.
@@ -173,9 +173,8 @@ diff --git a/crates/server/src/ai_audit/tests/severity_rule_cases.rs b/crates/se
 -        "The route has no rate limit either.",
 -        "The redirect isn't logged.",
 -        "The error page shows the version of the server.",
--        // Where phishing can end is no second fault.
--        "Attackers can use it for phishing to take over an account.",
--        "A visitor can be phished, which leads to account takeover.",
+-        // Where a fake page can lead is no second fault.
+-        "A fake sign-in page behind it can take over an account.",
 -    ] {
 -        assert_eq!(rated(beside), "medium", "{beside}");
 -    }
