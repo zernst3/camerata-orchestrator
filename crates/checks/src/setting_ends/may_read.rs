@@ -8,6 +8,7 @@ use super::deployment::compose;
 use super::form::{Ends, Kind, MayRead, Reader, SettingName};
 use super::installed;
 use super::programs::is_compose;
+use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
 use crate::ends_shared::holds_word;
 
@@ -65,7 +66,8 @@ fn is_told(line: &str, name: &str) -> bool {
         && !line.contains(&format!("{name}="))
 }
 
-pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
+pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
+    let files = repo.files;
     let used = installed::read(files, packages);
     let mut read_by_known: Vec<&str> = Vec::new();
     let mut unknown: BTreeSet<&str> = used.iter().map(String::as_str).collect();
@@ -77,11 +79,14 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
             unknown.retain(|name| !is_it(package, name));
         }
     }
+    let own = super::started::projects(repo, packages);
     // `ACME_TRACKING_URI` beside a package `acme`, which the table doesn't know.
     let words: BTreeSet<&str> = unknown
         .iter()
         .flat_map(|name| name.split(|c: char| !c.is_ascii_alphanumeric()))
         .filter(|word| word.len() >= 4 && !EVERYDAY.contains(word))
+        // `shop-language-data` of the project `shop` says nothing about `SHOP_URL`.
+        .filter(|word| !own.contains(*word))
         .collect();
     let is_known = |name: &str| read_by_known.contains(&name);
     let of_a_package = |name: &str| {

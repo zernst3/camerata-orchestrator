@@ -273,3 +273,40 @@ fn a_service_without_a_build_that_is_the_app_all_the_same() {
         assert_eq!(said.len(), usize::from(is_app), "{image}: {said:#?}");
     }
 }
+
+#[test]
+fn a_name_that_is_only_handed_on_with_a_message_is_not_used() {
+    for value in [
+        "${NAME}",
+        "${NAME:?}",
+        "${NAME:?set NAME first}",
+        "\"${NAME?set NAME}\"",
+    ] {
+        for example in [RIGHT, SHORT] {
+            let of = |name: &str| {
+                let line = format!("      {name}: {}\n", value.replace("NAME", name));
+                let web = compose(&format!("      SHOP_URL: a\n{line}"));
+                found(&[CODE, example, DOCKER, ("compose.yml", &web)])
+            };
+            let wrong = of("QUEUE_HSOT");
+            assert_eq!(wrong.len(), 1, "{value}: {wrong:#?}");
+            assert!(wrong[0].starts_with("other name: QUEUE_HOST"), "{value}");
+            assert_eq!(of("QUEUE_HOST"), SILENT, "{value}");
+        }
+    }
+}
+
+#[test]
+fn an_image_with_the_name_of_the_project_in_two_parts() {
+    let project = ("pyproject.toml", "[project]\nname = \"acme-shop-server\"\n");
+    for (image, is_app) in [
+        ("registry.acme.org/tools/acme-shop/server:3", true),
+        ("registry.acme.org/tools/queue/server:3", false),
+    ] {
+        let text = format!(
+            "services:\n  web:\n    image: {image}\n    environment:\n      QUEUE_HSOT: a\n"
+        );
+        let said = found(&[CODE, RIGHT, project, ("compose.yml", &text)]);
+        assert_eq!(said.len(), usize::from(is_app), "{image}: {said:#?}");
+    }
+}

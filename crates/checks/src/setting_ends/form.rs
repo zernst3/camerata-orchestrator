@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::client_server::Place;
-use crate::ends_notes::{grouped, Note};
+use crate::ends_notes::{pairs, Note};
 
 /// Why a name that only the example has is worth a note, and no more than that.
 const UNUSED: &str = "an example file names it, and no file we read uses it";
@@ -328,12 +328,14 @@ impl Comparison {
             .not_compared
             .iter()
             .chain(&self.left_out)
-            .map(|n| (n.why, n.at.first()));
-        let open = open.filter_map(|(why, at)| Some((why.words(), at?.clone())));
+            .filter_map(|n| {
+                let other = n.similar.as_ref().map(|s| s.place.clone());
+                Some((n.why.words(), n.at.first()?.clone(), other))
+            });
         let not_read = self
             .not_read
             .iter()
-            .map(|n| (n.why.words(), n.place.clone()));
+            .map(|n| (n.why.words(), n.place.clone(), None));
         // The other half of a pair that is held stands beside it.
         let is_in_pair = |s: &&Set| self.other_names.iter().any(|o| o.set_at == s.place);
         let unused = self.set_and_not_used.iter().filter(|s| !is_in_pair(s));
@@ -343,8 +345,8 @@ impl Comparison {
                 Kind::Page => UNUSED_ON_PAGE,
                 _ => UNUSED,
             };
-            (words, s.place.clone())
+            (words, s.place.clone(), None)
         });
-        grouped(open.chain(not_read).chain(unused))
+        pairs(open.chain(not_read).chain(unused))
     }
 }

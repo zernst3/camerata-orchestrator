@@ -135,9 +135,64 @@ fn in_data(before: &str, after: &str) -> Does {
     }
 }
 
+/// Names that code gives to the value of another setting: `{ QUEUE_HOST: process.env.BROKER_HOST }`.
+/// `config.QUEUE_HOST` asks for no setting of that name then.
+fn fields<'f>(
+    files: &'f [(String, String)],
+    ends: &Ends,
+    wanted: &BTreeSet<&str>,
+) -> BTreeSet<&'f str> {
+    let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
+    let mut found = BTreeSet::new();
+    for (path, text) in files.iter().filter(|(path, _)| has_reader(path)) {
+        let here = ends.reads.iter().filter(|r| r.place.file == *path);
+        let here: BTreeSet<usize> = here.map(|r| r.place.line as usize).collect();
+        if here.is_empty() {
+            continue;
+        }
+        for (line, i) in text.lines().zip(1..) {
+            // The value may start on the line below.
+            if !here.contains(&i) && !here.contains(&(i + 1)) {
+                continue;
+            }
+            let named = words(line).filter(|(word, _, after)| {
+                wanted.contains(word) && !read.contains(word) && gets_a_value(after)
+            });
+            found.extend(named.map(|(word, _, _)| word));
+        }
+    }
+    found
+}
+
+/// Whether what stands behind a name gives it a value: `=`, `:`, `": ` and `"] = `.
+fn gets_a_value(after: &str) -> bool {
+    let after = after.trim_start_matches(['"', '\'', '`', ']']).trim_start();
+    after.starts_with([':', '=']) && !after.starts_with("==")
+}
+
+/// Whether a name is a field of something that the code made itself: `config.A`, `config["A"]`,
+/// `config.get("A")`, or gets its value there.
+fn is_of_a_field(before: &str, after: &str) -> bool {
+    let owner = before.trim_end_matches(['"', '\'', '`']);
+    let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | ')' | ']');
+    let of_get = owner.strip_suffix(".get(").is_some_and(|of| {
+        let of = of.to_ascii_lowercase();
+        ["config", "settings", "conf", "cfg", "options"]
+            .iter()
+            .any(|name| of.ends_with(name))
+    });
+    let is_indexed = owner
+        .strip_suffix('[')
+        .is_some_and(|of| of.ends_with(is_part));
+    of_get || is_indexed || before.ends_with('.') || gets_a_value(after)
+}
+
 /// What code does with the name between `before` and `after`. A variable of the code itself says
 /// nothing about a setting with the same name.
-fn in_code(before: &str, after: &str, is_own: bool) -> Does {
+fn in_code(before: &str, after: &str, is_own: bool, is_field: bool) -> Does {
+    if is_field && is_of_a_field(before, after) {
+        return Does::Nothing;
+    }
     let is_quoted = before.ends_with(['"', '\'', '`']) && after.starts_with(['"', '\'', '`']);
     match is_quoted || before.ends_with("env.") || !is_own {
         true => Does::Uses,
@@ -198,6 +253,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         .map(|s| (s.place.file.as_str(), s.place.line, s.name.as_str()))
         .collect();
     let own = own_variables(files);
+    let fields = fields(files, ends, &wanted);
     let mut given_in: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for (path, line) in &ends.handed {
         let lines = given_in.entry(path.as_str()).or_default();
@@ -251,13 +307,10 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
             for (word, before, after) in words(line).filter(|(w, _, _)| wanted.contains(w)) {
                 let does = match (is_code, sets || path.ends_with(".ini")) {
                     (true, _) if written.contains(&(path.as_str(), at, word)) => Does::Nothing,
-                    (true, _) => in_code(before, after, own.contains(word)),
-                    // `A: ${A}` in what starts the app hands the name on, and nothing reads it there.
-                    (_, true)
-                        if before.ends_with(['$', '{'])
-                            && is_handed(at)
-                            && hands_on(line, word) =>
-                    {
+                    (true, _) => in_code(before, after, own.contains(word), fields.contains(word)),
+                    // `A: ${A:?set A}` in what starts the app hands the name on, and nothing reads
+                    // it there.
+                    (_, true) if before.contains('$') && is_handed(at) && hands_on(line, word) => {
                         Does::Nothing
                     }
                     (_, true) => in_data(before, after),

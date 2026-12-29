@@ -19,8 +19,19 @@ pub struct Note {
 
 /// The causes, the most common one first.
 pub(crate) fn grouped(items: impl IntoIterator<Item = (&'static str, Place)>) -> Vec<Note> {
+    pairs(items.into_iter().map(|(cause, place)| (cause, place, None)))
+}
+
+/// The same for doubts about two places: both are named, and the pair counts once.
+pub(crate) fn pairs(
+    items: impl IntoIterator<Item = (&'static str, Place, Option<Place>)>,
+) -> Vec<Note> {
     let each_counts = items.into_iter().enumerate();
-    by_cause(each_counts.map(|(n, (cause, place))| (cause, Some(n), place)))
+    let places = each_counts.flat_map(|(n, (cause, one, other))| {
+        let places = std::iter::once(one).chain(other);
+        places.map(move |place| (cause, Some(n), place))
+    });
+    by_cause(places)
         .into_iter()
         .map(|(cause, count, places)| Note {
             cause,

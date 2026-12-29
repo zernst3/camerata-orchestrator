@@ -125,7 +125,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     mentions::read(repo.files, &packages, &mut ends);
     longer_names(&mut ends);
     by_word::read(repo.files, &packages, &mut ends);
-    may_read::read(repo.files, &packages, &mut ends);
+    may_read::read(repo, &packages, &mut ends);
     ends
 }
 

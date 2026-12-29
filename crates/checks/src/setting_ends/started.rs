@@ -178,7 +178,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
 
 /// The names of the project, as [`plain`] writes them: of the repository, of its packages, and of the
 /// folder that holds the code.
-fn projects(repo: &RepoView<'_>, packages: &Packages) -> BTreeSet<String> {
+pub(super) fn projects(repo: &RepoView<'_>, packages: &Packages) -> BTreeSet<String> {
     let last = |name: &str| {
         plain(
             name.trim_end_matches('/')
@@ -204,12 +204,20 @@ fn projects(repo: &RepoView<'_>, packages: &Packages) -> BTreeSet<String> {
     found
 }
 
-/// Whether an image has the name of the project: `ghcr.io/acme/shop:3` and `shop-worker`.
+/// Whether an image has the name of the project: `ghcr.io/acme/shop:3`, `shop-worker`, and
+/// `acme/shop/server` for `shop-server`.
 fn is_of(projects: &BTreeSet<String>, image: &str) -> bool {
-    let name = plain_image(image);
-    let name = name.rsplit('/').next().unwrap_or(name);
+    let whole = plain_image(image);
+    let name = whole.rsplit('/').next().unwrap_or(whole);
+    let start = whole
+        .strip_suffix(name)
+        .unwrap_or(whole)
+        .trim_end_matches('/');
+    let two = format!("{}{name}", start.rsplit('/').next().unwrap_or(start));
     let first = name.split(['-', '_']).next().unwrap_or(name);
-    projects.contains(&plain(name)) || projects.contains(&plain(first))
+    [name, first, &two]
+        .iter()
+        .any(|n| projects.contains(&plain(n)))
 }
 
 /// The folder at the top of the repository that a file lies in.

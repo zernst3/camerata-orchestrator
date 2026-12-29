@@ -102,6 +102,14 @@ fn is_as_long(one: &SettingName, other: &SettingName) -> bool {
     words(one) == words(other)
 }
 
+/// Whether a file that starts programs writes `MAIL__API_KEY`, a key in a section, as .NET reads it.
+/// That may be for a program in a language that nobody reads here.
+fn is_section(read: &SettingName, set: &Set) -> bool {
+    matches!(set.kind, Kind::Started | Kind::Deployment)
+        && set.name.as_str().contains("__")
+        && !read.as_str().contains("__")
+}
+
 /// Whether the wrong letter stands behind the first word. A package whose own word begins both names
 /// reads neither with a mistake in it; `MODAL_ID` beside `MODEL_ID` are the words of two.
 fn is_slip_behind(near: Near, read: &SettingName, set: &SettingName) -> bool {
@@ -186,7 +194,10 @@ impl<'e> Look<'e> {
                 self.of_the_app.contains(s.place.file.as_str()) && !is_told
             }
             // A package, or a program of the image, may read what it is given at the start.
-            Kind::Started | Kind::StartedToo => !self.ends.may_read.contains_key(&s.name),
+            Kind::Started | Kind::StartedToo => {
+                let may = self.ends.may_read.get(&s.name);
+                may.is_none_or(|may| !may.is_known && self.is_own_word(&s.name))
+            }
             _ => false,
         };
         self.unused
@@ -278,8 +289,10 @@ impl<'e> Look<'e> {
     fn judge(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
         if self.examples.contains(&(unit, name)) {
             return match self.beside(unit, name) {
-                Some((Near::Slip, set)) => Outcome::Other(Near::Slip, set),
-                Some((_, set)) if set.kind == Kind::Started => {
+                Some((Near::Slip, set)) if !is_section(name, set) => {
+                    Outcome::Other(Near::Slip, set)
+                }
+                Some((_, set)) if matches!(set.kind, Kind::Started | Kind::PageLine) => {
                     Outcome::Not(Why::SimilarName, Some(set))
                 }
                 Some((_, set)) => Outcome::Not(Why::SetElsewhere, Some(set)),
@@ -324,7 +337,7 @@ impl<'e> Look<'e> {
         let is_of_another = matches!(set.kind, Kind::Started | Kind::Deployment)
             && near > Near::Spelling
             && !reads.iter().any(is_started);
-        let doubt = if !is_only || is_of_a_tool || is_of_another {
+        let doubt = if !is_only || is_of_a_tool || is_of_another || is_section(name, set) {
             Some(Why::SimilarName)
         } else if near == Near::Slip {
             // Whatever else sets the right name, the example has a mistake in it, and no part that is
@@ -354,7 +367,10 @@ impl<'e> Look<'e> {
             let is_started = set.kind == Kind::Started;
             // Nobody lists two settings that differ in one letter.
             let is_typo = near == Near::Slip && set.kind != Kind::Deployment;
-            let is_example = is_started || matches!(set.kind, Kind::Example | Kind::EnvFile);
+            let is_example = matches!(
+                set.kind,
+                Kind::Started | Kind::Example | Kind::EnvFile | Kind::PageLine
+            );
             let counts = near == Near::Slip || (is_example && near < Near::SameEnds);
             let is_beside = set.unit == unit
                 && counts
