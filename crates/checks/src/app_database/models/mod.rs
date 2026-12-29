@@ -3,8 +3,10 @@
 //! Beside migrations the SQL is the schema, and a model only claims what it says ([`Claim`]).
 //! Without any the model itself is the schema (`prisma db push`, `drizzle-kit push`).
 
+mod drizzle;
 mod prisma;
 
+pub(super) use drizzle::Drizzle;
 pub(super) use prisma::Prisma;
 
 use camerata_api_types::app_database::{
@@ -33,6 +35,8 @@ struct ModelTable {
     name: Name,
     place: Place,
     columns: Vec<ModelColumn>,
+    /// Why it may have more columns.
+    not_whole: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -48,10 +52,16 @@ struct ModelColumn {
 
 impl Model {
     /// What the model says of the database, by what else the repository holds.
-    fn told(self, files: &Files) -> RepoDatabase {
+    fn told(mut self, files: &Files) -> RepoDatabase {
         let is_migration =
             |path: &str| path.ends_with(".sql") && !skipped(path) && series(path).is_some();
         let has_migrations = files.iter().any(|(path, _)| is_migration(path));
+        let open = self.tables.iter().filter_map(|t| {
+            let why = t.not_whole.as_ref()?;
+            let reason = format!("the model of `{}` is read in part: {why}", t.name);
+            Some((t.place.clone(), reason))
+        });
+        self.not_read.extend(open.collect::<Vec<_>>());
         let not_read = self.not_read.iter().map(|(place, reason)| NotRead {
             place: place.clone(),
             reason: reason.clone(),
@@ -153,7 +163,7 @@ impl Model {
                 name: t.name,
                 place: t.place,
                 made: true,
-                not_whole: None,
+                not_whole: t.not_whole,
             }
         };
         Schema {

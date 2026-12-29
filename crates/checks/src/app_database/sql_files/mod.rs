@@ -94,7 +94,12 @@ fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
             .cmp(&is_end(b))
             .then_with(|| number_order(&a.0, &b.0))
     });
-    let is_clear = own == by_text && own == by_number;
+    // Prisma runs its folders in the order of their names.
+    let is_prisma = own.iter().all(|f| f.0.ends_with("/migration.sql"));
+    if is_prisma {
+        own.clone_from(&by_text);
+    }
+    let is_clear = own == by_text && (is_prisma || own == by_number);
     let sure = if is_clear { Sure::Yes } else { Sure::No };
     let mut state = State::default();
     state.order_is_clear = sure == Sure::Yes;

@@ -39,6 +39,7 @@ pub fn readers() -> Vec<Box<dyn Reader>> {
         Box::new(sql_files::SqlFiles),
         Box::new(generated_types::GeneratedTypes),
         Box::new(models::Prisma),
+        Box::new(models::Drizzle),
         Box::new(other_sources::OtherSources),
     ]
 }

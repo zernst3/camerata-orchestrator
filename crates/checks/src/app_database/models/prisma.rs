@@ -90,6 +90,7 @@ fn read(folder: String, files: &[(&str, String)]) -> Model {
             name: block.table(),
             place: at(block.path, block.line),
             columns,
+            not_whole: None,
         });
     }
     model

@@ -1,5 +1,5 @@
-//! Files that make tables and that no reader reads yet: a Drizzle schema, models and
-//! migrations in code. A name in one of them may well be in the database, so it is said and never
+//! Files that make tables and that no reader reads yet: models and migrations in
+//! code. A name in one of them may well be in the database, so it is said and never
 //! called missing.
 
 use camerata_api_types::app_database::{Hides, NotRead, Place, RepoDatabase, Schema};
@@ -11,8 +11,6 @@ pub(super) struct OtherSources;
 
 /// What tells such a file, with what it is.
 const SIGNS: &[(&str, &str)] = &[
-    ("pgTable(", "a Drizzle schema"),
-    ("pgSchema(", "a Drizzle schema"),
     ("createTable(", "a migration in code"),
     ("create_table(", "a migration in code"),
     ("alterTable(", "a migration in code"),
