@@ -109,7 +109,7 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
     };
     let inner = match &app.prefix {
         BasePath::None => address.segments.as_slice(),
-        BasePath::NotShown => return Outcome::Not(Why::PrefixNotShown, None),
+        BasePath::NotShown => return whatever_the_prefix(call, app, address, files_whole),
         BasePath::Known(prefix) => {
             let own: Vec<&str> = prefix.split('/').filter(|s| !s.is_empty()).collect();
             let starts = address.segments.len() >= own.len()
@@ -128,6 +128,37 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
             &address.segments[own.len()..]
         }
     };
+    judge_inner(call, app, address, inner, files_whole)
+}
+
+/// The app may be given any prefix, or none, so the route may have any end of the address. An address
+/// that is wrong for each of them is wrong whatever the prefix is.
+fn whatever_the_prefix(call: &Call, app: &App, address: &Address, files_whole: bool) -> Outcome {
+    let mut found = Vec::new();
+    for left_out in 0..=address.segments.len() {
+        let inner = &address.segments[left_out..];
+        match judge_inner(call, app, address, inner, files_whole) {
+            Outcome::Differ(kind @ (Kind::NoRoute | Kind::Method { .. } | Kind::OnlyPage), at) => {
+                found.push((kind, at));
+            }
+            _ => return Outcome::Not(Why::PrefixNotShown, None),
+        }
+    }
+    // The route that has the address tells more than that one is missing.
+    let is_method = |(kind, _): &(Kind, _)| matches!(kind, Kind::Method { .. });
+    let best = found.iter().position(is_method).unwrap_or(0);
+    let (kind, at) = found.swap_remove(best);
+    Outcome::Differ(kind, at)
+}
+
+/// Hold the call against the app. `inner` is the address without the prefix of the app.
+fn judge_inner(
+    call: &Call,
+    app: &App,
+    address: &Address,
+    inner: &[String],
+    files_whole: bool,
+) -> Outcome {
     let doubt = match rules(app, inner) {
         Taken::Redirected(place) => {
             return Outcome::Differ(Kind::Redirected(Again::Rule), Some(place));

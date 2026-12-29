@@ -49,18 +49,25 @@ const OF_DJANGO: [&str; 31] = [
 ];
 
 /// The files of a repository, looked up by path.
-struct Tree<'f> {
+pub(super) struct Tree<'f> {
     files: &'f [(String, String)],
-    paths: BTreeSet<&'f str>,
+    pub(super) paths: BTreeSet<&'f str>,
 }
 
 impl<'f> Tree<'f> {
+    pub(super) fn of(files: &'f [(String, String)]) -> Self {
+        Tree {
+            files,
+            paths: files.iter().map(|(p, _)| p.as_str()).collect(),
+        }
+    }
+
     fn text(&self, path: &str) -> Option<&'f str> {
         let mut all = self.files.iter();
         all.find(|(p, _)| p == path).map(|(_, text)| text.as_str())
     }
 
-    fn holds_folder(&self, folder: &str) -> bool {
+    pub(super) fn holds_folder(&self, folder: &str) -> bool {
         let start = format!("{folder}/");
         let mut from = self.paths.range(start.as_str()..);
         from.next().is_some_and(|p| p.starts_with(&start))
@@ -89,10 +96,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
         path.starts_with(".github/workflows/")
             && (path.ends_with(".yml") || path.ends_with(".yaml"))
     };
-    let tree = Tree {
-        files,
-        paths: files.iter().map(|(p, _)| p.as_str()).collect(),
-    };
+    let tree = Tree::of(files);
     for (path, text) in files.iter().filter(|(path, _)| is_workflow(path)) {
         let times = clock(text);
         if times.is_empty() {
@@ -115,6 +119,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
                 path,
                 text,
                 job: &job,
+                is_on_server: false,
                 ends,
             };
             for step in &job.steps {
@@ -124,16 +129,18 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     }
 }
 
-struct Reader<'a, 'f> {
-    tree: &'a Tree<'f>,
-    path: &'a str,
-    text: &'a str,
-    job: &'a Job<'a>,
-    ends: &'a mut Ends,
+pub(super) struct Reader<'a, 'f> {
+    pub(super) tree: &'a Tree<'f>,
+    pub(super) path: &'a str,
+    pub(super) text: &'a str,
+    pub(super) job: &'a Job<'a>,
+    /// The files lie on a server, which may hold more than the repository.
+    pub(super) is_on_server: bool,
+    pub(super) ends: &'a mut Ends,
 }
 
 impl Reader<'_, '_> {
-    fn step(&mut self, step: &Step<'_>) {
+    pub(super) fn step(&mut self, step: &Step<'_>) {
         if let Some((line, used)) = step.uses {
             if let Some(folder) = used.strip_prefix("./") {
                 let (folder, is_known) = self.job.here(folder.trim_end_matches('/'));
@@ -223,14 +230,20 @@ impl Reader<'_, '_> {
         let Some(folder) = folder else {
             return;
         };
-        if program == "curl" {
-            self.asks(rest, line);
+        // `wget` without one of these loads a file.
+        let is_asked = |w: &&str| {
+            matches!(*w, "-" | "-O-" | "-qO-" | "/dev/null" | "--spider")
+                || w.starts_with("--post-")
+        };
+        if program == "curl" || (program == "wget" && rest.iter().any(is_asked)) {
+            self.asks(program, rest, line);
             return;
         }
         let Some((thing, name, end, is_known)) = self.started(program, rest, folder) else {
             return;
         };
-        let end = sure(end, &name, is_known, is_tolerated);
+        let is_unsure = self.is_on_server && thing == Thing::File;
+        let end = sure(end, &name, is_known, is_tolerated || is_unsure);
         self.start(thing, &name, line, end);
     }
 
@@ -520,8 +533,8 @@ impl Reader<'_, '_> {
         }
     }
 
-    /// `curl -X POST "$APP_URL/api/cron/daily"`.
-    fn asks(&mut self, words: &[&str], line: usize) {
+    /// `curl -X POST "$APP_URL/api/cron/daily"`, and `wget`, which follows redirects by itself.
+    fn asks(&mut self, program: &str, words: &[&str], line: usize) {
         let Some(url) = words
             .iter()
             .find(|w| w.contains("://") || w.starts_with(['$', '{']))
@@ -533,15 +546,17 @@ impl Reader<'_, '_> {
             // `${{ secrets.APP_URL }}` lost its spaces in `commands`.
             None => url.split_at(url.find('/').unwrap_or(url.len())),
         };
-        let is_written = !host.contains('$');
+        // `127.0.0.1:$PORT` is a written host.
+        let is_written = !host.split(':').next().unwrap_or(host).contains('$');
         let is_part_shown = !path.contains('$') && path.len() > 1;
         let behind = |flags: &[&str]| {
             let i = words.iter().position(|w| flags.contains(w))?;
             words.get(i + 1).map(|m| m.to_ascii_uppercase())
         };
-        let sends = words
-            .iter()
-            .any(|w| w.starts_with("--data") || w.starts_with("--json") || *w == "-d");
+        let sends = words.iter().any(|w| match program {
+            "wget" => w.starts_with("--post-"),
+            _ => w.starts_with("--data") || w.starts_with("--json") || *w == "-d",
+        });
         let named = behind(&["-X", "--request"]);
         let glued = words
             .iter()
@@ -549,7 +564,8 @@ impl Reader<'_, '_> {
         let implied = if sends { "POST" } else { "GET" };
         let method = named.or(glued.map(str::to_ascii_uppercase));
         let is_short = |w: &&str| w.starts_with('-') && !w.starts_with("--");
-        let follows = words.contains(&"--location")
+        let follows = program == "wget"
+            || words.contains(&"--location")
             || words
                 .iter()
                 .filter(|w| is_short(w))

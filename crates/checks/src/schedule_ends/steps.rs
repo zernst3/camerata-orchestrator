@@ -113,9 +113,9 @@ pub(super) struct Step<'t> {
     pub(super) folder: Option<&'t str>,
     pub(super) uses: Option<(usize, &'t str)>,
     /// `with:` names another repository, or another state of this one.
-    is_other: bool,
+    pub(super) is_other: bool,
     /// The folder that a checkout puts the files in.
-    into: Option<&'t str>,
+    pub(super) into: Option<&'t str>,
     /// The files of the repository that an action is given.
     pub(super) files: Vec<(usize, &'t str)>,
     /// The lines of `run:`.
