@@ -3,7 +3,7 @@
 
 use super::{line, side};
 use crate::client_server::app::tests::cases::{listed, place};
-use crate::client_server::server::{BasePath, Service};
+use crate::client_server::server::{BasePath, Route, Service};
 use crate::ends_shared::{assert_apps, assert_rows};
 
 /// `server.ts:3 POST /a needs[x] gives[y +]` for each address, then what opens the server and
@@ -125,4 +125,183 @@ fn in_front_of_a_route_of_fastify() {
     assert_rows(include_str!("cases/in_front_of_fastify.txt"), |code| {
         in_front(code, server, "POST /x needs[a] gives[b]")
     });
+}
+
+/// The addresses of the only service, without their places. `skip` starts a line that belongs to
+/// a file which stands there for every row.
+fn without_places(files: &[(&str, &str)], skip: &str) -> String {
+    let side = side(files);
+    assert_eq!(side.services.len(), 1, "{side:#?}");
+    let said = addresses(&side.services[0]);
+    let lines: Vec<&str> = said
+        .lines()
+        .filter(|l| skip.is_empty() || !l.starts_with(skip))
+        .map(|l| l.split_once(' ').map_or(l, |(_, rest)| rest))
+        .collect();
+    if lines.is_empty() {
+        return "nothing".to_string();
+    }
+    lines.join("; ")
+}
+
+const NEXT: (&str, &str) = ("package.json", r#"{"dependencies":{"next":"16"}}"#);
+
+#[test]
+fn methods_a_handler_answers() {
+    assert_rows(
+        include_str!("cases/methods_a_handler_answers.txt"),
+        |body| {
+            let source = format!("export default async function handler(req, res) {{ {body} }}");
+            let said = without_places(&[NEXT, ("pages/api/a.ts", &source)], "");
+            let (methods, _) = said.split_once(" /api/a").expect("the only address");
+            methods.to_string()
+        },
+    );
+}
+
+#[test]
+fn a_middleware_of_next_js() {
+    let route = (
+        "app/api/a/route.ts",
+        "export async function GET() { return Response.json({ a: 1 }); }",
+    );
+    assert_rows(include_str!("cases/middleware_of_next.txt"), |code| {
+        let source = format!("import {{ NextResponse }} from 'next/server'; {code}");
+        let files = [NEXT, ("middleware.ts", &source), route];
+        without_places(&files, route.0).replace(": Rewrites", "")
+    });
+}
+
+#[test]
+fn patterns() {
+    // A section starts with the framework.
+    let text = include_str!("cases/patterns.txt");
+    for (framework, start, end) in [
+        (
+            "express",
+            "import express from 'express'; const app = express();",
+            "(req, res) => res.end());",
+        ),
+        (
+            "fastify",
+            "import Fastify from 'fastify'; const app = Fastify();",
+            "async () => 1);",
+        ),
+        (
+            "hono",
+            "import { Hono } from 'hono'; const app = new Hono();",
+            "(c) => c.text('')); export default app;",
+        ),
+    ] {
+        let from = text.split(&format!("# {framework}\n")).nth(1);
+        let rows = from
+            .and_then(|t| t.split("\n\n").next())
+            .expect("a section");
+        assert_rows(&format!("{framework}\n\n{rows}"), |pattern| {
+            let pattern = pattern.replace('\\', "\\\\");
+            let source = format!("{start} app.get('{pattern}', {end}");
+            let said = without_places(&[("server.ts", &source)], "");
+            said.replace("GET ", "").replace(" gives[+]", "")
+        });
+    }
+}
+
+#[test]
+fn files_of_next_js() {
+    const HANDLER: &str = "export function GET() { return Response.json({}); }";
+    let first = ("app/api/z/route.ts", HANDLER);
+    assert_rows(include_str!("cases/files_of_next.txt"), |path| {
+        let said = without_places(&[NEXT, first, (path, HANDLER)], first.0);
+        said.replace("GET ", "").replace(" gives[+]", "")
+    });
+}
+
+/// The only route of a server.
+fn only(files: &[(&str, &str)]) -> Route {
+    let side = side(files);
+    let routes: Vec<&Route> = side.services.iter().flat_map(|s| &s.routes).collect();
+    assert_eq!(routes.len(), 1, "{side:#?}");
+    routes[0].clone()
+}
+
+fn or_nothing(fields: &str) -> String {
+    match fields.trim() {
+        "" => "nothing".to_string(),
+        fields => fields.to_string(),
+    }
+}
+
+/// `needs[a] gives[b]`.
+fn both(route: &Route) -> String {
+    let needs = listed("needs", &route.needs);
+    or_nothing(&(needs + &listed("gives", &route.gives)))
+}
+
+const EXPRESS: &str = "import express from 'express'; import { z } from 'zod';
+    import * as y from 'yup'; const app = express(); app.use(express.json());";
+
+#[test]
+fn fields_a_handler_of_express_needs() {
+    let needs = |source: &str| {
+        let route = only(&[("server.ts", source)]);
+        or_nothing(listed("", &route.needs).trim().trim_matches(['[', ']']))
+    };
+    assert_rows(include_str!("cases/fields_a_handler_needs.txt"), |body| {
+        needs(&format!(
+            "{EXPRESS} app.post('/x', async (req, res, next) => {{ {body} }});"
+        ))
+    });
+    assert_rows(include_str!("cases/fields_of_a_zod_object.txt"), |schema| {
+        needs(&format!(
+            "{EXPRESS} const s = {schema};
+             app.post('/x', (req, res) => {{ s.parse(req.body); res.json({{}}); }});"
+        ))
+    });
+}
+
+#[test]
+fn fields_a_handler_of_express_gives() {
+    assert_rows(include_str!("cases/fields_a_handler_gives.txt"), |body| {
+        let source = format!("{EXPRESS} app.get('/x', async (req, res) => {{ {body} }});");
+        let route = only(&[("server.ts", &source)]);
+        or_nothing(listed("", &route.gives).trim().trim_matches(['[', ']']))
+    });
+}
+
+#[test]
+fn fields_of_a_web_handler() {
+    assert_rows(include_str!("cases/fields_of_a_web_handler.txt"), |body| {
+        let source = format!(
+            "import {{ NextResponse }} from 'next/server'; import {{ z }} from 'zod';
+             import {{ StatusCodes }} from 'http-status-codes';
+             export async function POST(request, context) {{ {body} }}"
+        );
+        both(&only(&[NEXT, ("app/x/route.ts", &source)]))
+    });
+}
+
+#[test]
+fn fields_of_a_hono_handler() {
+    assert_rows(include_str!("cases/fields_of_a_hono_handler.txt"), |code| {
+        let source = format!(
+            "import {{ Hono }} from 'hono'; import {{ validator }} from 'hono/validator';
+             import {{ zValidator }} from '@hono/zod-validator'; import {{ z }} from 'zod';
+             const app = new Hono(); app.post('/x', {code}); export default app;"
+        );
+        both(&only(&[("server.ts", &source)]))
+    });
+}
+
+#[test]
+fn fields_of_a_fastify_schema() {
+    assert_rows(
+        include_str!("cases/fields_of_a_fastify_schema.txt"),
+        |schema| {
+            let source = format!(
+                "import Fastify from 'fastify'; const app = Fastify();
+                 app.post('/x', {{ schema: {schema} }}, async (request, reply) => load());"
+            );
+            both(&only(&[("server.ts", &source)]))
+        },
+    );
 }

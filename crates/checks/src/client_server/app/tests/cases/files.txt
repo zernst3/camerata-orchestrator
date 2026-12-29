@@ -1,0 +1,355 @@
+How the parts of an app find each other. Every app stands below a line with its name. Its last file, `expected`, is what the map must say.
+
+=== a name that is exported
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export const P = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== a name that is exported later
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+const P = '/v1/a'; export { P };
+--- expected
+a.ts:1 GET /v1/a
+
+=== a name that gets another one on the way
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+const Q = '/v1/a'; export { Q as P };
+--- expected
+a.ts:1 GET /v1/a
+
+=== a name that is not there
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export const Q = '/v1/a';
+--- expected
+a.ts:1 GET run time asks[+]
+
+=== require and module.exports
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+module.exports = { P: '/v1/a' };
+--- expected
+a.ts:1 GET /v1/a
+
+=== exports.P
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+exports.P = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== a let that is changed
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export let P = '/v1/a'; P = '/v1/b';
+--- expected
+a.ts:1 GET run time asks[+]
+
+=== a function
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export function P() {}
+--- expected
+a.ts:1 GET run time asks[+]
+
+=== a type
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export type P = '/v1/a';
+--- expected
+a.ts:1 GET run time asks[+]
+
+=== a declared constant
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export declare const P: string;
+--- expected
+a.ts:1 GET run time asks[+]
+
+=== an export that comes from another file
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export { P } from './q';
+--- q.ts
+export const P = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== an export with another name from another file
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export { Q as P } from './q';
+--- q.ts
+export const Q = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== everything of another file
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export * from './q'; export * from './r';
+--- q.ts
+export const Q = 1;
+--- r.ts
+export const P = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== two files that export the name
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export * from './q'; export * from './r';
+--- q.ts
+export const P = '/v1/b';
+--- r.ts
+export const P = '/v1/a';
+--- expected
+a.ts:1 GET run time asks[+]
+
+=== files that export each other
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p.ts
+export * from './q';
+--- q.ts
+export * from './p';
+--- expected
+a.ts:1 GET run time asks[+]
+
+=== a name of everything
+--- a.ts
+import { N } from './p'; fetch(N.P);
+--- p.ts
+export * as N from './q';
+--- q.ts
+export const P = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== the default of a file
+--- a.ts
+import P from './p'; fetch(P);
+--- p.ts
+export default '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== a default by its name
+--- a.ts
+import P from './p'; fetch(P.list);
+--- p.ts
+const o = { list: '/v1/a' }; export default o;
+--- expected
+a.ts:1 GET /v1/a
+
+=== a default that is named
+--- a.ts
+import { default as P } from './p'; fetch(P);
+--- p.ts
+const o = '/v1/a'; export { o as default };
+--- expected
+a.ts:1 GET /v1/a
+
+=== a whole file
+--- a.ts
+import * as P from './p'; fetch(P.A); fetch(P.default);
+--- p.ts
+export const A = '/v1/a'; export default '/v1/b';
+--- expected
+a.ts:1 GET /v1/a
+a.ts:1 GET /v1/b
+
+=== require of a file
+--- a.js
+const { P } = require('./p'); const q = require('./p'); fetch(P); fetch(q.P); fetch(require('./p').P);
+--- p.js
+module.exports = { P: '/v1/a' };
+--- expected
+a.js:1 GET /v1/a
+a.js:1 GET /v1/a
+a.js:1 GET /v1/a
+
+=== a file that is asked for later
+--- a.ts
+const { P } = await import('./p'); fetch(P);
+--- p.ts
+export const P = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== the index of a folder
+--- a.ts
+import { P } from './p'; fetch(P);
+--- p/index.ts
+export const P = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== an ending that is written as .js
+--- a.ts
+import { P } from './p.js'; fetch(P);
+--- p.ts
+export const P = '/v1/a';
+--- expected
+a.ts:1 GET /v1/a
+
+=== a path of tsconfig
+--- src/a.ts
+import { P } from '@/lib/p'; fetch(P);
+--- tsconfig.json
+{
+ // paths
+ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./src/*"] } } }
+--- src/lib/p.ts
+export const P = '/v1/a';
+--- expected
+src/a.ts:1 GET /v1/a
+
+=== a package of the same repository
+--- apps/web/a.ts
+import { P } from '@acme/shared'; fetch(P);
+--- apps/web/package.json
+{"name":"web","dependencies":{"@acme/shared":"workspace:*"}}
+--- packages/shared/package.json
+{"name":"@acme/shared","main":"./src/index.ts"}
+--- packages/shared/src/index.ts
+export const P = '/v1/a';
+--- package.json
+{"workspaces":["apps/*","packages/*"]}
+--- expected
+apps/web/a.ts:1 GET /v1/a
+
+=== a file that is not there
+--- a.ts
+import { P } from './none'; fetch(P + '/v1/a');
+--- lib/b.ts
+import { P } from '../none'; fetch(P + '/v1/b');
+--- expected
+a.ts:1 GET [none:P]/v1/a
+lib/b.ts:1 GET [none:P]/v1/b
+
+=== a wrapper from another file
+--- a.ts
+import { get as load } from './p'; load('/a'); load(`/b/${id}`);
+--- p.ts
+const BASE = '/v1'; export const get = (p) => fetch(BASE + p);
+--- expected
+a.ts:1 GET /v1/a through p.ts:1
+a.ts:1 GET /v1/b/{value} through p.ts:1
+
+=== a wrapper by default
+--- a.ts
+import api from './p'; api.get('/a'); api.none('/b');
+--- p.ts
+export default { get: (p) => fetch('/v1' + p) };
+--- expected
+a.ts:1 GET /v1/a through p.ts:1
+p.ts:1 GET /v1{value} asks[+] reads[+]
+
+=== a class from another file
+--- a.ts
+import { Api } from './p'; const api = new Api(); api.get('/a');
+--- p.ts
+export class Api { get(p) { return fetch('/v1' + p); } }
+--- expected
+a.ts:1 GET /v1/a through p.ts:1
+
+=== an instance from another file
+--- a.ts
+import { api } from './p'; api.get('/a');
+--- p.ts
+class Api { get(p) { return fetch('/v1' + p); } } export const api = new Api();
+--- expected
+a.ts:1 GET /v1/a through p.ts:1
+
+=== a class with a base from another file
+--- a.ts
+import { Base } from './p'; class Api extends Base { list() { return this.get('/a'); } }
+--- p.ts
+export class Base { get(p) { return fetch('/v1' + p); } }
+--- expected
+a.ts:1 GET /v1/a reads[+] through p.ts:1
+
+=== a client from another file
+--- a.ts
+import { api } from './p'; api.get('/a');
+--- p.ts
+import axios from 'axios'; export const api = axios.create({ baseURL: '/v1' });
+--- expected
+a.ts:1 GET /v1/a
+
+=== names that are not English
+--- übersicht.ts
+import { bestellungen } from './größe'; fetch(bestellungen); fetch(`/v1/страница/${größe}`);
+--- größe.ts
+export const bestellungen = '/v1/über';
+--- expected
+übersicht.ts:1 GET /v1/über
+übersicht.ts:1 GET /v1/страница/{value}
+
+=== a broken line between two calls
+--- a.ts
+fetch('/v1/a');
+const x = (;
+fetch('/v1/b');
+--- expected
+a.ts:1 GET /v1/a
+a.ts:3 GET /v1/b
+unread a.ts: a part of the file could not be read
+
+=== components of other frameworks
+--- a.vue
+<script setup>
+fetch('/v1/a');
+</script>
+--- b.svelte
+<script>
+fetch('/v1/b');
+</script>
+--- c.ts
+fetch('/v1/c');
+--- expected
+c.ts:1 GET /v1/c
+unread a.vue: calls in this file type are not read
+unread b.svelte: calls in this file type are not read
+
+=== a call over several lines
+--- a.ts
+fetch(
+  '/v1/a',
+  {
+    method: 'PUT',
+  },
+);
+await fetch('/v1/b')
+  .then((r) => r.json());
+
+--- expected
+a.ts:1-6 PUT /v1/a
+a.ts:7 GET /v1/b
+
+=== a file with nothing in it
+--- a.ts
+
+--- b.ts
+fetch('/v1/a');
+--- expected
+b.ts:1 GET /v1/a

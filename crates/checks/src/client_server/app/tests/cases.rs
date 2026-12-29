@@ -78,6 +78,9 @@ fn in_one_line(code: &str) -> String {
         .lines()
         .map(|l| l.replace("a.ts:1 ", "").replace(" through a.ts:1", ""))
         .collect();
+    if lines.is_empty() {
+        return "nothing".to_string();
+    }
     lines.join("; ")
 }
 
@@ -95,6 +98,34 @@ fn read(path: &str, source: &str) -> String {
 fn addresses() {
     assert_apps(include_str!("cases/addresses.txt"), said);
     assert_rows(include_str!("cases/addresses_in_one_line.txt"), in_one_line);
+}
+
+#[test]
+fn forms_of_code() {
+    assert_rows(include_str!("cases/forms_of_code.txt"), in_one_line);
+}
+
+#[test]
+fn files_that_find_each_other() {
+    assert_apps(include_str!("cases/files.txt"), said);
+    // What a text file of cases cannot show: Windows line ends and a mark at the start.
+    let ends = [
+        ("a.ts", "import { P } from './p';\r\n\r\nfetch(P);\r\n// x\r\nfetch('/v1/b',\r\n  { method: 'PUT' });\r\n"),
+        ("b.ts", "\u{feff}fetch('/v1/c');"),
+        ("p.ts", "export const P = '/v1/a';\r\n"),
+    ];
+    let read = "a.ts:3 GET /v1/a\na.ts:5-6 PUT /v1/b\nb.ts:1 GET /v1/c\n";
+    assert_eq!(said(&ends), read);
+}
+
+#[test]
+fn a_very_long_line_is_read_to_its_end() {
+    let filler = "const unused = [1, 2, 3];".repeat(8_000);
+    let source = format!("fetch('/v1/a');{filler}fetch('/v1/b');");
+    assert_eq!(
+        super::one(&source),
+        ["a.ts:1 GET /v1/a", "a.ts:1 GET /v1/b"]
+    );
 }
 
 #[test]
