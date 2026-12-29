@@ -14,7 +14,7 @@ use super::needs::{asked_for, need, MAX_NAMES};
 use super::roles::{Role, Roles, ANY};
 use super::schema::checked_by;
 use super::uses::Use;
-use crate::client_server::syntax::tree::Syntax;
+use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
 use crate::extract::python_program::{Parameter, PythonProgram, Star};
@@ -289,6 +289,10 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     }
                 }
             }
+            // The model or the code gave what is read there: `{**args, **more}["order_id"]`.
+            Role::Args(added) if added.has(ANY) && is_read_from(tree, at.node) => {
+                self.lose(found, at, KEYS_ADDED);
+            }
             Role::Name | Role::Calls | Role::Call => return,
             _ => {}
         }
@@ -383,6 +387,19 @@ fn by_parameter(
         ..function
     };
     (need, program.place(at))
+}
+
+/// Whether a key of the dict at `node` is read there: `args["order_id"]`, `args.get("order_id")`.
+fn is_read_from(tree: &Syntax<'_>, node: NodeId) -> bool {
+    let up = tree.parent(node);
+    match tree.kind(up) {
+        "subscript" => tree.field(node) == "value" && tree.field(up) != "left",
+        "attribute" => {
+            let method = tree.child(up, "attribute").map(|m| tree.text(m));
+            matches!(method, Some("get" | "pop")) && tree.field(up) == "function"
+        }
+        _ => false,
+    }
 }
 
 /// A call that gives the arguments to what tools hold under `key`: `tool["run"](block.input)`.
