@@ -1086,6 +1086,33 @@ fn severity_ceiling_open_redirect_follows_the_customers_own_rule() {
     }
 }
 
+/// A customer's "A redirect is low." rates a plain redirect and nothing worse beside it. What counts as
+/// worse is the same list that the floor reads.
+#[test]
+fn severity_ceiling_lets_a_customers_low_hold_only_for_a_plain_redirect() {
+    let id = "CUSTOM-exact-targets";
+    let rules = [(id.to_string(), "A redirect is low.".to_string())];
+    let rated = |more: &str| {
+        let f = finding_with_detail(id, "low", &format!("{OPEN_REDIRECT_TEXT} {more}"));
+        apply_severity_ceiling_rules_with(vec![f], &rules)
+            .remove(0)
+            .severity
+    };
+    assert_eq!(rated("It is used after the sign-in."), "low");
+    let low: Vec<&str> = [
+        "The login ticket and the JWT go along.",
+        "The page redirects with `window.location.assign(next)`.",
+        "The OTP goes along.",
+        "A code goes along.",
+        "The password goes along.",
+        "The same request can delete the entry.",
+    ]
+    .into_iter()
+    .filter(|more| rated(more) == "low")
+    .collect();
+    assert!(low.is_empty(), "these stayed low: {low:#?}");
+}
+
 /// The severity check hands the rules of the inspection on to the ceiling.
 #[tokio::test]
 async fn the_severity_check_keeps_what_the_customers_own_rule_says_about_a_redirect() {
@@ -1593,6 +1620,58 @@ fn severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule() {
             );
         }
     }
+}
+
+/// The rows of the second review: secrets under other names, script targets, and faults that are no
+/// redirect. A short word counts only where a word starts, and a status code hands nothing over.
+#[test]
+fn severity_floor_knows_the_words_for_more_than_a_plain_redirect() {
+    let rated = |text: &str| {
+        let f = finding_with_detail("SEC-NO-OPEN-REDIRECT-1", "medium", text);
+        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
+    };
+    let plain = "The route redirects the browser to any address in `to`, without authentication.";
+    let more = [
+        "The address goes out with the `code` parameter.",
+        "It goes out with the code parameter.",
+        "It goes to `${next}?code=${code}`.",
+        "It goes out with the one time code.",
+        "It passes the OTP on.",
+        "It goes out with the passcode.",
+        "It passes the SAML response on.",
+        "It passes `SAMLResponse` on.",
+        "It goes out with the state and nonce of the sign-in.",
+        "It goes out with the invitation link.",
+        "It redirects with `document.location = next`.",
+        "It redirects with `location = next`.",
+        "It redirects with `window.open(next)`.",
+    ]
+    .map(|s| format!("{plain} {s}"));
+    let no_redirect = [
+        "The invoice list is open without authentication and should redirect to the sign-in.",
+        "The admin page loads without authentication; it lacks the redirect to the sign-in.",
+        "The admin page loads without authentication; it lacks the redirect to the login.",
+        "The proxy requests any address and follows a redirect to internal hosts, without \
+         authentication.",
+    ]
+    .map(str::to_string);
+    let lost: Vec<&String> = more
+        .iter()
+        .chain(&no_redirect)
+        .filter(|text| !["high", "critical"].contains(&rated(text).as_str()))
+        .collect();
+    assert!(lost.is_empty(), "these lost their minimum: {lost:#?}");
+    let lifted: Vec<String> = [
+        "The page is about a footpath.",
+        "`return RedirectResponse(to, status_code=302)`",
+        "`return RedirectResponse(to, status_code=status.HTTP_303_SEE_OTHER)`",
+        "`return redirect(to, code=302)`",
+    ]
+    .iter()
+    .map(|s| format!("{plain} {s}"))
+    .filter(|text| rated(text) != "medium")
+    .collect();
+    assert!(lifted.is_empty(), "still plain redirects: {lifted:#?}");
 }
 
 /// What a real bump must still catch: a security rule of the corpus, a security category, and

@@ -409,59 +409,13 @@ pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
 /// The rule on open redirects. Its text says "An open redirect is medium, also after a sign-in".
 const OPEN_REDIRECT_RULE: &str = "SEC-NO-OPEN-REDIRECT-1";
 
-/// Words that speak for more than a plain redirect: the cases that the rule's text calls high (a
-/// sign-in code, a token or another secret goes along, or the target runs as script) and a fault that
-/// is none and only names a redirect. They count inside other words too (`id_token`): one word too
-/// many leaves the severity too high and not too low.
-const MORE_THAN_A_PLAIN_REDIRECT: &[&str] = &[
-    "token",
-    "jwt",
-    "cookie",
-    "secret",
-    "ticket",
-    "credential",
-    "session id",
-    "sign-in code",
-    "signin code",
-    "sign in code",
-    "login code",
-    "log-in code",
-    "authorization code",
-    "authorisation code",
-    "auth code",
-    "one-time code",
-    "verification code",
-    "magic link",
-    "sign-in link",
-    "login link",
-    "reset link",
-    "window.location",
-    "location.href",
-    "location.assign",
-    "location.replace",
-    "javascript",
-    "fetches",
-    "returns the body",
-    "can be reached without",
-    "can be opened without",
-    "reachable without",
-];
-
 /// Whether `f` is a plain open redirect under the rule that rates it: its wording or its code says
 /// "redirect" and nothing in it speaks for more. A redirect takes nobody past a sign-in, so that its
 /// route asks for none doesn't lift it above the severity of the rule's text.
-/// Anything worse in the wording still does: a credential or personal data, a write, a full
-/// compromise or an effect of its own such as script.
 fn is_a_plain_redirect_of_its_rule(f: &Finding, text: &str) -> bool {
     f.rule_id == OPEN_REDIRECT_RULE
         && text.contains("redirect")
-        && !MORE_THAN_A_PLAIN_REDIRECT.iter().any(|w| text.contains(w))
-        && !mentions_escalating_data_class(text)
-        && !mentions_worse_effect_than_a_redirect(text)
-        && !FULL_COMPROMISE_PHRASES
-            .iter()
-            .chain(FINDER_WRITE_OR_PERSONAL_DATA_PHRASES)
-            .any(|p| contains_phrase_as_word(text, p))
+        && !speaks_for_more_than_a_redirect(text)
 }
 
 /// R-8, the only wording floor an agent finder row still gets: unauthenticated access is at least High,
@@ -1097,13 +1051,99 @@ fn severities_of_the_customers_rule(f: &Finding, rules: &[(String, String)]) -> 
             // The only one that lets a finding end below the redirect's own severity.
             "low" => {
                 rates_with_low(&text)
-                    && !["token", "cookie", "secret", " code", "credential"]
-                        .iter()
-                        .any(|w| finding.contains(w))
+                    && !finding.contains(" code")
+                    && !speaks_for_more_than_a_redirect(&finding)
             }
             severity => crate::rated_text::names(&text, severity),
         })
         .collect()
+}
+
+/// Words that speak for more than a plain redirect: a sign-in code, a token or another secret goes
+/// along, the target runs as script, or the fault is none and only names a redirect. A space stands
+/// for a hyphen too. They count inside other words (`id_token`): one word too many leaves the
+/// severity too high and not too low.
+const MORE_THAN_A_PLAIN_REDIRECT: &[&str] = &[
+    "token",
+    "jwt",
+    "cookie",
+    "secret",
+    "ticket",
+    "credential",
+    "session id",
+    "`code`",
+    "code parameter",
+    "sign in code",
+    "signin code",
+    "login code",
+    "log in code",
+    "authorization code",
+    "authorisation code",
+    "auth code",
+    "one time code",
+    "verification code",
+    "passcode",
+    "magic link",
+    "sign in link",
+    "login link",
+    "reset link",
+    "invitation link",
+    "window.location",
+    "window.open",
+    "document.location",
+    "location =",
+    "location.href",
+    "location.assign",
+    "location.replace",
+    "javascript",
+    "fetches",
+    "returns the body",
+    "internal host",
+    "can be reached without",
+    "can be opened without",
+    "reachable without",
+    "should redirect",
+    "redirect to the sign in",
+    "redirect to the login",
+];
+
+/// The short ones of these words count only where a word starts, because they stand inside others too
+/// ("footpath").
+const MORE_THAN_A_PLAIN_REDIRECT_SHORT: &[&str] = &["otp", "saml", "nonce"];
+
+/// Whether `text` says more than that a visitor is sent on: one of the words above, a credential or
+/// personal data, a write, a full compromise or an effect of its own such as script.
+fn speaks_for_more_than_a_redirect(text: &str) -> bool {
+    let spaced = text.replace('-', " ");
+    let starts_a_word = |w: &str| {
+        spaced
+            .match_indices(w)
+            .any(|(i, _)| !spaced[..i].ends_with(char::is_alphabetic))
+    };
+    MORE_THAN_A_PLAIN_REDIRECT
+        .iter()
+        .any(|w| spaced.contains(w))
+        || MORE_THAN_A_PLAIN_REDIRECT_SHORT
+            .iter()
+            .any(|w| starts_a_word(w))
+        || sets_a_code(text)
+        || mentions_escalating_data_class(text)
+        || mentions_worse_effect_than_a_redirect(text)
+        || FULL_COMPROMISE_PHRASES
+            .iter()
+            .chain(FINDER_WRITE_OR_PERSONAL_DATA_PHRASES)
+            .any(|p| contains_phrase_as_word(text, p))
+}
+
+/// Whether `text` holds `code=` as a parameter. The status of the answer is none
+/// (`status_code=302`, `redirect(to, code=302)`).
+fn sets_a_code(text: &str) -> bool {
+    text.match_indices("code=").any(|(i, found)| {
+        let value = &text[i + found.len()..];
+        let digits = value.chars().take_while(char::is_ascii_digit).count();
+        let is_a_status = value.starts_with('3') && digits == 3;
+        !is_a_status && !text[..i].ends_with("status_")
+    })
 }
 
 /// Whether `text` rates something low ("a redirect is low", "low: help pages", "low severity") and
