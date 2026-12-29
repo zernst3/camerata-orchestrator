@@ -585,11 +585,13 @@ async fn inspect_case(case: &Case) -> Outcome {
         !state.inspections.list(project).is_empty()
     })
     .await;
+    // The report is stored a moment before the job is over, and until then a resume is refused.
+    let ended = finished(state, &id).await;
     let first = state.inspections.list(project)[0].report.clone();
     let run = first.run_id.clone().unwrap();
     reports.push(first);
     if case.ends == Ends::Whole {
-        assert_eq!(finished(state, &id).await.status, "done", "{}", case.what);
+        assert_eq!(ended.status, "done", "{}", case.what);
     } else {
         assert!(
             !reports[0].incomplete_reasons().is_empty(),
