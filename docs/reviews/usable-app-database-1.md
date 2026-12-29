@@ -129,3 +129,41 @@ Both sets with the author's version and, for the start, with the base. The diffe
 in the code and the product side read, the schema files read in their main parts, the readers of the models and of
 supabase-js only by measurement and by 100 small made-up apps. My counter reads long files and files in two-byte letters
 as the product does. The 305 tests of the check pass. The switch is off.
+
+## Added after the review: a third set of six new apps
+
+Prepared for the third round and run once with the same head, `94d423f24d8245e7d75f3ee8dae4adfb9b26c8fa`. The verdict stays the same.
+
+| | Third set |
+|---|---|
+| Planted faults | 27 |
+| Reported for certain | 15 |
+| Can't tell | 8 |
+| Passed over | 4 |
+| Correct look-alikes reported | 0 of 13 |
+
+Prisma (one file and several files) and Drizzle: 7 of 7 for certain. Plain JavaScript with supabase-js: 3 of 3.
+
+**A fifth must-fix: SQL that goes through a small function of the app is not looked at, and the run hardly says so.**
+
+```ts
+export async function q(sql: string, params: unknown[] = []) { return (await pool.query(sql, params)).rows; }
+await q('UPDATE notes SET finished_at = now() WHERE id = $1', [id]);   // no such column: nothing is said
+```
+
+The same function under a name of the fixed list (`query`, `sql`, `one`, `run`, `execute`) is read, and the fault is certain.
+Under `q`, `getRows` or `db_query` it isn't. One app has about 190 such calls. The coverage line gives them as **one** place of
+"SQL queries that are put together while the app runs", the place inside the small function. So the run reads as if one query
+was left out, not 190.
+The name should not decide. A function that hands its own parameter to a call that is already known can be found by what it does.
+Until then the coverage line should count its calls. Two of the four faults passed over come from this.
+
+The other two are causes the review names already:
+
+- An insert in SQL text that leaves out a required column (must-fix 1).
+- `ON CONFLICT (column)` in SQL text without a unique rule. Cause 8 above names it only for `onConflict` of supabase-js. The
+  SQL text needs the same.
+
+All eight faults that can't be told have one cause, the address of the client (cause 1 above). In that app the setting is read through an
+object that another file makes from the environment, and 196 open points stand on it. It also has a real second
+database behind the same function, so a report there should say which of the two it was compared with.
