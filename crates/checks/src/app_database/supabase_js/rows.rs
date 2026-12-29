@@ -3,6 +3,8 @@
 
 use std::collections::BTreeSet;
 
+use super::clients::Clients;
+use super::typed;
 use crate::client_server::limits::MAX_USES;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
@@ -16,9 +18,22 @@ pub(super) struct Names {
     pub(super) all: bool,
     /// Whether a condition decides which of them are there.
     pub(super) varies: bool,
+    /// Whether some of them stand only in a type, so that a value may hold more.
+    pub(super) by_type: bool,
+    /// The tables and functions whose types from the live database a part of it has.
+    pub(super) of: BTreeSet<String>,
 }
 
-pub(super) fn names(program: &Program<'_>, at: At) -> Names {
+/// How often the value behind a name is read before its type.
+const MAX_DEEP: usize = 4;
+
+/// The names of the row or the rows at `at`. `is_own`: whether a type there belongs to this query
+/// alone, and not to a helper that writes to more than one table.
+pub(super) fn names(program: &Clients<'_, '_>, at: At, is_own: bool) -> Names {
+    names_in(program, at, if is_own { MAX_DEEP } else { 0 })
+}
+
+fn names_in(program: &Clients<'_, '_>, at: At, deep: usize) -> Names {
     let mut found = Names {
         all: true,
         ..Names::default()
@@ -31,9 +46,54 @@ pub(super) fn names(program: &Program<'_>, at: At) -> Names {
             break;
         };
         steps = left;
-        found.all &= read(program, at, &mut found, &mut open).is_some();
+        // What the value shows is exact, and its type is what is left when it shows too little.
+        let typed = match deep.checked_sub(1) {
+            Some(deep) => match typed::of_value(program, at) {
+                Some(typed) => {
+                    let by_value = names_behind(program, at, deep);
+                    if by_value.all {
+                        found.take(by_value);
+                    } else {
+                        found.names.extend(by_value.names);
+                        found.names.extend(typed.names);
+                        found.of.extend(typed.of);
+                        found.by_type = true;
+                    }
+                    true
+                }
+                None => false,
+            },
+            None => false,
+        };
+        if !typed {
+            found.all &= read(program, at, &mut found, &mut open).is_some();
+        }
     }
     found
+}
+
+/// The names of the value at `at` alone, without its type.
+fn names_behind(program: &Clients<'_, '_>, at: At, deep: usize) -> Names {
+    let mut found = Names {
+        all: true,
+        ..Names::default()
+    };
+    let mut open = Vec::new();
+    found.all = read(program, at, &mut found, &mut open).is_some();
+    for one in open {
+        found.take(names_in(program, one, deep));
+    }
+    found
+}
+
+impl Names {
+    fn take(&mut self, other: Names) {
+        self.names.extend(other.names);
+        self.of.extend(other.of);
+        self.all &= other.all;
+        self.varies |= other.varies;
+        self.by_type |= other.by_type;
+    }
 }
 
 /// Read what stands at `at`: the names go into `found`, and what is behind it into `open`. `None`

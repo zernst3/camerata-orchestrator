@@ -73,6 +73,20 @@ pub(super) struct Chain<'s> {
     pub(super) open: BTreeSet<String>,
     /// It is one of several queries that the same later calls are made on.
     pub(super) is_one_of_several: bool,
+    /// Where the query starts.
+    start: Option<At>,
+}
+
+impl<'s> Chain<'s> {
+    /// Whether the function that holds the argument at `at` holds the start of the query too. In a
+    /// helper that gets the query, a parameter also stands for the queries of other tables.
+    pub(super) fn starts_beside(&self, program: &Program<'s>, at: At) -> bool {
+        let Some((start, module)) = self.start.zip(program.module(at.file)) else {
+            return false;
+        };
+        let own = module.function_of(at.node);
+        start.file == at.file && own.is_none_or(|own| module.tree.holds(own, start.node))
+    }
 }
 
 mod reasons {
@@ -109,7 +123,10 @@ struct Follow<'p, 's> {
 pub(super) fn chain<'s>(program: &Program<'s>, start: At) -> Chain<'s> {
     let mut follow = Follow {
         program,
-        found: Chain::default(),
+        found: Chain {
+            start: Some(start),
+            ..Chain::default()
+        },
         ahead: vec![(start, None)],
         helpers: Vec::new(),
         seen: BTreeSet::from([start]),

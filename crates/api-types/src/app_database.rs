@@ -165,6 +165,9 @@ pub enum Asks {
         /// It makes new rows of `writes`, so they need every required column.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         adds_rows: bool,
+        /// Some names of a new row stand only in its type, so the row may give more than `writes`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rows_may_hold_more: bool,
         /// The tables it reaches through this one.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         related: Vec<Related>,

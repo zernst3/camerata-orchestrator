@@ -37,6 +37,8 @@ mod reasons {
         "the schema files don't make several of the tables the app uses, so the database is \
          changed outside of them";
     pub(super) const NOT_ALL_NAMES: &str = "the code does not show all of its names";
+    pub(super) const MAY_HOLD_MORE: &str =
+        "the type of the new row does not name it, and the row may hold more than its type says";
     pub(super) const NO_KEY: &str =
         "no table has this name, and no key or key column with it was found in the files";
     pub(super) const TWO_WAYS: &str = "more than one key or table fits the name";
@@ -212,12 +214,13 @@ impl<'a> Pass<'a> {
                 reads,
                 writes,
                 adds_rows,
+                rows_may_hold_more,
                 related,
             } => {
                 let seen = self.table(database, table, None);
                 self.columns(database, &seen, table, [reads, writes]);
                 if *adds_rows && writes.all {
-                    self.new_rows(database, table, &writes.names);
+                    self.new_rows(database, table, &writes.names, *rows_may_hold_more);
                 }
                 self.related(database, &seen, table, related);
             }
@@ -303,7 +306,13 @@ impl<'a> Pass<'a> {
     }
 
     /// A new row that leaves out a column it needs is refused.
-    fn new_rows(&mut self, database: Database<'_>, table: &Name, given: &[String]) {
+    fn new_rows(
+        &mut self,
+        database: Database<'_>,
+        table: &Name,
+        given: &[String],
+        may_hold_more: bool,
+    ) {
         let given: BTreeSet<String> = given.iter().cloned().collect();
         for needed in self.look.needed(database, table, &given) {
             // It is given under an old or a wrong name, and that is said already.
@@ -315,7 +324,8 @@ impl<'a> Pass<'a> {
             if given.iter().any(|name| is_meant(&name)) {
                 continue;
             }
-            if let Some(why) = needed.open {
+            let more = may_hold_more.then(|| reasons::MAY_HOLD_MORE.to_string());
+            if let Some(why) = needed.open.or(more) {
                 self.leave_open(Some(format!("{table}.{}", needed.name)), &why);
                 continue;
             }

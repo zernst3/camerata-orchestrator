@@ -93,6 +93,7 @@ fn a_repository_comes_back_as_it_was_saved() {
                 reads: nothing(),
                 writes: nothing(),
                 adds_rows: false,
+                rows_may_hold_more: false,
                 related: vec![Related {
                     through: None,
                     name: "customers".to_string(),

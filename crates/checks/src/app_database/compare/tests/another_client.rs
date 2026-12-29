@@ -32,6 +32,7 @@ impl Reader for Lines {
                             all: true,
                         },
                         adds_rows: false,
+                        rows_may_hold_more: false,
                         related: Vec::new(),
                     },
                 });

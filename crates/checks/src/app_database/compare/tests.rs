@@ -12,6 +12,7 @@ mod nothing_silent;
 mod own_project;
 mod rows;
 mod triggers;
+mod typed_rows;
 
 const CLIENT: &str = "import { createClient } from '@supabase/supabase-js';
 const supabase = createClient(url, key);

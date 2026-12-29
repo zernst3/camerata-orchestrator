@@ -116,6 +116,7 @@ pub(super) struct Reading {
     writes: BTreeSet<String>,
     writes_more: bool,
     adds_rows: bool,
+    may_hold_more: bool,
 }
 
 impl Reading {
@@ -142,6 +143,15 @@ impl Reading {
     /// Whether what it writes makes new rows.
     pub(super) fn makes_rows(&self) -> bool {
         self.adds_rows
+    }
+
+    /// Some names of the new rows stand only in their type.
+    pub(super) fn may_hold_more(&mut self) {
+        self.may_hold_more = true;
+    }
+
+    pub(super) fn holds_more(&self) -> bool {
+        self.may_hold_more
     }
 
     /// A column that a filter or an order names, of the table that `of` says. `None`: the code

@@ -9,11 +9,13 @@ mod callers;
 mod chain;
 mod client;
 mod clients;
+mod column;
 mod origin;
 mod other_places;
 mod query;
 mod rows;
 mod select;
+mod typed;
 
 #[cfg(test)]
 mod tests;
@@ -223,6 +225,7 @@ impl<'s> Asking<'_, 's> {
                     reads: nothing.clone(),
                     writes: nothing,
                     adds_rows: false,
+                    rows_may_hold_more: false,
                     related: Vec::new(),
                 }
             } else {
@@ -373,13 +376,14 @@ impl<'s> Asking<'_, 's> {
             reading.select(texts);
         }
         for link in &links {
-            varies |= self.link(link, &mut reading);
+            varies |= self.link(link, (&table, chain), &mut reading);
         }
         if varies && !is_one {
             reading = Reading::default();
         }
         let all_columns = reading.asks_for_every();
         let adds_rows = reading.makes_rows();
+        let rows_may_hold_more = reading.holds_more();
         let (reads, writes, related) = reading.into_parts();
         Read {
             asks: Asks::Table {
@@ -387,6 +391,7 @@ impl<'s> Asking<'_, 's> {
                 reads,
                 writes,
                 adds_rows,
+                rows_may_hold_more,
                 related,
             },
             all_columns,
@@ -395,17 +400,37 @@ impl<'s> Asking<'_, 's> {
     }
 
     /// Whether a condition decides on the names it writes or matches.
-    fn link(&self, link: &Link<'s>, reading: &mut Reading) -> bool {
+    fn link(
+        &self,
+        link: &Link<'s>,
+        (table, chain): (&Shown<Name>, &Chain<'s>),
+        reading: &mut Reading,
+    ) -> bool {
         let mut varies = false;
         let first = link.arguments.first().copied();
-        let text = |at: At| client::text(self.program, at);
+        // Every column that the argument may name.
+        let mut columns = |at: At, of: Option<String>, reading: &mut Reading| {
+            let is_own = chain.starts_beside(self.program, at);
+            let texts = column::texts(self.traced, at, is_own);
+            varies |= texts.len() > 1;
+            for text in texts {
+                reading.filter(text, of.clone());
+            }
+        };
         match (link.method, first) {
             ("insert" | "update" | "upsert", Some(at)) => {
-                let row = rows::names(self.program, at);
+                let is_own = chain.starts_beside(self.program, at);
+                let row = rows::names(self.traced, at, is_own);
                 varies = row.varies;
-                reading.write(row.names, row.all);
-                if link.method != "update" {
+                // The compiler checks a type of the live database, but only against its own table.
+                let is_checked = |of: &String| table.get().is_some_and(|t| t.name == *of);
+                let all = row.all && row.of.iter().all(is_checked);
+                reading.write(row.names, all);
+                if link.method != "update" && row.of.is_empty() {
                     reading.adds_rows();
+                }
+                if row.by_type {
+                    reading.may_hold_more();
                 }
                 let options = link.arguments.get(1).copied();
                 match options.map(|at| self.option(at, "onConflict")) {
@@ -418,12 +443,12 @@ impl<'s> Asking<'_, 's> {
                 }
             }
             ("match", Some(at)) => {
-                let row = rows::names(self.program, at);
+                let row = rows::names(self.traced, at, true);
                 varies = row.varies;
                 for name in row.names {
                     reading.filter(Some(name), None);
                 }
-                if !row.all {
+                if !row.all || !row.of.is_empty() {
                     reading.filter(None, None);
                 }
             }
@@ -432,14 +457,14 @@ impl<'s> Asking<'_, 's> {
                 let options = link.arguments.get(1).copied();
                 let of = |key| options.map_or(Found::No, |at| self.option(at, key));
                 match (of("referencedTable"), of("foreignTable")) {
-                    (Found::No, Found::No) => reading.filter(text(at), None),
+                    (Found::No, Found::No) => columns(at, None, reading),
                     (Found::Text(table), _) | (Found::No, Found::Text(table)) => {
-                        reading.filter(text(at), Some(table));
+                        columns(at, Some(table), reading);
                     }
                     _ => reading.filter(None, None),
                 }
             }
-            (method, Some(at)) if query::takes_a_column(method) => reading.filter(text(at), None),
+            (method, Some(at)) if query::takes_a_column(method) => columns(at, None, reading),
             _ => {}
         }
         varies
@@ -462,7 +487,7 @@ impl<'s> Asking<'_, 's> {
         chain: &Chain<'s>,
     ) -> Read {
         let given = arguments.filter(|at| !self.module.tree.is(*at, "undefined"));
-        let given = given.map(|at| rows::names(self.program, self.here(at)));
+        let given = given.map(|at| rows::names(self.traced, self.here(at), true));
         let mut open = None;
         let arguments = match given {
             None => Fields {
@@ -479,7 +504,7 @@ impl<'s> Asking<'_, 's> {
             Some(row) => Fields {
                 names: row.names.into_iter().collect(),
                 // An argument that a condition gives may be missing as well as there.
-                all: row.all && !row.varies,
+                all: row.all && !row.varies && !row.by_type,
             },
         };
         if chain.links.iter().any(Link::names_columns) {

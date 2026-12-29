@@ -11,6 +11,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use super::client::Client;
+use crate::client_server::syntax::module::{Binding, Export, Origin};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program};
 
@@ -92,6 +93,34 @@ impl<'p, 's> Clients<'p, 's> {
         let names = Rc::new(self.read(file)?);
         self.names.borrow_mut().insert(file, names.clone());
         Some(names)
+    }
+
+    /// Where a file that does not declare a type has it from.
+    pub(super) fn given_on(&self, file: FileId, name: &'s str) -> Option<(FileId, &'s str)> {
+        let module = self.program.module(file)?;
+        match module.exports.get(name) {
+            Some(Export::From {
+                specifier,
+                origin: Origin::Named(name),
+            }) => Some((self.program.import(file, specifier)?, *name)),
+            Some(Export::Local(local)) => match module.binding_of_file(local) {
+                Some(Binding::Import {
+                    specifier,
+                    origin: Origin::Named(name),
+                }) => Some((self.program.import(file, specifier)?, *name)),
+                _ => (*local != name).then_some((file, *local)),
+            },
+            Some(_) => None,
+            None => {
+                let mut from = module.star_exports.iter();
+                from.find_map(|specifier| {
+                    let next = self.program.import(file, specifier)?;
+                    let has = self.names(next)?.types.contains_key(name)
+                        || self.program.module(next)?.exports.contains_key(name);
+                    has.then_some((next, name))
+                })
+            }
+        }
     }
 
     fn read(&self, file: FileId) -> Option<Names<'s>> {
