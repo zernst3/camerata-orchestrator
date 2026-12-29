@@ -136,6 +136,10 @@ impl Given {
         all.for_each(Shape::may_have_more);
     }
 
+    pub(super) fn has_any(&self) -> bool {
+        self.open || !self.values.is_empty() || !self.named.is_empty()
+    }
+
     /// Every field of every value, also those further in.
     pub(super) fn fields(&self) -> impl Iterator<Item = Path> {
         fn add(shape: &Shape, path: &Path, found: &mut Vec<Path>) {

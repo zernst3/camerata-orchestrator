@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::{Need, Path, Read, Taken, What, When};
 use crate::client_server::syntax::module::{is_function, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At, FileId};
+use crate::client_server::syntax::{plain_key, At, FileId, Value};
 use crate::message_ends::branches::LOGS;
 use crate::message_ends::code::Code;
 
@@ -126,6 +126,10 @@ struct From {
     calls: usize,
     /// The calls on the way, the last one at the end. What a function gives back goes there.
     by: Vec<At>,
+    /// It is what `Order.safeParse(raw)` gives: the message is its `data`.
+    is_result: bool,
+    /// A schema may have put something else in it: what is read of it says nothing of the sender.
+    is_filled: bool,
 }
 
 /// What decides whether a place is reached.
@@ -141,6 +145,8 @@ pub(super) struct Condition {
 pub(super) enum Way {
     True,
     False,
+    /// Something before it in the same `try` may fail.
+    Tried,
     /// The value of a `switch` has to lead to this case.
     Case(At),
     /// The name of the message has to be this one: the key of a table of functions.
@@ -152,6 +158,10 @@ impl Condition {
     const OTHER: Condition = Condition {
         on: None,
         way: Way::NotKnown,
+    };
+    const TRIED: Condition = Condition {
+        on: None,
+        way: Way::Tried,
     };
 }
 
@@ -203,6 +213,10 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             read.when = match depends_on.is_empty() {
                 true => When::Always,
                 false if depends_on.iter().any(|c| self.is_of_message(c)) => When::ByMessage,
+                // An answer is owed in any case.
+                false if is_answer(&read) && depends_on.iter().all(|c| c.way == Way::Tried) => {
+                    When::Always
+                }
                 false => When::Sometimes,
             };
             if !self.found.reads.contains(&read) {
@@ -232,6 +246,12 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
     }
 
     fn read(&mut self, at: At, from: &From, need: Need, what: Option<What>, around: &[Condition]) {
+        if from.is_result {
+            return;
+        }
+        if from.is_filled {
+            return self.goes_on(from);
+        }
         let read = Read {
             path: from.path.clone(),
             need,
@@ -366,6 +386,24 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     self.pattern(file, inner, from);
                 }
             }
+            // `const { success, data } = Order.safeParse(raw)`
+            "object_pattern" if from.is_result => {
+                let inner = From {
+                    is_result: false,
+                    ..from.clone()
+                };
+                for member in tree.children(node) {
+                    let (key, value) = match tree.kind(member) {
+                        "pair_pattern" => (tree.child(member, "key"), tree.child(member, "value")),
+                        _ => (Some(member), Some(member)),
+                    };
+                    if key.is_some_and(|key| tree.text(key) == "data") {
+                        if let Some(value) = value {
+                            self.pattern(file, value, &inner);
+                        }
+                    }
+                }
+            }
             "object_pattern" => {
                 let around = self.conditions(module, here(node));
                 self.read(here(node), from, Need::Needed, Some(What::Fields), &around);
@@ -431,6 +469,28 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         }
     }
 
+    /// Every use of a name from the place on where it gets a part of the message.
+    fn name_from(&mut self, file: FileId, name: Scoped<'s>, set: NodeId, from: &From) {
+        let Some(module) = self.module(file) else {
+            return self.goes_on(from);
+        };
+        self.names.insert((file, name));
+        let tree = &module.tree;
+        let places = module.places_of(name).iter().copied();
+        let places = places.filter(|p| *p > set && !tree.holds(set, *p));
+        for place in places {
+            let Some(left) = self.left.checked_sub(1) else {
+                return self.goes_on(from);
+            };
+            self.left = left;
+            if is_given_another(module, place) {
+                // From here on it holds something else.
+                return self.goes_on(from);
+            }
+            self.place(At { file, node: place }, from);
+        }
+    }
+
     fn place(&mut self, at: At, from: &From) {
         let Some(module) = self.module(at.file) else {
             return self.goes_on(from);
@@ -472,6 +532,14 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                         self.read(here(up), &from, need, None, &around);
                         return self.goes_on(&from);
                     };
+                    if from.is_result {
+                        if key != "data" {
+                            return;
+                        }
+                        from.is_result = false;
+                        node = up;
+                        continue;
+                    }
                     let outer = tree.parent(up);
                     let is_called = tree.is(outer, "call_expression")
                         && tree.child(outer, "function") == Some(up);
@@ -556,6 +624,18 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                 "assignment_expression" if is("left") => {
                     return self.read(here(node), &from, Need::Asked, None, &around);
                 }
+                // `msg = JSON.parse(msg)`, `let msg; try { msg = JSON.parse(raw); }`
+                "assignment_expression" => {
+                    self.read(here(node), &from, Need::Used, None, &around);
+                    let name = tree.child(up, "left");
+                    let name = name.filter(|name| tree.is(*name, "identifier"));
+                    let key = name.and_then(|name| module.key_of(tree.text(name), name));
+                    let Some(key) = key else {
+                        return self.goes_on(&from);
+                    };
+                    from.depends_on = outer;
+                    return self.name_from(at.file, key, up, &from);
+                }
                 "for_in_statement" if is("right") => {
                     let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
                     if operator != "of" {
@@ -620,6 +700,9 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         if self.wire.is_some() && self.wired(call, called, from) {
             return;
         }
+        if self.checked_by_a_schema(call, from) {
+            return;
+        }
         match called.map_or("", |c| tree.text(c)) {
             "JSON.parse" => {
                 self.read(at, from, Need::Needed, Some(What::Text), around);
@@ -648,6 +731,8 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     depends_on: [from.depends_on.as_slice(), around].concat(),
                     calls: from.calls + 1,
                     by: from.by.iter().copied().chain([call]).collect(),
+                    is_result: from.is_result,
+                    is_filled: from.is_filled,
                 };
                 self.parameter(function, parameter, &inner);
             }
@@ -740,7 +825,9 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         }
         // `Message.parse(msg)` of a package that checks it.
         if method == "parse" && from.path.fields.is_empty() {
-            self.place(call, from);
+            if !self.checked_by_a_schema(call, from) {
+                self.place(call, from);
+            }
             return true;
         }
         // `handlers[msg.type](msg)`
@@ -778,6 +865,55 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                 self.parameter(function, parameter, &inner);
             }
         }
+        true
+    }
+
+    /// `Order.parse(raw)`, `Order.safeParse(raw)` with a schema that is shown: it gives the message
+    /// back as it is, or with something else in it.
+    fn checked_by_a_schema(&mut self, call: At, from: &From) -> bool {
+        // Each of them may put something else in the message.
+        const FILLS: &[&str] = &[
+            "default(",
+            "prefault(",
+            "transform(",
+            "preprocess(",
+            "catch(",
+            "coerce",
+            "pipe(",
+            "overwrite(",
+            "codec(",
+            "extend(",
+            "merge(",
+            "...",
+        ];
+        let Some((schema, method)) = self.code.method(call) else {
+            return false;
+        };
+        let is_result = match method {
+            "parse" | "parseAsync" => false,
+            "safeParse" | "safeParseAsync" => true,
+            _ => return false,
+        };
+        let Value::Code(made) = self.code.program.value(schema) else {
+            return false;
+        };
+        let text = self
+            .module(made.file)
+            .map(|module| module.tree.text(made.node));
+        let Some(text) = text.filter(|text| text.contains("object(")) else {
+            return false;
+        };
+        // A part of it stands elsewhere: `address: Address`.
+        let is_filled = from.is_filled || FILLS.iter().any(|word| text.contains(word));
+        let inner = From {
+            is_result,
+            is_filled,
+            ..from.clone()
+        };
+        if is_filled {
+            self.goes_on(from);
+        }
+        self.place(call, &inner);
         true
     }
 
@@ -862,6 +998,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                 {
                     found.push(Condition::OTHER);
                 }
+                "try_statement" if of("body") == Some(node) => found.push(Condition::TRIED),
                 "try_statement" => found.push(Condition::OTHER),
                 kind if is_function(kind) => {
                     let is_run = tree.is(tree.parent(up), "call_expression");
@@ -919,6 +1056,11 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     .is_some_and(|of| std::ptr::eq(of, module))
         })
     }
+}
+
+/// `done({ ok: true })`: the call of a value of the message.
+fn is_answer(read: &Read) -> bool {
+    read.path.fields.is_empty() && read.what == Some(What::Function) && read.need == Need::Needed
 }
 
 /// `console.log`, `logger.warn`

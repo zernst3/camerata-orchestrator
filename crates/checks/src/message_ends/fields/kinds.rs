@@ -486,7 +486,7 @@ impl Look<'_, '_, '_> {
     fn is_met(&self, condition: &Condition, key: &str, name: &str) -> Option<bool> {
         let on = condition.on?;
         match &condition.way {
-            Way::NotKnown => None,
+            Way::NotKnown | Way::Tried => None,
             Way::True => self.holds(on, key, name),
             Way::False => self.holds(on, key, name).map(|holds| !holds),
             Way::Named(named) => self.is_key(on, key).then(|| named == name),

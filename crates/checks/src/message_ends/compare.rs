@@ -305,7 +305,8 @@ fn parts(
         let senders: Vec<usize> = senders.map(|(at, _)| *at).collect();
         let bodies = senders.iter().map(|at| &lists.ends[*at].body);
         let why = match end.road.shows_fields() {
-            true => is_left_out(&end.body, bodies).then_some(NameOnly::HandedOn),
+            true => is_left_out(&end.body, end.road.has_one_receiver(), bodies)
+                .then_some(NameOnly::HandedOn),
             false => Some(NameOnly::Kind),
         };
         found.by_name_only.extend(why.map(|why| (at, why)));
@@ -407,8 +408,12 @@ fn fits_another(
 }
 
 /// Whether a sender gives fields that nothing is said about: the receiver doesn't show what it
-/// takes, or it hands on whole what they are in.
-fn is_left_out<'b>(body: &Body, mut senders: impl Iterator<Item = &'b Body>) -> bool {
+/// takes, or it hands on whole what they are in. In a call each value is such a field.
+fn is_left_out<'b>(
+    body: &Body,
+    is_call: bool,
+    mut senders: impl Iterator<Item = &'b Body>,
+) -> bool {
     let taken = match body {
         Body::Taken(taken) => Some(taken),
         Body::NotShown => None,
@@ -419,7 +424,7 @@ fn is_left_out<'b>(body: &Body, mut senders: impl Iterator<Item = &'b Body>) -> 
             return false;
         };
         let Some(taken) = taken else {
-            return given.fields().next().is_some();
+            return given.fields().next().is_some() || is_call && given.has_any();
         };
         given.fields().any(|path| {
             let is_in =

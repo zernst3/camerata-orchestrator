@@ -213,7 +213,9 @@ impl<'t> Walk<'t> {
             let called = other.child_by_field_name("function").unwrap_or(*other);
             let known = self.definition(at, called).filter(|_| *other != of);
             known.is_some_and(|(file, name)| {
-                self.files[file].functions_called(name).next().is_some()
+                let of = &self.files[file];
+                let mut made = of.functions_called(name);
+                made.any(|function| !is_a_plain_wrapper(of, function))
             })
         });
         let is_bound = option("bind").is_some_and(|value| file.text(value) == "True");
@@ -457,10 +459,72 @@ impl<'t> Walk<'t> {
             }
             _ => self.values_apart(at, arguments.get(0, "args"), arguments.get(1, "kwargs")),
         };
-        // What came before it in a chain is given too.
-        given.open |= matches!(method, "s" | "signature" | "subtask") || arguments.is_open;
+        given.open |= arguments.is_open;
+        // What came before it in a chain is given too, ahead of its own values.
+        if matches!(method, "s" | "signature" | "subtask") {
+            match self.given_before(at, call, MAX_HOPS) {
+                Some(before) if !given.open => {
+                    let own = std::mem::take(&mut given.values);
+                    given.values = vec![Shape::Unknown; before];
+                    given.values.extend(own);
+                }
+                _ => given.open = true,
+            }
+        }
         given.named.retain(|name, _| !of_base.contains(name));
         given
+    }
+
+    /// How many values a signature gets before its own when it runs, or `None` when its place
+    /// doesn't say: `chain(load.s(1), mail.s())`, `load.s(1) | mail.s()`, `mail.s(1).delay()`.
+    fn given_before(&self, at: usize, signature: Node<'t>, left: usize) -> Option<usize> {
+        let left = left.checked_sub(1)?;
+        let file = &self.files[at];
+        let mut node = signature;
+        let mut up = file.up(node)?;
+        while up.kind() == "parenthesized_expression" {
+            (node, up) = (up, file.up(up)?);
+        }
+        let plain = |call: Node<'t>| {
+            let given = Arguments::of(file, call);
+            (!given.is_open && given.named.is_empty()).then_some(given.plain.len())
+        };
+        match up.kind() {
+            "call" if up.child_by_field_name("function") == Some(node) => plain(up),
+            "attribute" => {
+                let method = file.text(up.child_by_field_name("attribute")?);
+                let call = file.up(up)?;
+                (call.kind() == "call").then_some(())?;
+                let given = plain(call)?;
+                match method {
+                    "delay" => Some(given),
+                    "apply_async" if given == 0 => Some(0),
+                    _ => None,
+                }
+            }
+            "binary_operator" if file.text(up.child_by_field_name("operator")?) == "|" => {
+                match up.child_by_field_name("right") == Some(node) {
+                    true => Some(1),
+                    false => self.given_before(at, up, left),
+                }
+            }
+            "keyword_argument" => {
+                (file.text(up.child_by_field_name("name")?) == "link").then_some(1)
+            }
+            "argument_list" => {
+                let call = file.up(up)?;
+                let called = file.text(call.child_by_field_name("function")?);
+                let index = named_children(up)
+                    .into_iter()
+                    .position(|given| given == node)?;
+                match called.rsplit('.').next()? {
+                    "chain" if index > 0 => Some(1),
+                    "chain" | "group" => self.given_before(at, call, left),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// `args=(1, 2), kwargs={"to": 3}`
@@ -605,36 +669,54 @@ fn changes_values<'t>(file: &File<'t>, class: Node<'t>) -> bool {
         let name = node.child_by_field_name("name");
         node.kind() == "function_definition" && name.is_some_and(|n| WAYS.contains(&file.text(n)))
     });
-    functions.any(|function| {
-        let list = function.child_by_field_name("parameters");
+    functions.any(|function| !hands_values_on(file, function, false))
+}
+
+/// Whether a function hands the values it gets on as they are: `run(*args, **kwargs)`.
+fn hands_values_on<'t>(file: &File<'t>, function: Node<'t>, is_wrapper: bool) -> bool {
+    let list = function.child_by_field_name("parameters");
+    let mut list = list.map(named_children).unwrap_or_default();
+    let is_self = |node: &Node<'t>| file.name_of_parameter(*node) == Some("self");
+    if !is_wrapper || list.first().is_some_and(is_self) {
+        list = list.split_off(list.len().min(1));
+    }
+    // `def delay(self, order)` says what comes first itself.
+    if list.iter().any(|node| node.kind() == "identifier") {
+        return false;
+    }
+    let names = list.iter().filter_map(|p| file.name_of_parameter(*p));
+    let names: Vec<&str> = names.collect();
+    let is_value = |name: &str| names.contains(&name) || matches!(name, "args" | "kwargs");
+    let Some(body) = function.child_by_field_name("body") else {
+        return false;
+    };
+    let mut is_handed_on = false;
+    for node in descendants(body) {
+        if node.kind() != "identifier" || !is_value(file.text(node)) {
+            continue;
+        }
+        match use_of_values(file, node, &is_value) {
+            Use::Asks => {}
+            Use::HandsOn => is_handed_on = true,
+            Use::Changes => return false,
+        }
+    }
+    is_handed_on
+}
+
+/// Whether the function that a decorator makes of another one hands its values on as they are.
+fn is_a_plain_wrapper<'t>(file: &File<'t>, decorator: Node<'t>) -> bool {
+    let inner = decorator.child_by_field_name("body").map(descendants);
+    let mut inner = inner.into_iter().flatten().filter(|node| {
+        let list = node.child_by_field_name("parameters");
         let list = list.map(named_children).unwrap_or_default();
-        // `def delay(self, order)` says what comes first itself.
-        let is_plain = |node: &Node<'t>| node.kind() == "identifier";
-        if list.iter().skip(1).any(is_plain) {
-            return true;
-        }
-        let names: Vec<&str> = list
-            .iter()
-            .skip(1)
-            .filter_map(|p| file.name_of_parameter(*p))
-            .collect();
-        let is_value = |name: &str| names.contains(&name) || matches!(name, "args" | "kwargs");
-        let Some(body) = function.child_by_field_name("body") else {
-            return true;
-        };
-        let mut is_handed_on = false;
-        for node in descendants(body) {
-            if node.kind() != "identifier" || !is_value(file.text(node)) {
-                continue;
-            }
-            match use_of_values(file, node, &is_value) {
-                Use::Asks => {}
-                Use::HandsOn => is_handed_on = true,
-                Use::Changes => return true,
-            }
-        }
-        !is_handed_on
-    })
+        node.kind() == "function_definition"
+            && list.iter().any(|p| p.kind() == "list_splat_pattern")
+    });
+    match (inner.next(), inner.next()) {
+        (Some(only), None) => hands_values_on(file, only, true),
+        _ => false,
+    }
 }
 
 /// What a class of tasks does with the values of a start in one place.

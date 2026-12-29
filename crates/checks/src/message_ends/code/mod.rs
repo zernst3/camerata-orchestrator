@@ -195,6 +195,18 @@ pub(super) struct Code<'p, 's> {
     packages: &'p [Package],
 }
 
+/// What a function that is given back does with one that its maker got.
+#[derive(Clone, Copy)]
+enum Runs {
+    Nothing,
+    /// The one at this place, with the values it gets itself.
+    AsItIs(usize),
+    Otherwise,
+}
+
+/// Functions around a handler, one in the other.
+const MAX_WRAPPED: usize = 4;
+
 impl<'p, 's> Code<'p, 's> {
     pub(super) fn new(
         program: &'p Program<'s>,
@@ -383,35 +395,111 @@ impl<'p, 's> Code<'p, 's> {
 
     /// The function an expression stands for, with `x.bind(this)` read as `x`.
     pub(super) fn function(&self, at: At) -> Option<At> {
-        let Value::Code(found) = self.program.value(at) else {
-            return None;
-        };
-        if is_function(self.program.kind(found)) {
-            return Some(found);
-        }
-        match self.method(found) {
-            Some((of, "bind")) => match self.program.value(of) {
-                Value::Code(f) if is_function(self.program.kind(f)) && self.bound(at).is_some() => {
-                    Some(f)
-                }
-                _ => None,
-            },
-            _ => None,
-        }
+        self.handler_of(at, MAX_WRAPPED)
+            .map(|(function, _)| function)
     }
 
     /// How many values of its own a handler gets before those of the message:
     /// `onJoin.bind(null, socket)` has one. `None` when nobody can count them.
     pub(super) fn bound(&self, at: At) -> Option<usize> {
+        self.handler_of(at, MAX_WRAPPED).map(|(_, own)| own)
+    }
+
+    fn handler_of(&self, at: At, left: usize) -> Option<(At, usize)> {
+        let left = left.checked_sub(1)?;
         let Value::Code(found) = self.program.value(at) else {
-            return Some(0);
+            return None;
         };
-        if !matches!(self.method(found), Some((_, "bind"))) {
-            return Some(0);
+        if is_function(self.program.kind(found)) {
+            return Some((found, 0));
         }
-        let given = self.arguments(found);
-        let is_spread = |at: &At| self.program.kind(*at) == "spread_element";
-        (!given.iter().any(is_spread)).then(|| given.len().saturating_sub(1))
+        if let Some((of, "bind")) = self.method(found) {
+            let given = self.arguments(found);
+            let is_spread = |at: &At| self.program.kind(*at) == "spread_element";
+            if given.iter().any(is_spread) {
+                return None;
+            }
+            let (function, own) = self.handler_of(of, left)?;
+            return Some((function, own + given.len().saturating_sub(1)));
+        }
+        if self.program.kind(found) != "call_expression" {
+            return None;
+        }
+        // `onJoin(io, socket)` gives the handler back.
+        let maker = self.program.callee(found)?;
+        let given_back = self.program.returns(maker);
+        let [only] = given_back.as_slice() else {
+            return None;
+        };
+        let Value::Code(made) = self.program.value(*only) else {
+            return None;
+        };
+        if !is_function(self.program.kind(made)) || made == maker {
+            return None;
+        }
+        match self.runs_what_it_got(maker, made) {
+            Runs::Nothing => Some((made, 0)),
+            Runs::AsItIs(index) => self.handler_of(self.argument(found, index)?, left),
+            Runs::Otherwise => None,
+        }
+    }
+
+    /// Whether the function `made` that `maker` gives back runs one that `maker` got:
+    /// `(run) => (...args) => run(...args)`.
+    fn runs_what_it_got(&self, maker: At, made: At) -> Runs {
+        let Some(module) = self
+            .program
+            .module(maker.file)
+            .filter(|_| maker.file == made.file)
+        else {
+            return Runs::Otherwise;
+        };
+        let tree = &module.tree;
+        let names = |function: NodeId| -> Vec<&str> {
+            let all = tree.child(function, "parameters");
+            let one = tree.child(function, "parameter");
+            let all = all
+                .into_iter()
+                .flat_map(|all| tree.children(all))
+                .chain(one);
+            let all = all.filter(|node| !tree.is(*node, "comment"));
+            all.map(|node| tree.text(tree.child(node, "pattern").unwrap_or(node)))
+                .collect()
+        };
+        let (outer, inner) = (names(maker.node), names(made.node));
+        let mut found = Runs::Nothing;
+        for node in tree.subtree(made.node) {
+            if !tree.is(node, "identifier") {
+                continue;
+            }
+            let Some(index) = outer.iter().position(|name| *name == tree.text(node)) else {
+                continue;
+            };
+            let (mut called, mut up) = (node, tree.parent(node));
+            let method = tree.child(up, "property").map_or("", |p| tree.text(p));
+            if tree.child(up, "object") == Some(node) && matches!(method, "apply" | "call") {
+                (called, up) = (up, tree.parent(up));
+            }
+            if tree.child(up, "function") != Some(called) {
+                continue;
+            }
+            let given = tree.child(up, "arguments");
+            let given = given.into_iter().flat_map(|all| tree.children(all));
+            let given: Vec<&str> = given.map(|node| tree.text(node)).collect();
+            let given = match method {
+                "apply" | "call" if called != node => given.get(1..).unwrap_or_default(),
+                _ => &given[..],
+            };
+            let is_same = match (method, inner.as_slice(), given) {
+                ("apply", [rest], [all]) => rest.strip_prefix("...") == Some(all),
+                _ => inner == given,
+            };
+            found = match (found, is_same) {
+                (Runs::Nothing, true) => Runs::AsItIs(index),
+                _ => return Runs::Otherwise,
+            };
+        }
+        found
     }
 
     /// The object and the key of `object.key`.
