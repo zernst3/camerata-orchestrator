@@ -71,8 +71,8 @@ fn a_comment_explains_only_the_handler_it_stands_at() {
     assert!(matches!(of(why, ""), Fit::Correct(_)));
     assert_eq!(of("", ""), Fit::Fault);
     assert_eq!(of("", &format!("\n\n{why}go()\n")), Fit::Fault);
-    let apart = format!("    # The file may be gone.\n    more()\n");
-    assert_eq!(of(&apart, ""), Fit::Fault);
+    let apart = "    # The file may be gone.\n    more()\n";
+    assert_eq!(of(apart, ""), Fit::Fault);
 }
 
 /// The row is about the clause on its line: neither the one around it nor the one before it.
