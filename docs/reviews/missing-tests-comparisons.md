@@ -235,12 +235,19 @@ How an object that only names a tool is read now, in both languages:
 - **As the choice of a tool, and nothing is said of it:** where the code is seen to give it to `tool_choice` or to the
   `tools` of an `allowed_tools`, also over a name, a condition, a function, a table, one of several rounds or a spread.
 - **As a tool without fields:** where the code puts it into a list or gives it as the tools.
-- **As a tool whose fields the code doesn't show:** where neither is seen, or both. The report then says "Can't tell".
-  So no such tool goes without a word, and none gives a finding that is certain.
+- **As a tool whose fields the code doesn't show:** where neither is seen, or both. The report then says "Can't tell",
+  so no such tool goes without a word.
 
-The price is a "Can't tell" without need for a choice that a function of the app gets as an argument.
+Open here:
 
-Open. **Two more findings that are certain and false, both older. They belong to the session that works on this check:**
+- **A false finding, older than this work, in TypeScript:** a choice that stands in a list and is taken out by a loop
+  (`for (const choice of rounds) … tool_choice: choice`), by `rounds.at(i)` or `rounds.find(…)`, or that stands in a `Map` or
+  is put into a list with `push`. The list alone makes it a tool, so the report says "needs `orderId`". A list could count as tools only when
+  it goes to `tools` or holds a whole tool. Python says "Can't tell". The first form stands as WRONG in the cases.
+- "Can't tell" without need, when the code doesn't show the tools: a choice that a function gets as an argument or as the
+  default of one, and `let choice = "auto"; if (forced) choice = { … }`.
+
+Open. **Two other findings that are certain and false, both older. They belong to the session that works on this check:**
 
 | Input | It says | True |
 |---|---|---|

@@ -11,6 +11,8 @@ use crate::extract::python_program::{PythonProgram, Value};
 
 /// Steps followed from a use to a dict.
 const MAX_STEPS: usize = 8;
+/// The key that names several tools, of which the model may use any.
+const ALLOWED: &str = "allowed_tools";
 
 /// What a dict that only names a tool is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,18 +42,15 @@ pub(super) fn read(program: &PythonProgram<'_>) -> Named {
     }
     let only_names: HashSet<At> = named.iter().copied().collect();
     let given = given(program);
-    let mut chosen = HashSet::new();
-    for (key, at) in &given {
-        if matches!(key, Key::Choice) {
-            follow(program, *at, MAX_STEPS, &mut chosen);
-        }
-    }
+    let chosen = chosen(program, &given);
     let is_list_of_names =
         |at: &At| is_list(program, *at) && has_only(program, *at, &only_names, MAX_STEPS);
     let mut lists: HashSet<At> = chosen.iter().copied().filter(is_list_of_names).collect();
     let mut listed = HashSet::new();
-    let tools = given.iter().filter(|(key, _)| matches!(key, Key::Tools));
-    for at in tools.map(|(_, at)| *at).chain(added(program, &lists)) {
+    let tools = given
+        .iter()
+        .filter(|one| one.key == Key::Tools && !chosen.contains(&one.on));
+    for at in tools.map(|one| one.at).chain(added(program, &lists)) {
         follow(program, at, MAX_STEPS, &mut listed);
     }
     // One that is also given as the tools is a list of tools.
@@ -118,25 +117,56 @@ fn has_only(program: &PythonProgram<'_>, list: At, named: &HashSet<At>, left: us
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Key {
-    /// `tool_choice`, and the names under `allowed_tools`.
+    /// `tool_choice`, and `allowed_tools`, which names several.
     Choice,
     Tools,
 }
 
+struct Given {
+    key: Key,
+    at: At,
+    /// The dict or the call that holds it.
+    on: At,
+}
+
+/// What is given as the choice of a tool, and what stands in it: `{"type": "allowed_tools",
+/// "allowed_tools": {"mode": "auto", "tools": [..]}}`.
+fn chosen(program: &PythonProgram<'_>, given: &[Given]) -> HashSet<At> {
+    let mut found = HashSet::new();
+    for one in given.iter().filter(|one| one.key == Key::Choice) {
+        follow(program, one.at, MAX_STEPS, &mut found);
+    }
+    let mut left: Vec<At> = found.iter().copied().collect();
+    while let Some(at) = left.pop() {
+        if !is_dict(program, at) {
+            continue;
+        }
+        let parts = members(program, at);
+        let mut inside = HashSet::new();
+        for at in [parts.get(ALLOWED), parts.get("tools")]
+            .into_iter()
+            .flatten()
+        {
+            follow(program, at, MAX_STEPS, &mut inside);
+        }
+        left.extend(inside.into_iter().filter(|at| found.insert(*at)));
+    }
+    found
+}
+
 /// What a request gets as its tools and as the choice of one.
-fn given(program: &PythonProgram<'_>) -> Vec<(Key, At)> {
+fn given(program: &PythonProgram<'_>) -> Vec<Given> {
     let mut found = Vec::new();
-    let mut add = |entries: Vec<(String, At)>| {
-        // `"allowed_tools": {"mode": "auto", "tools": [..]}`.
-        let is_allowed = entries.iter().any(|(key, _)| key == "mode");
+    let mut add = |on: At, entries: Vec<(String, At)>| {
         for (key, at) in entries {
-            match key.as_str() {
-                "tool_choice" => found.push((Key::Choice, at)),
-                "tools" if is_allowed => found.push((Key::Choice, at)),
-                "tools" => found.push((Key::Tools, at)),
-                _ => {}
-            }
+            let key = match key.as_str() {
+                "tool_choice" | ALLOWED => Key::Choice,
+                "tools" => Key::Tools,
+                _ => continue,
+            };
+            found.push(Given { key, at, on });
         }
     };
     for dict in program.all("dictionary") {
@@ -148,7 +178,7 @@ fn given(program: &PythonProgram<'_>) -> Vec<(Key, At)> {
             let key = program.text(here(tree.child(pair, "key")?))?;
             Some((key, here(tree.child(pair, "value")?)))
         };
-        add(tree.children(dict.node).filter_map(entry).collect());
+        add(dict, tree.children(dict.node).filter_map(entry).collect());
     }
     for call in program.all("call") {
         let named = program.arguments(call).into_iter().filter_map(|argument| {
@@ -158,7 +188,7 @@ fn given(program: &PythonProgram<'_>) -> Vec<(Key, At)> {
             };
             Some((argument.name?.to_string(), at))
         });
-        add(named.collect());
+        add(call, named.collect());
     }
     // `request["tool_choice"] = ..`, `request.tool_choice = ..`.
     for set in program.all("assignment") {
@@ -172,7 +202,10 @@ fn given(program: &PythonProgram<'_>) -> Vec<(Key, At)> {
             ),
             _ => None,
         });
-        add(key.zip(program.child(set, "right")).into_iter().collect());
+        add(
+            set,
+            key.zip(program.child(set, "right")).into_iter().collect(),
+        );
     }
     found
 }

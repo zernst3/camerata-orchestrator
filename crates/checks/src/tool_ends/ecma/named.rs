@@ -13,6 +13,8 @@ use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 const MAX_STEPS: usize = 8;
 /// The keys of a request that say which tool the model must use.
 const CHOICES: &[&str] = &["tool_choice", "toolChoice"];
+/// The key that names several tools, of which the model may use any.
+const ALLOWED: &str = "allowed_tools";
 
 /// What an object that only names a tool is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +54,7 @@ pub(super) fn read(program: &Program<'_>) -> Named {
     let is_list_of_names =
         |at: &At| program.kind(*at) == "array" && has_only(program, *at, &only_names, MAX_STEPS);
     let mut lists: HashSet<At> = chosen.iter().copied().filter(is_list_of_names).collect();
-    let listed = listed(program, &lists);
+    let listed = listed(program, &chosen, &lists);
     // One that is also given as the tools is a list of tools.
     lists.retain(|at| !listed.contains(at));
     for at in named {
@@ -119,27 +121,40 @@ fn has_only(program: &Program<'_>, array: At, named: &HashSet<At>, left: usize) 
     })
 }
 
-/// What is given as the choice of a tool.
+/// What is given as the choice of a tool, and what stands in it: `{ type: "allowed_tools",
+/// allowed_tools: { mode: "auto", tools: [..] } }`.
 fn chosen(program: &Program<'_>) -> HashSet<At> {
     let mut found = HashSet::new();
     for (file, module) in program.files() {
         let tree = &module.tree;
         for node in tree.subtree(tree.root()) {
-            let entries = entries(tree, node);
-            // `allowed_tools: { mode: "auto", tools: [..] }`.
-            let is_allowed = entries.iter().any(|(key, _)| *key == "mode");
-            for (key, node) in entries {
-                if CHOICES.contains(&key) || (is_allowed && key == "tools") {
+            for (key, node) in entries(tree, node) {
+                if CHOICES.contains(&key) || key == ALLOWED {
                     follow(program, At { file, node }, MAX_STEPS, &mut found);
                 }
             }
         }
     }
+    let mut left: Vec<At> = found.iter().copied().collect();
+    while let Some(at) = left.pop() {
+        if program.kind(at) != "object" {
+            continue;
+        }
+        let parts = members(program, at);
+        let mut inside = HashSet::new();
+        for at in [parts.get(ALLOWED), parts.get("tools")]
+            .into_iter()
+            .flatten()
+        {
+            follow(program, at, MAX_STEPS, &mut inside);
+        }
+        left.extend(inside.into_iter().filter(|at| found.insert(*at)));
+    }
     found
 }
 
 /// What the code puts into a list, or gives as the tools. `names` are lists in a choice.
-fn listed(program: &Program<'_>, names: &HashSet<At>) -> HashSet<At> {
+fn listed(program: &Program<'_>, chosen: &HashSet<At>, names: &HashSet<At>) -> HashSet<At> {
     let mut found = HashSet::new();
     for (file, module) in program.files() {
         let tree = &module.tree;
@@ -155,11 +170,11 @@ fn listed(program: &Program<'_>, names: &HashSet<At>) -> HashSet<At> {
                         false => continue,
                     }
                 }
+                _ if chosen.contains(&At { file, node }) => continue,
                 _ => {
-                    let entries = entries(tree, node);
-                    let is_allowed = entries.iter().any(|(key, _)| *key == "mode");
-                    let tools = entries.into_iter().filter(|(key, _)| *key == "tools");
-                    tools.filter(|_| !is_allowed).map(|(_, at)| at).collect()
+                    let tools = entries(tree, node).into_iter();
+                    let tools = tools.filter(|(key, _)| *key == "tools");
+                    tools.map(|(_, at)| at).collect()
                 }
             };
             for node in given {
