@@ -8,11 +8,10 @@ use camerata_ui_core::triage::focused_key;
 // csv_field moved to camerata-ui-core::rules (shared by rules_csv there and findings_csv here).
 pub(super) use camerata_ui_core::rules::csv_field;
 
-// Scan-surface helpers (human_tokens, det_tool_label, default_finding_status)
+// Scan-surface helpers (default_finding_status and others)
 // now live in the framework-agnostic core (RUST-HEADLESS-CORE-1); re-exported so the scan/cockpit
 // call sites are unchanged. `default_finding_status` is re-exported via the triage block below
 // (FindingView moved to core::triage), so it's not repeated here.
-pub(super) use camerata_ui_core::scan::{det_tool_label, human_tokens};
 
 // The onboarding-triage state machine + its data shapes now live in the framework-agnostic core
 // (RUST-HEADLESS-CORE-1): FindingView, Disposition (+ its Default), TriageState, TechDebtBucket,
@@ -158,7 +157,7 @@ pub(crate) use run_choices::*;
 pub(crate) use run_figures_panel::*;
 pub(in crate::cockpit) use running_export::Exports;
 use running_export::{export_and_tell, ExportProgressNote, ExportState};
-use running_inspection::*;
+pub(in crate::cockpit) use running_inspection::*;
 pub use scan_results::*;
 pub(super) use start_panel::*;
 pub(super) use wire::*;

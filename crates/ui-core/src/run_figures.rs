@@ -233,6 +233,9 @@ pub struct StageUsage {
     /// Calls per model id.
     #[serde(default)]
     pub models: Option<BTreeMap<String, u64>>,
+    /// Calls per mode: a Message Batches row or any other call.
+    #[serde(default)]
+    pub modes: Option<BTreeMap<String, u64>>,
     #[serde(default)]
     pub busy_ms: Option<u64>,
     #[serde(default)]

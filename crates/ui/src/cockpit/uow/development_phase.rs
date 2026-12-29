@@ -672,7 +672,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
 
             // ── Inspection findings this unit closes (gap 6): rendered only for such a unit ───
             if let Some(source) = findings_source {
-                super::remediation::FindingsSourceSection { source, retests: findings_retests, repo: findings_repo, story_id: story_id.clone(), project_id: findings_project, uow_refresh }
+                super::remediation::FindingsSourceSection { source, retests: findings_retests, repo: findings_repo, project_id: findings_project, uow_refresh }
             }
 
             // ── §8: Ship panel (§5.7) — per in-scope repo ───────────────────────

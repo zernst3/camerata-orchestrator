@@ -489,11 +489,10 @@ fn ignored_finding_without_client_confirmation_needs_client_confirmation() {
         json.curated_findings[0].sites[0].disposition,
         "Needs client confirmation (reviewer's proposed rationale: looks like defense-in-depth only)"
     );
-    assert_eq!(
-        json.matrix.accepted.len(),
-        1,
-        "still an accepted-bucket disposition"
-    );
+    // Nobody accepted it yet, so it stands among the open work.
+    assert_eq!(json.matrix.accepted.len(), 0);
+    assert_eq!(json.counts.problems.accepted, 0);
+    assert_eq!(json.counts.problems.for_action, 1);
 }
 
 #[test]

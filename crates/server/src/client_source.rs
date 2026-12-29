@@ -87,6 +87,8 @@ mod refetch_no_git_tests;
 #[cfg(test)]
 mod refetch_tests;
 #[cfg(test)]
+mod rescan_app_server_tests;
+#[cfg(test)]
 mod rescan_diff_tests;
 #[cfg(test)]
 mod rescan_hidden_index_tests;
@@ -95,7 +97,21 @@ mod rescan_importers_tests;
 #[cfg(test)]
 mod rescan_judgment_tests;
 #[cfg(test)]
+mod rescan_mending_tests;
+#[cfg(test)]
+mod rescan_moved_calls_tests;
+#[cfg(test)]
+mod rescan_not_read_tests;
+#[cfg(test)]
+mod rescan_one_story_tests;
+#[cfg(test)]
 mod rescan_rules_tests;
+#[cfg(test)]
+mod rescan_same_finding_tests;
+#[cfg(test)]
+mod rescan_statement_tests;
+#[cfg(test)]
+mod rescan_stopped_tests;
 #[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]

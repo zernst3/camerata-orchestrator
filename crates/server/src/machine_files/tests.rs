@@ -52,9 +52,11 @@ fn a_row_gets_the_url_list_and_the_hour_numbers_beside_the_prose() {
 
 #[test]
 fn every_effort_band_maps_to_its_hours_and_an_unestimated_row_has_null_bounds() {
+    use crate::report_export::estimate;
     for (effort, low, high) in [("low", 2, 4), ("medium", 8, 16), ("high", 24, 40)] {
         let mut findings_json =
-            serde_json::to_vec(&json!({ "findings": [row(effort, "x", "")] })).expect("json");
+            serde_json::to_vec(&json!({ "findings": [row(effort, &estimate::words(effort), "")] }))
+                .expect("json");
         finish(&mut findings_json, &mut []).expect("finishes");
         let out: Value = serde_json::from_slice(&findings_json).expect("parses");
         assert_eq!(out["findings"][0]["est_hours_min"], json!(low), "{effort}");

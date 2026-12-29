@@ -7,8 +7,9 @@ use camerata_api_types::audit::RuleConvention;
 
 use super::super::reply::{
     FINDER_NAMED_FAULT_CAPTURE, FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE,
+    FINDER_RULE_BY_ITSELF_CAPTURE,
 };
-use super::record_of;
+use super::{cited_rules, record_of};
 use crate::onboard::Finding;
 
 /// Which problem a row is about: the piece it came from and its number there. A further place of a
@@ -64,18 +65,21 @@ impl Statements {
         }
     }
 
-    /// The rows with each problem under the rule it would stand under without the statement. The row
-    /// for the whole app ([`crate::conventions::row_for_the_app`]) goes only when these rows let it go
-    /// and the real ones do: a problem that only stands under a rule by the statement speaks there for
-    /// its own places, and one that stands elsewhere by it speaks for nothing here.
-    pub(super) fn rows_without_it(&self, rows: &[Finding]) -> Vec<Finding> {
-        let mut rows = rows.to_vec();
-        for f in &mut rows {
-            if let Some(rule) = problem_key(f).and_then(|key| self.without.get(&key)) {
-                f.captures.remove(FINDER_NAMED_FAULT_CAPTURE);
-                f.rule_id.clone_from(rule);
-            }
+    /// Note on each problem the rule that it would stand under without the statement. The row for the
+    /// whole app is asked for by it ([`crate::conventions::row_for_the_app`]), here and in every rescan
+    /// that keeps the problem. A problem cited to one rule that the statement did nothing to has none.
+    pub(super) fn note(&self, rows: &mut [Finding]) {
+        for f in rows {
+            let Some(key) = problem_key(f) else {
+                continue;
+            };
+            let rule = match self.without.get(&key) {
+                Some(rule) => rule.clone(),
+                None if cited_rules(f).len() > 1 => f.rule_id.clone(),
+                None => continue,
+            };
+            f.captures
+                .insert(FINDER_RULE_BY_ITSELF_CAPTURE.to_string(), rule);
         }
-        rows
     }
 }

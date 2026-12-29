@@ -510,6 +510,9 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             writeln!(out, "\nspend limit it would run under: none").ok();
         }
     }
+    if let (None, Some(cap), Ok(suggested)) = (&refusal, controls.max_cost_usd, &suggested_limit) {
+        flags.extend(spend_check::little_room(cap, *suggested));
+    }
     if flags.is_empty() {
         writeln!(out, "\nwarnings: none").ok();
     } else {

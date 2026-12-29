@@ -36,6 +36,7 @@ fn plan(accepted: &[Finding]) -> Vec<subgroups::FixFacts> {
         .map(|f| {
             let wire = DispositionWire {
                 state: "Ignored".to_string(),
+                confirmed_by_client: true,
                 reason: "The risk is small".to_string(),
                 ..DispositionWire::default()
             };

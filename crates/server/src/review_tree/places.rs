@@ -44,7 +44,8 @@
 //! * A row is **open** while no closing ruling (False positive or Ignored) stands on it; open
 //!   decides which row heads a place ([`PlaceNode::head`]), never whether there is work left.
 //! * A row is **to do** while its change is still to make: it is a problem and no reviewer's
-//!   acceptance, baseline record or waiver covers it (`xlsx_export::sheets::row_is_to_do`); to do
+//!   acceptance, baseline record or waiver covers it and it is no open question that still waits
+//!   for a decision ([`super::questions`], `xlsx_export::sheets::row_is_to_do`); to do
 //!   decides what the Fix plan, the tickets and the counts of Fixes list.
 
 use std::collections::{BTreeSet, HashMap};
@@ -310,7 +311,7 @@ pub fn merge_places_where(
                     let f = &findings[i];
                     f.group_path
                         .get(2)
-                        .and_then(|sub| tree.fix_of_row(sub, &f.repo))
+                        .and_then(|sub| tree.fix_of_row(sub, &f.repo, &f.site_key))
                 })
                 .map(|fx| fx.id.clone())
                 .collect();
@@ -428,6 +429,9 @@ pub enum Standing {
     RuledOut,
     /// An accepted risk, by the reviewer, the baseline or a waiver.
     Accepted,
+    /// An open question nobody settled: a problem found, and no change to make yet
+    /// ([`super::questions`]).
+    Question,
     ToDo,
 }
 
@@ -436,7 +440,7 @@ pub enum Standing {
 pub enum Listed {
     /// Every open problem, accepted risks included.
     Found,
-    /// The problems that are still to fix: without the accepted ones.
+    /// The problems that are still to fix: without the accepted ones and the open questions.
     ToDo,
 }
 
@@ -457,7 +461,10 @@ pub fn place_list<'a>(
     distinct_places(
         rows.into_iter()
             .filter(|r| match which {
-                Listed::Found => matches!(r.standing, Standing::Accepted | Standing::ToDo),
+                Listed::Found => matches!(
+                    r.standing,
+                    Standing::Accepted | Standing::Question | Standing::ToDo
+                ),
                 Listed::ToDo => r.standing == Standing::ToDo,
             })
             .flat_map(|r| r.at.iter().cloned()),

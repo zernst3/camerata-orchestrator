@@ -672,6 +672,7 @@ fn conventions_sheet_tally(xlsx: &[u8]) -> Result<BTreeMap<String, usize>, Strin
         let kind = if cell == crate::xlsx_export::CONVENTION_STATUS_FOLLOWED
             || cell == crate::xlsx_export::CONVENTION_STATUS_FOLLOWED_MOSTLY
             || cell == crate::xlsx_export::CONVENTION_STATUS_SET_BY_REVIEWER
+            || cell == crate::xlsx_export::CONVENTION_STATUS_WITH_EXCEPTIONS
         {
             "convention_observed"
         } else if cell == crate::xlsx_export::CONVENTION_STATUS_NONE_ADOPTED
@@ -878,13 +879,18 @@ pub fn count_reconciliation_problems(entries: &Entries) -> Vec<Problem> {
 /// ENFORCED: `gate_report` records it under the counts check, so a package whose printed numbers
 /// differ from the files in it is refused. See [`super::counts_check`].
 pub fn counts_problems(entries: &Entries, report: &AuditReportJson) -> Vec<Problem> {
-    super::counts_check::counts_problems_with(
+    let mut problems = super::counts_check::counts_problems_with(
         entries,
         report,
         super::counts_check::CountsChecks {
             folded_rows_name_their_head: true,
         },
-    )
+    );
+    // One order and one estimate: numbers of the package like any other.
+    problems.extend(super::plan_check::plan_problems(entries, report));
+    // Two statements of the package that can't both be read as true.
+    problems.extend(super::contradictions::contradictions(entries, report));
+    problems
 }
 
 const PATTERNS: &str = "patterns across services";

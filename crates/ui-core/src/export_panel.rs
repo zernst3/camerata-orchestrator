@@ -106,13 +106,15 @@ pub const NOT_SAVED_YET: &str =
     "The package is ready but not saved: the folder you chose is inside \
      a repository. Open the inspection\u{2019}s export again to decide where it goes.";
 
-/// The title of the window that lists the texts that sound like a certificate.
-pub const WORDS_TITLE: &str = "Texts that sound like a certificate";
+/// The title of the window that lists the texts to look at: they sound like a certificate or hold a
+/// gap that was never filled in.
+pub const WORDS_TITLE: &str = "Texts to look at before you export";
 
 /// What the window says above the texts.
 pub const WORDS_HINT: &str =
     "Each text below holds a word like \u{201c}compliance\u{201d}, which a \
-     client could read as a promise. Edit the text, or accept it as it is. Your changes go into \
+     client could read as a promise, or a gap that was never filled in, like \u{201c}the affected \
+     resource\u{201d}. Edit the text, or accept it as it is. Your changes go into \
      every file of the package.";
 
 /// What the window says once no text waits any more.
@@ -121,20 +123,21 @@ pub const WORDS_NONE_LEFT: &str = "Every text is changed or accepted. You can ex
 /// The warning under the export button.
 pub fn words_warning(texts: usize) -> String {
     format!(
-        "{} {} a word that could make the client\u{2019}s files sound like a certificate.",
+        "{} {} a look: a word that sounds like a certificate or a gap that was never filled in.",
         thousands(texts),
         if texts == 1 {
-            "text holds"
+            "text needs"
         } else {
-            "texts hold"
+            "texts need"
         },
     )
 }
 
-/// The line above the places a saved package still holds such a word in.
+/// The line above the places a saved package still holds such a word or gap in.
 pub fn words_left(places: usize) -> String {
     format!(
-        "The package is saved. {} {} a word that could sound like a certificate:",
+        "The package is saved. {} {} a word that sounds like a certificate or a gap that was \
+         never filled in:",
         thousands(places),
         if places == 1 {
             "place in it still holds"
@@ -220,9 +223,10 @@ pub fn help_body() -> String {
          project."
             .to_string(),
         format!(
-            "The PDF is written for a board, a buyer or a decision maker. It has the {}.",
+            "The PDF is written for the people who decide about the fixes. It has the {}.",
             list(&NAMED_PDF_SECTIONS)
         ),
+        camerata_api_types::package_paths::SHARING_FOR_THE_OPERATOR.to_string(),
         format!(
             "The workbook is the working list for the engineers who do the fixes. Open the {} \
              sheet first. The {} sheet has one row for each fix, in the order to do them. The \

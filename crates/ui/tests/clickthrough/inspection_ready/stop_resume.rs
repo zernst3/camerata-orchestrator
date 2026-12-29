@@ -10,7 +10,47 @@
 //! panel's pause between pieces (Approve and continue) needs a run of several pieces.
 
 use crate::full_app::INSPECTION;
-use crate::support::{Seed, Stack};
+use crate::support::{js_str, Seed, Stack};
+
+/// Found by a review: the limit of a resume was typed on a very slow screen, a key every 600 ms and
+/// each redraw 2.5 s late, and 1250.75 became 1255. No pre-flight stands between this field and the
+/// run, so that number was sent.
+fn type_a_limit_on_a_very_slow_screen_and_resume(stack: &Stack) {
+    const FIELD: &str = ".scan-resume-limit";
+    crate::fast_typing::make_redraws_late_by(stack, 2_500);
+    // The letter at the end makes the app say that this is no amount. The page draws in order, so
+    // when that line has come and gone again every redraw of an earlier key is over.
+    stack.js(&format!(
+        "(async () => {{ const f = document.querySelector({}); f.focus(); f.select(); \
+         for (const k of '1250.75x') {{ document.execCommand('insertText', false, k); \
+         await new Promise(r => setTimeout(r, 600)); }} }})()",
+        js_str(FIELD)
+    ));
+    let refused = "!!document.querySelector('.scan-resume-plan .scan-resume-refusal')";
+    stack.wait_for("the line that this is no amount", refused);
+    stack
+        .js("document.querySelector('.scan-resume-limit').focus(), document.execCommand('delete')");
+    stack.wait_for("that line to go", &format!("!{refused}"));
+    stack.wait_reads(
+        "the limit as it was typed",
+        &format!("document.querySelector({}).value", js_str(FIELD)),
+        "1250.75",
+    );
+    let before = stack.mark();
+    stack.click(".scan-resume-confirm", "Start: run only these parts");
+    let sent = || {
+        let all = stack.requests_since(before);
+        all.into_iter()
+            .find(|r| r.method == "POST" && r.path().ends_with("/resume"))
+    };
+    stack.wait_on_state(
+        "the resume request",
+        || sent().is_some(),
+        || stack.page_text(),
+    );
+    let sent = sent().expect("it was sent").target;
+    assert!(sent.ends_with("/resume?max_cost_usd=1250.75"), "{sent}");
+}
 
 /// Open the pre-flight, set the limit to the projection (to the cent, rounded up) and make every
 /// reply cost enough to cross it.
@@ -85,5 +125,6 @@ fn run_what_remains_at_once_after_the_cost_checkpoint_stop_shows_its_plan() {
         !stack.page_text().to_lowercase().contains("being worked on"),
         "no screen says the run is being worked on"
     );
+    type_a_limit_on_a_very_slow_screen_and_resume(&stack);
     stack.assert_no_model_calls();
 }

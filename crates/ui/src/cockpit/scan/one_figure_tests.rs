@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use camerata_api_types::project::{ProjectBackend, CLONE_JUDGE_DEFAULT_MODEL};
 use camerata_server::ai_audit::agent_finder::{finder_model_for, FinderChoice};
+use camerata_server::ai_audit::ScanMode;
 use camerata_server::cost_cap::RunControls;
 use camerata_server::run_store::{ModelsRecord, NewRun, PartKind, PartStatus, RunOrigin, RunStore};
 use camerata_ui_core::scan::inspection_run::RunFigure;
@@ -57,6 +58,9 @@ struct Places {
     screen: String,
     screen_stages: String,
     pre_flight: RunFigure,
+    /// The lowest spend limit the pre-flight accepts. The Engine finder's has none in real time,
+    /// where it takes any.
+    lowest_limit: Option<f64>,
     command_line: String,
     saved_offer_usd: f64,
     /// The sentence the offer says it in.
@@ -64,16 +68,45 @@ struct Places {
     resume_plan: String,
 }
 
-/// Read the run `controls` describes from every place. With `resumed`, the saved inspection has
-/// its finder done and its group review failed, so the finder's stages are not counted again.
+/// Read the run `controls` describes from every place, on the API backend, for two repositories of
+/// 60 and 15 files. With `resumed`, the saved inspection has its finder done and its group review
+/// failed, so the finder's stages are not counted again.
 async fn places(controls: RunControls, resumed: bool) -> Places {
-    let folders = [repo(60), repo(15)];
+    places_on(ProjectBackend::Api, [60, 15], controls, resumed).await
+}
+
+/// [`places`] on a backend, for repositories of so many files.
+async fn places_on(
+    backend: ProjectBackend,
+    files: [usize; 2],
+    controls: RunControls,
+    resumed: bool,
+) -> Places {
+    let mode = ScanMode::Parallel;
+    places_of(backend, files, &RULES, controls, mode, resumed).await
+}
+
+/// [`places_on`] for these rules, and for the way the Engine finder calls the model.
+async fn places_of(
+    backend: ProjectBackend,
+    files: [usize; 2],
+    rules: &[&str],
+    controls: RunControls,
+    mode: ScanMode,
+    resumed: bool,
+) -> Places {
+    let engine = controls.finder == FinderChoice::Engine;
+    let mode_name = match mode {
+        ScanMode::Batch => "batch",
+        _ => "parallel",
+    };
+    let folders = files.map(repo);
     let sources: Vec<(String, PathBuf)> = REPOS
         .iter()
         .zip(&folders)
         .map(|(name, dir)| (name.to_string(), dir.path().to_path_buf()))
         .collect();
-    let selected: Vec<camerata_server::onboard::SelectedRule> = RULES
+    let selected: Vec<camerata_server::onboard::SelectedRule> = rules
         .iter()
         .map(|id| camerata_server::onboard::SelectedRule {
             id: id.to_string(),
@@ -89,9 +122,12 @@ async fn places(controls: RunControls, resumed: bool) -> Places {
         corpus: None,
         corpus_load_failures: Vec::new(),
         controls: controls.clone(),
-        backend: camerata_server::llm::ProjectBackend::Api,
-        backend_resolution: camerata_server::llm::BackendResolution::Api,
-        requested_mode: None,
+        backend,
+        backend_resolution: match backend {
+            ProjectBackend::Api => camerata_server::llm::BackendResolution::Api,
+            ProjectBackend::Cli => camerata_server::llm::BackendResolution::Cli,
+        },
+        requested_mode: engine.then_some(mode),
         model: None,
         calibration_model: None,
         incremental: false,
@@ -137,20 +173,39 @@ async fn places(controls: RunControls, resumed: bool) -> Places {
     .expect("the report");
     let selection: HashMap<String, Vec<String>> = names
         .iter()
-        .map(|r| (r.clone(), RULES.iter().map(|id| id.to_string()).collect()))
+        .map(|r| (r.clone(), rules.iter().map(|id| id.to_string()).collect()))
         .collect();
-    let screen = super::inspection_run::agent_estimate_block(
-        &report,
-        Some(&models),
-        None,
-        &Some(Some(sizes)),
-        &selection,
-        RULES.len() * REPOS.len(),
-        "parallel",
-        ProjectBackend::Api,
-        "the finder model",
-    );
+    let sizes = Some(Some(sizes));
+    let picked = rules.len() * REPOS.len();
+    let screen = if engine {
+        super::inspection_run::engine_estimate_block(
+            &report,
+            Some(&models),
+            None,
+            &sizes,
+            &selection,
+            picked,
+            mode_name,
+            backend,
+            false,
+            false,
+        )
+    } else {
+        super::inspection_run::agent_estimate_block(
+            &report,
+            Some(&models),
+            None,
+            &sizes,
+            &selection,
+            picked,
+            mode_name,
+            backend,
+            "the finder model",
+        )
+    };
     let screen_stages = match &screen.block {
+        // The Engine finder's box names no figure for a stage.
+        super::inspection_run::EstimateBlock::Engine { .. } => String::new(),
         super::inspection_run::EstimateBlock::Agent { text, .. } => text.stages.clone(),
         _ => panic!("the screen shows no figure: {}", screen.short),
     };
@@ -162,8 +217,8 @@ async fn places(controls: RunControls, resumed: bool) -> Places {
         &selected,
         None,
         &camerata_server::preflight::NewRunCalls {
-            backend: camerata_server::llm::ProjectBackend::Api,
-            batch: false,
+            backend,
+            batch: mode == ScanMode::Batch,
             model: None,
             calibration_model: None,
             incremental: false,
@@ -173,10 +228,14 @@ async fn places(controls: RunControls, resumed: bool) -> Places {
     .await
     .expect("the app's start");
     let pin = camerata_server::run_store::engine_pin::EnginePin::for_run(None, &controls);
+    let backend_id = match backend {
+        ProjectBackend::Api => "api",
+        ProjectBackend::Cli => "cli",
+    };
     let store = RunStore::create(NewRun {
         project_key: "one-figure".to_string(),
         repos: sources,
-        models: ModelsRecord::from_picks(None, None, &controls, "api", "parallel"),
+        models: ModelsRecord::from_picks(None, None, &controls, backend_id, mode_name),
         ai_scan_key: camerata_server::scan_cache::AiScanKey::new(PRICED, None, &[]),
         args: json!({ "repos": REPOS, "run_ai_review": true }),
         estimate_usd: preflight.estimate_usd,
@@ -224,6 +283,7 @@ async fn places(controls: RunControls, resumed: bool) -> Places {
             usd: plan.projected_usd.expect("a figure"),
             kind: plan.projected_kind,
         },
+        lowest_limit: plan.minimum_limit_usd,
         command_line: plan.text,
         saved_offer_usd,
         saved_offer,
@@ -235,11 +295,18 @@ async fn places(controls: RunControls, resumed: bool) -> Places {
 fn assert_one_new_figure(places: &Places, qualifier: &str) {
     let words = places.pre_flight.words();
     assert!(words.starts_with(qualifier), "{words}");
+    // What follows the figure on the command line, for the Agent finder and for the Engine finder.
+    let after = if places.screen_stages.is_empty() {
+        " ("
+    } else {
+        "."
+    };
     assert_eq!(places.screen, words, "{}", places.screen_stages);
     assert!(
         places
             .command_line
-            .contains(&format!("Estimated cost: {words}.")),
+            .to_lowercase()
+            .contains(&format!("estimated cost: {words}{after}")),
         "{words} is not on the command line:\n{}",
         places.command_line
     );
@@ -251,7 +318,7 @@ fn assert_one_new_figure(places: &Places, qualifier: &str) {
         places.resume_plan
     );
     let plan_words = if qualifier == "about" {
-        "up to"
+        "about"
     } else {
         "at least"
     };
@@ -317,8 +384,115 @@ async fn every_place_shows_one_figure_for_one_run() {
     assert!(
         resumed
             .resume_plan
-            .contains(&format!("up to ${:.2}", resumed.saved_offer_usd)),
+            .contains(&format!("about ${:.2}", resumed.saved_offer_usd)),
         "{}",
         resumed.resume_plan
     );
+}
+
+/// The pre-flight of a CLI run asks the program for its version, and nothing else: a program in
+/// `folder` that answers it.
+fn cli_program(folder: &std::path::Path) -> camerata_test_env::EnvGuard {
+    let program = folder.join("claude");
+    std::fs::write(&program, "#!/bin/sh\necho '99.0.0 (Claude Code)'\n").expect("a program");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("it can be run");
+    }
+    camerata_test_env::EnvGuard::set("CAMERATA_CLAUDE_PROGRAM", &program)
+}
+
+/// The same run costs the same in every place whatever the project's backend: the box above the
+/// button, the pre-flight, the command line's plan, the lowest limit that is accepted, the saved
+/// offer and the plan of a resume all read the API prices.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial(process_env)]
+async fn the_backend_changes_no_figure_in_any_place() {
+    let state = tempfile::tempdir().expect("a folder");
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let _program = cli_program(state.path());
+
+    // With fewer than three files the fixes cost under half a cent, and a resume then says "at
+    // least" on both backends (#1104).
+    for files in [[60, 15], [8, 3], [240, 90]] {
+        for fix_model in ["claude-haiku-5-5", PRICED] {
+            for resumed in [false, true] {
+                let of = |backend| places_on(backend, files, controls(false, fix_model), resumed);
+                let api = of(ProjectBackend::Api).await;
+                let cli = of(ProjectBackend::Cli).await;
+                let run = format!("{files:?} files, fixes on {fix_model}, resumed: {resumed}");
+                if !resumed {
+                    assert_one_new_figure(&api, "about");
+                    assert_one_new_figure(&cli, "about");
+                }
+                assert_eq!(cli.screen, api.screen, "{run}");
+                assert_eq!(cli.screen_stages, api.screen_stages, "{run}");
+                assert_eq!(cli.pre_flight.words(), api.pre_flight.words(), "{run}");
+                assert_eq!(cli.lowest_limit, api.lowest_limit, "{run}");
+                assert_eq!(cli.saved_offer_usd, api.saved_offer_usd, "{run}");
+                // The lowest limit is the run's own estimate, to the cent it is rounded up to.
+                let over = cli.lowest_limit.expect("a lowest limit") - cli.pre_flight.usd;
+                assert!((-0.005..=0.02).contains(&over), "{run}: {over} over");
+                // Each stage after the finder reads the same in the box and on the command line.
+                for stage in cli.screen_stages.split([',', ';']).map(str::trim) {
+                    let Some((name, usd)) = stage.rsplit_once(" about $") else {
+                        continue;
+                    };
+                    let usd = usd.trim_end_matches('.');
+                    let name = name.rsplit(" and ").next().unwrap_or(name).trim();
+                    if [
+                        "group review",
+                        "rule fit judge",
+                        "duplicate check",
+                        "fix stage",
+                    ]
+                    .iter()
+                    .any(|s| name.ends_with(s))
+                    {
+                        let words = format!("{} about ${usd}", name.trim_start_matches("the "));
+                        assert!(
+                            cli.command_line.contains(&words),
+                            "{run}: {words}\n{}",
+                            cli.command_line
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The Engine finder's run costs the same in every place too, in real time on both backends and as
+/// a batch on the API. The rules make one rule group and none has a clone judge, so the box counts
+/// what the pre-flight counts (`estimate_run_cost_by_repo` says where the two part by some cents).
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial(process_env)]
+async fn every_place_shows_one_figure_for_a_run_of_the_engine_finder() {
+    let state = tempfile::tempdir().expect("a folder");
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let _program = cli_program(state.path());
+
+    let engine = || RunControls {
+        finder: FinderChoice::Engine,
+        ..controls(false, PRICED)
+    };
+    let rules = [RULES[0]];
+    for files in [[60, 15], [8, 3], [240, 90]] {
+        let of = |backend, mode| places_of(backend, files, &rules, engine(), mode, false);
+        let api = of(ProjectBackend::Api, ScanMode::Parallel).await;
+        let cli = of(ProjectBackend::Cli, ScanMode::Parallel).await;
+        let batch = of(ProjectBackend::Api, ScanMode::Batch).await;
+        for places in [&api, &cli, &batch] {
+            assert_one_new_figure(places, "about");
+        }
+        assert_eq!((api.lowest_limit, cli.lowest_limit), (None, None));
+        // The gate of a batch takes the estimate itself, rounded up to the cent.
+        let over = batch.lowest_limit.expect("a limit") - batch.pre_flight.usd;
+        assert!((0.0..0.01).contains(&over), "{files:?}: {over}");
+        assert_eq!(cli.screen, api.screen, "{files:?}");
+        assert_eq!(cli.saved_offer_usd, api.saved_offer_usd, "{files:?}");
+        assert!(batch.pre_flight.usd < api.pre_flight.usd, "{files:?}");
+    }
 }

@@ -250,7 +250,7 @@ fn state_dir() -> (tempfile::TempDir, camerata_test_env::EnvGuard) {
     (dir, guard)
 }
 
-fn new_run(
+pub(crate) fn new_run(
     repo: &std::path::Path,
     pin_rules: Option<&RuleSet>,
     kept: Option<&RuleSet>,

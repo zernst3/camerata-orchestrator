@@ -287,6 +287,17 @@ pub fn incremental_cover_note(carry: &crate::scan_ledger::IncrementalCarry) -> S
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ExecutiveSummaryJson {
+    /// The first paragraph: how serious it is, what is exposed and that only code was read
+    /// ([`super::opening`]).
+    pub opening: String,
+    /// The numbers of [`Self::opening`] that no count of the package states.
+    pub exposure: super::opening::Exposure,
+    /// How many critical Tasks are marked First for a critical Fix of theirs. Only when all are does
+    /// the first paragraph say that they go before anything else.
+    pub critical_first: usize,
+    /// What the summary says of checks that were not done in full: how many notes there are and
+    /// where. Empty with none. The notes themselves ([`Self::failed_passes`]) are at the back.
+    pub not_in_full_line: String,
     /// Deterministic template narrative, or the client's `executive_summary_override`
     /// verbatim when supplied. Never an LLM call either way.
     pub narrative: String,
@@ -358,6 +369,9 @@ pub struct ThreeThingsItemJson {
     /// A rough, LABELED-as-rough hour estimate (e.g. `"2 to 4 hours"`), never a bare number
     /// dressed up as precise — see `effort_hours_bounds`.
     pub hours_label: String,
+    /// Why the fix stands at this place of the list, in one or two short sentences
+    /// ([`super::urgency::Urgency::reason`]).
+    pub why_here: String,
     /// FIX 7 (2026-09-13 review): one FACTUAL sentence of what this exposure MEANS in plain
     /// business terms (e.g. "A public bucket serves any object to anyone who has, or can
     /// guess, its URL..."), never fear-selling. `None` when no impact sentence is authored yet
@@ -372,6 +386,13 @@ pub struct ThreeThingsJson {
     /// e.g. `"roughly 6 to 12 hours total (rough estimate)"`, or a note that some items have
     /// no effort estimate yet and were left out of the sum (never silently guessed).
     pub total_hours_label: String,
+    /// The dependency upgrades that stand before the last of the three on the Fix plan; empty when
+    /// there is none. The box lists fixes of the code only.
+    pub dependency_line: String,
+    /// The hours of all critical work and of everything marked First ([`super::estimate`]).
+    pub work: super::estimate::WorkEstimate,
+    /// [`Self::work`] in sentences.
+    pub work_lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -394,7 +415,8 @@ pub struct CategoryRowJson {
     pub rules_with_gap: usize,
     /// Selected rules with nothing in their scope in any repo.
     pub rules_nothing_to_check: usize,
-    /// The finished cell of the four counts, the one text the PDF prints.
+    /// The finished cell of these counts, the one text the PDF prints. Its parts add up to the
+    /// rules of the area.
     pub rules_line: String,
 }
 
@@ -447,7 +469,7 @@ pub struct FindingRefJson {
     /// records an exploit precondition (`ai_audit::mentions_exploit_precondition`) — e.g.
     /// "exploitation requires forging a session cookie". `0` for an unconditional finding,
     /// `1` when a precondition is recorded. Used ONLY as a tie-break in the "do now" ranking
-    /// ([`build_report_json`]'s `do_now_sorted`) so an unconditional critical always outranks
+    /// ([`build_report_json`]'s three things) so an unconditional critical always outranks
     /// a critical whose note records a precondition — never to change severity or drop/
     /// re-bucket the finding itself.
     pub precondition_count: usize,
@@ -456,6 +478,9 @@ pub struct FindingRefJson {
     /// or a finding calibration never scored at all — the deterministic floor/preview tier,
     /// which was never in doubt to begin with) and `1` for `needs-review`. Lower ranks first.
     pub confidence_rank: u8,
+    /// What the row is ordered by among the most urgent ([`super::urgency`]).
+    #[serde(skip)]
+    pub(crate) urgency: super::urgency::Urgency,
     /// C6-B2 design point 3: every credential/secret root-cause identity token
     /// (`ai_audit::root_cause_credential_identities`) this finding's own text names — empty when
     /// none were found. Used ONLY by the "three things this week" top-3 selector
@@ -1093,6 +1118,9 @@ pub struct HealthyRuleJson {
     pub clean_in: Vec<String>,
     /// For a project of several repos: the repos the rule does not apply to.
     pub not_applicable_in: Vec<String>,
+    /// The rules on the same matter that did report a problem ([`super::neighbours`]), as one
+    /// sentence. Empty with none.
+    pub beside_line: String,
 }
 
 /// W1: one rule the ledger confirms did NOT run this scan, with the real reason — the

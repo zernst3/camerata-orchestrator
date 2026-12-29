@@ -127,7 +127,7 @@ impl Screen {
             .unwrap_or_else(|| panic!("no element {html_id}: {:?}", self.by_html_id.keys()))
     }
 
-    fn pick(&self, html_id: &str, value: &str) {
+    pub(super) fn pick(&self, html_id: &str, value: &str) {
         let id = self.id_of(html_id);
         assert!(
             self.listeners
@@ -745,6 +745,30 @@ async fn a_cli_backend_engine_estimate_is_at_api_prices_and_says_the_run_is_real
         !estimate.contains("batch discount is applied"),
         "{estimate}"
     );
+}
+
+/// The figure is the same on both backends, and a run on the CLI backend can cost more: the box says
+/// so there, for both finders, and says nothing of it on the API.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_box_says_that_a_run_on_the_cli_backend_can_cost_more() {
+    for finder in ["agent", "engine"] {
+        for (backend, says_so) in [("cli", true), ("api", false)] {
+            let (server, shared) = stub_server(finder, Sizes::Back).await;
+            shared.project.lock().unwrap()["backend"] = json!(backend);
+            let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+            let mut screen = Screen::mount(rules_proposed);
+            screen.pump(900).await;
+            let estimate = visible_text(&block(&screen.html(), "inspection-estimate"));
+            assert!(estimate.contains("Estimated cost"), "{estimate}");
+            let line = camerata_ui_core::scan::inspection_run::CLI_RUN_CAN_COST_MORE;
+            assert_eq!(
+                estimate.contains(line),
+                says_so,
+                "{finder}, {backend}: {estimate}"
+            );
+        }
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

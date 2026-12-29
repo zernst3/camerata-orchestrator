@@ -20,6 +20,7 @@
 
 use std::collections::BTreeMap;
 
+use camerata_api_types::run_figures::CLI_MODEL_MARK;
 use serde::Serialize;
 
 use crate::stage_models::RecordedStageModels;
@@ -466,9 +467,6 @@ const EFFORT_WORDS: [(&str, &str); 7] = [
     (EFFORT_DEFAULT, "default"),
     (EFFORT_CLI_DEFAULT, "the Claude CLI's default"),
 ];
-
-/// The mark a CLI call's model key carries ([`crate::stage_telemetry::model_key_of`]).
-const CLI_MODEL_MARK: &str = " (requested)";
 
 /// What a stage says when the run did not record the effort of every one of its calls.
 const EFFORT_NOT_RECORDED: &str = "effort not recorded";

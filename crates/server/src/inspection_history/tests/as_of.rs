@@ -207,6 +207,50 @@ fn a_next_inspection_without_its_recorded_moment_refuses_only_when_something_cha
     );
 }
 
+/// An inspection that was stopped stands between the two with the end it had itself, which is later
+/// than what was ruled since. When the earlier one was replaced is as unknown as before.
+#[test]
+fn a_stopped_inspection_does_not_hide_that_the_moment_was_not_kept() {
+    let fx = fixture();
+    fx.state.projects.set_active(&fx.project_id);
+    inspect_run(&fx, "run-1", "2026-12-01T10:00:00Z", &["high", "critical"]);
+    let first = fx.state.inspections.latest(&fx.project_id).unwrap();
+    let key = first.report.findings[0].site_key.clone();
+    inspect_run(&fx, "run-2", "2026-12-02T10:00:00Z", &["high", "critical"]);
+    let second = fx.state.inspections.latest(&fx.project_id).unwrap();
+    let forget = |id: &str| {
+        let inspections = &fx.state.inspections;
+        inspections.set_recorded_at(&fx.project_id, id, None);
+    };
+    forget(&second.id);
+    let as_of = || crate::earlier_export::AsOf::of_entry(&fx.state, &fx.project_id, &first.id);
+    let mut stopped = report_at(REPO, "1111111111111111111111111111111111111111");
+    stopped.provenance.started_at = "2026-12-20T10:00:00Z".to_string();
+    stopped.provenance.finished_at = "2026-12-20T11:00:00Z".to_string();
+    stopped.ai_error = Some("the inspection was stopped".to_string());
+    fx.state.set_stopped_scan(
+        &fx.project_id,
+        stopped,
+        crate::inspections::InspectionKind::Full,
+    );
+    let ids = fx.state.inspections.list(&fx.project_id);
+    assert_eq!((ids.len(), &ids[0].id), (3, &second.id));
+    assert!(ids[1].recorded_at.is_none());
+
+    assert!(as_of().expect("nothing changed since").is_some());
+
+    // Ruled on the second one, days before the third was started and stopped.
+    let made = "2026-12-03T09:00:00Z";
+    decide(&fx, &key, DecisionState::FalsePositive, "a double", made);
+    let why = as_of().expect_err("the ruling may be either inspection's");
+    assert!(why.contains("did not keep when it was recorded"), "{why}");
+
+    // A later one that knows its moment changes nothing about that.
+    inspect_run(&fx, "run-4", "2026-12-21T10:00:00Z", &["high"]);
+    let why = as_of().expect_err("still not known");
+    assert!(why.contains("did not keep when it was recorded"), "{why}");
+}
+
 /// A record whose stamp does not parse, written between the cutoff's check and the export's
 /// read, refuses the export instead of vanishing into an empty overlay.
 #[test]

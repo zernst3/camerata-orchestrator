@@ -61,6 +61,8 @@ pub(crate) struct SiteFact {
     /// The advisory of an advisory site ([`crate::dep_upgrade_groups::advisory_id`]), else empty.
     pub advisory_id: String,
     pub severity: String,
+    /// What the row is ordered by ([`crate::report_export::urgency`]).
+    pub urgency: crate::report_export::urgency::Urgency,
     pub headline: String,
     /// Every place the row names, its own first (`FindingRow::places`).
     pub places: Vec<SitePlace>,
@@ -141,6 +143,8 @@ pub(crate) struct SubgroupFacts {
     /// The Fix the sub-group is in.
     pub fix_id: String,
     pub label: String,
+    /// Whether a person wrote the label ([`ReviewedReport::is_named_by_a_person`]).
+    pub named_by_a_person: bool,
     pub cause: String,
     /// What the architect reads at the sub-group. Reviewer-only: no client file prints it.
     pub summary: String,
@@ -302,28 +306,32 @@ fn subgroup_facts_with(
         .iter()
         .filter(|n| n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id))
     {
-        // A rule group with rows in several repositories is in one Fix for each (#612): the group
-        // is read once for each, over the rows of that repository.
-        let variants: Vec<(Option<String>, String)> = match fixes.fixes_of_subgroup(&node.id) {
-            [] => vec![(None, String::new())],
-            list => list.to_vec(),
+        // A rule group with rows in several repositories is in one Fix for each (#612), and a group
+        // of open questions in one for each question. The rows know their Fix, so the group is read
+        // once for each Fix, over the rows of that Fix.
+        let own_rows = rows_of.get(node.id.as_str()).map_or(&[][..], Vec::as_slice);
+        let own_deps = deps_of.get(node.id.as_str()).map_or(&[][..], Vec::as_slice);
+        let rows_of_fix = by_group(own_rows, |r| &r.facts.fix_id);
+        let deps_of_fix = by_group(own_deps, |d| &d.facts.fix_id);
+        let variants: Vec<String> = match fixes.fixes_of_subgroup(&node.id) {
+            [] => vec![String::new()],
+            list => list.iter().map(|(_, id)| id.clone()).collect(),
         };
-        for (fix_repo, fix_id) in variants {
-            let in_group: Vec<&FindingRow> = rows_of
-                .get(node.id.as_str())
+        for fix_id in variants {
+            let in_group: Vec<&FindingRow> = rows_of_fix
+                .get(fix_id.as_str())
                 .into_iter()
                 .flatten()
-                .copied()
-                .filter(|r| fix_repo.as_ref().is_none_or(|x| r.repo == *x))
+                .map(|r| **r)
                 .collect();
-            let dep_in_group: Vec<&DepRow> = deps_of
-                .get(node.id.as_str())
+            let dep_in_group: Vec<&DepRow> = deps_of_fix
+                .get(fix_id.as_str())
                 .into_iter()
                 .flatten()
-                .copied()
-                .filter(|d| fix_repo.as_ref().is_none_or(|x| d.repo == *x))
+                .map(|d| **d)
                 .collect();
             let label = super::fix_lead::client_label(node);
+            let named_by_a_person = reviewed.is_named_by_a_person(node);
             let cause = client_text("cause", node.cause.as_deref().unwrap_or_default());
             let summary = client_text("summary", node.summary.as_deref().unwrap_or_default());
             let why_business = client_text(
@@ -370,6 +378,7 @@ fn subgroup_facts_with(
                     .to_string(),
                     advisory_id: d.advisory_id.clone(),
                     severity: title_case(&d.severity),
+                    urgency: crate::report_export::urgency::Urgency::of_severity(&d.severity),
                     headline: format!("{}: {}", d.package, d.advisory),
                     places: d.places.at.clone(),
                     compared_with: None,
@@ -404,16 +413,22 @@ fn subgroup_facts_with(
                 // (#643), and a package no direct dependency reaches by an override (#828): the
                 // Fix and its worked example say so, from the one producer the row's own Fix and
                 // the Dependencies sheet read. Any other Fix keeps the package upgrade.
-                let ups: Vec<&crate::dep_upgrade_groups::ParentUpgrade> = dep_in_group
+                //
+                // The rows the upgrade is named by say it. What a person moved beside them counts
+                // in what it closes, and gives the example only when those name no version.
+                let (own, beside): (Vec<&DepRow>, Vec<&DepRow>) = dep_in_group
+                    .iter()
+                    .partition(|d| !reviewed.stands_beside_its_upgrade(&d.facts.site_id));
+                let ups: Vec<&crate::dep_upgrade_groups::ParentUpgrade> = own
                     .iter()
                     .filter_map(|d| d.parent_upgrade.as_ref())
                     .collect();
-                let overrides: Vec<&crate::dep_upgrade_groups::OverrideUpgrade> = dep_in_group
+                let overrides: Vec<&crate::dep_upgrade_groups::OverrideUpgrade> = own
                     .iter()
                     .filter_map(|d| d.override_upgrade.as_ref())
                     .collect();
-                let all_via = ups.len() == dep_in_group.len();
-                let all_override = overrides.len() == dep_in_group.len();
+                let all_via = ups.len() == own.len();
+                let all_override = overrides.len() == own.len();
                 let dependency_fix = all_via
                     .then(|| crate::dep_upgrade_groups::parent_upgrade_fix(&ups))
                     .flatten()
@@ -426,38 +441,62 @@ fn subgroup_facts_with(
                 // How many advisories the upgrade closes, and whether to read the release notes first
                 // (#1609): the sentences the review screen shows, from the same producer.
                 let upgrade = crate::dep_upgrade_groups::Upgrade::of(
-                    dep_in_group.iter().filter_map(|d| d.upgrade_row.as_ref()),
+                    own.iter().filter_map(|d| d.upgrade_row.as_ref()),
+                    beside.iter().filter_map(|d| d.upgrade_row.as_ref()),
                 );
-                let dependency_fix = match &upgrade {
-                    Some(u) => format!("{dependency_fix} {}", u.note()),
-                    None => dependency_fix,
-                };
                 // A Fix whose every row is an override row has one sentence, the highest fixed
                 // version: its worked example states that one, not whichever row sorts first
                 // (#828). Any other Fix shows its first row's own action.
                 let override_example = all_override
                     .then(|| crate::dep_upgrade_groups::override_fix(&overrides))
                     .flatten();
+                let to_reach = |package: &str| {
+                    let moved = upgrade.as_ref().and_then(|u| u.move_of(package));
+                    moved.and_then(|m| m.to.as_deref())
+                };
                 let example = override_example
                     .or_else(|| {
-                        dep_in_group.iter().find_map(|d| {
+                        own.iter().chain(&beside).find_map(|d| {
                             match (&d.parent_upgrade, &d.override_upgrade) {
                                 (Some(up), _) => {
                                     crate::dep_upgrade_groups::parent_upgrade_fix(&[up])
                                 }
-                                (None, Some(o)) => crate::dep_upgrade_groups::override_fix(&[o]),
-                                (None, None) => d
-                                    .fixed_version
-                                    .as_ref()
-                                    .map(|v| format!("Upgrade {} to {v}.", d.package)),
+                                (None, Some(o)) => to_reach(&o.package)
+                                    .map(|v| {
+                                        crate::dep_upgrade_groups::override_label(&o.package, v)
+                                    })
+                                    .map(|label| format!("{label}."))
+                                    .or_else(|| crate::dep_upgrade_groups::override_fix(&[o])),
+                                // The version of the Fix's name, which fixes every advisory of
+                                // the package, and never one row's own.
+                                (None, None) => {
+                                    let (package, _) =
+                                        d.package.rsplit_once('@').unwrap_or((&d.package, ""));
+                                    to_reach(package)
+                                        .or(d.fixed_version.as_deref())
+                                        .map(|v| format!("Upgrade {} to >= {v}.", d.package))
+                                }
                             }
                         })
                     })
                     .unwrap_or_default();
+                // What the upgrade closes stands beside the upgrade itself, and beside the general
+                // advice only when no version is known.
+                let noted = |text: String| match &upgrade {
+                    Some(u) => format!("{text} {}", u.note()),
+                    None => text,
+                };
+                let general = dependency_fix == DEPENDENCY_FIX;
+                let (dependency_fix, example) = if general && !example.is_empty() {
+                    (dependency_fix, noted(example))
+                } else {
+                    (noted(dependency_fix), example)
+                };
                 out.push(SubgroupFacts {
                     id: node.id.clone(),
                     fix_id,
                     label,
+                    named_by_a_person,
                     cause: cause.text,
                     summary: summary.text,
                     why_business: why_business.text,
@@ -531,6 +570,7 @@ fn subgroup_facts_with(
                 place_subject: r.place_subject.clone(),
                 advisory_id: String::new(),
                 severity: title_case(&r.severity),
+                urgency: r.urgency,
                 headline: r.headline.clone(),
                 places: r.places.at.clone(),
                 compared_with: r.compared_with.clone(),
@@ -571,16 +611,26 @@ fn subgroup_facts_with(
             };
             let mut sites: Vec<SiteFact> = to_do.iter().map(site_of).collect();
             sites.sort_by(by_place);
+            // A question has no group: what the review wrote of all questions together is not its
+            // text. It is called by its own headline, and says nothing of a cause or of a reason
+            // that is not its own.
+            let asked = crate::review_tree::questions::is_question(&primary.rule_id);
+            let own = |text: String| if asked { String::new() } else { text };
             let mut live_sites: Vec<SiteFact> = live.iter().map(site_of).collect();
             live_sites.sort_by(by_place);
             out.push(SubgroupFacts {
                 id: node.id.clone(),
                 fix_id,
-                label,
-                cause: cause.text,
-                summary: summary.text,
-                why_business: why_business.text,
-                why_technical: why_technical.text,
+                label: if asked {
+                    client_text("label", &primary.headline).text
+                } else {
+                    label
+                },
+                named_by_a_person,
+                cause: own(cause.text),
+                summary: own(summary.text),
+                why_business: own(why_business.text),
+                why_technical: own(why_technical.text),
                 rule_id: primary.counted_rule_id().to_string(),
                 rule_title: own_name(primary.counted_rule_id(), corpus).0,
                 citation: counted_citation(primary, corpus),
@@ -598,9 +648,17 @@ fn subgroup_facts_with(
                 to_do: sites,
                 live: live_sites,
                 effort,
-                fix: primary.fix.clone().unwrap_or_default(),
+                fix: if asked && primary.fix.is_none() && primary.fix_specific.is_none() {
+                    vocabulary::NO_FIX_WRITTEN.to_string()
+                } else {
+                    primary.fix.clone().unwrap_or_default()
+                },
                 worked_example: primary.fix_specific.clone().unwrap_or_default(),
-                fix_raw: primary.fix_raw.clone().unwrap_or_default(),
+                fix_raw: if asked && primary.fix.is_none() && primary.fix_specific.is_none() {
+                    vocabulary::NO_FIX_WRITTEN.to_string()
+                } else {
+                    primary.fix_raw.clone().unwrap_or_default()
+                },
                 worked_example_raw: primary.fix_specific_raw.clone().unwrap_or_default(),
                 example_place: crate::report_export::heading_fix::place_name(
                     &primary.repo,
@@ -732,6 +790,8 @@ pub(crate) struct FixFacts {
     pub members: Vec<String>,
     /// The primary member's label, cause and summary.
     pub label: String,
+    /// Whether a person wrote the label.
+    pub named_by_a_person: bool,
     pub cause: String,
     /// The primary's summary. Reviewer-only: no client file prints it.
     pub summary: String,
@@ -762,6 +822,8 @@ pub(crate) struct FixFacts {
     pub escalated: usize,
     /// The largest effort among the members: `low`, `medium`, `high` or empty. Counted once.
     pub effort: String,
+    /// What the plan is ordered by inside First, Next and Later.
+    pub urgency: crate::report_export::urgency::Urgency,
     /// The fix, one entry for each distinct text, the primary's first.
     pub fix: String,
     /// The primary's own fix for its code, as the worked example.
@@ -832,6 +894,7 @@ fn union_places<'a>(lists: impl Iterator<Item = &'a [SiteFact]>) -> Vec<SiteFact
             }
             Some(kept) => {
                 let escalated = kept.escalated || site.escalated;
+                let urgency = kept.urgency.min(site.urgency);
                 let stronger =
                     level_strength(&site.review_level) > level_strength(&kept.review_level);
                 let level = if stronger {
@@ -845,6 +908,7 @@ fn union_places<'a>(lists: impl Iterator<Item = &'a [SiteFact]>) -> Vec<SiteFact
                     *kept = site.clone();
                 }
                 kept.escalated = escalated;
+                kept.urgency = urgency;
                 kept.review_level = level;
             }
         }
@@ -914,8 +978,22 @@ fn fold_fix(
         live_all.iter().map(|s| s.severity.as_str()),
     ))
     .to_string();
+    // As urgent as its most urgent problem still to do, or that was found when nothing is.
+    let urgency = if to_do_all.is_empty() {
+        &live_all
+    } else {
+        &to_do_all
+    }
+    .iter()
+    .map(|s| s.urgency)
+    .min()
+    .unwrap_or_default();
+    // The size of the work that is left: a rule group with nothing to do adds none, so the Fix has
+    // one estimate whether or not its closed groups were read ([`efforts_by_fix`] says the same).
+    let some_to_do = members.iter().any(|m| !m.to_do.is_empty());
     let effort = members
         .iter()
+        .filter(|m| !some_to_do || !m.to_do.is_empty())
         .map(|m| m.effort.as_str())
         .max_by_key(|e| effort_rank(e))
         .unwrap_or_default()
@@ -1076,9 +1154,14 @@ fn fold_fix(
         .enumerate()
         .find(|(_, m)| !m.worked_example.is_empty())
         .map(|(i, m)| {
-            // An example that is not the first member's names the place it was written for.
+            // A fix written for one of several places says for which.
             let named = |t: &str| {
-                if i == 0 || m.example_place.is_empty() || h::is_written_for_another_place(t) {
+                let is_the_only_place = i == 0 && fix_places <= 1;
+                if t.is_empty()
+                    || is_the_only_place
+                    || m.example_place.is_empty()
+                    || h::is_written_for_another_place(t)
+                {
                     t.to_string()
                 } else {
                     h::written_for(&m.example_place, t)
@@ -1087,12 +1170,8 @@ fn fold_fix(
             (named(&m.worked_example), named(&m.worked_example_raw))
         })
         .unwrap_or_default();
-    // The plan and the ticket of a critical or high Fix never stand there with no word on what
-    // to do.
-    if fix.is_empty()
-        && worked_example.is_empty()
-        && matches!(severity.as_str(), "Critical" | "High")
-    {
+    // The plan and the ticket never stand there with no word on what to do.
+    if fix.is_empty() && worked_example.is_empty() {
         fix = vocabulary::NO_FIX_WRITTEN.to_string();
         fix_raw.clone_from(&fix);
     }
@@ -1114,6 +1193,7 @@ fn fold_fix(
         id: id.to_string(),
         members: members.iter().map(|m| m.id.clone()).collect(),
         label: primary.label.clone(),
+        named_by_a_person: primary.named_by_a_person,
         cause: primary.cause.clone(),
         summary: primary.summary.clone(),
         why_business: primary.why_business.clone(),
@@ -1127,6 +1207,7 @@ fn fold_fix(
         review_levels,
         escalated: live_all.iter().filter(|s| s.escalated).count(),
         effort,
+        urgency,
         fix,
         fix_raw,
         worked_example,
@@ -1249,6 +1330,48 @@ thread_local! {
     pub(crate) static FIX_FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The size of each Fix (or of a rule group with no Fix), by its id, read from the rows alone: what
+/// [`fold_fix`] gives the Fix, for the estimate a row prints beside its own place.
+pub(super) fn efforts_by_fix(rows: &[FindingRow]) -> HashMap<String, String> {
+    let mut groups: BTreeMap<(&str, &str), Vec<&FindingRow>> = BTreeMap::new();
+    for r in rows.iter().filter(|r| !r.is_fp) {
+        let fix = Some(r.facts.fix_id.as_str()).filter(|id| !id.is_empty());
+        let group = r.facts.group.as_str();
+        groups
+            .entry((fix.unwrap_or(group), group))
+            .or_default()
+            .push(r);
+    }
+    let to_do = |r: &&&FindingRow| {
+        super::ALL_PROBLEMS_SHEET_KINDS.contains(&r.kind.tag()) && super::sheets::row_is_to_do(r)
+    };
+    let mut open: HashMap<String, Vec<String>> = HashMap::new();
+    let mut closed: HashMap<String, Vec<String>> = HashMap::new();
+    for ((fix, _), members) in groups {
+        let left: Vec<&str> = members
+            .iter()
+            .filter(to_do)
+            .map(|r| r.effort.as_str())
+            .collect();
+        let (into, effort) = if left.is_empty() {
+            let all = members.iter().map(|r| r.effort.as_str());
+            (&mut closed, effort_majority(all))
+        } else {
+            (&mut open, effort_majority(left.into_iter()))
+        };
+        into.entry(fix.to_string()).or_default().push(effort);
+    }
+    for (fix, efforts) in closed {
+        open.entry(fix).or_insert(efforts);
+    }
+    open.into_iter()
+        .map(|(fix, efforts)| {
+            let biggest = efforts.into_iter().max_by_key(|e| effort_rank(e));
+            (fix, biggest.unwrap_or_default())
+        })
+        .collect()
+}
+
 /// The Fixes of `reviewed` with something to fix, folded from the report's rule groups (see
 /// `review_tree::merge_fixes`); optionally keeping the Fixes with nothing left to fix (every place
 /// ignored as accepted risk), which the PDF's patterns keep: an accepted risk is still a pattern the
@@ -1312,10 +1435,9 @@ pub(crate) fn fix_facts(
     let name_of = |id: &str| {
         named.get(id).cloned().unwrap_or_else(|| {
             // A Fix the list leaves out, for nothing is left to do there, has its name too.
-            let name = leads.get(id).map(|lead| {
-                let label = super::fix_lead::client_label(lead.group);
-                vocabulary::name_of_fix(&label, &lead.rule_title)
-            });
+            let name = leads
+                .get(id)
+                .map(|lead| lead.name(&super::fix_lead::client_label(lead.group)));
             vocabulary::fix_named(&name.unwrap_or_default(), id)
         })
     };
@@ -1402,59 +1524,55 @@ pub(crate) fn plan_facts(
     )
 }
 
-/// `facts` in plan order. The order comes from [`crate::remediation_plan::plan`], fed with one
-/// finding per place to fix and the Fix id as its rule, so a unit of the plan is exactly one Fix
-/// (no repository split, no directory split, no shared-fix merge): the tickets and the
-/// remediation units are the same list. The sheet then leads with what to fix first.
-pub(crate) fn in_plan_order(facts: Vec<FixFacts>) -> Vec<FixFacts> {
-    use crate::remediation_plan::{plan, PlanFinding, PlanOptions};
-    let findings: Vec<PlanFinding> = facts
-        .iter()
-        .flat_map(|g| {
-            g.to_do.iter().map(|s| PlanFinding {
-                key: s.site_id.clone(),
-                fingerprint: s.site_id.clone(),
-                repo: String::new(),
-                path: s.path.clone(),
-                line: s.line,
-                rule_id: g.id.clone(),
-                severity: g.severity.to_ascii_lowercase(),
-                snippet: String::new(),
-                also_matches: Vec::new(),
-            })
+/// `facts` in plan order, THE order of the package ([`crate::report_export::urgency`]): the three
+/// things, the most serious problems, the Tasks and the tickets are read from it.
+///
+/// First, Next and Later stay the parts of the plan. Inside a part the most urgent problem of the
+/// Fix that is still to do decides, then the number of its places, then its first place.
+pub(crate) fn in_plan_order(mut facts: Vec<FixFacts>) -> Vec<FixFacts> {
+    facts.sort_by_cached_key(|g| {
+        (
+            g.class,
+            g.urgency,
+            std::cmp::Reverse(g.to_do_places.len()),
+            g.to_do_places.first().cloned(),
+            g.id.clone(),
+        )
+    });
+    facts
+}
+
+/// The hours of all critical work and of everything marked First, over the Fixes of the plan.
+pub(crate) fn work_estimate<'a>(
+    plan: impl Iterator<Item = &'a FixFacts>,
+) -> crate::report_export::estimate::WorkEstimate {
+    use crate::report_export::estimate::{hours_of_words, words, WorkEstimate};
+    let fixes: Vec<_> = plan
+        .map(|g| {
+            (
+                g.severity.eq_ignore_ascii_case("critical"),
+                g.class == FixClass::Order(crate::review_tree::FixOrder::First),
+                vocabulary::name_of_fix(&g.label, &g.rule_title),
+                hours_of_words(&words(&g.effort)),
+            )
         })
         .collect();
-    let options = PlanOptions {
-        max_files_per_unit: usize::MAX,
-        max_findings_per_unit: usize::MAX,
-        group_shared_fix: false,
-        ..PlanOptions::default()
-    };
-    let planned = plan(findings, &std::collections::HashMap::new(), &options);
-    let mut by_id: BTreeMap<String, FixFacts> =
-        facts.into_iter().map(|g| (g.id.clone(), g)).collect();
-    let mut ordered: Vec<FixFacts> = planned
-        .units
-        .iter()
-        .filter_map(|u| by_id.remove(&u.rule_ids[0]))
-        .collect();
-    // A Fix the plan did not carry (it cannot happen: every Fix here has a place) is kept rather
-    // than lost.
-    ordered.extend(by_id.into_values());
-    // Fix first, then next, then later; the plan's order (worst severity, biggest) holds inside
-    // each.
-    ordered.sort_by_key(|g| g.class);
-    ordered
+    WorkEstimate::of(&fixes)
 }
 
 /// What the PDF says of one Fix beyond the pattern: the rules it closes, its places and its effort
 /// counted once. The top three reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PdfFixFacts {
+    /// Whether the Fix is under First in the plan.
+    pub first: bool,
     /// The rule ids the Fix closes, worst severity first.
     pub rules: Vec<String>,
     pub places: usize,
     pub effort: String,
+    /// The position of the Fix in the plan, the one order of the package; none when nothing is
+    /// left to do in it.
+    pub rank: Option<usize>,
     pub severity: String,
     /// Why the Fix matters to the client's business. The only reason the PDF prints.
     pub why_business: String,
@@ -1525,6 +1643,7 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
             what_to_do: crate::report_export::fix_text::join_plain(&what_to_do_segments),
             what_to_do_segments,
             effort: String::new(),
+            estimate_line: String::new(),
             group: head.facts.group.clone(),
             fix_id: head.facts.fix_id.clone(),
             headline: head.headline.clone(),
@@ -1543,8 +1662,6 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
                 .to_string(),
         });
     }
-    // The worst first, so the PDF's cap keeps the most serious.
-    out.sort_by_key(|e| severity_rank(&e.severity.to_ascii_lowercase()));
     out
 }
 
@@ -1601,6 +1718,10 @@ pub(crate) struct PdfSections {
     pub conventions: crate::report_export::ConventionsSummaryJson,
     /// The scorecard, the rows the workbook's Start here sheet prints too.
     pub scorecard: Vec<crate::report_export::CategoryRowJson>,
+    /// The hours of all critical work and of everything marked First.
+    pub work: crate::report_export::estimate::WorkEstimate,
+    /// How many critical Tasks are marked First for a critical Fix of theirs.
+    pub critical_first: usize,
 }
 
 /// What the PDF prints from the reviewed report beyond the per-site sections (design 3B item 1):
@@ -1613,13 +1734,39 @@ pub(crate) fn pdf_sections(
 ) -> PdfSections {
     let (rows, deps) = super::partition_rows_for(reviewed, corpus, chosen_options, false);
     let mut escalated = escalated_places(&rows);
+    // The plan first: it is the one order of the package, and every list below follows it.
+    let plan_ordered = plan_facts(reviewed, &rows, &deps, corpus);
+    let rank_of: HashMap<&str, usize> = plan_ordered
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.id.as_str(), i))
+        .collect();
+    let rank = |id: &str| rank_of.get(id).copied();
     let mut facts = fix_facts(reviewed, &rows, &deps, corpus, true);
-    facts.sort_by_key(|g| (g.to_do.is_empty(), g.class));
+    facts.sort_by_cached_key(|g| {
+        (
+            rank(&g.id).unwrap_or(usize::MAX),
+            g.class,
+            g.urgency,
+            g.id.clone(),
+        )
+    });
+    // The worst first, so the PDF's cap keeps the most serious, and inside a severity in the order
+    // of the plan.
+    escalated.sort_by_cached_key(|e| {
+        (
+            severity_rank(&e.severity.to_ascii_lowercase()),
+            rank(&e.fix_id).unwrap_or(usize::MAX),
+        )
+    });
+    let fact_of: HashMap<&str, &FixFacts> = facts.iter().map(|g| (g.id.as_str(), g)).collect();
     // What each escalated place's Fix asks of the reader, in two sentences, and its effort.
     for entry in &mut escalated {
-        if let Some(g) = facts.iter().find(|g| g.id == entry.fix_id) {
-            entry.effort = g.effort.clone();
-        }
+        entry.effort = fact_of
+            .get(entry.fix_id.as_str())
+            .map(|g| g.effort.clone())
+            .unwrap_or_default();
+        entry.estimate_line = vocabulary::estimate_line(&entry.effort);
         // Neither the place nor its rule has a text: say whose text is printed, or that there is
         // none (#1772). From the RAW form, so the code runs survive and the cut never lands
         // inside a span.
@@ -1640,9 +1787,12 @@ pub(crate) fn pdf_sections(
             (
                 g.id.clone(),
                 PdfFixFacts {
+                    first: rank(&g.id).is_some()
+                        && g.class == FixClass::Order(crate::review_tree::FixOrder::First),
                     rules: g.rules.iter().map(|r| r.rule_id.clone()).collect(),
                     places: g.to_do_places.len(),
                     effort: g.effort.clone(),
+                    rank: rank(&g.id),
                     severity: g.severity.clone(),
                     why_business: g.why_business.clone(),
                 },
@@ -1655,8 +1805,8 @@ pub(crate) fn pdf_sections(
     // The Tasks of the plan (#690): the same rules the tickets and the Tasks sheet read, over the
     // Fixes in plan order so a Task takes its place from its first Fix.
     // It is the one list of Fixes of the plan the tickets, the Tasks sheet and the counts read.
-    let plan_ordered = plan_facts(reviewed, &rows, &deps, corpus);
-    let (tasks, mut task_of) = {
+    let work = work_estimate(plan_ordered.iter());
+    let (tasks, critical_first, mut task_of) = {
         let plan: Vec<&FixFacts> = plan_ordered.iter().collect();
         let tasks = super::tasks::tasks_of(&plan);
         let task_of: std::collections::HashMap<String, String> = tasks
@@ -1681,7 +1831,18 @@ pub(crate) fn pdf_sections(
                 fix_order: vocabulary::fix_class_label(t.class).to_string(),
             })
             .collect::<Vec<_>>();
-        (lines, task_of)
+        let is_critical = |severity: &str| severity.eq_ignore_ascii_case("critical");
+        let first = FixClass::Order(crate::review_tree::FixOrder::First);
+        let critical_first = (tasks.iter())
+            .filter(|t| t.class == first && is_critical(&t.severity))
+            .filter(|t| {
+                let fixes = t.fixes.iter().map(|i| plan[*i]);
+                fixes
+                    .into_iter()
+                    .any(|g| g.class == first && is_critical(&g.severity))
+            })
+            .count();
+        (lines, critical_first, task_of)
     };
     let dependency_upgrades = plan_ordered
         .iter()
@@ -1725,6 +1886,7 @@ pub(crate) fn pdf_sections(
             rule_id: g.rule_id,
             rule_title: g.rule_title,
             label: g.label,
+            named_by_a_person: g.named_by_a_person,
             cause: g.cause,
             why_business: g.why_business,
             severity: g.severity,
@@ -1748,5 +1910,7 @@ pub(crate) fn pdf_sections(
         fixes: by_id,
         conventions,
         scorecard,
+        work,
+        critical_first,
     }
 }

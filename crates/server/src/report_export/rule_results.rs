@@ -69,6 +69,25 @@ pub(crate) struct RepoOutcome {
     pub(crate) in_part: bool,
     /// Of those: the model read the code for the rule and only its tool did not run.
     pub(crate) read_by_model: bool,
+    /// The rule was looked at in the whole repo and is neither a problem there nor clean.
+    pub(crate) harmless: bool,
+}
+
+impl RepoOutcome {
+    /// Why the rule is not counted as clean here although nothing is reported, in the words of
+    /// the package. The remark for the operator behind the reason is not part of them.
+    pub(crate) fn why_not_clean(&self) -> Option<String> {
+        let CellState::NotReviewed { reason } = &self.state else {
+            return None;
+        };
+        let why = reason.split(';').next().unwrap_or(reason).trim();
+        (self.harmless && !self.gap).then(|| {
+            format!(
+                "{}{why}",
+                crate::xlsx_export::vocabulary::NOT_COUNTED_AS_CLEAN
+            )
+        })
+    }
 }
 
 /// What came of one rule.
@@ -231,6 +250,7 @@ fn outcome_of(
                 gap,
                 in_part,
                 read_by_model: in_part && entry.is_some_and(|e| e.only_a_model_read_it()),
+                harmless: not_reviewed && judged_harmless,
             }
         })
         .collect();
@@ -351,21 +371,54 @@ impl ResultTally {
     }
 }
 
-/// The scorecard cell: how many rules of the area were checked, how many of those are clean and
-/// how many were not checked in full or had nothing to check. A zero is left out, so an area
-/// that was checked in full reads "4 checked · 4 clean".
-pub(crate) fn scorecard_rules_line(checked: usize, clean: usize, tally: ResultTally) -> String {
-    let mut line = format!("{checked} checked · {clean} clean");
-    if tally.with_gap > 0 {
-        line.push_str(&format!(" · {} not fully checked", tally.with_gap));
+/// The problems of every area together: more than the scorecard's total when a problem stands in
+/// several areas.
+pub(crate) fn problems_of_all_areas(rows: &[super::CategoryRowJson]) -> usize {
+    rows.iter()
+        .map(|r| r.critical + r.high + r.medium + r.low)
+        .sum()
+}
+
+/// The scorecard cell: every rule of the area once, by what came of it, so the parts add up to the
+/// number in front: "14 rules: 4 clean, 4 with something reported, 6 with nothing to check". A zero
+/// is left out. `gaps_in_checked` are the rules not checked in full that are among `checked`
+/// because they reported something: they stand in brackets behind those. `not_clean` are the rules
+/// among `checked` that reported nothing and are not counted as clean, as Rules checked says.
+pub(crate) fn scorecard_rules_line(
+    checked: usize,
+    clean: usize,
+    not_clean: usize,
+    gaps_in_checked: usize,
+    tally: ResultTally,
+) -> String {
+    let reported = checked.saturating_sub(clean + not_clean);
+    let gaps_in_checked = gaps_in_checked.min(reported).min(tally.with_gap);
+    let gaps_beside = tally.with_gap - gaps_in_checked;
+    let mut parts = Vec::new();
+    let mut part = |n: usize, what: &str| {
+        if n > 0 {
+            parts.push(format!("{n} {what}"));
+        }
+    };
+    part(clean, "clean");
+    if gaps_in_checked > 0 {
+        part(
+            reported,
+            &format!("with something reported ({gaps_in_checked} not fully checked)"),
+        );
+    } else {
+        part(reported, "with something reported");
     }
-    if tally.nothing_to_check > 0 {
-        line.push_str(&format!(
-            " · {} with nothing to check",
-            tally.nothing_to_check
-        ));
+    part(not_clean, "not counted as clean");
+    part(gaps_beside, "not fully checked");
+    part(tally.nothing_to_check, "with nothing to check");
+    let all = checked + gaps_beside + tally.nothing_to_check;
+    let rules = super::counts_prose::noun(all, "rule", "rules");
+    if parts.is_empty() {
+        rules
+    } else {
+        format!("{rules}: {}", parts.join(", "))
     }
-    line
 }
 
 /// How much work the outcomes took, for the test that holds an export to one pass.

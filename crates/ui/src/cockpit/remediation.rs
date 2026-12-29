@@ -436,7 +436,6 @@ pub(super) fn FindingsSourceSection(
     source: FindingsSourceView,
     retests: Vec<RetestEvidenceView>,
     repo: String,
-    story_id: String,
     /// The project the unit belongs to (`UnitOfWork::project_id`). The rescan runs against it,
     /// not against whichever project is active; a unit that records none falls back to the
     /// active project.
@@ -447,13 +446,22 @@ pub(super) fn FindingsSourceSection(
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let app_folder = use_app_folder_copy();
     let project = use_resource(super::fetch_active_project);
-    let mut busy = use_signal(|| false);
+    // The rescan is an inspection of its project like every other one.
+    let jobs = use_hook(|| try_consume_context::<super::scan::AuditJobs>().unwrap_or_default());
+    let mut over = use_signal(|| Option::<super::scan::AuditJob>::None);
+    let mut pressed = use_signal(|| false);
     // The last press's refusal on a rule library that did not load in full (#816), with its Show.
     let mut refused = use_signal(|| Option::<crate::source_ui::ApiError>::None);
     // The last press's answer when only the rules changed (#1635).
     let mut rules_answer = use_signal(|| Option::<camerata_api_types::rescan::RescanRules>::None);
-    let rescan_label = format!("Rescan changes for {repo}");
-    let retest_count = retests.len();
+    let rescan_label = crate::source_ui::unit_rescan_label(&repo);
+    let active = move || project.read().clone().flatten().map(|p| p.id);
+    let unit_project = project_id;
+    let of_unit = rescan_project_id(unit_project.as_deref(), active());
+    let starting = of_unit.is_some() && jobs.is_starting(of_unit.as_deref());
+    let running = of_unit.as_deref().and_then(|of| jobs.of(Some(of)));
+    let running = running.filter(|job| over.read().as_ref() != Some(job));
+    let runs = running.is_some();
 
     rsx! {
         div { class: "uow-dev-section findings-source-section",
@@ -489,90 +497,100 @@ pub(super) fn FindingsSourceSection(
                 button {
                     class: "btn-run",
                     "data-control": crate::source_ui::CTRL_RESCAN_CHANGES,
-                    disabled: busy(),
-                    onclick: {
-                        let repo = repo;
-                        let story_id = story_id;
-                        let unit_project = project_id;
-                        move |_| {
-                            // A second press before the button is drawn as busy starts nothing.
-                            if busy() {
-                                return;
-                            }
-                            let active = project.read().clone().flatten().map(|p| p.id);
-                            let Some(project_id) = rescan_project_id(unit_project.as_deref(), active) else {
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    "Select a project before rescanning.",
-                                );
-                                return;
-                            };
-                            let (repo, story_id) = (repo.clone(), story_id.clone());
-                            busy.set(true);
-                            refused.set(None);
-                            rules_answer.set(None);
-                            spawn(async move {
-                                // The rescan is an audit job and this task polls it to its verdict
-                                // (up to five minutes): hold the Bombe for all of it.
-                                let _guard = crate::loading::LoadingGuard::new();
-                                match crate::source_ui::rescan_changes(&app_folder(), &project_id, &repo).await {
-                                    Ok(crate::source_ui::RescanStarted::NothingChanged) => {
+                    title: crate::source_ui::RESCAN_HELP,
+                    disabled: pressed() || starting || runs,
+                    onclick: move |_| {
+                        let of_unit = rescan_project_id(unit_project.as_deref(), active());
+                        let Some(project) = of_unit else {
+                            crate::toast::push_toast(
+                                toasts,
+                                crate::toast::ToastKind::Error,
+                                "Select a project before rescanning.",
+                            );
+                            return;
+                        };
+                        // A second press before the button is drawn as busy starts nothing.
+                        if pressed() || jobs.is_starting(Some(&project)) {
+                            return;
+                        }
+                        pressed.set(true);
+                        refused.set(None);
+                        rules_answer.set(None);
+                        let rescan = crate::source_ui::rescan_kept(
+                            Some(jobs),
+                            app_folder(),
+                            project,
+                            repo.clone(),
+                            None,
+                        );
+                        spawn(async move {
+                            // The rescan starts an audit job: hold the Bombe while it starts.
+                            let _guard = crate::loading::LoadingGuard::new();
+                            match rescan.await {
+                                Ok(crate::source_ui::RescanStarted::NothingChanged) => {
+                                    crate::toast::push_toast(
+                                        toasts,
+                                        crate::toast::ToastKind::Info,
+                                        "Nothing has changed since the inspection, so there is nothing to rescan.",
+                                    );
+                                }
+                                Ok(crate::source_ui::RescanStarted::RulesDiffer(rules)) => {
+                                    rules_answer.set(Some(rules));
+                                }
+                                Ok(crate::source_ui::RescanStarted::Job { header, rules, .. }) => {
+                                    crate::toast::push_toast(
+                                        toasts,
+                                        crate::toast::ToastKind::Info,
+                                        format!("{header} started. This unit updates when it finishes."),
+                                    );
+                                    if let Some(rules) = rules {
                                         crate::toast::push_toast(
                                             toasts,
                                             crate::toast::ToastKind::Info,
-                                            "Nothing has changed since the inspection, so there is nothing to rescan.",
-                                        );
-                                    }
-                                    Ok(crate::source_ui::RescanStarted::RulesDiffer(rules)) => {
-                                        rules_answer.set(Some(rules));
-                                    }
-                                    Ok(crate::source_ui::RescanStarted::Job { header, rules, .. }) => {
-                                        crate::toast::push_toast(
-                                            toasts,
-                                            crate::toast::ToastKind::Info,
-                                            format!("{header} started. This unit updates when it finishes."),
-                                        );
-                                        if let Some(rules) = rules {
-                                            crate::toast::push_toast(
-                                                toasts,
-                                                crate::toast::ToastKind::Info,
-                                                rules,
-                                            );
-                                        }
-                                        // The retest runs as a job; poll the unit until its verdict
-                                        // lands. The button is free again after the first look, so
-                                        // a long retest does not hold it.
-                                        for round in 0..60 {
-                                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                                            if round == 0 {
-                                                busy.set(false);
-                                            }
-                                            let seen = super::uow::fetch_uow(&story_id)
-                                                .await
-                                                .map_or(0, |u| u.retests.len());
-                                            if seen > retest_count {
-                                                uow_refresh += 1;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    Err(e) if e.code == crate::source_ui::RULE_LIBRARY_REFUSAL_CODE => {
-                                        refused.set(Some(e));
-                                    }
-                                    Err(e) => {
-                                        crate::toast::push_toast(
-                                            toasts,
-                                            crate::toast::ToastKind::Error,
-                                            e.message,
+                                            rules,
                                         );
                                     }
                                 }
-                                busy.set(false);
-                            });
-                        }
+                                Err(e) if e.code == crate::source_ui::RULE_LIBRARY_REFUSAL_CODE => {
+                                    refused.set(Some(e));
+                                }
+                                Err(e) => {
+                                    crate::toast::push_toast(
+                                        toasts,
+                                        crate::toast::ToastKind::Error,
+                                        e.message,
+                                    );
+                                }
+                            }
+                            pressed.set(false);
+                        });
                     },
                     "{rescan_label}"
+                }
+                if starting {
+                    super::scan::StartingInspection {}
+                }
+                // What it does and its Stop, for as long as it runs.
+                if let Some(job) = running {
+                    super::scan::RunningInspection {
+                        key: "{job.project} {job.id}",
+                        elsewhere: active().is_some_and(|open| open != job.project),
+                        job,
+                        on_over: move |job: super::scan::AuditJob| {
+                            over.set(Some(job.clone()));
+                            // The unit's retest is saved before its job ends.
+                            uow_refresh += 1;
+                            spawn(async move {
+                                if let Some(why) = job.why_no_result().await {
+                                    crate::toast::push_toast(
+                                        toasts,
+                                        crate::toast::ToastKind::Error,
+                                        format!("The rescan has no result: {why}"),
+                                    );
+                                }
+                            });
+                        },
+                    }
                 }
                 if let Some(e) = refused() {
                     super::RuleLibraryRefusalNote {
@@ -914,7 +932,6 @@ mod tests {
                     source,
                     retests,
                     repo: "acme/api".to_string(),
-                    story_id: "uow-1".to_string(),
                     project_id: Some("proj-1".to_string()),
                     uow_refresh,
                 }

@@ -281,11 +281,15 @@ pub(super) fn mentions_unauthenticated_or_full_compromise(text: &str) -> bool {
         .any(|p| contains_phrase_as_word(text, p))
 }
 
-pub(super) fn mentions_authenticated_cross_tenant_read(text: &str) -> bool {
+/// Whether the lowercased text speaks of one account reaching the data of another.
+pub(crate) fn says_across_accounts(text: &str) -> bool {
     CROSS_TENANT_PHRASES
         .iter()
         .any(|p| contains_phrase_as_word(text, p))
-        && READ_VERBS.iter().any(|v| contains_phrase_as_word(text, v))
+}
+
+pub(super) fn mentions_authenticated_cross_tenant_read(text: &str) -> bool {
+    says_across_accounts(text) && READ_VERBS.iter().any(|v| contains_phrase_as_word(text, v))
 }
 
 pub(super) fn mentions_escalating_data_class(text: &str) -> bool {
@@ -332,7 +336,7 @@ pub(super) fn is_access_control_or_injection_class(f: &Finding) -> bool {
 /// what it found. A row of a convention rule (structured errors, layering, middleware order) that
 /// says "an unauthenticated caller gets a 401" is describing its own context, and the word must
 /// not raise it to Critical.
-pub(super) fn floor_may_apply(f: &Finding) -> bool {
+pub(crate) fn floor_may_apply(f: &Finding) -> bool {
     finding_class(f) == FindingClass::Security || crate::rule_fit::names_no_library_rule(&f.rule_id)
 }
 
@@ -369,7 +373,7 @@ pub(crate) const OPEN_QUESTION_RULE: &str = "AI-OPEN-QUESTION";
 /// Whether the row only asks or doubts: an open question, or a problem its agent marked as unsure.
 /// Its text says "if" and "whether", so words such as "without a login" in it assert nothing. A
 /// row that took in one that asserts the same thing no longer only asks.
-fn only_asks(f: &Finding) -> bool {
+pub(super) fn only_asks(f: &Finding) -> bool {
     use super::agent_finder::reply::{FINDER_SURE_CAPTURE, FINDER_SURE_TWIN_CAPTURE};
     let unsure = f
         .captures

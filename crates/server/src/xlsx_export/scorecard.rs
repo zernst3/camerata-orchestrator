@@ -29,6 +29,7 @@ fn still_open(disposition: Option<Disposition>) -> bool {
         Some(
             Disposition::Unresolved
             | Disposition::Confirmed
+            | Disposition::AwaitsClient
             | Disposition::TechDebtNow
             | Disposition::TechDebtLater,
         )
@@ -174,7 +175,7 @@ pub(super) fn scorecard_rows(
         // Each selected rule counts by what the ledger says of it. A row under the rule (a
         // convention, or a problem a reviewer moved to another area) keeps it from reading clean
         // here. A report with no ledger has only its findings to go by.
-        let tally = ResultTally::of(of_area.iter().map(|rid| {
+        let result_of = |rid: &&str| {
             let has_row = facts.fired.contains(*rid);
             match outcomes.get(rid).map(|o| (o.result, o.gap)) {
                 Some((RuleResult::Clean, gap)) if has_row => (RuleResult::NotShownClean, gap),
@@ -182,8 +183,8 @@ pub(super) fn scorecard_rows(
                 Some(outcome) => outcome,
                 None => (RuleResult::Clean, false),
             }
-        }))
-        .with_unselected_gaps(
+        };
+        let tally = ResultTally::of(of_area.iter().map(result_of)).with_unselected_gaps(
             unselected
                 .iter()
                 .filter(|(rid, _)| areas.area(rid) == *area)
@@ -194,6 +195,20 @@ pub(super) fn scorecard_rows(
         // rule only.
         let others = facts.fired.iter().filter(|r| !of_area.contains(r.as_str()));
         let checked = tally.checked + others.count();
+        let gaps_in_checked = of_area
+            .iter()
+            .map(result_of)
+            .filter(|(result, gap)| *gap && result.checked())
+            .count()
+            + unselected
+                .iter()
+                .filter(|(rid, _)| areas.area(rid) == *area && facts.fired.contains(*rid))
+                .count();
+        let not_clean = of_area
+            .iter()
+            .filter(|rid| !facts.fired.contains(**rid))
+            .filter(|rid| matches!(result_of(rid), (RuleResult::NotShownClean, false)))
+            .count();
         let left_out = *area == dependency_area && !dependency_claim::fully_checked(report);
         let [critical, high, medium, low] = facts.problems;
         out.push(CategoryRowJson {
@@ -207,7 +222,13 @@ pub(super) fn scorecard_rows(
             clean_rules: tally.clean,
             rules_with_gap: tally.with_gap,
             rules_nothing_to_check: tally.nothing_to_check,
-            rules_line: scorecard_rules_line(checked, tally.clean, tally),
+            rules_line: scorecard_rules_line(
+                checked,
+                tally.clean,
+                not_clean,
+                gaps_in_checked,
+                tally,
+            ),
         });
     }
     out.sort_by(|a, b| (rank(&a.status), &a.category).cmp(&(rank(&b.status), &b.category)));

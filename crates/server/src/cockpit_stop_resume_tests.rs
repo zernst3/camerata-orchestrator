@@ -35,12 +35,247 @@ const JOINTS_USD: f64 = 0.5;
 #[derive(Clone, Default)]
 pub(crate) struct StandIn {
     seen: Arc<Mutex<Vec<String>>>,
+    /// The ways it counts: a rule, one of its options and the text of a line that follows it.
+    ways: Vec<(&'static str, &'static str, &'static str)>,
+    /// The problem it reports on each line with this text, and the rules it cites it to, each with
+    /// whether the rule's own text names the fault.
+    problem: Option<(&'static str, Vec<(&'static str, bool)>)>,
+    /// Whether it lists the calls and the addresses, and answers what the comparison of the two asks.
+    lists_both_ends: bool,
     credit_out_for: Arc<Mutex<Option<String>>>,
 }
 
 impl StandIn {
     pub(crate) fn seen(&self) -> Vec<String> {
         self.seen.lock().unwrap().clone()
+    }
+
+    /// The piece of `folder` fails as a call does once the credit is used up, or none does.
+    pub(crate) fn credit_out_for(&self, folder: Option<&str>) {
+        *self.credit_out_for.lock().unwrap() = folder.map(str::to_string);
+    }
+
+    /// A stand-in that also counts, for `rule`, the lines that follow each option.
+    pub(crate) fn counting(rule: &'static str, ways: &[(&'static str, &'static str)]) -> Self {
+        let ways = ways.iter().map(|(option, line)| (rule, *option, *line));
+        Self {
+            ways: ways.collect(),
+            ..Self::default()
+        }
+    }
+
+    /// And, for another `rule`, the lines that follow each of its options.
+    pub(crate) fn and_counting(
+        mut self,
+        rule: &'static str,
+        ways: &[(&'static str, &'static str)],
+    ) -> Self {
+        let ways = ways.iter().map(|(option, line)| (rule, *option, *line));
+        self.ways.extend(ways);
+        self
+    }
+
+    /// And that reports a critical problem on each line with the text `line`, under each of `rules`:
+    /// the rule, and whether its own text names the fault.
+    pub(crate) fn and_reporting(
+        mut self,
+        line: &'static str,
+        rules: &[(&'static str, bool)],
+    ) -> Self {
+        self.problem = Some((line, rules.to_vec()));
+        self
+    }
+
+    /// And that lists each `api.post("/address")` as a call of the app and each
+    /// `app.post("/address")` as an address of its server. A call goes to the app's own server or, with
+    /// `API_URL` on its line, to the one that this setting names. The names in `({ due })` are what the
+    /// call reads and what the server gives. The address of `api.post(address())` is not shown. A call with
+    /// `.then(give)` gives the whole answer on, so not all names that the app reads are shown.
+    pub(crate) fn and_listing_both_ends(mut self) -> Self {
+        self.lists_both_ends = true;
+        self
+    }
+
+    /// The entries of the lists in the files of the room, and whether each is a call.
+    fn both_ends(room: &Room) -> Vec<(bool, serde_json::Value)> {
+        let mut found = Vec::new();
+        for (path, lines) in room.piece_line_counts() {
+            let text = room.read(&path, 1, lines).map(|r| r.text);
+            for (i, line) in text.unwrap_or_default().lines().enumerate() {
+                // An address that stands in another file.
+                let line = line.replace("(paths.remind", "(\"/api/orders/remind\"");
+                let line = line.replace("(address(", "(\"/\"");
+                for (object, is_call) in [("api.", true), ("app.", false)] {
+                    let Some((_, said)) = line.split_once(object) else {
+                        continue;
+                    };
+                    let Some((method, said)) = said.split_once("(\"/") else {
+                        continue;
+                    };
+                    let address = match said.split('"').next().unwrap_or_default() {
+                        "" => serde_json::json!({"not_shown": "a helper makes it"}),
+                        address => serde_json::json!(format!("/{address}")),
+                    };
+                    let names = said
+                        .split_once("({ ")
+                        .and_then(|(_, n)| n.split_once(" })"));
+                    let names: Vec<_> = names.map_or(vec![], |(n, _)| n.split(", ").collect());
+                    let none = serde_json::json!({"names": [], "all": true});
+                    let all = !line.contains(".then(give)");
+                    let names = serde_json::json!({"names": names, "all": all});
+                    let base = match line.contains("API_URL") {
+                        true => serde_json::json!({"setting": "API_URL"}),
+                        false => serde_json::json!("same_origin"),
+                    };
+                    let mut entry = serde_json::json!({
+                        "method": method.to_uppercase(), "address": address,
+                        "path": path, "line": i + 1, "end_line": i + 1,
+                    });
+                    let more = match is_call {
+                        true => serde_json::json!({
+                            "kind": "call", "base": base, "sends": none, "reads": names,
+                        }),
+                        false => serde_json::json!({
+                            "kind": "route", "on": "server", "needs": none, "gives": names,
+                        }),
+                    };
+                    let more = more.as_object().unwrap().clone();
+                    entry.as_object_mut().unwrap().extend(more);
+                    found.push((is_call, entry));
+                }
+            }
+        }
+        found
+    }
+
+    /// The line that reads one of the `names` from an order: `order.due`.
+    fn read_at(room: &Room, names: &[serde_json::Value]) -> Option<serde_json::Value> {
+        let mut names = names.iter().filter_map(|n| n.as_str());
+        names.find_map(|name| {
+            let read = format!("order.{name}");
+            room.piece_line_counts()
+                .into_iter()
+                .find_map(|(path, lines)| {
+                    let text = room.read(&path, 1, lines).ok()?.text;
+                    let at = text.lines().position(|line| line.contains(&read))?;
+                    Some(serde_json::json!({"path": path, "line": at + 1}))
+                })
+        })
+    }
+
+    /// The second look at each call that no address answers, or that reads a name the server does not
+    /// give.
+    fn second_look(room: &Room) -> Vec<ScriptStep> {
+        let (calls, routes): (Vec<_>, Vec<_>) =
+            Self::both_ends(room).into_iter().partition(|(is, _)| *is);
+        let names = |list: &serde_json::Value| list["names"].as_array().unwrap().clone();
+        let lacks = |call: &serde_json::Value, route: &serde_json::Value| {
+            let given = names(&route["gives"]);
+            names(&call["reads"]).iter().any(|n| !given.contains(n))
+        };
+        let differs = |call: &serde_json::Value| {
+            let is_same = |r: &serde_json::Value| {
+                (&r["method"], &r["address"]) == (&call["method"], &call["address"])
+            };
+            let there: Vec<_> = routes.iter().filter(|(_, r)| is_same(r)).collect();
+            match there.is_empty() {
+                true => Some(routes[0].1.clone()),
+                false => there
+                    .iter()
+                    .find(|(_, r)| lacks(call, r))
+                    .map(|(_, r)| r.clone()),
+            }
+        };
+        let found = calls.iter();
+        let found: Vec<_> = found
+            .filter(|(_, call)| call["address"].is_string())
+            .filter_map(|(_, call)| Some((call, differs(call)?)))
+            .collect();
+        assert!(!found.is_empty(), "a call that does not fit");
+        let answers: Vec<_> = (1..)
+            .zip(&found)
+            .map(|(n, (call, server))| {
+                let given = names(&server["gives"]);
+                let mut lacking = names(&call["reads"]);
+                lacking.retain(|n| !given.contains(n));
+                serde_json::json!({
+                    "n": n, "call": {
+                        "method": call["method"], "address": call["address"],
+                        "reads": call["reads"], "read_at": Self::read_at(room, &lacking),
+                    },
+                    "server": server, "answer": "differ", "why": "the server does not have it",
+                    "severity": "medium",
+                })
+            })
+            .collect();
+        let mut steps = vec![ScriptStep::Read {
+            path: crate::two_ends::sheet::SHEET_PATH.to_string(),
+            first_line: 1,
+            count: 1_000,
+        }];
+        steps.extend(found.iter().map(|(call, _)| {
+            let word = call["address"].as_str().unwrap().rsplit('/').next();
+            ScriptStep::Grep(word.unwrap().to_string())
+        }));
+        steps.push(ScriptStep::Write {
+            path: "_camerata/out/answers-1.json".to_string(),
+            text: serde_json::Value::Array(answers).to_string(),
+        });
+        steps
+    }
+
+    /// The problems of the room's files, and what they are cited to.
+    fn problems_seen(&self, room: &Room) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+        let (mut problems, mut citations) = (Vec::new(), Vec::new());
+        let Some((needle, rules)) = &self.problem else {
+            return (problems, citations);
+        };
+        for (path, lines) in room.piece_line_counts() {
+            let text = room.read(&path, 1, lines).map(|r| r.text);
+            for (i, line) in text.unwrap_or_default().lines().enumerate() {
+                let Some(at) = line.find(needle) else {
+                    continue;
+                };
+                let n = problems.len() + 1;
+                problems.push(serde_json::json!({
+                    "n": n, "path": path, "line": i + 1, "end_line": i + 1,
+                    "severity": "critical", "title": "The fault the rule names",
+                    "code": &line[at..], "what": "This line does what the rule warns of.",
+                    "why": "It harms the people who use the app.", "fix": "Take the line out.",
+                    "sure": "yes", "effort": "low", "label": "a named fault",
+                }));
+                for (rule, is_named) in rules {
+                    citations.push(serde_json::json!({
+                        "n": n, "rule": rule, "severity": "critical", "named_fault": is_named,
+                    }));
+                }
+            }
+        }
+        (problems, citations)
+    }
+
+    /// The options of `rule` that lines of the room's files follow, with every such line.
+    fn options_seen(&self, room: &Room, rule: &str) -> Vec<serde_json::Value> {
+        let lines_with = |needle: &str| -> Vec<serde_json::Value> {
+            let mut places = Vec::new();
+            for (path, lines) in room.piece_line_counts() {
+                let text = room.read(&path, 1, lines).map(|r| r.text);
+                for (i, line) in text.unwrap_or_default().lines().enumerate() {
+                    if line.contains(needle) {
+                        places.push(serde_json::json!({"path": path, "line": i + 1}));
+                    }
+                }
+            }
+            places
+        };
+        let of_the_rule = self.ways.iter().filter(|(id, _, _)| *id == rule);
+        of_the_rule
+            .map(|(_, option, needle)| (option, lines_with(needle)))
+            .filter(|(_, places)| !places.is_empty())
+            .map(|(option, places)| {
+                serde_json::json!({"id": option, "count": places.len(), "places": places})
+            })
+            .collect()
     }
 
     fn key(room: &Room) -> String {
@@ -68,11 +303,15 @@ impl StandIn {
             .collect()
     }
 
-    fn script(room: &Room) -> (Vec<ScriptStep>, f64) {
+    fn script(&self, room: &Room) -> (Vec<ScriptStep>, f64) {
         let out = |file: &str, text: String| ScriptStep::Write {
             path: format!("_camerata/out/{file}"),
             text,
         };
+        let asked = crate::two_ends::sheet::SHEET_PATH;
+        if room.extra_files().iter().any(|path| *path == asked) {
+            return (Self::second_look(room), JOINTS_USD);
+        }
         if !room.extra_files().is_empty() {
             return (
                 vec![
@@ -95,24 +334,40 @@ impl StandIn {
             }
         }
         let place = room.piece_files().first().cloned().unwrap_or_default();
+        let (problems, citations) = self.problems_seen(room);
         let answers: Vec<serde_json::Value> = Self::checklist_rules(room)
             .iter()
             .map(|id| {
+                let of_the_rule = citations.iter().filter(|c| c["rule"] == id.as_str());
+                let numbers: Vec<_> = of_the_rule.map(|c| c["n"].clone()).collect();
+                let options = self.options_seen(room, id);
+                if !numbers.is_empty() {
+                    return serde_json::json!({
+                        "rule": id, "answer": "problems", "problems": numbers, "options": options,
+                    });
+                }
                 serde_json::json!({
-                    "rule": id, "answer": "clean", "places": [{"path": place, "line": 1}]
+                    "rule": id, "answer": "clean", "places": [{"path": place, "line": 1}],
+                    "options": options,
                 })
             })
             .collect();
-        steps.push(out("problems-1.json", "[]".to_string()));
+        let problems = serde_json::Value::Array(problems);
+        steps.push(out("problems-1.json", problems.to_string()));
         steps.push(out(
             "checklist.json",
-            serde_json::json!({"citations": [], "answers": answers}).to_string(),
+            serde_json::json!({"citations": citations, "answers": answers}).to_string(),
         ));
         steps.push(out(
             "card.md",
             "Entry points: none. It trusts its callers.".to_string(),
         ));
         steps.push(out("unread.json", "[]".to_string()));
+        if self.lists_both_ends {
+            let lists = Self::both_ends(room).into_iter().map(|(_, entry)| entry);
+            let lists = serde_json::Value::Array(lists.collect());
+            steps.push(out("app-server-1.json", lists.to_string()));
+        }
         (steps, PIECE_USD)
     }
 }
@@ -130,7 +385,7 @@ impl PieceAgent for StandIn {
         if self.credit_out_for.lock().unwrap().as_deref() == Some(key.as_str()) {
             anyhow::bail!("{CREDIT}");
         }
-        let (steps, cost) = Self::script(room);
+        let (steps, cost) = self.script(room);
         ScriptedAgent::new(steps)
             .with_usage(TurnUsage {
                 input_tokens: 1_000,
@@ -289,7 +544,7 @@ impl Rig {
     }
 
     /// Start an inspection from the app, as the scan button does; the job's final state.
-    async fn start(&self, max_cost_usd: Option<f64>) -> crate::jobs::JobState {
+    pub(crate) async fn start(&self, max_cost_usd: Option<f64>) -> crate::jobs::JobState {
         let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
             self.agent(),
             start_audit_job(
@@ -339,7 +594,7 @@ impl Rig {
         body_json(resp).await
     }
 
-    fn last_scan(&self) -> crate::onboard::ScanReport {
+    pub(crate) fn last_scan(&self) -> crate::onboard::ScanReport {
         self.state
             .get_last_scan(&self.project_id)
             .expect("the inspection is the project's last scan")

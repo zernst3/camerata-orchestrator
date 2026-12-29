@@ -8,6 +8,7 @@
 
 use camerata_api_types::project::{ProjectBackend, ProjectFinder};
 use camerata_ui_core::help::inspection as help_text;
+use camerata_ui_core::scan::actual_cost::{actual_cost_note, RunCalls, RunTokens};
 use camerata_ui_core::scan::inspection_run::{
     full_inspection, ChecksToRun, AGENT_FULL_INSPECTION_LINE, RUN_MODES, RUN_MODE_INLINE_LINE,
 };
@@ -16,7 +17,7 @@ use dioxus::prelude::*;
 use crate::cockpit::help::HelpButton;
 use crate::cockpit::{ProjectView, ScanReportView};
 
-use super::{AuditModelsResp, RepoSizeView, ResumePlanView};
+use super::{ActualUsageView, AuditModelsResp, RepoSizeView, ResumePlanView};
 
 /// The open project as the Inspection settings last left it, so the run block and the estimate
 /// follow a change of finder or backend without a remount. `None` until a setting changes: the
@@ -163,13 +164,12 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
                 "data-tour": camerata_ui_core::walkthrough::target::SPEND_LIMIT,
                 label { class: "audit-model-label", r#for: SPEND_LIMIT_ID, "Spend limit (USD)" }
                 div { class: "audit-run-control",
-                    input {
+                    crate::own_text_field::OwnTextField {
                         id: SPEND_LIMIT_ID,
-                        r#type: "text",
                         placeholder: "no limit",
-                        value: "{props.spend_limit}",
+                        text: props.spend_limit.clone(),
                         disabled: props.busy,
-                        oninput: move |e| on_spend.call(e.value()),
+                        on_text: on_spend,
                     }
                     HelpButton { topic: help_text::spend_limit_topic() }
                 }
@@ -256,6 +256,7 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
                         }
                     }
                     p { class: "audit-cost-basis", "{basis_line}" }
+                    CanCostMore { backend: finder_backend.1 }
                 },
                 EstimateBlock::Agent { text, finder_backend } => rsx! {
                     div { class: "audit-cost-main",
@@ -278,6 +279,7 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
                         p { class: "audit-cost-note", "{text.extra}" }
                     }
                     p { class: "audit-cost-basis", "{text.basis}" }
+                    CanCostMore { backend: finder_backend.1 }
                 },
                 EstimateBlock::Unavailable { sentence, finder_backend } => rsx! {
                     div { class: "audit-cost-main",
@@ -292,6 +294,51 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
                     }
                 },
             }
+        }
+    }
+}
+
+/// The line under the figure of a run on the CLI backend, which can cost more than it.
+#[component]
+fn CanCostMore(backend: ProjectBackend) -> Element {
+    let line = camerata_ui_core::scan::inspection_run::can_cost_more_line(backend);
+    rsx! {
+        if let Some(line) = line {
+            p { class: "audit-cost-basis", "{line}" }
+        }
+    }
+}
+
+/// What a finished run used, in the place of its estimate.
+#[component]
+pub(in crate::cockpit) fn ActualCost(
+    usage: ActualUsageView,
+    calls: RunCalls,
+    est_was: String,
+) -> Element {
+    let dollars = if !usage.cost_complete {
+        "n/a".to_string()
+    } else if usage.cost_usd < 0.01 {
+        "<$0.01".to_string()
+    } else {
+        format!("${:.2}", usage.cost_usd)
+    };
+    let tokens = camerata_ui_core::scan::human_tokens(usage.input_tokens + usage.output_tokens);
+    let used = RunTokens {
+        input: usage.input_tokens,
+        output: usage.output_tokens,
+        cache_written: usage.cache_creation_input_tokens,
+        cache_read: usage.cache_read_input_tokens,
+    };
+    let note = actual_cost_note(used, usage.cost_complete, calls);
+    rsx! {
+        div { class: "audit-cost",
+            div { class: "audit-cost-main",
+                span { class: "audit-cost-label", "Actual cost" }
+                span { class: "audit-cost-val", "{dollars}" }
+                span { class: "audit-cost-meta", "{tokens} tokens \u{b7} {usage.calls} calls \u{b7} est. was {est_was}" }
+            }
+            p { class: "audit-cost-note", "{note}" }
         }
     }
 }
@@ -583,7 +630,7 @@ impl ScreenModels {
 }
 
 /// The Engine finder's estimate: the one run estimate the command line's pre-flight prints from
-/// (`camerata_ui_core::scan::cockpit_run_estimate`), over the inputs the screen has. The models
+/// (`camerata_ui_core::scan::estimate_run_cost_by_repo`), over the inputs the screen has. The models
 /// priced are the project's own (Inspection settings), the ones the run will use.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::cockpit) fn engine_estimate_block(
@@ -599,7 +646,7 @@ pub(in crate::cockpit) fn engine_estimate_block(
     deep_on: bool,
 ) -> EstimateShown {
     use camerata_ui_core::scan::{
-        cockpit_run_estimate, estimate_mode, repo_estimate_line, unknown_rules_repo_line,
+        estimate_mode, estimate_run_cost_by_repo, repo_estimate_line, unknown_rules_repo_line,
         unreadable_repo_line, RunFlags, RunRepoInput,
     };
     // The run reads each stage's effort from the project's limits and refuses to start when one
@@ -642,7 +689,7 @@ pub(in crate::cockpit) fn engine_estimate_block(
         efforts: camerata_ui_core::scan::RunEfforts::of(&efforts),
     };
     let run_estimate =
-        |inputs: &[RunRepoInput]| cockpit_run_estimate(inputs, &est_mode, &run_models, flags);
+        |inputs: &[RunRepoInput]| estimate_run_cost_by_repo(inputs, &est_mode, &run_models, flags);
     // Several repos: one estimate per repo, summed (each repo is chunked and calibrated on its
     // own). One repo, or sizes not back yet: the one-stream estimate.
     let all_sizes: Option<Vec<RepoSizeView>> = sizes.clone().flatten();

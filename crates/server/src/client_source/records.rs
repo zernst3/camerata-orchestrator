@@ -208,6 +208,9 @@ pub const RESIDUAL_BACKUPS: &str =
 /// Residual sentence: finding excerpts are kept (always present).
 pub const RESIDUAL_EXCERPTS: &str =
     "Code excerpts inside the inspection findings are kept as part of the delivered report.";
+/// Residual sentence: always present. The counted places of a rule's ways hold their line of code.
+pub const RESIDUAL_WAYS: &str = "The saved inspection also keeps the lines of code that it lists \
+     for each way of a rule.";
 /// Residual sentence: present when model sessions were recorded.
 pub const RESIDUAL_MODEL_SESSIONS: &str = "This repository was inspected on the Cli backend; \
 Claude Code session files recorded by Camerata were removed, any session not recorded by \
@@ -532,8 +535,10 @@ impl DeletionRecord {
             format_bytes(self.total_bytes)
         ));
         out.push_str(&format!(
-            "{}code excerpts inside the inspection findings (part of the delivered report)\n",
-            label("Kept")
+            "{}code excerpts inside the inspection findings (part of the delivered report)\n\
+             {}the lines of code listed for each way of a rule in the saved inspection\n",
+            label("Kept"),
+            label("")
         ));
         out.push_str(&format!("{}{}\n", label("Method"), self.method));
         for residual in &self.residuals {
@@ -645,7 +650,9 @@ mod tests {
             total_files: 2315,
             total_bytes: 148_212_100,
             method: METHOD_SENTENCE.to_string(),
-            residuals: vec![RESIDUAL_BACKUPS.to_string(), RESIDUAL_EXCERPTS.to_string()],
+            residuals: [RESIDUAL_BACKUPS, RESIDUAL_EXCERPTS, RESIDUAL_WAYS]
+                .map(String::from)
+                .to_vec(),
             camerata_version: "0.4.0".to_string(),
             machine: "MacBook-Pro.local".to_string(),
             later_attempts: Vec::new(),
@@ -683,9 +690,11 @@ Removed
   model session file  /claude/projects/-work/9d1c.jsonl  (-) [already absent]
 Total             2,315 files, 148.2 MB
 Kept              code excerpts inside the inspection findings (part of the delivered report)
+                  the lines of code listed for each way of a rule in the saved inspection
 Method            Ordinary file removal (std::fs::remove_dir_all) on a FileVault-encrypted APFS volume. Not a forensic wipe; no overwrite pass.
 Note              Backups made by the operator's own tools (Time Machine or similar) are outside this record.
 Note              Code excerpts inside the inspection findings are kept as part of the delivered report.
+Note              The saved inspection also keeps the lines of code that it lists for each way of a rule.
 Camerata          0.4.0
 ";
         assert_eq!(got, want);

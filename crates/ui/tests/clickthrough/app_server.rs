@@ -413,7 +413,11 @@ impl Drop for GateHold {
 pub struct ScreenRequests {
     /// Holds every read of a project's saved decisions while a test acts on the screen.
     pub decisions_gate: Arc<FinderGate>,
+    /// Holds every pre-flight, as one that takes minutes, while a test acts on the screen.
+    pub plan_gate: Arc<FinderGate>,
     starts: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    /// How many pre-flights were answered.
+    plans_answered: Arc<AtomicUsize>,
     forbidden: Arc<Mutex<Vec<String>>>,
 }
 
@@ -425,6 +429,22 @@ impl ScreenRequests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// The spend limit of every request to `path`, oldest first: `None` for no limit.
+    pub fn limits_sent_to(&self, path: &str) -> Vec<Option<f64>> {
+        self.starts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(p, _)| p == path)
+            .map(|(_, body)| body["max_cost_usd"].as_f64())
+            .collect()
+    }
+
+    /// How many pre-flights the server has answered.
+    pub fn plans_answered(&self) -> usize {
+        self.plans_answered.load(Ordering::SeqCst)
     }
 
     /// The rule ids of every request to `path`, oldest first, each sorted.
@@ -489,9 +509,16 @@ async fn watch_the_screen(
         seen.starts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((path, json));
+            .push((path.clone(), json));
     }
-    next.run(Request::from_parts(head, body.into())).await
+    if path == "/api/onboard/plan" {
+        seen.plan_gate.pass().await;
+    }
+    let answer = next.run(Request::from_parts(head, body.into())).await;
+    if path == "/api/onboard/plan" {
+        seen.plans_answered.fetch_add(1, Ordering::SeqCst);
+    }
+    answer
 }
 
 /// The finder's transport, behind the gate: each call waits for the gate, then is the

@@ -677,7 +677,8 @@ async fn confirmed_by_client_is_false_until_the_client_ack_route_is_called() {
         after.contains("Accepted risk: defense in depth only"),
         "{after}"
     );
-    assert!(!after.contains("Needs client confirmation"), "{after}");
+    // The bare words are the heading the package's texts are printed under.
+    assert!(!after.contains("Needs client confirmation ("), "{after}");
 }
 
 /// No Engine Check evidence: the hold list of these tests is the decisions' and the rows' alone.

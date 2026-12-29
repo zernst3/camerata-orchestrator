@@ -293,7 +293,7 @@ async fn every_rendered_page_carries_the_confidentiality_line() {
     }
     assert!(
         squash(&pages[0]).contains(&squash(
-            "This report is confidential and was prepared for Example Client Ltd only."
+            "This report is confidential and was prepared for Example Client Ltd. Example Client Ltd may share it as it sees fit."
         )),
         "the first page lacks the handling note: {:?}",
         pages[0]

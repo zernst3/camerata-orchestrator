@@ -8,6 +8,13 @@
 
 use serde::{Deserialize, Serialize};
 
+/// What ends the model of a call that ran through the Claude CLI, in the calls per model a stage
+/// saves: that backend says which model was asked for, not which one answered.
+pub const CLI_MODEL_MARK: &str = " (requested)";
+
+/// The mode a Message Batches row is counted under, in the calls per mode a stage saves.
+pub const MODE_BATCH: &str = "batch";
+
 /// Where one submitted Message Batch stands, as far as the run recorded it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

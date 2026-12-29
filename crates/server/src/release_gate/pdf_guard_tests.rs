@@ -123,7 +123,12 @@ fn every_typst_compile_in_report_export_asks_for_the_proof() {
     // so a compile there that took no proof could be called with none (round 1, must fix 2).
     // Each function on the compile path asks for one instead.
     let export = production_part(include_str!("../report_export.rs"));
-    for name in ["compile_pdf_from_data", "run_typst", "run_typst_within"] {
+    for name in [
+        "compile_pdf_from_data",
+        "compile_after_fixes_pdf",
+        "run_typst",
+        "run_typst_within",
+    ] {
         assert!(
             parameters(export, name).contains("&ReleaseAssembly"),
             "{name} must ask for the release proof"
@@ -211,7 +216,8 @@ fn inside_the_release_module_only_the_assembly_compiles_the_pdf() {
         "a release submodule compiles the PDF or builds the proof: {outside:?}"
     );
     // In `release_gate.rs`: the field's definition, the `cfg(test)` constructor, the test-build
-    // wrapper's proof and the assembly's proof name the field, and the wrapper and the assembly
+    // wrapper's proof, the proof for the report of the inspection after the fixes (which takes a
+    // page only that report's own gate can make) and the assembly's proof name the field, and the wrapper and the assembly
     // are the two compiles (the order inside the assembly is pinned by
     // `the_assembly_checks_and_holds_before_it_compiles`). A further way to build the proof names
     // the field again.
@@ -223,8 +229,14 @@ fn inside_the_release_module_only_the_assembly_compiles_the_pdf() {
     );
     assert_eq!(
         code_sites("release_gate.rs", gate, &["_sealed"]).len(),
-        4,
-        "the field, the test constructor, the test wrapper and the assembly name it, nothing else"
+        5,
+        "the field, the test constructor, the test wrapper, the report after the fixes and the \
+         assembly name it, nothing else"
+    );
+    assert_eq!(
+        production_call_sites("compile_after_fixes").len(),
+        1,
+        "only the gate of the inspection after the fixes compiles its report"
     );
 }
 

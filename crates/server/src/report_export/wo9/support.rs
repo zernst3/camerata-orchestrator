@@ -55,6 +55,18 @@ pub fn with_major_and_unsure_decided(sealed: &SealedReport, records: &[Decision]
     all
 }
 
+/// An accepted risk: ignored by the reviewer and confirmed by the client.
+pub fn accepted(id: &str, key: &str, reason: &str) -> Decision {
+    Decision {
+        confirmed_by_client: Some(camerata_api_types::decisions::ClientAck {
+            by: "cto@acme.test".to_string(),
+            at: String::new(),
+            note: String::new(),
+        }),
+        ..decision(id, key, DecisionState::Ignored, reason)
+    }
+}
+
 pub fn decision(id: &str, key: &str, state: DecisionState, reason: &str) -> Decision {
     Decision {
         ruling_scope: None,

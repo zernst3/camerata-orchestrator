@@ -52,6 +52,18 @@ pub(crate) fn released_with(
     corpus: Option<&camerata_rules::RuleSet>,
     decisions: &HashMap<String, DispositionWire>,
 ) -> ClientPackage {
+    let (_, zip) = released_zip(report, corpus, decisions);
+    ClientPackage {
+        files: crate::release_gate::read_zip_entries(&zip.bytes).expect("the zip reads"),
+    }
+}
+
+/// [`released_with`], as the reviewed report and the released zip itself.
+pub(crate) fn released_zip(
+    report: ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    decisions: &HashMap<String, DispositionWire>,
+) -> (ReviewedReport, crate::release_gate::ReleasedZip) {
     let sealed = report.seal();
     let reviewed = ReviewedReport::unreviewed(&sealed, decisions);
     let options = ReportOptions {
@@ -73,9 +85,7 @@ pub(crate) fn released_with(
         Ok(zip) => zip,
         Err(why) => panic!("the release gate refused the package: {why}"),
     };
-    ClientPackage {
-        files: crate::release_gate::read_zip_entries(&zip.bytes).expect("the zip reads"),
-    }
+    (reviewed, zip)
 }
 
 /// A finding of `rule` in `repo`.

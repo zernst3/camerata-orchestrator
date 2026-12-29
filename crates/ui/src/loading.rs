@@ -486,15 +486,18 @@ mod tests {
     fn the_source_screen_rescan_holds_the_bombe() {
         assert!(spawn_body_starts_with_guard(
             include_str!("source_ui.rs"),
-            "rescan_changes_with(&folder, &pid, &rp, read_importers).await"
+            "rescan_kept(jobs, app_folder(), pid, rp, read_importers).await"
         ));
     }
 
     #[test]
-    fn the_remediation_unit_rescan_holds_the_bombe_through_its_poll() {
+    fn the_remediation_unit_rescan_holds_the_bombe_while_it_starts_and_runs() {
         assert!(spawn_body_starts_with_guard(
             include_str!("cockpit/remediation.rs"),
-            "match crate::source_ui::rescan_changes(&app_folder(), &project_id, &repo).await"
+            "match rescan.await"
         ));
+        let running = include_str!("cockpit/scan/running_inspection.rs");
+        let follows = running.find("match job.poll().await").expect("the poll");
+        assert!(running[..follows].contains("LoadingGuard::new()"));
     }
 }

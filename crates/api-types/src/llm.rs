@@ -42,7 +42,8 @@ pub struct LlmResponse {
     #[serde(default)]
     pub or_cache_discount: Option<f64>,
     /// True when the model stopped because it reached the request's `max_tokens` (the API's
-    /// `stop_reason == "max_tokens"`), so `text` ends mid-output. The one case where repeating
+    /// `stop_reason == "max_tokens"`) or the end of its context window
+    /// (`model_context_window_exceeded`), so `text` ends mid-output. In the first case repeating
     /// the request with a higher cap can recover output that was cut off. `false` when the
     /// backend gives no stop reason (the CLI path), which means "not known to be truncated".
     #[serde(default)]

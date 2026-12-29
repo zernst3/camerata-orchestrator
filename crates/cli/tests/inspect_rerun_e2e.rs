@@ -575,7 +575,9 @@ fn a_saved_run_with_a_bookkeeping_defect_passes_on_a_newer_build_with_zero_model
                             standard += 1;
                         }
                     }
-                    walk.extend(m.values());
+                    // The ledger keeps the AI review's rows that a check's row took in, as they
+                    // were before the fix stage, for the next rescan. Nothing ships them.
+                    walk.extend(m.iter().filter(|(k, _)| *k != "joined").map(|(_, v)| v));
                 }
                 Value::Array(a) => walk.extend(a.iter()),
                 _ => {}
@@ -1426,6 +1428,7 @@ fn the_recheck_code_names_no_provisioning_or_tool_run() {
             "provision_run_tools",
             "provision_tool_set",
             "merge_scan_preview",
+            "tool_phase",
             "run_scan_tools",
             "run_dep_audit",
             "pinned_tools",

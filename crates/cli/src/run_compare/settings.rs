@@ -11,7 +11,8 @@
 //! - refused before when it differs (`check`): `repos`, `status`, `plan`
 //! - not compared, the same is compared from the report: `rules_fingerprint`, `ai_scan_key`
 //! - not compared, it names the run or the place it is kept: `schema`, `run_id`, `created_at`,
-//!   `updated_at`, `project_id`, `project_key`, `restarted_from`, `inspection_started_at`,
+//!   `updated_at`, `project_id`, `project_key`, `restarted_from`, `rescan`, `earlier`,
+//!   `inspection_started_at`,
 //!   `segments`, `nonce_seed`
 //! - not compared, `pin` names the build: `engine_version`
 //! - not compared, a result or what was done with it: `attempt`, `incomplete_reasons`, `notes`,
@@ -70,7 +71,7 @@
 //!   `fix_merge`, `place_merge`, `conventions`, `group_review`, `stage_telemetry`,
 //!   `audited_dependency_files`, `left_out_for_time`, `client_suppressions_found`, `client_suppression_totals`,
 //!   `client_suppression_places`, `preview_tools_ran`, `rule_scopes`, `runner_notes`,
-//!   `finder_coverage`, `finder_rule_index`, `duplicate_checks`, `rule_fit`
+//!   `finder_coverage`, `finder_rule_index`, `duplicate_checks`, `rule_fit`, `joined`
 //!
 //! `ScanReport` in `server/src/onboard.rs`
 //! - compared: `provenance`, `ledger`

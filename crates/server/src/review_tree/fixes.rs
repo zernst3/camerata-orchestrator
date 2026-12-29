@@ -33,6 +33,11 @@
 //! is kept in `split_from`, so a decision recorded on it before the split still reads on each
 //! per-repository Fix ([`ReviewTree::decision_ids_of`]).
 //!
+//! # An open question is a Fix of its own
+//!
+//! A sub-group of open questions takes no part in the merge: it folds into nothing, takes nothing
+//! in and is one Fix for each question ([`super::questions`]).
+//!
 //! Nothing here removes, hides or changes a row. The merge is a ledger entry
 //! ([`FixMergeBlock`]), not a decision record.
 
@@ -40,6 +45,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::questions::{all_questions, fixes_of_questions};
 use super::{is_thrown_out_id, NodeLevel, ReviewTree};
 use crate::onboard::Finding;
 
@@ -288,6 +294,7 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
         }
     }
     let mut candidates: Vec<Candidate> = Vec::new();
+    let mut questions: Vec<FixNode> = Vec::new();
     let mut all_places: HashMap<String, BTreeSet<FixPlace>> = HashMap::new();
     let mut subs: Vec<&str> = tree
         .nodes
@@ -305,6 +312,10 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
         #[cfg(test)]
         super::work_count::tick(super::work_count::Site::TreeAssembly);
         let rows = rows_of.get(id).map(Vec::as_slice).unwrap_or_default();
+        if all_questions(rows) {
+            questions.extend(fixes_of_questions(id, rows));
+            continue;
+        }
         let is_dependency = rows.iter().any(|f| {
             #[cfg(test)]
             super::work_count::tick(super::work_count::Site::TreeAssembly);
@@ -578,6 +589,10 @@ pub fn merge_fixes(tree: &ReviewTree, findings: &[Finding]) -> Vec<FixNode> {
         .collect();
     fixes.sort_by(|a, b| a.members.cmp(&b.members));
     let mut fixes = split_by_repo(fixes, &rows_of);
+    fixes.extend(questions);
+    fixes.sort_by(|a, b| {
+        (&a.members, &a.repo, &a.site_keys).cmp(&(&b.members, &b.repo, &b.site_keys))
+    });
 
     // Fixes that list one place between them and do not contain each other say so, both ways.
     let mut at_place: BTreeMap<&FixPlace, Vec<usize>> = BTreeMap::new();
@@ -820,10 +835,11 @@ impl ReviewTree {
         })
     }
 
-    /// The Fix of a row of `subgroup_id` in `repo`.
-    pub fn fix_of_row(&self, subgroup_id: &str, repo: &str) -> Option<&FixNode> {
+    /// The Fix of the row `site_key` of `subgroup_id` in `repo`.
+    pub fn fix_of_row(&self, subgroup_id: &str, repo: &str, site_key: &str) -> Option<&FixNode> {
         // A split Fix is matched by its repository exactly (a row with no repository is a repository
-        // of its own); a Fix that was never split holds every row of its members.
+        // of its own) and one of questions by its row; a Fix that was never split holds every row of
+        // its members.
         self.fixes
             .iter()
             .filter(|f| {
@@ -838,7 +854,9 @@ impl ReviewTree {
             .find(|f| {
                 #[cfg(test)]
                 super::work_count::tick(super::work_count::Site::TreeAssembly);
-                !f.is_split() || f.repo == repo
+                !f.is_split()
+                    || (f.repo == repo
+                        && (!f.is_of_questions() || f.site_keys.iter().any(|k| k == site_key)))
             })
     }
 
@@ -879,6 +897,12 @@ impl ReviewTree {
         })
     }
 
+    /// Whether the stored Fixes are older than a rule they are drawn by: work them out again
+    /// ([`Self::refresh_fixes`]).
+    pub fn fixes_are_stale(&self) -> bool {
+        self.fixes_span_repos() || self.questions_share_a_fix()
+    }
+
     /// The Fix with this id, or `fix:<id>`.
     pub fn fix(&self, id: &str) -> Option<&FixNode> {
         let bare = id.strip_prefix(FIX_PREFIX).unwrap_or(id);
@@ -904,6 +928,8 @@ pub struct FixIndex {
     /// Each sub-group's Fixes as (repository, Fix id): one entry with no repository unless the
     /// sub-group was split by repository (#612).
     by_subgroup: HashMap<String, Vec<(Option<String>, String)>>,
+    /// The Fix of each open question split from its sub-group, by the question's site key.
+    by_question: HashMap<String, String>,
     fixes: Vec<FixNode>,
 }
 
@@ -929,18 +955,23 @@ impl FixIndex {
                 n.level == NodeLevel::Subgroup && !is_thrown_out_id(&n.id)
             })
             .all(|n| in_a_fix.contains(n.id.as_str()));
-        // A Fix stored before the split by repository (#612) can list places in two repositories:
-        // it is worked out again here, so every export splits it the same way a fresh tree does.
-        let one_repo_each = !tree.fixes_span_repos();
-        let fixes = if covers_all && !tree.fixes.is_empty() && one_repo_each {
+        // A Fix stored before the split by repository (#612) can list places in two repositories, and
+        // one stored before each question was its own can hold several: they are worked out again
+        // here, so every export draws them the same way a fresh tree does.
+        let fixes = if covers_all && !tree.fixes.is_empty() && !tree.fixes_are_stale() {
             tree.fixes.clone()
         } else {
             merge_fixes(tree, findings)
         };
         let mut by_subgroup: HashMap<String, Vec<(Option<String>, String)>> = HashMap::new();
+        let mut by_question: HashMap<String, String> = HashMap::new();
         for fx in &fixes {
             #[cfg(test)]
             super::work_count::tick(super::work_count::Site::TreeAssembly);
+            if fx.is_split() && fx.is_of_questions() {
+                let keys = fx.site_keys.iter().cloned();
+                by_question.extend(keys.map(|k| (k, fx.id.clone())));
+            }
             for m in &fx.members {
                 #[cfg(test)]
                 super::work_count::tick(super::work_count::Site::TreeAssembly);
@@ -950,11 +981,18 @@ impl FixIndex {
                     .push((fx.is_split().then(|| fx.repo.clone()), fx.id.clone()));
             }
         }
-        Self { by_subgroup, fixes }
+        Self {
+            by_subgroup,
+            by_question,
+            fixes,
+        }
     }
 
     /// The Fix id of a row, or empty for a row in no sub-group.
     pub fn fix_id_of(&self, f: &Finding) -> String {
+        if let Some(id) = self.by_question.get(&f.site_key) {
+            return id.clone();
+        }
         f.group_path
             .get(2)
             .and_then(|sub| self.by_subgroup.get(sub))

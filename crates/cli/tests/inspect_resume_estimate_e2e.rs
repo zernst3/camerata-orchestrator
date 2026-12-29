@@ -3,7 +3,7 @@
 //! `camerata inspect --resume` code with a stand-in model (no network, no spend).
 //!
 //! * A run whose first attempt stored no model call is priced from its own pre-flight figure,
-//!   never "up to $0.00", and a resume with only the export left still says $0.00.
+//!   never "$0.00", and a resume with only the export left still says $0.00.
 //! * The agent finder's stored pieces are counted on their own line, and "already spent" holds
 //!   what they cost, so the spend limit sees the whole run.
 
@@ -374,7 +374,7 @@ fn line<'a>(text: &'a str, prefix: &str) -> &'a str {
 
 /// The issue's run: the provider refused every call of the first attempt, so nothing was stored.
 /// The resume prices what remains from the run's own pre-flight figure (the figure `--plan-only`
-/// prints for these stages), never "up to $0.00".
+/// prints for these stages), never "$0.00".
 #[test]
 #[serial_test::serial(process_env)]
 fn a_resume_with_no_stored_call_is_priced_from_the_preflight_never_zero() {
@@ -415,11 +415,11 @@ fn a_resume_with_no_stored_call_is_priced_from_the_preflight_never_zero() {
         let (text, _) = resume_text(&model, &run_id, &export, None).await;
         let estimate = line(&text, "estimated cost of the remaining work:");
         assert!(
-            !estimate.contains("up to $0.00") && !estimate.contains("$0.0000 average"),
+            !estimate.contains("work: $0.00") && !estimate.contains("$0.0000 average"),
             "a resume with every AI stage left is never priced at nothing:\n{text}"
         );
         assert!(
-            estimate.contains(&format!("up to ${preflight:.2}")),
+            estimate.contains(&format!("about ${preflight:.2}")),
             "{text}"
         );
         assert!(
@@ -471,7 +471,7 @@ fn a_resume_with_only_the_export_left_is_priced_at_nothing() {
         });
         let (text, _) = resume_text(&model, &run_id, &export, None).await;
         let estimate = line(&text, "estimated cost of the remaining work:");
-        assert!(estimate.contains("up to $0.00"), "{text}");
+        assert!(estimate.contains("work: $0.00"), "{text}");
     });
 }
 
@@ -535,7 +535,7 @@ fn a_resume_counts_the_finders_stored_pieces_and_what_they_cost() {
             "the finder's pieces were paid for:\n{text}"
         );
         assert!(
-            !estimate.contains("up to $0.00"),
+            !estimate.contains("work: $0.00"),
             "the group review and the fix text are left to do:\n{text}"
         );
         let stored = line(&text, "the stored calls cost");

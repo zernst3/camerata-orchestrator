@@ -87,7 +87,7 @@ impl PieceAgent for Attempts {
     }
 }
 
-fn outside() -> AgentStop {
+pub(super) fn outside() -> AgentStop {
     AgentStop::Failed(format!(
         "{OUTSIDE_ROOM_PREFIX}(/state/checklist.md), so the piece cannot be counted as reviewed"
     ))

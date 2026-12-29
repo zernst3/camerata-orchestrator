@@ -367,7 +367,20 @@ async fn the_minimum_limit_is_the_edge_of_the_pre_flight_check() {
     assert!(suggested >= minimum, "{suggested} under {minimum}");
     let at = post(&fx, "/api/onboard/plan", request(Some(minimum))).await;
     assert_eq!(at["start_refusal"], serde_json::Value::Null, "{at}");
+    // A run at this edge pauses at its first part that costs more than expected, so the pre-flight
+    // says so before the start. At the suggested limit there is nothing to say.
+    let little_room = |answer: &serde_json::Value| {
+        let warnings = answer["plan"]["warnings"].to_string();
+        warnings.contains("leaves little room") && warnings.contains("soon after the start")
+    };
+    assert!(little_room(&at), "{at}");
+    let enough = post(&fx, "/api/onboard/plan", request(Some(suggested))).await;
+    assert!(!little_room(&enough), "{enough}");
     let under = post(&fx, "/api/onboard/plan", request(Some(minimum - 0.02))).await;
+    assert!(
+        !little_room(&under),
+        "a refused limit has its own words: {under}"
+    );
     assert!(
         under["start_refusal"]
             .as_str()

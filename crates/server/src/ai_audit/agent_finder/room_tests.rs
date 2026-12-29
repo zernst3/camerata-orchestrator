@@ -219,6 +219,78 @@ fn a_secret_value_in_a_source_file_is_absent_from_every_served_byte() {
     }
 }
 
+/// Every room used to search the whole repository for secrets again, so the pre-flight of an app cut
+/// into 16 pieces did it 16 times and more, for minutes on a slow build. A room masks what it shows.
+#[test]
+fn the_rooms_of_all_pieces_mask_the_repository_about_once() {
+    let files: Vec<(String, String)> = (0..20)
+        .map(|i| {
+            f(
+                &format!("src/f{i}.rs"),
+                &format!("pub fn f{i}() {{}}\n{}", "// a line of code\n".repeat(60)),
+            )
+        })
+        .collect();
+    let whole: usize = files.iter().map(|(_, text)| text.len()).sum();
+    let _ = crate::onboard::redact::take_bytes_masked_on_this_thread();
+    for (path, _) in &files {
+        let _ = Room::build(&piece(&[path]), &files, "");
+    }
+    let masked = crate::onboard::redact::take_bytes_masked_on_this_thread();
+    assert!(masked >= whole, "every shown file is masked: {masked}");
+    assert!(masked <= whole * 3 / 2, "{masked} of {whole} bytes");
+}
+
+/// A room built from raw text shows no secret in any file it serves, whether the file is the piece's,
+/// a context file or one that is only outlined, and is the room the masked files give.
+#[test]
+fn a_room_from_raw_text_is_the_room_from_masked_text() {
+    let secret = "sk_live_4eC39HqLyjWDarjtT1zdp7dcAbCdEfGhIjKl";
+    let long = "// a line of code\n".repeat(200);
+    let raw = vec![
+        f(
+            "src/main.ts",
+            &format!("import {{ a }} from './a'\nimport {{ b }} from './b'\nconst K = \"{secret}\"\n{long}"),
+        ),
+        f("src/a.ts", &format!("export const a = \"{secret}\"\n")),
+        f("src/b.ts", &format!("export const b = \"{secret}\"\n{long}")),
+        f(
+            "src/uses.ts",
+            // In a name: an outline shows names and no values.
+            &format!("import {{ m }} from './main'\nexport const {secret} = 1\n"),
+        ),
+        f("src/far.ts", &format!("export const far = \"{secret}\"\n")),
+    ];
+    let masked = crate::onboard::redact::files_for_model(&raw);
+    let served = |files: &[(String, String)]| {
+        let room = Room::build(&piece(&["src/main.ts"]), files, "# c\n").room;
+        room.paths()
+            .into_iter()
+            .map(|p| {
+                let text = room.read(&p, 1, MAX_READ_LINES).expect("reads").text;
+                (p, text)
+            })
+            .collect::<Vec<_>>()
+    };
+    let from_raw = served(&raw);
+    assert_eq!(from_raw, served(&masked));
+    assert!(
+        from_raw.iter().any(|(p, _)| p == "src/a.ts"),
+        "a context file"
+    );
+    let neighbours = &from_raw
+        .iter()
+        .find(|(p, _)| p.ends_with("neighbours.md"))
+        .expect("the outlines")
+        .1;
+    for outlined in ["src/b.ts", "src/uses.ts"] {
+        assert!(neighbours.contains(outlined), "{neighbours}");
+    }
+    for (path, text) in &from_raw {
+        assert!(!text.contains(secret), "{path}: {text}");
+    }
+}
+
 #[test]
 fn context_files_stay_within_thirty_percent_of_the_piece_and_the_rest_are_outline_only() {
     // The piece is 1,000 bytes; two imported files of 200 and 300 bytes fit the 300 byte budget

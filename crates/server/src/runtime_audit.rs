@@ -10,7 +10,7 @@
 //!   frameworks (Next.js, React, Django, Rails, Laravel, Spring Boot, Express).
 //! - **NVD** ([`nvd`]): the known vulnerabilities of a runtime at an EXACT version, found by CPE.
 //!   One finding per runtime version, rated by its highest CVSS score with the dependency audit's
-//!   scorer. KEV and EPSS are added afterwards by [`crate::vuln_intel::enrich_dependency_findings`]
+//!   scorer. KEV and EPSS are added afterwards by [`crate::vuln_intel::join_dependency_feeds`]
 //!   exactly as they are for dependency findings (a known-exploited runtime vulnerability is
 //!   floored to critical).
 //!
@@ -871,29 +871,18 @@ pub async fn audit_runtimes(
     }
 }
 
-/// Run the pass for a scan: add its findings and Coverage notes to `report`, record its ledger
-/// stage and leave its two feed stamps for [`crate::vuln_intel::enrich_dependency_findings`] to
-/// carry into the provenance stamp.
-///
-/// Call it BEFORE `enrich_dependency_findings`, over the same row range: that call adds KEV and
-/// EPSS to the vulnerability findings this adds, and the corpus severity bounds run after both.
-/// With `CAMERATA_DISABLE_DEP_AUDIT` set (test isolation) nothing is read or fetched.
-pub async fn run_runtime_audit(
-    report: &mut ScanReport,
+/// Run the pass for a scan and hold its outcome until the AI review is done
+/// ([`join_runtime_audit`]). With `CAMERATA_DISABLE_DEP_AUDIT` set (test isolation) nothing is read
+/// or fetched.
+pub async fn collect_runtime_audit(
     sources: &[(String, PathBuf)],
     scope: &crate::onboard::scope::ScanScope,
-) {
-    // After an outage stop the pass does not run (#582); a resume runs it.
-    if let Some(note) = report.scan_merges_refusal("runtime end of life check") {
-        report.note_once(note);
-        return;
-    }
-    let rows_in = report.findings.len();
+) -> RuntimeAudit {
     let disabled = std::env::var(crate::dep_audit::DISABLE_ENV_VAR)
         .map(|v| !v.is_empty())
         .unwrap_or(false);
-    let outcome = if disabled {
-        RuntimeAudit {
+    if disabled {
+        return RuntimeAudit {
             findings: Vec::new(),
             notes: Vec::new(),
             eol: FeedStamp::NotChecked {
@@ -903,40 +892,47 @@ pub async fn run_runtime_audit(
                 reason: REASON_DISABLED.to_string(),
             },
             too_deep: Vec::new(),
-        }
-    } else {
-        let cache_dir = crate::app_dirs::camerata_dir().map(|d| d.join("vuln-intel"));
-        let policy = NvdPolicy::default();
-        match HttpFetcher::new() {
-            Ok(fetcher) => {
-                audit_runtimes(
-                    sources,
-                    scope,
-                    &fetcher,
-                    cache_dir.as_deref(),
-                    Utc::now(),
-                    &policy,
-                    ENRICHMENT_BUDGET,
-                    NVD_BUDGET,
-                )
-                .await
-            }
-            Err(e) => {
-                tracing::warn!("could not build the runtime feed HTTP client: {e}");
-                audit_runtimes(
-                    sources,
-                    scope,
-                    &Unreachable,
-                    cache_dir.as_deref(),
-                    Utc::now(),
-                    &policy,
-                    ENRICHMENT_BUDGET,
-                    NVD_BUDGET,
-                )
-                .await
-            }
+        };
+    }
+    let cache_dir = crate::app_dirs::camerata_dir().map(|d| d.join("vuln-intel"));
+    let policy = NvdPolicy::default();
+    let http = HttpFetcher::new();
+    let fetcher: &dyn FeedFetcher = match &http {
+        Ok(fetcher) => fetcher,
+        Err(e) => {
+            tracing::warn!("could not build the runtime feed HTTP client: {e}");
+            &Unreachable
         }
     };
+    audit_runtimes(
+        sources,
+        scope,
+        fetcher,
+        cache_dir.as_deref(),
+        Utc::now(),
+        &policy,
+        ENRICHMENT_BUDGET,
+        NVD_BUDGET,
+    )
+    .await
+}
+
+/// Add the pass's outcome to `report`: its rows, its Coverage notes, its ledger stage and its two
+/// feed stamps, which [`crate::vuln_intel::join_dependency_feeds`] carries into the provenance
+/// stamp. After an outage stop nothing joins (#582); a resume runs the pass again.
+///
+/// Call it BEFORE `join_dependency_feeds`, over the same row range: that call adds KEV and EPSS to
+/// the vulnerability findings this adds, and the corpus severity bounds run after both.
+pub fn join_runtime_audit(
+    report: &mut ScanReport,
+    sources: &[(String, PathBuf)],
+    outcome: RuntimeAudit,
+) {
+    if let Some(note) = report.scan_merges_refusal("runtime end of life check") {
+        report.note_once(note);
+        return;
+    }
+    let rows_in = report.findings.len();
     fold_runtime_audit(report, sources, outcome, rows_in);
 }
 

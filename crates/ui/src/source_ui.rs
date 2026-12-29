@@ -28,7 +28,7 @@ use camerata_ui_core::source::{
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-use crate::cockpit::{to_its_end, AuditJob, AuditJobs, CockpitView};
+use crate::cockpit::{start_sent, to_its_end, AuditJob, AuditJobs, CockpitView};
 use crate::readiness_gate::enc_repo;
 use crate::toast::{push_toast, Toast, ToastKind};
 
@@ -190,7 +190,12 @@ async fn sent(
     folder: &AppFolder,
     request: reqwest::RequestBuilder,
 ) -> Result<serde_json::Value, ApiError> {
-    let answer = crate::server_line::sent(folder, request).await;
+    read_answer(crate::server_line::sent(folder, request).await).await
+}
+
+async fn read_answer(
+    answer: Result<reqwest::Response, String>,
+) -> Result<serde_json::Value, ApiError> {
     let resp = answer.map_err(|why| ApiError {
         message: format!("No answer to this request: {why}"),
         ..ApiError::network()
@@ -360,6 +365,11 @@ pub async fn refetch_source(
 /// The `data-control` mark of the **Rescan changes** button, for the click tests.
 pub const CTRL_RESCAN_CHANGES: &str = "rescan-changes";
 
+/// What **Rescan changes** does, on the button.
+pub const RESCAN_HELP: &str = "Starts an inspection of the files that changed since the last one \
+    and keeps the findings of the others. If the rules, the AI model or a setting changed too, it \
+    may read every file again. If nothing changed, it starts nothing.";
+
 /// The `data-control` mark of **Run a full inspection** under a rescan's answer about the rules
 /// (#1635).
 pub const CTRL_RUN_FULL_INSPECTION: &str = "run-full-inspection";
@@ -371,6 +381,11 @@ pub const RULE_LIBRARY_REFUSAL_CODE: &str = "rule_library_not_loaded";
 /// **Rescan changes** on the Workspace card (#791).
 pub const CTRL_READ_IMPORTERS: &str = "read-importers";
 
+/// The button in a unit that checks its fixes in `repo`.
+pub(crate) fn unit_rescan_label(repo: &str) -> String {
+    format!("Rescan changes for {repo}")
+}
+
 /// Start the delta retest of everything that changed since the inspection, reading the changed
 /// files only. A Fix verification (the unit's retest) calls this: it never widens its scope.
 pub async fn rescan_changes(
@@ -378,7 +393,8 @@ pub async fn rescan_changes(
     project_id: &str,
     repo: &str,
 ) -> Result<RescanStarted, ApiError> {
-    rescan_request(folder, project_id, repo, serde_json::json!({})).await
+    let button = unit_rescan_label(repo);
+    rescan_request(folder, project_id, repo, serde_json::json!({}), &button).await
 }
 
 /// The Workspace card's **Rescan changes**, with its **Also read files that import a changed
@@ -394,8 +410,42 @@ pub async fn rescan_changes_with(
         project_id,
         repo,
         serde_json::json!({ "read_importers": read_importers }),
+        "Rescan changes",
     )
     .await
+}
+
+/// Start a rescan as an inspection of this window: the project counts as busy from the press on, and
+/// the job is kept in `jobs`, also when the screen that asked is left before the answer, and so is
+/// the one because of which the rescan is refused. `read_importers` is the box of the Workspace
+/// card, `None` for a unit's retest, which has none.
+pub(crate) async fn rescan_kept(
+    jobs: Option<AuditJobs>,
+    folder: AppFolder,
+    project_id: String,
+    repo: String,
+    read_importers: Option<bool>,
+) -> Result<RescanStarted, ApiError> {
+    let of = project_id.clone();
+    let start = async move {
+        let started = match read_importers {
+            Some(read) => rescan_changes_with(&folder, &project_id, &repo, read).await,
+            None => rescan_changes(&folder, &project_id, &repo).await,
+        };
+        let id = match &started {
+            Ok(RescanStarted::Job { job_id, .. }) => Some(job_id),
+            Ok(_) => None,
+            Err(refused) => refused.running_job.as_ref(),
+        };
+        if let (Some(jobs), Some(id)) = (jobs, id) {
+            jobs.keep(AuditJob::new(&folder, &project_id, id));
+        }
+        started
+    };
+    match jobs {
+        Some(jobs) => jobs.starting(of, start).await,
+        None => to_its_end(start).await,
+    }
 }
 
 async fn rescan_request(
@@ -403,14 +453,12 @@ async fn rescan_request(
     project_id: &str,
     repo: &str,
     request: serde_json::Value,
+    button: &str,
 ) -> Result<RescanStarted, ApiError> {
-    let body = sent(
-        folder,
-        reqwest::Client::new()
-            .post(repo_url(project_id, repo, "rescan-changes"))
-            .json(&request),
-    )
-    .await?;
+    let request = reqwest::Client::new()
+        .post(repo_url(project_id, repo, "rescan-changes"))
+        .json(&request);
+    let body = read_answer(start_sent(folder, request, &[button]).await).await?;
     if !is_ok(&body) {
         return Err(ApiError::from_body(&body, "The rescan could not start."));
     }
@@ -1190,27 +1238,8 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                     // The rescan starts an audit job (model work): hold the Bombe while it starts.
                     // The job itself is polled by the scan screen, which holds its own guard.
                     let _guard = crate::loading::LoadingGuard::new();
-                    let (folder, read_importers) = (app_folder(), read_importers());
-                    // The job is kept even when this screen is left before the answer, and so is
-                    // the one because of which the rescan is refused.
-                    let of = pid.clone();
-                    let start = async move {
-                        let started = rescan_changes_with(&folder, &pid, &rp, read_importers).await;
-                        let id = match &started {
-                            Ok(RescanStarted::Job { job_id, .. }) => Some(job_id),
-                            Ok(_) => None,
-                            Err(refused) => refused.running_job.as_ref(),
-                        };
-                        if let (Some(jobs), Some(id)) = (jobs, id) {
-                            jobs.keep(AuditJob::new(&folder, &pid, id));
-                        }
-                        started
-                    };
-                    let started = match jobs {
-                        Some(jobs) => jobs.starting(of, start).await,
-                        None => to_its_end(start).await,
-                    };
-                    match started {
+                    let read_importers = Some(read_importers());
+                    match rescan_kept(jobs, app_folder(), pid, rp, read_importers).await {
                         Ok(RescanStarted::NothingChanged) => push_toast(
                             toasts,
                             ToastKind::Info,
@@ -1256,7 +1285,7 @@ pub fn RescanControls(
             class: "btn-run",
             "data-control": CTRL_RESCAN_CHANGES,
             disabled: busy,
-            title: "Retest only the files that changed since the inspection",
+            title: RESCAN_HELP,
             onclick: move |_| on_rescan.call(()),
             if busy { "Starting\u{2026}" } else { "Rescan changes" }
         }

@@ -255,6 +255,7 @@ Removed
   model session file  ~/.claude/projects/-Users-auditor-Camerata/9d1c....jsonl  1           2.3 MB
 Total                                                                      2,729 files   182.9 MB
 Kept                code excerpts inside the inspection findings (part of the delivered report)
+                    the lines of code listed for each way of a rule in the saved inspection
 Method              Ordinary file removal on a FileVault-encrypted APFS volume. Not a forensic
                     wipe; no overwrite pass. Backups made by the operator's own tools (Time
                     Machine or similar) are outside this record.
@@ -268,7 +269,8 @@ Not a forensic wipe; no overwrite pass."
 
 `residuals` (each added only when it applies): "Backups made by the operator's own tools (Time
 Machine or similar) are outside this record." (always); "Code excerpts inside the inspection
-findings are kept as part of the delivered report." (always); "This repository was inspected on
+findings are kept as part of the delivered report." (always); "The saved inspection also keeps the
+lines of code that it lists for each way of a rule." (always); "This repository was inspected on
 the Cli backend; Claude Code session files recorded by Camerata were removed, any session not
 recorded by Camerata was not." (when `model_sessions` non-empty); "Uncommitted changes and
 unpushed commits were removed at the operator's request." (when `include_uncommitted`).
