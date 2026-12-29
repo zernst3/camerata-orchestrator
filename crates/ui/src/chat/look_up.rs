@@ -4,23 +4,12 @@
 
 use super::*;
 use camerata_api_types::chat_look_up::{
-    CodeAccess, LookUp, LookUpReq, LookUpResp, LookedUp, Place, LOOK_UPS_PER_QUESTION,
-    LOOK_UP_ROUNDS,
+    LookUp, LookUpReq, LookUpResp, LookedUp, Place, LOOK_UPS_PER_QUESTION, LOOK_UP_ROUNDS,
 };
 use camerata_ui_core::chat_router::{
-    look_up_note, look_up_piece_id, named_places, parse_look_ups, Assembled, Named,
+    look_up_note, look_up_piece_id, named_places, parse_look_ups, Assembled,
 };
 use camerata_ui_core::source::short_sha;
-
-/// What the server holds about the row asked about: the text for the model and what may be looked
-/// up in the row's code.
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
-pub(crate) struct Focused {
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub code: CodeAccess,
-}
 
 /// What one question looked up so far. It rides on the [`ChatContext`], so its results go into
 /// the request where every other piece of this question goes: behind the part that the next
@@ -145,57 +134,47 @@ pub(super) async fn send_look_up(
 
 // ── Below the answer ──────────────────────────────────────────────────────────────────────
 
-/// What the app says below an answer about a row: what was looked at and which places the answer
-/// names. Written by the app from what it sent, never by the model.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct LookedAt {
-    pub project_id: String,
-    pub repo: String,
-    pub commit: String,
-    /// Each look-up, and whether all of what it brought back was in the last request.
-    pub look_ups: Vec<(LookedUp, bool)>,
-    pub named: Vec<Named>,
-    /// What all calls for this question cost together, when every one of them said so.
-    pub cost_usd: Option<f64>,
-}
-
-impl LookedAt {
-    /// For the answer `text`, given with `sent`. `None` when there is nothing to say.
-    pub(super) fn of(
-        ctx: &ChatContext,
-        text: &str,
-        sent: &Assembled,
-        cost_usd: Option<f64>,
-    ) -> Option<Self> {
-        let f = ctx.finding.as_ref().filter(|f| f.code.is_open())?;
-        let whole =
-            |id: &str| sent.included.iter().any(|i| i == id) && !sent.cut.iter().any(|i| i == id);
-        let mut code = f.code.clone();
-        if !whole(FOCUSED_FINDING_PIECE) {
-            code.shown = None;
-        }
-        let look_ups: Vec<(LookedUp, bool)> = ctx
-            .look_ups
-            .done
-            .iter()
-            .enumerate()
-            .map(|(at, l)| (l.clone(), whole(&look_up_piece_id(at))))
-            .collect();
-        let read: Vec<LookedUp> = look_ups
-            .iter()
-            .filter(|(_, whole)| *whole)
-            .map(|(l, _)| l.clone())
-            .collect();
-        let named = named_places(text, &code, &read);
-        (!look_ups.is_empty() || !named.is_empty()).then(|| Self {
-            project_id: f.project_id.clone(),
-            repo: f.repo.clone(),
-            commit: f.code.commit.clone(),
-            look_ups,
-            named,
-            cost_usd,
-        })
+/// What the app says below the answer `text`, given with `sent`. `None` when there is nothing to say.
+pub(super) fn looked_at_for(
+    ctx: &ChatContext,
+    text: &str,
+    sent: &Assembled,
+    cost_usd: Option<f64>,
+) -> Option<LookedAt> {
+    let f = ctx.finding.as_ref().filter(|f| f.code.is_open())?;
+    let whole =
+        |id: &str| sent.included.iter().any(|i| i == id) && !sent.cut.iter().any(|i| i == id);
+    let mut code = f.code.clone();
+    if !whole(FOCUSED_FINDING_PIECE) {
+        code.shown = None;
     }
+    let look_ups: Vec<(LookedUp, bool)> = ctx
+        .look_ups
+        .done
+        .iter()
+        .enumerate()
+        .map(|(at, l)| {
+            let kept = LookedUp {
+                text: String::new(),
+                ..l.clone()
+            };
+            (kept, whole(&look_up_piece_id(at)))
+        })
+        .collect();
+    let read: Vec<LookedUp> = look_ups
+        .iter()
+        .filter(|(_, whole)| *whole)
+        .map(|(l, _)| l.clone())
+        .collect();
+    let named = named_places(text, &code, &read);
+    (!look_ups.is_empty() || !named.is_empty()).then(|| LookedAt {
+        project_id: f.project_id.clone(),
+        repo: f.repo.clone(),
+        commit: f.code.commit.clone(),
+        look_ups,
+        named,
+        cost_cents: cost_usd.map(|usd| (usd * 100.0).round() as u64),
+    })
 }
 
 /// One look-up in a line: what was asked and what came of it.
@@ -309,8 +288,8 @@ pub(super) fn LookedAtList(at: LookedAt, on_open: Callback<PressedPlace>) -> Ele
                     }
                 }
             }
-            if let Some(cost) = at.cost_usd.filter(|_| !at.look_ups.is_empty()) {
-                div { class: "dim", "This question cost ${cost:.2}." }
+            if let Some(cents) = at.cost_cents.filter(|_| !at.look_ups.is_empty()) {
+                div { class: "dim", "This question cost ${cents / 100}.{cents % 100:02}." }
             }
         }
     }

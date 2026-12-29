@@ -151,18 +151,25 @@ fn sse(text: &str) -> String {
 pub(in crate::chat) struct Script {
     sent: Arc<Mutex<Vec<Sent>>>,
     answers: Arc<Mutex<VecDeque<String>>>,
+    picks: Arc<Mutex<Option<Vec<String>>>>,
 }
 
 impl Script {
     pub(in crate::chat) fn answers(&self, answers: &[&str]) {
         *self.answers.lock().unwrap() = answers.iter().map(|a| a.to_string()).collect();
     }
+    /// What the router names from now on, instead of what fits the question.
+    pub(super) fn picks(&self, ids: &[&str]) {
+        *self.picks.lock().unwrap() = Some(ids.iter().map(|id| id.to_string()).collect());
+    }
     pub(in crate::chat) fn take(&self) -> Vec<Sent> {
         std::mem::take(&mut *self.sent.lock().unwrap())
     }
     fn reply(&self, sent: Sent) -> String {
         let text = if sent.is_router() {
-            serde_json::json!({ "pieces": scripted_pick(&sent.text()) }).to_string()
+            let named = self.picks.lock().unwrap().clone();
+            let named = named.unwrap_or_else(|| scripted_pick(&sent.text()));
+            serde_json::json!({ "pieces": named }).to_string()
         } else if sent.is_summary() {
             "The reviewer asked about the row.".to_string()
         } else {
@@ -483,7 +490,7 @@ pub(in crate::chat) async fn ask_turn(
         content: turn.user,
         summary: None,
         project: None,
-        sent: Vec::new(),
+        sent: SentPieces::default(),
     });
     history.push(ChatHistoryTurn {
         role: "assistant",

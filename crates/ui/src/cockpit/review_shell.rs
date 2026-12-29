@@ -376,6 +376,10 @@ fn ShellOnInspection(
         seen_run.set(Some(run));
     });
 
+    // Which rows have a conversation in the chat, for their Ask buttons.
+    let run = use_memo(move || shell.read().ready().map(|v| v.run_id.clone()));
+    crate::chat::use_row_chats_of(&project_id, run.into());
+
     let reads = use_hook(SharedReads::default);
     let load = use_callback({
         let api = api;

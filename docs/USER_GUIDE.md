@@ -479,7 +479,8 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Remove from list** (asks **Confirm remove**): takes the project off the list. It does not delete the
   project's data on this machine.
 - **Delete project and all its data** (in the card's **Danger zone**): removes the project and every
-  copy of its data Camerata holds for it, findings included, and cannot be undone. On the Claude Code
+  copy of its data Camerata holds for it, findings and the chat's conversations about rows included,
+  and cannot be undone. On the Claude Code
   subscription that includes the session files of the project's development console steps and its
   chat, which Camerata lists before each call is made (a step whose list cannot be written is not
   sent). The dialog first
@@ -4301,13 +4302,37 @@ The floating chat bubble is a single, context-rich assistant. There are no modes
 **Asking about one finding.** Every row of the review screens has an **Ask** button (hover: "Ask
 about this finding: open the chat focused on this row"): each row of the
 **Queue**'s table and each card of the stacked group
-view. A click opens the chat on a new conversation focused on that row and changes nothing about the
+view. A click opens the chat on that row's own conversation and changes nothing about the
 row (it does not move the cursor or tick the row). The chat first reads the row's focused context
 from the server by the row's key ("Reading everything the review holds about this row..."), and
 **Send** stays disabled until it has it, so a question never goes out without it. When it cannot be
 read, the chat says so ("The focused context of this row could not be read (<reason>), so nothing was
-sent about it. Click Ask on the row again to retry, or start a new chat to ask without it.") and
-sends nothing about the row. **New chat** drops the focus; the next **Ask** brings it back.
+sent about it. Click Ask on the row again to retry, or go to the general chat to ask without it.") and
+sends nothing about the row.
+
+**Each row keeps its own conversation.** What you ask about a row stays with that row. Click **Ask**
+on it later, also after closing the app, and all messages are back and the next question goes on from
+there. Going back asks no model and costs nothing. An answer that arrives while you are on another row
+goes to the row you asked it on. A line at the top of the chat names the row, with **Show the row**
+(the table goes to it) and **General chat** (the chat about no row, which is separate and is not kept).
+
+- **Which rows have one.** The row's **Ask** button has a dot, and its hover says how much was asked,
+  for example "3 questions, last one today at 10:14 PM". In the chat, **Conversations about rows**
+  lists all of the project's, the newest first; a click opens one and takes the table to its row.
+- **New chat** on a row first asks what becomes of the conversation so far: **Delete it**, **Keep it**
+  (it stays in the list, and the row starts a new one, which **Ask** opens from then on) or
+  **Cancel**.
+- **No answer.** A question whose answer never came, for instance because the app was closed, says
+  "This question has no answer." with **Ask again**.
+- **After another inspection** the conversation stays with its finding when the finding is still
+  there. A line shows up to where it was held on an earlier inspection, and the next question gets the
+  finding as it is now. When the finding is gone, the conversation can still be read from the list,
+  and no further question can be asked.
+- **Where it is kept.** On this computer, in the project's data folder, with known secrets replaced
+  before writing. It is your own working material: it is in no client package, CSV file, ticket or
+  log, and a project export does not contain it. **Delete project and all its data** deletes it. When
+  it cannot be saved, the chat says so under the question; you still get the answer, and it is gone
+  when the app closes.
 
 When the chat is focused on a finding, it reads everything the review holds about that row: the rule's full text, the evidence and the suggested fix, why it is held, the group reviewer's view and the stage 2 verdict, possible duplicates and merged rows, your earlier decisions on the same rule and the code around it (the enclosing function or 80 lines either side, up to 400 lines, read from the project's clone with secrets redacted). Ask it for plain language with every term defined, how it would break or be exploited, the strongest case that it is a false alarm, a short checklist to check it by hand, what the fix changes and its risk, or why this severity. It says when it cannot tell and what would settle it, and it never rules for you: it gives the evidence both ways.
 
@@ -4316,7 +4341,7 @@ When the chat is focused on a finding, it reads everything the review holds abou
 - It reads only the finding's own repository, as it was at the inspected commit. It never reads the files on disk instead. When the commit is not known or not in the local copy, or the source was deleted, it looks nothing up and says why.
 - Files excluded by agreement, generated and outside code, links that lead out of the repository, files that are not text and files that are too large are left out. Secrets are masked, as in the code viewer. A client engagement follows the same rule as the rest of the chat: only through the API and only with an Anthropic model.
 - One question has at most four look-ups in at most two rounds. A search brings back at most 50 lines and says when there are more. An opened piece has at most 200 lines. One look-up takes at most 15 seconds. When the limit is reached, the assistant answers with what it has and says what is still open.
-- Nothing it looked up is stored. The next question starts without it.
+- The code it looked up is not stored. The next question starts without it. With the conversation of the row the app keeps only the list below the answer.
 
 Below the answer the app writes **Looked at**: the commit, each search with its number of lines and each opened piece. This list comes from the app and not from the model. A look-up that did not run is listed with its reason, never as "nothing found". Below it stand the **Places the answer names**. A place whose lines the assistant was really given is a link that opens the code viewer. Any other place is marked **not among the places it was shown**, so check it yourself. Then follows what the question cost, when the backend says so.
 

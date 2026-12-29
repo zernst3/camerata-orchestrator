@@ -67,6 +67,7 @@ pub struct LookedUp {
     #[serde(default)]
     pub more: bool,
     /// What the model reads: redacted, with everything from the repository between the marks.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
 }
 
@@ -74,6 +75,34 @@ pub struct LookedUp {
 pub struct LookUpResp {
     /// One for each look-up asked for, in the same order.
     pub looked_up: Vec<LookedUp>,
+}
+
+/// A place an answer names, and whether the model was shown it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedPlace {
+    pub place: Place,
+    pub shown: bool,
+}
+
+/// What the app says below an answer about a row: what was looked at and which places the answer
+/// names. Written by the app from what it sent, never by the model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookedAt {
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub commit: String,
+    /// Each look-up without its text, so no code is kept with a conversation, and whether all of
+    /// what it brought back was in the last request.
+    #[serde(default)]
+    pub look_ups: Vec<(LookedUp, bool)>,
+    #[serde(default)]
+    pub named: Vec<NamedPlace>,
+    /// What all calls for this question cost together, when every one of them said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_cents: Option<u64>,
 }
 
 /// What the chat can do with the code of the finding asked about.

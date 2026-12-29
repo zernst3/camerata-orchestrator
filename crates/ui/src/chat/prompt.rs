@@ -140,7 +140,8 @@ impl ChatContext {
             .cloned()
             .collect();
         let mut new = self.registry().expand(picked, question, 3);
-        new.retain(|id| !sent.contains(id));
+        // The row leads the text whether or not the router names it, so it is never new.
+        new.retain(|id| id != FOCUSED_FINDING_PIECE && !sent.contains(id));
         let a = self.context_text(&sent, &new, budget);
         let whole =
             a.dropped.is_empty() && a.cut.is_empty() && sent.iter().all(|id| a.shared.contains(id));
@@ -151,11 +152,14 @@ impl ChatContext {
         use camerata_ui_core::chat_router::{answer_budget, estimate_tokens};
         let registry = self.registry();
         let allowed = self.client_allowed();
+        let names = registry.names_directory(allowed);
         let stable = format!(
-            "{}\n\n{}",
+            "{}\n\n{names}",
             fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
-            registry.names_directory(allowed)
         );
+        // The router was shown both parts.
+        let directory = estimate_tokens(&registry.directory_for_budget(allowed, budget))
+            + estimate_tokens(&registry.question_directory(allowed, budget));
         let mut notes = self.earlier_turns_block(budget);
         notes.push_str(&self.look_ups.note());
         let mut ids: Vec<String> = Vec::new();
@@ -193,7 +197,7 @@ impl ChatContext {
                 notes: &notes,
                 fresh: &own,
             },
-            answer_budget(budget, fixed + row),
+            answer_budget(budget, directory, estimate_tokens(&names), fixed + row),
         )
     }
 
@@ -298,7 +302,7 @@ pub(crate) fn injection_key(f: &FindingContext) -> String {
 pub(crate) struct FocusFetch {
     pub site_key: String,
     pub serial: u64,
-    pub result: Result<Focused, String>,
+    pub result: Result<FocusedText, String>,
 }
 
 /// Where the focused context of the asked-about row stands.
@@ -309,7 +313,7 @@ pub(crate) enum FocusRead {
     /// The read has not answered yet.
     Reading,
     /// The server's focused context of the row.
-    Ready(Focused),
+    Ready(FocusedText),
     /// The read failed, with the reason.
     Failed(String),
 }
@@ -327,7 +331,7 @@ pub(crate) fn focus_read(
     };
     match fetched {
         Some(r) if r.site_key == f.site_key && r.serial == f.serial => match &r.result {
-            Ok(f) if !f.text.trim().is_empty() => FocusRead::Ready(f.clone()),
+            Ok(read) if !read.text.trim().is_empty() => FocusRead::Ready(read.clone()),
             Ok(_) => FocusRead::Failed("the server sent an empty context".to_string()),
             Err(e) => FocusRead::Failed(e.clone()),
         },
@@ -367,7 +371,7 @@ pub(crate) fn focus_failure(read: &FocusRead) -> Option<String> {
     match read {
         FocusRead::Failed(why) => Some(format!(
             "The focused context of this row could not be read ({why}), so nothing was sent about \
-             it. Click Ask on the row again to retry, or start a new chat to ask without it."
+             it. Click Ask on the row again to retry, or go to the general chat to ask without it."
         )),
         _ => None,
     }

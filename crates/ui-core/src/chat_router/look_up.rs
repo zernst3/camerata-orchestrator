@@ -5,7 +5,8 @@
 //! is never searched for one.
 
 use camerata_api_types::chat_look_up::{
-    CodeAccess, LookUp, LookedUp, Place, LOOK_UPS_PER_QUESTION, LOOK_UP_ROUNDS, OPEN_MAX_LINES,
+    CodeAccess, LookUp, LookedUp, NamedPlace, Place, LOOK_UPS_PER_QUESTION, LOOK_UP_ROUNDS,
+    OPEN_MAX_LINES,
 };
 
 const FIND: &str = "[[find:";
@@ -149,19 +150,12 @@ pub fn look_up_note(used: usize, not_run: usize, last: bool) -> String {
 
 // ── The places an answer names ────────────────────────────────────────────────────────────
 
-/// A place an answer names, and whether the model was shown it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Named {
-    pub place: Place,
-    pub shown: bool,
-}
-
 /// Every `path:line` of `answer`, in order and each once. It counts as shown only when all its
 /// lines stand in `code` or in what a look-up showed.
-pub fn named_places(answer: &str, code: &CodeAccess, looked_up: &[LookedUp]) -> Vec<Named> {
+pub fn named_places(answer: &str, code: &CodeAccess, looked_up: &[LookedUp]) -> Vec<NamedPlace> {
     let mut lines: Vec<&Place> = code.shown.iter().collect();
     lines.extend(looked_up.iter().flat_map(|l| &l.places));
-    let mut out: Vec<Named> = Vec::new();
+    let mut out: Vec<NamedPlace> = Vec::new();
     for word in answer.split(|c: char| c.is_whitespace() || "()[]{}<>`'\"*,;|".contains(c)) {
         let Some(place) = place_of(word) else {
             continue;
@@ -174,7 +168,7 @@ pub fn named_places(answer: &str, code: &CodeAccess, looked_up: &[LookedUp]) -> 
                 .iter()
                 .any(|p| p.path == place.path && (p.from..=p.to).contains(&n))
         });
-        out.push(Named { place, shown });
+        out.push(NamedPlace { place, shown });
     }
     out
 }

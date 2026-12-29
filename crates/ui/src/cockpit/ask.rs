@@ -15,7 +15,7 @@ use camerata_ui::review_io::ReviewProject;
 use camerata_ui_core::triage::{finding_key, FindingView};
 use dioxus::prelude::*;
 
-use crate::chat::FindingContext;
+use crate::chat::{words, FindingContext, RowChatMarks};
 
 /// The button's label, title and accessible name.
 pub(crate) const ASK_LABEL: &str = "Ask";
@@ -100,12 +100,26 @@ pub(crate) fn AskButton(target: AskTarget) -> Element {
     let signal = try_use_context::<Signal<Option<FindingContext>>>();
     let project = try_use_context::<ReviewProject>();
     let token = camerata_ui_core::tree::dom_token(&target.site_key);
+    // A row that has a conversation says so quietly: a dot, and how much was asked on hover.
+    let marks = try_use_context::<RowChatMarks>();
+    let held = marks.zip(project.as_ref()).and_then(|(marks, project)| {
+        let marks = marks.now.read();
+        marks.of_row(&project.0, &target.site_key).map(words)
+    });
+    let class = match held {
+        Some(_) => "btn-edit-sm btn-ask btn-ask-held",
+        None => "btn-edit-sm btn-ask",
+    };
+    let title = match held {
+        Some(asked) => format!("Go on with the chat about this finding: {asked}"),
+        None => ASK_TITLE.to_string(),
+    };
     rsx! {
         button {
-            class: "btn-edit-sm btn-ask",
+            class,
             r#type: "button",
-            title: ASK_TITLE,
-            "aria-label": ASK_TITLE,
+            title: "{title}",
+            "aria-label": "{title}",
             "data-test": "ask-{token}",
             onclick: move |e| {
                 e.stop_propagation();
@@ -116,6 +130,10 @@ pub(crate) fn AskButton(target: AskTarget) -> Element {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod chats_stub;
+#[cfg(test)]
+mod row_chat_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]

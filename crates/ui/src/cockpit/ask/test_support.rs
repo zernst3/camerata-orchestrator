@@ -12,6 +12,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use camerata_ui::review_io::ReviewProject;
 
+use super::chats_stub::ChatsStub;
 use super::AskTarget;
 use crate::chat::{ChatBubble, FindingContext, CHAT_INPUT_MARK, CHAT_SEND_MARK};
 
@@ -42,6 +43,7 @@ pub(crate) fn AskHarness(props: AskHarnessProps) -> Element {
     crate::provider_safety::provide_provider_policy_context();
     let ask = use_context_provider(|| Signal::new(Option::<FindingContext>::None));
     use_context_provider(|| ReviewProject(PROJECT_ID.to_string()));
+    crate::chat::provide_row_chats();
     rsx! {
         {props.children}
         ChatBubble { finding: ask(), project_open: true }
@@ -52,6 +54,8 @@ pub(crate) fn AskHarness(props: AskHarnessProps) -> Element {
 /// context, the focused-context route and the chat.
 pub(crate) struct AskStub {
     pub server: MockServer,
+    /// The conversations about rows it keeps.
+    pub chats: ChatsStub,
 }
 
 impl AskStub {
@@ -92,7 +96,7 @@ impl AskStub {
             .and(path(format!("/api/projects/{PROJECT_ID}/chat/finding")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "key": "", "text": format!("{FOCUSED_MARK}\nRule text and the wide code window.\n"),
-                "code_read": true
+                "code_read": true, "inspection": "insp-1"
             })))
             .mount(&server)
             .await;
@@ -101,7 +105,8 @@ impl AskStub {
             .respond_with(crate::chat::tests_router::RoutedResponder::new("ok"))
             .mount(&server)
             .await;
-        Self { server }
+        let chats = ChatsStub::mount(&server).await;
+        Self { server, chats }
     }
 
     /// The keys the focused-context route was asked for, in order.

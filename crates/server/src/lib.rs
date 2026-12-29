@@ -296,6 +296,7 @@ pub mod workitems;
 pub mod workspace;
 
 mod routes;
+pub mod row_chats;
 pub use routes::*;
 
 use camerata_api_types::package_paths::{
@@ -365,6 +366,9 @@ pub struct AppState {
     /// The reviewer's edits, added findings, merges and splits, one file per project beside the
     /// decisions. An overlay on the sealed report; see [`crate::edits`].
     edits: crate::edits::EditStore,
+    /// The person's own chat conversations about rows, one file per project; see
+    /// [`crate::row_chats`].
+    row_chats: crate::row_chats::RowChatStore,
     /// The Engine Check's verdicts, one file per project beside the edits. Internal quality
     /// control: never part of a client output; see [`crate::engine_check`].
     engine_check: crate::engine_check::EngineCheckStore,
@@ -525,6 +529,7 @@ impl AppState {
             inspections: inspections.clone(),
             decisions: crate::decisions::DecisionStore::new(),
             edits: crate::edits::EditStore::new(),
+            row_chats: crate::row_chats::RowChatStore::new(),
             engine_check: crate::engine_check::EngineCheckStore::new()
                 .with_inspections(inspections),
             kept_reviews: Arc::default(),
@@ -1568,6 +1573,7 @@ impl AppState {
         self.recheck_holds = crate::export_recheck::RecheckHoldStore::at(dir.join("recheck-holds"));
         // The reviewer's edits, beside the decisions. Not disposable either.
         self.edits = crate::edits::EditStore::at(dir.join("edits"));
+        self.row_chats = crate::row_chats::RowChatStore::at(dir.join("row-chats"));
         // The Engine Check's verdicts, beside the edits. Not disposable either.
         self.engine_check = crate::engine_check::EngineCheckStore::at(dir.join("engine-check"))
             .with_inspections(self.inspections.clone());
@@ -2425,6 +2431,27 @@ fn router_listening_on(
         .route(
             "/api/projects/:id/chat/look-up",
             post(chat_lookup::look_up_route),
+        )
+        // The conversations about rows, kept on disk; no model call.
+        .route(
+            "/api/projects/:id/chats",
+            get(row_chats::routes::list_route),
+        )
+        .route(
+            "/api/projects/:id/chats/open",
+            get(row_chats::routes::open_route),
+        )
+        .route(
+            "/api/projects/:id/chats/ask",
+            post(row_chats::routes::ask_route),
+        )
+        .route(
+            "/api/projects/:id/chats/:chat_id/answer",
+            post(row_chats::routes::answer_route),
+        )
+        .route(
+            "/api/projects/:id/chats/:chat_id/delete",
+            post(row_chats::routes::delete_route),
         )
         // ── Feature flags ─────────────────────────────────────────────────────
         .route("/api/feature-flags", get(get_feature_flags))

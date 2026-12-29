@@ -383,3 +383,105 @@ fn a_look_up_is_listed_below_the_answer_and_its_place_opens_in_the_viewer() {
     assert!(stack.text(".cv-panel").contains(&path));
     stack.assert_no_model_calls();
 }
+
+/// Press the Ask button marked `mark` and wait for its row's conversation.
+fn ask_on_row(stack: &Stack, mark: &str) {
+    stack.click(&format!("[data-test={}]", js_str(mark)), "");
+    stack.wait_for(
+        "the row's conversation to be read",
+        "T.count('[data-test=\"chat-show-row\"]') === 1",
+    );
+}
+
+/// Ask in the open conversation and wait for `answers` answers and for the last to be kept.
+fn ask_and_wait(stack: &Stack, question: &str, answer: &str) {
+    stack
+        .app_server()
+        .reply_to("/api/chat", &json!({ "text": answer, "backend": "api" }));
+    let mark = stack.mark();
+    ask(stack, question);
+    stack.wait_text(".chat-turn.ai", answer);
+    // The question, its answer, and the answer again with its summary.
+    let start = std::time::Instant::now();
+    let kept = || {
+        let sent = stack.requests_since(mark).into_iter();
+        let kept = sent.filter(|r| r.method == "POST" && r.path().contains("/chats/"));
+        kept.count()
+    };
+    while kept() < 3 {
+        assert!(start.elapsed().as_secs() < 30, "the answer was not kept");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn log(stack: &Stack) -> String {
+    stack.text(".chat-log")
+}
+
+/// Each row keeps its own conversation: ask on one row and on another, go back to the first and
+/// find its messages, close the app, open it and find them again. Going back asks no model.
+#[test]
+fn each_row_keeps_its_own_conversation_also_after_a_restart() {
+    const ONE: (&str, &str) = ("Is the first one real?", "ANSWER-ABOUT-ROW-ONE");
+    const TWO: (&str, &str) = ("And who calls this?", "ANSWER-ABOUT-ROW-TWO");
+    let mut stack = super::one_table::open();
+    super::one_table::reach(&stack);
+    pick_order(&stack, "flat");
+    wait_flat(&stack);
+    let marks = stack.js_string("T.all('.btn-ask').map((b) => b.dataset.test).join(' ')");
+    let marks: Vec<&str> = marks.split(' ').collect();
+    let (one, two) = (marks[0], marks[1]);
+    assert_eq!(stack.js("T.count('.btn-ask-held')"), 0);
+
+    ask_on_row(&stack, one);
+    ask_and_wait(&stack, ONE.0, ONE.1);
+    ask_on_row(&stack, two);
+    assert!(!log(&stack).contains(ONE.0), "{}", log(&stack));
+    ask_and_wait(&stack, TWO.0, TWO.1);
+    stack.wait_for("both rows to say so", "T.count('.btn-ask-held') === 2");
+
+    let only_the_first = |stack: &Stack| {
+        let log = log(stack);
+        assert!(log.contains(ONE.0) && log.contains(ONE.1), "{log}");
+        assert!(!log.contains(TWO.0) && !log.contains(TWO.1), "{log}");
+    };
+    let mark = stack.mark();
+    ask_on_row(&stack, one);
+    only_the_first(&stack);
+    assert!(chat_bodies(&stack, mark).is_empty(), "going back is free");
+
+    stack.quit_and_reopen_app();
+    super::one_table::reach(&stack);
+    pick_order(&stack, "flat");
+    wait_flat(&stack);
+    stack.wait_for("the rows to say so", "T.count('.btn-ask-held') === 2");
+    let title = stack.js_string(&format!(
+        "document.querySelector('[data-test={}]').title",
+        js_str(one)
+    ));
+    assert!(title.contains("1 question, today at"), "{title}");
+    let mark = stack.mark();
+    ask_on_row(&stack, one);
+    only_the_first(&stack);
+
+    // The list goes to the other one and to its row in the table.
+    stack.click("[data-test='chat-talks']", "Conversations about rows (2)");
+    stack.wait_for("the list to open", "T.count('.chat-talk') === 3");
+    let first_line = stack.js_string("T.all('.chat-talk')[1].innerText");
+    assert!(first_line.contains("1 question, today at"), "{first_line}");
+    let newest = stack.js_string("T.all('.chat-talk')[1].dataset.test");
+    stack.click(&format!("[data-test={}]", js_str(&newest)), "");
+    stack.wait_text(".chat-log", TWO.1);
+    assert!(!log(&stack).contains(ONE.0));
+    stack.wait_for(
+        "the table to stand on the second row",
+        &format!(
+            "(() => {{ const b = document.querySelector('[data-test={}]'); \
+             if (!b) return false; const r = b.getBoundingClientRect(); \
+             return r.top >= 0 && r.bottom <= innerHeight; }})()",
+            js_str(two)
+        ),
+    );
+    assert!(chat_bodies(&stack, mark).is_empty(), "nothing was asked");
+    stack.assert_no_model_calls();
+}

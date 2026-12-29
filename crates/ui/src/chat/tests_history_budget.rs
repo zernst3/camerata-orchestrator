@@ -55,7 +55,7 @@ async fn a_fifty_turn_chat_keeps_the_next_request_under_the_default_budget() {
             content: turn_text.clone(),
             summary: None,
             project: None,
-            sent: Vec::new(),
+            sent: SentPieces::default(),
         })
         .collect();
     let caller = Measuring {

@@ -6,9 +6,9 @@
 //! instructions and the directory, then the row asked about with the pieces sent with it
 //! ([`Layout`]). [`plan`] compares, at the registry's prices, what this question and the ones
 //! likely to follow cost with no cache, with a five minute entry and with a one hour entry, and
-//! takes the cheapest. It also takes the cheaper of the two forms the app offers for a further
-//! question on the same row: only the pieces picked now, or the pieces already sent with the new
-//! ones after them.
+//! takes the cheapest. For a further question on the same row the app offers two forms: only the
+//! pieces picked now, or the pieces already sent with the new ones after them. The second is taken
+//! when the cache still holds the text it starts with and it costs less.
 //!
 //! How many questions follow is not known. The rule: as many as were already asked with the same
 //! text, and at least one; and at the pace of the last two. So a first question is written for
@@ -262,7 +262,8 @@ pub(crate) fn plan(
     if carrier == Carrier::Other {
         return nothing;
     }
-    let price = |l: &Layout| -> Option<(f64, PromptCache)> {
+    // The price, what to ask of the cache, and whether the cache holds the whole shared part.
+    let price = |l: &Layout| -> Option<(f64, PromptCache, bool)> {
         let stable = memory.get(l.stable_digest(carrier, model), now);
         let shared = memory.get(l.shared_digest(carrier, model), now);
         let entry = |s: Option<Seen>| {
@@ -289,14 +290,17 @@ pub(crate) fn plan(
         };
         let rates = crate::model_registry::rates_for(model, p.stable + p.shared + p.changing)?;
         let cache = p.cheapest(carrier, &rates);
-        Some((p.now(carrier, &rates, cache), cache))
+        let held = p.shared_entry.is_some();
+        Some((p.now(carrier, &rates, cache), cache, held))
     };
     // A model with no price: nothing to decide by, so everything stays as the transport does it.
-    let Some((fresh_cost, fresh_cache)) = price(fresh) else {
+    let Some((fresh_cost, fresh_cache, _)) = price(fresh) else {
         return nothing;
     };
+    // The longer form is only for what the cache still holds. After a pause, or for another row, it
+    // could cost less for this one call and still carry pieces nobody picked for it.
     match continued.and_then(price) {
-        Some((cost, cache)) if cost < fresh_cost => Plan {
+        Some((cost, cache, true)) if cost < fresh_cost => Plan {
             continued: true,
             cache,
         },

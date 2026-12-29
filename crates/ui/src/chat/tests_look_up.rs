@@ -4,12 +4,11 @@
 use super::tests_token_use::finding_text_of;
 use super::tests_token_use::rig::*;
 use super::*;
-use camerata_api_types::chat_look_up::{LookUp, LookedUp};
+use camerata_api_types::chat_look_up::{LookUp, LookedUp, NamedPlace};
 use camerata_server::inspections::{InspectionEntry, InspectionKind};
 use camerata_server::llm::{usage_cost_usd, CacheTtl, CallUsage, PriceBasis};
 use camerata_server::onboard::{AuditedRef, Finding, ScanReport};
 use camerata_server::AppState;
-use camerata_ui_core::chat_router::Named;
 use std::path::Path;
 
 const REPO: &str = "acme/app";
@@ -145,7 +144,7 @@ fn check_rounds(ctx: &ChatContext, requests: &[String], resp: &ChatResp) {
     assert!(at
         .look_ups
         .iter()
-        .all(|(l, whole)| *whole && l.refused.is_none()));
+        .all(|(l, whole)| *whole && l.refused.is_none() && l.text.is_empty()));
     let named: Vec<(String, bool)> = at
         .named
         .iter()
@@ -304,7 +303,7 @@ async fn full_results_stay_inside_the_limit() {
         if budget == BUDGET {
             assert!((1..=4).all(|n| a.included.contains(&format!("look-up:{n}"))));
         } else {
-            let at = LookedAt::of(&ctx, "", &a, None).unwrap();
+            let at = looked_at_for(&ctx, "", &a, None).unwrap();
             assert!(at.look_ups.iter().any(|(_, whole)| !whole));
         }
     }
@@ -394,16 +393,16 @@ fn the_list_is_written_by_the_app_and_marks_what_was_not_shown() {
         commit: "abcdef0123456789abcdef0123456789abcdef01".into(),
         look_ups: vec![(find(2, false), true)],
         named: vec![
-            Named {
+            NamedPlace {
                 place: place("a.rs", 1, 1),
                 shown: true,
             },
-            Named {
+            NamedPlace {
                 place: place("<b>.rs", 9, 9),
                 shown: false,
             },
         ],
-        cost_usd: Some(0.0312),
+        cost_cents: Some(3),
     });
     assert!(html.contains("in commit abcdef0"), "{html}");
     let pressed = format!("data-test=\"{LOOKED_AT_PLACE_MARK}\"");
@@ -415,16 +414,12 @@ fn the_list_is_written_by_the_app_and_marks_what_was_not_shown() {
 /// A web address in an answer that used look-ups can be read and not pressed.
 #[test]
 fn an_answer_that_looked_something_up_has_no_link() {
-    let turn = |look_ups| Turn {
-        role: "ai",
-        text: "See [here](https://example.com/?q=1).".into(),
-        summary: None,
-        project: None,
-        sent: Vec::new(),
-        looked_at: Some(LookedAt {
+    let html = |look_ups| {
+        let at = LookedAt {
             look_ups,
             ..LookedAt::default()
-        }),
+        };
+        answer_html("See [here](https://example.com/?q=1).", Some(&at))
     };
     let one = LookedUp {
         look_up: LookUp::Find { name: "x".into() },
@@ -433,7 +428,7 @@ fn an_answer_that_looked_something_up_has_no_link() {
         more: false,
         text: String::new(),
     };
-    assert!(answer_html(&turn(Vec::new())).contains("<a "));
-    let html = answer_html(&turn(vec![(one, true)]));
+    assert!(html(Vec::new()).contains("<a "));
+    let html = html(vec![(one, true)]);
     assert!(!html.contains("<a ") && html.contains("https://example.com/?q=1"));
 }

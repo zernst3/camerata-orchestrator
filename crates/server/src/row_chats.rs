@@ -1,0 +1,289 @@
+//! The chat conversations a reviewer holds about single rows of the review: one file per project
+//! under `<data dir>/camerata/row-chats/`, beside the decisions.
+//!
+//! They are the person's own working material. No export, ticket or log reads this store, a
+//! project's settings backup does not hold it, and the deletion of a project removes it
+//! ([`crate::client_source`]). Every text goes through the redaction of known secrets before it
+//! is written, whatever the feature flag says, as for the chat itself. Nothing here calls a model.
+//!
+//! A question is written before it is sent, and its answer when it comes, by the ids the store
+//! gave them. So an answer lands on the question it belongs to wherever the person is by then, a
+//! question whose answer never came stays there unanswered, and an answer to a conversation that
+//! was deleted meanwhile finds nothing to write to. Ids are never used twice in a project.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use camerata_api_types::row_chat::{ChatId, ChatRow, ExchangeId, RowAnswer, RowChat, RowExchange};
+use serde::{Deserialize, Serialize};
+
+use crate::onboard::redact::redact_visible;
+
+mod looked_at;
+pub(crate) mod places;
+pub(crate) mod routes;
+
+const FILE_VERSION: u32 = 1;
+
+/// Why the store refused. The words are for the person; none of them quotes a conversation.
+#[derive(Debug, thiserror::Error)]
+pub enum RowChatError {
+    #[error("The saved conversations of this project could not be read ({0}).")]
+    Unreadable(std::io::Error),
+    #[error("The conversation could not be saved ({0}).")]
+    NotSaved(std::io::Error),
+    #[error("This conversation is not there any more.")]
+    NoSuchChat,
+    #[error("This question is not there any more.")]
+    NoSuchQuestion,
+}
+
+/// One project's file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ProjectChats {
+    version: u32,
+    project_id: String,
+    /// The number the next id takes.
+    #[serde(default)]
+    next: u64,
+    #[serde(default)]
+    chats: Vec<RowChat>,
+    /// A file that did not parse was put aside when this one was started. Said while the app runs.
+    #[serde(skip)]
+    set_aside: bool,
+}
+
+impl ProjectChats {
+    fn number(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    fn chat(&mut self, id: &ChatId) -> Result<&mut RowChat, RowChatError> {
+        self.chats
+            .iter_mut()
+            .find(|c| c.id == *id)
+            .ok_or(RowChatError::NoSuchChat)
+    }
+}
+
+/// A question about to be sent.
+pub struct NewQuestion<'a> {
+    /// The conversation it goes on; `None` starts one.
+    pub chat: Option<&'a ChatId>,
+    /// The unanswered question this one asks again: it leaves its place.
+    pub again: Option<&'a ExchangeId>,
+    pub row: ChatRow,
+    pub question: &'a str,
+    /// The inspection the row was read from.
+    pub inspection: &'a str,
+    /// RFC 3339, UTC.
+    pub now: &'a str,
+}
+
+/// See the module docs. `Clone` shares the same store.
+#[derive(Debug, Clone, Default)]
+pub struct RowChatStore {
+    dir: Option<Arc<PathBuf>>,
+    /// Read from disk at a project's first use.
+    mem: Arc<Mutex<BTreeMap<String, ProjectChats>>>,
+    links: Arc<Mutex<HashMap<String, places::Links>>>,
+}
+
+impl RowChatStore {
+    /// An in-memory store.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The store kept in `dir`.
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: Some(Arc::new(dir.into())),
+            ..Self::default()
+        }
+    }
+
+    /// The file one project's conversations are kept in, if the store is file-backed.
+    pub fn file_for(&self, project_id: &str) -> Option<PathBuf> {
+        let dir = self.dir.as_ref()?;
+        Some(dir.join(format!(
+            "{}.json",
+            crate::inspections::file_stem(project_id)
+        )))
+    }
+
+    /// Drop what is held in memory for `project_id`; the caller removes the file.
+    pub fn forget_project(&self, project_id: &str) {
+        self.lock().remove(project_id);
+        locked(&self.links).remove(project_id);
+    }
+
+    /// Every conversation of the project, and whether a damaged file was put aside for it.
+    pub fn list(&self, project_id: &str) -> Result<(Vec<RowChat>, bool), RowChatError> {
+        self.read(project_id, |p| (p.chats.clone(), p.set_aside))
+    }
+
+    /// Keep a question that is about to be sent.
+    pub fn ask(
+        &self,
+        project_id: &str,
+        new: NewQuestion<'_>,
+    ) -> Result<(ChatId, ExchangeId), RowChatError> {
+        self.write(project_id, |p| {
+            let id = match new.chat {
+                Some(id) => p.chat(id)?.id.clone(),
+                None => ChatId(format!("chat-{:06}", p.number())),
+            };
+            let exchange = RowExchange {
+                id: ExchangeId(format!("question-{:06}", p.number())),
+                question: redact_visible(new.question).into_owned(),
+                asked_at: new.now.to_string(),
+                inspection: new.inspection.to_string(),
+                answer: None,
+            };
+            let asked = (id.clone(), exchange.id.clone());
+            match p.chats.iter_mut().find(|c| c.id == id) {
+                Some(chat) => {
+                    chat.row = new.row;
+                    chat.exchanges
+                        .retain(|e| e.answer.is_some() || Some(&e.id) != new.again);
+                    chat.exchanges.push(exchange);
+                }
+                None => p.chats.push(RowChat {
+                    id,
+                    row: new.row,
+                    exchanges: vec![exchange],
+                }),
+            }
+            Ok(asked)
+        })
+    }
+
+    /// Write the answer to a kept question. Written again when its summary is there.
+    pub fn answer(
+        &self,
+        project_id: &str,
+        chat: &ChatId,
+        exchange: &ExchangeId,
+        answer: RowAnswer,
+    ) -> Result<(), RowChatError> {
+        let clean = |t: &str| redact_visible(t).into_owned();
+        let answer = RowAnswer {
+            text: clean(&answer.text),
+            summary: answer.summary.as_deref().map(clean),
+            sent: answer.sent,
+            looked_at: answer.looked_at.map(looked_at::kept),
+        };
+        self.write(project_id, |p| {
+            p.chat(chat)?
+                .exchanges
+                .iter_mut()
+                .find(|e| e.id == *exchange)
+                .ok_or(RowChatError::NoSuchQuestion)?
+                .answer = Some(answer);
+            Ok(())
+        })
+    }
+
+    pub fn delete(&self, project_id: &str, chat: &ChatId) -> Result<(), RowChatError> {
+        self.write(project_id, |p| {
+            p.chat(chat)?;
+            p.chats.retain(|c| c.id != *chat);
+            Ok(())
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, ProjectChats>> {
+        locked(&self.mem)
+    }
+
+    fn read<R>(
+        &self,
+        project_id: &str,
+        look: impl FnOnce(&ProjectChats) -> R,
+    ) -> Result<R, RowChatError> {
+        let mut mem = self.lock();
+        Ok(look(self.loaded(&mut mem, project_id)?))
+    }
+
+    /// Change a copy, write it, then hold it: a write that fails leaves everything as it was.
+    fn write<R>(
+        &self,
+        project_id: &str,
+        change: impl FnOnce(&mut ProjectChats) -> Result<R, RowChatError>,
+    ) -> Result<R, RowChatError> {
+        let mut mem = self.lock();
+        let held = self.loaded(&mut mem, project_id)?;
+        let mut next = held.clone();
+        let out = change(&mut next)?;
+        if let Some(file) = self.file_for(project_id) {
+            save(&file, &next).map_err(RowChatError::NotSaved)?;
+        }
+        *held = next;
+        Ok(out)
+    }
+
+    /// The project's conversations, read from its file the first time. A file that cannot be read
+    /// is an error, never an empty list that the next write would put in its place. One that does
+    /// not parse is put aside first.
+    fn loaded<'a>(
+        &self,
+        mem: &'a mut BTreeMap<String, ProjectChats>,
+        project_id: &str,
+    ) -> Result<&'a mut ProjectChats, RowChatError> {
+        if !mem.contains_key(project_id) {
+            let fresh = ProjectChats {
+                version: FILE_VERSION,
+                project_id: project_id.to_string(),
+                ..ProjectChats::default()
+            };
+            let found = match self.file_for(project_id) {
+                Some(file) => open(&file, fresh).map_err(RowChatError::Unreadable)?,
+                None => fresh,
+            };
+            mem.insert(project_id.to_string(), found);
+        }
+        Ok(mem.entry(project_id.to_string()).or_default())
+    }
+}
+
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn open(file: &Path, fresh: ProjectChats) -> std::io::Result<ProjectChats> {
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(fresh),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice::<ProjectChats>(&bytes) {
+        Ok(p) if p.project_id == fresh.project_id => Ok(p),
+        parsed => {
+            // The place only: a parse error can quote the text it stopped at.
+            let line = parsed.err().map_or(0, |e| e.line());
+            let aside = file.with_extension("json.corrupt");
+            std::fs::rename(file, &aside)?;
+            tracing::warn!(file = %file.display(), line, moved_to = %aside.display(), "a file of row conversations did not parse; it was put aside");
+            Ok(ProjectChats {
+                set_aside: true,
+                ..fresh
+            })
+        }
+    }
+}
+
+fn save(file: &Path, chats: &ProjectChats) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let json = serde_json::to_vec(chats).map_err(std::io::Error::other)?;
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, file)
+}
+
+#[cfg(test)]
+mod tests;

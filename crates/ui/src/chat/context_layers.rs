@@ -502,6 +502,31 @@ pub struct FindingContext {
     pub serial: u64,
 }
 
+impl FindingContext {
+    /// Which row this is, whatever was read about it.
+    pub(super) fn row(&self) -> String {
+        let (project, repo, rule) = (&self.project_id, &self.repo, &self.rule_id);
+        match self.site_key.as_str() {
+            "" => format!("{project} {repo} {rule} {}:{}", self.path, self.line),
+            key => format!("{project} {key}"),
+        }
+    }
+
+    /// The row of a conversation kept for `project_id`, its text still to be read.
+    pub(crate) fn of_row(project_id: &str, row: &camerata_api_types::row_chat::ChatRow) -> Self {
+        Self {
+            rule_id: row.rule_id.clone(),
+            severity: row.severity.clone(),
+            path: row.path.clone(),
+            line: row.line,
+            repo: row.repo.clone(),
+            project_id: project_id.to_string(),
+            site_key: row.key.clone(),
+            ..Self::default()
+        }
+    }
+}
+
 /// How the assistant answers about a focused finding (#454): the explanation modes the reviewer
 /// can ask for, honest uncertainty, and never a ruling.
 pub(crate) const FOCUSED_FINDING_GUIDE: &str = "\nThe reviewer is asking about this finding. \

@@ -322,6 +322,9 @@ pub(crate) struct FocusedFinding {
     /// The marks `text` stands between and what the chat may look up in the code.
     #[serde(default)]
     pub code: camerata_api_types::chat_look_up::CodeAccess,
+    /// The inspection the row was read from.
+    #[serde(default)]
+    pub inspection: String,
 }
 
 /// `GET /api/projects/:id/chat/finding?key=<site key>[&inspection=<id>]`: the focused context of
@@ -420,6 +423,7 @@ pub(crate) async fn finding_route(
         text,
         code_read: window.is_some(),
         code,
+        inspection: latest.id,
     })
     .into_response()
 }

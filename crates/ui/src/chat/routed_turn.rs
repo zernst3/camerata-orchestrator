@@ -259,7 +259,10 @@ pub(super) async fn routed_turn<C: ChatCaller>(
     );
     let mut picked = routed.ids.clone();
     // What the last answer about this row was given, so a further question can build on it.
-    let sent = history.last().map(|t| t.sent.clone()).unwrap_or_default();
+    let sent = history
+        .last()
+        .map(|t| t.sent.with_row(ctx.finding.as_ref()))
+        .unwrap_or_default();
     let answer = Answer {
         caller,
         budget: settings.budget,
@@ -294,7 +297,8 @@ pub(super) async fn routed_turn<C: ChatCaller>(
                 FOLLOWUP_MAX_PIECES,
             ));
         }
-        (resp, given) = answer.ask(&ctx, &picked, resp.sent).await?;
+        let sent = resp.sent.with_row(ctx.finding.as_ref());
+        (resp, given) = answer.ask(&ctx, &picked, sent).await?;
         cost = cost.zip(resp.cost_usd).map(|(a, b)| a + b);
     }
     // A marker over the limits is not honored: it is removed from what the operator reads.
@@ -307,7 +311,7 @@ pub(super) async fn routed_turn<C: ChatCaller>(
             resp.text = text;
         }
     }
-    resp.looked_at = LookedAt::of(&ctx, &resp.text, &given, cost);
+    resp.looked_at = super::look_up::looked_at_for(&ctx, &resp.text, &given, cost);
     if routed.fell_back {
         resp.text = format!("{FALLBACK_NOTE}{}", resp.text);
     }
@@ -352,7 +356,7 @@ impl<C: ChatCaller> Answer<'_, C> {
             Some(c) if resp.continued => c,
             _ => a,
         };
-        resp.sent.clone_from(&given.shared);
+        resp.sent = SentPieces::new(ctx.finding.as_ref(), given.shared.clone());
         Ok((resp, given))
     }
 }

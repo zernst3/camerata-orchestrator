@@ -69,11 +69,7 @@ impl CliCache {
 /// context, the sizes agree to the byte count of the reworded instructions.
 pub(super) fn before(ctx: &ChatContext, question: &str) -> (Sent, Sent, Assembled) {
     let registry = ctx.registry();
-    let directory = format!(
-        "{}{}",
-        registry.directory_for_budget(true, BUDGET),
-        registry.question_directory(true, BUDGET)
-    );
+    let directory = whole_directory(ctx, BUDGET);
     let one = |model: &str, text: String| Sent {
         model: model.to_string(),
         blocks: vec![Block {
@@ -87,20 +83,37 @@ pub(super) fn before(ctx: &ChatContext, question: &str) -> (Sent, Sent, Assemble
         ROUTER_MODEL,
         format!("{system}{directory}\nQUESTION:\n{question}"),
     );
+    let picked = registry.expand(&scripted_pick(&router.text()), question, 3);
+    let answer = answer_before(ctx, &picked, BUDGET);
+    let sent = one(ANSWER_MODEL, format!("{}{question}", answer.system));
+    (router, sent, answer)
+}
+
+/// The directory as it is listed for `budget`: what the router reads, and the answer read before.
+fn whole_directory(ctx: &ChatContext, budget: u64) -> String {
+    let registry = ctx.registry();
+    format!(
+        "{}{}",
+        registry.directory_for_budget(true, budget),
+        registry.question_directory(true, budget)
+    )
+}
+
+/// The answer's context as it was before, with the `picked` pieces that fitted beside the
+/// directory.
+pub(super) fn answer_before(ctx: &ChatContext, picked: &[String], budget: u64) -> Assembled {
     let mut ids = vec![FOCUSED_FINDING_PIECE.to_string()];
-    ids.extend(registry.expand(&scripted_pick(&router.text()), question, 3));
-    let pieces = registry.fetch(&ids, true);
-    let answer = assemble(
+    ids.extend(picked.iter().cloned());
+    let directory = whole_directory(ctx, budget);
+    assemble(
         PromptParts {
             stable: &format!("{}\n\n{directory}", fixed_instructions(Some("Acme Portal"))),
             shared: &[],
             notes: "",
-            fresh: pieces.pieces(),
+            fresh: ctx.registry().fetch(&ids, true).pieces(),
         },
-        BUDGET,
-    );
-    let sent = one(ANSWER_MODEL, format!("{}{question}", answer.system));
-    (router, sent, answer)
+        budget,
+    )
 }
 
 /// The ids of the pieces a request carries, in order.

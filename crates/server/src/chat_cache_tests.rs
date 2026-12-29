@@ -150,6 +150,28 @@ fn a_further_question_on_the_row_builds_on_what_was_sent_while_the_cache_holds_i
     }
 }
 
+/// A small old piece beside large new ones: for the one call the longer form costs less, because
+/// it leaves the new pieces unwritten. Without an entry to read it is not taken all the same: not
+/// for another row, whose text the old piece was not picked for, and not after a pause.
+#[test]
+fn the_longer_form_is_not_taken_when_the_cache_does_not_hold_its_start() {
+    for carrier in [Carrier::Api, Carrier::Cli] {
+        for (old, new) in [(300, 2_000), (1_000, 8_000), (0, 12_000), (1_000, 12_000)] {
+            let mut chat = Chat::new(carrier);
+            chat.ask(&row(old, 0), None);
+            let other_row = |pieces: usize, own: usize| Layout {
+                shared: text("second", 5_000 + pieces),
+                ..row(0, own)
+            };
+            let p = chat.plan(&other_row(new, 0), Some(&other_row(old, new)), false);
+            assert!(!p.continued, "{carrier:?} {old} {new}: another row");
+            chat.wait(6);
+            let p = chat.plan(&row(new, 0), Some(&row(old, new)), false);
+            assert!(!p.continued, "{carrier:?} {old} {new}: after a pause");
+        }
+    }
+}
+
 #[test]
 fn a_changed_directory_or_row_is_not_taken_for_the_one_the_cache_holds() {
     let chat = Chat::new(Carrier::Api);

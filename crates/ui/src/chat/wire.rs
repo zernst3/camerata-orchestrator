@@ -22,7 +22,37 @@ pub(super) struct ChatResp {
     /// The pieces a further question about the same row can build on. Filled in by the turn,
     /// never by the server.
     #[serde(skip)]
-    pub(super) sent: Vec<String>,
+    pub(super) sent: SentPieces,
+}
+
+/// The pieces an answer was given together with the row it is about. They say which row that is,
+/// so what was picked for one row never goes out beside another.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct SentPieces {
+    row: String,
+    ids: Vec<String>,
+}
+
+impl SentPieces {
+    pub(super) fn new(row: Option<&FindingContext>, ids: Vec<String>) -> Self {
+        Self {
+            row: row.map(FindingContext::row).unwrap_or_default(),
+            ids,
+        }
+    }
+
+    /// The pieces, to keep with a conversation that is about one row.
+    pub(super) fn into_ids(self) -> Vec<String> {
+        self.ids
+    }
+
+    /// The pieces, when they went out with `row`.
+    pub(super) fn with_row(&self, row: Option<&FindingContext>) -> Vec<String> {
+        match row {
+            Some(row) if row.row() == self.row => self.ids.clone(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// One turn in the local transcript.
@@ -38,7 +68,7 @@ pub(super) struct Turn {
     pub(super) project: Option<String>,
     /// The pieces this answer was given together with the row it is about, so the next question
     /// about the row can build on them.
-    pub(super) sent: Vec<String>,
+    pub(super) sent: SentPieces,
     /// What the app says below this answer.
     pub(super) looked_at: Option<LookedAt>,
 }
@@ -226,13 +256,25 @@ pub(super) async fn persist_chat_choice(
     }
 }
 
+/// Everything the review holds about one row, and the inspection it was read from.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+pub(crate) struct FocusedText {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub inspection: String,
+    /// What may be looked up in the row's code.
+    #[serde(default)]
+    pub code: camerata_api_types::chat_look_up::CodeAccess,
+}
+
 /// Read the focused context of one row (#454): `GET /api/projects/:id/chat/finding?key=<site
 /// key>`. The server reads the project's latest inspection, the rule's full text and a redacted
 /// window of the project's own clone. `Err` carries the server's reason, or what went wrong.
 pub(super) async fn fetch_focused_finding(
     project_id: &str,
     site_key: &str,
-) -> Result<Focused, String> {
+) -> Result<FocusedText, String> {
     let resp = reqwest::Client::new()
         .get(format!(
             "{}/api/projects/{project_id}/chat/finding",
@@ -252,7 +294,7 @@ pub(super) async fn fetch_focused_finding(
             .unwrap_or_else(|| format!("the server answered {status}"));
         return Err(message);
     }
-    serde_json::from_str::<Focused>(&body)
+    serde_json::from_str::<FocusedText>(&body)
         .map_err(|_| "the server's answer could not be read".to_string())
 }
 
@@ -295,7 +337,7 @@ pub(super) struct ChatHistoryTurn {
     pub(super) project: Option<String>,
     /// The pieces the answer was given with its row; kept local, never sent to the server.
     #[serde(skip)]
-    pub(super) sent: Vec<String>,
+    pub(super) sent: SentPieces,
 }
 
 /// Build the history payload from the current turns signal.
@@ -350,7 +392,7 @@ pub(super) struct TurnRun {
 
 impl TurnRun {
     /// The pieces a further question about the same row can build on (none after a failure).
-    pub(super) fn sent(&self) -> Vec<String> {
+    pub(super) fn sent(&self) -> SentPieces {
         self.reply
             .as_ref()
             .map(|r| r.sent.clone())

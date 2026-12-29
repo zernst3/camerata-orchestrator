@@ -429,6 +429,13 @@ impl InspectionStore {
             .cloned()
     }
 
+    /// When the inspection `entry_id` was started, if it is still kept.
+    pub(crate) fn started_at(&self, project_id: &str, entry_id: &str) -> Option<String> {
+        let guard = self.lock();
+        let entry = guard.get(project_id)?.iter().find(|e| e.id == entry_id)?;
+        Some(entry.started_at.clone())
+    }
+
     /// The entry of `project_id` with the id `entry_id`, or its latest without one, by name alone:
     /// no report is cloned, so a read that is already composed costs none
     /// ([`crate::kept_review`]).

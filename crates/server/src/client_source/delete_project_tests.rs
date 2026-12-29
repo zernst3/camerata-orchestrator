@@ -202,6 +202,19 @@ fn seed(
         )
         .unwrap();
 
+    // A conversation about a row.
+    let asked = crate::row_chats::NewQuestion {
+        chat: None,
+        again: None,
+        row: camerata_api_types::row_chat::ChatRow::default(),
+        question: sentinel,
+        inspection: "insp-1",
+        now: NOW,
+    };
+    state.row_chats.ask(pid, asked).unwrap();
+    let chats = state.row_chats.file_for(pid).unwrap();
+    put(chats.with_extension("json.corrupt"), sentinel.to_string());
+
     // Stray leftovers beside the inspection file.
     let insp = state.inspections.file_for(pid).unwrap();
     put(insp.with_extension("json.tmp"), sentinel.to_string());
@@ -465,6 +478,8 @@ async fn deleting_a_project_removes_every_copy_of_its_data_and_nothing_of_the_ot
     assert!(fx.state.edits.list(&fx.project_id).is_empty());
     assert!(fx.state.engine_check.list(&fx.project_id).is_empty());
     assert!(fx.state.recheck_holds().get(&fx.project_id).is_empty());
+    let chats = |pid: &str| fx.state.row_chats.list(pid).unwrap().0.len();
+    assert_eq!((chats(&fx.project_id), chats(&w.b_id)), (0, 1));
     assert!(fx.state.draft.load(&fx.project_id).is_none());
     assert!(fx.state.get_last_scan(&fx.project_id).is_none());
     assert_eq!(fx.state.scan_cache.project_bytes(&fx.project_id), 0);
