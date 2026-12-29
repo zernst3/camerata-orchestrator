@@ -75,10 +75,10 @@ fn a_key_that_is_not_shown_is_named() {
 #[test]
 fn a_package_that_keeps_keys_itself_is_named() {
     says(
-        "import { persist } from \"zustand/middleware\";\nimport { ThemeProvider } from \"next-themes\";\nimport { useState } from \"react\";",
+        "import { persistStore } from \"redux-persist\";\nimport store from \"store2\";\nimport { useState } from \"react\";",
         &[
-            "? keys that the package `zustand/middleware` keeps",
-            "? keys that the package `next-themes` keeps",
+            "? keys that the package `redux-persist` keeps",
+            "? keys that the package `store2` keeps",
         ],
     );
 }

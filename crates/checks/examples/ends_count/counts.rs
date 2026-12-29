@@ -9,7 +9,7 @@ use camerata_checks::client_server::Place;
 use camerata_checks::ends_files::{is_env_file, may_hold_code};
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::message_ends::{self, Like, Outcome, Reason, Side};
-use camerata_checks::stored_ends::form::{Act, NotCounted};
+use camerata_checks::stored_ends::form::{Act, Hides, NotCounted};
 use camerata_checks::tool_ends::form::{NotRead, RunBy};
 use camerata_checks::{schedule_ends, setting_ends, stored_ends, tool_ends};
 use serde::Serialize;
@@ -273,13 +273,14 @@ fn stored(view: &RepoView<'_>, folder: &Folder) -> Counts {
         let missing = missing_code(folder).map(|(path, why)| NotCounted {
             place: top(path),
             reason: why.clone(),
+            hides: Hides::of_missing(path),
         });
         ends.not_counted.extend(missing);
     }
-    let found = stored_ends::count::count(&ends);
+    let found = stored_ends::compare::compare(&ends);
     let uses = |act| ends.uses.iter().filter(|u| u.act == act).count();
     let mut counts = Counts {
-        basis: "Count only. Agreement means a key is written and read. Pairs are suggestions.",
+        basis: "Agreement means a key is written and read. Places that are not read are in extra.",
         sides: BTreeMap::from([
             ("writes", uses(Act::Write)),
             ("reads", uses(Act::Read)),
@@ -288,15 +289,26 @@ fn stored(view: &RepoView<'_>, folder: &Folder) -> Counts {
         agree: found.both_ends,
         extra: BTreeMap::from([
             ("keys", found.keys),
-            ("loose ends", found.loose.len()),
-            ("pairs", found.pairs.len() + found.more_pairs),
-            ("pairs not listed", found.more_pairs),
+            ("keys with one end", found.loose.len()),
+            ("fields read", found.with_fields),
+            ("fields not shown", found.fields_not_shown.len()),
+            ("places not counted", found.not_counted.len()),
         ]),
-        notes: found.lines(),
         ..Counts::default()
     };
-    for item in &found.not_counted {
-        counts.open(&item.reason);
+    counts.certain = found.differences.len();
+    counts.held = found.held.len();
+    for one in &found.not_compared {
+        counts.open(&one.reason);
     }
+    let rows = counts.certain + counts.held;
+    let mut lines = found.lines();
+    let first = if lines.is_empty() {
+        None
+    } else {
+        Some(lines.remove(0))
+    };
+    counts.lines(lines.into_iter(), rows);
+    counts.notes.extend(first);
     counts
 }

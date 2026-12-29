@@ -1,7 +1,7 @@
 //! Cookies in Python. Read on 2026-12-24 in the packages: `starlette` 1.11.2, `fastapi` 0.168.4,
 //! `django` 6.1.4, `werkzeug` 3.1.9 (Flask) and `aiohttp` 3.14.5.
 
-use super::form::{Act, NotCounted, Store, StoredEnds, StoredUse};
+use super::form::{Act, Hides, Inside, NotCounted, Store, StoredEnds, StoredUse};
 use super::packages::{not_read, reason};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
@@ -25,10 +25,11 @@ pub(super) fn read(files: &[(String, String)]) -> StoredEnds {
     let mut ends = StoredEnds::default();
     for (file, tree) in program.files() {
         for (at, name, from) in program.imports(file) {
-            if let Some(package) = not_read(&name).filter(|_| from.is_none()) {
+            if let Some((package, hides)) = not_read(&name).filter(|_| from.is_none()) {
                 ends.not_counted.push(NotCounted {
                     place: program.place(at),
                     reason: reason(package),
+                    hides,
                 });
             }
         }
@@ -52,6 +53,7 @@ pub(super) fn read(files: &[(String, String)]) -> StoredEnds {
         .extend(unread.into_iter().map(|(file, reason)| NotCounted {
             place: Place::top(&file),
             reason: reason.to_string(),
+            hides: Hides::File,
         }));
     ends
 }
@@ -188,6 +190,7 @@ impl Finder<'_, '_, '_> {
         self.ends.not_counted.push(NotCounted {
             place: self.program.place(self.here(node)),
             reason: ALL.to_string(),
+            hides: Hides::Store(Store::Cookie),
         });
     }
 
@@ -209,6 +212,7 @@ impl Finder<'_, '_, '_> {
             self.ends.not_counted.push(NotCounted {
                 place,
                 reason: "a key of a cookie that the code does not show".to_string(),
+                hides: Hides::Store(Store::Cookie),
             });
             return;
         }
@@ -216,7 +220,11 @@ impl Finder<'_, '_, '_> {
             store: Store::Cookie,
             act,
             key,
+            named: vec![place.clone()],
             place,
+            within: None,
+            inside: Inside::unknown(),
+            moves: false,
         });
     }
 

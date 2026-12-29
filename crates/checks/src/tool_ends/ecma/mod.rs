@@ -50,14 +50,28 @@ mod shapes;
 mod types;
 mod uses;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use self::roles::Roles;
 use self::sets::Sets;
-use super::form::{NotRead, ToolEnds};
-use crate::client_server::syntax::{is_ecma, Program};
+use super::form::{DescribedFields, NotRead, ToolEnds};
+use crate::client_server::syntax::{is_ecma, At, Program};
 use crate::client_server::Place;
 use crate::model_calls::skipped;
+
+/// The fields of a value of the type at `at`, each with the place of its own type. `None`: not all
+/// of the type is shown.
+pub(crate) fn fields_of_type(
+    program: &Program<'_>,
+    at: At,
+) -> Option<BTreeMap<String, Option<At>>> {
+    types::fields(program, at)
+}
+
+/// The fields of a zod object, or `None` when the expression is no zod object.
+pub(crate) fn fields_of_schema(program: &Program<'_>, at: At) -> Option<DescribedFields> {
+    schema::zod(program, at)
+}
 
 /// Whether this reader takes the file at `path`.
 pub(super) fn reads(path: &str) -> bool {

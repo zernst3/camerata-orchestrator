@@ -16,7 +16,7 @@ They come from three branches that started at the same commit (`76f859f1a`): `cl
 | `CAMERATA_FEATURE_COMPARE_SETTINGS` | Settings the code reads, with the example files |
 | `CAMERATA_FEATURE_COMPARE_SCHEDULES` | Schedules that call an address, with the routes |
 | `CAMERATA_FEATURE_COMPARE_AI_TOOLS` | Tools described to a model, with the code that runs them |
-| `CAMERATA_FEATURE_COUNT_STORED_DATA` | Counts stored data that is only written or only read. This is a count and no comparison |
+| `CAMERATA_FEATURE_COUNT_STORED_DATA` | Compares the keys and the values of cookies and browser storage (section 14). Until 2026-12-29 it was only a count |
 
 All are off by default. No config file can turn one on.
 
@@ -243,7 +243,7 @@ No test was dropped. "Tests" counts the test functions in a file.
 | Settings | A small rule of its own. `ARCH-CONFIG-CHECKED-AT-START-1` doesn't cover it |
 | Schedules | One more sentence in `ARCH-APP-SERVER-AGREE-1`: a schedule in a settings file isn't a call the project's code makes |
 | AI tools | A rule of its own. None fits |
-| Stored data | None. It is a count |
+| Stored data | None in this section. The rules since 2026-12-29 are in section 14 |
 
 ## 7. Counted lists
 
@@ -393,3 +393,39 @@ The brief is `docs/plans/2026-12-29_comparisons-until-usable.md` on `brief/revie
 - **A list of objects and a map made from it,** also when a copy leaves out the code: `({ execute, ...spec }) => spec`, `{k: v for k, v in tool.items() if k != "run"}`.
 - **Lists that are joined, filtered and handed on:** `[...A, ...B]`, `A.concat(B)`, `A + B`, and the ways to ask whose tool a name is (`A.some(..)`, `any(..)`, a set of the names).
 - **A name that is handed on to code which does nothing for it** counts as run by nobody.
+
+## 14. Stored data: from a count to a comparison (from 2026-12-29)
+
+The first review planted six faults in stored data and none was reported: four were a note among many, two were passed over without a word (`usable-ai-tools-0.md`, causes 6 and 7). So the count became a comparison of cookies, `localStorage` and `sessionStorage`. The switch keeps its name and stays off.
+
+**What is held against each other**
+
+| What | A certain report | No report |
+|---|---|---|
+| **The key** | A key is read, nothing writes it, and a written key is like it: the same key in the other store, another spelling, the parts in another order, a word more or less, one other word. Or both are the only ones of their file with one end | A key with one end and nothing like it: a flag for finding faults, a key another program sets. It is a note |
+| **An old name** | none | The reader looks under the new name first, moves the value, or removes the old key |
+| **A key that is removed** | Nothing writes it, a written key is like it, and nobody removes that one | Both names are removed in one function. Where the right one is removed elsewhere, it is a question for a person |
+| **A field inside the value** | The code reads it, nothing writes it, and the code needs it, or a written field nobody reads is left over | The code does without it, or reads it beside the new name. It is "Worth knowing" |
+| **A text** | The code compares the value with texts of which none is ever written | One of them is written |
+
+Fields are compared at any depth and in the items of a list (`items[].quantity`). What is written is read from the code, from schemas and from TypeScript types; what is read is followed through functions, loops, the state of a page and schemas. Functions of fourteen packages that keep a value under a key count as both ends of it.
+
+**What it can't read is said.** The first line names how many keys the code has, how many have both ends, for how many the fields were compared, and each key whose fields were not. A key whose other end may stand in a file nobody saw, or in a call that is not known, is "can't tell" with that place. Python's side of a cookie is compared by its key only.
+
+**The numbers.** Seventeen real open source apps of seventeen builders, and 22 faults of eight kinds planted in copies of eleven of them, beside 14 correct changes of the same kinds in other copies.
+
+| Round | Keys | Both ends | False reports | "Can't tell" | Planted: certain | For a person | A note | Passed over | Correct changes reported |
+|---|---|---|---|---|---|---|---|---|---|
+| 0, the count (eight apps) | 397 | 314 | 0 | a list of 487 pairs | 0 | 0 | not planted | not planted | not planted |
+| 1, the comparison | 567 | 473 | 0 | 0 | 14 | 0 | 6 | 2 | 0 |
+| 2, its own first misses | 567 | 473 | 0 | 0 | 19 | 1 | 2 | 0 | 0 |
+
+The two notes of round 2: a wrong name that is read in one function with the right one, which looks like an old name; and a value that is written from code which does not show its fields, named in the first line.
+
+**Time.** The check of stored data got faster, because the callers of a function are looked up once for the repository and no longer once for each file: 52 to 17 seconds for the largest app (3.4 million lines), 2.2 to 1.6 for a middle one.
+
+## 15. For the owner
+
+1. **Stored data compares now.** The brief of 2026-12-29 asks for it (causes 6 and 7). The lines still start with "Counted stored data in", because other places know that start. "Compared stored data in" would be truer.
+2. **New sentences for the operator, none for clients:** "`cartItems` is read from local storage in ..., and nothing writes it. `cart-items` is written ..., and nothing reads it."; "the code in ... reads `quantity` from it, and nothing writes that"; "compares it with `true`, and only `1` is written"; "Worth knowing: ...".
+3. **Two choices that can be taken back.** A folder whose name starts with a dot (`.agents`) hides no code of the product. An old name that is read in the same function as the new one is never a certain report: reporting it would find one more of the 22 planted faults, and accuse every app that still looks under an old name.

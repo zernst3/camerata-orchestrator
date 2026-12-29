@@ -40,6 +40,8 @@ mod tests;
 use self::form::ToolEnds;
 use crate::arch_checker::RepoView;
 
+pub(crate) use self::ecma::{fields_of_schema, fields_of_type};
+
 /// Read both ends of the AI tools of a repository. Test code and vendored or built code are not
 /// the product's own and are left out.
 pub fn tool_ends(repo: &RepoView<'_>) -> ToolEnds {

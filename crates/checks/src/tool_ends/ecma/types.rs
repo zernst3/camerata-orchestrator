@@ -1,7 +1,7 @@
 //! What a type the code writes says about the fields of a value: which ones there are, and
 //! whether one may be missing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::roles::parameter;
 use super::schema::zod;
@@ -130,10 +130,17 @@ fn declared(module: &Module<'_>, name: &str) -> Option<NodeId> {
 
 /// The keys that a value of the type at `at` has. `None`: not all of the type is shown.
 pub(super) fn keys(program: &Program<'_>, at: At) -> Option<BTreeSet<String>> {
+    fields(program, at).map(|fields| fields.into_keys().collect())
+}
+
+/// [`keys`], each with the place where its own type is written, when it is.
+pub(super) fn fields(program: &Program<'_>, at: At) -> Option<Fields> {
     keys_in(program, at, MAX_NAMES)
 }
 
-fn keys_in(program: &Program<'_>, at: At, left: usize) -> Option<BTreeSet<String>> {
+type Fields = BTreeMap<String, Option<At>>;
+
+fn keys_in(program: &Program<'_>, at: At, left: usize) -> Option<Fields> {
     let left = left.checked_sub(1)?;
     let module = program.module(at.file)?;
     let tree = &module.tree;
@@ -143,12 +150,13 @@ fn keys_in(program: &Program<'_>, at: At, left: usize) -> Option<BTreeSet<String
         "object_type" | "interface_body" => {
             let names = tree.children(at.node).map(|field| {
                 let name = tree.child(field, "name")?;
-                Some(plain_key(tree.text(name)).to_string())
+                let own = tree.child(field, "type").map(|node| At { node, ..at });
+                Some((plain_key(tree.text(name)).to_string(), own))
             });
             names.collect()
         }
         "intersection_type" => {
-            let mut all = BTreeSet::new();
+            let mut all = Fields::new();
             for part in tree.children(at.node) {
                 all.extend(of(part)?);
             }
@@ -172,16 +180,25 @@ fn keys_in(program: &Program<'_>, at: At, left: usize) -> Option<BTreeSet<String
                 "Partial" | "Required" | "Readonly" => of(first),
                 "Omit" => {
                     let without = named()?;
-                    Some(of(first)?.difference(&without).cloned().collect())
+                    let mut fields = of(first)?;
+                    fields.retain(|name, _| !without.contains(name));
+                    Some(fields)
                 }
-                "Pick" => named(),
+                "Pick" => {
+                    let known = of(first).unwrap_or_default();
+                    let own = |name: String| {
+                        let own = known.get(&name).copied().flatten();
+                        (name, own)
+                    };
+                    Some(named()?.into_iter().map(own).collect())
+                }
                 // `z.infer<typeof Order>`.
                 _ => {
                     let query = Some(first).filter(|n| tree.is(*n, "type_query"))?;
                     let schema = tree.children(query).next()?;
                     let fields = zod(program, At { node: schema, ..at })?;
-                    let keys = fields.needed.into_keys().collect();
-                    fields.whole.then_some(keys)
+                    let keys = fields.needed.into_keys().map(|name| (name, None));
+                    fields.whole.then_some(keys.collect())
                 }
             }
         }

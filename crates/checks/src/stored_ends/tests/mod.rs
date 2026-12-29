@@ -3,9 +3,12 @@
 
 mod apps;
 mod ecma;
+mod insides;
+mod names;
+mod packages;
 mod python;
 
-use super::count::{count, Count};
+use super::compare::{compare, Compared, Difference};
 use super::form::{Act, Store, StoredEnds};
 use super::stored_ends;
 use crate::arch_checker::RepoView;
@@ -22,8 +25,13 @@ fn ends(files: &[(&str, &str)]) -> StoredEnds {
     })
 }
 
-fn counted(files: &[(&str, &str)]) -> Count {
-    count(&ends(files))
+fn compared(files: &[(&str, &str)]) -> Compared {
+    compare(&ends(files))
+}
+
+/// Every difference that is certain, as its line.
+fn differences(found: &Compared) -> Vec<String> {
+    found.differences.iter().map(Difference::line).collect()
 }
 
 /// Each use as `write cookie theme`, and `? reason` for what is not counted.
@@ -48,7 +56,7 @@ fn uses(files: &[(&str, &str)]) -> Vec<String> {
 
 #[test]
 fn a_repository_that_keeps_nothing_has_no_lines() {
-    let found = counted(&[
+    let found = compared(&[
         ("a.ts", "export const total = (a: number) => a + 1;"),
         ("a.py", "x = {}.get(\"a\")"),
     ]);
@@ -66,85 +74,63 @@ fn a_file_that_cannot_be_read_is_named() {
 
 #[test]
 fn a_key_counts_once_and_ends_in_two_languages_meet() {
-    let found = counted(&[
+    let found = compared(&[
         (
             "a.ts",
             "document.cookie = \"theme=dark\"; document.cookie = \"theme=light\";",
         ),
         ("a.py", "def f(request): return request.COOKIES[\"theme\"]"),
     ]);
-    assert_eq!(found.both_ends, 1);
-    assert!(found.loose.is_empty() && found.pairs.is_empty());
-    assert_eq!(
-        found.lines(),
-        ["Stored data: 1 key, 1 with both ends. What stands inside a value is not looked at."]
-    );
+    assert_eq!(found.lines(), ["Stored data: 1 key, 1 with both ends."]);
 }
 
 #[test]
-fn every_pair_of_loose_ends_is_listed_the_likest_first() {
-    let found = counted(&[(
+fn keys_that_only_have_one_end_are_named_and_no_fault() {
+    let found = compared(&[(
         "a.js",
         r#"
 localStorage.setItem("basket", b);
-localStorage.setItem("cart-items", c);
-localStorage.getItem("cartItems");
-sessionStorage.getItem("basket");
+localStorage.setItem("size", c);
+localStorage.getItem("debug");
+localStorage.getItem("trace");
 document.cookie = "cart_items=1";
+localStorage.removeItem("first_visit");
 "#,
     )]);
     assert_eq!(
         found.lines(),
         [
-            "Stored data: 5 keys, 0 with both ends. What stands inside a value is not looked at.",
+            "Stored data: 6 keys, 0 with both ends.",
             "`basket` is written to local storage in a.js:2, and no file we read reads it.",
-            "`cart-items` is written to local storage in a.js:3, and no file we read reads it.",
-            "`cartItems` is read from local storage in a.js:4, and no file we read writes it.",
-            "`basket` is read from session storage in a.js:5, and no file we read writes it.",
+            "`size` is written to local storage in a.js:3, and no file we read reads it.",
+            "`debug` is read from local storage in a.js:4, and no file we read writes it.",
+            "`trace` is read from local storage in a.js:5, and no file we read writes it.",
             "`cart_items` is written to a cookie in a.js:6, and no file we read reads it.",
-            "Pair, the same key in two stores: `basket` written in a.js:2, `basket` read in a.js:5.",
-            "Pair, differs only in spelling: `cart-items` written in a.js:3, `cartItems` read in a.js:4.",
-            "Pair: `basket` written in a.js:2, `cartItems` read in a.js:4.",
-            "Pair: `cart-items` written in a.js:3, `basket` read in a.js:5.",
-        ]
-    );
-}
-
-#[test]
-fn a_key_that_is_removed_and_never_written_is_loose_as_well() {
-    let found = counted(&[(
-        "a.js",
-        r#"
-localStorage.setItem("token", t);
-localStorage.getItem("token");
-localStorage.setItem("seen", 1);
-localStorage.getItem("seen");
-localStorage.removeItem("seen");
-localStorage.removeItem("access_token");
-"#,
-    )]);
-    assert_eq!(
-        found.lines(),
-        [
-            "Stored data: 3 keys, 2 with both ends. What stands inside a value is not looked at.",
-            "`access_token` is removed from local storage in a.js:7, and no file we read writes it.",
-            // The one key that is written and that nobody removes.
-            "Pair: `token` written in a.js:2, `access_token` removed in a.js:7.",
+            "`first_visit` is removed from local storage in a.js:7, and no file we read writes it.",
         ]
     );
 }
 
 #[test]
 fn a_key_with_a_part_made_at_run_time_meets_the_keys_it_can_be() {
-    let found = counted(&[(
+    let found = compared(&[(
         "a.js",
         r#"
 export const save = (id, v) => localStorage.setItem(`cart:${id}`, v);
 export const first = () => localStorage.getItem("cart:1");
-export const old = (id) => localStorage.getItem(`${id}:cart`);
+export const old = (id) => localStorage.getItem(`${id}:basket`);
 "#,
     )]);
     assert_eq!(found.both_ends, 2);
     let loose: Vec<&str> = found.loose.iter().map(|l| l.key.as_str()).collect();
-    assert_eq!(loose, ["{}:cart"]);
+    assert_eq!(loose, ["{}:basket"]);
+}
+
+#[test]
+fn many_keys_are_compared_without_a_loop_over_all_pairs_of_uses() {
+    crate::ends_shared::steps::at_most_squared(300, |size| {
+        let lines = (0..size)
+            .map(|n| format!("localStorage.setItem('w{n}.a', x); localStorage.getItem('r{n}.b');"));
+        compared(&[("a.js", &lines.collect::<Vec<_>>().join("\n"))]);
+    });
 }

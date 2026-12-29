@@ -389,9 +389,10 @@ fn stored_data(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
             .extend(missing.map(|(path, why)| stored_ends::form::NotCounted {
                 place: top(path),
                 reason: why.clone(),
+                hides: stored_ends::form::Hides::of_missing(path),
             }));
     }
-    stored_ends::count::count(&ends).lines()
+    stored_ends::compare::compare(&ends).lines()
 }
 
 fn top(path: &str) -> Place {

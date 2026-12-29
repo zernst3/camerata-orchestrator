@@ -4,12 +4,21 @@
 //! browser's own: <https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API> and
 //! <https://developer.mozilla.org/en-US/docs/Web/API/Document/cookie>.
 
-use super::form::{Act, NotCounted, Store, StoredEnds, StoredUse};
+mod inside;
+mod keys;
+mod looked_at;
+mod names;
+mod packages;
+mod page;
+mod written;
+
+use self::keys::Done;
+use super::form::{Act, Hides, NotCounted, Store, StoredEnds};
 use super::packages::{not_read, reason};
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
-use crate::client_server::text::{ParamRef, Piece, Reader, Text};
+use crate::client_server::text::{ParamRef, Piece, Text};
 use crate::client_server::Place;
 use crate::ends_shared::CallsByFunction;
 use crate::model_calls::skipped;
@@ -25,10 +34,11 @@ const OF_STORE: &[&str] = &["getItem", "setItem", "removeItem", "clear", "key", 
 pub(super) fn read(files: &[(String, String)]) -> StoredEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     let mut ends = StoredEnds::default();
+    let callers = CallsByFunction::default();
     for (file, module) in program.files() {
         let mut finder = Finder {
             program: &program,
-            callers: CallsByFunction::default(),
+            callers: &callers,
             module,
             file,
             ends: &mut ends,
@@ -37,17 +47,19 @@ pub(super) fn read(files: &[(String, String)]) -> StoredEnds {
             finder.node(node);
         }
     }
+    names::find(&program, &mut ends);
     ends.not_counted
         .extend(unread.into_iter().map(|(file, reason)| NotCounted {
             place: Place::top(&file),
             reason: reason.to_string(),
+            hides: Hides::File,
         }));
     ends
 }
 
 struct Finder<'a, 'p, 's> {
     program: &'p Program<'s>,
-    callers: CallsByFunction,
+    callers: &'a CallsByFunction,
     module: &'p Module<'s>,
     file: FileId,
     ends: &'a mut StoredEnds,
@@ -61,11 +73,18 @@ impl<'s> Finder<'_, '_, 's> {
         }
     }
 
-    fn not_counted(&mut self, node: NodeId, reason: String) {
+    fn not_counted(&mut self, node: NodeId, reason: String, hides: Hides) {
         self.ends.not_counted.push(NotCounted {
             place: Place::of(self.program, self.here(node)),
             reason,
+            hides,
         });
+    }
+
+    /// All cookies go on at once: any of them may be read there.
+    fn all_cookies(&mut self, node: NodeId) {
+        let reason = "all cookies are read at once".to_string();
+        self.not_counted(node, reason, Hides::Store(Store::Cookie));
     }
 
     fn node(&mut self, node: NodeId) {
@@ -79,10 +98,15 @@ impl<'s> Finder<'_, '_, 's> {
                 let required = self.module.required(node);
                 self.package(node, required);
                 self.call(node);
+                self.keeper(node);
             }
             "member_expression" | "subscript_expression" => self.member(node),
             "assignment_expression" => self.page_cookie(node),
-            "variable_declarator" => self.taken_apart(node),
+            "variable_declarator" => {
+                self.taken_apart(node);
+                self.setters(node);
+            }
+            "jsx_opening_element" | "jsx_self_closing_element" => self.themes(node),
             _ => {}
         }
         if matches!(tree.kind(node), "identifier" | "member_expression") {
@@ -91,8 +115,8 @@ impl<'s> Finder<'_, '_, 's> {
     }
 
     fn package(&mut self, node: NodeId, specifier: Option<&str>) {
-        if let Some(package) = specifier.and_then(not_read) {
-            self.not_counted(node, reason(package));
+        if let Some((package, hides)) = specifier.and_then(not_read) {
+            self.not_counted(node, reason(package), hides);
         }
     }
 
@@ -117,38 +141,43 @@ impl<'s> Finder<'_, '_, 's> {
         };
         let arguments = self.module.arguments(call);
         let first = arguments.first().copied();
+        let done = |store, act| Done {
+            store,
+            act,
+            at: call,
+            value: arguments.get(1).copied().filter(|_| act == Act::Write),
+        };
         if let Some(store) = self.store(object) {
             if let (Some(act), Some(key)) = (act_of(method), first) {
-                self.used(store, act, key);
+                self.used(done(store, act), key);
             }
             return;
         }
-        if let Some(param) = self.param(object).filter(|_| act_of(method).is_some()) {
-            return self.call_on_a_param(&param, method, first);
+        if let (Some(act), Some(key)) = (act_of(method), first) {
+            if let Some(param) = self.param(object) {
+                // The caller says which store it is.
+                return self.on_a_param(&param, done(Store::Local, act), key);
+            }
         }
         if self.is_cookies(object) {
             let act = match method {
                 "get" | "has" => Act::Read,
                 "set" => Act::Write,
                 "delete" | "remove" => Act::Remove,
-                "getAll" | "toString" => {
-                    return self.not_counted(call, "all cookies are read at once".to_string());
-                }
+                "getAll" | "toString" => return self.all_cookies(call),
                 _ => return,
             };
             match first.map(|key| self.name_in(key)) {
-                Some(key) => self.used(Store::Cookie, act, key),
-                None if act == Act::Read => {
-                    self.not_counted(call, "all cookies are read at once".to_string());
-                }
+                Some(key) => self.used(done(Store::Cookie, act), key),
+                None if act == Act::Read => self.all_cookies(call),
                 None => {}
             }
             return;
         }
         match (method, first, arguments.get(1)) {
             // `res.cookie(name, value)` of Express.
-            ("cookie", Some(key), Some(_)) => self.used(Store::Cookie, Act::Write, key),
-            ("clearCookie", Some(key), _) => self.used(Store::Cookie, Act::Remove, key),
+            ("cookie", Some(key), Some(_)) => self.used(done(Store::Cookie, Act::Write), key),
+            ("clearCookie", Some(key), _) => self.used(done(Store::Cookie, Act::Remove), key),
             ("setHeader" | "append" | "header" | "set", Some(header), Some(value)) => {
                 let name = plain_key(tree.text(header));
                 if tree.is(header, "string") && name.eq_ignore_ascii_case("set-cookie") {
@@ -170,24 +199,6 @@ impl<'s> Finder<'_, '_, 's> {
         match self.program.value(self.here(node)) {
             Value::Param(file, param) if param.path.is_empty() => Some(ParamRef::new(file, &param)),
             _ => None,
-        }
-    }
-
-    /// `store.getItem(key)` in a function that gets the store: each caller gives a store and its
-    /// key together.
-    fn call_on_a_param(&mut self, param: &ParamRef<'s>, method: &str, key: Option<NodeId>) {
-        let (Some(act), Some(key)) = (act_of(method), key) else {
-            return;
-        };
-        let program = self.program;
-        let texts = Reader::new(program).read(self.here(key));
-        for call in self.callers(param.function).to_vec() {
-            let given = arguments(program, call);
-            let store = given.get(param.index).and_then(|at| store(program, *at));
-            if let Some(store) = store {
-                let filled = Reader::new(program).filled(&texts, param.function, &given);
-                self.used_as(store, act, self.followed(filled), key);
-            }
         }
     }
 
@@ -253,7 +264,7 @@ impl<'s> Finder<'_, '_, 's> {
                 own(&path) == ["cookieStore"]
                     || (path.len() > 1 && path.last().is_some_and(|last| *last == "cookies"))
             }
-            Value::Code(code) if is_from_next(code) => true,
+            Value::Code(code) if is_from_next(code) || self.is_cookie_object(code) => true,
             Value::Param(_, param) if param.path.last().is_some_and(|key| *key == "cookies") => {
                 true
             }
@@ -264,6 +275,11 @@ impl<'s> Finder<'_, '_, 's> {
                         .is_some_and(|key| matches!(tree.text(key), "cookies" | "signedCookies"))
             }
         }
+    }
+
+    /// Whether an expression is, or is a name for, `parseCookies(ctx)`.
+    fn is_every_cookie(&self, node: NodeId) -> bool {
+        matches!(self.program.value(self.here(node)), Value::Code(code) if self.is_all_cookies(code))
     }
 
     /// `localStorage.theme`, `localStorage["theme"]`, `req.cookies.theme`.
@@ -277,20 +293,30 @@ impl<'s> Finder<'_, '_, 's> {
         let is_cookies = || {
             let object = self.module.bare(object);
             // `const jar = await cookies()` has methods only.
-            tree.is(object, "member_expression") && self.is_cookies(object)
+            (tree.is(object, "member_expression") && self.is_cookies(object))
+                || self.is_every_cookie(object)
         };
         let store = match store {
             Some(store) => store,
             None if is_cookies() => Store::Cookie,
             None => return,
         };
-        let act = match tree.kind(up) {
-            "assignment_expression" if tree.field(node) == "left" => Act::Write,
-            "unary_expression" if tree.text(up).starts_with("delete") => Act::Remove,
-            _ => Act::Read,
+        let mut done = Done {
+            store,
+            act: Act::Read,
+            at: node,
+            value: None,
         };
+        match tree.kind(up) {
+            "assignment_expression" if tree.field(node) == "left" => {
+                done.act = Act::Write;
+                done.value = tree.child(up, "right");
+            }
+            "unary_expression" if tree.text(up).starts_with("delete") => done.act = Act::Remove,
+            _ => {}
+        }
         if let Some(index) = tree.child(node, "index") {
-            return self.used(store, act, index);
+            return self.used(done, index);
         }
         let Some(property) = tree.child(node, "property") else {
             return;
@@ -298,7 +324,7 @@ impl<'s> Finder<'_, '_, 's> {
         let key = tree.text(property);
         let is_method = tree.is(up, "call_expression") && tree.field(node) == "function";
         if !is_method && !OF_STORE.contains(&key) {
-            self.add(store, act, key.to_string(), node);
+            self.plain(done, key.to_string(), node);
         }
     }
 
@@ -311,8 +337,8 @@ impl<'s> Finder<'_, '_, 's> {
         };
         let value = self.module.bare(value);
         if !tree.is(pattern, "object_pattern")
-            || !tree.is(value, "member_expression")
-            || !self.is_cookies(value)
+            || !(tree.is(value, "member_expression") && self.is_cookies(value)
+                || self.is_every_cookie(value))
         {
             return;
         }
@@ -323,42 +349,18 @@ impl<'s> Finder<'_, '_, 's> {
                 .or_else(|| tree.child(part, "left"))
                 .unwrap_or(part);
             if tree.is(part, "rest_pattern") {
-                self.not_counted(part, "all cookies are read at once".to_string());
+                self.all_cookies(part);
             } else {
                 let key = plain_key(tree.text(key)).to_string();
-                self.add(Store::Cookie, Act::Read, key, part);
+                let done = Done {
+                    store: Store::Cookie,
+                    act: Act::Read,
+                    // What becomes of the name is not looked at.
+                    at: part,
+                    value: Some(part),
+                };
+                self.plain(done, key, part);
             }
-        }
-    }
-
-    /// `document.cookie = "theme=dark; path=/"`.
-    fn page_cookie(&mut self, node: NodeId) {
-        let tree = &self.module.tree;
-        let (Some(left), Some(right)) = (tree.child(node, "left"), tree.child(node, "right"))
-        else {
-            return;
-        };
-        if self.is_page_cookie(left) {
-            self.cookie_text(right);
-        }
-    }
-
-    fn is_page_cookie(&self, node: NodeId) -> bool {
-        matches!(self.program.value(self.here(node)), Value::Global(path)
-            if own(&path) == ["document", "cookie"])
-    }
-
-    /// The text of a `Set-Cookie`: the key stands before the first `=`.
-    fn cookie_text(&mut self, node: NodeId) {
-        for text in self.texts(node) {
-            let written = shown(&text);
-            let lower = written.to_ascii_lowercase();
-            let is_removed = ["max-age=0", "max-age=-", "01 jan 1970"]
-                .iter()
-                .any(|sign| lower.contains(sign));
-            let act = if is_removed { Act::Remove } else { Act::Write };
-            let key = written.split_once('=').map_or("{}", |(key, _)| key);
-            self.add(Store::Cookie, act, key.trim().to_string(), node);
         }
     }
 
@@ -369,7 +371,7 @@ impl<'s> Finder<'_, '_, 's> {
         let field = tree.field(node);
         if tree.is(node, "member_expression") && self.is_page_cookie(node) {
             if !(field == "left" && tree.is(up, "assignment_expression")) {
-                self.not_counted(node, "`document.cookie` is read as a whole".to_string());
+                self.page_cookies_read(node);
             }
             return;
         }
@@ -377,20 +379,20 @@ impl<'s> Finder<'_, '_, 's> {
             return;
         };
         let goes_on = match tree.kind(up) {
-            "arguments" => !self.is_followed(node),
+            "arguments" => !self.is_followed(node) && !self.is_for_a_keeper(node),
             "return_statement"
             | "pair"
             | "array"
             | "spread_element"
             | "shorthand_property_identifier" => true,
-            "arrow_function" => field == "body",
+            "arrow_function" => field == "body" && !self.is_for_a_keeper(up),
             "for_in_statement" => field == "right",
             "assignment_expression" => field == "right",
             _ => false,
         };
         if goes_on {
             let reason = format!("{} goes to code that is not read", name_of(store));
-            self.not_counted(node, reason);
+            self.not_counted(node, reason, Hides::Store(store));
         }
     }
 
@@ -408,77 +410,6 @@ impl<'s> Finder<'_, '_, 's> {
         });
         name.and_then(|pair| tree.child(pair, "value"))
             .unwrap_or(node)
-    }
-
-    fn used(&mut self, store: Store, act: Act, key: NodeId) {
-        self.used_as(store, act, self.texts(key), key);
-    }
-
-    fn used_as(&mut self, store: Store, act: Act, texts: Vec<Text<'s>>, key: NodeId) {
-        let mut found: Vec<String> = Vec::new();
-        for text in texts {
-            let key = shown(&text);
-            if !found.contains(&key) {
-                found.push(key);
-            }
-        }
-        for one in found {
-            self.add(store, act, one, key);
-        }
-    }
-
-    fn add(&mut self, store: Store, act: Act, key: String, node: NodeId) {
-        if key.replace("{}", "").is_empty() {
-            let name = name_of(store);
-            self.not_counted(node, format!("a key of {name} that the code does not show"));
-            return;
-        }
-        self.ends.uses.push(StoredUse {
-            store,
-            act,
-            key,
-            place: Place::of(self.program, self.here(node)),
-        });
-    }
-
-    /// The texts an expression may be, with what the callers give for the parameters in it.
-    fn texts(&self, node: NodeId) -> Vec<Text<'s>> {
-        self.followed(Reader::new(self.program).read(self.here(node)))
-    }
-
-    fn followed(&self, mut texts: Vec<Text<'s>>) -> Vec<Text<'s>> {
-        for _ in 0..MAX_CALLERS {
-            let mut is_done = true;
-            let mut next = Vec::new();
-            for text in texts {
-                let function = text.iter().find_map(|piece| match piece {
-                    Piece::Param(param) => Some(param.function),
-                    _ => None,
-                });
-                let calls = function.map_or(&[][..], |f| self.callers(f));
-                let Some(function) = function.filter(|_| !calls.is_empty()) else {
-                    next.push(text);
-                    continue;
-                };
-                is_done = false;
-                for call in calls {
-                    let given = arguments(self.program, *call);
-                    let reader = Reader::new(self.program);
-                    next.extend(reader.filled(std::slice::from_ref(&text), function, &given));
-                }
-            }
-            texts = next;
-            if is_done || texts.len() > MAX_KEYS {
-                break;
-            }
-        }
-        // `undefined` is no key.
-        texts.retain(|text| text.as_slice() != [Piece::Nothing]);
-        texts
-    }
-
-    fn callers(&self, function: At) -> &[At] {
-        self.callers.of(self.program, function)
     }
 }
 

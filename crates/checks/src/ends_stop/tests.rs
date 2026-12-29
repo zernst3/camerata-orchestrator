@@ -42,7 +42,8 @@ const EACH: [(&str, Compare); 5] = [
         crate::tool_ends::compare::compare(&crate::tool_ends::tool_ends(&view(files))).lines();
     }),
     ("stored data", |files| {
-        crate::stored_ends::count::count(&crate::stored_ends::stored_ends(&view(files))).lines();
+        crate::stored_ends::compare::compare(&crate::stored_ends::stored_ends(&view(files)))
+            .lines();
     }),
     ("messages", |files| {
         let source = crate::message_ends::Source {
