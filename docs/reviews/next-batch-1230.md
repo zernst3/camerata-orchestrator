@@ -33,6 +33,9 @@ only to this branch and to its review branch. The commits can be taken over as t
 | Only a file that is brought in asks for a setting | Trace open questions 7, the next round, still switched off | `8b534a224` | none |
 | Rescan: a method that isn't shown makes no other call's place | Rescan units 2, the next round | `ee09ac37c` | none |
 | A count of nothing no longer loses the places listed under a wrong way | Count of nothing 1, built on Always wrong way | `76532dc72` | none |
+| A finding can depend on a check: the question, its answers and what each one means | Depends on a check 2b | `a3a7668f7` | Fourteen, see below |
+| The open points of the row conversations are closed | Chat per row, open points 2 | `530915247` | One: the list of the files that go with a project. It has seven stores now |
+| An import has to run and a schema has to stop the app | Trace open questions 8, the next round, still switched off | `cfe705753` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -51,6 +54,20 @@ a test for it. Please look at it in a review: `crates/server/src/ai_audit/agent_
 marks of a row. The other two are in the finder (`run/joints.rs` and `run/piece.rs`): the train made the briefs know the
 chosen files of a run, and this piece makes them ask for a text for each place. Both stay, one after the other.
 
+**The conflicts of "Depends on a check":** most are lists where both sides stay. **Please look at three places in a
+review:**
+
+- **The decision on a group** (`crates/server/src/decisions/routes.rs`). The piece split the one long function into
+  `plan_node` and `write_node`. The train had put two checks on a severity set on the group into the old function. They
+  stand in `plan_node` now, in the same order.
+- **The words of the table** (`crates/api-types/src/triage_words.rs`). The train says for each mark and each hold what it
+  means and what to do. The piece brought a new mark and a new hold, so I wrote a sentence for each, also in the user
+  guide: "How severe this row is depends on a check nobody has made yet, so make it and write the answer here." and "The
+  check of this row was saved or taken back only in part, so open the row and finish it."
+- **A group check that was cut short** (`crates/server/src/checks/write.rs`). When it is finished, the server asks for the
+  group's decision itself and didn't say how severe each row is. The rows whose severity was set on that group would
+  have dropped out without a word. It says so now, and a new test holds it.
+
 **The review logs:** the main line has no folder `docs/reviews` so far. This batch brings one, with the author's page of
 the missing tests and this page. A test of the chat fails for every document that is neither given to the chat nor left
 out with a reason, so the folder is left out now. If the pages are taken out before the landing, this one line in
@@ -66,7 +83,7 @@ At `1ca6bebd1`, after the first three commits of the table:
 | All tests of `camerata-checks` | 4,935 pass |
 | 516 server tests: tools first, rescan, units, the app and server comparison, Firebase | pass |
 
-Format and clippy, as above, are clean at `cc3ef5c93`. For the last three pieces they are running.
+Format and clippy, as above, are clean at `60e2a8c9b`.
 
 At `7d5302836`, before the two "next round" commits:
 
@@ -90,24 +107,32 @@ The 20 click-throughs for chat, "depends on a check", groups and severities pass
 At `cc3ef5c93`, with the first two "next round" commits: all 5,017 tests of `camerata-checks`, 30 guard tests, and 1,140 of
 1,141 tests of the agent finder and the tracing. The one that fails is the one with the isolated session again.
 
-**Still running:** the tests of the last three pieces of the table: cost words, tracing 6 and rescan units 2. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
+At `a302bd25e`, with cost words, tracing 6 and rescan units 2: `camerata-api-types` and `camerata-ui-core` 1,877 pass, 1,424
+server tests pass, and all 2,509 UI tests without a browser. One guard failed: the removal ledger lacked a file. The
+commit "Cost words: the removal ledger" repairs it.
+
+At `60e2a8c9b`, with tracing 7 and "Count of nothing": clippy is clean, 30 guard tests pass and 1,473 of 1,474 server tests. The one that
+fails is the one with the isolated session.
+
+**Still running:** the tests of the last three pieces of the table: "Depends on a check", the open points of the row
+conversations and tracing 8. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
 so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 29, 22:55 UTC.
+Looked at on December 29, 23:50 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
-| Depends on a check 2 | CHANGES (`44c29087d`) |
-| Open points of the row conversations | on the branch of the cost words, not reviewed |
+| Severity seen on a row | 1 was CHANGES |
+| Missing tests recent | 1 was CHANGES |
 | Group decision stopped | 1 was CHANGES |
 | Messages | 1 was CHANGES |
 | Look up in the code | 1 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
-Navigation stays out: the owner tries it first.
+Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`).
 
 ## For the owner
 
