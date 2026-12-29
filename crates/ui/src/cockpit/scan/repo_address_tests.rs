@@ -451,3 +451,32 @@ async fn a_clone_in_a_folder_another_project_uses_asks_before_it_changes_it() {
         )
     );
 }
+
+/// Enter in the field starts the clone as the button does, and not while the field is empty.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn enter_starts_the_clone_and_not_on_an_empty_field() {
+    let server = MockServer::start().await;
+    answer(
+        &server,
+        "POST",
+        "/api/git/clone",
+        400,
+        json!({ "ok": false, "code": "bad_address", "error": "The address is no repository." }),
+    )
+    .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut ui = mount();
+    ui.send_nth("keydown", 0, "Enter");
+    ui.pump(100).await;
+    ui.type_text(mark::INPUT, URL);
+    ui.send_nth("keydown", 0, "a");
+    ui.pump(100).await;
+    assert!(posted(&server, "/api/git/clone").await.is_empty());
+    ui.send_nth("keydown", 0, "Enter");
+    ui.until("the answer", |h| {
+        h.contains("The address is no repository.")
+    })
+    .await;
+    assert_eq!(posted(&server, "/api/git/clone").await.len(), 1);
+}

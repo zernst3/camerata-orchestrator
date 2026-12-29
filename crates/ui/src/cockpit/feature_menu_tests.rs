@@ -131,3 +131,35 @@ fn the_projects_home_offers_no_new_app_while_that_is_off() {
     assert!(html.contains("Create a project"), "{html}");
     assert!(!html.contains("Create an app"), "{html}");
 }
+
+fn nav_that_says_its_view() -> Element {
+    provide_only(&Feature::ALL);
+    use_context_provider(|| Signal::new(CockpitScreen::InProject));
+    let view = use_signal(|| CockpitView::Onboard);
+    rsx! {
+        CockpitNav { view }
+    }
+}
+
+/// Each tab of the menu turns itself on and the one before it off.
+#[tokio::test]
+async fn each_tab_of_the_menu_opens_its_own_screen() {
+    let mut page = crate::click_harness::Mounted::mount_app(nav_that_says_its_view);
+    let labels = menu(&dioxus_ssr::render(&page.vdom));
+    assert_eq!(page.listening("click"), labels.len());
+    let on = |html: &str| {
+        let tab = html.split("</button>").find(|b| b.contains("nav-tab on\""));
+        tab.map(|b| b[b.rfind('>').map_or(0, |i| i + 1)..].to_string())
+    };
+    let mut opened = Vec::new();
+    // The first one leaves the project.
+    for n in 1..labels.len() {
+        page.send_nth("click", n, "");
+        page.pump(5).await;
+        opened.extend(on(&dioxus_ssr::render(&page.vdom)));
+    }
+    opened.sort();
+    let mut wanted = labels[1..].to_vec();
+    wanted.sort();
+    assert_eq!(opened, wanted);
+}
