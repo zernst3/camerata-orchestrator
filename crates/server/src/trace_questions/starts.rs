@@ -214,9 +214,7 @@ fn is_where_a_value_stands(source: &Source, at: usize) -> bool {
             && !is_a_type.contains(&word);
     }
     let ends = |word: &&str| before.ends_with(*word);
-    ["return", "await", "!", "&&", ";", "${"]
-        .iter()
-        .any(|word| ends(&word))
+    ["return", "await", "!", "&&", ";", "${"].iter().any(ends)
 }
 
 #[cfg(test)]
