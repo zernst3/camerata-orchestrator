@@ -4992,7 +4992,16 @@ pub async fn audit_repos_with_llm_controlled(
         earlier_questions =
             crate::app_server::earlier::add(earlier_differences, app_server.as_ref(), &mut in_scan);
         // What the agents of the parts left open, followed to the code that supplies the value.
-        if traces_open_questions && may_ask {
+        if traces_open_questions && run_ai_review && !may_ask {
+            let refusal = so_far.cross_repo_stage_refusal();
+            let line =
+                crate::trace_questions::in_scan::not_run(in_scan.findings, refusal.as_deref());
+            if let Some(line) = line {
+                controls
+                    .operator_lines
+                    .add(crate::trace_questions::in_scan::LINES, vec![line]);
+            }
+        } else if traces_open_questions && may_ask {
             let traced = crate::ai_audit::agent_finder::run::with_finder_activity(
                 feedback.map(|(store, key)| {
                     crate::ai_audit::agent_finder::run::FinderActivity::new(store.clone(), key)

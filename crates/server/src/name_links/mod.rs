@@ -189,6 +189,10 @@ impl NameLinks {
 
 /// The most places whose code the neighbours file quotes, and how much of each.
 const MOST_QUOTED: usize = 12;
+/// The most files the neighbours file names, and the most places of one. The rest is counted: a name
+/// that half the repository uses would fill the file otherwise.
+const MOST_LINKED: usize = 40;
+const MOST_PLACES_OF_A_FILE: usize = 3;
 const LINES_AROUND: usize = 8;
 const MOST_LETTERS_OF_A_LINE: usize = 300;
 
@@ -204,9 +208,10 @@ pub(crate) fn section<'a>(files: impl Iterator<Item = (&'a Linked, &'a str, bool
     // Those that send come first.
     let mut files: Vec<_> = files.collect();
     files.sort_by_key(|(file, _, _)| (!file.sends, &file.path));
-    for (file, text, whole) in files {
+    let more = files.len().saturating_sub(MOST_LINKED);
+    for (file, text, whole) in files.into_iter().take(MOST_LINKED) {
         out.push_str(&format!("  {}\n", crate::two_ends::own_words(&file.path)));
-        for place in &file.places {
+        for place in file.places.iter().take(MOST_PLACES_OF_A_FILE) {
             let what = match (place.kind, place.side) {
                 (Kind::Address, Side::Sends) => "calls the address",
                 (Kind::Address, Side::Receives) => "answers the address",
@@ -219,6 +224,10 @@ pub(crate) fn section<'a>(files: impl Iterator<Item = (&'a Linked, &'a str, bool
             };
             let name = shown_name(&place.name);
             out.push_str(&format!("    line {}: {what}{kind} `{name}`\n", place.line));
+        }
+        let unnamed = file.places.len().saturating_sub(MOST_PLACES_OF_A_FILE);
+        if unnamed > 0 {
+            out.push_str(&format!("    and {unnamed} more places\n"));
         }
         let Some(first) = file
             .places
@@ -234,6 +243,11 @@ pub(crate) fn section<'a>(files: impl Iterator<Item = (&'a Linked, &'a str, bool
             let line = cut(line, MOST_LETTERS_OF_A_LINE);
             out.push_str(&format!("      {} | {line}\n", n + 1));
         }
+    }
+    if more > 0 {
+        out.push_str(&format!(
+            "  and {more} more files. Search for the names above to find them.\n"
+        ));
     }
     out
 }

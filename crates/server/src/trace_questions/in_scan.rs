@@ -379,6 +379,26 @@ fn take_out(discarded: &mut Vec<Finding>, in_scan: &mut InScan<'_>) {
     discarded.extend(aside);
 }
 
+/// What the operator reads when the step didn't run because another part of the run is missing.
+pub(crate) fn not_run(findings: &[Finding], because: Option<&str>) -> Option<String> {
+    let questions = super::collect(findings);
+    let open: usize = questions.iter().map(|q| q.rows.len()).sum();
+    if open == 0 {
+        return None;
+    }
+    let because = own_words(because.unwrap_or("the run stopped"));
+    Some(format!(
+        "not run, so {open} {} open as before: {}. \"Run what remains\" traces them once the rest \
+         is there.",
+        if open == 1 {
+            "finding stays"
+        } else {
+            "findings stay"
+        },
+        because.trim_end_matches('.')
+    ))
+}
+
 /// What the operator reads in the notes of the run: the counts, then each question that nothing
 /// settled, with the reason.
 pub(crate) fn notes(lines: &[Line]) -> Vec<String> {

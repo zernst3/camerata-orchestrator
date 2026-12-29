@@ -197,3 +197,22 @@ fn a_name_never_looks_like_a_line_of_ours() {
     assert!(!text.lines().any(|l| l.starts_with('#')), "{text}");
     assert!(!text.contains('\u{1b}') && !text.contains(&long), "{text}");
 }
+
+/// A name that the whole repository uses fills the neighbours file up to a limit, senders first.
+#[test]
+fn the_list_of_linked_files_has_an_end_and_says_so() {
+    let mut all = vec![(
+        "job.ts".to_string(),
+        "inngest.createFunction({ id: 'a' }, { event: 'file/uploaded' }, run);\n".to_string(),
+    )];
+    let send = "inngest.send({ name: 'file/uploaded', data });\n";
+    all.extend((0..45).map(|n| (format!("web/{n:02}.ts"), send.repeat(5))));
+    let links = NameLinks::read(&all);
+    let found = links.of_part(&BTreeSet::from(["job.ts"]));
+    let text = section(found.iter().map(|file| (file, "", true)));
+    assert_eq!(text.matches("sends to the event").count(), 40 * 3, "{text}");
+    assert_eq!(text.matches("    and 2 more places\n").count(), 40);
+    assert!(text.ends_with("  and 5 more files. Search for the names above to find them.\n"));
+    let few = section(found.iter().take(40).map(|file| (file, "", true)));
+    assert!(!few.contains("more files"), "{few}");
+}

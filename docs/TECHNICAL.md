@@ -8661,7 +8661,8 @@ and `crates/server/src/name_links/`.
   switch on, a file that sends an event, a job, a message or a request by name is a neighbour of the
   file that receives it. `shapes.rs` is a table with one line for each form of a library (library, kind,
   side, pattern); another library is one more line. A name may be a text or a constant, also one of
-  another file or repository.
+  another file or repository. The list of a part ends at 40 files with 3 places each and says what is left
+  out (`name_links::section`).
 * **Which findings** (`trace_questions::collect`). Problems of an agent with `sure: "unsure"` and an
   `unsure_why` that may be about code, and the leads that no joints step settled
   (`unsettled::asked`). Equal reasons about the same name or file and the places of one problem are one
@@ -8671,15 +8672,28 @@ and `crates/server/src/name_links/`.
   group review. It uses the same call machinery as their second look (`agent_finder/run/compare.rs`):
   room, metering, spend limit, activity, one more round for what an answer lacks, checkpoint
   `finder_trace-questions`, keys `trace:...`. A call that fails is a failed part of the run. It changes
-  no finding, and a resume asks it again.
+  no finding, and a resume asks it again. When another part of the run is missing the step doesn't run, and
+  the notes of the run say why (`in_scan::not_run`).
 * **What an answer needs** (`judge.rs`). Every place named must exist and hold the quoted code, and a
-  comment is no proof. The code's own search (`suppliers.rs`) looks up every name the value passes: a
-  place it finds that the answer doesn't name is asked for once more, then the question stays open. "No
-  fault" also needs `others_can_send: "no"`, no supplier from outside without a check or a signature, no
-  file that has the name and was shown to nobody, and no value that arrives at an open address. A fault
-  is rated lower than before only when every supplier is known. A stored column counts as a check when
-  its quoted line in the migrations has a type or constraint that takes no wrong value and no later
-  statement loosens it unread (`columns.rs`).
+  comment or a text is no proof (`source.rs` reads a file without both). The code's own search
+  (`suppliers.rs`, one file each for functions, tables and types below it) looks up every name the value
+  passes: a place it finds that the answer doesn't name is asked for once more, then the question stays
+  open. The first name must be one the reported code receives something under. "No fault" also needs
+  `others_can_send: "no"`, no supplier without a check or a signature on its way (`proof.rs`) unless the
+  app builds the value itself (`origin.rs`), no file that has the name and was shown to nobody, and no
+  value that arrives at an open address. A stored column counts as a check when its quoted line in the
+  migrations has a type or constraint that takes no wrong value (`columns.rs`) and no later statement
+  changes it unread (`column_changes.rs`). A question about what a function does (`asks: "code"`,
+  `definitions.rs`) needs every definition of it instead of its callers.
+* **A lower rating** (`rating.rs`) needs every supplier, the effect the rating rests on in the finding's
+  own words, code that shows it can't happen and the sentence of the rule that rates what is left. Else
+  the fault keeps its rating (`Traced::keeps_rating`).
+* **Places in other files** (`ties.rs`). A place whose file doesn't have the first name needs an entry in
+  `ties`: a name that code finds in that file and in the code the answer rests on.
+* **The second reader** (`second.rs`). Every "no fault" and every lower rating is given to another agent
+  with the opposite task, without the first answer. Unless it finds no way and quotes the code that rules
+  the finding out, the question stays open. One call for each sheet, checkpoint `finder_trace-again`, keys
+  `trace-again:...`; metering, spend limit and resume are those of the first call.
 * **What happens to a row** (`apply.rs`). Each place of a question may have its own answer (`places`,
   `answers::for_place`) and is judged alone, within the severity
   limits of its rule. A fault loses the mark. "No fault" is an engine discard (`TRACED_NO_FAULT`), so it
@@ -8692,7 +8706,7 @@ and `crates/server/src/name_links/`.
   into the report and keeps no answer. The files of the command line backend stand in the run's folder,
   so deleting the source of the run deletes them too.
 
-The estimate and the plan hold the calls (`AgentFinderEstimate::with_open_questions`). The figures are
+The estimate and the plan hold the calls, two for each sheet (`AgentFinderEstimate::with_open_questions`). The figures are
 calculated and not measured. With the switch off nothing changes:
 `crates/cli/tests/both_comparisons_off.rs` holds prompts, stored keys, record, estimate and report byte
 for byte.
