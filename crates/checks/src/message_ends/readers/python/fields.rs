@@ -26,7 +26,9 @@ impl<'t> Walk<'t> {
         match node.kind() {
             "string" | "concatenated_string" => Shape::One(What::Text),
             "integer" | "float" => Shape::One(What::Number),
-            "true" | "false" | "not_operator" | "comparison_operator" => Shape::One(What::Truth),
+            "true" => Shape::Is(true),
+            "false" => Shape::Is(false),
+            "not_operator" | "comparison_operator" => Shape::One(What::Truth),
             "none" => Shape::Nothing,
             "list" | "tuple" | "set" | "list_comprehension" => Shape::One(What::List),
             "dictionary" => Shape::Fields(self.dictionary(at, node, by, left)),
@@ -307,21 +309,17 @@ impl<'t> Walk<'t> {
         usize::from(part == Part::Server && !is_flask)
     }
 
-    /// What the handler of `sio.on(...)`, `@sio.on(...)` or `@sio.event` takes.
-    pub(super) fn taken_by(
+    /// The handler of `sio.on(...)`, `@sio.on(...)` or `@sio.event`.
+    pub(super) fn handler_of(
         &self,
         at: usize,
         member: Node<'t>,
         call: Option<Node<'t>>,
-        part: Part,
-    ) -> Body {
+    ) -> Option<In<'t>> {
         let file = &self.files[at];
-        let skip = self.values_before(part);
         let outer = file.up(call.unwrap_or(member));
         if let Some(decorator) = outer.filter(|outer| outer.kind() == "decorator") {
-            let Some(whole) = file.up(decorator) else {
-                return Body::NotShown;
-            };
+            let whole = file.up(decorator)?;
             // A decorator of our own may give the function other values.
             let is_ours = named_children(whole).into_iter().any(|other| {
                 let of = named_children(other).first().copied();
@@ -334,24 +332,49 @@ impl<'t> Walk<'t> {
                 })
             });
             let function = whole.child_by_field_name("definition");
-            let function = function.filter(|_| !is_ours);
-            return function.map_or(Body::NotShown, |f| self.taken(at, f, skip));
+            return function.filter(|_| !is_ours).map(|function| (at, function));
         }
-        let handler = call.and_then(|call| Arguments::of(file, call).get(1, "handler"));
-        if let Some(method) = handler.and_then(|h| self.own_method(at, h)) {
-            return self.taken(at, method, skip);
+        let handler = call.and_then(|call| Arguments::of(file, call).get(1, "handler"))?;
+        if let Some(method) = self.own_method(at, handler) {
+            return Some((at, method));
         }
-        let known = handler.filter(|h| h.kind() == "identifier");
-        let known = known.and_then(|h| self.names_in(at, h));
-        let function = known.and_then(|(file, name)| {
-            let mut all = self.files[file].functions_called(name);
-            let (function, None) = (all.next()?, all.next()) else {
-                return None;
-            };
-            let up = self.files[file].up(function)?;
-            (up.kind() != "decorated_definition").then_some((file, function))
-        });
-        function.map_or(Body::NotShown, |(file, f)| self.taken(file, f, skip))
+        (handler.kind() == "identifier").then_some(())?;
+        let (file, name) = self.names_in(at, handler)?;
+        let mut all = self.files[file].functions_called(name);
+        let (function, None) = (all.next()?, all.next()) else {
+            return None;
+        };
+        let up = self.files[file].up(function)?;
+        (up.kind() != "decorated_definition").then_some((file, function))
+    }
+
+    /// What a handler answers with: each value that it returns.
+    pub(super) fn answers_in(&self, handler: Option<In<'t>>) -> Vec<Body> {
+        let Some((at, function)) = handler else {
+            return vec![Body::NotShown];
+        };
+        let file = &self.files[at];
+        let inside = descendants(function).into_iter();
+        let returns = inside
+            .filter(|node| node.kind() == "return_statement")
+            .filter(|node| file.above(*node, &["function_definition", "lambda"]) == Some(function));
+        let body = |of: Node<'t>| {
+            let children = named_children(of);
+            let value = children.first().filter(|value| value.kind() != "none")?;
+            let mut given = Given::default();
+            match value.kind() {
+                // It is several values.
+                "tuple" | "expression_list" => {
+                    let all = named_children(*value).into_iter();
+                    given
+                        .values
+                        .extend(all.map(|v| self.shape((at, v), None, MAX_DEPTH)));
+                }
+                _ => given.values.push(self.shape((at, *value), None, MAX_DEPTH)),
+            }
+            Some(Body::Given(given))
+        };
+        returns.filter_map(body).collect()
     }
 
     /// `self.join`: the method of the class around it.
@@ -545,6 +568,7 @@ impl<'w, 't> Look<'w, 't> {
         around: &[Condition<'t>],
     ) {
         let read = Reads {
+            under: Vec::new(),
             path: from.path.clone(),
             need,
             what,

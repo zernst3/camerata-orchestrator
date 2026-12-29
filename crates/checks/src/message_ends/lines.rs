@@ -17,8 +17,10 @@ impl Comparison {
         if lists.ends.is_empty() && notes.is_empty() {
             return Vec::new();
         }
-        let sent = lists.ends.iter().filter(|e| e.side == Side::Sends).count();
-        let received = lists.ends.len() - sent;
+        // An answer is part of the message it answers.
+        let ends = lists.ends.iter().filter(|e| !e.road.is_of_answers());
+        let (sent, received): (Vec<&End>, Vec<&End>) = ends.partition(|e| e.side == Side::Sends);
+        let (sent, received) = (sent.len(), received.len());
         let mut lines = vec![format!(
             "Sent in {sent}, received in {received}, to look at: {}.",
             self.rows()

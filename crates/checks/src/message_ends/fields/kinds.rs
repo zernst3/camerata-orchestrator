@@ -356,6 +356,7 @@ impl Look<'_, '_, '_> {
                 false => When::Sometimes,
             };
             let read = Read {
+                under: Vec::new(),
                 when,
                 ..read.clone()
             };

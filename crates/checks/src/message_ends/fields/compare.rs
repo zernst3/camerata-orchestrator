@@ -52,6 +52,8 @@ pub enum Unclear {
     MayBeGiven,
     /// Another receiver of the same name takes it as it is given, and only one of them runs.
     OneOfSeveral,
+    /// One of several answers doesn't have it, and nothing shows that the code looks which it is.
+    OtherAnswer,
 }
 
 impl Unclear {
@@ -62,6 +64,9 @@ impl Unclear {
             }
             Unclear::OneOfSeveral => {
                 "it is defined more than once, and only one of these fits what is given"
+            }
+            Unclear::OtherAnswer => {
+                "a field is read that one of several answers leaves out, and nothing shows a look at which answer it is"
             }
             Unclear::MayBeGiven => "the code does not show whether a field that is read is sent",
         }
@@ -84,6 +89,8 @@ enum There {
     /// Nobody can tell whether it is there.
     Unknown,
     Missing,
+    /// The code never gets to the read with what this one gives: `if (answer.ok)`.
+    NeverRead,
     /// What it should be a field of is something else.
     NotIn(What),
 }
@@ -113,6 +120,9 @@ pub fn hold(taken: &Taken, senders: &[&Body], all_known: bool) -> Found {
         let there: Vec<There> = given
             .iter()
             .map(|given| match given {
+                Some(given) if reads.iter().all(|read| is_never_read(given, taken, read)) => {
+                    There::NeverRead
+                }
                 Some(given) => at(given, taken, path),
                 None => There::Unknown,
             })
@@ -157,6 +167,7 @@ fn at(given: &Given, taken: &Taken, path: &Path) -> There {
                 None => return There::Missing,
             },
             Shape::One(what) => return There::NotIn(*what),
+            Shape::Is(_) => return There::NotIn(What::Truth),
             Shape::Nothing | Shape::Unknown => return There::Unknown,
         };
     }
@@ -164,6 +175,32 @@ fn at(given: &Given, taken: &Taken, path: &Path) -> There {
         Shape::Nothing => There::Nothing,
         shape => shape.what().map_or(There::Something, There::Is),
     }
+}
+
+/// Whether what the sender gives leads away from this read.
+fn is_never_read(given: &Given, taken: &Taken, read: &Read) -> bool {
+    read.under.iter().any(|(path, is_true)| {
+        let Some(shape) = value_at(given, path) else {
+            return *is_true && at(given, taken, path) == There::Missing;
+        };
+        match shape {
+            Shape::Is(is) => is != is_true,
+            Shape::Nothing => *is_true,
+            Shape::Fields(_) | Shape::One(What::List | What::Function) => !is_true,
+            Shape::One(_) | Shape::Unknown => false,
+        }
+    })
+}
+
+fn value_at<'g>(given: &'g Given, path: &Path) -> Option<&'g Shape> {
+    let mut shape = given.values.get(path.value)?;
+    for field in &path.fields {
+        let Shape::Fields(fields) = shape else {
+            return None;
+        };
+        shape = fields.all.get(field)?;
+    }
+    Some(shape)
 }
 
 struct Of<'a> {
@@ -208,7 +245,11 @@ impl Of<'_> {
             true
         };
         let unknown = self.those(|there| there == There::Unknown);
-        let has = self.there.len() - missing.len() - unknown.len();
+        let never = self.those(|there| there == There::NeverRead);
+        if never.len() == self.there.len() && !never.is_empty() {
+            return false;
+        }
+        let has = self.there.len() - missing.len() - unknown.len() - never.len();
         if missing.is_empty() {
             if has == 0 && !is_asked && !path.fields.is_empty() {
                 let place = most.place.clone();
@@ -250,7 +291,17 @@ impl Of<'_> {
             return true;
         }
         if nobody {
-            return say(Wrong::NotGiven, missing);
+            // One that never leads here may give it.
+            let elsewhere = never.iter().any(|at| {
+                let given = self.given[*at].as_ref();
+                given.is_some_and(|given| value_at(given, path).is_some())
+            });
+            let wrong = if elsewhere {
+                Wrong::LeftOut
+            } else {
+                Wrong::NotGiven
+            };
+            return say(wrong, missing);
         }
         // One that isn't known may give it, but these get here too.
         let gets_here = none && !path.fields.is_empty() && most.when != When::ByMessage;

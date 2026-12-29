@@ -39,6 +39,8 @@ pub struct Given {
 pub enum Shape {
     Fields(Fields),
     One(What),
+    /// `true` or `false`, written out.
+    Is(bool),
     /// `null`, `undefined`, `None`
     Nothing,
     Unknown,
@@ -95,6 +97,9 @@ pub struct Read {
     /// What it has to be there.
     pub what: Option<What>,
     pub when: When,
+    /// The fields of the message that have to be there and true, or not, for the code to get to it:
+    /// `if (answer.ok)`. Only what is plain.
+    pub under: Vec<(Path, bool)>,
     pub place: Place,
 }
 
@@ -180,6 +185,7 @@ impl Shape {
         match self {
             Shape::Fields(_) => Some(What::Fields),
             Shape::One(what) => Some(*what),
+            Shape::Is(_) => Some(What::Truth),
             Shape::Nothing | Shape::Unknown => None,
         }
     }
@@ -189,6 +195,11 @@ impl Shape {
         match (self, other) {
             (Shape::Fields(one), Shape::Fields(other)) => Shape::Fields(one.or(other)),
             (one, other) if one == other => one,
+            (Shape::Is(_), other) | (other, Shape::Is(_))
+                if matches!(other, Shape::Is(_) | Shape::One(What::Truth)) =>
+            {
+                Shape::One(What::Truth)
+            }
             _ => Shape::Unknown,
         }
     }
@@ -219,7 +230,7 @@ impl Fields {
                 self.all.extend(other.all);
             }
             Shape::Nothing => {}
-            Shape::One(_) | Shape::Unknown => self.open = true,
+            Shape::One(_) | Shape::Is(_) | Shape::Unknown => self.open = true,
         }
     }
 }

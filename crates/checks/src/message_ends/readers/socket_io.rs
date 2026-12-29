@@ -1,6 +1,7 @@
 //! Socket.IO. Each direction is a road of its own, and a namespace is a channel. A room only
 //! says who gets a message, so it is no part of what must agree.
 
+pub(in crate::message_ends) mod answers;
 mod by_name;
 
 use std::cell::OnceCell;
@@ -72,7 +73,14 @@ const OWN_UP_TO_2: &[&str] = &[
 pub(super) const LIBRARY: Library = Library {
     read,
     settle,
-    roads: &[TO_APP, TO_SERVER, by_type::ROADS[0], by_type::ROADS[1]],
+    roads: &[
+        TO_APP,
+        TO_SERVER,
+        by_type::ROADS[0],
+        by_type::ROADS[1],
+        answers::TO_APP,
+        answers::TO_SERVER,
+    ],
     family: "socket.io",
     follows: |package, name| match (package, name) {
         ("socket.io", "" | "Server" | "listen")
@@ -591,6 +599,15 @@ impl<'s> Walk<'_, '_, 's> {
             }
             end.proven &= proven;
             self.by_type(&end, name, function, call);
+            match side {
+                _ if name.by.is_some_and(|by| !by.sure) => {}
+                Side::Sends => self.answer_taken(&end, part, name, call),
+                Side::Receives if part == Part::Server => {}
+                Side::Receives => {
+                    let listener = self.listener(name, function);
+                    self.answers_of(&end, name, listener, call);
+                }
+            }
             match name.by {
                 Some(by) if !by.sure => self.not_sure.push((by.call, end)),
                 _ => self.lists.ends.push(end),
@@ -831,7 +848,11 @@ fn settle(lists: &mut Lists) {
         return;
     }
     for end in &mut lists.ends {
-        if matches!(end.road, TO_APP | TO_SERVER) && end.channel == Pattern::open() {
+        let is_ours = matches!(
+            end.road,
+            TO_APP | TO_SERVER | answers::TO_APP | answers::TO_SERVER
+        );
+        if is_ours && end.channel == Pattern::open() {
             end.channel = Pattern::text(MAIN);
         }
     }

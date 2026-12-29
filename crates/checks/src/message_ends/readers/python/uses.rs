@@ -1,6 +1,8 @@
 //! Every use of a server or a client in Python.
 
+use super::callers::In;
 use super::*;
+use crate::message_ends::readers::socket_io::answers;
 
 /// What a server or a client does that sends and receives no message of the app.
 const HARMLESS: &[&str] = &[
@@ -463,7 +465,9 @@ impl<'t> Walk<'t> {
         self.used(at, member, (key, call), conn);
         let is_listener = matches!(key, "on" | "on_event" | "event");
         if is_listener && self.ends.len() > from {
-            let body = self.taken_by(at, member, call, conn.part);
+            let handler = self.handler_of(at, member, call);
+            let skip = self.values_before(conn.part);
+            let body = handler.map_or(Body::NotShown, |(file, f)| self.taken(file, f, skip));
             let about = self.about.take();
             for end in &mut self.ends[from..] {
                 end.body = body.clone();
@@ -471,6 +475,7 @@ impl<'t> Walk<'t> {
             let added = self.ends[from..].to_vec();
             for end in &added {
                 self.types_of(end, about);
+                self.answers(end, handler);
             }
         }
     }
@@ -557,6 +562,22 @@ impl<'t> Walk<'t> {
         };
         self.end((Side::Sends, conn), channel, name, at, call);
         self.carries(self.given(at, call, method, None));
+    }
+
+    /// The app may wait for what a handler returns.
+    fn answers(&mut self, of: &End, handler: Option<In<'t>>) {
+        if of.side != Side::Receives || of.name.plain().is_none() {
+            return;
+        }
+        let bodies = self.answers_in(handler).into_iter();
+        self.ends.extend(bodies.map(|body| End {
+            side: Side::Sends,
+            road: answers::road_of(of.road),
+            other_end: OtherEnd::NotNeeded,
+            handler: None,
+            body,
+            ..of.clone()
+        }));
     }
 
     /// One end for each name that the expression `name` may be, where the name is given.
@@ -647,6 +668,9 @@ impl<'t> Walk<'t> {
                     );
                     let skip = self.values_before(conn.part);
                     self.carries(self.taken(file, node, skip));
+                    if let Some(end) = self.ends.last().filter(|_| self.is_added).cloned() {
+                        self.answers(&end, Some((file, node)));
+                    }
                 }
                 continue;
             }

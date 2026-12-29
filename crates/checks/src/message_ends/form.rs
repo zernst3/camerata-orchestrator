@@ -99,6 +99,20 @@ impl Road {
         self.name == "Events of components"
     }
 
+    /// Whether its messages are the answers to others.
+    pub(super) fn is_of_answers(&self) -> bool {
+        self.name.contains(", answers to ")
+    }
+
+    /// Whether the messages of the road `events` are answered on this one.
+    fn answers(&self, events: &str) -> bool {
+        match self.name {
+            "Socket.IO, answers to the app" => events == "Socket.IO, app to server",
+            "Socket.IO, answers to the server" => events == "Socket.IO, server to app",
+            _ => false,
+        }
+    }
+
     /// Whether one receiver gets each message, also when several have its name.
     pub(super) fn has_one_receiver(&self) -> bool {
         self.name == "Celery tasks"
@@ -144,6 +158,12 @@ pub struct Gap {
 impl Gap {
     /// Whether an end that is the other end of `end` may stand here.
     pub(super) fn may_hide_other_end_of(&self, end: &End) -> bool {
+        // Who receives an event is who sends its answers.
+        if self.road.is_some_and(|road| end.road.answers(road)) {
+            return self.side.is_none_or(|side| side == end.side)
+                && self.channel.overlaps(&end.channel)
+                && self.name.overlaps(&end.name);
+        }
         self.side.is_none_or(|side| side == end.side.other())
             && match self.road {
                 Some(road) => road == end.road.name,

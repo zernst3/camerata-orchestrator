@@ -338,6 +338,26 @@ fn parts(
                     continue;
                 }
             }
+            // The code looks which answer it is before it reads this.
+            let is_told_apart = |part: &Part| {
+                let mut reads = taken.reads.iter().filter(|read| read.path == part.path);
+                reads.any(|read| !read.under.is_empty())
+            };
+            // An answer that says that it failed holds something else.
+            if end.road.is_of_answers()
+                && part.wrong == Wrong::LeftOut
+                && part.instead.is_none()
+                && part.senders.len() < senders.len()
+                && !is_told_apart(&part)
+            {
+                found.doubts.push(Doubt {
+                    why: Unclear::OtherAnswer,
+                    path: part.path,
+                    end: at,
+                    place: part.read,
+                });
+                continue;
+            }
             if fits_another(lists, index, (at, end), &part, &senders) {
                 found.doubts.push(Doubt {
                     why: Unclear::OneOfSeveral,

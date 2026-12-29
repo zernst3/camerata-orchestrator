@@ -49,6 +49,17 @@ pub(in crate::message_ends) fn taken(
     Some(look.done())
 }
 
+/// What is taken out of the value that an expression gives: `await socket.emitWithAck(...)`.
+/// `None` when it isn't waited for here.
+pub(in crate::message_ends) fn taken_at(code: &Code<'_, '_>, at: At) -> Option<Taken> {
+    let module = code.program.module(at.file)?;
+    let up = module.tree.parent(at.node);
+    module.tree.is(up, "await_expression").then_some(())?;
+    let mut look = Look::new(code);
+    look.place(at, &From::default());
+    Some(look.done())
+}
+
 /// Whether a function may change its first value, or hands it on to code that may. `None` when it
 /// isn't shown. The second says whether it looks at the value at all.
 pub(in crate::message_ends) fn changes_first(
@@ -100,7 +111,7 @@ pub(in crate::message_ends) fn changes_first(
     Some(found)
 }
 
-fn parameters(module: &Module<'_>, function: NodeId) -> Vec<NodeId> {
+pub(in crate::message_ends) fn parameters(module: &Module<'_>, function: NodeId) -> Vec<NodeId> {
     let tree = &module.tree;
     if let Some(one) = tree.child(function, "parameter") {
         return vec![one];
@@ -219,11 +230,68 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                 }
                 false => When::Sometimes,
             };
+            let tests = depends_on.iter().flat_map(|c| self.tests_of(c));
+            read.under = tests.collect();
             if !self.found.reads.contains(&read) {
                 self.found.reads.push(read);
             }
         }
         self.found
+    }
+
+    /// The fields that a condition only asks for: `msg.ok`, `!msg.error && msg.ok`.
+    fn tests_of(&self, condition: &Condition) -> Vec<(Path, bool)> {
+        let mut found = Vec::new();
+        let is_true = match condition.way {
+            Way::True => true,
+            Way::False => false,
+            _ => return found,
+        };
+        if let Some(on) = condition.on {
+            self.add_tests(on, is_true, &mut found);
+        }
+        found
+    }
+
+    fn add_tests(&self, at: At, is_true: bool, found: &mut Vec<(Path, bool)>) {
+        if let Some(path) = self.parts.get(&at) {
+            return found.push((path.clone(), is_true));
+        }
+        let Some(module) = self.module(at.file) else {
+            return;
+        };
+        let tree = &module.tree;
+        let here = |node| At {
+            file: at.file,
+            node,
+        };
+        match tree.kind(at.node) {
+            "parenthesized_expression" => {
+                let inner = tree.children(at.node).find(|n| !tree.is(*n, "comment"));
+                inner
+                    .into_iter()
+                    .for_each(|n| self.add_tests(here(n), is_true, found));
+            }
+            "unary_expression" if tree.text(at.node).starts_with('!') => {
+                if let Some(inner) = tree.child(at.node, "argument") {
+                    self.add_tests(here(inner), !is_true, found);
+                }
+            }
+            "binary_expression" => {
+                let of = |field: &str| tree.child(at.node, field);
+                // All of `a && b` are true, and none of `a || b` when it is false.
+                let is_each = match of("operator").map_or("", |o| tree.text(o)) {
+                    "&&" => is_true,
+                    "||" => !is_true,
+                    _ => false,
+                };
+                let sides = [of("left"), of("right")].into_iter().flatten();
+                for side in sides.filter(|_| is_each) {
+                    self.add_tests(here(side), is_true, found);
+                }
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn is_of_message(&self, condition: &Condition) -> bool {
@@ -257,6 +325,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             need,
             what,
             when: When::Always,
+            under: Vec::new(),
             place: self.code.place(at),
         };
         let depends_on = [from.depends_on.as_slice(), around].concat();
