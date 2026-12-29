@@ -28,6 +28,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | What a check or a signature proves is followed and not read from its name | Trace open questions 5, the next round, still switched off | `eb5b70eef` | none |
 | The fixed text of a full inspection knows the passage on always wrong options | Written for this batch: a test of the train holds the exact text that the AI gets, and "Always wrong way" adds a passage to it. Without the passage the old values come back, so nothing else changed | not reviewed by another session yet | none |
 | The words beside a run's cost say what the figure is | Cost words 2. Only its own commits. The ones on the same branch about the open points of the row conversations weren't part of the review, so they stay out | `ed57adf25` | none |
+| Cost words: the removal ledger knows the new test on the engine finder | Written for this batch: a test of the cost words names the engine finder, and the list of its callers had no row for that file. The author's branch needs the row too | not reviewed by another session yet | none |
 | A key asked for elsewhere, and a secret in a YAML file, no longer clear a finding | Trace open questions 6, the next round, still switched off | `dce6197d0` | none |
 | Rescan: a method that isn't shown makes no other call's place | Rescan units 2, the next round | `ee09ac37c` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
