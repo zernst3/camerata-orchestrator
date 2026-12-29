@@ -1444,6 +1444,319 @@ export async function answer(input) {
 `refund_order` is described in tools.ts:4 and nothing runs it. loop.ts:7 runs another tool of its list.
 1 agree
 
+=== OPEN a choice of a tool that nothing describes
+--- tools.ts
+export const tools = [
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const openai = new OpenAI();
+export async function answer(messages) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    switch (call.function.name) {
+      case "get_order":
+        await go(args.orderId);
+        break;
+      case "refund_order":
+        await go(args.orderId);
+        break;
+    }
+  }
+}
+
+--- old.ts
+export const choice = { type: "function", function: { name: "list_orders" } };
+export const old = { role: "assistant", tool_calls: [{ id: "1", type: "function", function: { name: "list_orders", arguments: "{}" } }] };
+
+--- expected
+Can't tell whether both ends of `list_orders` (old.ts:1) say the same: the name also stands in old.ts:2, where nothing is seen to run it.
+2 agree
+
+=== GOOD the tool that must be used is named
+--- tools.ts
+export const tools = [
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const openai = new OpenAI();
+export async function answer(messages) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: { type: "function", function: { name: "get_order" } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    switch (call.function.name) {
+      case "get_order":
+        await go(args.orderId);
+        break;
+      case "refund_order":
+        await go(args.orderId);
+        break;
+    }
+  }
+}
+--- expected
+2 agree
+
+=== GOOD the tool that must be used is named, under a name
+--- tools.ts
+export const tools = [
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const choice = { type: "function" as const, function: { name: "get_order" } };
+const openai = new OpenAI();
+export async function answer(messages) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: choice });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    switch (call.function.name) {
+      case "get_order":
+        await go(args.orderId);
+        break;
+      case "refund_order":
+        await go(args.orderId);
+        break;
+    }
+  }
+}
+--- expected
+2 agree
+
+=== GOOD an old message with a call
+--- tools.ts
+export const tools = [
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const openai = new OpenAI();
+export async function answer(messages) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    switch (call.function.name) {
+      case "get_order":
+        await go(args.orderId);
+        break;
+      case "refund_order":
+        await go(args.orderId);
+        break;
+    }
+  }
+}
+
+--- old.ts
+export const old = { role: "assistant", tool_calls: [{ id: "1", type: "function", function: { name: "get_order", arguments: "{}" } }] };
+--- expected
+2 agree
+
+=== GOOD responses, the tool that must be used is named
+--- tools.ts
+export const tools = [
+  { type: "function", name: "get_order", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { type: "function", name: "refund_order", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const openai = new OpenAI();
+export async function answer(input) {
+  const reply = await openai.responses.create({ model: "m", input, tools, tool_choice: { type: "function", name: "get_order" } });
+  for (const item of reply.output) {
+    if (item.type === "custom_tool_call" && item.name === "say") console.log(item.input);
+    if (item.type !== "function_call") continue;
+    const args = JSON.parse(item.arguments);
+    if (item.name === "get_order") await go(args.orderId);
+    else if (item.name === "refund_order") await go(args.orderId);
+  }
+}
+--- expected
+2 agree
+
+=== GOOD anthropic, the tool that must be used is named
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+import { tools } from "./tools";
+import { client } from "./client";
+export async function answer(messages) {
+  const response = await client.messages.create({ model: "m", max_tokens: 900, messages, tools, tool_choice: { type: "tool", name: "get_order" } });
+  for (const block of response.content) {
+    if (block.type === "tool_use") await run(block.name, block.input);
+  }
+}
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.orderId);
+    case "refund_order": return go(args.orderId);
+  }
+}
+--- expected
+2 agree
+
+=== BAD the tool that must be used is named
+--- tools.ts
+export const tools = [
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const openai = new OpenAI();
+export async function answer(messages) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: { type: "function", function: { name: "get_order" } } });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    switch (call.function.name) {
+      case "get_order":
+        await go(args.person.x);
+        break;
+      case "refund_order":
+        await go(args.orderId);
+        break;
+    }
+  }
+}
+--- expected
+`get_order` needs `person` in loop.ts:10. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+1 agree
+
+=== BAD the tool that must be used is named, under a name
+--- tools.ts
+export const tools = [
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const choice = { type: "function" as const, function: { name: "get_order" } };
+const openai = new OpenAI();
+export async function answer(messages) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools, tool_choice: choice });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    switch (call.function.name) {
+      case "get_order":
+        await go(args.person.x);
+        break;
+      case "refund_order":
+        await go(args.orderId);
+        break;
+    }
+  }
+}
+--- expected
+`get_order` needs `person` in loop.ts:11. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+1 agree
+
+=== BAD an old message with a call
+--- tools.ts
+export const tools = [
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+  { type: "function", function: { name: "refund_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const openai = new OpenAI();
+export async function answer(messages) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    switch (call.function.name) {
+      case "get_order":
+        await go(args.person.x);
+        break;
+      case "refund_order":
+        await go(args.orderId);
+        break;
+    }
+  }
+}
+
+--- old.ts
+export const old = { role: "assistant", tool_calls: [{ id: "1", type: "function", function: { name: "get_order", arguments: "{}" } }] };
+--- expected
+`get_order` needs `person` in loop.ts:10. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+1 agree
+
+=== BAD responses, the tool that must be used is named
+--- tools.ts
+export const tools = [
+  { type: "function", name: "get_order", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { type: "function", name: "refund_order", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const openai = new OpenAI();
+export async function answer(input) {
+  const reply = await openai.responses.create({ model: "m", input, tools, tool_choice: { type: "function", name: "get_order" } });
+  for (const item of reply.output) {
+    if (item.type === "custom_tool_call" && item.name === "say") console.log(item.input);
+    if (item.type !== "function_call") continue;
+    const args = JSON.parse(item.arguments);
+    if (item.name === "get_order") await go(args.person.x);
+    else if (item.name === "refund_order") await go(args.orderId);
+  }
+}
+--- expected
+`get_order` needs `person` in loop.ts:10. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+1 agree
+
+=== BAD anthropic, the tool that must be used is named
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+  { name: "refund_order", description: "d", input_schema: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } },
+];
+
+--- loop.ts
+import { tools } from "./tools";
+import { client } from "./client";
+export async function answer(messages) {
+  const response = await client.messages.create({ model: "m", max_tokens: 900, messages, tools, tool_choice: { type: "tool", name: "get_order" } });
+  for (const block of response.content) {
+    if (block.type === "tool_use") await run(block.name, block.input);
+  }
+}
+async function run(name, args) {
+  switch (name) {
+    case "get_order": return go(args.person.x);
+    case "refund_order": return go(args.orderId);
+  }
+}
+--- expected
+`get_order` needs `person` in loop.ts:11. Its description in tools.ts:2 has no such field, but `orderId`, which the code does not read.
+1 agree
+
 === GOOD a tool with no fields in a list
 --- tools.ts
 export const tools = [
@@ -1496,6 +1809,33 @@ export async function answer(messages) {
 }
 --- expected
 `ping` is described in tools.ts:2 and nothing runs it. loop.ts:9 runs another tool of its list.
+1 agree
+
+=== BAD a tool with no fields on its own, then in a list
+--- tools.ts
+const ping = { type: "function", function: { name: "ping" } };
+export const tools = [
+  ping,
+  { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
+];
+
+--- loop.ts
+import OpenAI from "openai";
+import { tools } from "./tools";
+const openai = new OpenAI();
+export async function answer(messages) {
+  const reply = await openai.chat.completions.create({ model: "m", messages, tools });
+  for (const call of reply.choices[0].message.tool_calls ?? []) {
+    const args = JSON.parse(call.function.arguments);
+    switch (call.function.name) {
+      case "get_order":
+        await go(args.orderId);
+        break;
+    }
+  }
+}
+--- expected
+`ping` is described in tools.ts:1 and nothing runs it. loop.ts:9 runs another tool of its list.
 1 agree
 
 === OPEN a tool with no fields that a function makes

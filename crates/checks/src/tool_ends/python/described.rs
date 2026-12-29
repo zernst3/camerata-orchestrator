@@ -44,11 +44,13 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
         own: Vec::new(),
         known: HashMap::new(),
     };
+    let mut only_named = Vec::new();
     for (file, tree) in program.files() {
         for node in tree.subtree(tree.root()) {
             let at = At { file, node };
             match tree.kind(node) {
                 "list" => reader.list(at),
+                "dictionary" if only_names_a_tool(program, at) => only_named.push(at),
                 // A tool that stands in no list the code writes out.
                 "dictionary" | "call" if !is_given_to_a_package(program, at) => {
                     reader.element(at);
@@ -59,6 +61,9 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
                 _ => {}
             }
         }
+    }
+    for at in only_named {
+        reader.only_named(at);
     }
     parts::read(program, &reader.known, &mut reader.ends.described);
     (reader.ends, reader.own)
@@ -125,7 +130,8 @@ impl Reader<'_, '_> {
             Some(Some("function")) => match outer.get("function") {
                 Some(inner) => {
                     let inner = members(program, dict(program, inner)?);
-                    if is_a_choice(program, code, &inner) {
+                    // A call in an earlier message.
+                    if inner.get("arguments").is_some() {
                         return None;
                     }
                     self.tool(code, &inner, Some(&outer), &["parameters"], true)
@@ -142,6 +148,20 @@ impl Reader<'_, '_> {
             }
             Some(Some(kind)) => self.of_the_provider(code, kind, &outer),
             Some(None) => None,
+        }
+    }
+
+    /// `{"type": "function", "function": {"name": ..}}` outside of a list says which tool to use
+    /// (`tool_choice`), unless nothing else describes a tool of that name.
+    fn only_named(&mut self, code: At) {
+        let program = self.program;
+        let inner = members(program, code).get("function");
+        let inner = inner.and_then(|inner| dict(program, inner));
+        let name = inner.and_then(|inner| members(program, inner).get("name"));
+        let name = name.and_then(|name| program.text(name));
+        let is_known = |name: String| self.ends.described.iter().any(|tool| tool.name == name);
+        if !name.is_some_and(is_known) {
+            self.element(code);
         }
     }
 
@@ -313,14 +333,21 @@ impl Reader<'_, '_> {
     }
 }
 
-/// Whether `{"type": "function", "function": {..}}` says which tool to use, or which the model has
-/// used: `tool_choice`, and `tool_calls` in an earlier message.
-fn is_a_choice(program: &PythonProgram<'_>, code: At, inner: &Members) -> bool {
-    let is_in_a_list = program
-        .tree(code.file)
-        .is_some_and(|tree| tree.is(tree.parent(code.node), "list"));
-    let only_a_name = inner.whole && inner.list.len() == 1;
-    inner.get("arguments").is_some() || (only_a_name && !is_in_a_list)
+/// Whether a dict that stands in no list only says the name of a tool: `{"type": "function",
+/// "function": {"name": ..}}`.
+fn only_names_a_tool(program: &PythonProgram<'_>, code: At) -> bool {
+    let Some(tree) = program.tree(code.file) else {
+        return false;
+    };
+    if tree.children(code.node).count() != 2 || tree.is(tree.parent(code.node), "list") {
+        return false;
+    }
+    let outer = members(program, code);
+    let is_function = outer.get("type").and_then(|t| program.text(t));
+    let inner = outer.get("function").and_then(|f| dict(program, f));
+    let inner = inner.map(|inner| members(program, inner));
+    is_function.as_deref() == Some("function")
+        && inner.is_some_and(|i| i.whole && i.list.len() == 1 && i.get("name").is_some())
 }
 
 /// Whether a dict is written as an argument of a function of a package, which decides what it
