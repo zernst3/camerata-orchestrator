@@ -18,16 +18,17 @@ December 30.** Nobody reads a message or wakes a session in that time, and the o
   as a piece of its own with its own marker. When there is none, end your turn.
 - **Push after every step.** What is only in your container is lost when it stops.
 
-**Landing in the night:** "Review: three comparisons" lands exactly two pull requests, and nobody lands anything else:
-PR 1868 (head `436a2a49bb26de3d4ee271015728fe748fe73cbe`), then the one from `integrate/landing-train-1229-2`
-(head `010eb490ab7bd6eeb9a63e41d23468acdb868596`), each only when all of this is true:
+**Landing in the night:** PR 1868 has landed, `feat/audit-report-export` is at `dbdbd2208`. "Review: three comparisons"
+lands exactly one more, and nobody lands anything else: **PR 1869**, `integrate/landing-train-1229-2`, head
+`010eb490ab7bd6eeb9a63e41d23468acdb868596`, only when all of this is true:
 
 1. The head is exactly that commit, the pull request is no draft, and its base is `feat/audit-report-export`.
-2. A review comment of this repository's owner account names that head and says `VERDICT: APPROVE`. For the second one
-   the reviewer writes that comment, after a review of the join without a must-fix.
+2. A review comment of this repository's owner account names that head and says `VERDICT: APPROVE`. The reviewer writes
+   that comment after the review of the last commit, `010eb490a` (the four before it are approved at `625a03da9`).
 3. CI, UI checks and Script tests are complete and green on that head. A job that never got a machine or couldn't
    download its files is started again. A test that fails is a failure, also when it looks random: read it, write down
-   the cause, and don't land.
+   the cause, and don't land. One exception, because its cause is known and lies in the test:
+   `the_report_and_the_prompts_are_those_of_the_old_order` with "already running" may be started again, once.
 4. Nothing else landed on the base since that touches the same files outside `docs/`.
 
 Then `gh pr merge <number> --merge --match-head-commit <head>`, no squash, no force, no administrator's override. If one
@@ -37,7 +38,7 @@ condition isn't met or the environment doesn't allow the merge, leave it open an
 only pieces with an `APPROVE`, one commit for each, conflicts solved so that both sides stay, counted lists counted
 again. It runs format, clippy with `--tests` and `-D warnings`, and the tests of what it joined, and writes
 `docs/reviews/next-batch-1230.md` with each piece, its approved commit and each conflict. **Batch 3 isn't landed at
-night.** Navigation stays out of it: the owner tries it first.
+night.** Its first commit is the repair of that test (wait for the end of the job before the resume). Navigation stays out of it: the owner tries it first.
 
 ## How it runs
 
@@ -68,21 +69,21 @@ night.** Navigation stays out of it: the owner tries it first.
 | Piece and marker | Author's branch | Reviewer and branch | State |
 |---|---|---|---|
 | Trace open questions 3, then 4 | `claude/trace-callers` | "Review: changed rule texts", `claude/review-rule-texts` | 2 was CHANGES |
-| Chat per row 2, then 3 | `claude/intelligent-rubin-qfbe0m` | the same | **2 is ready** at `40b3e1844` |
+| Chat per row 2, then 3 | `claude/intelligent-rubin-qfbe0m` | the same | 2 was CHANGES, three small repairs |
 | Next rules drafts 4 | `claude/next-rules-drafts` | the same, `next-rules-drafts-4.md` | being written |
-| Text per place 2, then 3 | `claude/jolly-hopper-y4638s` | "Review: more accurate findings", `claude/reviews-1229` | 1 was CHANGES |
-| Always wrong way | `claude/always-wrong-way` | the same, `always-wrong-way-1.md` | **ready** at `34d476305` |
+| Text per place 2, then 3 | `claude/jolly-hopper-y4638s` | "Review: more accurate findings", `claude/reviews-1229` | **2 is ready** at `d1817b385` |
+| Always wrong way | `claude/always-wrong-way` | the same, `always-wrong-way-1.md` | 1 was CHANGES |
 | Cost words | `claude/cost-words` | the same, `cost-words-1.md` | after Chat per row 2 |
 | Depends on a check 1c | `claude/depends-on-a-check-build` | "Review: navigation screens", `claude/nav-screens-review` | approved, in the second pull request |
 | Navigation settings overlay 2 | `claude/nav-screens` at `dcead2839` | the same, `nav-screens-5.md` | ready |
 | Navigation walls of text | `claude/nav-screens` at `42f7da958` | the same, `nav-walls-of-text-1.md` | ready |
-| Depends on a check 2, Look up in the code | `claude/depends-on-a-check-build` | the same | being built |
+| Depends on a check 2, Look up in the code | `claude/depends-on-a-check-build` | the same | 2 is **ready** at `44c29087d` |
 | Group confirm 2 | `claude/eager-thompson-gbkcu7` at `aff4d6b4c` | "Reviewer B", `claude/gallant-carson-2mztaa` | approved, in the next batch |
 | Group severity 2 | `claude/eager-thompson-gbkcu7` | "Reviewer B", `claude/gallant-carson-2mztaa`, `group-severity-1.md` | **ready** at `f94fe685a`. Then "Group decision stopped" |
 | Rescan follow-up | `claude/rescan-follow-up` or `claude/funny-dirac-o9o5ox` | "Reviewer C", `claude/friendly-ramanujan-6orphw` | **ready** at `51b70cae7` |
-| Missing tests client_server, Missing tests comparisons | `claude/missing-tests-comparisons` | the same, `missing-tests-comparisons-1.md` | client_server **ready** at `34231ce77`, the rest being written |
+| Missing tests client_server, Missing tests comparisons | `claude/missing-tests-comparisons` | the same, `missing-tests-comparisons-1.md` | client_server 1 was CHANGES, the rest being written |
 | Missing tests recent | `claude/missing-tests-recent` | the same, `missing-tests-recent-1.md` | started today |
-| Landing train 1229 b | `integrate/landing-train-1229` at `436a2a49b` | "Review: three comparisons", `claude/review-three-comparisons` | approved, lands when green |
+| Landing train 1229 b | `integrate/landing-train-1229` at `436a2a49b` | "Review: three comparisons", `claude/review-three-comparisons` | landed |
 | Next batch | `claude/next-batch-1229` | the same, `next-batch-1229.md` | second pull request, join to be reviewed at its head |
 
 **The comparison checks** (AI tools, messages, settings, app against database) have their own page with their own
