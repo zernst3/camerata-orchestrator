@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
-use super::named;
+use super::named::{self, Use};
 use super::parts;
 use super::reads;
 use super::schema::{fields, is_schema};
@@ -45,14 +45,14 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
         own: Vec::new(),
         known: HashMap::new(),
     };
-    let mut only_named = Vec::new();
+    let named = named::read(program);
     for (file, tree) in program.files() {
         for node in tree.subtree(tree.root()) {
             let at = At { file, node };
             match tree.kind(node) {
-                "list" if named::says_what_is_allowed(program, at) => {}
+                "list" if named.lists.contains(&at) => {}
                 "list" => reader.list(at),
-                "dictionary" if named::only_names_a_tool(program, at) => only_named.push(at),
+                "dictionary" if named.uses.contains_key(&(file, node)) => {}
                 // A tool that stands in no list the code writes out.
                 "dictionary" | "call" if !is_given_to_a_package(program, at) => {
                     reader.element(at);
@@ -64,8 +64,15 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
             }
         }
     }
-    for at in named::put_into_a_list(program, &only_named) {
-        reader.element(at);
+    for ((file, node), what) in named.uses {
+        let at = At { file, node };
+        match what {
+            Use::Tool => {
+                reader.element(at);
+            }
+            Use::Choice => {}
+            Use::NotSeen => reader.only_named(at),
+        }
     }
     parts::read(program, &reader.known, &mut reader.ends.described);
     (reader.ends, reader.own)
@@ -150,6 +157,20 @@ impl Reader<'_, '_> {
             }
             Some(Some(kind)) => self.of_the_provider(code, kind, &outer),
             Some(None) => None,
+        }
+    }
+
+    /// A dict that only names a tool, and the code doesn't show whether as a tool or as the choice
+    /// of one. It says nothing of the fields.
+    fn only_named(&mut self, code: At) {
+        let program = self.program;
+        let inner = members(program, code).get("function");
+        let inner = inner.and_then(|inner| dict(program, inner));
+        let name = inner.and_then(|inner| members(program, inner).get("name"));
+        let name = name.and_then(|name| self.name(code, name));
+        let is_new = |name: &String| self.ends.described.iter().all(|tool| tool.name != *name);
+        if let Some(name) = name.filter(is_new) {
+            self.add(code, name, DescribedFields::not_shown(), RunBy::Code);
         }
     }
 
