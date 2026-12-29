@@ -29,6 +29,7 @@ use camerata_api_types::edits::{
 use camerata_api_types::review::{DisagreementField, EscalationState, ReviewLevel};
 use camerata_api_types::review_view::{AppliedBound, DecisionView, EditView, SiteRow, TreeLevel};
 
+use crate::depends_on_check::answer::{answer_write, AnswerAction, AnswerForm, AnswerWrite};
 use crate::depends_on_check::{check_write, with_note, CheckAction, CheckDraft, CheckWrite};
 use crate::tree::state::{TreeIndex, TreeState};
 use crate::tree::{decision_label, kind_tag_of, marker_chips, outlier_phrase, short_date, Chip};
@@ -1682,6 +1683,8 @@ pub enum DetailMode {
     ThrowOut(ThrowOutDraft),
     /// "Depends on a check".
     Check(Box<CheckDraft>),
+    /// "Record the answer" of an open check.
+    Answer(AnswerForm),
 }
 
 impl DetailMode {
@@ -1700,6 +1703,7 @@ impl DetailMode {
             Self::Ack(d) => d.error.as_deref(),
             Self::ThrowOut(d) => d.error.as_deref(),
             Self::Check(d) => d.error.as_deref(),
+            Self::Answer(d) => d.error.as_deref(),
             Self::Viewing | Self::PickField => None,
         }
     }
@@ -1714,6 +1718,7 @@ impl DetailMode {
             Self::Ack(d) => d.error = Some(message),
             Self::ThrowOut(d) => d.error = Some(message),
             Self::Check(d) => d.error = Some(message),
+            Self::Answer(d) => d.error = Some(message),
             Self::Viewing | Self::PickField => {}
         }
         self
@@ -1739,6 +1744,10 @@ pub enum DetailAction {
     BeginCheck,
     /// A change in that form.
     Check(CheckAction),
+    /// "Record the answer": open its form on a row with an open check.
+    BeginAnswer,
+    /// A change in that form.
+    Answer(AnswerAction),
     /// The main value of the open form: the field's text, the merge search, the new sub-group's
     /// label or who acknowledged.
     Text(String),
@@ -1801,6 +1810,11 @@ pub fn reduce(
         DetailAction::BeginCheck => DetailMode::Check(Box::new(CheckDraft::for_row(row))),
         DetailAction::Check(change) => match mode {
             DetailMode::Check(d) => DetailMode::Check(Box::new(d.apply(change))),
+            other => other,
+        },
+        DetailAction::BeginAnswer => AnswerForm::for_row(row).map_or(mode, DetailMode::Answer),
+        DetailAction::Answer(change) => match mode {
+            DetailMode::Answer(d) => DetailMode::Answer(d.apply(change)),
             other => other,
         },
         // A merge is a ruling the server refuses on a thrown-out row: the form does not open.
@@ -1940,6 +1954,8 @@ pub enum DetailWrite {
     /// The check of "Depends on a check", its severity and its Confirmed: one step for the
     /// reviewer.
     Check(Box<CheckWrite>),
+    /// The answer of a check, with what it makes of the rows.
+    Answer(AnswerWrite),
     Add(AddFindingReq),
     Ack {
         decision_id: String,
@@ -2008,6 +2024,7 @@ pub fn commit(
         DetailMode::Check(d) => {
             check_write(d, row, run_id).map(|w| DetailWrite::Check(Box::new(w)))
         }
+        DetailMode::Answer(d) => answer_write(d, row).map(DetailWrite::Answer),
         DetailMode::Add(d) => add_request(d).map(DetailWrite::Add),
         DetailMode::Ack(d) => {
             let (decision_id, req) =
@@ -2054,11 +2071,9 @@ pub enum UndoAction {
     DiscardEdit(String),
     /// Revoke the decision with this id (a merge, a reapplied decision).
     RevokeDecision(String),
-    /// Take back everything one step wrote: the decision, then its edits, the newest first.
-    TakeBack {
-        decision: String,
-        edits: Vec<String>,
-    },
+    /// Take back the last step of these checks: their answer, or the checks with everything written
+    /// with them.
+    Checks(camerata_api_types::checks::wire::ChecksReq),
 }
 
 /// The words of an undo bar once its undo was pressed (one short line, so the bar keeps its height).
@@ -2104,7 +2119,7 @@ impl DetailUndo {
     pub fn button(&self) -> &'static str {
         match self.action {
             UndoAction::DiscardEdit(_) => "Undo edit",
-            UndoAction::RevokeDecision(_) | UndoAction::TakeBack { .. } => "Undo",
+            UndoAction::RevokeDecision(_) | UndoAction::Checks(_) => "Undo",
         }
     }
 

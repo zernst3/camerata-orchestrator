@@ -306,6 +306,14 @@ pub fn marker_chips(row: &SiteRow) -> Vec<Chip> {
                 label: "candidate".to_string(),
                 tip: "The group reviewer wanted this escalated; it is below the line.".to_string(),
             },
+            Marker::CheckOpen => Chip {
+                class: "mark-check",
+                label: "Check open".to_string(),
+                tip: row
+                    .check
+                    .as_ref()
+                    .map_or_else(String::new, |c| c.question.what_and_how()),
+            },
             Marker::Outlier => {
                 let reason = row.stage2.as_ref().and_then(|s| s.outlier_reason);
                 Chip {

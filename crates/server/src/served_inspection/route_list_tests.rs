@@ -27,6 +27,7 @@ const WORDS: &[&str] = &[
     "escalation",
     "sample",
     "advisory",
+    "checks",
 ];
 
 /// Every `.rs` file under `dir` that is not a test file.

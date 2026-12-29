@@ -1,14 +1,15 @@
-//! "Depends on a check", the first step: the form opens filled in, Save writes the check, the
-//! severity and the Confirmed, one Undo takes back all of them, and the package carries the text
-//! with the row counted once. "Use in Detail" puts a reviewer's note into the ordinary edit form.
+//! "Depends on a check": the form opens filled in, Save writes the check, the severity and the
+//! Confirmed, one Undo takes back all of them, the row carries its mark until the answer is in, and
+//! the package says what to check with the row counted once. One question covers a rule group too.
+//! "Use in Detail" puts a reviewer's note into the ordinary edit form.
 
 use std::time::Duration;
 
 use serde_json::Value;
 
-use super::framework_refs::zip_json;
+use super::framework_refs::{zip_file, zip_json};
 use super::support::{self, Seed, Stack};
-use super::{export_zip, open_site, place_of, workbook_text, Model};
+use super::{export_zip, open_site, open_subgroup, place_of, workbook_text, Model};
 
 const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
 
@@ -31,8 +32,40 @@ fn decisions(stack: &Stack, key: &str) -> Vec<Value> {
     live(stack, "decisions", key, "revoked_at")
 }
 
+/// Every check in force. No screen lists them alone, so the test reads the file.
+fn all_checks(stack: &Stack) -> Vec<Value> {
+    let file = stack.try_store("checks").unwrap_or_default();
+    let rows = file["checks"].as_array().cloned().unwrap_or_default();
+    rows.into_iter()
+        .filter(|c| c["taken_back_at"].is_null())
+        .collect()
+}
+
+/// The ones on the row with `key`.
+fn checks(stack: &Stack, key: &str) -> Vec<Value> {
+    let mut all = all_checks(stack);
+    all.retain(|c| c["key"] == key);
+    all
+}
+
+const SAVE: &str = ".site-detail-check-form .queue-prompt-commit";
+const FILTER: &str = ".review-chips .review-chip";
+
+/// Open the form on the row in hand with the ready question about a value.
+fn open_form(stack: &Stack) {
+    stack.click("[data-control='site-detail-depends-on-check']", "");
+    stack.click(
+        ".site-detail-check-ready button",
+        "What can this value hold?",
+    );
+    stack.wait_for(
+        "the ready question in the form",
+        "document.querySelector('#check-how').value.startsWith('Look at every place')",
+    );
+}
+
 #[test]
-fn a_check_is_written_undone_as_one_and_written_again_into_the_package() {
+fn a_check_is_written_undone_as_one_answered_and_said_in_the_package() {
     let model = Model::load();
     let stack = Stack::open(Seed::Clean);
     let place = place_of(&model, "sql-05");
@@ -50,18 +83,10 @@ fn a_check_is_written_undone_as_one_and_written_again_into_the_package() {
     stack.wait_text(".site-detail-check-form", "Proposed, please read");
     stack.click(".site-detail-check-form button", "Cancel");
     stack.wait_for("the form to go", "T.count('.site-detail-check-form') === 0");
-    assert_eq!(texts(&stack, &key), texts_before);
+    assert_eq!(checks(&stack, &key), Vec::<Value>::new());
 
     // The button opens it too. A ready question fills it, the answers stay.
-    stack.click("[data-control='site-detail-depends-on-check']", "");
-    stack.click(
-        ".site-detail-check-ready button",
-        "What can this value hold?",
-    );
-    stack.wait_for(
-        "the ready question in the form",
-        "document.querySelector('#check-how').value.startsWith('Look at every place')",
-    );
+    open_form(&stack);
     stack.type_into(
         "#check-what",
         "",
@@ -71,38 +96,124 @@ fn a_check_is_written_undone_as_one_and_written_again_into_the_package() {
         "the question as typed",
         "document.querySelector('#check-what').value === 'Can a caller choose the name of the table?'",
     );
-    stack.click(".site-detail-check-form .queue-prompt-commit", "Save");
+    stack.click(SAVE, "Save");
     stack.wait_text(".site-detail-undo", "until it is checked.");
-    let written = texts(&stack, &key);
-    assert!(written.len() > texts_before.len(), "{written:?}");
+    assert_eq!(checks(&stack, &key).len(), 1);
     let now = decisions(&stack, &key);
     assert_eq!(now.len(), 1, "{now:?}");
     assert_eq!(now[0]["state"], "confirmed", "{now:?}");
+    // The row says so, in the pane and with its mark.
+    stack.wait_text(
+        "[data-control='site-detail-row-check']",
+        "Can a caller choose the name of the table?",
+    );
+    stack.wait_for("the mark", "T.has('.site-row .mark-check', 'Check open')");
 
     // One Undo takes back all of it.
     stack.click(".site-detail-undo button", "Undo");
     stack.wait_text(".site-detail-undo", "Undone.");
+    assert_eq!(checks(&stack, &key), Vec::<Value>::new());
     assert_eq!(texts(&stack, &key), texts_before);
     assert_eq!(decisions(&stack, &key), Vec::<Value>::new());
+    stack.wait_for("the mark to go", "T.count('.site-row .mark-check') === 0");
 
-    // Written again, it goes out: the text in the workbook, the row counted once.
-    stack.click("[data-control='site-detail-depends-on-check']", "");
-    stack.click(
-        ".site-detail-check-ready button",
-        "What can this value hold?",
-    );
-    stack.click(".site-detail-check-form .queue-prompt-commit", "Save");
+    // Written again, it goes out: its own columns in the workbook, the row counted once.
+    open_form(&stack);
+    stack.click(SAVE, "Save");
     stack.wait_text(".site-detail-undo", "until it is checked.");
+    stack.wait_text(".export-open-checks", "1 finding depends on a check.");
     let zip = export_zip(&stack);
     let sheets = workbook_text(&zip);
-    let text = "Look at every place that sets this value and list what it can hold.";
-    assert!(sheets.contains("Check this first: What can this value hold?"));
-    assert!(sheets.contains("Until this is checked, we rate it "));
-    assert!(sheets.contains(text));
-    // One row holds it, and that row is counted once: the package has as many problems as before.
-    let data = zip_json(&zip, "json/inspection.json").to_string();
-    assert_eq!(data.matches("Check this first: ").count(), 1);
+    for text in [
+        "Check first",
+        "What the answer changes",
+        "Problems that depend on a check",
+        "What can this value hold?",
+        "Look at every place that sets this value and list what it can hold.",
+        "Confirmed, depends on a check",
+    ] {
+        assert!(sheets.contains(text), "{text}");
+    }
+    let tickets = zip_file(&zip, "csv/tickets.csv");
+    for text in [
+        "Check this first: What can this value hold?",
+        "Until this is checked, we rate it ",
+    ] {
+        assert!(tickets.contains(text), "{text}: {tickets}");
+    }
+    let data = zip_json(&zip, "json/inspection.json");
+    let holding = data["findings"].as_array().unwrap().iter();
+    assert_eq!(holding.filter(|f| f.get("check").is_some()).count(), 1);
+    assert_eq!(data["counts"]["problems"]["depend_on_a_check"], 1);
+
+    // The link of the export panel leaves the rows with an open check in the table.
+    stack.click("[data-control='export-open-checks']", "");
+    stack.wait_for(
+        "the filter",
+        "T.has('.review-chip.active', 'Check open') && T.count('.site-row') === 1",
+    );
+    let answer = || {
+        stack.click(".site-row .col-loc", &place);
+        stack.click("[data-control='check-record-answer']", "");
+        stack.click("[data-control='check-answer-0']", "");
+        stack.type_into("#check-answer-who", "", "The team of the service");
+        stack.click(SAVE, "Save");
+        stack.wait_text(".site-detail-undo", "Checked.");
+    };
+
+    // The answer: a pick and a name. The row leaves the filter; its Undo stays and brings it back.
+    answer();
+    stack.wait_for("the row to go", "T.count('.site-row') === 0");
+    stack.click(".site-detail-undo button", "Undo");
+    stack.wait_text(".site-detail-undo", "Undone.");
+    stack.wait_for("the row to be back", "T.count('.site-row') === 1");
+
+    // Answered for good, the check is closed and the row keeps its Confirmed.
+    answer();
+    let answered = checks(&stack, &key);
+    let given = answered[0]["answers_given"].as_array().expect("answers");
+    let in_force = |g: &&Value| g.get("taken_back_at").is_none();
+    let given: Vec<&Value> = given.iter().filter(in_force).collect();
+    assert_eq!(given.len(), 1, "{answered:?}");
+    assert_eq!(given[0]["said_by"], "The team of the service");
+    stack.wait_for(
+        "nothing to check any more",
+        "T.count('.export-open-checks') === 0",
+    );
+    stack.click(FILTER, "Check open");
     assert_eq!(decisions(&stack, &key).len(), 1);
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn one_question_covers_a_rule_group_and_one_undo_takes_it_back() {
+    let stack = Stack::open(Seed::Base);
+    let subgroup = format!("sub:{RULE}/0");
+    open_subgroup(
+        &stack,
+        "cat:security",
+        &format!("rule:{RULE}"),
+        &subgroup,
+        1,
+    );
+    stack.click(
+        &format!(
+            ".tree-node[data-node=\"{}\"] .tree-label",
+            super::token(&subgroup)
+        ),
+        "",
+    );
+    stack.key("d");
+    stack.wait_text(".tree-right .site-detail-check-form", "Depends on a check");
+    stack.wait_text(".tree-right .site-detail-check-form", "This writes");
+    stack.click(SAVE, "Save");
+    stack.wait_for("the undo bar", "T.has('.tree-undo-dock', 'Undo')");
+    let covered = all_checks(&stack).len();
+    assert!(covered > 1, "{covered}");
+    stack.wait_for("the mark", "T.has('.site-row .mark-check', 'Check open')");
+    stack.click(".tree-undo-dock button", "Undo");
+    stack.wait_text(".tree-undo-dock", "Undone.");
+    assert!(all_checks(&stack).is_empty());
     stack.assert_no_model_calls();
 }
 
@@ -150,39 +261,35 @@ fn a_note_is_put_into_the_detail_only_when_the_reviewer_commits_it() {
 }
 
 const OPEN_CHECK: &str = "[data-control='site-detail-depends-on-check']";
-const SAVE: &str = ".site-detail-check-form .queue-prompt-commit";
 
-/// The server stores the Detail and its answer is lost, with the server gone after it: the form
-/// says that a part may be saved. When the server is back, the form opens with the check that
-/// stands.
+/// The server stores the check and its answer is lost, with the server gone after it: the form says
+/// that it may be saved. When the server is back, the row shows it and the form opens with it.
 #[test]
 fn a_save_whose_answer_is_lost_says_what_may_be_saved() {
     let model = Model::load();
     let stack = Stack::open(Seed::Clean);
     open_site(&stack, "cat:security", RULE, &place_of(&model, "sql-05"));
     let key = key_at(&stack, model.site("sql-05"));
-    let before = texts(&stack, &key).len();
     stack.click(OPEN_CHECK, "");
     stack.type_into("#check-what", "", "Can a caller choose the table?");
-    stack.lose_answer("/edits");
+    stack.lose_answer("/checks");
     stack.click(SAVE, "Save");
-    stack.wait_text(".site-detail-check-form", "Look at the edits of this row");
+    stack.wait_text(".site-detail-check-form", "It may be saved all the same.");
     stack.server_away(false);
-    assert_eq!(
-        texts(&stack, &key).len(),
-        before + 1,
-        "the Detail is stored"
-    );
-    assert_eq!(decisions(&stack, &key), Vec::<Value>::new());
+    assert_eq!(checks(&stack, &key).len(), 1, "the check is stored");
     stack.reload();
     open_site(&stack, "cat:security", RULE, &place_of(&model, "sql-05"));
+    stack.wait_text(
+        "[data-control='site-detail-row-check']",
+        "choose the table?",
+    );
     stack.click(OPEN_CHECK, "");
     stack.wait_text(".site-detail-check-form", "The check this row has now.");
     let what = "document.querySelector('#check-what').value";
     assert_eq!(stack.js_string(what), "Can a caller choose the table?");
 }
 
-/// How long the decision is held: longer than the steps in between take on a busy machine.
+/// How long the Save is held: longer than the steps in between take on a busy machine.
 const HELD: Duration = Duration::from_secs(25);
 
 /// The Save of one row ends while the check of the next is typed: the form and the keyboard stay.
@@ -190,7 +297,7 @@ const HELD: Duration = Duration::from_secs(25);
 #[test]
 fn the_next_rows_form_stays_when_a_save_ends_late() {
     let model = Model::load();
-    let stack = Stack::open_holding(Seed::Clean, "/decisions", HELD);
+    let stack = Stack::open_holding(Seed::Clean, "/checks", HELD);
     open_site(&stack, "cat:security", RULE, &place_of(&model, "sql-05"));
     let key = key_at(&stack, model.site("sql-05"));
     let mark = stack.mark();
@@ -213,11 +320,8 @@ fn the_next_rows_form_stays_when_a_save_ends_late() {
     stack.wait_for("the last answer has the keyboard", &on("check-answer-1"));
     stack.type_into("#check-what", "", "Half a question");
     let sent = stack.requests_since(mark);
-    let arrived = |r: &support::Req| r.method == "POST" && r.path().ends_with("/decisions");
-    assert!(
-        !sent.iter().any(arrived),
-        "the decision is still on its way"
-    );
+    let arrived = |r: &support::Req| r.method == "POST" && r.path().ends_with("/checks");
+    assert!(!sent.iter().any(arrived), "the Save is still on its way");
     stack.wait_for_within(
         "the undo of the first row's check",
         "T.has('.site-detail-undo', 'until it is checked.')",

@@ -733,6 +733,10 @@
         #text(size: 8.5pt, fill: ink_soft)[#breakable(item.compared_line, n: 60)]
         #linebreak()
       ]
+      #if item.at("check_line", default: "") != "" [
+        #text(size: 9pt, weight: 600, fill: ink)[#item.check_line]
+        #linebreak()
+      ]
       #text(size: 8.5pt, fill: ink_soft)[#item.rules_line]
       #if item.what_to_do != "" [
         #linebreak()
@@ -904,6 +908,25 @@
 #section("After this report", sec(12))
 
 #d.methodology.next_steps
+
+// The questions whose answer can change a severity, the worst first. How to check each one is in
+// the workbook.
+#let checks = d.methodology.at("checks", default: none)
+#if checks != none [
+  #block(sticky: true, above: 12pt, below: 7pt)[#text(weight: 600, fill: ink)[#checks.heading]]
+  #for item in checks.items [
+    #entry(breakable: false)[
+      #severity_chip(item.severity) #h(2pt) #text(weight: 600, fill: ink)[#item.question]
+      #linebreak()
+      #text(font: mono, size: 8pt, fill: ink_faint)[#breakable(item.place, n: 60)]
+      #for line in item.answers [
+        #linebreak()
+        #text(size: 9pt)[#line]
+      ]
+    ]
+  ]
+  #text(size: 9pt, fill: ink_soft)[#checks.pointer]
+]
 
 // ── 13. Where the details are ────────────────────────────────────────────────────────────
 // Each question and the exact workbook tab that answers it. The tab names are the vocabulary's,

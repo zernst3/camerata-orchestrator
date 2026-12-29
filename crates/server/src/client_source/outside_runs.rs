@@ -434,8 +434,13 @@ pub fn imported_in_app_message(done: &Imported) -> String {
     }
     format!(
         "Imported run {} into project {} ({}) as inspection {} with {} findings. Open the project \
-         to review it.",
-        done.run_id, done.project_name, done.project_id, done.entry_id, done.findings
+         to review it.{}",
+        done.run_id,
+        done.project_name,
+        done.project_id,
+        done.entry_id,
+        done.findings,
+        done.work.sentence()
     )
 }
 

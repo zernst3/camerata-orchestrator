@@ -115,6 +115,12 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
     if g.class == crate::review_tree::FixClass::NeedsDecision {
         description.push(v::needs_a_decision_line(&decision_why(g)));
     }
+    // What to check comes before what to do.
+    description.extend(crate::report_export::checks::ticket_paragraphs(
+        &g.checks.iter().collect::<Vec<_>>(),
+        &g.to_do_places,
+        false,
+    ));
     // The reviewer's summary is not here: a ticket carries the two reasons written for the client.
     if !g.why_business.is_empty() {
         description.push(format!("{}: {}", v::H_WHY_BUSINESS, g.why_business));
@@ -267,6 +273,12 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             &decision_why(g),
         ));
     }
+    let checks: Vec<_> = fixes.iter().flat_map(|g| &g.checks).collect();
+    description.extend(crate::report_export::checks::ticket_paragraphs(
+        &checks,
+        &task.places,
+        several_repos,
+    ));
     if !task.what_to_do.is_empty() {
         description.push(format!("{}: {}", v::H_WHAT_TO_DO, task.what_to_do));
     }

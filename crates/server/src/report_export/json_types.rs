@@ -1193,6 +1193,9 @@ pub struct MethodologyJson {
     /// pattern as `deterministic_note`/`ai_tier_note` below — never an LLM call, never
     /// pitch-toned framing (no urgency language, no pricing claims beyond "the rate herein").
     pub next_steps: String,
+    /// The checks that can change a severity, listed below it. Absent when nothing depends on one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checks: Option<super::checks::ChecksJson>,
     pub deterministic_note: String,
     pub ai_tier_note: String,
     pub not_done: Vec<String>,

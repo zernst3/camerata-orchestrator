@@ -37,6 +37,7 @@
 
 mod archive;
 mod at;
+mod checks_check;
 mod consistency;
 #[allow(
     dead_code,
@@ -121,7 +122,7 @@ pub struct ProductPackage {
     /// recorded by [`release`], because the zip holds the rows but not who decided them.
     pub undecided_unverified_evidence: Vec<Problem>,
     /// Changes the review screen made that the decision store does not hold yet, one problem
-    /// each (from the export request's `unsynced_changes`).
+    /// each (from the export request's `unsynced_changes`), and the checks saved only in part.
     pub unsynced_reviewer_changes: Vec<Problem>,
     /// Findings the reviewer restored after the engine threw them out that carry no decision
     /// since, one problem each (A12 item 2).
@@ -554,7 +555,12 @@ pub(crate) fn assemble_package(
             &report.findings,
             reviewed,
         ),
-        unsynced_reviewer_changes: unsynced::problems(&report.findings, &options.unsynced_changes),
+        unsynced_reviewer_changes: {
+            // A check saved in part is work the store does not hold in full either.
+            let mut problems = unsynced::problems(&report.findings, &options.unsynced_changes);
+            problems.extend(checks_check::unfinished(reviewed));
+            problems
+        },
         restored_without_decision: held::restored_without_decision(&report.findings, reviewed),
         split_out_without_decision: held::split_out_without_decision(&report.findings, reviewed),
         split_rules_without_decision: split_rules::problems(reviewed),
@@ -1346,6 +1352,9 @@ pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod checks_tests;
 
 #[cfg(test)]
 mod package_layout_tests;

@@ -1,8 +1,8 @@
 //! An earlier inspection exported again (#1189).
 //!
 //! An earlier inspection is exported from its own saved report, with the rules frozen with it
-//! ([`crate::export_rules`], #560) and the decisions, edits and added findings it had when the
-//! next inspection replaced it. The project keeps one set of decisions and edits, each stamped with
+//! ([`crate::export_rules`], #560) and the decisions, edits, checks and added findings it had when the
+//! next inspection replaced it. The project keeps one set of each, every record stamped with
 //! the moment it was made (and the moment it was revoked or discarded), so "as then" is read from
 //! those stamps.
 //!
@@ -21,6 +21,7 @@ use chrono::{DateTime, FixedOffset};
 
 use crate::edits::AddedFinding;
 use crate::AppState;
+use camerata_api_types::checks::record::CheckRecord;
 use camerata_api_types::decisions::{Decision, UnsyncedChange, UnsyncedKind};
 use camerata_api_types::edits::Edit;
 
@@ -67,13 +68,15 @@ impl AsOf {
         let decisions = state.decisions.list(project_id);
         let edits = state.edits.list(project_id);
         let added = state.edits.added(project_id);
-        if next.recorded_at.is_none() && asof.anything_after(&decisions, &edits, &added)? {
+        let checks = state.checks.list(project_id);
+        if next.recorded_at.is_none() && asof.anything_after(&decisions, &edits, &added, &checks)? {
             return Err(MOMENT_NOT_KEPT.to_string());
         }
         // Every stamp the filters read must be readable before anything is exported.
         asof.decisions(decisions)?;
         asof.edits(edits)?;
         asof.added(added)?;
+        asof.checks(checks)?;
         Ok(Some(asof))
     }
 
@@ -83,6 +86,7 @@ impl AsOf {
         decisions: &[Decision],
         edits: &[Edit],
         added: &[AddedFinding],
+        checks: &[CheckRecord],
     ) -> Result<bool, String> {
         let stamps = decisions
             .iter()
@@ -98,7 +102,21 @@ impl AsOf {
                     ("edit's discard", e.discarded_at.as_ref()),
                 ]
             }))
-            .chain(added.iter().map(|a| ("added finding", Some(&a.at))));
+            .chain(added.iter().map(|a| ("added finding", Some(&a.at))))
+            .chain(checks.iter().flat_map(|c| {
+                let answers = c.answers_given.iter().flat_map(|a| {
+                    [
+                        ("answer", Some(&a.at)),
+                        ("answer's undo", a.taken_back_at.as_ref()),
+                    ]
+                });
+                [
+                    ("check", Some(&c.at)),
+                    ("check's undo", c.taken_back_at.as_ref()),
+                ]
+                .into_iter()
+                .chain(answers)
+            }));
         let mut found = false;
         for (what, value) in stamps {
             if let Some(value) = value {
@@ -152,6 +170,37 @@ impl AsOf {
                 }
             }
             out.push(e);
+        }
+        Ok(out)
+    }
+
+    /// The checks written by the cutoff with the answers given by then. What was taken back after it
+    /// counts as standing.
+    pub(crate) fn checks(&self, all: Vec<CheckRecord>) -> Result<Vec<CheckRecord>, String> {
+        let stood = |what: &str, taken_back: &mut Option<String>| -> Result<(), String> {
+            if let Some(at) = taken_back.as_deref() {
+                if self.after(what, at)? {
+                    *taken_back = None;
+                }
+            }
+            Ok(())
+        };
+        let mut out = Vec::with_capacity(all.len());
+        for mut check in all {
+            if self.after("check", &check.at)? {
+                continue;
+            }
+            stood("check's undo", &mut check.taken_back_at)?;
+            let mut answers = Vec::with_capacity(check.answers_given.len());
+            for mut answer in std::mem::take(&mut check.answers_given) {
+                if self.after("answer", &answer.at)? {
+                    continue;
+                }
+                stood("answer's undo", &mut answer.taken_back_at)?;
+                answers.push(answer);
+            }
+            check.answers_given = answers;
+            out.push(check);
         }
         Ok(out)
     }

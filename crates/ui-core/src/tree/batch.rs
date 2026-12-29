@@ -701,6 +701,9 @@ pub struct TreeUndo {
     pub timed_rows: Vec<String>,
     /// The review timer's rows the `also_revoke` records decided.
     pub also_timed_rows: Vec<String>,
+    /// The checks written with the decision, for a group that depends on one: they and everything
+    /// written with them are taken back in one step instead of `decision_id` alone.
+    pub checks: Vec<String>,
 }
 
 impl TreeUndo {
@@ -733,6 +736,7 @@ impl TreeUndo {
             done: false,
             timed_rows: Vec::new(),
             also_timed_rows: Vec::new(),
+            checks: Vec::new(),
         }
     }
 
@@ -748,6 +752,7 @@ impl TreeUndo {
             done: false,
             timed_rows: Vec::new(),
             also_timed_rows: Vec::new(),
+            checks: Vec::new(),
         }
     }
 
@@ -757,6 +762,15 @@ impl TreeUndo {
         self.timed_rows = rows;
         self.also_timed_rows = also;
         self
+    }
+
+    /// The bar of a group's check: `message`, over the decision and the checks written with it.
+    pub fn for_checks(decision_id: &str, checks: Vec<String>, message: &str, now_ms: u64) -> Self {
+        Self {
+            message: message.to_string(),
+            checks,
+            ..Self::for_site(decision_id, TriageState::Confirmed, now_ms)
+        }
     }
 
     /// Every row the undo takes back once all of its records are revoked.
@@ -791,6 +805,7 @@ impl TreeUndo {
             // The first record is revoked: what is left decided the `also` rows.
             timed_rows: self.also_timed_rows.clone(),
             also_timed_rows: Vec::new(),
+            checks: Vec::new(),
         })
     }
 

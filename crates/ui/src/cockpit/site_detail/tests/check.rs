@@ -1,13 +1,15 @@
-//! "Depends on a check" and "Use in Detail": what the pane draws, what Save writes, what it takes
-//! back when a part is refused and what the one undo takes back.
+//! "Depends on a check" and "Use in Detail": what the pane draws, the one request Save sends, the
+//! check on the row with its answer, and what each undo names.
 
 use super::*;
-use camerata_api_types::edits::EditField;
+use camerata_api_types::checks::record::CheckStanding;
+use camerata_api_types::checks::wire::{AnsweredView, ChecksReq, RowCheckView, StaleCheckView};
+use camerata_api_types::checks::CheckResult;
 use camerata_api_types::review::{FpReason, PossibleFalsePositive};
-use camerata_api_types::review_view::EditView;
+use camerata_ui_core::depends_on_check::answer::{AnswerAction, CheckStep};
 use camerata_ui_core::depends_on_check::{CheckAction, CheckDraft, ReadyQuestion};
 
-/// A row whose check changes its severity: Save writes three records.
+/// A row whose check changes its severity.
 fn doubtful() -> SiteRow {
     let mut row = plain();
     row.held = None;
@@ -31,7 +33,21 @@ fn raised(row: &SiteRow) -> CheckDraft {
         .apply(&CheckAction::Result(1, Some(CheckResult::Medium)))
 }
 
-use camerata_api_types::checks::CheckResult;
+/// A row with a stale decision waiting.
+fn stale_decided() -> SiteRow {
+    let mut row = doubtful();
+    row.decision = None;
+    row.stale_decision = camerata_ui_core::test_support::review_fixtures::dataset_base()
+        .rows
+        .iter()
+        .find_map(|r| r.stale_decision.clone())
+        .map(|mut d| {
+            d.state = camerata_api_types::decisions::DecisionState::Confirmed;
+            d
+        });
+    assert!(row.stale_decision.is_some());
+    row
+}
 
 fn write_of(row: &SiteRow) -> DetailWrite {
     commit(
@@ -41,21 +57,6 @@ fn write_of(row: &SiteRow) -> DetailWrite {
         "insp-1",
     )
     .expect("the form is ready")
-}
-
-fn kinds(writes: &RecordingWrites) -> Vec<String> {
-    writes
-        .log
-        .borrow()
-        .iter()
-        .map(|w| match w {
-            Written::Edit(e) => format!("edit {}", e.field.wire_name()),
-            Written::Decision(d) => format!("decide {:?}", d.state),
-            Written::DiscardEdit(id) => format!("discard {id}"),
-            Written::Revoke(id) => format!("revoke {id}"),
-            other => format!("{other:?}"),
-        })
-        .collect()
 }
 
 #[test]
@@ -124,31 +125,25 @@ fn each_stored_note_has_its_use_in_detail_button() {
 }
 
 #[tokio::test]
-async fn save_writes_all_three_and_one_undo_takes_back_all() {
+async fn save_is_one_request_and_one_undo_takes_the_whole_check_back() {
     let row = doubtful();
     let writes = RecordingWrites::default();
     let write = write_of(&row);
     let posted = run_write(&writes, write.clone()).await.unwrap();
-    assert_eq!(
-        kinds(&writes),
-        ["edit detail", "edit severity", "decide Confirmed"]
-    );
-    let outcome = after_write(&write, &posted);
-    let (action, message) = outcome.undo.expect("one undo bar");
-    assert_eq!(message, "Confirmed at high until it is checked.");
-    let UndoAction::TakeBack { decision, edits } = action else {
-        panic!("{action:?}");
+    let log = writes.log.borrow().clone();
+    let [Written::Check(req)] = log.as_slice() else {
+        panic!("{log:?}");
     };
-    check_form::take_back(&writes, &decision, &edits)
-        .await
-        .unwrap();
+    assert_eq!(req.until, Some(CheckResult::High));
+    assert_eq!(req.decision.key, row.site_key);
+    let (action, message) = after_write(&write, &posted).undo.expect("one undo bar");
+    assert_eq!(message, "Confirmed at high until it is checked.");
     assert_eq!(
-        kinds(&writes)[3..],
-        [
-            format!("revoke {decision}"),
-            format!("discard {}", edits[1]),
-            format!("discard {}", edits[0]),
-        ]
+        action,
+        UndoAction::Checks(ChecksReq {
+            checks: vec!["chk-000001".into()],
+            answer: false
+        })
     );
     // The review timer hears of the decision, as of any other.
     assert_eq!(
@@ -158,139 +153,43 @@ async fn save_writes_all_three_and_one_undo_takes_back_all() {
 }
 
 #[tokio::test]
-async fn a_part_that_is_refused_takes_the_earlier_ones_back() {
-    let row = doubtful();
-    for (refused_at, want) in [
-        (0, vec![]),
-        (1, vec!["edit detail", "discard edit-000001"]),
-        (
-            2,
-            vec![
-                "edit detail",
-                "edit severity",
-                "discard edit-000002",
-                "discard edit-000001",
-            ],
-        ),
-    ] {
-        let writes = RecordingWrites::default();
-        writes.refuse_one_after.set(Some(refused_at));
-        let why = run_write(&writes, write_of(&row)).await.unwrap_err();
-        assert_eq!(why, "This write was refused.");
-        assert_eq!(kinds(&writes), want, "{refused_at}");
-    }
-}
-
-#[tokio::test]
-async fn a_part_that_cannot_be_taken_back_is_said() {
-    let writes = RecordingWrites::default();
-    *writes.refuse_after.borrow_mut() = Some(1);
-    let why = run_write(&writes, write_of(&doubtful())).await.unwrap_err();
-    assert!(why.contains("could not be taken back"), "{why}");
-}
-
-#[tokio::test]
-async fn an_undo_after_another_decision_leaves_the_texts() {
+async fn a_refusal_comes_back_in_the_servers_words() {
     let writes = RecordingWrites::default();
     writes.refuse_one_after.set(Some(0));
-    let edits = vec!["edit-000001".to_string()];
-    check_form::take_back(&writes, "dec-000002", &edits)
-        .await
-        .unwrap_err();
+    let why = run_write(&writes, write_of(&doubtful())).await.unwrap_err();
+    assert_eq!(why, "This write was refused.");
     assert!(writes.log.borrow().is_empty());
 }
 
-/// Review 1, must-fix 1. The edit is stored and its answer is lost: the row's edits are read and
-/// this Save's one is taken back with the others, for the Detail and for the severity.
+/// Nobody knows whether it was stored: the words say it, for the check and for its answer.
 #[tokio::test]
-async fn an_edit_whose_answer_is_lost_is_taken_back() {
-    let row = doubtful();
-    for (at, back) in [
-        (0, vec!["discard edit-000001"]),
-        (1, vec!["discard edit-000002", "discard edit-000001"]),
-    ] {
-        let writes = RecordingWrites::default();
-        writes.lose_answer_after.set(Some(at));
-        let why = run_write(&writes, write_of(&row)).await.unwrap_err();
-        assert_eq!(why, "The server did not answer.", "nothing is left to say");
-        assert_eq!(kinds(&writes)[at + 1..], back, "{at}");
-        // Nothing is on the row, so Save again writes all of it.
-        assert!(writes.edits_on(&row.site_key).await.unwrap().is_empty());
-        run_write(&writes, write_of(&row)).await.unwrap();
+async fn a_check_whose_answer_is_lost_is_said_to_be_perhaps_saved() {
+    let writes = RecordingWrites::default();
+    writes.away.set(true);
+    let row = checked(CheckStanding::Open);
+    let answer = AnswerAction::Pick(1);
+    let form = reduce(
+        DetailMode::Viewing,
+        &DetailAction::BeginAnswer,
+        &row,
+        &ctx(),
+    );
+    let form = reduce(form, &DetailAction::Answer(answer), &row, &ctx());
+    let who = AnswerAction::SaidBy("The team of the service".into());
+    let form = reduce(form, &DetailAction::Answer(who), &row, &ctx());
+    let answer = commit(&form, &row, &ctx(), "insp-1").expect("complete");
+    for write in [write_of(&doubtful()), answer] {
+        let why = run_write(&writes, write).await.unwrap_err();
+        assert!(why.contains("may be saved"), "{why}");
     }
-}
-
-/// The server keeps a text without the blanks around it: the edit is found all the same.
-#[tokio::test]
-async fn an_edit_of_a_detail_that_begins_with_a_blank_line_is_taken_back() {
-    let mut row = doubtful();
-    row.detail = format!("\n {}", row.detail);
-    let writes = RecordingWrites::default();
-    writes.lose_answer_after.set(Some(0));
-    run_write(&writes, write_of(&row)).await.unwrap_err();
-    let Written::Edit(sent) = writes.log.borrow()[0].clone() else {
-        panic!("an edit");
-    };
-    assert!(sent.new.starts_with('\n'), "{:?}", sent.new);
-    assert_eq!(kinds(&writes)[1..], ["discard edit-000001"]);
-}
-
-/// When nobody answers after that either, the words say it.
-#[tokio::test]
-async fn an_edit_that_may_be_saved_is_said_when_the_server_stays_away() {
-    for at in [0, 1] {
-        let writes = RecordingWrites::default();
-        writes.lose_answer_after.set(Some(at));
-        writes.away_once_lost.set(true);
-        let why = run_write(&writes, write_of(&doubtful())).await.unwrap_err();
-        assert!(why.contains("Look at the edits of this row"), "{at}: {why}");
-    }
-}
-
-/// An edit with the same words that the row had before the Save is not this Save's.
-#[tokio::test]
-async fn an_edit_from_before_the_save_is_left_alone() {
-    let mut row = doubtful();
-    let writes = RecordingWrites::default();
-    let DetailWrite::Check(first) = write_of(&row) else {
-        panic!("a check");
-    };
-    writes.post_edit(first.edits[0].clone()).await.unwrap();
-    row.edits = vec![EditView {
-        id: "edit-000001".into(),
-        field: EditField::Detail,
-        old: String::new(),
-        new: first.edits[0].new.clone(),
-        reason: first.edits[0].reason.clone(),
-        by: "reviewer".into(),
-        at: String::new(),
-        stale: false,
-        current_value: String::new(),
-        reapplied_from: None,
-    }];
-    writes.lose_answer_after.set(Some(1));
-    run_write(&writes, write_of(&row)).await.unwrap_err();
-    assert_eq!(kinds(&writes)[2..], ["discard edit-000002"]);
-}
-
-/// Nobody knows whether the decision was stored: the words say that too.
-#[tokio::test]
-async fn a_decision_that_may_be_saved_is_said() {
-    let writes = RecordingWrites::default();
-    *writes.refuse_after.borrow_mut() = Some(2);
-    writes.away_after.set(true);
-    let why = run_write(&writes, write_of(&doubtful())).await.unwrap_err();
-    assert!(why.contains("Look at"), "{why}");
 }
 
 /// A row that has a check opens it as it stands, and the form does not call it proposed.
 #[test]
 fn the_form_opens_with_the_check_the_row_has() {
     let mut row = doubtful();
-    let DetailWrite::Check(write) = write_of(&row) else {
-        panic!("a check");
-    };
-    row.detail.clone_from(&write.edits[0].new);
+    let (check, _) = raised(&row).check().expect("a whole check");
+    row.detail = check.paragraph("high");
     let form = mode(DetailMode::Check(Box::new(CheckDraft::for_row(&row))));
     let html = page(row, form);
     assert!(html.contains("The check this row has now."), "{html}");
@@ -311,4 +210,157 @@ fn a_ready_question_over_a_typed_one_has_an_undo() {
     assert!(!html(&typed).contains(&mark));
     let other = typed.apply(&CheckAction::Ready(ReadyQuestion::OpenToEveryone));
     assert!(html(&other).contains(&mark));
+}
+
+// ── The check on the row ──────────────────────────────────────────────────────────────────
+
+fn checked(standing: CheckStanding) -> SiteRow {
+    let mut row = doubtful();
+    row.severity = "high".into();
+    row.check = Some(RowCheckView {
+        id: "chk-1".into(),
+        standing,
+        question: raised(&doubtful()).check().expect("a check").0,
+        group: vec!["chk-1".into(), "chk-2".into()],
+        answered: None,
+        problem: String::new(),
+    });
+    if standing == CheckStanding::Answered {
+        let check = row.check.as_mut().unwrap();
+        check.group = Vec::new();
+        check.answered = Some(AnsweredView {
+            answer: "Something others must not see".into(),
+            result: CheckResult::High,
+            said_by: "The product owner".into(),
+            note: String::new(),
+            at: "2026-11-05T10:00:00Z".into(),
+            earlier_inspection: None,
+        });
+    }
+    row
+}
+
+fn has(html: &str, control: &str) -> bool {
+    html.contains(&format!("data-control=\"{control}\""))
+}
+
+#[test]
+fn a_row_shows_its_check_and_the_steps_that_fit_where_it_stands() {
+    let open = page(checked(CheckStanding::Open), DetailPanel::default());
+    clean(&open);
+    for text in [
+        "The file does not show what the payload holds.",
+        "If something others must not see: high.",
+        "Until this is checked, we rate it high.",
+        "open on 2 rows",
+    ] {
+        assert!(open.contains(text), "{text}: {open}");
+    }
+    assert!(has(&open, row_check::RECORD_ANSWER) && has(&open, "check-undo"));
+
+    let answered = page(checked(CheckStanding::Answered), DetailPanel::default());
+    assert!(answered.contains("Checked: Something others must not see"));
+    assert!(answered.contains("The product owner said so"));
+    assert!(has(&answered, "check-undo-answer"));
+    assert!(!has(&answered, row_check::RECORD_ANSWER));
+
+    let cut = page(checked(CheckStanding::Unfinished), DetailPanel::default());
+    assert!(has(&cut, "check-finish") && has(&cut, "check-undo-unfinished"));
+    assert!(!has(&cut, row_check::RECORD_ANSWER));
+    // A row without a check has none of it.
+    assert!(!has(
+        &page(doubtful(), DetailPanel::default()),
+        row_check::ROW_CHECK
+    ));
+}
+
+#[tokio::test]
+async fn the_answer_is_picked_with_who_said_it_and_its_undo_opens_the_check_again() {
+    let row = checked(CheckStanding::Open);
+    let mut open = reduce(
+        DetailMode::Viewing,
+        &DetailAction::BeginAnswer,
+        &row,
+        &ctx(),
+    );
+    let html = page(row.clone(), mode(open.clone()));
+    clean(&html);
+    assert!(
+        html.contains("Only harmless values today: medium"),
+        "{html}"
+    );
+    assert!(html.contains("For all 2 rows"), "{html}");
+    assert!(commit(&open, &row, &ctx(), "insp-1").is_err());
+    for change in [
+        AnswerAction::Pick(1),
+        AnswerAction::SaidBy("The product owner".into()),
+    ] {
+        open = reduce(open, &DetailAction::Answer(change), &row, &ctx());
+    }
+    let write = commit(&open, &row, &ctx(), "insp-1").expect("complete");
+    let writes = RecordingWrites::default();
+    let posted = run_write(&writes, write.clone()).await.unwrap();
+    let log = writes.log.borrow().clone();
+    let [Written::CheckAnswer(req)] = log.as_slice() else {
+        panic!("{log:?}");
+    };
+    assert_eq!((req.answer, req.checks.len()), (1, 2));
+    let (action, _) = after_write(&write, &posted).undo.expect("an undo bar");
+    let UndoAction::Checks(undo) = action else {
+        panic!("{action:?}");
+    };
+    assert!(undo.answer);
+    assert_eq!(undo.checks, ["chk-1", "chk-2"]);
+}
+
+#[tokio::test]
+async fn each_step_sends_its_own_request() {
+    let writes = RecordingWrites::default();
+    for (standing, step) in [
+        (CheckStanding::Open, CheckStep::TakeBack),
+        (CheckStanding::Answered, CheckStep::UndoAnswer),
+        (CheckStanding::Unfinished, CheckStep::Finish),
+        (CheckStanding::Unfinished, CheckStep::UndoUnfinished),
+    ] {
+        row_check::run_step(&writes, &checked(standing), step)
+            .await
+            .unwrap();
+    }
+    let req = |ids: &[&str], answer| ChecksReq {
+        checks: ids.iter().map(|i| i.to_string()).collect(),
+        answer,
+    };
+    assert_eq!(
+        *writes.log.borrow(),
+        [
+            Written::UndoChecks(req(&["chk-1"], false)),
+            Written::UndoChecks(req(&["chk-1"], true)),
+            Written::FinishChecks(req(&["chk-1", "chk-2"], false)),
+            Written::UndoChecks(req(&["chk-1", "chk-2"], false)),
+        ]
+    );
+    // The row changed since it was drawn: nothing is sent.
+    let gone = row_check::run_step(&writes, &doubtful(), CheckStep::TakeBack).await;
+    assert!(gone.unwrap_err().contains("changed"));
+    assert_eq!(writes.log.borrow().len(), 4);
+}
+
+#[tokio::test]
+async fn a_stale_decision_brings_its_check_with_it() {
+    let mut row = stale_decided();
+    row.stale_check = Some(StaleCheckView {
+        id: "chk-9".into(),
+        what: "Can it hold a link?".into(),
+    });
+    let writes = RecordingWrites::default();
+    let outcome = reapply_stale_decision(&writes, &row, "insp-2")
+        .await
+        .unwrap();
+    let log = writes.log.borrow().clone();
+    let [Written::UseCheckAgain(req)] = log.as_slice() else {
+        panic!("{log:?}");
+    };
+    assert_eq!(req.check, "chk-9");
+    assert_eq!(req.decision.key, row.site_key);
+    assert!(matches!(outcome.undo, Some((UndoAction::Checks(_), _))));
 }

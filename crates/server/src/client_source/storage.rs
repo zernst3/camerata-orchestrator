@@ -116,6 +116,9 @@ pub const DATA_DIR_ENTRIES: &[(&str, Treatment)] = &[
     // The reviewer's edits and the findings they added: headline, detail and fix text they wrote,
     // and an added finding's quoted snippet (an excerpt), like the inspection it overlays.
     ("edits", Treatment::Kept),
+    // The checks findings depend on: site keys, the question the reviewer wrote for the client, its
+    // answers, who gave one and the reviewer's note, no excerpts. Review state, like the decisions.
+    ("checks", Treatment::Kept),
     // The Engine Check's verdicts: site keys (repo, path, fingerprint), Yes or No and what was
     // wrong from a closed list, no excerpts. Review state, like the decisions.
     ("engine-check", Treatment::Kept),

@@ -162,6 +162,33 @@ pub const CHECK_FIRST: &str = "Check this first:";
 /// The reason of a severity that was changed for a check that is still open (sentence i).
 pub const SEVERITY_DEPENDS: &str = "The severity depends on a check.";
 
+/// The name of the question's column (sentence a).
+pub const COLUMN_CHECK_FIRST: &str = "Check first";
+/// The name of the column with a line for each answer (sentence b).
+pub const COLUMN_WHAT_IT_CHANGES: &str = "What the answer changes";
+/// What a confirmed problem with an open check says of its decision (sentence c).
+pub const CONFIRMED_DEPENDS: &str = "Confirmed, depends on a check";
+/// The line with their number on the workbook's first sheet (sentence d).
+pub const PROBLEMS_THAT_DEPEND: &str = "Problems that depend on a check";
+/// What the words mean, for the glossary (sentence e).
+pub const GLOSSARY: &str = "A problem whose severity depends on something we could not see in the \
+     code around it. We say what to check and what each answer means. Until then it counts at the \
+     severity shown.";
+/// The heading over the list in the PDF's Next steps (sentence h).
+pub const CHECKS_HEADING: &str = "Checks that can change a severity";
+/// The line under that list (sentence l).
+pub const CHECKS_POINTER: &str = "The sheet All problems says how to check each one.";
+
+/// The reason of a severity an answer settled, and of a finding it ruled out (sentence j).
+pub fn checked(answer: &str) -> String {
+    format!("Checked: {}", one_line(answer))
+}
+
+/// How many places of a Fix or a Task depend on a check (sentence m).
+pub fn places_depend(open: usize, places: usize) -> String {
+    format!("{open} of {places} places depend on a check")
+}
+
 /// What stands after the question (sentence g).
 pub fn until_checked(severity: &str) -> String {
     format!("Until this is checked, we rate it {severity}.")
@@ -242,6 +269,9 @@ impl CheckQuestion {
         None
     }
 }
+
+pub mod record;
+pub mod wire;
 
 #[cfg(test)]
 #[path = "checks/tests.rs"]

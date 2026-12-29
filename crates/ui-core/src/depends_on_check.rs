@@ -5,18 +5,19 @@
 //! means and which severity counts until then. It opens filled in from what the inspection already
 //! stored, with no further AI call, and nothing is written before Save.
 //!
-//! Saving writes ordinary records: the check as a paragraph of the row's Detail, the severity that
-//! counts and a Confirmed. Every version of the app reads those.
+//! Saving is one request: the check with the severity that counts and a Confirmed. The two are
+//! ordinary records every version of the app reads. The answer that comes in later is
+//! [`answer`]'s, the form on a group is [`group`]'s.
 //!
 //! No screen and no network here: [`CheckDraft`] is the form, [`CheckDraft::apply`] is what a press
 //! does to it and [`check_write`] is what Save sends.
 
+use camerata_api_types::audit::FindingKind;
+use camerata_api_types::checks::wire::NewCheckReq;
 use camerata_api_types::checks::{
     CheckAnswer, CheckQuestion, CheckResult, CHECK_FIRST, MAX_ANSWERS, MIN_ANSWERS,
-    SEVERITY_DEPENDS,
 };
-use camerata_api_types::decisions::{DecisionState, NewDecisionReq};
-use camerata_api_types::edits::{EditField, NewEditReq};
+use camerata_api_types::decisions::DecisionState;
 use camerata_api_types::review::{DisagreementField, EscalationReason, FpReason};
 use camerata_api_types::review_view::SiteRow;
 
@@ -32,8 +33,9 @@ pub const PROPOSED: &str = "Proposed, please read";
 pub const USE_IN_DETAIL: &str = "Use in Detail";
 /// The reason an edit gets that took a stored note over. It stays in the app.
 pub const NOTE_REASON: &str = "Taken from a reviewer's note";
-/// The reason of the Detail edit the form makes. It stays in the app.
-const DETAIL_REASON: &str = "The check this finding depends on";
+
+pub mod answer;
+pub mod group;
 
 // ── The ready questions ───────────────────────────────────────────────────────────────────
 
@@ -214,6 +216,8 @@ pub struct CheckDraft {
     pub answers: Vec<AnswerDraft>,
     /// The severity the reviewer picked to count until then; empty for the highest answer.
     pub until: Option<CheckResult>,
+    /// What the form says of the rows it covers, on a group.
+    pub group: Option<group::GroupOf>,
     pub error: Option<String>,
 }
 
@@ -231,16 +235,29 @@ pub enum CheckAction {
     AddAnswer,
     RemoveAnswer(usize),
     Until(CheckResult),
+    /// On a group: every row keeps the severity it has.
+    KeepOwn,
 }
 
 impl CheckDraft {
-    /// The form for `row`, filled in: with the check it has already, else with a proposal.
+    /// The form for `row`: its open check, to change it, else filled in from what is stored. A check
+    /// that was saved as text, before the app kept checks of their own, is read from the Detail.
     pub fn for_row(row: &SiteRow) -> Self {
-        let mut draft = Self::proposed(row);
-        if let Some((check, until)) = standing::standing_check(&row.detail) {
-            draft.what = check.what;
-            draft.how = check.how;
-            draft.answers = check
+        let mut draft = Self::filled_in(row, open_note(row));
+        let open = row.check.as_ref().filter(|c| c.is_open());
+        let standing = match open {
+            Some(check) => Some((
+                check.question.clone(),
+                CheckResult::of_severity(&row.severity),
+            )),
+            None => standing::standing_check(&row.detail)
+                .filter(|_| row.check.is_none())
+                .map(|(question, until)| (question, Some(until))),
+        };
+        if let Some((question, until)) = standing {
+            draft.what = question.what;
+            draft.how = question.how;
+            draft.answers = question
                 .answers
                 .into_iter()
                 .map(|a| AnswerDraft {
@@ -248,17 +265,17 @@ impl CheckDraft {
                     result: Some(a.result),
                 })
                 .collect();
-            draft.until = Some(until);
+            draft.until = until;
             draft.saved = true;
         }
         draft
     }
 
-    /// The form with the ready question that fits `row`.
-    fn proposed(row: &SiteRow) -> Self {
+    /// A form with the ready question that fits `row`, followed by `note`.
+    fn filled_in(row: &SiteRow, note: Option<(NoteFrom, String)>) -> Self {
         let mut draft = Self {
             ready: ReadyQuestion::for_row(row),
-            note: open_note(row),
+            note,
             saved: false,
             replaced: None,
             what: String::new(),
@@ -271,6 +288,7 @@ impl CheckDraft {
                 })
                 .collect(),
             until: None,
+            group: None,
             error: None,
         };
         draft.fill(draft.ready);
@@ -354,7 +372,11 @@ impl CheckDraft {
                     self.answers.remove(*at);
                 }
             }
-            CheckAction::Until(result) => self.until = Some(*result),
+            CheckAction::Until(result) => {
+                self.until = Some(*result);
+                self.keep_own(false);
+            }
+            CheckAction::KeepOwn => self.keep_own(true),
         }
         self
     }
@@ -427,12 +449,42 @@ impl CheckDraft {
     }
 }
 
+/// What the form says on a row no file of the client's has a place for a check on.
+const NOT_A_PROBLEM: &str = "A check belongs to a problem. An advisory of a package and a \
+     convention have no place for one in the client's files. Decide this one without a check.";
+
+/// The rule every advisory of a package is listed under.
+const PACKAGE_ADVISORY_RULE: &str = "DEP-AUDIT-1";
+
+/// Whether `row` stands in the client's list of problems, where a check has its columns. The server
+/// refuses a check on any other row.
+fn is_a_problem(row: &SiteRow) -> bool {
+    row.rule_id != PACKAGE_ADVISORY_RULE
+        && matches!(
+            row.kind,
+            None | Some(FindingKind::Defect | FindingKind::Deviation(_))
+        )
+}
+
+/// What the form says while the row's Detail still has the paragraph of a check that was saved as
+/// text, before the app kept checks of their own.
+pub fn detail_has_a_check(row: &SiteRow) -> Option<&'static str> {
+    let has = |part: &str| part.trim_start().starts_with(CHECK_FIRST);
+    row.detail.split("\n\n").any(has).then_some(
+        "The Detail still has the text of an earlier check. Take it out there (E, then D), or the \
+         client reads both.",
+    )
+}
+
 /// Why the form does not open on `row`, in words; `None` when it does. A check says that the
 /// finding is a problem unless the answer says otherwise, so it never settles what holds a row for
 /// another reason.
 pub fn refused(row: &SiteRow) -> Option<String> {
     if is_thrown_out(row) {
         return Some(crate::edits::THROWN_OUT_REFUSAL.to_string());
+    }
+    if !is_a_problem(row) {
+        return Some(NOT_A_PROBLEM.to_string());
     }
     if row.merged_into.is_some() {
         return Some("This row is merged into another. Write the check on that one.".to_string());
@@ -456,26 +508,12 @@ pub fn with_note(detail: &str, note: &str) -> String {
     }
 }
 
-/// `detail` without the paragraph an earlier check left in it, so a second check takes the place of
-/// the first.
-fn without_check(detail: &str) -> String {
-    detail
-        .split("\n\n")
-        .filter(|part| !part.trim_start().starts_with(CHECK_FIRST))
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
 // ── What Save writes ──────────────────────────────────────────────────────────────────────
 
-/// The records one Save makes, in the order they are written.
+/// The one request a Save makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckWrite {
-    /// The Detail with the check and, when another severity counts now, that severity.
-    pub edits: Vec<NewEditReq>,
-    /// The edits the row has already, by id: what a Save whose answer was lost left is not one.
-    pub edits_before: Vec<String>,
-    pub decision: NewDecisionReq,
+    pub req: NewCheckReq,
     pub done: String,
 }
 
@@ -484,39 +522,19 @@ pub fn check_write(draft: &CheckDraft, row: &SiteRow, run_id: &str) -> Result<Ch
     if let Some(why) = refused(row) {
         return Err(why);
     }
-    let (check, until) = draft.check()?;
-    let word = until.word();
-    let edit = |field: EditField, new: String, reason: &str| NewEditReq {
-        key: row.site_key.clone(),
-        field,
-        new,
-        reason: reason.to_string(),
-        by: String::new(),
-        run_id: run_id.to_string(),
-    };
-    let mut edits = Vec::new();
-    let detail = with_note(&without_check(&row.detail), &check.paragraph(word));
-    if detail != row.detail.trim() {
-        edits.push(edit(EditField::Detail, detail, DETAIL_REASON));
-    }
-    if !row.severity.trim().eq_ignore_ascii_case(word) {
-        // The client reads this reason beside the severity, so it is the approved sentence.
-        edits.push(edit(
-            EditField::Severity,
-            word.to_string(),
-            SEVERITY_DEPENDS,
-        ));
-    }
+    let (question, until) = draft.check()?;
     Ok(CheckWrite {
-        edits,
-        edits_before: row.edits.iter().map(|e| e.id.clone()).collect(),
-        decision: crate::tree::batch::site_decision_request(
-            &crate::tree::batch::seen_member(row),
-            DecisionState::Confirmed,
-            "",
-            run_id,
-        ),
-        done: format!("Confirmed at {word} until it is checked."),
+        done: format!("Confirmed at {} until it is checked.", until.word()),
+        req: NewCheckReq {
+            question,
+            until: Some(until),
+            decision: crate::tree::batch::site_decision_request(
+                &crate::tree::batch::seen_member(row),
+                DecisionState::Confirmed,
+                "",
+                run_id,
+            ),
+        },
     })
 }
 

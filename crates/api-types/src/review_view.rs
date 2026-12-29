@@ -64,6 +64,8 @@ pub enum Marker {
     Escalated,
     /// A candidate below the line.
     Candidate,
+    /// The severity depends on a check nobody has made yet ([`SiteRow::check`]).
+    CheckOpen,
     /// Escalated past the budget.
     OverBudget,
     /// The group reviewer or the engine says it does not belong with its sub-group.
@@ -89,9 +91,11 @@ pub enum Marker {
 
 impl Marker {
     /// Every marker, in precedence order (spec section 2, "noise rule").
-    pub const PRECEDENCE: [Marker; 12] = [
+    pub const PRECEDENCE: [Marker; 13] = [
         Self::Held,
-        // Second, so the chip shows in the Markers column of every flagged row: the operator
+        // An open check is a decided row's, so it never stands beside Held.
+        Self::CheckOpen,
+        // Among the first two, so the chip shows in the Markers column of every flagged row: the operator
         // opens these rows first.
         Self::PossibleFalsePositive,
         Self::Escalated,
@@ -123,6 +127,8 @@ pub enum HoldReason {
     MergedWithoutDecision,
     /// The problem was split out of one a reviewer ruled out, and has no decision of its own.
     SplitOutWithoutDecision,
+    /// A check the row depends on was saved only in part.
+    CheckUnfinished,
     /// The problem is shown at critical severity and no reviewer decision is recorded for it.
     CriticalWithoutDecision,
     /// The problem is shown at high severity and no reviewer decision is recorded for it (#1133:
@@ -134,11 +140,12 @@ pub enum HoldReason {
 
 impl HoldReason {
     /// Every reason, in the order the release gate runs its checks.
-    pub const ALL: [HoldReason; 9] = [
+    pub const ALL: [HoldReason; 10] = [
         Self::JunkContent,
         Self::EvidenceUnverified,
         Self::RestoredWithoutDecision,
         Self::SplitOutWithoutDecision,
+        Self::CheckUnfinished,
         Self::MergedWithoutDecision,
         Self::EngineCheckNoWithoutCorrection,
         Self::CriticalWithoutDecision,
@@ -155,6 +162,7 @@ impl HoldReason {
             Self::EngineCheckNoWithoutCorrection => "Engine Check said No, no correction yet",
             Self::MergedWithoutDecision => "merged with no decision record",
             Self::SplitOutWithoutDecision => "split out of a ruled-out problem, no decision",
+            Self::CheckUnfinished => "a part of its check is missing",
             Self::CriticalWithoutDecision => "critical, no decision",
             Self::HighWithoutDecision => "high, no decision",
             Self::UnsureWithoutDecision => "the finder was unsure, no decision",
@@ -534,6 +542,12 @@ pub struct SiteRow {
     pub edits: Vec<EditView>,
     /// An earlier decision that no longer applies. The row is Unresolved beside it.
     pub stale_decision: Option<DecisionView>,
+    /// The check that waits with it: using the decision again brings both back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_check: Option<crate::checks::wire::StaleCheckView>,
+    /// The check the row's severity depends on, or depended on until somebody checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<crate::checks::wire::RowCheckView>,
     pub new_since_decision: Option<NewSinceDecisionView>,
     pub moved_from: Option<MovedFromView>,
     pub flagged_by: Vec<FlaggedByView>,
@@ -1240,6 +1254,10 @@ pub struct ExportGateView {
     /// stays put as its rows are ruled (#613).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub fix_homes: std::collections::BTreeMap<String, String>,
+    /// How many rows have a check nobody has made yet. It holds nothing: they go out at the severity
+    /// they show, and the panel says so.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub open_checks: usize,
 }
 
 /// Which text a [`WordToChange`] is.
@@ -1356,6 +1374,10 @@ pub struct WordsLeft {
     /// How many places there are; `first` names only the first few.
     pub total: usize,
     pub first: Vec<WordLeft>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A rule the release gate holds because it is split with no decision.
@@ -1521,7 +1543,7 @@ mod tests {
         for m in Marker::PRECEDENCE {
             assert!(seen.insert(m), "{m:?} is listed twice");
         }
-        assert_eq!(seen.len(), 12);
+        assert_eq!(seen.len(), 13);
     }
 
     #[test]
@@ -1566,6 +1588,7 @@ mod tests {
             fitted_rules: Default::default(),
             incomplete_run: Vec::new(),
             fix_homes: Default::default(),
+            open_checks: 0,
         };
         assert_eq!(view.rows_needing_a_decision(), 2);
     }

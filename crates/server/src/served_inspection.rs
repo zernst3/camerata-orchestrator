@@ -146,6 +146,12 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     ),
     route("POST", "/api/projects/:id/added-findings", Access::Write),
     route("POST", "/api/projects/:id/merge", Access::Write),
+    // The checks findings depend on (`checks/routes.rs`).
+    route("POST", "/api/projects/:id/checks", Access::Write),
+    route("POST", "/api/projects/:id/checks/answer", Access::Write),
+    route("POST", "/api/projects/:id/checks/undo", Access::Write),
+    route("POST", "/api/projects/:id/checks/finish", Access::Write),
+    route("POST", "/api/projects/:id/checks/use-again", Access::Write),
     route("GET", "/api/projects/:id/reviewed-report", Access::Read),
     route("GET", "/api/projects/:id/chat/finding", Access::Read),
     // The operator's rewrite advisory, computed from one inspection's report

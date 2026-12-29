@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use camerata_api_types::checks::wire::ChecksReq;
 use camerata_api_types::review_view::{QueueView, SiteRow};
 use camerata_ui::review_io::{ReviewApi, ReviewWrites};
 use camerata_ui::review_source::ReviewSourceError;
@@ -208,5 +209,19 @@ pub(crate) async fn back_to_unresolved(
         return Ok(0);
     };
     let done = writes.revoke_row(&decision.id).await?;
+    // The severity an open check gave the row goes with it.
+    if let Some(check) = row.check.as_ref().filter(|c| c.is_open()) {
+        let req = ChecksReq {
+            checks: vec![check.id.clone()],
+            answer: false,
+        };
+        writes.undo_checks(req).await.map_err(|mut e| {
+            e.message = format!(
+                "The row is Unresolved, but its check is not taken back: {} Look at its severity.",
+                e.message
+            );
+            e
+        })?;
+    }
     Ok(done.revoked.len())
 }

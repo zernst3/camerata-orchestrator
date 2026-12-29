@@ -27,6 +27,8 @@ pub enum Door {
     /// Focus this site's card in the Engine Check lane (spec section 14, step 10). The row is
     /// held on the Engine Check's account, so its card is where it is corrected.
     EngineCard { key: String },
+    /// Show the rows with an open check, and only those.
+    OpenChecks,
 }
 
 impl Door {
@@ -34,9 +36,21 @@ impl Door {
     /// request; the tree takes none that is not its own.
     pub fn lane(&self) -> Lane {
         match self {
-            Self::Site { .. } | Self::Node { .. } => Lane::Tree,
+            Self::Site { .. } | Self::Node { .. } | Self::OpenChecks => Lane::Tree,
             Self::EngineCard { .. } => Lane::EngineCheck,
         }
+    }
+}
+
+/// What the export panel says of the rows whose severity depends on a check. `None` without one.
+pub fn open_checks_line(gate: &ExportGateView) -> Option<String> {
+    match gate.open_checks {
+        0 => None,
+        1 => Some("1 finding depends on a check. It goes out at the severity shown.".to_string()),
+        n => Some(format!(
+            "{} findings depend on a check. They go out at the severity shown.",
+            crate::tree::thousands(n)
+        )),
     }
 }
 

@@ -70,11 +70,8 @@ async fn a_save_that_ends_on_the_next_row(refused: bool) -> (Page, SiteRow) {
 async fn a_save_that_ends_late_leaves_the_form_of_the_next_row_alone() {
     let (on, _) = a_save_that_ends_on_the_next_row(false).await;
     assert!(on.html().contains(TYPED), "what was typed is there");
-    let decisions = on.written();
-    let decisions = decisions
-        .iter()
-        .filter(|w| matches!(w, Written::Decision(_)));
-    assert_eq!(decisions.count(), 1, "{:?}", on.written());
+    let written = on.written();
+    assert!(matches!(written[..], [Written::Check(_)]), "{written:?}");
     let focused = FOCUS_LOG.with(|l| l.borrow().clone());
     assert!(focused.is_empty(), "the keyboard stays: {focused:?}");
 }

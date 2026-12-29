@@ -18,6 +18,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::app_folder::AppFolder;
+use camerata_api_types::checks::wire::{
+    AnswerCheckReq, AnswerRecorded, CheckRecorded, ChecksDone, ChecksReq, NewCheckReq,
+    UseCheckAgainReq,
+};
 use camerata_api_types::decisions::{
     Decision, DecisionError, DecisionRecorded, DecisionState, KeptRow, NeededMeReq, NewDecisionReq,
     RevokeResp,
@@ -62,11 +66,6 @@ pub trait ReviewWrites {
     // `MergedInto` state and a split is `post_edit` on the sub-group field, so neither needs a
     // method of its own. The defaults refuse, so a write side that predates them still compiles.
 
-    /// `GET /api/projects/:id/edits`: the edits on the row with `key` that are not discarded, for
-    /// a write whose answer was lost.
-    fn edits_on<'a>(&'a self, _key: &'a str) -> SourceFuture<'a, Vec<Edit>> {
-        unsupported("reading the edits of a row")
-    }
     /// `POST /api/projects/:id/edits/:id/discard`: the undo bar's "Undo edit", and a stale edit's
     /// Discard.
     fn discard_edit<'a>(&'a self, _edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {
@@ -104,6 +103,29 @@ pub trait ReviewWrites {
         _req: ClientAckReq,
     ) -> SourceFuture<'a, ClientAckRecorded> {
         unsupported("recording the client's acknowledgement")
+    }
+
+    // ── The checks findings depend on. Each is one step of the reviewer in one request. ──
+
+    /// `POST checks`: a check with its severity and its Confirmed.
+    fn post_check(&self, _req: NewCheckReq) -> SourceFuture<'_, CheckRecorded> {
+        unsupported("saving a check")
+    }
+    /// `POST checks/answer`: what somebody found out.
+    fn answer_check(&self, _req: AnswerCheckReq) -> SourceFuture<'_, AnswerRecorded> {
+        unsupported("recording the answer of a check")
+    }
+    /// `POST checks/undo`: the last step of each check, taken back.
+    fn undo_checks(&self, _req: ChecksReq) -> SourceFuture<'_, ChecksDone> {
+        unsupported("taking a check back")
+    }
+    /// `POST checks/finish`: what is missing of a check that was cut short.
+    fn finish_checks(&self, _req: ChecksReq) -> SourceFuture<'_, ChecksDone> {
+        unsupported("finishing a check")
+    }
+    /// `POST checks/use-again`: a stale decision with the check that waits with it.
+    fn use_check_again(&self, _req: UseCheckAgainReq) -> SourceFuture<'_, CheckRecorded> {
+        unsupported("using a check again")
     }
 
     // ── The settings lane's writes (spec section 9). ──
@@ -542,21 +564,6 @@ impl ReviewWrites for HttpReviewSource {
         Box::pin(async move { self.post_json("edits", &req).await })
     }
 
-    fn edits_on<'a>(&'a self, key: &'a str) -> SourceFuture<'a, Vec<Edit>> {
-        Box::pin(async move {
-            // A Save waits for this one, so it gives up in time like a write.
-            let request = self
-                .client
-                .get(self.url("edits"))
-                .timeout(waiting::ANSWER_LIMIT)
-                .query(&self.inspection_query());
-            let all: camerata_api_types::edits::EditsResp = self.ask(request).await?;
-            let mut edits = all.edits;
-            edits.retain(|e| e.key == key && e.is_active());
-            Ok(edits)
-        })
-    }
-
     fn post_client_texts(&self, req: ClientTextsReq) -> SourceFuture<'_, ClientTextsRecorded> {
         Box::pin(async move { self.post_json("client-texts", &req).await })
     }
@@ -587,6 +594,26 @@ impl ReviewWrites for HttpReviewSource {
 
     fn add_finding(&self, req: AddFindingReq) -> SourceFuture<'_, FindingAdded> {
         Box::pin(async move { self.post_json("added-findings", &req).await })
+    }
+
+    fn post_check(&self, req: NewCheckReq) -> SourceFuture<'_, CheckRecorded> {
+        Box::pin(async move { self.post_json("checks", &req).await })
+    }
+
+    fn answer_check(&self, req: AnswerCheckReq) -> SourceFuture<'_, AnswerRecorded> {
+        Box::pin(async move { self.post_json("checks/answer", &req).await })
+    }
+
+    fn undo_checks(&self, req: ChecksReq) -> SourceFuture<'_, ChecksDone> {
+        Box::pin(async move { self.post_json("checks/undo", &req).await })
+    }
+
+    fn finish_checks(&self, req: ChecksReq) -> SourceFuture<'_, ChecksDone> {
+        Box::pin(async move { self.post_json("checks/finish", &req).await })
+    }
+
+    fn use_check_again(&self, req: UseCheckAgainReq) -> SourceFuture<'_, CheckRecorded> {
+        Box::pin(async move { self.post_json("checks/use-again", &req).await })
     }
 
     fn client_ack<'a>(
@@ -710,6 +737,12 @@ pub enum Written {
     NeededMe(String, bool),
     /// The group decision with this id was applied to the rows that kept their own decision.
     ApplyToKept(String, Vec<KeptRow>),
+    /// A check with its severity and its Confirmed.
+    Check(Box<NewCheckReq>),
+    CheckAnswer(AnswerCheckReq),
+    UndoChecks(ChecksReq),
+    FinishChecks(ChecksReq),
+    UseCheckAgain(Box<UseCheckAgainReq>),
 }
 
 /// A write side that records what it is given and answers with a made-up record. For tests and
@@ -739,10 +772,6 @@ pub struct RecordingWrites {
     pub away: Cell<bool>,
     /// The write that `refuse_after` stops gets no answer, instead of a refusal.
     pub away_after: Cell<bool>,
-    /// The edit that comes after this many have been logged is stored, and its answer is lost.
-    pub lose_answer_after: Cell<Option<usize>>,
-    /// Once an answer was lost, nothing is answered any more.
-    pub away_once_lost: Cell<bool>,
 }
 
 impl RecordingWrites {
@@ -806,6 +835,63 @@ impl RecordingWrites {
         self.in_time(result)
     }
 
+    /// Log `written` and answer `done`, unless this write is refused.
+    fn recorded<T: 'static>(&self, written: Written, done: T) -> SourceFuture<'_, T> {
+        let result = match self.refused() {
+            Some(e) => Err(e),
+            None => {
+                self.log.borrow_mut().push(written);
+                Ok(done)
+            }
+        };
+        self.in_time(result)
+    }
+
+    /// The answer to a check: one check for a row, two for a group.
+    fn check_recorded(
+        &self,
+        written: Written,
+        req: &NewDecisionReq,
+    ) -> SourceFuture<'_, CheckRecorded> {
+        let decision = Decision {
+            id: self.next_id(),
+            key: req.key.clone(),
+            state: req.state.clone(),
+            reason: req.reason.clone(),
+            scope: req.scope.clone(),
+            applies_to: Vec::new(),
+            except: req.except.clone(),
+            inherited_from: None,
+            decided_by: "reviewer".to_string(),
+            decided_at: "2026-11-04T09:00:00Z".to_string(),
+            run_id: req.run_id.clone(),
+            engine_version: "0.0.0-test".to_string(),
+            needed_me: None,
+            sample_verdict: None,
+            confirmed_by_client: None,
+            revoked_at: None,
+            ruling_scope: None,
+            kept_own: self.kept_own.borrow().clone(),
+            replaces: req.replaces.clone(),
+        };
+        let checks = match req.scope {
+            camerata_api_types::decisions::Scope::Site => vec!["chk-000001".to_string()],
+            camerata_api_types::decisions::Scope::Node(_) => {
+                vec![
+                    "chk-000001.00000".to_string(),
+                    "chk-000001.00001".to_string(),
+                ]
+            }
+        };
+        let recorded = DecisionRecorded {
+            decision,
+            inherited_count: 0,
+            replaced: 0,
+            kept: Vec::new(),
+        };
+        self.recorded(written, CheckRecorded { checks, recorded })
+    }
+
     fn next_id(&self) -> String {
         format!("dec-{:06}", self.log.borrow().len() + 1)
     }
@@ -856,6 +942,34 @@ impl ReviewWrites for RecordingWrites {
         self.in_time(result)
     }
 
+    fn post_check(&self, req: NewCheckReq) -> SourceFuture<'_, CheckRecorded> {
+        let decision = req.decision.clone();
+        self.check_recorded(Written::Check(Box::new(req)), &decision)
+    }
+
+    fn use_check_again(&self, req: UseCheckAgainReq) -> SourceFuture<'_, CheckRecorded> {
+        let decision = req.decision.clone();
+        self.check_recorded(Written::UseCheckAgain(Box::new(req)), &decision)
+    }
+
+    fn answer_check(&self, req: AnswerCheckReq) -> SourceFuture<'_, AnswerRecorded> {
+        let done = AnswerRecorded {
+            checks: req.checks.clone(),
+            result: camerata_api_types::checks::CheckResult::Medium,
+        };
+        self.recorded(Written::CheckAnswer(req), done)
+    }
+
+    fn undo_checks(&self, req: ChecksReq) -> SourceFuture<'_, ChecksDone> {
+        let checks = req.checks.clone();
+        self.recorded(Written::UndoChecks(req), ChecksDone { checks })
+    }
+
+    fn finish_checks(&self, req: ChecksReq) -> SourceFuture<'_, ChecksDone> {
+        let checks = req.checks.clone();
+        self.recorded(Written::FinishChecks(req), ChecksDone { checks })
+    }
+
     fn apply_to_kept<'a>(
         &'a self,
         decision_id: &'a str,
@@ -901,41 +1015,11 @@ impl ReviewWrites for RecordingWrites {
                     discarded_at: None,
                     reapplied_from: None,
                 };
-                let lost = self.lose_answer_after.get() == Some(self.log.borrow().len());
                 self.log.borrow_mut().push(Written::Edit(req));
-                if lost {
-                    self.lose_answer_after.set(None);
-                    self.away.set(self.away_once_lost.get());
-                    Err(ReviewSourceError::unanswered("The server did not answer."))
-                } else {
-                    Ok(EditRecorded { edit })
-                }
+                Ok(EditRecorded { edit })
             }
         };
         self.in_time(result)
-    }
-
-    fn edits_on<'a>(&'a self, key: &'a str) -> SourceFuture<'a, Vec<Edit>> {
-        let log = self.log.borrow();
-        let gone = |id: &str| {
-            log.iter()
-                .any(|w| matches!(w, Written::DiscardEdit(done) if done == id))
-        };
-        let on_the_row = log.iter().enumerate().filter_map(|(at, w)| match w {
-            Written::Edit(req) if req.key == key => Some(Edit {
-                key: req.key.clone(),
-                field: req.field,
-                new: req.new.trim().to_string(),
-                reason: req.reason.clone(),
-                ..a_made_up_edit(&format!("edit-{:06}", at + 1))
-            }),
-            _ => None,
-        });
-        let edits = on_the_row.filter(|e| !gone(&e.id)).collect();
-        Box::pin(std::future::ready(match self.away.get() {
-            true => Err(ReviewSourceError::unanswered("The server is away.")),
-            false => Ok(edits),
-        }))
     }
 
     fn discard_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {

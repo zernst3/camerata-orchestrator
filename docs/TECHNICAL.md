@@ -10066,18 +10066,37 @@ The words that would make a file sound like a certificate are refused while they
 (`crates/api-types/src/certificate_words.rs`). The screens don't link the rules crate, so this is a copy of
 the forms in `FRAMEWORK_CLAIM_WORDS`, and a test in the rules crate holds the two together.
 
-Save writes ordinary records that every version reads: an edit of the Detail, an edit of the severity
-when another one counts now and a Confirmed on this row only. `write_check` in
-`crates/ui/src/cockpit/site_detail/check_form.rs` posts them one after the other, the Confirmed last. A
-refusal discards the earlier edits, the newest first. When an edit gets no answer
-(`ReviewSourceError::outcome_unknown`), nobody knows whether it was stored: `ReviewWrites::edits_on`
-reads the edits in force on the row, and those with this request's field, text and reason that the row
-did not have before the Save (`CheckWrite::edits_before`) are discarded too. The words say that a part
-may be saved only when that read or a discard fails. The undo (`UndoAction::TakeBack`) revokes the
-Confirmed first. If somebody decided the row since, that is refused and the texts stay too.
+**What is stored.** The severity and the Confirmed are ordinary records that every version reads. The
+check (`checks/record.rs`: `CheckRecord`) is kept beside them, in a file of its own for each project
+(`checks/<project>.json`, `crates/server/src/checks.rs`), and only names them. An older version never
+opens that folder: it shows a confirmed row at the severity that counts, without the question. A new
+state on the saved decision was no option, because an older version sets a whole decision file aside
+when it meets one it doesn't know. `checks/tests.rs` reads saved files as the version before did.
 
-`CheckDraft::for_row` opens with the check the row has: `depends_on_check/standing.rs` reads the
-paragraph of the Detail back and takes it only if it gives the same paragraph again. A ready question
+**One write, several files.** `Work::save` (`crates/server/src/checks/write.rs`) puts the check down
+first, then the severity's edit and the decision, and names both in the check at the end (`parts`). A
+refusal takes back what was written. After a crash the check has no `parts`, or names a record that is
+not there: `CheckStanding::Unfinished`. `standing.rs` works the standing out from the records and never
+stores it. A check is open while its Confirmed is the row's decision in force, so any later decision
+closes it. An unfinished check holds the export (`release_gate/checks_check.rs`, reported with the
+changes the store doesn't hold), and `Work::finish` writes what is missing.
+
+**The routes** are in `checks/routes.rs`: save, answer, undo, finish and use again, all under
+`/api/projects/:id/checks`. They refuse an earlier inspection as the decision routes do.
+
+**The overlay.** `ReviewedReport::with_checks` puts each open question on its finding, and every screen,
+exporter and gate check reads it there. `report_export/checks.rs` makes the text of every client file
+from it. `release_gate/checks_check.rs` compares the workbook, the tickets, the PDF's data and
+`json/inspection.json` with the report. Its problems are reported under the check for counts, so the
+client's README lists no new name.
+
+**Projects an older version deleted.** That version leaves the check file behind, with a reviewer's text
+in it. `checks/orphans.rs` removes such files when the app starts and says so in the log. It does nothing
+unless the list of projects was read without an error.
+
+`CheckDraft::for_row` opens with the open check of the row. A check that was saved as text, before the
+app kept checks of their own, is read from the Detail: `depends_on_check/standing.rs` takes the
+paragraph only if it gives the same paragraph again. A ready question
 that takes the place of the reviewer's own texts keeps them in `CheckDraft::replaced` for its Undo.
 
 *A Save that ends late* (every form of the detail). `DetailCtl::commit` remembers the form it saved
@@ -12648,7 +12667,7 @@ The detail stays whole in the workbook: the **Tasks** sheet has one row for each
 
 **Task titles (#1024).** A Task has one title on every surface, the one its ticket carries. `tasks_check.rs` reads the Title and Task id columns of `csv/tickets.csv` and holds to them the `title` of each entry of the `tasks` list in `json/inspection.json`, the Task column of the Tasks sheet, the Task column of the Fix plan and the `title` of each line of the PDF's Tasks section (the ticket's cell is the title with a formula leader neutralized, `csv_cell`). A title that differs from its ticket's holds the release. A title that reads "All" (any case), or nothing, holds it too, on every surface where it appears and even when every surface agrees, because it names nothing a developer can act on. A sheet whose Task column cannot be read is refused, never passed.
 
-**Schema versions.** The manifest states `inspection/1.1` for `json/inspection.json` (the `tasks` list and `counts.tasks` were added) and `tickets/2.0` for `csv/tickets.csv` (one row for each Task, and Task id and Fix ids where it had Fix id). `manifest_file_facts` in `lib.rs` holds them. Every other file stays at 1.0.
+**Schema versions.** The manifest states `inspection/1.2` for `json/inspection.json` (1.1 added the `tasks` list and `counts.tasks`, 1.2 the `check` of a row and `counts.problems.depend_on_a_check`) and `tickets/2.0` for `csv/tickets.csv` (one row for each Task, and Task id and Fix ids where it had Fix id). `manifest_file_facts` in `lib.rs` holds them. Every other file stays at 1.0.
 
 **The word is written once.** `camerata_api_types::pkg_task_word!` and `pkg_tasks_word!` (in `package_paths.rs`) hold "Task" and "Tasks". The server's vocabulary builds every header, sheet name, sentence and Glossary entry from them, the export panel names the PDF section from the same macro, and the PDF template takes every such word from its data. A test (`the_word_is_written_once_and_every_surface_is_built_from_it`) fails if a sheet writer, the ticket writer or the template spells it. A rename is those two macros and a search of the docs.
 

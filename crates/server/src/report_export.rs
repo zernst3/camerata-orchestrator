@@ -889,6 +889,7 @@ pub(crate) fn clamp_deviation_severity(
     )
 }
 
+pub mod checks;
 mod citations_fixes;
 mod classification;
 pub mod counts;
@@ -1484,6 +1485,7 @@ pub fn build_report_json_with_counts(
         fixes: fix_facts,
         conventions,
         scorecard: scorecard_rows,
+        checks,
     } = crate::xlsx_export::pdf_sections(reviewed, corpus, &opts.chosen_options);
     let outcomes = reviewed.rule_outcomes();
 
@@ -2122,6 +2124,7 @@ pub fn build_report_json_with_counts(
         excluded_false_positive: counts.rows.ruled_out,
         held_for_review: held_for_review_total,
         next_steps: counts_prose::next_steps(counts, multi_repo, review_state, opts.internal),
+        checks,
         deterministic_note: {
             let base = deterministic_note_for(&method_facts, {
                 let t = &report.ledger.input().skipped_totals.secret_only;

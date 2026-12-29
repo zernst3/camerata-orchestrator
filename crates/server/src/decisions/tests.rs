@@ -1125,7 +1125,7 @@ pub(crate) async fn as_shown(
 }
 
 /// Send a request exactly as given.
-pub(super) async fn call_unfilled(
+pub(crate) async fn call_unfilled(
     app: &axum::Router,
     method: &str,
     uri: &str,

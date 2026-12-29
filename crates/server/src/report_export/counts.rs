@@ -182,6 +182,10 @@ pub struct ProblemCounts {
     /// and that stays open. Each is also counted in `needs_decision`.
     #[serde(default)]
     pub beside_ruled_out: usize,
+    /// Problems whose severity depends on a check nobody has made yet: places with at least one
+    /// such row. Absent when there is none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub depend_on_a_check: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,6 +498,9 @@ pub(crate) fn counts_of(
         }
         if place.members.iter().any(|m| m.escalated) {
             p.escalated += 1;
+        }
+        if place.members.iter().any(|m| m.open_check) {
+            p.depend_on_a_check += 1;
         }
     }
     // Fail closed: an open place a ruled-out row carries, that no problem row already holds, is

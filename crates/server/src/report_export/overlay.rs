@@ -71,9 +71,13 @@ pub const MERGED_INTO_CAPTURE: &str = "merged_into";
 /// The `captures` key on a merged row: the client-facing pointer ("Merged into src/b.rs:20").
 pub const MERGED_LABEL_CAPTURE: &str = "merged_into_label";
 
+/// The answer of a check somebody has made, in the client's words: the note beside a severity it did
+/// not have to change ([`ReviewedReport::with_checks`]).
+pub const CHECKED_CAPTURE: &str = "checked_answer";
+
 /// Every capture the overlay writes. Listed once so the engine's merge stages treat them as
 /// bookkeeping (`ai_audit::BOOKKEEPING_CAPTURE_KEYS`) and the tests can check none leaks.
-pub const OVERLAY_CAPTURE_KEYS: [&str; 10] = [
+pub const OVERLAY_CAPTURE_KEYS: [&str; 11] = [
     REVIEWER_EDITED_CAPTURE,
     REVIEWER_FIELDS_CAPTURE,
     REVIEWER_HEADLINE_CAPTURE,
@@ -84,6 +88,7 @@ pub const OVERLAY_CAPTURE_KEYS: [&str; 10] = [
     crate::engine_discard::ENGINE_RESTORED_CAPTURE,
     super::unfold::UNFOLDED_FROM_CAPTURE,
     crate::conventions::CONVENTION_PLACE_CAPTURE,
+    CHECKED_CAPTURE,
 ];
 
 /// One edit that was applied.
@@ -160,6 +165,12 @@ pub struct ReviewedReport {
     /// What the Engine Check store holds about this run, attached by the caller that has the
     /// store ([`Self::with_engine_check`]). Nothing recorded holds nothing.
     engine_check: crate::engine_check::EngineCheckEvidence,
+    /// The check that stands on each row, by site key ([`Self::with_checks`]).
+    checks: HashMap<String, crate::checks::standing::RowCheck>,
+    /// Every check of the project, for the ones that wait with a stale decision.
+    all_checks: Vec<camerata_api_types::checks::record::CheckRecord>,
+    /// The changes of a severity one check made on the rows of a group: nobody made them row by row.
+    group_edits: HashSet<String>,
     /// What the reviewer decided about texts a client reads ([`Self::with_client_texts`]).
     client_texts: crate::client_wording::ClientTexts,
     /// What came of each rule, worked out on first use ([`Self::rule_outcomes`]).
@@ -317,13 +328,114 @@ impl ReviewedReport {
         self.report = self.report.overlaid(|r| mark(&mut r.findings, holds));
         // Worked out from the rows, which change here.
         self.rule_outcomes = std::sync::OnceLock::new();
-        self.levels = compute_levels(
-            self.report.as_scan_report(),
-            &self.records,
-            &self.applied,
-            self.legacy.then_some(&self.dispositions),
-        );
+        self.levels = self.levels_now(self.legacy);
         self
+    }
+
+    /// How closely each row was reviewed, from what the report holds now.
+    fn levels_now(&self, legacy: bool) -> HashMap<String, ReviewLevel> {
+        let legacy = legacy.then_some(&self.dispositions);
+        let report = self.report.as_scan_report();
+        if self.group_edits.is_empty() {
+            return compute_levels(report, &self.records, &self.applied, legacy);
+        }
+        let by_row: Vec<AppliedEdit> = self
+            .applied
+            .iter()
+            .filter(|e| !self.group_edits.contains(&e.id))
+            .cloned()
+            .collect();
+        compute_levels(report, &self.records, &by_row, legacy)
+    }
+
+    /// The checks `checks` of the project, each on the row it still says something of
+    /// ([`crate::checks::standing`]).
+    ///
+    /// The severity a check set on a whole group is that group's decision: its rows keep the level a
+    /// decision on the group gives them. An answer is the reason of the severity from then on, so the
+    /// note that it depends on a check goes. It goes too when a later decision closed the check: the
+    /// severity is the reviewer's then and depends on nothing.
+    #[must_use]
+    pub fn with_checks(
+        mut self,
+        checks: &[camerata_api_types::checks::record::CheckRecord],
+    ) -> Self {
+        if checks.is_empty() {
+            return self;
+        }
+        self.all_checks = checks.to_vec();
+        self.checks = crate::checks::standing::of_rows(checks, |key| self.record_in_force(key));
+        let answered: HashMap<String, String> = self
+            .checks
+            .values()
+            .filter_map(|c| {
+                let answer = c.answer().filter(|a| a.result.severity().is_some())?;
+                Some((
+                    c.record.key.clone(),
+                    client_prose(&camerata_api_types::checks::checked(&answer.answer)),
+                ))
+            })
+            .collect();
+        let closed: std::collections::HashSet<&str> = checks
+            .iter()
+            .map(|c| c.key.as_str())
+            .filter(|key| !self.checks.contains_key(*key))
+            .collect();
+        if !answered.is_empty() || !closed.is_empty() {
+            let depends = camerata_api_types::checks::SEVERITY_DEPENDS;
+            self.report = self.report.overlaid(|r| {
+                for f in &mut r.findings {
+                    let reason = f.captures.get(REVIEWER_SEVERITY_REASON_CAPTURE);
+                    if closed.contains(f.site_key.as_str()) && reason.is_some_and(|r| r == depends)
+                    {
+                        f.captures.remove(REVIEWER_SEVERITY_REASON_CAPTURE);
+                    }
+                    let Some(note) = answered.get(&f.site_key) else {
+                        continue;
+                    };
+                    match f.captures.get_mut(REVIEWER_SEVERITY_REASON_CAPTURE) {
+                        // Changed since for a reason of its own: that one stands.
+                        Some(reason) if reason != depends => {}
+                        Some(reason) => reason.clone_from(note),
+                        None => {
+                            f.captures.insert(CHECKED_CAPTURE.to_string(), note.clone());
+                        }
+                    }
+                }
+            });
+            self.rule_outcomes = std::sync::OnceLock::new();
+        }
+        self.group_edits = checks
+            .iter()
+            .filter(|c| c.group.is_some())
+            .flat_map(|c| {
+                let answers = c.answers_given.iter().filter_map(|a| a.parts.as_ref());
+                c.parts.iter().chain(answers)
+            })
+            .filter_map(|parts| parts.edit.clone())
+            .collect();
+        if !self.group_edits.is_empty() {
+            self.levels = self.levels_now(self.legacy);
+        }
+        self
+    }
+
+    /// The check that stands on the row `key`.
+    pub fn check_on(&self, key: &str) -> Option<&crate::checks::standing::RowCheck> {
+        self.checks.get(key)
+    }
+
+    /// The check that waits with the stale decision `decision`.
+    pub fn check_waiting_with(
+        &self,
+        decision: &str,
+    ) -> Option<&camerata_api_types::checks::record::CheckRecord> {
+        crate::checks::standing::waiting_with(&self.all_checks, decision)
+    }
+
+    /// The open check of `f`, as the client's files print it.
+    pub fn open_check(&self, f: &Finding) -> Option<&crate::checks::standing::RowCheck> {
+        self.check_on(&f.site_key).filter(|c| c.is_open())
     }
 
     /// The reviewer's decisions as the exporters read them, by site key.
@@ -440,12 +552,7 @@ impl ReviewedReport {
         }
         // The levels are worked out again here, in this module, with the older client's decisions
         // among the evidence of who looked at what.
-        self.levels = compute_levels(
-            self.report.as_scan_report(),
-            &self.records,
-            &self.applied,
-            Some(&self.dispositions),
-        );
+        self.levels = self.levels_now(true);
         self
     }
 }
@@ -748,6 +855,9 @@ pub fn apply_overlay_under_rules(
             .cloned()
             .collect(),
         engine_check: crate::engine_check::EngineCheckEvidence::default(),
+        checks: HashMap::new(),
+        all_checks: Vec::new(),
+        group_edits: HashSet::new(),
         client_texts: crate::client_wording::ClientTexts::default(),
         rule_outcomes: std::sync::OnceLock::new(),
     }
@@ -980,6 +1090,7 @@ fn apply_edits(rows: &mut [Finding], edits: &[&Edit]) -> EditOutcome {
         f.captures.remove(REVIEWER_EDITED_CAPTURE);
         f.captures.remove(REVIEWER_FIELDS_CAPTURE);
         f.captures.remove(REVIEWER_SEVERITY_REASON_CAPTURE);
+        f.captures.remove(CHECKED_CAPTURE);
     }
 
     for e in edits {

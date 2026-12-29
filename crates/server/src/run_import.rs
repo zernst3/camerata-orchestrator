@@ -93,6 +93,56 @@ pub struct Imported {
     pub already_imported: bool,
     /// How many findings the stored inspection holds.
     pub findings: usize,
+    /// The reviewer's work the project already has on these findings.
+    pub work: ReviewerWork,
+}
+
+/// How much of a reviewer's work stands on the rows of one inspection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReviewerWork {
+    pub decisions: usize,
+    pub edits: usize,
+    pub checks: usize,
+}
+
+impl ReviewerWork {
+    /// What `project_id` has on the rows of `report`. A group's own record is no row's.
+    fn on(state: &AppState, project_id: &str, report: &ScanReport) -> Self {
+        let rows: std::collections::HashSet<&str> = report
+            .findings
+            .iter()
+            .map(|f| f.site_key.as_str())
+            .collect();
+        let on = |key: &str| rows.contains(key);
+        let decisions = state.decisions.active(project_id);
+        let edits = state.edits.active(project_id);
+        let checks = state.checks.active(project_id);
+        Self {
+            decisions: decisions
+                .iter()
+                .filter(|d| !d.is_node_record() && on(&d.key))
+                .count(),
+            edits: edits.iter().filter(|e| on(&e.key)).count(),
+            checks: checks.iter().filter(|c| on(&c.key)).count(),
+        }
+    }
+
+    /// The sentence a message ends with, with a space before it; empty without any work.
+    pub fn sentence(self) -> String {
+        if self == Self::default() {
+            return String::new();
+        }
+        let of = |n: usize, one: &str| match n {
+            1 => format!("1 {one}"),
+            n => format!("{n} {one}s"),
+        };
+        format!(
+            " Your work on these findings is there: {}, {} and {}.",
+            of(self.decisions, "decision"),
+            of(self.edits, "edit"),
+            of(self.checks, "check")
+        )
+    }
 }
 
 impl Imported {
@@ -107,8 +157,13 @@ impl Imported {
         } else {
             format!(
                 "Imported run {} into project {} ({}) as inspection {} with {} findings. Open the \
-                 app to review it; if the app is open, close it and open it again first.",
-                self.run_id, self.project_name, self.project_id, self.entry_id, self.findings
+                 app to review it; if the app is open, close it and open it again first.{}",
+                self.run_id,
+                self.project_name,
+                self.project_id,
+                self.entry_id,
+                self.findings,
+                self.work.sentence()
             )
         }
     }
@@ -590,6 +645,7 @@ pub fn import_cli_run(
             .map(|p| p.name)
             .unwrap_or_default();
         return Ok(Imported {
+            work: ReviewerWork::on(state, &found.project_id, &found.report),
             project_id: found.project_id,
             project_name,
             entry_id: found.id,
@@ -618,6 +674,7 @@ pub fn import_cli_run(
         })?;
     state.set_last_scan_in_memory(project.id.clone(), report);
     Ok(Imported {
+        work: ReviewerWork::on(state, &project.id, &stored.report),
         project_id: project.id,
         project_name: project.name,
         entry_id: stored.id,
@@ -736,7 +793,7 @@ impl Losses {
 /// moved silently: they carry over exactly (same key, same group of identical rows) or the
 /// import is refused.
 ///
-/// Decisions and edits are keyed by site key; a merge decision's target must carry over too; a
+/// Decisions, edits and checks are keyed by site key; a merge decision's target must carry over too; a
 /// text edit of a tree node needs that node in the new tree; a ruling on a standard needs its
 /// rule and its option in the new report.
 fn reviewer_losses(
@@ -805,6 +862,12 @@ fn reviewer_losses(
         };
         losses.note(&what, fate(&e.key, &old_rows, &new_rows));
     }
+    // A check is on one row as its decision is: it carries over with the row or it would be lost.
+    for check in state.checks.active(&found.project_id) {
+        if in_old(&check.key) {
+            losses.note("check", fate(&check.key, &old_rows, &new_rows));
+        }
+    }
     let conventions = |report: &ScanReport| {
         let mut r = report.clone();
         crate::conventions::upgrade(&mut r);
@@ -864,10 +927,13 @@ fn reimport_rechecked(
             entry_id: found.id,
         });
     }
-    if state.decisions.is_corrupt(&found.project_id) || state.edits.is_corrupt(&found.project_id) {
+    if state.decisions.is_corrupt(&found.project_id)
+        || state.edits.is_corrupt(&found.project_id)
+        || state.checks.is_corrupt(&found.project_id)
+    {
         return Err(ImportRefusal::StoreWriteFailed {
             run_id,
-            why: "the project's decision or edit file is damaged, so its reviewer work cannot \
+            why: "the project's decision, edit or check file is damaged, so its reviewer work cannot \
                   be checked"
                 .to_string(),
         });
@@ -910,6 +976,7 @@ fn reimport_rechecked(
             })?;
         (found.id, findings)
     };
+    let work = ReviewerWork::on(state, &found.project_id, &report);
     state.set_last_scan_in_memory(found.project_id.clone(), report);
     let project_name = state
         .projects
@@ -917,6 +984,7 @@ fn reimport_rechecked(
         .map(|p| p.name)
         .unwrap_or_default();
     Ok(Imported {
+        work,
         project_id: found.project_id,
         project_name,
         entry_id,

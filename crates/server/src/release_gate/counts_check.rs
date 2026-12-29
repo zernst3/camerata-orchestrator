@@ -257,6 +257,12 @@ pub(super) fn recount(
         {
             c.problems.escalated += 1;
         }
+        if members
+            .iter()
+            .any(|m| super::checks_check::question_of(m).is_some())
+        {
+            c.problems.depend_on_a_check += 1;
+        }
         // A place a person read: any row there carries the review level `personally_reviewed`,
         // which is what the workbook's "Reviewed in person" cell says.
         if members
@@ -851,6 +857,8 @@ pub(super) fn counts_problems_with(
     // The Tasks: the tickets, the Tasks sheet, the Fix plan's Task column, the inspection file's
     // list and the PDF's Tasks section are one list, and every Fix to do is in exactly one (#690).
     problems.extend(super::tasks_check::problems(entries, report, want));
+    // The open checks: the sheet, the tickets, the data file and the PDF ask the same questions.
+    problems.extend(super::checks_check::problems(entries, report));
 
     // 4. Count sentences equal the ones rebuilt from the recount.
     let summary = &report.executive_summary;

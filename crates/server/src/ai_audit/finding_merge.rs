@@ -968,6 +968,8 @@ pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
     crate::severity_bounds::settle::RAISED_ON_LOAD_CAPTURE,
     // Why the reviewer changed a severity.
     crate::report_export::overlay::REVIEWER_SEVERITY_REASON_CAPTURE,
+    // The answer of the check a severity depended on: every row of a group carries the same one.
+    crate::report_export::overlay::CHECKED_CAPTURE,
     // Why a severity is held for a decision (operator only), and the marker that a source nobody
     // doubted was folded into a row. Bookkeeping on the row, not objects it names.
     crate::follow_reviewers::SEVERITY_HOLD_DETAIL_CAPTURE,
