@@ -84,14 +84,14 @@ async fn send_chat_posts_prompt_model_system_and_history() {
             content: "hi".to_string(),
             summary: None,
             project: None,
-            sent: Vec::new(),
+            sent: SentPieces::default(),
         },
         super::ChatHistoryTurn {
             role: "assistant",
             content: "hello".to_string(),
             summary: None,
             project: None,
-            sent: Vec::new(),
+            sent: SentPieces::default(),
         },
     ];
     let res = super::send_chat(

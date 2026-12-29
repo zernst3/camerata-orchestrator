@@ -25,6 +25,28 @@ fn a_kept_system_prompt_is_a_marked_block_of_its_own() {
     assert_eq!(marks(&kept["messages"]), 2, "and the caller's segments");
 }
 
+/// The transport asks for the life the request names, on every mark: entries of one request that
+/// run out at different times could not be read back whole.
+#[test]
+fn every_mark_of_a_request_that_asks_for_an_hour_asks_for_an_hour() {
+    fn lives(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
+        match v {
+            serde_json::Value::Object(o) => {
+                out.extend(o.get("cache_control").map(|c| c["ttl"].clone()));
+                o.values().for_each(|v| lives(v, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| lives(v, out)),
+            _ => {}
+        }
+    }
+    let req = shape_request().with_prompt_cache(PromptCache::Keep(CacheTtl::OneHour));
+    let (body, ttl) = http::realtime_body(&req, MODEL);
+    assert_eq!(ttl, CacheTtl::OneHour, "and it is priced as an hour");
+    let mut all = Vec::new();
+    lives(&body, &mut all);
+    assert_eq!(all, vec![serde_json::json!("1h"); 3], "{body}");
+}
+
 #[test]
 fn a_request_that_turns_the_cache_off_carries_no_mark() {
     let off = body(PromptCache::Off);

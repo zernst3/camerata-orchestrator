@@ -236,7 +236,10 @@ pub(super) async fn routed_turn<C: ChatCaller>(
     );
     let mut picked = routed.ids.clone();
     // What the last answer about this row was given, so a further question can build on it.
-    let sent = history.last().map(|t| t.sent.clone()).unwrap_or_default();
+    let sent = history
+        .last()
+        .map(|t| t.sent.with_row(ctx.finding.as_ref()))
+        .unwrap_or_default();
     let answer = Answer {
         caller,
         ctx,
@@ -260,7 +263,8 @@ pub(super) async fn routed_turn<C: ChatCaller>(
             &included,
             FOLLOWUP_MAX_PIECES,
         ));
-        (resp, included) = answer.ask(&picked, resp.sent).await?;
+        let sent = resp.sent.with_row(ctx.finding.as_ref());
+        (resp, included) = answer.ask(&picked, sent).await?;
     }
     // A second marker is not honored (the cap): it is removed from what the operator reads.
     resp.text = strip_followup(&resp.text);
@@ -311,7 +315,7 @@ impl<C: ChatCaller> Answer<'_, C> {
             Some(c) if resp.continued => c,
             _ => a,
         };
-        resp.sent = given.shared;
+        resp.sent = SentPieces::new(self.ctx.finding.as_ref(), given.shared);
         Ok((resp, given.included))
     }
 }

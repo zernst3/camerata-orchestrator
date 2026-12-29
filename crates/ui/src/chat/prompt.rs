@@ -137,7 +137,8 @@ impl ChatContext {
             .cloned()
             .collect();
         let mut new = self.registry().expand(picked, question, 3);
-        new.retain(|id| !sent.contains(id));
+        // The row leads the text whether or not the router names it, so it is never new.
+        new.retain(|id| id != FOCUSED_FINDING_PIECE && !sent.contains(id));
         let a = self.context_text(&sent, &new, budget);
         let whole =
             a.dropped.is_empty() && a.cut.is_empty() && sent.iter().all(|id| a.shared.contains(id));
@@ -148,11 +149,14 @@ impl ChatContext {
         use camerata_ui_core::chat_router::{answer_budget, estimate_tokens};
         let registry = self.registry();
         let allowed = self.client_allowed();
+        let names = registry.names_directory(allowed);
         let stable = format!(
-            "{}\n\n{}",
+            "{}\n\n{names}",
             fixed_instructions_for(self.project.as_ref().map(|p| p.name.as_str()), !allowed),
-            registry.names_directory(allowed)
         );
+        // The router was shown both parts.
+        let directory = estimate_tokens(&registry.directory_for_budget(allowed, budget))
+            + estimate_tokens(&registry.question_directory(allowed, budget));
         let notes = self.earlier_turns_block(budget);
         let mut ids: Vec<String> = Vec::new();
         if self.finding.is_some() {
@@ -176,7 +180,7 @@ impl ChatContext {
                 notes: &notes,
                 fresh: fresh.pieces(),
             },
-            answer_budget(budget, fixed + row),
+            answer_budget(budget, directory, estimate_tokens(&names), fixed + row),
         )
     }
 

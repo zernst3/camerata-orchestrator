@@ -17096,19 +17096,23 @@ the earlier turns, further pieces and the note on dropped pieces. A name the ans
 is expanded by `Registry::expand_more` into the best matching pieces it does not have yet.
 `send_chat` posts the text as `system` with the marks as `ends`. For a further question on the same
 row it also posts `continued`: the same question on the pieces the last answer was given
-(`Turn::sent`, held in memory only), with the new pieces after them. A turn's summary posts
+(`Turn::sent`, a `SentPieces`, held in memory only), with the new pieces after them. `SentPieces` names
+the row the pieces went out with, and gives none for another row. `continued` is posted only when every
+piece fits whole. The pieces' room is `answer_budget`: what the budget leaves after the directory as it
+is listed for that budget, and never less than the finding needs. A turn's summary posts
 `once: true`. Callers that post none of these (the phase chats) are sent as before.
 On the server `chat_lock` reads both texts. `crate::chat_cache::plan` then decides what to send and
 what to ask of the cache from the registry's prices (`rates_for`): it prices no cache, five minutes
 and one hour for this call and the further ones it expects (as many as were already sent with the
 same text, at least one, none for `once`; an entry counts as read only when the time between the last
-two was within its life), and takes the cheapest; `continued` is sent only when this call is then
-cheaper. An entry that is still there keeps its own time. `ChatCacheMemory` on `AppState` holds
+two was within its life), and takes the cheapest; `continued` is sent only when the
+cache holds the text it starts with and this call is then cheaper. An entry that is still there keeps its own time. `ChatCacheMemory` on `AppState` holds
 digests, times and counts, no text. `LlmRequest::prompt_cache` (`PromptCache`) carries the choice: on
 the API the stable part is the marked `system` block and the row's part the marked start of the user
 message; on the command line both are the system prompt file (the program marks it, and always writes
 the prompt after it as well, which `plan` counts) and the choice is made with the program's own
-variables (`apply_prompt_cache`). OpenRouter models and models with no price are left as they were.
+variables (`apply_prompt_cache`). OpenRouter models and models with no price get no mark; their context has the same order, with the row and
+the pieces in the user message.
 Tests: `chat_cache_tests.rs`, `routes/chat_layout_tests.rs`, `llm/prompt_cache_tests.rs`,
 `crates/ui/src/chat/tests_token_use.rs` (the whole path to the request a model would get) and the
 click-through `a_second_question_about_a_row_starts_with_the_text_of_the_first`.

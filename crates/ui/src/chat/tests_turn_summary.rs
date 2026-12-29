@@ -114,14 +114,14 @@ fn history_of(n: usize) -> Vec<ChatHistoryTurn> {
             content: r.user.clone(),
             summary: None,
             project: None,
-            sent: Vec::new(),
+            sent: SentPieces::default(),
         });
         h.push(ChatHistoryTurn {
             role: "assistant",
             content: r.assistant.clone(),
             summary: r.summary.clone(),
             project: None,
-            sent: Vec::new(),
+            sent: SentPieces::default(),
         });
     }
     h
@@ -144,14 +144,14 @@ async fn a_summary_is_requested_once_per_finished_turn_and_stored() {
             text: turn.user.clone(),
             summary: None,
             project: None,
-            sent: Vec::new(),
+            sent: SentPieces::default(),
         },
         Turn {
             role: "ai",
             text: turn.assistant.clone(),
             summary: None,
             project: None,
-            sent: Vec::new(),
+            sent: SentPieces::default(),
         },
     ];
     store_summary(&mut turns, 1, got.clone());

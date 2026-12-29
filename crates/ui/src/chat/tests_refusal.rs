@@ -98,7 +98,7 @@ fn long_chat() -> Vec<ChatHistoryTurn> {
             content: "x".repeat((BUDGET as usize) * 2),
             summary: None,
             project: None,
-            sent: Vec::new(),
+            sent: SentPieces::default(),
         })
         .collect()
 }
