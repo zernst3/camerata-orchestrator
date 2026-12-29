@@ -24,9 +24,13 @@ fn columns_of_a_select_and_of_every_filter() {
 }
 
 #[test]
-fn a_filter_that_is_a_text_of_its_own_is_not_shown() {
+fn a_filter_shows_its_columns_when_the_code_does() {
     assert_eq!(
         asked("supabase.from('orders').select('id').or('a.eq.1,b.eq.2');"),
+        ["orders reads[a, b, id]"]
+    );
+    assert_eq!(
+        asked("supabase.from('orders').select('id').or(which);"),
         ["orders reads[id, *]"]
     );
     assert_eq!(

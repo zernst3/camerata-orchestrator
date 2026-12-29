@@ -13,12 +13,13 @@ mod look;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camerata_api_types::app_database::{
     Argument, Asks, Comparison, Difference, Does, Fields, Function, InTypesOnly, Name, NotCompared,
-    Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, SqlGoes, TablesUsed,
-    Used, What, Why, FORMAT,
+    NotCovered, Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, SqlGoes,
+    TablesUsed, Used, What, Why, FORMAT,
 };
 
 use self::look::{Database, Found, Look, Seen};
@@ -33,11 +34,21 @@ pub const SEVERAL: usize = 2;
 /// It decides nothing: it is counted for the operator.
 pub const ONE_IN: usize = 4;
 
-mod reasons {
+pub(in crate::app_database) mod reasons {
     pub(super) const NO_SCHEMA: &str = "its repo holds no schema files";
+    pub(super) const OF_A_VIEW: &str = "it is a view, and not all of its columns can be told";
     pub(super) const NOT_DESCRIBED: &str =
         "the schema files don't make several of the tables the app uses, so the database is \
          changed outside of them";
+    pub(super) const OF_THE_PLATFORM: &str =
+        "the platform makes this table, and the column is none of the known ones";
+    /// How the coverage line calls what is outside of the schema files.
+    pub(super) const OF_ITS_OWN: &str = "queries on tables that the code itself makes";
+    pub(in crate::app_database) const PUT_TOGETHER: &str =
+        "SQL queries that are put together while the app runs";
+    pub(super) const MAY_BE_REQUIRED: &str =
+        "a statement that may not have run makes the column required, and nothing shows whether \
+         it did";
     pub(super) const NOT_ALL_NAMES: &str = "the code does not show all of its names";
     pub(super) const MAY_HOLD_MORE: &str =
         "the type of the new row does not name it, and the row may hold more than its type says";
@@ -89,9 +100,60 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
         all_columns,
         rest_on_measure,
     };
+    let elsewhere = std::mem::take(&mut done.elsewhere);
     let mut comparison = done.finish(counted, outside);
+    comparison.not_covered = not_covered(repos, elsewhere);
     claims::add(&mut comparison, repos);
     comparison
+}
+
+/// What was not read at all, for each repository.
+fn not_covered(
+    repos: &BTreeMap<String, RepoDatabase>,
+    elsewhere: BTreeSet<(&str, &str, &Place)>,
+) -> BTreeMap<String, Vec<NotCovered>> {
+    let mut all: BTreeMap<String, Vec<NotCovered>> = BTreeMap::new();
+    for (repo, found) in repos {
+        let mut own = RepoDatabase {
+            not_covered: found.not_covered.clone(),
+            ..RepoDatabase::default()
+        };
+        for (_, what, place) in elsewhere.iter().filter(|(of, _, _)| of == repo) {
+            own.leave_out(what, place);
+        }
+        if !own.not_covered.is_empty() {
+            all.insert(repo.clone(), own.not_covered);
+        }
+    }
+    all
+}
+
+/// The same name that stays open for the same reason stands here once, at its first place, with
+/// how many other places have it.
+fn each_once(mut all: Vec<NotCompared>) -> Vec<NotCompared> {
+    all.sort();
+    all.dedup();
+    let mut found: Vec<NotCompared> = Vec::with_capacity(all.len());
+    let mut known: HashMap<(String, String, String), usize> = HashMap::new();
+    for one in all {
+        let name = match &one.name {
+            Some(name) => name.clone(),
+            // A repository without schema files is one open question too.
+            None if one.reason == reasons::NO_SCHEMA => String::new(),
+            None => {
+                found.push(one);
+                continue;
+            }
+        };
+        match known.entry((one.repo.clone(), name, one.reason.clone())) {
+            Entry::Occupied(at) => found[*at.get()].more += 1 + one.more,
+            Entry::Vacant(at) => {
+                at.insert(found.len());
+                found.push(one);
+            }
+        }
+    }
+    found
 }
 
 struct Counted {
@@ -126,6 +188,8 @@ struct Pass<'a> {
     differences: Vec<Difference>,
     not_compared: BTreeSet<NotCompared>,
     in_types_only: BTreeSet<InTypesOnly>,
+    /// SQL on what no schema file has to make, with what the coverage line calls it.
+    elsewhere: BTreeSet<(&'a str, &'static str, &'a Place)>,
 }
 
 impl<'a> Pass<'a> {
@@ -146,6 +210,7 @@ impl<'a> Pass<'a> {
             differences: Vec::new(),
             not_compared: BTreeSet::new(),
             in_types_only: BTreeSet::new(),
+            elsewhere: BTreeSet::new(),
         }
     }
 
@@ -169,11 +234,10 @@ impl<'a> Pass<'a> {
                     None => d.of.to_string(),
                 }),
                 reason: reasons::NOT_DESCRIBED.to_string(),
+                more: 0,
             }));
         }
         not_compared.extend(outside);
-        not_compared.sort();
-        not_compared.dedup();
         Comparison {
             format: FORMAT,
             queries: counted.queries,
@@ -183,7 +247,8 @@ impl<'a> Pass<'a> {
             },
             all_columns: counted.all_columns,
             models: 0,
-            not_compared,
+            not_compared: each_once(not_compared),
+            not_covered: BTreeMap::new(),
             in_types_only: self.in_types_only.into_iter().collect(),
             tables: TablesUsed {
                 used,
@@ -205,6 +270,7 @@ impl<'a> Pass<'a> {
             place: place.clone(),
             name,
             reason: reason.to_string(),
+            more: 0,
         }
     }
 
@@ -260,15 +326,22 @@ impl<'a> Pass<'a> {
     /// Look the table up and say it when it is missing.
     fn table(&mut self, database: Database<'_>, table: &Name, used: Option<Used>) -> Seen<'a> {
         let seen = self.look.table(database, table);
-        if let (Some(goes), Seen::Never(_)) = (self.sql, &seen) {
-            let why = match goes {
-                SqlGoes::NotShown => Some(reasons::ANOTHER_STORE),
-                SqlGoes::ToTheDatabase => None,
-            };
-            if let Some(why) = why {
-                self.leave_open(Some(table.to_string()), why);
+        let outside = match (self.sql, &seen) {
+            (_, Seen::Found { .. } | Seen::NotMade | Seen::Gone(_)) => None,
+            (Some(SqlGoes::ToItsOwnTable), _) => Some(reasons::OF_ITS_OWN),
+            (Some(SqlGoes::ToRowsOfAStatement), _) => Some(reasons::PUT_TOGETHER),
+            (Some(SqlGoes::NotShown), Seen::Never(_)) => {
+                self.leave_open(Some(table.to_string()), reasons::ANOTHER_STORE);
                 return seen;
             }
+            _ => None,
+        };
+        if let Some(what) = outside {
+            // The coverage line says it.
+            self.whole = false;
+            let place = self.place.map(|place| (self.repo, what, place));
+            self.elsewhere.extend(place);
+            return seen;
         }
         self.used.insert(table.clone());
         match &seen {
@@ -473,7 +546,7 @@ impl<'a> Pass<'a> {
         }
         for (what, names) in [(What::Argument, wrong), (What::ArgumentLeftOut, left_out)] {
             for name in names {
-                if let Some(why) = self.look.hides_a_function(database, &function.name) {
+                if let Some(why) = self.look.hides_a_function(database, function) {
                     self.leave_open(Some(function.to_string()), &why);
                     continue;
                 }

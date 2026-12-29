@@ -11,14 +11,17 @@
 //! A name that needs none of this is read as it stands. A statement that can't be read says which
 //! names it may hide ([`Hides`]).
 
+mod empty_table;
 mod extensions;
 mod fills;
+mod in_code;
 mod risk;
 mod state;
 mod statement;
 pub(super) mod tokens;
 mod triggers;
 mod unique;
+mod view;
 
 #[cfg(test)]
 mod tests;
@@ -48,7 +51,7 @@ impl Reader for SqlFiles {
             path.ends_with(".sql")
                 && !skipped(path)
                 && (is_seed(path)
-                    || (describes_the_database(path) && !tools::takes_back(path, has_refinery)))
+                    || (describes_the_database(path) && !takes_back(path, files, has_refinery)))
         };
         let sql: Vec<&File> = files
             .iter()
@@ -64,13 +67,16 @@ impl Reader for SqlFiles {
             .collect();
         loose.sort_by(|a, b| run_order(&a.0, &b.0));
         let mut schemas = Vec::new();
+        let named = folders.iter().map(String::as_str).collect();
+        let scripts = in_code::scripts(files, &named);
         for folder in &folders {
-            let is_in = |f: &&&File| series(&f.0).as_deref() == Some(folder);
-            let own = sql.iter().filter(is_in).copied().collect();
-            schemas.push(schema(folder.clone(), own, &loose));
+            let is_in = |path: &str| series(path).as_deref() == Some(folder);
+            let mut own: Vec<&File> = sql.iter().filter(|f| is_in(&f.0)).copied().collect();
+            own.extend(scripts.iter().map(|s| &s.file).filter(|f| is_in(&f.0)));
+            schemas.push(schema(folder.clone(), own, &scripts, &loose));
         }
         if let ([], Some(first)) = (folders.as_slice(), loose.first()) {
-            schemas.push(schema(first.0.clone(), Vec::new(), &loose));
+            schemas.push(schema(first.0.clone(), Vec::new(), &[], &loose));
         }
         RepoDatabase {
             schemas,
@@ -79,8 +85,35 @@ impl Reader for SqlFiles {
     }
 }
 
+/// Whether the file only undoes another one. With no other file of its number there is nothing that
+/// it undoes, and its last word says what it is about: `0007_orders_revert.sql`.
+fn takes_back(path: &str, files: &[File], has_refinery: bool) -> bool {
+    if !tools::takes_back(path, has_refinery) {
+        return false;
+    }
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let words = file.strip_suffix(".sql").unwrap_or(file);
+    let end = file.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
+    let is_word = end > 0 && file[end..].starts_with(['_', '-']) && !words.contains('.');
+    let is_same = |other: &str| {
+        let rest = other
+            .strip_prefix(folder)
+            .map(|r| r.trim_start_matches('/'));
+        let rest = rest.and_then(|r| r.strip_prefix(&file[..end]));
+        other != path && rest.is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let own_folder = folder.rsplit('/').next().unwrap_or_default();
+    let is_half = matches!(own_folder, "down" | "undo" | "rollback" | "revert");
+    !is_word || is_half || files.iter().any(|(other, _)| is_same(other))
+}
+
 /// The database that the files of one folder make, with what `loose` files may add to it.
-fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
+fn schema(
+    database: String,
+    mut own: Vec<&File>,
+    scripts: &[in_code::Script],
+    loose: &[&File],
+) -> Schema {
     let is_end = |f: &File| f.0.contains("supabase/schemas/");
     let as_text = |a: &&File, b: &&File| is_end(a).cmp(&is_end(b)).then_with(|| a.0.cmp(&b.0));
     own.sort_by(as_text);
@@ -109,11 +142,20 @@ fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
     state.triggers.order_is_clear = state.order_is_clear;
     if let Some(first) = own.first().filter(|f| f.0.contains("supabase/")) {
         for name in extensions::ALWAYS_THERE {
-            extension(&mut state, name, top(&first.0));
+            extension(&mut state, name, None, top(&first.0));
         }
     }
     for file in &own {
+        let script = scripts.iter().find(|s| s.file.0 == file.0);
+        let sure = match script {
+            Some(script) if !script.is_sure => Sure::No,
+            _ => sure,
+        };
         replay(&mut state, file, sure);
+        if let Some(script) = script.filter(|s| !s.hidden.is_empty()) {
+            let hides = Hides::Names(script.hidden.clone());
+            state.not_read(top(&file.0), "a migration that is code may make it", hides);
+        }
     }
     state.triggers.order_is_clear = false;
     state.is_loose = true;
@@ -149,9 +191,13 @@ fn top(path: &str) -> Place {
     }
 }
 
-fn extension(state: &mut State, name: &str, place: Place) {
+fn extension(state: &mut State, name: &str, schema: Option<&str>, place: Place) {
     let why = format!("the extension {name} may make it");
-    state.not_read(place, &why, extensions::hides(name));
+    let hides = match (extensions::hides(name), schema) {
+        (Hides::TablesAndFunctions, Some(schema)) => Hides::InSchema(schema.to_string()),
+        (hides, _) => hides,
+    };
+    state.not_read(place, &why, hides);
 }
 
 fn replay(state: &mut State, (path, text): &File, sure: Sure) {
@@ -249,7 +295,14 @@ impl One<'_> {
                 let mut drop = |name: &String| state.drop_schema(name, place, self.sure);
                 names.iter().for_each(&mut drop);
             }
-            Change::MakeView(name) => state.make_view(name, place.clone()),
+            Change::MakeView(name) => {
+                let of = |name: &Name| state.columns_of(name);
+                let columns = view::columns(self.text, schema, &of);
+                state.make_view(name, place.clone(), columns, self.sure);
+            }
+            Change::RenameInView { view, from, to } => {
+                state.rename_in_view(&view, &from, to, self.sure);
+            }
             Change::MakeFunction(new) if is_sure => {
                 state.make_function(new, place.clone(), self.text);
             }
@@ -258,7 +311,9 @@ impl One<'_> {
             Change::RenameFunction { from, types, to } => {
                 state.rename_function(&from, types.as_deref(), &to, place, self.sure);
             }
-            Change::Extension(name) => extension(state, &name, place.clone()),
+            Change::Extension { name, schema } => {
+                extension(state, &name, schema.as_deref(), place.clone());
+            }
             Change::SearchPath(name) => *schema = name,
             Change::MakeTrigger {
                 name,
@@ -311,7 +366,9 @@ impl One<'_> {
             // Which schema a name in a function is of depends on who runs it.
             state.triggers.script(text, &self.place, None);
             let why = "it runs a function that makes something in the database";
-            state.not_read(self.place.clone(), why, risk::hides(text));
+            for hides in risk::hides(text) {
+                state.not_read(self.place.clone(), why, hides);
+            }
             if let Some(rules) = risk::hidden_rules(text) {
                 state.not_read(self.place.clone(), why, rules);
             }
@@ -323,6 +380,10 @@ impl One<'_> {
             let why = "the block could not be read";
             let hides = Hides::Names(words(self.text));
             return state.not_read(self.place.clone(), why, hides);
+        };
+        let sure = match empty_table::changes_an_empty_table(&block) {
+            true => self.sure,
+            false => Sure::No,
         };
         let mut code = Vec::new();
         for statement in &block.statements {
@@ -338,7 +399,7 @@ impl One<'_> {
                     text,
                     place: self.place.clone(),
                     lines: self.lines,
-                    sure: Sure::No,
+                    sure,
                     in_block: true,
                 };
                 one.apply(state, schema);
@@ -358,7 +419,9 @@ impl One<'_> {
             }
             if let Some(text) = built(statement, &block).filter(|_| runs.is_empty()) {
                 let why = "it is put together while the block runs";
-                state.not_read(self.place.clone(), why, risk::hides(text));
+                for hides in risk::hides(text) {
+                    state.not_read(self.place.clone(), why, hides);
+                }
                 if let Some(rules) = risk::hidden_rules(text) {
                     state.not_read(self.place.clone(), why, rules);
                 }

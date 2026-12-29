@@ -183,6 +183,16 @@ impl<'s> Follow<'_, 's> {
                     at = parent;
                 }
                 "binary_expression" => {
+                    // `query && query.eq(...)` and `query === null` give back something else.
+                    let operator = tree.child(parent, "operator").map(|o| tree.text(o));
+                    let gives_it = match operator {
+                        Some("||" | "??") => true,
+                        Some("&&") => field == "right",
+                        _ => false,
+                    };
+                    if !gives_it {
+                        return;
+                    }
                     if field == "left" {
                         self.beside(module, from, tree.child(parent, "right"));
                     }
@@ -266,10 +276,11 @@ impl<'s> Follow<'_, 's> {
         let Some(other) = other else {
             return;
         };
+        // `Promise.resolve({ data: [] })` stands there in the place of an answer.
         let is_nothing = matches!(
             module.tree.kind(module.bare(other)),
             "null" | "undefined" | "false"
-        );
+        ) || module.tree.text(other).starts_with("Promise.resolve(");
         let is_the_same =
             starts_with(module, other, from.node) || module.tree.text(other).contains(&self.asks);
         self.found.is_one_of_several |= !is_nothing && !is_the_same;
@@ -508,6 +519,12 @@ fn uses(module: &Module<'_>, at: NodeId) -> Option<Vec<NodeId>> {
 fn starts_with(module: &Module<'_>, value: NodeId, name: NodeId) -> bool {
     let tree = &module.tree;
     let mut at = module.bare(value);
+    if tree.is(at, "ternary_expression") {
+        // `query = all ? query.eq(...) : query.is(...)`
+        let sides = ["consequence", "alternative"].map(|side| tree.child(at, side));
+        let starts = |side: Option<NodeId>| side.is_some_and(|s| starts_with(module, s, name));
+        return sides.into_iter().all(starts);
+    }
     loop {
         let inner = match tree.kind(at) {
             "call_expression" => tree.child(at, "function"),

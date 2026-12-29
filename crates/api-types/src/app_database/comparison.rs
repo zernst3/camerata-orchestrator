@@ -1,9 +1,11 @@
 //! What comparing the queries with the schema gave. It is for the operator until a reviewer has
 //! looked at every difference.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use super::{Does, Name, Place};
+use super::{Does, Name, NotCovered, Place};
 use crate::app_server::ReportRow;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +25,9 @@ pub struct Comparison {
     /// The names that the app uses and no schema has.
     pub differences: Vec<Difference>,
     pub not_compared: Vec<NotCompared>,
+    /// What asks a database and was not read at all, for each repository that has something.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub not_covered: BTreeMap<String, Vec<NotCovered>>,
     /// Names that stand in the types a tool wrote from the live database and in no schema file.
     #[serde(default)]
     pub in_types_only: Vec<InTypesOnly>,
@@ -207,6 +212,13 @@ pub struct NotCompared {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub reason: String,
+    /// How many other places leave the same name open for the same reason.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub more: usize,
+}
+
+fn is_none(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

@@ -7,7 +7,7 @@ use super::callers::Callers;
 use super::client::text;
 use super::clients::Clients;
 use super::typed;
-use crate::client_server::syntax::module::Param;
+use crate::client_server::syntax::module::{Binding, Param};
 use crate::client_server::syntax::{At, FileId, Value};
 use crate::client_server::text::{plain, Reader};
 
@@ -22,10 +22,54 @@ pub(super) fn texts(program: &Clients<'_, '_>, at: At, is_own: bool) -> Vec<Opti
     if shown.iter().all(Option::is_some) && !shown.is_empty() {
         return shown;
     }
+    if let Some(texts) = of_a_loop(program, at) {
+        return texts;
+    }
     match of_a_parameter(program, at, MAX_DEEP).filter(|_| is_own) {
         Some(texts) if !texts.is_empty() => texts.into_iter().map(Some).collect(),
         _ => vec![None],
     }
+}
+
+/// What `name` stands for in `for (const name of NAMES)`, where the list is in the code.
+fn of_a_loop(program: &Clients<'_, '_>, at: At) -> Option<Vec<Option<String>>> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let node = module.bare(at.node);
+    let name = tree.is(node, "identifier").then(|| tree.text(node))?;
+    let mut inside = node;
+    let list = loop {
+        let parent = tree.parent(inside);
+        if parent == inside {
+            return None;
+        }
+        inside = parent;
+        let is_loop = tree.is(inside, "for_in_statement");
+        let left = tree.child(inside, "left").filter(|_| is_loop);
+        if left.is_some_and(|left| tree.text(left) == name) {
+            let operator = tree.child(inside, "operator").map(|o| tree.text(o));
+            break tree
+                .child(inside, "right")
+                .filter(|_| operator == Some("of"))?;
+        }
+    };
+    // A name of the same letters inside the loop is another one.
+    if !matches!(module.binding(name, node), Some(Binding::Other)) {
+        return None;
+    }
+    let Value::Code(list) = program.value(At { node: list, ..at }) else {
+        return None;
+    };
+    let module = program.module(list.file)?;
+    let node = module.bare(list.node);
+    let node = match module.tree.is(node, "as_expression") {
+        true => module.tree.children(node).next()?,
+        false => node,
+    };
+    let items = module.tree.children(node);
+    let of = |node| text(program, At { node, ..list });
+    let texts: Option<Vec<_>> = items.map(|item| of(item).map(Some)).collect();
+    texts.filter(|t| module.tree.is(node, "array") && !t.is_empty())
 }
 
 fn of_a_parameter(program: &Clients<'_, '_>, at: At, deep: usize) -> Option<BTreeSet<String>> {

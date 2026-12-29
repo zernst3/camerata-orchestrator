@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::checked::behind_a_check;
 use super::client::{is_maker, Client};
 use crate::client_server::syntax::module::{Binding, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
@@ -100,7 +101,10 @@ impl Addresses {
         // A project that is linked and that no host of the code is.
         let names_another = own.is_empty() && projects.keys().any(|p| is_reference(p));
         let is_foreign = names_another && named.iter().any(|name| project_of(name).is_some());
-        let may_differ = named.len() + not_shown > 1 || is_foreign;
+        // Two names of the project of the files are one address.
+        let is_own = |name: &str| name == STANDARD || own.contains_key(name);
+        let all_own = not_shown == 0 && named.iter().all(|name| is_own(name));
+        let may_differ = (named.len() + not_shown > 1 && !all_own) || is_foreign;
         Addresses {
             of,
             may_differ,
@@ -313,63 +317,6 @@ fn read(program: &Program<'_>, at: At, found: &mut BTreeSet<Address>, left: usiz
             }
         }
     }
-}
-
-/// The value of `keys().url`, where `keys` gives back an object that only a check of its shape
-/// stands around: `schema.parse({ url: process.env.SUPABASE_URL })`.
-fn behind_a_check(program: &Program<'_>, at: At) -> Option<At> {
-    let module = program.module(at.file)?;
-    let tree = &module.tree;
-    let node = module.bare(at.node);
-    let key = tree.text(tree.child(node, "property")?);
-    let object = tree.child(node, "object")?;
-    let mut value = program.value(At { node: object, ..at });
-    for _ in 0..4 {
-        let Value::Code(made) = value else {
-            return None;
-        };
-        let module = program.module(made.file)?;
-        let tree = &module.tree;
-        if tree.is(made.node, "object") {
-            return match program.member_of(value, key) {
-                Value::Code(found) => Some(found),
-                // The variable itself is no value of the code.
-                _ => {
-                    let mut pairs = tree.children(made.node);
-                    let pair = pairs
-                        .find(|p| tree.child(*p, "key").is_some_and(|k| tree.text(k) == key))?;
-                    let node = tree.child(pair, "value")?;
-                    Some(At { node, ..made })
-                }
-            };
-        }
-        if !tree.is(made.node, "call_expression") {
-            return None;
-        }
-        let callee = module.bare(tree.child(made.node, "function")?);
-        let method = tree.child(callee, "property").map(|p| tree.text(p));
-        let next = if matches!(method, Some("parse")) {
-            At {
-                node: *module.arguments(made.node).first()?,
-                ..made
-            }
-        } else {
-            let returns = program.returns(program.callee(made)?);
-            let [only] = returns.as_slice() else {
-                return None;
-            };
-            let module = program.module(only.file)?;
-            At {
-                node: module.bare(only.node),
-                ..*only
-            }
-        };
-        value = match program.value(next) {
-            Value::Code(at) => Value::Code(at),
-            _ => Value::Code(next),
-        };
-    }
-    None
 }
 
 /// An address that is put together from texts and variables. `None` for an empty one.

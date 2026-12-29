@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::app_database::{LiveName, Name, Place, Table};
 
-use super::{Database, Kind, Look, Of};
+use super::{reasons, Database, Kind, Look, Of};
 
 /// A column that a new row can't do without.
 pub(in crate::app_database::compare) struct Needed<'a> {
@@ -31,7 +31,7 @@ impl<'a> Look<'a> {
         };
         let is_needed = |t: &Table, name: &str| {
             let mut columns = t.columns.iter();
-            columns.any(|c| c.name == name && c.required && !c.default)
+            columns.any(|c| c.name == name && (c.required || c.may_be_required) && !c.default)
         };
         let names = first.columns.iter().filter(|c| !given.contains(&c.name));
         names
@@ -44,6 +44,11 @@ impl<'a> Look<'a> {
                     .find_map(|(_, t)| t.not_whole.clone())
                     .map(|why| format!("a change to `{table}` may be missing here: {why}"))
                     .or_else(|| {
+                        let mut own = tables.iter().flat_map(|(_, t)| &t.columns);
+                        let is_open = own.any(|own| own.name == c.name && !own.required);
+                        is_open.then(|| reasons::MAY_BE_REQUIRED.to_string())
+                    })
+                    .or_else(|| {
                         let filled = tables.iter().flat_map(|(_, t)| &t.columns);
                         let mut own = filled.filter(|f| f.name == c.name);
                         own.find_map(|f| f.may_be_filled.clone())
@@ -54,7 +59,7 @@ impl<'a> Look<'a> {
                             same.any(|t| !is_needed(t, &c.name))
                         })
                     })
-                    .or_else(|| self.hidden(database, &c.name, Kind::Column))
+                    .or_else(|| self.hidden(database, (&table.schema, &c.name), Kind::Column))
                     .or_else(|| self.may_be_gone(database, table, Some(&c.name)))
                     .or_else(|| self.is_filled(table, &c.name)),
             })

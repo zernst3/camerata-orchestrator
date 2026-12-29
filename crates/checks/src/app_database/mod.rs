@@ -15,6 +15,7 @@
 //! read, and a name that something unread may make is never called missing.
 
 pub mod compare;
+mod coverage;
 mod generated_types;
 mod left_out;
 mod models;
@@ -44,6 +45,7 @@ pub fn readers() -> Vec<Box<dyn Reader>> {
         Box::new(models::Prisma),
         Box::new(models::Drizzle),
         Box::new(other_sources::OtherSources),
+        Box::new(coverage::Coverage),
     ]
 }
 

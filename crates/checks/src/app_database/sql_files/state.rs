@@ -115,13 +115,14 @@ impl State {
 
     /// The parts of a table that a file beside the migrations makes. Such a file is a copy or an
     /// older state of them, so it brings nothing back that they took away. `None` for a whole
-    /// table that they dropped or renamed.
+    /// table that they dropped or renamed, or where they have a view.
     pub(super) fn without_removed(&self, name: &Name, parts: Vec<Part>) -> Option<Vec<Part>> {
         if !self.is_loose {
             return Some(parts);
         }
         let own: Vec<&Removed> = self.removed.iter().filter(|r| r.of == *name).collect();
-        if own.iter().any(|r| r.column.is_none()) {
+        let is_a_view = self.views.contains_key(name);
+        if is_a_view || own.iter().any(|r| r.column.is_none()) {
             return None;
         }
         let is_gone = |part: &Part| {
@@ -430,12 +431,76 @@ impl State {
         found.foreign_keys.extend(keys);
     }
 
-    pub(super) fn make_view(&mut self, name: Name, place: Place) {
+    /// `alter view a rename column b to c`. When that is not sure, both names may be there.
+    pub(super) fn rename_in_view(&mut self, name: &Name, from: &str, to: String, sure: Sure) {
+        let is_clear = sure == Sure::Yes && !self.is_loose;
+        let rows = self.views.get_mut(name).and_then(|v| v.rows.as_mut());
+        let columns = rows.map(|rows| &mut rows.columns);
+        let Some((columns, at)) = columns.and_then(|all| {
+            Some((all.iter().position(|c| c.name == from)?, all)).map(|(at, all)| (all, at))
+        }) else {
+            return;
+        };
+        let new = Column {
+            name: to,
+            ..columns[at].clone()
+        };
+        match is_clear {
+            true => columns[at] = new,
+            false => columns.push(new),
+        }
+    }
+
+    /// The columns of a table or a view, when all of them are known.
+    pub(super) fn columns_of(&self, name: &Name) -> Option<Vec<String>> {
+        let view = self.views.get(name).and_then(|v| v.rows.as_ref());
+        let table = self.tables.get(name).filter(|t| t.made).or(view)?;
+        let names = table.columns.iter().map(|c| c.name.clone());
+        table.not_whole.is_none().then(|| names.collect())
+    }
+
+    pub(super) fn make_view(
+        &mut self,
+        name: Name,
+        place: Place,
+        columns: Option<Vec<String>>,
+        sure: Sure,
+    ) {
         self.is_back(&name, None, &place);
+        let column = |name: String| Column {
+            name,
+            place: place.clone(),
+            required: false,
+            default: false,
+            may_be_filled: None,
+            may_be_required: false,
+            unique: false,
+        };
+        let mut rows = columns.map(|columns| Table {
+            name: name.clone(),
+            place: place.clone(),
+            made: true,
+            columns: columns.into_iter().map(column).collect(),
+            foreign_keys: Vec::new(),
+            not_whole: None,
+        });
+        // Nothing shows which of the two is there, so a column of either one may be.
+        let is_clear = sure == Sure::Yes && !self.is_loose;
+        if let Some(old) = self.views.get(&name).filter(|_| !is_clear) {
+            rows = rows.zip(old.rows.clone()).map(|(mut new, old)| {
+                new.columns.extend(old.columns);
+                new
+            });
+        }
         let view = View {
             name: name.clone(),
             place,
+            rows,
         };
+        if is_clear {
+            // A view can't have the name of a table, so an older table is gone by now.
+            self.tables.remove(&name);
+        }
         self.views.insert(name, view);
     }
 
@@ -557,6 +622,9 @@ impl State {
         } else if let Some(mut view) = self.views.get(from).cloned() {
             view.name = to.clone();
             view.place = place.clone();
+            if let Some(rows) = &mut view.rows {
+                rows.name = to.clone();
+            }
             self.views.insert(to.clone(), view);
         } else {
             // It was made somewhere else.

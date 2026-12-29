@@ -2,6 +2,7 @@
 
 mod holders;
 mod new_rows;
+mod platform;
 mod ways;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,7 +128,10 @@ impl<'a> Look<'a> {
                 names.contains(&table.name) && names.iter().any(|name| name == column)
             }
             Hides::Rules(names) => names.is_empty() || names.iter().any(|name| name == column),
-            Hides::Nothing | Hides::Functions(_) | Hides::TablesAndFunctions => false,
+            Hides::Nothing
+            | Hides::Functions(_)
+            | Hides::TablesAndFunctions
+            | Hides::InSchema(_) => false,
         })?;
         let (at, why) = (&part.place, &part.reason);
         Some(format!(
@@ -159,13 +163,19 @@ impl<'a> Look<'a> {
     }
 
     /// Why a name of this kind may exist although no list has it.
-    fn hidden(&self, database: Database<'_>, name: &str, kind: Kind) -> Option<String> {
+    fn hidden(
+        &self,
+        database: Database<'_>,
+        (schema, name): (&str, &str),
+        kind: Kind,
+    ) -> Option<String> {
         self.of(database)
-            .flat_map(|(_, schema)| &schema.not_read)
+            .flat_map(|(_, all)| &all.not_read)
             .find(|part| match &part.hides {
                 Hides::Nothing | Hides::Rules(_) => false,
                 Hides::Everything => true,
                 Hides::TablesAndFunctions => kind != Kind::Column,
+                Hides::InSchema(only) => kind != Kind::Column && only == schema,
                 Hides::Functions(names) => {
                     kind == Kind::Function && names.iter().any(|n| n == name)
                 }
@@ -213,12 +223,12 @@ impl<'a> Look<'a> {
     fn has_schema(&self, schema: &str) -> bool {
         schema == DEFAULT_SCHEMA
             || self.schemas.iter().any(|(_, s)| {
-                let tables = s.tables.iter().filter(|t| t.made).map(|t| &t.name);
-                let functions = s.functions.iter().map(|f| &f.name);
-                let mut names = tables
-                    .chain(functions)
-                    .chain(s.views.iter().map(|v| &v.name));
-                names.any(|n| n.schema == schema)
+                let tables = s.tables.iter().filter(|t| t.made);
+                let tables = tables.map(|t| (&t.name, &t.place));
+                let functions = s.functions.iter().map(|f| (&f.name, &f.place));
+                let views = s.views.iter().map(|v| (&v.name, &v.place));
+                let mut all = tables.chain(functions).chain(views);
+                all.any(|(n, at)| n.schema == schema && platform::shows_the_schema(n, at))
             })
     }
 
@@ -228,12 +238,12 @@ impl<'a> Look<'a> {
             let schema = &name.schema;
             return Some(format!("no file makes anything in the schema {schema}"));
         }
-        self.hidden(database, &name.name, kind)
+        self.hidden(database, (&name.schema, &name.name), kind)
     }
 
     pub(super) fn table(&self, database: Database<'_>, name: &Name) -> Seen<'a> {
         let mut tables = Vec::new();
-        let mut is_view = false;
+        let mut views = Vec::new();
         for (repo, schema) in self.of(database) {
             tables.extend(
                 schema
@@ -242,14 +252,23 @@ impl<'a> Look<'a> {
                     .filter(|t| t.name == *name)
                     .map(|t| (repo, t)),
             );
-            is_view |= schema.views.iter().any(|v| v.name == *name);
+            let own = schema.views.iter().filter(|v| v.name == *name);
+            views.extend(own.map(|v| v.rows.as_ref().map(|rows| (repo, rows))));
+        }
+        if views.is_empty() && platform::makes(name, &tables) {
+            return Seen::Found {
+                tables,
+                open: Some(reasons::OF_THE_PLATFORM.to_string()),
+            };
         }
         let is_made = tables.iter().any(|(_, t)| t.made);
-        if is_view {
-            return Seen::Found {
-                tables: Vec::new(),
-                open: Some("it is a view, and the columns of a view are not read".to_string()),
-            };
+        if !views.is_empty() {
+            // Of two databases, one may have the view and the other one a table.
+            let rows: Option<Vec<_>> = views.into_iter().collect();
+            let open = rows.is_none().then(|| reasons::OF_A_VIEW.to_string());
+            tables.retain(|(_, t)| t.made);
+            tables.extend(rows.unwrap_or_default());
+            return Seen::Found { tables, open };
         }
         if is_made {
             let open = tables.iter().find_map(|(_, t)| t.not_whole.as_ref());
@@ -302,6 +321,9 @@ impl<'a> Look<'a> {
         if tables.iter().any(has) || SYSTEM.contains(&name) {
             return Found::There;
         }
+        if open.is_some() && platform::has(table, name) {
+            return Found::There;
+        }
         // A function that takes a row of the table is a column of it for a query.
         let as_column = Name::new(&*table.schema, name);
         if self.is_function(&as_column) {
@@ -310,7 +332,7 @@ impl<'a> Look<'a> {
         if let Some(why) = open {
             return Found::Hidden(why.clone());
         }
-        if let Some(why) = self.hidden(database, name, Kind::Column) {
+        if let Some(why) = self.hidden(database, (&table.schema, name), Kind::Column) {
             return Found::Hidden(why);
         }
         let other = |s: &Schema| {
@@ -364,7 +386,8 @@ impl<'a> Look<'a> {
         }
         // A column with this name has a key that no file makes.
         let has_column = |(_, t): &(&str, &Table)| t.columns.iter().any(|c| c.name == name);
-        let may_be_a_key = tables.is_empty() || tables.iter().any(has_column);
+        let is_view = |(_, t): &(&str, &Table)| self.is_view(&t.name);
+        let may_be_a_key = tables.is_empty() || tables.iter().any(|t| is_view(t) || has_column(t));
         match own {
             Seen::Found { .. } | Seen::NotMade => Ok(itself),
             _ if self.is_function(&itself) => {
@@ -408,6 +431,11 @@ impl<'a> Look<'a> {
             "it may be gone: a statement takes it away, and nothing shows whether that ran last \
              ({path} line {line})"
         ))
+    }
+
+    pub(super) fn is_view(&self, name: &Name) -> bool {
+        let mut all = self.schemas.iter().flat_map(|(_, s)| &s.views);
+        all.any(|v| v.name == *name)
     }
 
     pub(super) fn is_function(&self, name: &Name) -> bool {
@@ -463,8 +491,8 @@ impl<'a> Look<'a> {
     }
 
     /// Why there may be another overload of a function that is listed.
-    pub(super) fn hides_a_function(&self, database: Database<'_>, name: &str) -> Option<String> {
-        self.hidden(database, name, Kind::Function)
+    pub(super) fn hides_a_function(&self, database: Database<'_>, name: &Name) -> Option<String> {
+        self.hidden(database, (&name.schema, &name.name), Kind::Function)
     }
 
     /// Whether the types that a tool wrote from the live database have the name. `None` when the

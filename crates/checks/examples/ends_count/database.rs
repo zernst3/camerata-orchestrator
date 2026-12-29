@@ -79,6 +79,14 @@ pub(super) fn count(folder: &Folder) -> Counts {
         );
         counts.notes.push(note);
     }
+    for one in done.not_covered.values().flatten() {
+        let (path, line) = (&one.first.path, one.first.line);
+        let note = format!(
+            "not covered, {} ({}, first {path}:{line})",
+            one.what, one.places
+        );
+        counts.notes.push(note);
+    }
     for one in &done.in_types_only {
         let (path, line) = (&one.place.path, one.place.line);
         let name = full(&one.of, one.name.as_deref());

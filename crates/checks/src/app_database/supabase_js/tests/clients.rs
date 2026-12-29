@@ -267,7 +267,6 @@ fn every_way_around_the_client_is_said_with_its_line() {
             2,
             reasons::LISTENER,
         ),
-        ("fetch(`${url}/rest/v1/a?select=b`);", 2, reasons::ADDRESS),
     ] {
         let text = format!("{MAKE}{code}");
         let found = not_read(&[("src/a.ts", &text)]);
@@ -326,6 +325,7 @@ import { SupabaseClient } from '@supabase/supabase-js';";
         ("src/a.ts", code),
     ]);
     assert_eq!(found.queries.len(), 3);
+    assert!(!format!("{found:?}").contains("address"), "{found:?}");
     assert!(
         found.queries.iter().all(|q| q.open.is_empty()),
         "{:?}",
@@ -352,4 +352,20 @@ export function usePage() { const client = useSupabase(); return client.from('or
         ]),
         1
     );
+}
+
+#[test]
+fn a_class_with_an_rpc_of_its_own_is_no_client() {
+    let class = "import { supabase } from './db';
+        class Tunnel {
+            rpc(method, params) { return this.socket.ask(method, params); }
+            async open(method, params) { return this.rpc(method, params); }
+        }";
+    let found = read(&[("src/a.ts", class)]);
+    assert_eq!((found.queries.len(), found.queries_not_read.len()), (0, 0));
+    // A class that takes what it has from another one may be a client.
+    let more = "import { SupabaseClient } from '@supabase/supabase-js';
+        class Own extends SupabaseClient { all() { return this.rpc('all_orders'); } }";
+    let found = read(&[("src/a.ts", more)]);
+    assert_eq!(found.queries.len() + found.queries_not_read.len(), 1);
 }

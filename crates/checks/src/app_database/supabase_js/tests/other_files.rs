@@ -73,11 +73,17 @@ fn a_sign_in_a_text_of_jsx_loses_no_query() {
 fn a_damaged_file_is_said_when_it_may_ask_for_something() {
     let asks =
         "import { supabase } from './db';\nsupabase.from('orders').select('id');\nconst a = ( ;";
-    let found = read_all(&[("src/a.ts", asks), ("src/b.ts", "const a = ( ;")]);
+    let lost = "import { supabase } from './db';\nconst a = \"supabase\n.from('orders');";
+    let found = read_all(&[
+        ("src/a.ts", asks),
+        ("src/b.ts", "const a = ( ;"),
+        ("src/c.ts", lost),
+    ]);
     let said: Vec<&str> = found
         .queries_not_read
         .iter()
         .map(|n| n.place.path.as_str())
         .collect();
-    assert_eq!(said, ["src/a.ts"]);
+    // The query of the first file stands beside the damage and is read.
+    assert_eq!(said, ["src/c.ts"]);
 }

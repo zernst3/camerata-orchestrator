@@ -68,23 +68,6 @@ const OTHER_BUILDERS: &[&str] = &[
     "rxjs",
 ];
 
-/// Packages that send SQL or queries of their own to a database, under any registry.
-const ASK_THEMSELVES: &[&str] = &[
-    "postgres",
-    "pg",
-    "pg-promise",
-    "slonik",
-    "knex",
-    "kysely",
-    "drizzle-orm",
-    "@prisma/client",
-    "@neondatabase/serverless",
-    "@vercel/postgres",
-    "@db/postgres",
-    "typeorm",
-    "sequelize",
-];
-
 /// Packages that keep, show or test a client and ask it nothing themselves.
 const ONLY_KEEP_IT: &[&str] = &[
     "react", "preact", "vue", "svelte", "solid-js", "next", "vitest",
@@ -164,9 +147,6 @@ pub(super) fn by_text(files: &Files, prepared: &Prepared<'_>, found: &mut RepoDa
             let mut say = |why: &str| {
                 found.queries_not_read.push(not_read(path, at + 1, why));
             };
-            if API.iter().any(|a| line.contains(a)) {
-                say(reasons::ADDRESS);
-            }
             if line.contains("postgres_changes") || line.contains("onPostgresChanges(") {
                 say(reasons::LISTENER);
             }
@@ -187,6 +167,33 @@ pub(super) fn by_text(files: &Files, prepared: &Prepared<'_>, found: &mut RepoDa
 pub(super) fn asks_in_text(text: &str) -> bool {
     let asks = |line: &str| [".from", ".rpc"].iter().any(|call| is_called(line, call));
     text.lines().any(asks) || API.iter().any(|a| text.contains(a))
+}
+
+/// Whether each line of the text that may ask a client for something is one that was read, although
+/// a part of the file was not.
+pub(super) fn has_every_ask(program: &Program<'_>, path: &str, text: &str) -> bool {
+    let module = program.file_at(path).and_then(|file| program.module(file));
+    let Some(module) = module else {
+        return false;
+    };
+    let members = ["from", "rpc"].map(|name| module.members_called(name));
+    // The name of the method stands at the end of what calls it.
+    let read: Vec<usize> = members
+        .into_iter()
+        .flatten()
+        // `"never closed\n.from('orders')`: what stands before it is no client that was read.
+        .filter(|member| {
+            let object = module.tree.child(**member, "object");
+            object.is_some_and(|o| !module.tree.text(o).starts_with(['"', '\'', '`', '/', '<']))
+        })
+        .map(|member| module.tree.end_line(*member) as usize)
+        .collect();
+    let mut lines = text.lines().enumerate();
+    !API.iter().any(|a| text.contains(a))
+        && lines.all(|(at, line)| {
+            let asks = [".from", ".rpc"].iter().any(|call| is_called(line, call));
+            !asks || line.trim_start().starts_with(['*', '/']) || read.contains(&(at + 1))
+        })
 }
 
 /// Whether the line holds the call on something that may be a client.
@@ -278,22 +285,6 @@ pub(in crate::app_database) fn bare(specifier: &str) -> &str {
         slashes.next()
     };
     &name[..end.unwrap_or(name.len())]
-}
-
-/// Each file that asks a database through another package, once for each package.
-pub(super) fn other_packages(program: &Program<'_>, found: &mut RepoDatabase) {
-    for (file, module) in program.files() {
-        let mut said = std::collections::BTreeSet::new();
-        for (specifier, at) in module.imports() {
-            let name = bare(specifier);
-            if ASK_THEMSELVES.contains(&name) && said.insert(name) {
-                let reason = format!("queries through `{name}` are not read");
-                let line = module.tree.line(at) as usize;
-                let place = not_read(program.path(file), line, &reason);
-                found.queries_not_read.push(place);
-            }
-        }
-    }
 }
 
 /// A tag that a client may go into and whose code is not read.

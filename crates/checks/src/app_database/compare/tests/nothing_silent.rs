@@ -22,7 +22,8 @@ fn every_query_is_compared_or_said() {
     let mut silent = Vec::new();
     let mut say = |name: &str, code: &str, more: &[(&str, &str)], asked: usize| {
         let (repo, done) = read_with(code, more);
-        let said = repo.queries.len() + repo.queries_not_read.len();
+        let covered: usize = repo.not_covered.iter().map(|n| n.places).sum();
+        let said = repo.queries.len() + repo.queries_not_read.len() + covered;
         let whole =
             done.queries > 0 && done.compared == done.queries && done.not_compared.is_empty();
         let line = format!(
@@ -107,7 +108,7 @@ fn every_query_is_compared_or_said() {
         "",
         &[(
             "supabase/functions/a/index.ts",
-            "import { Pool } from 'https://deno.land/x/postgres@v0.17.0/mod.ts';\nnew Pool(url, 1);",
+            "import { Pool } from 'https://deno.land/x/postgres@v0.17.0/mod.ts';\nconst pool = new Pool(url, 1);\nawait pool.queryObject(`select colour from nowhere`);",
         )],
         1,
     );

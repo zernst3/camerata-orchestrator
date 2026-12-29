@@ -4,6 +4,7 @@
 use camerata_api_types::app_database::Hides;
 
 use crate::app_database::words;
+use crate::supabase::sql_quotes::strip_sql_comments;
 
 /// What `create` makes that a query may ask for.
 const KINDS: &[&str] = &[
@@ -44,32 +45,41 @@ const NOT_ASKED: &[&str] = &[
 ];
 
 /// What the code may make that no list has.
-pub(super) fn hides(code: &str) -> Hides {
-    let code = code.to_lowercase();
+pub(super) fn hides(code: &str) -> Vec<Hides> {
+    let code = strip_sql_comments(code).to_lowercase();
     if !makes_something(&code) {
-        return Hides::Nothing;
+        return Vec::new();
     }
     let is_built = code.contains("execute") && (code.contains('%') || code.contains("||"));
-    // Only a name that is put together may be any name. One that is written out is that one, also
-    // when other parts of the text are filled in: `format('create function next_no() ... %s', x)`.
-    let Some(made) = written_names(&code) else {
-        return match is_built {
-            true => Hides::Everything,
-            false => Hides::Names(words(&code)),
-        };
-    };
-    let only_functions = made.iter().all(|(kind, _)| is_function(kind));
-    let names = made.into_iter().map(|(_, name)| name).collect();
-    match only_functions {
-        true => Hides::Functions(names),
-        false => Hides::Names(names),
+    let mut functions = Vec::new();
+    let mut names = Vec::new();
+    let mut found = Vec::new();
+    for (kind, made) in made(&code) {
+        match (made, kind) {
+            (Made::Named(name), "function" | "procedure") => functions.push(name),
+            (Made::Named(name), _) => names.push(name),
+            // Only a name that is put together may be any name. One that is written out is that
+            // one, also when other parts of the text are filled in: `format('create function
+            // next_no() ... %s', x)`.
+            (Made::Built { .. }, _) if !is_built => return vec![Hides::Names(words(&code))],
+            (Made::Built { .. }, "column" | "") => return vec![Hides::Everything],
+            (Made::Built { schema: None }, _) => found.push(Hides::TablesAndFunctions),
+            (Made::Built { schema: Some(of) }, _) => found.push(Hides::InSchema(of)),
+        }
     }
+    let named = [Hides::Functions(functions), Hides::Names(names)];
+    found.extend(named.into_iter().filter(
+        |hides| !matches!(hides, Hides::Functions(all) | Hides::Names(all) if all.is_empty()),
+    ));
+    found.sort_by_key(|hides| format!("{hides:?}"));
+    found.dedup();
+    found
 }
 
 /// The rules that the code may put on a column and that no list has: `add constraint`, `set not
 /// null`, a unique index.
 pub(super) fn hidden_rules(code: &str) -> Option<Hides> {
-    let code = code.to_lowercase();
+    let code = strip_sql_comments(code).to_lowercase();
     let changes = code.contains("alter table") || code.contains("create unique index");
     let rules = ["unique", "primary key", "foreign key", "not null"];
     if !changes || !rules.iter().any(|rule| code.contains(rule)) {
@@ -92,16 +102,21 @@ pub(super) fn hidden_rules(code: &str) -> Option<Hides> {
     ))
 }
 
-fn is_function(kind: &str) -> bool {
-    matches!(kind, "function" | "procedure")
+/// The name of something that the text makes.
+enum Made {
+    Named(String),
+    /// It is put together, in a schema that is written out or not.
+    Built {
+        schema: Option<String>,
+    },
 }
 
 /// Words that may stand between what is made and its name.
 const BETWEEN: &[&str] = &["if", "not", "exists", "column", "only"];
 
-/// What the text makes, each with its kind and its name. `None` when a name is not written out, or
-/// something is made in a way that names nothing.
-fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
+/// What the text makes, each with its kind, which is empty for a change that may be about anything.
+fn made(code: &str) -> Vec<(&str, Made)> {
+    const ANYTHING: (&str, Made) = ("", Made::Built { schema: None });
     let mut found = Vec::new();
     let mut rest = code;
     // What the last `alter` is about.
@@ -112,9 +127,12 @@ fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
             altered = next_word(after).map_or("", |(kind, _)| kind);
         }
         let kind = match word {
-            "create" => match made(after) {
+            "create" => match kind_after(after) {
                 // Nobody says what it creates.
-                Some(("extension", _)) => return None,
+                Some(("extension", _)) => {
+                    found.push(ANYTHING);
+                    continue;
+                }
                 Some((kind, after)) => {
                     rest = after;
                     kind
@@ -126,8 +144,14 @@ fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
             "rename" if next_word(after).is_some_and(|(next, _)| next == "constraint") => continue,
             "rename" if NOT_ASKED.contains(&altered) => continue,
             // `add %I uuid`: no word follows at all.
-            "add" if after.trim_start().starts_with(['%', '\'']) => return None,
-            "rename" | "inherit" | "import" => return None,
+            "add" if after.trim_start().starts_with(['%', '\'']) => {
+                found.push(ANYTHING);
+                continue;
+            }
+            "rename" | "inherit" | "import" => {
+                found.push(ANYTHING);
+                continue;
+            }
             _ => continue,
         };
         let mut name = rest.trim_start();
@@ -143,17 +167,20 @@ fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
         // `'create table orders_' || year`, `create table %I`
         let goes_on = next.starts_with(['%', '\'', '|']);
         let last = own.rsplit('.').next().unwrap_or_default().trim_matches('"');
-        if goes_on || last.is_empty() {
-            return None;
-        }
-        found.push((kind, last.to_string()));
         rest = next;
+        if goes_on || last.is_empty() {
+            let schema = own.rsplit_once('.').map(|(of, _)| of.trim_matches('"'));
+            let schema = schema.filter(|of| !of.is_empty()).map(str::to_string);
+            found.push((kind, Made::Built { schema }));
+            continue;
+        }
+        found.push((kind, Made::Named(last.to_string())));
     }
-    Some(found)
+    found
 }
 
 /// What stands after `create`, when a query may ask for it.
-fn made(after: &str) -> Option<(&str, &str)> {
+fn kind_after(after: &str) -> Option<(&str, &str)> {
     let mut rest = after;
     loop {
         let (word, after) = next_word(rest)?;
@@ -209,21 +236,18 @@ mod tests {
             "execute 'alter publication supabase_realtime add table orders'",
             "update orders set total = 1",
         ] {
-            assert_eq!(hides(code), Hides::Nothing, "{code}");
+            assert_eq!(hides(code), [], "{code}");
         }
     }
 
     #[test]
     fn a_built_rule_hides_rules_only() {
         let rename = "execute format('alter table %I.%I rename constraint %I to %I', s, t, a, b)";
-        assert_eq!(
-            (hides(rename), hidden_rules(rename)),
-            (Hides::Nothing, None)
-        );
+        assert_eq!((hides(rename), hidden_rules(rename)), (Vec::new(), None));
         let index = "execute format('alter index %I.%I rename to %I', s, a, b)";
-        assert_eq!(hides(index), Hides::Nothing);
+        assert_eq!(hides(index), []);
         let any = "execute format('alter table %I add constraint %I unique (%I)', t, n, c)";
-        assert_eq!(hides(any), Hides::Nothing);
+        assert_eq!(hides(any), []);
         assert_eq!(hidden_rules(any), Some(Hides::Rules(Vec::new())));
         let one = "execute format('alter table %I alter column team_id set not null', t)";
         let Some(Hides::Rules(names)) = hidden_rules(one) else {
@@ -237,21 +261,32 @@ mod tests {
         for code in [
             "execute format('alter table %I add %I uuid', t, c)",
             "execute format('alter table orders add column if not exists %I uuid', c)",
+            "execute format('alter table orders rename note to %I', c)",
+        ] {
+            assert_eq!(hides(code), [Hides::Everything], "{code}");
+        }
+    }
+
+    #[test]
+    fn a_table_that_is_built_hides_no_column() {
+        for code in [
             "execute 'create table ' || name || ' (id int)'",
             "execute 'create table orders_' || year || ' (id int)'",
             "execute format('create table %I.orders_%s (id int)', s, y)",
-            "execute format('alter table orders rename note to %I', c)",
-            "execute format('create function one() returns int as $f$ select %s $f$', n); \
-             execute format('create view %I as select 1', v)",
         ] {
-            assert_eq!(hides(code), Hides::Everything, "{code}");
+            assert_eq!(hides(code), [Hides::TablesAndFunctions], "{code}");
         }
+        let in_one = "-- create table more (id int)
+            execute format('create table jobs.%I (like %s)', t, p);
+            execute format('create function one() returns int as $f$ select %s $f$', n);";
+        let one = Hides::Functions(vec!["one".to_string()]);
+        assert_eq!(hides(in_one), [one, Hides::InSchema("jobs".to_string())]);
     }
 
     #[test]
     fn a_name_that_is_written_out_hides_itself() {
         let found = hides("begin alter table orders add column Note text; end");
-        let Hides::Names(names) = found else {
+        let [Hides::Names(names)] = found.as_slice() else {
             panic!("{found:?}");
         };
         assert!(names.contains(&"note".to_string()));
@@ -261,14 +296,15 @@ mod tests {
     #[test]
     fn a_name_that_is_written_out_in_a_built_text_hides_itself_only() {
         let column = "execute format('alter table %I add column if not exists tenant_id uuid', t)";
-        let Hides::Names(names) = hides(column) else {
-            panic!("{:?}", hides(column));
+        let found = hides(column);
+        let [Hides::Names(names)] = found.as_slice() else {
+            panic!("{found:?}");
         };
         assert!(names.contains(&"tenant_id".to_string()));
         assert!(!names.contains(&"note".to_string()));
         let function = "execute format('create or replace function \"jobs\".next_no(kind text) \
              returns int as $f$ select %s $f$', columns)";
         let expected = Hides::Functions(vec!["next_no".to_string()]);
-        assert_eq!(hides(function), expected);
+        assert_eq!(hides(function), [expected]);
     }
 }

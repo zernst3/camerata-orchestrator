@@ -225,8 +225,8 @@ fn what_may_be_there_is_not_called_missing() {
 }
 
 #[test]
-fn views_and_columns_from_a_function_are_not_compared() {
-    let more = "create view open_orders as select id from orders;
+fn a_view_with_an_unknown_column_and_a_function_are_not_compared() {
+    let more = "create view open_orders as select id, 1 + 1 from orders;
         create function label(orders) returns text language sql as $$ select 'a' $$;";
     let found = compared(
         &[SHOP, more],
@@ -244,10 +244,10 @@ fn a_schema_that_no_file_fills_and_a_name_of_another_one() {
             SHOP,
             "create schema shop; create table shop.stock (id int);",
         ],
-        "supabase.schema('auth').from('users').select('id'); supabase.from('stock').select('id');",
+        "supabase.schema('auth').from('keys').select('id'); supabase.from('stock').select('id');",
     );
     assert_eq!(differences(&found), Vec::<String>::new());
-    assert!(reason(&found, "auth.users").contains("schema auth"));
+    assert!(reason(&found, "auth.keys").contains("schema auth"));
     assert!(reason(&found, "stock").contains("shop.stock"));
 }
 
@@ -417,4 +417,51 @@ fn an_argument_that_a_condition_gives_may_belong_to_another_overload() {
         "supabase.rpc('two', c ? { a: 1 } : { b: 2 }); supabase.rpc('two', c ? { a: 1 } : { d: 2 });",
     );
     assert_eq!(differences(&found), ["argument two.d (never made)"]);
+}
+
+#[test]
+fn a_view_is_compared_like_a_table() {
+    let view = "create view open_orders as select o.*, count(*) as lines from orders o;";
+    let of = |code: &str| compared(&[SHOP, view], code);
+    let right = of("supabase.from('open_orders').select('id, lines');");
+    assert_eq!(differences(&right), Vec::<String>::new());
+    assert!(right.not_compared.is_empty());
+    let wrong = of("supabase.from('open_orders').select('id, lines_count');");
+    assert_eq!(
+        differences(&wrong),
+        ["column open_orders.lines_count (never made)"]
+    );
+    // Which rows it is joined to is not shown by a view, and no write of it is called short.
+    let joined = of("supabase.from('open_orders').select('id, orders(id)');");
+    assert_eq!(differences(&joined), Vec::<String>::new());
+    let written = of("supabase.from('open_orders').insert({ id: 1 });");
+    assert_eq!(differences(&written), Vec::<String>::new());
+}
+
+#[test]
+fn a_view_that_two_files_make_may_have_the_columns_of_either() {
+    let made = "create view open_orders as select id from orders;";
+    let of = |last: &str| {
+        let code = "supabase.from('open_orders').select('id, note');";
+        differences(&compared(&[SHOP, made, last], code))
+    };
+    assert_eq!(of("select 1;"), ["column open_orders.note (never made)"]);
+    let again = "create or replace view open_orders as select id, 'a' as note from orders;";
+    assert_eq!(of(again), Vec::<String>::new());
+    let block = format!("do $$ begin if x then {again} end if; end $$;");
+    assert_eq!(of(&block), Vec::<String>::new());
+    let renamed = "alter view open_orders rename column id to note;";
+    assert_eq!(of(renamed), ["column open_orders.id (never made)"]);
+}
+
+#[test]
+fn a_view_in_the_place_of_a_table_is_the_view() {
+    let made = "create table old_orders (id int, gone int);
+        alter table old_orders rename to new_orders;
+        create view old_orders as select id from new_orders;";
+    let code = "supabase.from('old_orders').select('id, gone');";
+    // An old copy beside the migrations still makes the table.
+    let copy = [("db/dump.sql", "create table old_orders (id int, gone int);")];
+    let found = compared_with(&[made], code, &copy);
+    assert_eq!(differences(&found), ["column old_orders.gone (never made)"]);
 }

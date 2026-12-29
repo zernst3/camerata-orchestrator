@@ -15,8 +15,6 @@ use super::{reasons, Pass};
 const MOSTLY_ELSEWHERE: &str =
     "no folder of migrations makes most of the tables of this model, so \
                                 nothing says what the database really has";
-const MAY_BE_SET: &str =
-    "a statement that may not have run makes the column required, and nothing shows whether it did";
 
 /// The columns of one table of a model, with every claim on it.
 type Claims<'a> = BTreeMap<&'a Name, Vec<&'a Claim>>;
@@ -33,7 +31,7 @@ pub(super) fn add(to: &mut Comparison, repos: &BTreeMap<String, RepoDatabase>) {
     to.models = compare(&mut pass, &repos);
     to.differences.extend(pass.differences);
     to.not_compared.extend(pass.not_compared);
-    to.not_compared.sort();
+    to.not_compared = super::each_once(std::mem::take(&mut to.not_compared));
     to.in_types_only.extend(pass.in_types_only);
 }
 
@@ -192,7 +190,7 @@ fn column<'a>(
         return None;
     }
     if rule == Rule::Required && there.may_be_required {
-        return Some(MAY_BE_SET.to_string());
+        return Some(reasons::MAY_BE_REQUIRED.to_string());
     }
     if let Some(why) = &table.not_whole {
         return Some(format!("not all of {} is read: {why}", claim.table));

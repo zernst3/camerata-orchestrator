@@ -7,9 +7,11 @@
 mod address;
 mod callers;
 mod chain;
+mod checked;
 mod client;
 mod clients;
 mod column;
+mod filter;
 mod origin;
 mod other_places;
 mod prepared;
@@ -38,6 +40,7 @@ use self::other_places::{asks_in_text, Signs};
 use self::prepared::Prepared;
 use self::query::Reading;
 use super::Reader;
+use crate::client_server::syntax::module::is_class;
 use crate::client_server::syntax::module::{Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program};
@@ -58,7 +61,6 @@ mod reasons {
     pub(super) const TAKEN_OUT: &str =
         "the method is taken away from its client, and such a call is not read";
     pub(super) const LISTENER: &str = "a listener on the changes of a table is not compared";
-    pub(super) const ADDRESS: &str = "a request to the address of the database is not read";
     pub(super) const OF_A_FUNCTION: &str =
         "the columns of what a function gives back are not compared";
     pub(super) const MIXED: &str =
@@ -76,7 +78,6 @@ impl Reader for SupabaseJs {
         let (program, unread) = Program::read(&prepared.files, |path| !skipped(path));
         let signs = Signs::read(&program, files);
         if signs.any {
-            other_places::other_packages(&program, &mut found);
             // A file that asks for nothing has nothing to lose. What a query elsewhere takes from
             // it is said there.
             let lost = |path: &String, text: &str| Some((*unread.get(path)?, asks_in_text(text)));
@@ -84,6 +85,10 @@ impl Reader for SupabaseJs {
                 let Some((reason, true)) = lost(path, text) else {
                     continue;
                 };
+                // Damage far from every query takes none away.
+                if other_places::has_every_ask(&program, path, text) {
+                    continue;
+                }
                 found.queries_not_read.push(whole_file(path, reason));
             }
             other_places::by_text(files, &prepared, &mut found);
@@ -323,14 +328,42 @@ impl<'s> Asking<'_, 's> {
         let object = self.here(object);
         let goes_on = || other_places::starts_like_one(self.program, self.here(call));
         if method == "rpc" {
-            return self.signs.any && !other_places::is_of_another_builder(self.program, object);
+            // `this.rpc("fs.read", ...)` calls something else: no function has such a name.
+            let written = self.module.tree.text(first);
+            let is_no_name =
+                self.module.tree.is(first, "string") && written.contains(['.', '/', ':']);
+            return self.signs.any
+                && !is_no_name
+                && !self.is_own_object(object)
+                && !other_places::is_of_another_builder(self.program, object);
         }
         // In a repository that says nothing of Supabase the client may come from a package of the
         // company.
         let may_be = self.signs.any
             || (self.module.tree.is(first, "string")
                 && other_places::is_of_a_package(self.program, object));
-        may_be && goes_on() && !other_places::is_of_another_builder(self.program, object)
+        may_be
+            && goes_on()
+            && !self.is_own_object(object)
+            && !other_places::is_of_another_builder(self.program, object)
+    }
+
+    /// `this.rpc(...)` in a class of the app, which is no client.
+    fn is_own_object(&self, object: At) -> bool {
+        let tree = &self.module.tree;
+        let node = self.module.bare(object.node);
+        let mut at = node;
+        tree.is(node, "this")
+            && loop {
+                if is_class(tree.kind(at)) {
+                    break !tree.children(at).any(|c| tree.is(c, "class_heritage"));
+                }
+                let parent = tree.parent(at);
+                if parent == at {
+                    break false;
+                }
+                at = parent;
+            }
     }
 
     /// `supabase.storage.from("avatars")` names a bucket for files.
@@ -466,7 +499,22 @@ impl<'s> Asking<'_, 's> {
                     reading.filter(None, None);
                 }
             }
-            ("or", Some(_)) => reading.filter(None, None),
+            ("or", Some(at)) => {
+                let options = link.arguments.get(1).copied();
+                let of = |key| options.map_or(Found::No, |at| self.option(at, key));
+                let of = match (of("referencedTable"), of("foreignTable")) {
+                    (Found::No, Found::No) => None,
+                    (Found::Text(table), _) | (Found::No, Found::Text(table)) => Some(table),
+                    _ => {
+                        reading.filter(None, None);
+                        return varies;
+                    }
+                };
+                let texts = Texts::new(self.program).read(at);
+                varies |= texts.len() > 1;
+                let names = texts.iter().flat_map(|text| filter::columns(text));
+                names.for_each(|name| reading.filter(name, of.clone()));
+            }
             ("order", Some(at)) => {
                 let options = link.arguments.get(1).copied();
                 let of = |key| options.map_or(Found::No, |at| self.option(at, key));

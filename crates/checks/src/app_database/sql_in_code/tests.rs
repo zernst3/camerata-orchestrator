@@ -131,3 +131,15 @@ fn rows_that_another_text_of_the_file_names_are_no_table() {
         ["views: at id |  ?", "coupons: id |  ?", "orders: id | "]
     );
 }
+
+#[test]
+fn rows_that_a_piece_of_a_text_names_are_no_table() {
+    let code = "const recent = `latest as (select id from orders)`;
+      const { rows } = await pool.query(`with ${recent} select l.id from latest l`);";
+    let code = format!("import {{ Pool }} from 'pg';\nconst pool = new Pool();\n{code}");
+    let found = asked(&[("src/a.ts", &code)]);
+    assert!(
+        !found.iter().any(|one| one.starts_with("latest")),
+        "{found:?}"
+    );
+}

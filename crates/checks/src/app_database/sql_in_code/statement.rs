@@ -156,6 +156,16 @@ pub(super) fn read(text: &str, rows: &BTreeSet<String>, is_part: bool) -> Vec<As
         .collect()
 }
 
+/// Whether the name of a table is put in while the code runs: `select id from ${table}`.
+pub(super) fn has_open_table(text: &str) -> bool {
+    let text = without_comments(text);
+    let all = tokens(&text);
+    all.windows(2).any(|two| {
+        let before = matches!(word(two.first()), Some("from" | "join" | "into" | "update"));
+        before && name(two.get(1)).is_some_and(|name| name.starts_with(HOLE))
+    })
+}
+
 /// Whether the text is a statement on tables, and no sentence: "Select a plan from the list".
 pub(super) fn is_statement(text: &str) -> bool {
     let text = without_comments(text);
@@ -313,8 +323,14 @@ impl<'t> Statement<'t> {
             while matches!(word(self.at(at)), Some("not" | "materialized")) {
                 at += 1;
             }
+            // A piece of the text may begin with the name: `filtered as (select`.
+            let is_query = matches!(
+                word(self.at(at + 1)),
+                Some("select" | "with" | "values" | "insert" | "update" | "delete")
+            );
             let is_first = matches!(word(self.before(i)), Some("with" | "recursive"))
-                || is_sign(self.before(i), ',');
+                || is_sign(self.before(i), ',')
+                || is_query;
             if let (true, true, Some(name)) =
                 (is_first, is_sign(self.at(at), '('), name(self.at(i)))
             {

@@ -56,6 +56,18 @@ pub struct RepoDatabase {
     /// The code that may ask the database for something and was not read.
     #[serde(default)]
     pub queries_not_read: Vec<NotRead>,
+    /// What asks a database for something in a way that no reader reads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_covered: Vec<NotCovered>,
+}
+
+/// One way to ask a database that is not read, with how many places use it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct NotCovered {
+    /// In words that go on with "are not read": `queries in another language`.
+    pub what: String,
+    pub places: usize,
+    pub first: Place,
 }
 
 impl Default for RepoDatabase {
@@ -68,6 +80,7 @@ impl Default for RepoDatabase {
             may_be_left_out: Vec::new(),
             claims: Vec::new(),
             queries_not_read: Vec::new(),
+            not_covered: Vec::new(),
         }
     }
 }
@@ -81,6 +94,25 @@ impl RepoDatabase {
         self.may_be_left_out.extend(other.may_be_left_out);
         self.claims.extend(other.claims);
         self.queries_not_read.extend(other.queries_not_read);
+        for one in other.not_covered {
+            self.add_not_covered(one);
+        }
+    }
+
+    /// One more place that asks a database in a way that is not read.
+    pub fn leave_out(&mut self, what: &str, first: &Place) {
+        self.add_not_covered(NotCovered {
+            what: what.to_string(),
+            places: 1,
+            first: first.clone(),
+        });
+    }
+
+    fn add_not_covered(&mut self, one: NotCovered) {
+        match self.not_covered.iter_mut().find(|n| n.what == one.what) {
+            Some(known) => known.places += one.places,
+            None => self.not_covered.push(one),
+        }
     }
 }
 
@@ -151,6 +183,10 @@ pub enum SqlGoes {
     ToTheDatabase,
     /// The code does not show it, so a table that is missing may be one of another store.
     NotShown,
+    /// To a table that the code itself makes. The schema files need not have it.
+    ToItsOwnTable,
+    /// A piece of a statement, on rows that another piece gives their name (`with picked as (...)`).
+    ToRowsOfAStatement,
 }
 
 /// What a query does with the rows of a table, or that it calls a function.
@@ -268,12 +304,14 @@ pub struct ForeignKey {
     pub to: Name,
 }
 
-/// A view. Its columns are not read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct View {
     pub name: Name,
     #[serde(flatten)]
     pub place: Place,
+    /// Its columns, as the table that a query takes it for. `None`: not all of them were read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<Table>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +404,8 @@ pub enum Hides {
     Rules(Vec<String>),
     /// Any table, view or function, and no column of a table that is listed.
     TablesAndFunctions,
+    /// The same, in this schema alone.
+    InSchema(String),
     Everything,
 }
 

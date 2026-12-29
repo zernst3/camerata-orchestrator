@@ -5,6 +5,8 @@ use crate::app_database::{read, readers, Reader};
 
 mod another_client;
 mod correct_apps;
+mod filters;
+mod given;
 mod joins;
 mod little_hidden;
 mod loaded_later;

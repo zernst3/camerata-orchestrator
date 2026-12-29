@@ -135,7 +135,7 @@ fn first_name(module: &Module<'_>, node: NodeId) -> Option<NodeId> {
     None
 }
 
-fn of_package(specifier: &str) -> Goes {
+pub(super) fn of_package(specifier: &str) -> Goes {
     let name = bare(specifier);
     // `node:sqlite` has its registry in its name.
     let is_in = |list: &[&str]| list.contains(&name) || list.contains(&specifier);

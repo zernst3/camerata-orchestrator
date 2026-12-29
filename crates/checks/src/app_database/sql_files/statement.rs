@@ -28,6 +28,12 @@ pub(super) enum Change {
     /// Tables or views.
     Drop(Vec<Name>),
     MakeView(Name),
+    /// A column of the view has another name now.
+    RenameInView {
+        view: Name,
+        from: String,
+        to: String,
+    },
     MakeFunction(NewFunction),
     /// Each with its types, `None` for every overload.
     DropFunctions {
@@ -47,7 +53,10 @@ pub(super) enum Change {
         to: Name,
     },
     DropSchemas(Vec<String>),
-    Extension(String),
+    Extension {
+        name: String,
+        schema: Option<String>,
+    },
     /// Names without a schema stand in this one from here on.
     SearchPath(String),
     /// Functions the statement runs, which may change tables themselves.
@@ -246,7 +255,10 @@ impl Statement<'_> {
         }
         if at.take(&["extension"]) {
             at.take(&["if", "not", "exists"]);
-            return Some(Change::Extension(at.name()?));
+            let name = at.name()?;
+            at.take(&["with"]);
+            let schema = at.take(&["schema"]).then(|| at.name()).flatten();
+            return Some(Change::Extension { name, schema });
         }
         if at.take(&["event", "trigger"]) {
             let mut runs = at;
@@ -449,9 +461,20 @@ impl Statement<'_> {
         if at.take(&["view"]) {
             at.take(&["if", "exists"]);
             let from = at.qualified(self.schema)?;
-            return Some(
-                moved(&from, at).map_or(Change::Nothing, |to| Change::Rename { from, to }),
-            );
+            if let Some(to) = moved(&from, at) {
+                return Some(Change::Rename { from, to });
+            }
+            if !at.take(&["rename"]) {
+                return Some(Change::Nothing);
+            }
+            at.take(&["column"]);
+            let old = at.name()?;
+            let to = at.take(&["to"]).then(|| at.name()).flatten()?;
+            return Some(Change::RenameInView {
+                view: from,
+                from: old,
+                to,
+            });
         }
         if at.take_one_of(&["function", "procedure", "routine"]) {
             let (from, list) = self.function(&mut at)?;
@@ -646,7 +669,11 @@ impl Statement<'_> {
             return search_path(self.text);
         }
         // `select ... into copies from orders` makes a table.
-        let has_into = !in_block && all.iter().any(|s| is_word(s, "into"));
+        // `:into` is a parameter.
+        let is_into = |s: &Spanned| {
+            is_word(s, "into") && !self.text[..s.span.start].ends_with([':', '@', '$'])
+        };
+        let has_into = !in_block && all.iter().any(is_into);
         if has_into && !all.iter().any(|s| is_word(s, "insert")) {
             return Change::Unread(None);
         }

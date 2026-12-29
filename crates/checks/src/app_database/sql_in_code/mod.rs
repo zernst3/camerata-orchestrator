@@ -4,6 +4,7 @@
 //! hole, and a name that touches one is not compared.
 
 mod origin;
+mod own_tables;
 mod statement;
 
 use std::collections::{BTreeSet, HashSet};
@@ -11,7 +12,9 @@ use std::collections::{BTreeSet, HashSet};
 use camerata_api_types::app_database::{Asks, Fields, Place, Query, RepoDatabase, Shown, SqlGoes};
 
 use self::origin::Goes;
+use self::own_tables::Own;
 use self::statement::HOLE;
+use super::compare::reasons::PUT_TOGETHER;
 use super::tag_types::without_tag_types;
 use super::Reader;
 use crate::client_server::syntax::module::Module;
@@ -50,6 +53,18 @@ const RUNS: &[&str] = &[
     "unsafe",
 ];
 
+/// Those of them that take nothing but SQL.
+const ONLY_SQL: &[&str] = &[
+    "$executeRawUnsafe",
+    "$queryRawUnsafe",
+    "queryArray",
+    "queryObject",
+    "query",
+    "execute",
+    "raw",
+    "unsafe",
+];
+
 /// The last name of a tag before a text of SQL.
 const TAGS: &[&str] = &[
     "$executeRaw",
@@ -82,10 +97,9 @@ impl Reader for SqlInCode {
             return found;
         }
         // The files that make a client show where a query goes.
-        let packages: Vec<&str> = [origin::DRIVERS, origin::OTHER_STORES].concat();
         let shows: HashSet<&str> = files
             .iter()
-            .filter(|(path, text)| is_ecma(path) && !skipped(path) && names_one(text, &packages))
+            .filter(|(path, text)| is_ecma(path) && !skipped(path) && may_make_a_client(text))
             .map(|(path, _)| path.as_str())
             .collect();
         let is_wanted = |path: &str| shows.contains(path) || candidates.contains(path);
@@ -99,34 +113,63 @@ impl Reader for SqlInCode {
             })
             .collect();
         let (program, _) = Program::read(&read, is_wanted);
+        let mut own = Own::default();
+        for (_, text) in files.iter().filter(|(p, _)| is_ecma(p) && !skipped(p)) {
+            own.add(text);
+        }
         for path in candidates {
-            of_file(&program, path, &mut found);
+            of_file(&program, path, &own, &mut found);
         }
         found
     }
 }
 
+/// Whether a text of the file begins like a statement, or the file gives something to a call that
+/// takes only SQL.
 fn may_hold(text: &str) -> bool {
-    let is = |word: &str| text.contains(word) || text.contains(&word.to_lowercase());
-    (is("SELECT") && is("FROM"))
-        || is("INSERT INTO")
-        || (is("UPDATE") && is("SET"))
-        || is("DELETE FROM")
+    const STATEMENTS: [&str; 5] = ["select", "insert", "update", "delete", "with"];
+    let begins = |(at, _): (usize, char)| {
+        let start = text[at + 1..].trim_start_matches(|c: char| c.is_whitespace() || c == '(');
+        STATEMENTS.iter().any(|word| {
+            let is_it = start.get(..word.len());
+            is_it.is_some_and(|w| w.eq_ignore_ascii_case(word))
+                && start[word.len()..].starts_with(|c: char| c.is_whitespace() || c == '\\')
+        })
+    };
+    let calls = |name: &&str| {
+        let mut all = text.match_indices(*name);
+        all.any(|(at, _)| {
+            text[..at].ends_with(['.', '$']) && text[at + name.len()..].starts_with(['(', '`', '<'])
+        })
+    };
+    ONLY_SQL.iter().any(calls)
+        || text
+            .char_indices()
+            .filter(|(_, c)| matches!(c, '`' | '"' | '\''))
+            .any(begins)
 }
 
-/// Whether the file loads one of the packages.
-fn names_one(text: &str, packages: &[&str]) -> bool {
-    packages.iter().any(|package| {
-        text.match_indices(package).any(|(at, _)| {
-            let before = text[..at].chars().next_back();
-            let after = text[at + package.len()..].chars().next();
-            matches!(before, Some('"' | '\'' | ':'))
-                && matches!(after, Some('"' | '\'' | '/' | '@'))
-        })
+/// Whether the file loads a package that sends SQL. One that only builds queries, like `eq` of
+/// `drizzle-orm`, makes no client.
+fn may_make_a_client(text: &str) -> bool {
+    let mut lines = text.lines();
+    lines.any(|line| {
+        let loads = ["import", "require", "from"]
+            .iter()
+            .any(|w| line.contains(w));
+        let mut parts = line.split(['"', '\'']).skip(1).step_by(2);
+        loads
+            && parts.any(|part| match origin::of_package(part) {
+                Goes::NotShown => false,
+                _ => !part.starts_with("drizzle-orm") || text.contains("drizzle("),
+            })
     })
 }
 
-fn of_file(program: &Program<'_>, path: &str, found: &mut RepoDatabase) {
+/// How the coverage line calls what is not read of SQL in the code.
+const ANOTHER_KIND: &str = "SQL queries to a store of another kind";
+
+fn of_file(program: &Program<'_>, path: &str, own: &Own, found: &mut RepoDatabase) {
     let Some(file) = program.file_at(path) else {
         return;
     };
@@ -136,7 +179,7 @@ fn of_file(program: &Program<'_>, path: &str, found: &mut RepoDatabase) {
     let tree = &module.tree;
     let texts = tree.subtree(tree.root());
     let texts = texts.filter(|n| tree.is(*n, "template_string"));
-    let with_rows = texts.filter(|n| tree.text(*n).to_ascii_lowercase().contains("with "));
+    let with_rows = texts.filter(|n| tree.text(*n).to_ascii_lowercase().contains(" as"));
     let rows: BTreeSet<String> = with_rows
         .filter_map(|node| text(program, At { file, node }, &mut MOST_PIECES.clone()))
         .flat_map(|text| statement::named_rows(&text))
@@ -159,7 +202,23 @@ fn of_file(program: &Program<'_>, path: &str, found: &mut RepoDatabase) {
                 .first()
                 .map(|n| with_text(module, *n)),
         };
-        let Some(given) = given.and_then(|node| shown(program, At { file, node })) else {
+        let here = |node| At { file, node };
+        let place = |at: At| Place {
+            path: program.path(at.file).to_string(),
+            line: lines(program, at).0,
+            end_line: lines(program, at).1,
+        };
+        let Some(given) = given.and_then(|node| shown(program, here(node))) else {
+            // `pool.query(text)`, where the text is a parameter. A tag in the brackets is read by
+            // itself.
+            let is_plain = given
+                .is_some_and(|node| matches!(tree.kind(node), "identifier" | "member_expression"));
+            let is_sql = is_plain
+                && last_name(module, callee).is_some_and(|name| ONLY_SQL.contains(&name))
+                && origin::goes(program, here(callee)) == Goes::ToTheDatabase;
+            if is_sql {
+                found.leave_out(PUT_TOGETHER, &place(here(*call)));
+            }
             continue;
         };
         let Some(written) = text(program, given, &mut MOST_PIECES.clone()) else {
@@ -169,22 +228,33 @@ fn of_file(program: &Program<'_>, path: &str, found: &mut RepoDatabase) {
             continue;
         }
         let goes = match origin::goes(program, At { file, node: callee }) {
-            Goes::Elsewhere => continue,
+            Goes::Elsewhere => {
+                found.leave_out(ANOTHER_KIND, &place(given));
+                continue;
+            }
             Goes::ToTheDatabase => SqlGoes::ToTheDatabase,
             Goes::NotShown => SqlGoes::NotShown,
         };
         let is_part = is_tag && is_inside_a_text(module, *call);
-        let place = Place {
-            path: program.path(given.file).to_string(),
-            line: lines(program, given).0,
-            end_line: lines(program, given).1,
-        };
+        let place = place(given);
         // A piece may stand in a statement that is put together far from it.
         let goes = match is_tag && !is_run(module, *call) {
             true => SqlGoes::NotShown,
             false => goes,
         };
+        if !is_part && statement::has_open_table(&written) {
+            found.leave_out(PUT_TOGETHER, &place);
+        }
         for asked in statement::read(&written, &rows, is_part) {
+            let table = &asked.table;
+            let is_a_piece = is_part || (is_tag && !is_run(module, *call));
+            let goes = if own.makes(Some(&table.schema), &table.name) {
+                SqlGoes::ToItsOwnTable
+            } else if is_a_piece && own.names_rows(&table.name) {
+                SqlGoes::ToRowsOfAStatement
+            } else {
+                goes
+            };
             let fields = |names: BTreeSet<String>| Fields {
                 names: names.into_iter().collect(),
                 all: true,
