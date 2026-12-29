@@ -160,7 +160,7 @@ impl<'t> Walk<'t> {
     }
 
     /// Where a name that may be imported on the way is defined.
-    fn definition(&self, at: usize, node: Node<'t>) -> Option<(usize, &'t str)> {
+    pub(super) fn definition(&self, at: usize, node: Node<'t>) -> Option<(usize, &'t str)> {
         let (mut at, mut name) = self.names_in(at, node)?;
         for _ in 0..MAX_HOPS {
             let file = &self.files[at];

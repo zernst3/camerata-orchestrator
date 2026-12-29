@@ -2,6 +2,7 @@
 //! its parameters.
 
 use super::callers::In;
+use super::models::Dump;
 use super::*;
 use crate::message_ends::fields::{
     Body, Fields, Given, Need, Path, Read as Reads, Shape, Taken, What, When,
@@ -57,11 +58,31 @@ impl<'t> Walk<'t> {
                     "int" | "float" | "len" => Shape::One(What::Number),
                     "bool" => Shape::One(What::Truth),
                     "list" | "sorted" => Shape::One(What::List),
-                    _ => self.given_back_by_call((at, node), left),
+                    _ => self.shape_of_object((at, node), by, left),
                 }
             }
             "identifier" => self.shape_of_name((at, node), by, left),
             _ => Shape::Unknown,
+        }
+    }
+
+    /// `Paid(order=1)`, `paid.model_dump()`, or what a function gives back.
+    fn shape_of_object(&self, (at, call): In<'t>, by: Option<In<'t>>, left: usize) -> Shape {
+        if let Some((object, dump)) = self.dumped((at, call)) {
+            return match (self.shape((at, object), by, left), dump) {
+                // What is left out can't be missed for certain.
+                (Shape::Fields(mut fields), Dump::Partly) => {
+                    fields.open = true;
+                    fields.all.clear();
+                    Shape::Fields(fields)
+                }
+                (shape @ Shape::Fields(_), Dump::Whole) => shape,
+                _ => Shape::Unknown,
+            };
+        }
+        match self.shape_of_model((at, call), by, left) {
+            Some(fields) => Shape::Fields(fields),
+            None => self.given_back_by_call((at, call), left),
         }
     }
 
@@ -160,7 +181,14 @@ impl<'t> Walk<'t> {
                 "attribute" => {
                     let key = up.child_by_field_name("attribute");
                     let key = key.map_or("", |k| file.text(k));
-                    if !matches!(key, "get" | "items" | "keys" | "values" | "copy") {
+                    let is_set =
+                        is_outer("assignment", "left") || is_outer("augmented_assignment", "left");
+                    if self.is_a_model(at, made) {
+                        // A class says itself which fields there are.
+                        if is_set {
+                            fields.all.insert(key.to_string(), Shape::Unknown);
+                        }
+                    } else if !matches!(key, "get" | "items" | "keys" | "values" | "copy") {
                         fields.open = true;
                     }
                 }
@@ -190,7 +218,6 @@ impl<'t> Walk<'t> {
                 _ => {}
             }
         }
-        let _ = made;
         fields
     }
 

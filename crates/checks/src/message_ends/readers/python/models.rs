@@ -1,0 +1,361 @@
+//! Messages that are objects of a class of the repository: `Paid(order=1).model_dump()` of a
+//! pydantic model, `asdict(Paid(1))` of a dataclass, `Paid(type="paid")` of a `TypedDict`.
+
+use super::callers::In;
+use super::*;
+use crate::message_ends::fields::{Fields, Shape, What};
+
+/// Classes of classes.
+const MAX_BASES: usize = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Pydantic,
+    Dataclass,
+    TypedDict,
+}
+
+struct Field<'t> {
+    name: &'t str,
+    /// The file of the class, and what stands behind the `:`.
+    kind: In<'t>,
+    default: Option<In<'t>>,
+}
+
+/// What a class says of its objects.
+struct Model<'t> {
+    kind: Kind,
+    fields: Vec<Field<'t>>,
+    /// Whether an object may be sent with other fields than these.
+    is_open: bool,
+}
+
+/// How the fields of an object are made a message: `None` when a call does nothing of the kind.
+pub(super) enum Dump {
+    /// All of them.
+    Whole,
+    /// Some may be left out: `model_dump(exclude_none=True)`.
+    Partly,
+}
+
+impl<'t> Walk<'t> {
+    /// The object in `paid.model_dump()`, `paid.json()`, `asdict(paid)`.
+    pub(super) fn dumped(&self, (at, call): In<'t>) -> Option<(Node<'t>, Dump)> {
+        let file = &self.files[at];
+        let function = call.child_by_field_name("function")?;
+        let arguments = Arguments::of(file, call);
+        let is_whole = !arguments.is_open
+            && arguments.named.iter().all(|(name, _)| {
+                matches!(
+                    *name,
+                    "mode" | "indent" | "round_trip" | "warnings" | "ensure_ascii"
+                )
+            });
+        let dump = if is_whole { Dump::Whole } else { Dump::Partly };
+        if function.kind() == "attribute" {
+            let method = file.text(function.child_by_field_name("attribute")?);
+            if matches!(method, "model_dump" | "model_dump_json" | "dict" | "json") {
+                return Some((function.child_by_field_name("object")?, dump));
+            }
+        }
+        let is_it = file.outside(function).is_some_and(|(module, name, _)| {
+            module == "dataclasses" && name == "asdict"
+                || module.starts_with("fastapi") && name == "jsonable_encoder"
+        });
+        let [object] = arguments.plain.as_slice() else {
+            return None;
+        };
+        is_it.then_some((*object, dump))
+    }
+
+    /// Whether a call makes an object of a class whose fields are shown.
+    pub(super) fn is_a_model(&self, at: usize, call: Node<'t>) -> bool {
+        self.model_made_by(at, call).is_some()
+    }
+
+    fn model_made_by(&self, at: usize, call: Node<'t>) -> Option<Model<'t>> {
+        (call.kind() == "call").then_some(())?;
+        let class = call.child_by_field_name("function")?;
+        matches!(class.kind(), "identifier" | "attribute").then_some(())?;
+        let class = self.class_named(at, class)?;
+        self.model(class, MAX_BASES)
+    }
+
+    /// The one class of the repository that an expression names.
+    fn class_named(&self, at: usize, node: Node<'t>) -> Option<In<'t>> {
+        let (file, name) = self.definition(at, node)?;
+        let of = &self.files[file];
+        let mut classes = of.names.get(name)?.iter().filter_map(|n| {
+            let class = of.up(*n)?;
+            let is_it =
+                class.kind() == "class_definition" && class.child_by_field_name("name") == Some(*n);
+            is_it.then_some(class)
+        });
+        match (classes.next(), classes.next()) {
+            (Some(class), None) => Some((file, class)),
+            _ => None,
+        }
+    }
+
+    fn model(&self, (at, class): In<'t>, left: usize) -> Option<Model<'t>> {
+        let left = left.checked_sub(1)?;
+        let file = &self.files[at];
+        let mut model: Option<Model<'t>> = None;
+        let mut is_open = false;
+        let whole = file
+            .up(class)
+            .filter(|up| up.kind() == "decorated_definition");
+        for decorator in whole.into_iter().flat_map(named_children) {
+            if decorator.kind() != "decorator" {
+                continue;
+            }
+            let named = named_children(decorator).first().copied()?;
+            let named = named.child_by_field_name("function").unwrap_or(named);
+            match file.outside(named) {
+                Some((module, "dataclass", _)) if module.ends_with("dataclasses") => {
+                    model = Some(Model {
+                        kind: Kind::Dataclass,
+                        fields: Vec::new(),
+                        is_open: false,
+                    });
+                }
+                _ => is_open = true,
+            }
+        }
+        let bases = class.child_by_field_name("superclasses");
+        for base in bases.map(named_children).unwrap_or_default() {
+            if matches!(base.kind(), "keyword_argument" | "comment") {
+                is_open |= !file.text(base).starts_with("total");
+                continue;
+            }
+            // `Frame(BaseModel, Generic[T])`
+            let named = base.child_by_field_name("value").unwrap_or(base);
+            let empty = |kind| Model {
+                kind,
+                fields: Vec::new(),
+                is_open: false,
+            };
+            let of = match file.outside(named) {
+                Some((module, "BaseModel", _)) if module.starts_with("pydantic") => {
+                    Some(empty(Kind::Pydantic))
+                }
+                Some((module, "TypedDict", _)) if module.starts_with("typing") => {
+                    Some(empty(Kind::TypedDict))
+                }
+                Some((module, "Generic" | "Protocol", _)) if module.starts_with("typing") => {
+                    continue
+                }
+                Some(("abc", "ABC", _)) => continue,
+                _ => {
+                    let of = self.class_named(at, named);
+                    of.and_then(|of| self.model(of, left))
+                }
+            };
+            match (of, &mut model) {
+                (None, _) => is_open = true,
+                (Some(of), Some(model)) => {
+                    model.is_open |= of.is_open;
+                    model.fields.splice(0..0, of.fields);
+                }
+                (Some(of), None) => model = Some(of),
+            }
+        }
+        let mut model = model?;
+        model.is_open |= is_open;
+        for part in class.child_by_field_name("body").map(named_children)? {
+            self.take_part(at, part, &mut model);
+        }
+        Some(model)
+    }
+
+    /// One line of the class.
+    fn take_part(&self, at: usize, part: Node<'t>, model: &mut Model<'t>) {
+        let file = &self.files[at];
+        match part.kind() {
+            "expression_statement" => {}
+            // `@computed_field`, `@model_serializer`; `@property` and `@validator` send nothing.
+            "decorated_definition" => {
+                let mut decorators = named_children(part).into_iter();
+                model.is_open |= decorators.any(|decorator| {
+                    let text = file.text(decorator);
+                    decorator.kind() == "decorator"
+                        && (text.contains("computed") || text.contains("serializ"))
+                });
+                return;
+            }
+            "function_definition" => {
+                let name = part
+                    .child_by_field_name("name")
+                    .map_or("", |n| file.text(n));
+                let is_changed = matches!(
+                    name,
+                    "model_dump" | "model_dump_json" | "dict" | "json" | "__iter__" | "__init__"
+                );
+                model.is_open |= is_changed;
+                return;
+            }
+            "comment" | "pass_statement" => return,
+            // `class Config:`
+            _ => {
+                let text = file.text(part);
+                model.is_open |= says_more(text);
+                return;
+            }
+        }
+        let children = named_children(part);
+        let Some(assignment) = children.first().filter(|n| n.kind() == "assignment") else {
+            return;
+        };
+        let Some(name) = assignment.child_by_field_name("left") else {
+            return;
+        };
+        let value = assignment.child_by_field_name("right");
+        let Some(kind) = assignment.child_by_field_name("type") else {
+            // `model_config = ConfigDict(extra="allow")`
+            model.is_open |= says_more(file.text(*assignment));
+            // `type = "paid"` gives a field of the class below another default.
+            let name = file.text(name);
+            let of = model.fields.iter_mut().find(|field| field.name == name);
+            if let Some(field) = of {
+                field.default = value.map(|value| (at, value));
+            }
+            return;
+        };
+        let (name, text) = (file.text(name), file.text(kind));
+        if name.starts_with('_') || text.contains("ClassVar") || text.contains("InitVar") {
+            return;
+        }
+        if name == "model_config" {
+            model.is_open |= says_more(file.text(*assignment));
+            return;
+        }
+        let says = file.text(*assignment);
+        // `order: int = Field(alias="orderId")`
+        if says.contains("alias") || says.contains("exclude") || says.contains("erializer") {
+            model.is_open = true;
+        }
+        let field = Field {
+            name,
+            kind: (at, kind),
+            default: value.map(|value| (at, self.default_in(at, value))),
+        };
+        match model.fields.iter_mut().find(|known| known.name == name) {
+            Some(known) => *known = field,
+            None => model.fields.push(field),
+        }
+    }
+
+    /// `"paid"` of `Field("paid")`, `Field(default="paid", description="...")`.
+    fn default_in(&self, at: usize, value: Node<'t>) -> Node<'t> {
+        let file = &self.files[at];
+        let called = value.child_by_field_name("function");
+        let is_field = called.is_some_and(|f| matches!(file.text(f), "Field" | "field"));
+        let inner = is_field.then(|| Arguments::of(file, value).get(0, "default"));
+        inner.flatten().unwrap_or(value)
+    }
+
+    /// The value that a field of the object gets, in `Paid(order=1)` or from its class.
+    /// `None` when the class has no such field.
+    pub(super) fn value_in_model(&self, (at, call): In<'t>, key: &str) -> Option<Option<In<'t>>> {
+        let model = self.model_made_by(at, call)?;
+        let given = Arguments::of(&self.files[at], call);
+        let index = model.fields.iter().position(|field| field.name == key);
+        let by_place = index.filter(|_| model.kind == Kind::Dataclass);
+        let own = by_place.and_then(|index| given.plain.get(index).copied());
+        let own = own.or_else(|| {
+            let mut named = given.named.iter();
+            named
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| *value)
+        });
+        if let Some(own) = own {
+            return Some(Some((at, own)));
+        }
+        if given.is_open || index.is_none() {
+            // `Paid(**row)` may give it.
+            return (given.is_open || model.is_open).then_some(None);
+        }
+        let default = model.fields[index?].default;
+        match (default, model.kind) {
+            (_, Kind::TypedDict) => None,
+            (default, _) => Some(default),
+        }
+    }
+
+    /// The fields of the object that a call makes.
+    pub(super) fn shape_of_model(
+        &self,
+        (at, call): In<'t>,
+        by: Option<In<'t>>,
+        left: usize,
+    ) -> Option<Fields> {
+        let model = self.model_made_by(at, call)?;
+        let given = Arguments::of(&self.files[at], call);
+        let mut fields = Fields {
+            open: model.is_open || given.is_open && model.kind == Kind::TypedDict,
+            ..Fields::default()
+        };
+        for (index, field) in model.fields.iter().enumerate() {
+            let by_place = given
+                .plain
+                .get(index)
+                .filter(|_| model.kind == Kind::Dataclass);
+            let named = given.named.iter().find(|(name, _)| *name == field.name);
+            let own = by_place.or(named.map(|(_, value)| value));
+            if own.is_none() && model.kind == Kind::TypedDict {
+                continue;
+            }
+            // Its class says what it is, whatever it is made of.
+            let shape = match (self.shape_of_kind(field.kind), own) {
+                (Shape::Unknown, Some(own)) => match self.shape((at, *own), by, left) {
+                    // A model may turn a dictionary into an object with more.
+                    Shape::Fields(fields) if model.kind != Kind::Pydantic => Shape::Fields(fields),
+                    Shape::Fields(_) => Shape::Unknown,
+                    shape => shape,
+                },
+                (shape, _) => shape,
+            };
+            fields.all.insert(field.name.to_string(), shape);
+        }
+        Some(fields)
+    }
+
+    fn shape_of_kind(&self, (at, kind): In<'t>) -> Shape {
+        match self.files[at].text(kind) {
+            "str" => Shape::One(What::Text),
+            "int" | "float" => Shape::One(What::Number),
+            "bool" => Shape::One(What::Truth),
+            text if text.starts_with("list[") || text.starts_with("List[") || text == "list" => {
+                Shape::One(What::List)
+            }
+            _ => Shape::Unknown,
+        }
+    }
+
+    /// Whether a field of the object that a name holds gets another value: `paid.type = kind()`.
+    pub(super) fn sets_a_field(&self, at: usize, name: Node<'t>, keys: &[&str]) -> bool {
+        let file = &self.files[at];
+        let of = file.text(name);
+        let scope = file.scopes.around(name, of);
+        file.names.get(of).into_iter().flatten().any(|place| {
+            let Some(up) = file.up(*place).filter(|up| up.kind() == "attribute") else {
+                return false;
+            };
+            let key = up
+                .child_by_field_name("attribute")
+                .map_or("", |k| file.text(k));
+            let is_set = file.up(up).is_some_and(|outer| {
+                matches!(outer.kind(), "assignment" | "augmented_assignment")
+                    && outer.child_by_field_name("left") == Some(up)
+            });
+            is_set && keys.contains(&key) && file.scopes.around(*place, of) == scope
+        })
+    }
+}
+
+/// Whether the settings of a class change what is sent.
+fn says_more(text: &str) -> bool {
+    ["alias", "allow", "erializ", "encoders"]
+        .iter()
+        .any(|word| text.contains(word))
+}

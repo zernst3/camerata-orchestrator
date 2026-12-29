@@ -69,13 +69,19 @@ pub(super) fn read(
     }
     // The files that call them, and those that hold their constants.
     let mut done = 0;
+    let has_models = trees.iter().any(|(_, text, _)| {
+        [".model_dump", "asdict(", ".dict("]
+            .iter()
+            .any(|word| text.contains(word))
+    });
     let mut signs: BTreeSet<String> = SENDS.iter().map(ToString::to_string).collect();
     for round in 0..MAX_ROUNDS {
         let mut calls: BTreeSet<String> = BTreeSet::new();
         let mut modules: Vec<String> = Vec::new();
         for (path, text, tree) in &trees[done..] {
             around_a_send(tree, text, &signs, &mut calls);
-            if round == 0 {
+            // The class of a message may stand beside the function that makes it.
+            if round == 0 || has_models {
                 modules.extend(imported_by(path, text, tree));
             }
         }
@@ -472,6 +478,27 @@ impl<'t> Walk<'t> {
             "call" => {
                 let called = node.child_by_field_name("function");
                 let name = called.map_or("", |f| last_key(file.text(f)));
+                if let Some((object, _)) = self.dumped((at, node)) {
+                    let from = found.len();
+                    self.messages((at, object), by, left, found);
+                    // Another place may have made it, and its fields are looked for there.
+                    let is_here = found.len() == from + 1;
+                    for message in found[from..].iter_mut().filter(|_| is_here) {
+                        let is_same = message.by.map(|(at, by)| (at, by.start_byte()))
+                            == by.map(|(at, by)| (at, by.start_byte()));
+                        if message.object.is_some() && is_same {
+                            message.whole = (at, node);
+                        }
+                    }
+                    return;
+                }
+                if self.is_a_model(at, node) {
+                    return found.push(Message {
+                        object: Some((at, node)),
+                        whole: (at, node),
+                        by,
+                    });
+                }
                 let first = Arguments::of(file, node).plain.first().copied();
                 match (name, first) {
                     ("dict", None) => found.push(Message {
@@ -499,7 +526,19 @@ impl<'t> Walk<'t> {
                         let from = found.len();
                         self.messages((at, value), by, left, found);
                         // `message["at"] = now()` comes after it.
-                        let is_it = value.kind() == "dictionary" && is_one;
+                        let is_made = value.kind() == "dictionary"
+                            || self.is_a_model(at, value)
+                            || self.dumped((at, value)).is_some();
+                        let is_it = is_made && is_one;
+                        if self.sets_a_field(at, node, KEYS) {
+                            found.truncate(from);
+                            found.push(Message {
+                                object: None,
+                                whole: (at, node),
+                                by,
+                            });
+                            continue;
+                        }
                         for message in found[from..].iter_mut().filter(|_| is_it) {
                             message.whole = (at, node);
                         }
@@ -559,6 +598,15 @@ impl<'t> Walk<'t> {
     ) -> Vec<(Option<&'static str>, Pattern, Option<In<'t>>)> {
         let mut found = Vec::new();
         for key in KEYS {
+            if let Some(value) = self.value_in_model((at, object), key) {
+                let names = match value {
+                    Some((at, value)) => self.names_of(at, value),
+                    None => vec![(Pattern::open(), None)],
+                };
+                let names = names.into_iter();
+                found.extend(names.map(|(name, by)| (Some(*key), name, by)));
+                continue;
+            }
             let file = &self.files[at];
             let value = match object.kind() {
                 "dictionary" => named_children(object).into_iter().find_map(|pair| {

@@ -8,6 +8,7 @@ mod by_type;
 mod callers;
 mod fields;
 mod kinds;
+mod models;
 mod names;
 mod scopes;
 pub(in crate::message_ends) mod tasks;
