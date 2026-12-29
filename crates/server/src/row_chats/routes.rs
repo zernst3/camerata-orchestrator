@@ -11,7 +11,7 @@ use camerata_api_types::row_chat::{
 };
 use serde::Deserialize;
 
-use super::places::{chat_row, finding_of, place, place_of, Latest};
+use super::places::{chat_row, finding_of, other_place_than, place, place_of, Latest};
 use super::{NewQuestion, RowChatError};
 use crate::AppState;
 
@@ -157,13 +157,18 @@ pub(crate) async fn ask_route(
     let Some(latest) = Latest::of(&state, &id) else {
         return refusal(StatusCode::CONFLICT, "no_such_row", GONE_ROW);
     };
+    let mut line_before = None;
     let on = match &req.chat {
         None => latest.row(&req.key),
         Some(chat) => match state.row_chats.list(&id) {
             Err(e) => return e.into_response(),
             Ok((chats, _)) => match chats.iter().find(|c| c.id == *chat) {
                 None => return RowChatError::NoSuchChat.into_response(),
-                Some(c) => finding_of(&state, &id, &latest, c),
+                Some(c) => {
+                    let found = finding_of(&state, &id, &latest, c);
+                    line_before = found.and_then(|f| other_place_than(&state, &id, &latest, c, f));
+                    found
+                }
             },
         },
     };
@@ -179,6 +184,7 @@ pub(crate) async fn ask_route(
             row: row.clone(),
             question: &req.question,
             inspection: &latest.id,
+            line_before,
             now: &chrono::Utc::now().to_rfc3339(),
         },
     );
@@ -189,6 +195,7 @@ pub(crate) async fn ask_route(
             exchange,
             row,
             inspection: latest.id,
+            line_before,
         })
         .into_response(),
     }

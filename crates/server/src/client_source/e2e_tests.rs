@@ -316,6 +316,7 @@ async fn purge_completeness_no_client_file_remains_in_any_known_location() {
         },
         question: "Is it reachable?",
         inspection: &entry.id,
+        line_before: None,
         now: "2026-12-01T10:00:00Z",
     };
     let (chat, exchange) = fx.state.row_chats.ask(&fx.project_id, asked).unwrap();

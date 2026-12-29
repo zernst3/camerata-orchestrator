@@ -28,6 +28,7 @@ fn opened(key: &str, asked: &[(&str, Option<&str>)]) -> OpenedRowChat {
         question: format!("question {i} on {key}"),
         asked_at: String::new(),
         inspection: inspection.to_string(),
+        line_before: None,
         answer: answer.map(|text| RowAnswer {
             text: text.to_string(),
             ..RowAnswer::default()
@@ -220,7 +221,7 @@ fn a_saved_conversation_can_be_opened_beside_one_that_could_not_be_saved() {
     let ask = desk.asking(fresh, "And now?", None).expect("asked");
     let asked = desk.asked_mut(fresh, ask).expect("held");
     (asked.waiting, asked.problem) = (false, Some("The disk is full.".to_string()));
-    desk.is_not_kept(fresh);
+    desk.is_not_kept(fresh, ask);
 
     let named = desk.take_in_named("p", "a", has_one());
     desk.show(Some(named), String::new());
@@ -241,7 +242,7 @@ fn an_unsaved_conversation_says_which_of_several_equal_lines_it_was_about() {
     let mut desk = Desk::default();
     let no = desk.take_in("p", "a", stands(10, 2));
     let ask = desk.asking(no, "Is it reachable?", None).expect("asked");
-    desk.is_not_kept(no);
+    desk.is_not_kept(no, ask);
     let asked = desk.asked_mut(no, ask).expect("held");
     (asked.waiting, asked.problem) = (false, Some("The disk is full.".to_string()));
     let mut said = |opened| {
@@ -251,9 +252,70 @@ fn an_unsaved_conversation_says_which_of_several_equal_lines_it_was_about() {
     assert_eq!(said(stands(10, 2)), None);
     assert_eq!(said(stands(50, 2)), Some(10));
     assert_eq!(said(stands(40, 1)), Some(10), "it stood in two places");
-    // Asked again there, it is about that one.
-    desk.is_not_kept(no);
-    assert_eq!(desk.talk(no).expect("held").place.other_place_than, None);
+    // Asked again there, it is about that one, and the first question is still about line 10.
+    let ask = desk.asking(no, "And this one?", None).expect("asked");
+    desk.is_not_kept(no, ask);
+    let talk = desk.talk(no).expect("held");
+    assert_eq!(talk.place.other_place_than, None);
+    let lines: Vec<_> = talk.asked.iter().map(|a| a.line_before).collect();
+    assert_eq!(lines, [None, Some(10)]);
+}
+
+#[test]
+fn the_model_is_told_which_line_the_earlier_answers_were_about() {
+    let mut desk = Desk::default();
+    let mut opened = opened("a", &[("insp-0", Some("yes")), ("insp-0", None)]);
+    let chat = opened.chat.as_mut().expect("a chat");
+    let answer = chat.exchanges[0].answer.as_mut().expect("answered");
+    answer.summary = Some("short".to_string());
+    let a = desk.take_in("p", "a", opened);
+    let ask = desk.asking(a, "And this one?", None).expect("asked");
+    let kept = AskedRowChat {
+        chat: ChatId("chat-a".to_string()),
+        exchange: ExchangeId("new".to_string()),
+        row: row("a"),
+        inspection: "insp-1".to_string(),
+        line_before: Some(10),
+    };
+    desk.is_kept(a, ask, &kept);
+    let talk = desk.talk(a).expect("held");
+    let history = talk.history();
+    let summary = history[1].summary.as_deref().expect("a summary");
+    for told in [&*history[1].content, summary] {
+        assert!(told.contains("were about line 10 of the file"), "{told}");
+        assert!(told.contains(ABOUT_AN_EARLIER_ONE.trim()), "{told}");
+    }
+
+    // The question that says so is asked again: the new one says it.
+    let again = desk.asking(a, "And this one?", Some(ask)).expect("asked");
+    let asked = &desk.talk(a).expect("held").asked;
+    let last = asked.last().expect("the new one");
+    assert_eq!((last.no, last.line_before), (again, Some(10)));
+}
+
+/// The question without an answer is not in the history, so both lines would stand under the first
+/// answer, which was about line 50.
+#[test]
+fn the_model_hears_one_line_about_one_answer() {
+    let mut desk = Desk::default();
+    let mut opened = opened(
+        "a",
+        &[
+            ("insp-1", Some("yes")),
+            ("insp-1", None),
+            ("insp-1", Some("no")),
+        ],
+    );
+    let exchanges = &mut opened.chat.as_mut().expect("a chat").exchanges;
+    exchanges[1].line_before = Some(50);
+    exchanges[2].line_before = Some(60);
+    let a = desk.take_in("p", "a", opened);
+    let history = desk.talk(a).expect("held").history();
+    assert!(history[1]
+        .content
+        .contains("were about line 50 of the file"));
+    let all: String = history.iter().map(|t| t.content.as_str()).collect();
+    assert!(!all.contains("line 60"), "{all}");
 }
 
 #[test]

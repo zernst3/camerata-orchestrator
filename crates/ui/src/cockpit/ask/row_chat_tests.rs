@@ -41,6 +41,7 @@ pub(super) fn keeps(stub: &AskStub, target: &AskTarget, inspection: &str, answer
         question: "EARLIER-QUESTION".into(),
         asked_at: "2026-11-02T10:14:00Z".into(),
         inspection: inspection.into(),
+        line_before: None,
         answer: answer.map(|text| RowAnswer {
             text: text.into(),
             ..RowAnswer::default()

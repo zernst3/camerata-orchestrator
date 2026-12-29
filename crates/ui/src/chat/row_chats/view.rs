@@ -175,6 +175,11 @@ pub(in crate::chat) fn TalkTurns(
     rsx! {
         for (i, a) in talk.asked.into_iter().enumerate() {
             div { key: "{a.no.0}", class: "chat-exchange",
+                if let Some(line) = a.line_before.filter(|_| i > 0) {
+                    p { class: "chat-earlier", "data-test": "chat-line-before",
+                        "Up to here this was about line {line}. This code stood or stands in more than one place in this file, so from here on it can be about another one of them."
+                    }
+                }
                 div { class: "chat-turn you",
                     div { class: "chat-turn-text", "{a.question}" }
                 }

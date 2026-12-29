@@ -258,13 +258,30 @@ async fn a_write_that_fails_is_said_and_leaves_what_was_there() {
 async fn a_damaged_file_is_put_aside_and_said_and_an_unreadable_one_is_never_replaced() {
     let mut rig = rig();
     let keys = rig.inspect(2, &[A]);
-    rig.ask(&keys[0], &Value::Null, "Is A reachable?").await;
+    let first = rig.ask(&keys[0], &Value::Null, "Is A reachable?").await;
     std::fs::write(rig.file(), "{ not json").expect("damaged");
     rig.state = AppState::from_data_dir(rig.dir.path());
     let list = rig.list().await;
     assert_eq!(list, json!({ "chats": [], "set_aside": true }));
     let aside = rig.file().with_extension("json.corrupt");
-    assert_eq!(std::fs::read(aside).expect("kept"), b"{ not json");
+    assert_eq!(std::fs::read(&aside).expect("kept"), b"{ not json");
+
+    // Ids start where no answer that was on its way to the damaged file can find one.
+    let fresh = rig.ask(&keys[0], &Value::Null, "Is A reachable?").await;
+    assert_ne!(fresh["chat"], first["chat"]);
+    assert_eq!(rig.answer(&first, "Late.").await.0, StatusCode::NOT_FOUND);
+    // It is still said after a restart, and the next damaged file does not take its place.
+    rig.state = AppState::from_data_dir(rig.dir.path());
+    assert_eq!(rig.list().await["set_aside"], true);
+    std::fs::write(rig.file(), "{ damaged again").expect("damaged");
+    rig.state = AppState::from_data_dir(rig.dir.path());
+    assert_eq!(rig.list().await["set_aside"], true);
+    let second = rig.file().with_extension("json.corrupt-2");
+    assert_eq!(std::fs::read(&aside).expect("kept"), b"{ not json");
+    assert_eq!(std::fs::read(&second).expect("kept"), b"{ damaged again");
+    std::fs::remove_file(aside).expect("removed");
+    std::fs::remove_file(second).expect("removed");
+    assert_eq!(rig.list().await["set_aside"], false);
 
     std::fs::create_dir(rig.file()).expect("nothing to read");
     rig.state = AppState::from_data_dir(rig.dir.path());
@@ -377,8 +394,56 @@ async fn a_row_with_equal_lines_that_moved_says_which_line_was_asked_about() {
     assert_eq!(place(&opened), (json!(15), json!(50)));
 
     // Asked again, the conversation is about the row it stands at.
-    rig.ask(&three[1], &on_fifty["chat"], "And this one?").await;
-    assert_eq!(place(&rig.open(&three[1]).await), (json!(15), Value::Null));
+    let asked = rig.ask(&three[1], &on_fifty["chat"], "And this one?").await;
+    assert_eq!(asked["line_before"], 50);
+    let now = rig.open(&three[1]).await;
+    assert_eq!(place(&now), (json!(15), Value::Null));
+    // What the first question was about is still said, also after this one is asked again.
+    let lines = |opened: &Value| {
+        let exchanges = opened["chat"]["exchanges"].as_array().expect("a chat");
+        let lines = exchanges.iter().map(|e| e["line_before"].clone());
+        lines.collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&now), [Value::Null, json!(50)]);
+    let again = json!({ "chat": on_fifty["chat"], "again": asked["exchange"], "key": three[1],
+        "question": "And this one?" });
+    rig.ok("POST", "/chats/ask", again).await;
+    let now = rig.open(&three[1]).await;
+    assert_eq!(lines(&now), [Value::Null, json!(50)]);
+}
+
+/// The row moves with every inspection, and the question between has no answer. Asked again, it
+/// leaves its place: the first one is still about line 50, also when another one was asked since.
+#[tokio::test]
+async fn a_failed_question_asked_again_leaves_the_first_ones_line() {
+    for one_between in [false, true] {
+        let rig = rig();
+        let at = |day: u32, by: usize| {
+            let row = |line| ("SEC-1", "src/a.rs", line, "query(input);");
+            rig.inspect(day, &[row(10 + by), row(50 + by)]);
+            let latest = rig.state.inspections.latest(&rig.pid).expect("recorded");
+            let mut rows = latest.report.findings;
+            rows.sort_by_key(|f| f.line);
+            rows.remove(1).site_key
+        };
+        let key = at(2, 0);
+        let first = rig.ask(&key, &Value::Null, "Is it reachable?").await;
+        rig.answer(&first, "It is.").await;
+        let key = at(3, 10);
+        let failed = rig.ask(&key, &first["chat"], "And now?").await;
+        assert_eq!(failed["line_before"], 50);
+        let key = at(4, 20);
+        if one_between {
+            let more = rig.ask(&key, &first["chat"], "Who calls it?").await;
+            assert_eq!(more["line_before"], 60);
+        }
+        let again = json!({ "chat": first["chat"], "again": failed["exchange"], "key": key,
+            "question": "And now?" });
+        rig.ok("POST", "/chats/ask", again).await;
+        let now = rig.open(&key).await;
+        let exchanges = now["chat"]["exchanges"].as_array().expect("a chat");
+        assert_eq!(exchanges[1]["line_before"], 50, "{exchanges:?}");
+    }
 }
 
 #[tokio::test]

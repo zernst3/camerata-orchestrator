@@ -19,7 +19,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use camerata_api_types::row_chat::{ChatId, ChatRow, ExchangeId, RowAnswer, RowChat, RowExchange};
+use camerata_api_types::row_chat::{
+    take_out, ChatId, ChatRow, ExchangeId, RowAnswer, RowChat, RowExchange,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::onboard::redact::redact_visible;
@@ -29,6 +31,8 @@ pub(crate) mod routes;
 pub(crate) mod source;
 
 const FILE_VERSION: u32 = 1;
+/// The ending of a file that did not parse. A second one gets a number behind it.
+const PUT_ASIDE: &str = "json.corrupt";
 
 /// Why the store refused. The words are for the person; none of them quotes a conversation.
 #[derive(Debug, thiserror::Error)]
@@ -55,9 +59,6 @@ struct ProjectChats {
     next: u64,
     #[serde(default)]
     chats: Vec<RowChat>,
-    /// A file that did not parse was put aside when this one was started. Said while the app runs.
-    #[serde(skip)]
-    set_aside: bool,
 }
 
 impl ProjectChats {
@@ -84,6 +85,8 @@ pub struct NewQuestion<'a> {
     pub question: &'a str,
     /// The inspection the row was read from.
     pub inspection: &'a str,
+    /// The line the conversation was about so far, when `row` can be another place.
+    pub line_before: Option<usize>,
     /// RFC 3339, UTC.
     pub now: &'a str,
 }
@@ -144,9 +147,14 @@ impl RowChatStore {
         }
     }
 
-    /// Every conversation of the project, and whether a damaged file was put aside for it.
+    /// Every conversation of the project, and whether a damaged file of it was put aside. That is
+    /// said for as long as the file is there.
     pub fn list(&self, project_id: &str) -> Result<(Vec<RowChat>, bool), RowChatError> {
-        self.read(project_id, |p| (p.chats.clone(), p.set_aside))
+        let chats = self.read(project_id, |p| p.chats.clone())?;
+        let file = self.file_for(project_id);
+        let aside = file.map(|f| put_aside(&f)).transpose();
+        let aside = aside.map_err(RowChatError::Unreadable)?;
+        Ok((chats, aside.is_some_and(|files| !files.is_empty())))
     }
 
     /// Keep a question that is about to be sent.
@@ -165,15 +173,16 @@ impl RowChatStore {
                 question: redact_visible(new.question).into_owned(),
                 asked_at: new.now.to_string(),
                 inspection: new.inspection.to_string(),
+                line_before: new.line_before,
                 answer: None,
             };
             let asked = (id.clone(), exchange.id.clone());
             match p.chats.iter_mut().find(|c| c.id == id) {
                 Some(chat) => {
                     chat.row = new.row;
-                    chat.exchanges
-                        .retain(|e| e.answer.is_some() || Some(&e.id) != new.again);
                     chat.exchanges.push(exchange);
+                    let again = |e: &RowExchange| e.answer.is_none() && Some(&e.id) == new.again;
+                    take_out(&mut chat.exchanges, again, |e| &mut e.line_before);
                 }
                 None => p.chats.push(RowChat {
                     id,
@@ -316,15 +325,48 @@ fn open(file: &Path, fresh: ProjectChats) -> std::io::Result<ProjectChats> {
         parsed => {
             // The place only: a parse error can quote the text it stopped at.
             let line = parsed.err().map_or(0, |e| e.line());
-            let aside = file.with_extension("json.corrupt");
+            let aside = free_name(file)?;
             std::fs::rename(file, &aside)?;
             tracing::warn!(file = %file.display(), line, moved_to = %aside.display(), "a file of row conversations did not parse; it was put aside");
-            Ok(ProjectChats {
-                set_aside: true,
-                ..fresh
-            })
+            // An id is never used twice in a project, and nobody knows which ones that file had. No
+            // project ever counts as far as the milliseconds since 1970.
+            let next = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+            Ok(ProjectChats { next, ..fresh })
         }
     }
+}
+
+/// The copies of `file` that were put aside because they did not parse.
+fn put_aside(file: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let first = file.with_extension(PUT_ASIDE);
+    let (Some(dir), Some(name)) = (file.parent(), first.file_name().and_then(|n| n.to_str()))
+    else {
+        return Ok(Vec::new());
+    };
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?.file_name();
+        let rest = entry.to_str().and_then(|n| n.strip_prefix(name));
+        if rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-')) {
+            found.push(dir.join(entry));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// A name for one more copy of `file`: an earlier copy is never replaced.
+fn free_name(file: &Path) -> std::io::Result<PathBuf> {
+    let taken = put_aside(file)?;
+    let numbered = (2..).map(|n: usize| file.with_extension(format!("{PUT_ASIDE}-{n}")));
+    let mut names = std::iter::once(file.with_extension(PUT_ASIDE)).chain(numbered);
+    let free = names.find(|name| !taken.contains(name));
+    free.ok_or_else(|| std::io::Error::other("no name is free"))
 }
 
 fn save(file: &Path, chats: &ProjectChats) -> std::io::Result<()> {

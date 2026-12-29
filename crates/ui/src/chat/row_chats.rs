@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 
 use camerata_api_types::row_chat::{
-    AskedRowChat, ChatId, ChatRow, ExchangeId, OpenedRowChat, RowAnswer, RowChat, RowPlace,
+    take_out, AskedRowChat, ChatId, ChatRow, ExchangeId, OpenedRowChat, RowAnswer, RowChat,
+    RowPlace,
 };
 
 use super::{ChatHistoryTurn, FindingContext, SentPieces};
@@ -27,6 +28,16 @@ pub(super) struct TalkId(u64);
 const ABOUT_AN_EARLIER_ONE: &str =
     "\n\n(Note from the app: The answers above were about an earlier inspection.)";
 
+/// What the model is told after the last answer about `line`, when the later questions can be about
+/// another place.
+fn about_another_line(line: usize) -> String {
+    format!(
+        "\n\n(Note from the app: The answers above were about line {line} of the file. The same \
+         code stood or stands in other places of it, and the questions below can be about another \
+         one.)"
+    )
+}
+
 /// One question of a conversation, for as long as the chat is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct AskNo(u64);
@@ -40,6 +51,8 @@ pub(super) struct Asked {
     pub question: String,
     /// The inspection the row was read from; blank until the server has said.
     pub inspection: String,
+    /// The line the questions before this one were about, when this one can be about another place.
+    pub line_before: Option<usize>,
     pub answer: Option<RowAnswer>,
     /// The answer is on its way.
     pub waiting: bool,
@@ -96,29 +109,38 @@ impl Talk {
             sent: SentPieces::default(),
         };
         let row = FindingContext::of_row(&self.project, &self.row);
-        let answered = |asked: &[Asked]| {
-            let answered = asked.iter().filter_map(|a| Some((a, a.answer.as_ref()?)));
-            answered
-                .flat_map(|(a, answer)| {
-                    let reply = ChatHistoryTurn {
-                        summary: answer.summary.clone(),
-                        sent: SentPieces::new(Some(&row), answer.sent.clone()),
-                        ..turn("assistant", &answer.text)
-                    };
-                    [turn("user", &a.question), reply]
-                })
-                .collect::<Vec<_>>()
+        // Under the last answer, for the model.
+        let note = |history: &mut Vec<ChatHistoryTurn>, words: &str| {
+            if let Some(last) = history.last_mut() {
+                // In both, because an older turn goes along as its summary alone.
+                last.content.push_str(words);
+                if let Some(summary) = &mut last.summary {
+                    summary.push_str(words);
+                }
+            }
         };
-        let (earlier, now) = self.asked.split_at(self.held_earlier());
-        let mut history = answered(earlier);
-        if let Some(last) = history.last_mut() {
-            // In both, because an older turn goes along as its summary alone.
-            last.content.push_str(ABOUT_AN_EARLIER_ONE);
-            if let Some(summary) = &mut last.summary {
-                summary.push_str(ABOUT_AN_EARLIER_ONE);
+        let earlier = self.held_earlier();
+        let mut history = Vec::new();
+        // An answer has come since a line was named: only that one is about the next line. A
+        // question without an answer is not in the history.
+        let mut unnamed = false;
+        for (i, a) in self.asked.iter().enumerate() {
+            if let Some(line) = a.line_before.filter(|_| std::mem::take(&mut unnamed)) {
+                note(&mut history, &about_another_line(line));
+            }
+            if let Some(answer) = &a.answer {
+                unnamed = true;
+                history.push(turn("user", &a.question));
+                history.push(ChatHistoryTurn {
+                    summary: answer.summary.clone(),
+                    sent: SentPieces::new(Some(&row), answer.sent.clone()),
+                    ..turn("assistant", &answer.text)
+                });
+            }
+            if i + 1 == earlier {
+                note(&mut history, ABOUT_AN_EARLIER_ONE);
             }
         }
-        history.extend(answered(now));
         history
     }
 
@@ -290,6 +312,7 @@ impl Desk {
                 kept: Some(e.id),
                 question: e.question,
                 inspection: e.inspection,
+                line_before: e.line_before,
                 answer: e.answer,
                 waiting: false,
                 problem: None,
@@ -336,16 +359,18 @@ impl Desk {
     ) -> Option<AskNo> {
         let ask = AskNo(self.number());
         let talk = self.talk_mut(no)?;
-        talk.asked.retain(|a| Some(a.no) != again);
         talk.asked.push(Asked {
             no: ask,
             kept: None,
             question: question.to_string(),
             inspection: String::new(),
+            line_before: None,
             answer: None,
             waiting: true,
             problem: None,
         });
+        let again = |a: &Asked| Some(a.no) == again;
+        take_out(&mut talk.asked, again, |a| &mut a.line_before);
         Some(ask)
     }
 
@@ -363,19 +388,23 @@ impl Desk {
         if let Some(a) = talk.asked.iter_mut().find(|a| a.no == ask) {
             a.kept = Some(asked.exchange.clone());
             a.inspection.clone_from(&asked.inspection);
+            a.line_before = a.line_before.or(asked.line_before);
         }
     }
 
     /// The question goes out without being saved, about the row as it was opened. From here on the
     /// conversation is about that row.
-    pub(super) fn is_not_kept(&mut self, no: TalkId) {
+    pub(super) fn is_not_kept(&mut self, no: TalkId, ask: AskNo) {
         let Some(talk) = self.talk_mut(no) else {
             return;
         };
         if let Some(row) = &talk.place.row {
             talk.row = row.clone();
         }
-        talk.place.other_place_than = None;
+        let line = talk.place.other_place_than.take();
+        if let Some(a) = talk.asked.iter_mut().find(|a| a.no == ask) {
+            a.line_before = a.line_before.or(line);
+        }
     }
 
     /// `project` is left: everything of it leaves the screen, `draft` in the compose box included.

@@ -103,7 +103,7 @@ pub(crate) fn place(
 }
 
 /// The line `chat` was last asked about, when `found` can be another place with the same code.
-fn other_place_than(
+pub(super) fn other_place_than(
     state: &AppState,
     project: &str,
     latest: &Latest,

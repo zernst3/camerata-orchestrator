@@ -4651,7 +4651,7 @@ goes to the row you asked it on. A line at the top of the chat names the row, wi
   list, and no further question can be asked. Findings on several lines of a file with the same code
   are told apart by their order, so after another inspection a conversation can stand at another one of
   them. When such a finding is in another line than before, the conversation says which line it was
-  asked about.
+  asked about, and it goes on saying so above your next question.
 - **Another project.** A question about a row is asked only while its project is open. When you opened
   another one before it went out, the chat says "Another project was opened, so this question was not
   asked." and keeps it with **Ask again**. A question that is on its way when you leave the project

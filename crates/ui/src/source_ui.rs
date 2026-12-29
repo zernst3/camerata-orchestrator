@@ -1065,8 +1065,11 @@ pub fn FinishDeleting(
             }
             busy.set(true);
             spawn(async move {
+                let answer = delete_source(&folder, &pid, &rp, &text, false).await;
+                // A refusal deleted nothing: what is only in the chat stays there.
+                let deleted = answer.is_ok();
                 let outcome =
-                    match delete_source(&folder, &pid, &rp, &text, false).await {
+                    match answer {
                         Ok(done) => match done.partial_message {
                             None => Ok("What the first delete left was removed from this machine."
                                 .to_string()),
@@ -1080,7 +1083,9 @@ pub fn FinishDeleting(
                 let line = outcome.clone();
                 result.set(Some(outcome));
                 busy.set(false);
-                chats.source_deleted(&pid, &rp).await;
+                if deleted {
+                    chats.source_deleted(&pid, &rp).await;
+                }
                 if let Ok(line) = line {
                     on_done.call(line);
                 }
@@ -2357,5 +2362,43 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("finish-deleting-confirm-button"), "{html}");
+    }
+
+    /// The card under the app's marks, with what the chat is told was deleted.
+    fn card_beside_the_chat() -> Element {
+        crate::chat::provide_row_chats();
+        let told = crate::chat::use_row_chat_marks().deleted_source();
+        rsx! {
+            p { "chat was told: {told.read().is_some()}" }
+            {finish_deleting_card()}
+        }
+    }
+
+    /// The chat drops what is only there when something was deleted, and not after a refusal.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn finish_deleting_tells_the_chat_only_when_something_was_deleted() {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let refused = serde_json::json!({ "ok": false, "code": "scan_in_progress",
+            "message": "An inspection is running, so nothing was deleted." });
+        let partial = serde_json::json!({ "ok": false, "code": "partial",
+            "record": { "id": "del-4" }, "message": "1 location could not be removed." });
+        for (status, answer, told) in [(409, refused, false), (200, partial, true)] {
+            let words = answer["message"].as_str().unwrap().to_string();
+            let route = "/api/projects/p1/repos/acme%2Fapp/source/delete";
+            let (_server, _env) = mounted("POST", route, status, answer).await;
+            let mut vdom = VirtualDom::new(card_beside_the_chat);
+            let mut marks = Marked::default();
+            marks.take(&vdom.rebuild_to_vec());
+            click_on(&vdom, marks.get("fd-open"));
+            pump_marks(&mut vdom, &mut marks, 100).await;
+            type_into(&vdom, marks.get("fd-name"), "acme/app");
+            pump_marks(&mut vdom, &mut marks, 100).await;
+            click_on(&vdom, marks.get("fd-confirm"));
+            pump_marks(&mut vdom, &mut marks, 500).await;
+            let html = dioxus_ssr::render(&vdom);
+            assert!(html.contains(&words), "{html}");
+            assert!(html.contains(&format!("chat was told: {told}")), "{html}");
+        }
     }
 }

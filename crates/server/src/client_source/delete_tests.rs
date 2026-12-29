@@ -1283,6 +1283,7 @@ async fn other_projects_scan_cache_slices_for_the_same_repo_are_disclosed_only_w
         },
         question: "Is it reachable?",
         inspection: "insp-1",
+        line_before: None,
         now: "2026-12-01T10:00:00Z",
     };
     fx.state.row_chats.ask(&talked.id, asked).unwrap();
