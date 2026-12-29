@@ -74,3 +74,11 @@ Every cause below was tried again on small made-up apps.
 9. **A README with one or two names** and an app manifest such as `app.json` are not compared, and no line says so. The same goes for cron files.
 10. **An address in a schedule** still ends at "the code doesn't show what every address starts with" when the app can be given a base path by a setting. A route that is missing under every base path, or that takes another method, doesn't depend on it.
 11. **An untrue reason:** when the similar name stands in a compose file or a Dockerfile, the line still says "an example file names a similar setting".
+
+### A second look, `d2358daf7`
+
+Still no verdict. **Causes 1 and 2 are repaired.** The made-up apps for them stay quiet, and the real app from point 3 no longer gets its three false reports when its large files are taken out. Two planted faults there become certain instead, so repairing cause 4 is safe now and worth it.
+
+The numbers on the five apps are as before: 6 of 24 certain, 8 can't tell, 10 passed over, 0 false reports, 7 "can't tell" on the unchanged apps (8 before). Causes 4 to 11 are still open.
+
+45 more correct ways of writing settings and schedules were tried on small made-up apps: prefixes, nested settings classes, aliases, a second env file, defaults set in the code, conditions, schemas, working folders in a workflow, `make` with patterns. **One is reported for certain although it is right:** a schema whose value is handed over under another name, `createEnv({ server: { SMTP_HOST: ... }, runtimeEnv: { SMTP_HOST: process.env.MAIL_SERVER } })`. The key of the schema is taken for the name in the environment.
