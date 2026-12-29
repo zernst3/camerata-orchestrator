@@ -57,7 +57,7 @@ fn a_tool_that_is_not_read_is_one_line() {
     let seen = repo(&[("a.ts", socket), ("b.ts", socket)]);
     assert_eq!(
         lines(&seen),
-        ["0 messages of this kind are not read: Web sockets without a library: a.ts:1 b.ts:1"]
+        ["0 messages of this kind are not read: Web sockets, messages without a type: a.ts:2 b.ts:2"]
     );
 }
 

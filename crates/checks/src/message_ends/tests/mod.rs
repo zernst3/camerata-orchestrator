@@ -16,6 +16,7 @@ mod socket_io;
 mod supabase;
 mod usable_connections;
 mod usable_fields;
+mod usable_sockets;
 mod usable_tasks;
 mod whole_app;
 

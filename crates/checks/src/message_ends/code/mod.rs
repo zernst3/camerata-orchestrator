@@ -318,7 +318,10 @@ impl<'p, 's> Code<'p, 's> {
 
     /// What code that isn't read may do with a connection, a client or a channel it can name.
     pub(super) fn gap_elsewhere(&self, side: Option<Side>, road: Road, value: At) -> Option<Gap> {
-        let mention = self.elsewhere.reaches_connection(self.program, value)?;
+        let mention = match road.name.starts_with("Web sockets") {
+            true => self.elsewhere.reaches_web_socket(self.program, value)?,
+            false => self.elsewhere.reaches_connection(self.program, value)?,
+        };
         let why = "code that is not read may use this connection";
         Some(Gap {
             repo: mention.repo,

@@ -114,10 +114,17 @@ impl<'t> Walk<'t> {
         // The helper around the call gets it from its caller.
         let given = by.and_then(|by| {
             let given = self.given_by_callers(at, node)?;
-            let mut all = given.all.into_iter();
-            all.find(|(_, call)| *call == by).map(|(value, _)| value)
+            let all = given.all.into_iter();
+            let mut all = all.filter(|(_, call)| self.is_on_the_way(*call, by));
+            let (only, None) = (all.next()?, all.next()) else {
+                return None;
+            };
+            Some(only)
         });
-        given.map_or(Shape::Unknown, |value| self.shape(value, None, left))
+        given.map_or(Shape::Unknown, |(value, call)| {
+            let by = by.filter(|by| *by != call);
+            self.shape(value, by, left)
+        })
     }
 
     /// `data["total"] = 5`, `data.update(...)` after the dictionary was made.
@@ -164,7 +171,16 @@ impl<'t> Walk<'t> {
                     let last = called.rsplit('.').next().unwrap_or(called);
                     let is_quiet = matches!(
                         last,
-                        "emit" | "send" | "call" | "dumps" | "print" | "len" | "info" | "debug"
+                        "emit"
+                            | "send"
+                            | "send_json"
+                            | "write_message"
+                            | "call"
+                            | "dumps"
+                            | "print"
+                            | "len"
+                            | "info"
+                            | "debug"
                     );
                     fields.open |= !is_quiet;
                 }
@@ -301,7 +317,7 @@ impl<'t> Walk<'t> {
     }
 
     /// `self.join`: the method of the class around it.
-    fn own_method(&self, at: usize, node: Node<'t>) -> Option<Node<'t>> {
+    pub(super) fn own_method(&self, at: usize, node: Node<'t>) -> Option<Node<'t>> {
         let file = &self.files[at];
         let object = node.child_by_field_name("object")?;
         (node.kind() == "attribute" && file.text(object) == "self").then_some(())?;
@@ -322,6 +338,43 @@ impl<'t> Walk<'t> {
         Some(function)
     }
 
+    /// `protocol.command` after `protocol = Protocol(...)`: the method of that class.
+    fn method_of(&self, at: usize, node: Node<'t>) -> Option<In<'t>> {
+        let file = &self.files[at];
+        let object = node.child_by_field_name("object")?;
+        let name = file.text(node.child_by_field_name("attribute")?);
+        (object.kind() == "identifier").then_some(())?;
+        let made = match self.local_values(at, object) {
+            Some(values) => match values.as_slice() {
+                [only] => (at, *only),
+                _ => return None,
+            },
+            None => {
+                let (target, name) = self.names_in(at, object)?;
+                let value = self.files[target].scopes.constant(None, name)?;
+                (target, value)
+            }
+        };
+        let class = made.1.child_by_field_name("function")?;
+        let (target, class) = self.names_in(made.0, class)?;
+        let of = &self.files[target];
+        let named = of.names.get(name)?.iter().filter_map(|n| {
+            let method = of.up(*n)?;
+            let is_method = method.kind() == "function_definition"
+                && method.child_by_field_name("name") == Some(*n)
+                && of.up(method)?.kind() == "block";
+            let around = of.above(of.up(method)?, &["class_definition", "function_definition"])?;
+            let own = around.child_by_field_name("name")?;
+            let is_it = is_method && around.kind() == "class_definition" && of.text(own) == class;
+            is_it.then_some(method)
+        });
+        let mut named = named;
+        let (method, None) = (named.next()?, named.next()) else {
+            return None;
+        };
+        Some((target, method))
+    }
+
     /// What the function at `node` takes out of its parameters. The first `skip` are no values of
     /// the message: the id of the connection.
     pub(super) fn taken(&self, at: usize, function: Node<'t>, skip: usize) -> Body {
@@ -335,16 +388,7 @@ impl<'t> Walk<'t> {
             .collect();
         let first = parameters.first().and_then(|p| file.name_of_parameter(*p));
         let skip = skip + usize::from(matches!(first, Some("self" | "cls")));
-        let mut look = Look {
-            walk: self,
-            found: Taken {
-                answers_itself: true,
-                ..Taken::default()
-            },
-            names: HashSet::new(),
-            raw: Vec::new(),
-            left: MAX_STEPS,
-        };
+        let mut look = Look::new(self);
         let is_open = parameters.iter().any(|p| {
             p.kind() == "list_splat_pattern"
                 || p.kind() == "typed_parameter" && file.text(*p).starts_with('*')
@@ -383,29 +427,83 @@ impl<'t> Walk<'t> {
     }
 }
 
+/// What decides whether the code gets to a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Condition<'t> {
+    pub(super) on: Option<In<'t>>,
+    pub(super) way: Way<'t>,
+}
+
+/// What has to become of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Way<'t> {
+    True,
+    False,
+    /// It is what this `case` names.
+    Case(Node<'t>),
+    NotKnown,
+}
+
 #[derive(Clone)]
-struct From<'t> {
-    path: Path,
-    depends_on: Vec<Option<In<'t>>>,
+pub(super) struct From<'t> {
+    pub(super) path: Path,
+    depends_on: Vec<Condition<'t>>,
     calls: usize,
 }
 
-struct Look<'w, 't> {
+/// A part of the message that goes on whole.
+pub(super) struct Went<'t> {
+    pub(super) path: Path,
+    pub(super) depends_on: Vec<Condition<'t>>,
+    /// The call that gets it.
+    pub(super) to: Option<In<'t>>,
+}
+
+/// Everything that is done with a message, each with what decides about it.
+pub(super) struct Look<'w, 't> {
     walk: &'w Walk<'t>,
     found: Taken,
-    names: HashSet<(usize, usize, &'t str)>,
-    raw: Vec<(Reads, Vec<Option<In<'t>>>)>,
+    /// The names that hold the message or a part of it, by file and function.
+    pub(super) names: HashMap<(usize, usize, &'t str), Path>,
+    pub(super) raw: Vec<(Reads, Vec<Condition<'t>>)>,
+    pub(super) went: Vec<Went<'t>>,
+    around: Vec<Condition<'t>>,
     left: usize,
 }
 
-impl<'t> Look<'_, 't> {
+impl<'t> From<'t> {
+    pub(super) fn start() -> Self {
+        From {
+            path: Path::of(0),
+            depends_on: Vec::new(),
+            calls: 0,
+        }
+    }
+}
+
+impl<'w, 't> Look<'w, 't> {
+    pub(super) fn new(walk: &'w Walk<'t>) -> Self {
+        Look {
+            walk,
+            found: Taken {
+                answers_itself: true,
+                ..Taken::default()
+            },
+            names: HashMap::new(),
+            raw: Vec::new(),
+            went: Vec::new(),
+            around: Vec::new(),
+            left: MAX_STEPS,
+        }
+    }
+
     fn read(
         &mut self,
         (at, node): In<'t>,
         from: &From<'t>,
         need: Need,
         what: Option<What>,
-        around: &[Option<In<'t>>],
+        around: &[Condition<'t>],
     ) {
         let read = Reads {
             path: from.path.clone(),
@@ -418,7 +516,7 @@ impl<'t> Look<'_, 't> {
         self.raw.push((read, depends_on));
     }
 
-    fn done(mut self) -> Taken {
+    pub(super) fn done(mut self) -> Taken {
         for (mut read, depends_on) in std::mem::take(&mut self.raw) {
             read.when = match depends_on.is_empty() {
                 true => When::Always,
@@ -432,8 +530,8 @@ impl<'t> Look<'_, 't> {
         self.found
     }
 
-    fn is_of_message(&self, condition: Option<In<'t>>) -> bool {
-        let Some((at, node)) = condition else {
+    fn is_of_message(&self, condition: Condition<'t>) -> bool {
+        let Some((at, node)) = condition.on else {
             return false;
         };
         let file = &self.walk.files[at];
@@ -441,19 +539,31 @@ impl<'t> Look<'_, 't> {
             let name = file.text(node);
             let scope = (node.kind() == "identifier").then(|| file.scopes.around(node, name));
             let scope = scope.flatten().map(|scope| scope.start_byte());
-            scope.is_some_and(|scope| self.names.contains(&(at, scope, name)))
+            scope.is_some_and(|scope| self.names.contains_key(&(at, scope, name)))
         })
     }
 
     fn goes_on(&mut self, from: &From<'t>) {
+        self.goes_to(from, None);
+    }
+
+    fn goes_to(&mut self, from: &From<'t>, to: Option<In<'t>>) {
         self.found.goes_on.insert(from.path.clone());
+        let depends_on = [from.depends_on.as_slice(), &self.around].concat();
+        self.went.push(Went {
+            path: from.path.clone(),
+            depends_on,
+            to,
+        });
     }
 
     /// Every use of a name of `function` that holds the message or a part of it.
-    fn name(&mut self, at: usize, function: Node<'t>, name: &'t str, from: &From<'t>) {
+    pub(super) fn name(&mut self, at: usize, function: Node<'t>, name: &'t str, from: &From<'t>) {
         let file = &self.walk.files[at];
         let scope = function.start_byte();
-        if !self.names.insert((at, scope, name)) {
+        self.around.clear();
+        let known = self.names.insert((at, scope, name), from.path.clone());
+        if known.is_some() {
             return self.goes_on(from);
         }
         let places: Vec<Node<'t>> = file
@@ -497,9 +607,10 @@ impl<'t> Look<'_, 't> {
         }
     }
 
-    fn place(&mut self, (at, node): In<'t>, function: Node<'t>, from: &From<'t>) {
+    pub(super) fn place(&mut self, (at, node): In<'t>, function: Node<'t>, from: &From<'t>) {
         let file = &self.walk.files[at];
         let around = self.conditions(at, node, function);
+        self.around.clone_from(&around);
         let mut from = from.clone();
         let mut node = node;
         loop {
@@ -599,10 +710,13 @@ impl<'t> Look<'_, 't> {
                     return self.name(at, function, name, &from);
                 }
                 "argument_list" => return self.argument(at, node, up, &from, &around),
+                "for_statement" if is("left") => return,
                 "for_statement" if is("right") => {
                     self.read((at, node), &from, Need::Needed, None, &around);
                     return self.goes_on(&from);
                 }
+                // `match data["type"]:`
+                "match_statement" => return,
                 "expression_statement"
                 | "if_statement"
                 | "not_operator"
@@ -622,7 +736,7 @@ impl<'t> Look<'_, 't> {
         node: Node<'t>,
         arguments: Node<'t>,
         from: &From<'t>,
-        around: &[Option<In<'t>>],
+        around: &[Condition<'t>],
     ) {
         let walk = self.walk;
         let file = &walk.files[at];
@@ -633,25 +747,42 @@ impl<'t> Look<'_, 't> {
             self.read((at, node), from, Need::Needed, Some(What::Text), around);
             return self.goes_on(from);
         }
-        if matches!(name, "print" | "len" | "str" | "isinstance" | "bool") {
+        let is_quiet = matches!(
+            name,
+            "print" | "len" | "str" | "isinstance" | "bool" | "set" | "type" | "repr" | "id"
+        );
+        if is_quiet || is_log(name) {
             return;
         }
         let index = named_children(arguments).iter().position(|a| *a == node);
+        let own = called.and_then(|f| walk.own_method(at, f));
+        let own = own.map(|method| (at, method, 1));
+        let own = own.or_else(|| {
+            let (target, method) = walk.method_of(at, called?)?;
+            Some((target, method, 1))
+        });
         let known = called.filter(|f| f.kind() == "identifier");
         let known = known.and_then(|f| walk.names_in(at, f));
-        let next = known.zip(index).and_then(|((target, name), index)| {
-            let of = &walk.files[target];
-            let mut all = of.functions_called(name);
+        let known = known.and_then(|(target, name)| {
+            let mut all = walk.files[target].functions_called(name);
             let (Some(function), None) = (all.next(), all.next()) else {
                 return None;
             };
-            let parameters = named_children(function.child_by_field_name("parameters")?);
-            let name = of.name_of_parameter(*parameters.get(index)?)?;
-            let is_plain = named_children(arguments)
-                .iter()
-                .all(|a| !matches!(a.kind(), "list_splat" | "dictionary_splat"));
-            is_plain.then_some((target, function, name))
+            Some((target, function, 0))
         });
+        let next = own
+            .or(known)
+            .zip(index)
+            .and_then(|((target, function, skip), index)| {
+                let index = index + skip;
+                let of = &walk.files[target];
+                let parameters = named_children(function.child_by_field_name("parameters")?);
+                let name = of.name_of_parameter(*parameters.get(index)?)?;
+                let is_plain = named_children(arguments)
+                    .iter()
+                    .all(|a| !matches!(a.kind(), "list_splat" | "dictionary_splat"));
+                is_plain.then_some((target, function, name))
+            });
         match next {
             Some((target, function, name)) if from.calls < MAX_CALLS => {
                 let inner = From {
@@ -661,7 +792,7 @@ impl<'t> Look<'_, 't> {
                 };
                 self.name(target, function, name, &inner);
             }
-            _ => self.goes_on(from),
+            _ => self.goes_to(from, call.map(|call| (at, call))),
         }
     }
 
@@ -682,50 +813,77 @@ impl<'t> Look<'_, 't> {
     }
 
     /// What decides whether `function` gets to a place.
-    fn conditions(&self, at: usize, node: Node<'t>, function: Node<'t>) -> Vec<Option<In<'t>>> {
+    fn conditions(&self, at: usize, node: Node<'t>, function: Node<'t>) -> Vec<Condition<'t>> {
         let file = &self.walk.files[at];
         let mut found = Vec::new();
+        let not_known = Condition {
+            on: None,
+            way: Way::NotKnown,
+        };
+        let on = |node: Option<Node<'t>>, way: Way<'t>| Condition {
+            on: node.map(|node| (at, node)),
+            way,
+        };
         let mut node = node;
         while let Some(up) = file.up(node) {
             let of = |name: &str| up.child_by_field_name(name);
+            let is = |name: &str| of(name) == Some(node);
             match up.kind() {
-                "if_statement" | "elif_clause" | "while_statement"
-                    if of("condition") != Some(node) =>
-                {
-                    found.push(of("condition").map(|c| (at, c)));
+                "if_statement" if !is("condition") => {
+                    if is("consequence") {
+                        found.push(on(of("condition"), Way::True));
+                    } else {
+                        // `elif` and `else`: all before it are false.
+                        found.push(on(of("condition"), Way::False));
+                        let before = named_children(up).into_iter();
+                        let before = before.take_while(|other| *other != node);
+                        let before = before.filter(|other| other.kind() == "elif_clause");
+                        let all = before.map(|b| b.child_by_field_name("condition"));
+                        found.extend(all.map(|condition| on(condition, Way::False)));
+                    }
+                }
+                "elif_clause" | "while_statement" if is("body") || is("consequence") => {
+                    // `while True:`
+                    let condition = of("condition");
+                    let condition = condition.filter(|c| c.kind() != "true");
+                    found.extend(condition.map(|c| on(Some(c), Way::True)));
                 }
                 "conditional_expression" => {
-                    if let [_, condition, _] = named_children(up).as_slice() {
-                        if *condition != node {
-                            found.push(Some((at, *condition)));
+                    if let [yes, condition, no] = named_children(up).as_slice() {
+                        if *yes == node {
+                            found.push(on(Some(*condition), Way::True));
+                        } else if *no == node {
+                            found.push(on(Some(*condition), Way::False));
                         }
                     }
                 }
-                "boolean_operator" if of("right") == Some(node) => {
-                    found.push(of("left").map(|c| (at, c)));
+                "boolean_operator" if is("right") => {
+                    let is_and = up
+                        .child_by_field_name("operator")
+                        .is_some_and(|o| o.kind() == "and");
+                    let way = if is_and { Way::True } else { Way::False };
+                    found.push(on(of("left"), way));
                 }
-                "for_statement" if of("right") != Some(node) => found.push(None),
-                "except_clause" | "case_clause" => found.push(None),
+                "for_statement" if !is("right") => found.push(not_known),
+                "except_clause" => found.push(not_known),
+                "case_clause" if is("consequence") => {
+                    let whole = file.above(up, &["match_statement"]);
+                    let subject = whole.and_then(|w| w.child_by_field_name("subject"));
+                    found.push(on(subject, Way::Case(up)));
+                }
                 // `if "id" not in data: return` before it.
                 "block" => {
-                    for before in named_children(up).into_iter().take_while(|c| *c != node) {
-                        let ends = before.kind() == "if_statement"
-                            && descendants(before).iter().any(|n| {
-                                matches!(
-                                    n.kind(),
-                                    "return_statement" | "raise_statement" | "continue_statement"
-                                )
-                            });
-                        if ends {
-                            found.push(before.child_by_field_name("condition").map(|c| (at, c)));
-                        }
+                    let before = named_children(up).into_iter();
+                    let before = before.take_while(|c| *c != node);
+                    for before in before.filter(|b| b.kind() == "if_statement") {
+                        found.extend(self.passed_by(at, before));
                     }
                 }
                 "function_definition" | "lambda" => {
                     if up == function {
                         return found;
                     }
-                    found.push(None);
+                    found.push(not_known);
                 }
                 _ => {}
             }
@@ -733,6 +891,57 @@ impl<'t> Look<'_, 't> {
         }
         found
     }
+
+    /// What is so after an `if`, because the function ends in some of its branches.
+    fn passed_by(&self, at: usize, statement: Node<'t>) -> Vec<Condition<'t>> {
+        let leaves = |node: &Node<'t>| {
+            matches!(
+                node.kind(),
+                "return_statement" | "raise_statement" | "continue_statement" | "break_statement"
+            )
+        };
+        let ends = |branch: Node<'t>| {
+            let body = branch
+                .child_by_field_name("consequence")
+                .or_else(|| branch.child_by_field_name("body"));
+            let parts = body.map(named_children).unwrap_or_default();
+            let last = parts.into_iter().rfind(|part| part.kind() != "comment");
+            last.is_some_and(|last| leaves(&last))
+        };
+        if !descendants(statement).iter().any(leaves) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        let others = named_children(statement).into_iter();
+        let others = others.filter(|other| other.kind() == "elif_clause");
+        for branch in std::iter::once(statement).chain(others) {
+            // A branch that goes on says nothing of those after it.
+            let is_end = ends(branch);
+            found.push(Condition {
+                on: branch
+                    .child_by_field_name("condition")
+                    .map(|condition| (at, condition)),
+                way: if is_end { Way::False } else { Way::NotKnown },
+            });
+            if !is_end {
+                break;
+            }
+        }
+        found
+    }
+}
+
+/// `log.debug(data)`: it is only written down.
+fn is_log(name: &str) -> bool {
+    let Some((object, method)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let object = object.rsplit('.').next().unwrap_or(object);
+    object.trim_matches('_').to_lowercase().starts_with("log")
+        && matches!(
+            method,
+            "debug" | "info" | "warning" | "warn" | "error" | "exception" | "critical" | "trace"
+        )
 }
 
 /// Methods that a text has and a dictionary doesn't.

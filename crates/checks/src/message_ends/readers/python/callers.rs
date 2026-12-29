@@ -5,7 +5,7 @@ use super::*;
 use crate::message_ends::pattern::Piece;
 
 /// Helpers followed from the library to the code that writes the name.
-const MAX_HELPERS: usize = 3;
+const MAX_HELPERS: usize = 5;
 /// Names of one place. Past them it counts as put together at run time.
 const MAX_NAMES: usize = 200;
 /// Methods that many classes have. A call of one says nothing about whose it is.
@@ -114,7 +114,8 @@ impl<'t> Walk<'t> {
                 let given = given.and_then(|left| Some((left, self.given_by_callers(file, node)?)));
                 if let Some((left, given)) = given {
                     for ((at, argument), call) in given.all {
-                        self.names_in_helpers(at, argument, by.or(Some(call)), left, found);
+                        let by = Some(self.through(call, by));
+                        self.names_in_helpers(at, argument, by, left, found);
                     }
                     if !given.complete {
                         found.push((plain, by));
@@ -195,6 +196,17 @@ impl<'t> Walk<'t> {
                 true => usize::MAX,
                 false => index.checked_sub(first)?,
             };
+            if let Some((all, complete)) = self.out_of_a_queue(at, call) {
+                found.complete &= complete;
+                for (at, put, items) in all {
+                    match (items.get(place), default) {
+                        (Some(item), _) => found.all.push(((at, *item), (at, put))),
+                        (None, Some(default)) => found.all.push(((file, default), (at, put))),
+                        (None, None) => found.complete = false,
+                    }
+                }
+                continue;
+            }
             match (arguments.get(place, name), default) {
                 (Some(argument), _) if !arguments.is_open => {
                     found.all.push(((at, argument), (at, call)));
@@ -206,6 +218,99 @@ impl<'t> Walk<'t> {
             }
         }
         Some(found)
+    }
+
+    /// The call that gives a name, and that it was found through `inner`.
+    pub(super) fn through(&self, call: In<'t>, inner: Option<In<'t>>) -> In<'t> {
+        let key = |(at, node): In<'t>| (at, node.start_byte());
+        if let Some(inner) = inner.map(key) {
+            let mut passed = self.passed.borrow_mut();
+            let before = passed.get(&inner).cloned().unwrap_or_default();
+            let all = passed.entry(key(call)).or_default();
+            for one in std::iter::once(inner).chain(before) {
+                if !all.contains(&one) {
+                    all.push(one);
+                }
+            }
+        }
+        call
+    }
+
+    /// Whether `call` is `by`, or one that was passed on the way to it.
+    pub(super) fn is_on_the_way(&self, call: In<'t>, by: In<'t>) -> bool {
+        let key = |(at, node): In<'t>| (at, node.start_byte());
+        let passed = self.passed.borrow();
+        let before = passed.get(&key(by));
+        call == by || before.is_some_and(|before| before.contains(&key(call)))
+    }
+
+    /// `message = await self.messages.get()` and `await self.send(*message)`: the calls that put
+    /// something into the queue, each with what it puts there. And whether these are all.
+    #[allow(clippy::type_complexity)]
+    fn out_of_a_queue(
+        &self,
+        at: usize,
+        call: Node<'t>,
+    ) -> Option<(Vec<(usize, Node<'t>, Vec<Node<'t>>)>, bool)> {
+        let list = named_children(call.child_by_field_name("arguments")?);
+        let [only] = list.as_slice() else {
+            return None;
+        };
+        let name = *named_children(*only).first()?;
+        (only.kind() == "list_splat" && name.kind() == "identifier").then_some(())?;
+        let [value] = self.local_values(at, name)?[..] else {
+            return None;
+        };
+        let queue = self.queue_of(at, value)?;
+        let mut found = Vec::new();
+        let mut complete = true;
+        for (at, file) in self.files.iter().enumerate() {
+            for node in file.names.get(queue).into_iter().flatten() {
+                let object = match file.up(*node) {
+                    Some(up) if up.child_by_field_name("attribute") == Some(*node) => up,
+                    _ => *node,
+                };
+                let method = file.up(object).filter(|up| {
+                    up.kind() == "attribute" && up.child_by_field_name("object") == Some(object)
+                });
+                let Some(method) = method else {
+                    continue;
+                };
+                let key = method.child_by_field_name("attribute");
+                let put = file.up(method).filter(|call| call.kind() == "call");
+                let is_put = matches!(
+                    key.map(|key| file.text(key)),
+                    Some("put" | "put_nowait" | "append" | "appendleft")
+                );
+                let Some(put) = put.filter(|_| is_put) else {
+                    continue;
+                };
+                match Arguments::of(file, put).plain.first() {
+                    Some(item) if item.kind() == "tuple" => {
+                        found.push((at, put, named_children(*item)));
+                    }
+                    _ => complete = false,
+                }
+            }
+        }
+        (!found.is_empty()).then_some((found, complete))
+    }
+
+    /// `messages` of `await self.messages.get()`.
+    fn queue_of(&self, at: usize, value: Node<'t>) -> Option<&'t str> {
+        let file = &self.files[at];
+        if value.kind() == "await" || value.kind() == "parenthesized_expression" {
+            return self.queue_of(at, *named_children(value).first()?);
+        }
+        let function = value.child_by_field_name("function")?;
+        let method = file.text(function.child_by_field_name("attribute")?);
+        let object = function.child_by_field_name("object")?;
+        if method == "wait_for" {
+            return self.queue_of(at, *Arguments::of(file, value).plain.first()?);
+        }
+        let is_get = matches!(method, "get" | "get_nowait" | "popleft");
+        let named = object.child_by_field_name("attribute").unwrap_or(object);
+        (is_get && named.kind() == "identifier").then(|| file.text(named))
     }
 
     /// Every call of a function of the repository.
@@ -232,7 +337,7 @@ impl<'t> Walk<'t> {
         } else if around.is_some() {
             return None;
         }
-        let is_one_of_many = class.is_some() && self.is_defined_twice(name);
+        let is_one_of_many = class.is_some() && self.is_one_of_many(name);
         let importers = self.importers.get(&file).into_iter().flatten().copied();
         let files: Vec<usize> = match class {
             None => std::iter::once(file).chain(importers).collect(),
@@ -263,7 +368,9 @@ impl<'t> Walk<'t> {
                 };
                 if !is_it {
                     // Another object may have a method of this name, and it may be this one.
-                    found.complete &= !(is_key && class.is_some());
+                    let call = here.up(whole).filter(|call| call.kind() == "call");
+                    let fits = call.is_none_or(|call| self.fits((at, call), (file, function)));
+                    found.complete &= !(is_key && class.is_some() && fits);
                     continue;
                 }
                 let call = here.up(whole).filter(|call| {
@@ -278,18 +385,40 @@ impl<'t> Walk<'t> {
         Some(found)
     }
 
-    fn is_defined_twice(&self, name: &str) -> bool {
-        let all = self.files.iter().flat_map(|file| {
-            let named = file.names.get(name).into_iter().flatten();
-            named.filter(|node| {
-                let up = file.up(**node);
-                up.is_some_and(|up| {
+    /// Whether a method can take the values of a call.
+    fn fits(&self, (at, call): In<'t>, (file, function): In<'t>) -> bool {
+        let given = Arguments::of(&self.files[at], call);
+        let list = function.child_by_field_name("parameters");
+        let list = list.map(named_children).unwrap_or_default();
+        let takes_any = list
+            .iter()
+            .any(|p| self.files[file].name_of_parameter(*p).is_none());
+        // The first one is the object itself.
+        let of_values = list.get(1..).unwrap_or_default();
+        let needed = of_values.iter();
+        let needed = needed.filter(|p| p.child_by_field_name("value").is_none());
+        let given_now = given.plain.len() + given.named.len();
+        given.is_open || takes_any || (needed.count()..=of_values.len()).contains(&given_now)
+    }
+
+    /// Whether functions of this name take different values. Those that take the same ones are
+    /// one thing with several bodies.
+    fn is_one_of_many(&self, name: &str) -> bool {
+        let mut known: BTreeSet<Vec<&str>> = BTreeSet::new();
+        for file in &self.files {
+            for node in file.names.get(name).into_iter().flatten() {
+                let function = file.up(*node).filter(|up| {
                     up.kind() == "function_definition"
-                        && up.child_by_field_name("name") == Some(**node)
-                })
-            })
-        });
-        all.count() > 1
+                        && up.child_by_field_name("name") == Some(*node)
+                });
+                let list = function.and_then(|f| f.child_by_field_name("parameters"));
+                let names = list.into_iter().flat_map(named_children);
+                if list.is_some() {
+                    known.insert(names.filter_map(|p| file.name_of_parameter(p)).collect());
+                }
+            }
+        }
+        known.len() > 1
     }
 }
 

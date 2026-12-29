@@ -6,11 +6,13 @@
 
 mod callers;
 mod fields;
+mod kinds;
 mod names;
 mod scopes;
 pub(in crate::message_ends) mod tasks;
 mod upward;
 mod uses;
+mod web_sockets;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -142,6 +144,8 @@ struct Walk<'t> {
     gaps: Vec<Gap>,
     /// The parts that were read, by file.
     read: Vec<Vec<(usize, usize)>>,
+    /// The calls of helpers that were passed on the way to a call further out.
+    passed: RefCell<HashMap<(usize, usize), Vec<(usize, usize)>>>,
     /// The constants a name was read from, by their file and their first and last byte.
     constants: BTreeMap<(usize, usize, usize), Constant>,
 }
@@ -167,9 +171,14 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
     let files = source.files.iter().filter(|(path, _)| is_of_app(path));
     let files: Vec<&(String, String)> = files.collect();
     let has_sockets = follows_sockets(source);
+    // With Socket.IO every file is looked at anyway.
+    let of_web_sockets = match has_sockets {
+        true => Read::new(),
+        false => web_sockets::read(source, &files, lists),
+    };
     let has_tasks = files.iter().any(|(_, text)| tasks::is_named_in(text));
     if !has_sockets && !has_tasks {
-        return Read::new();
+        return of_web_sockets;
     }
     // Without a socket only the files that may hold a task are looked at.
     let texts = files.iter().map(|(p, t)| (p.as_str(), t.as_str()));
@@ -179,37 +188,13 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
         .filter(|(path, text)| has_sockets || tasks::may_hold_one(path, text))
         .filter_map(|(path, text)| Some((path.as_str(), text.as_str(), python::parse(text)?)))
         .collect();
-    let mut walk = Walk {
-        repo: source.spec,
-        texts,
-        files: trees
-            .iter()
-            .map(|(p, s, tree)| File::new(p, s, tree))
-            .collect(),
-        paths: source.files.iter().map(|(path, _)| path.as_str()).collect(),
-        file_at: trees
-            .iter()
-            .enumerate()
-            .map(|(at, (path, ..))| (*path, at))
-            .collect(),
-        modules: RefCell::default(),
-        importers: HashMap::new(),
-        has_namespaces: false,
-        open: Vec::new(),
-        seen: HashSet::new(),
-        held: HashSet::new(),
-        given_back: HashSet::new(),
-        hidden: Vec::new(),
-        ends: Vec::new(),
-        gaps: Vec::new(),
-        read: vec![Vec::new(); trees.len()],
-        constants: BTreeMap::new(),
-    };
+    let mut walk = Walk::new(source, &trees, texts);
     if has_tasks {
         walk.tasks();
     }
     if has_sockets {
         walk.look_around();
+        walk.all_web_sockets();
         walk.start();
     }
     while let Some(holder) = walk.next() {
@@ -221,18 +206,14 @@ pub(super) fn read(source: &Source<'_>, lists: &mut Lists) -> Read {
         }
         walk.follow(&holder);
     }
-    walk.mark_constants();
-    let ends = &mut walk.ends;
-    ends.sort_by(|a, b| (&a.place.file, a.place.line).cmp(&(&b.place.file, b.place.line)));
-    lists.ends.append(ends);
-    lists.gaps.append(&mut walk.gaps);
-    let read = walk.files.iter().zip(walk.read);
-    read.map(|(file, mut parts)| {
-        parts.sort_unstable();
-        parts.dedup();
-        (file.path.to_string(), parts)
-    })
-    .collect()
+    let mut read = walk.done(lists);
+    for (path, parts) in of_web_sockets {
+        let all = read.entry(path).or_default();
+        all.extend(parts);
+        all.sort_unstable();
+        all.dedup();
+    }
+    read
 }
 
 impl<'t> File<'t> {
@@ -374,6 +355,52 @@ impl<'t> Arguments<'t> {
 }
 
 impl<'t> Walk<'t> {
+    fn new(
+        source: &Source<'t>,
+        trees: &'t [(&'t str, &'t str, Tree)],
+        texts: Vec<(&'t str, &'t str)>,
+    ) -> Self {
+        let files = trees.iter();
+        let files = files.map(|(p, s, tree)| File::new(p, s, tree));
+        let at = trees.iter().enumerate();
+        Walk {
+            repo: source.spec,
+            texts,
+            files: files.collect(),
+            paths: source.files.iter().map(|(path, _)| path.as_str()).collect(),
+            file_at: at.map(|(at, (path, ..))| (*path, at)).collect(),
+            modules: RefCell::default(),
+            importers: HashMap::new(),
+            has_namespaces: false,
+            open: Vec::new(),
+            seen: HashSet::new(),
+            held: HashSet::new(),
+            given_back: HashSet::new(),
+            hidden: Vec::new(),
+            ends: Vec::new(),
+            gaps: Vec::new(),
+            read: vec![Vec::new(); trees.len()],
+            passed: RefCell::default(),
+            constants: BTreeMap::new(),
+        }
+    }
+
+    /// Hands over what was found, and says which parts of the files were read.
+    fn done(mut self, lists: &mut Lists) -> Read {
+        self.mark_constants();
+        let ends = &mut self.ends;
+        ends.sort_by(|a, b| (&a.place.file, a.place.line).cmp(&(&b.place.file, b.place.line)));
+        lists.ends.append(ends);
+        lists.gaps.append(&mut self.gaps);
+        let read = self.files.iter().zip(self.read);
+        read.map(|(file, mut parts)| {
+            parts.sort_unstable();
+            parts.dedup();
+            (file.path.to_string(), parts)
+        })
+        .collect()
+    }
+
     fn hold(&mut self, conn: Conn, by: By) {
         self.held.insert(by.clone());
         let holder = Holder { conn, by };

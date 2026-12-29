@@ -1,11 +1,12 @@
 //! What a receiver in JavaScript or TypeScript takes out of a message.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{Need, Path, Read, Taken, What, When};
 use crate::client_server::syntax::module::{is_function, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId};
+use crate::message_ends::branches::LOGS;
 use crate::message_ends::code::Code;
 
 /// Places looked at for one receiver. Past them the message goes on whole.
@@ -22,18 +23,8 @@ pub(in crate::message_ends) fn taken(
 ) -> Option<Taken> {
     let function = code.function(handler)?;
     let module = code.program.module(function.file)?;
-    let mut look = Look {
-        code,
-        found: Taken::default(),
-        raw: Vec::new(),
-        names: HashSet::new(),
-        left: MAX_STEPS,
-    };
-    let home = From {
-        path: Path::default(),
-        depends_on: Vec::new(),
-        calls: 0,
-    };
+    let mut look = Look::new(code);
+    let home = From::default();
     let parameters = parameters(module, function.node);
     for (index, parameter) in parameters.iter().enumerate().skip(skip) {
         let name = module.tree.text(*parameter);
@@ -75,28 +66,81 @@ fn parameters(module: &Module<'_>, function: NodeId) -> Vec<NodeId> {
 }
 
 /// How a place came to hold a part of the message.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct From {
     path: Path,
     /// The conditions on the way to the call that leads here.
     depends_on: Vec<Condition>,
     calls: usize,
+    /// The calls on the way, the last one at the end. What a function gives back goes there.
+    by: Vec<At>,
 }
 
-/// What decides whether a place is reached: the condition, or `None` for anything else.
-type Condition = Option<At>;
+/// What decides whether a place is reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Condition {
+    /// The expression that decides, or `None` for anything else.
+    pub(super) on: Option<At>,
+    pub(super) way: Way,
+}
 
-struct Look<'c, 'p, 's> {
-    code: &'c Code<'p, 's>,
-    found: Taken,
-    raw: Vec<(Read, Vec<Condition>)>,
+/// What the expression of a condition has to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Way {
+    True,
+    False,
+    /// The value of a `switch` has to lead to this case.
+    Case(At),
+    /// The name of the message has to be this one: the key of a table of functions.
+    Named(String),
+    NotKnown,
+}
+
+impl Condition {
+    const OTHER: Condition = Condition {
+        on: None,
+        way: Way::NotKnown,
+    };
+}
+
+/// What the event of a plain web socket holds: the text of the message under these keys.
+#[derive(Debug, Clone)]
+pub(in crate::message_ends) struct Wire {
+    pub(in crate::message_ends) text: Vec<String>,
+}
+
+/// The value that stands for the event of a web socket.
+const EVENT: usize = usize::MAX;
+
+pub(super) struct Look<'c, 'p, 's> {
+    pub(super) code: &'c Code<'p, 's>,
+    pub(super) found: Taken,
+    pub(super) raw: Vec<(Read, Vec<Condition>)>,
+    /// The parts that go on whole, each with what decides it.
+    pub(super) went: Vec<(Path, Vec<Condition>)>,
+    /// The expressions that stand for a part of the message.
+    pub(super) parts: HashMap<At, Path>,
+    wire: Option<Wire>,
     /// Every name that holds the message or a part of it.
     names: HashSet<(FileId, Scoped<'s>)>,
     left: usize,
 }
 
-impl<'p, 's> Look<'_, 'p, 's> {
-    fn module(&self, file: FileId) -> Option<&'p Module<'s>> {
+impl<'c, 'p, 's> Look<'c, 'p, 's> {
+    pub(super) fn new(code: &'c Code<'p, 's>) -> Self {
+        Look {
+            code,
+            found: Taken::default(),
+            raw: Vec::new(),
+            went: Vec::new(),
+            parts: HashMap::new(),
+            wire: None,
+            names: HashSet::new(),
+            left: MAX_STEPS,
+        }
+    }
+
+    pub(super) fn module(&self, file: FileId) -> Option<&'p Module<'s>> {
         self.code.program.module(file)
     }
 
@@ -106,7 +150,7 @@ impl<'p, 's> Look<'_, 'p, 's> {
         for (mut read, depends_on) in raw {
             read.when = match depends_on.is_empty() {
                 true => When::Always,
-                false if depends_on.iter().any(|on| self.is_of_message(*on)) => When::ByMessage,
+                false if depends_on.iter().any(|c| self.is_of_message(c)) => When::ByMessage,
                 false => When::Sometimes,
             };
             if !self.found.reads.contains(&read) {
@@ -116,8 +160,8 @@ impl<'p, 's> Look<'_, 'p, 's> {
         self.found
     }
 
-    fn is_of_message(&self, condition: Condition) -> bool {
-        let Some(at) = condition else {
+    pub(super) fn is_of_message(&self, condition: &Condition) -> bool {
+        let Some(at) = condition.on else {
             return false;
         };
         let Some(module) = self.module(at.file) else {
@@ -148,6 +192,7 @@ impl<'p, 's> Look<'_, 'p, 's> {
     }
 
     fn goes_on(&mut self, from: &From) {
+        self.went.push((from.path.clone(), from.depends_on.clone()));
         self.found.goes_on.insert(from.path.clone());
     }
 
@@ -343,11 +388,15 @@ impl<'p, 's> Look<'_, 'p, 's> {
             file: at.file,
             node,
         };
-        let around = self.conditions(module, at);
+        let outer = from.depends_on.clone();
         let mut from = from.clone();
+        from.depends_on.extend(self.conditions(module, at));
+        // They are in `from` already.
+        let around: Vec<Condition> = Vec::new();
         let mut node = at.node;
         // `order?.total` asks for `order` only.
         loop {
+            self.parts.insert(here(node), from.path.clone());
             let up = tree.parent(node);
             if up == node {
                 return;
@@ -374,6 +423,11 @@ impl<'p, 's> Look<'_, 'p, 's> {
                     let outer = tree.parent(up);
                     let is_called = tree.is(outer, "call_expression")
                         && tree.child(outer, "function") == Some(up);
+                    // `data.toString()` of a web socket is its text too.
+                    if key == "toString" && is_called && self.is_text(&from.path) {
+                        node = outer;
+                        continue;
+                    }
                     if key == "length" || (is_called && method_of(key).is_some()) {
                         let what = method_of(key).flatten();
                         self.read(here(up), &from, need, what, &around);
@@ -443,11 +497,8 @@ impl<'p, 's> Look<'_, 'p, 's> {
                     let Some(name) = tree.child(up, "name") else {
                         return self.goes_on(&from);
                     };
-                    if !tree.is(name, "object_pattern") {
-                        // What is done with the name says what is needed.
-                        let depends_on = std::mem::take(&mut from.depends_on);
-                        from.depends_on = depends_on;
-                    }
+                    // Each use of the name has the conditions around it itself.
+                    from.depends_on = outer;
                     return self.pattern(at.file, name, &from);
                 }
                 "assignment_expression" if is("left") => {
@@ -483,6 +534,17 @@ impl<'p, 's> Look<'_, 'p, 's> {
                 "template_substitution" => {
                     return self.read(here(node), &from, Need::Used, None, &around);
                 }
+                // What a function gives back goes to where it is called.
+                "return_statement" if self.wire.is_some() && !from.by.is_empty() => {
+                    return self.given_back(&from);
+                }
+                kind if is_function(kind)
+                    && is("body")
+                    && self.wire.is_some()
+                    && !from.by.is_empty() =>
+                {
+                    return self.given_back(&from);
+                }
                 _ => {
                     self.read(here(node), &from, Need::Used, None, &around);
                     return self.goes_on(&from);
@@ -503,6 +565,9 @@ impl<'p, 's> Look<'_, 'p, 's> {
             node: tree.parent(arguments.node),
         };
         let called = tree.child(call.node, "function");
+        if self.wire.is_some() && self.wired(call, called, from) {
+            return;
+        }
         match called.map_or("", |c| tree.text(c)) {
             "JSON.parse" => {
                 self.read(at, from, Need::Needed, Some(What::Text), around);
@@ -530,6 +595,7 @@ impl<'p, 's> Look<'_, 'p, 's> {
                     path: from.path.clone(),
                     depends_on: [from.depends_on.as_slice(), around].concat(),
                     calls: from.calls + 1,
+                    by: from.by.iter().copied().chain([call]).collect(),
                 };
                 self.parameter(function, parameter, &inner);
             }
@@ -540,6 +606,148 @@ impl<'p, 's> Look<'_, 'p, 's> {
                 self.goes_on(from);
             }
         }
+    }
+
+    // ── web sockets ──────────────────────────────────────────────────────────
+
+    /// Follows the message of a web socket: the function gets the event, or the text itself, and
+    /// the message is what `JSON.parse` makes of that text. `false` when the code doesn't show
+    /// the function.
+    pub(super) fn follow_wire(&mut self, handler: At, wire: Wire) -> bool {
+        self.wire = Some(wire);
+        let Some(function) = self.code.function(handler) else {
+            return false;
+        };
+        let Some(module) = self.module(function.file) else {
+            return false;
+        };
+        if let Some(first) = parameters(module, function.node).first() {
+            let event = From {
+                path: Path::of(EVENT),
+                ..From::default()
+            };
+            self.parameter(function, *first, &event);
+        }
+        true
+    }
+
+    fn is_text(&self, path: &Path) -> bool {
+        let wire = self.wire.as_ref();
+        path.value == EVENT && wire.is_some_and(|wire| wire.text == path.fields)
+    }
+
+    fn given_back(&mut self, from: &From) {
+        let mut from = from.clone();
+        if let Some(call) = from.by.pop() {
+            self.place(call, &from);
+        }
+    }
+
+    /// Calls that give the message back, or do nothing with it.
+    fn wired(&mut self, call: At, called: Option<NodeId>, from: &From) -> bool {
+        let Some(module) = self.module(call.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let name = called.map_or("", |c| tree.text(c));
+        let method = name.rsplit('.').next().unwrap_or(name);
+        if self.is_text(&from.path) {
+            match name {
+                "JSON.parse" => {
+                    let message = From {
+                        path: Path::of(0),
+                        ..from.clone()
+                    };
+                    self.place(call, &message);
+                    return true;
+                }
+                "String" => {
+                    self.place(call, from);
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+        if from.path.value == EVENT {
+            return false;
+        }
+        // `logger.warn("unknown message", msg)`
+        if is_log(name) {
+            return true;
+        }
+        // `Message.parse(msg)` of a package that checks it.
+        if method == "parse" && from.path.fields.is_empty() {
+            self.place(call, from);
+            return true;
+        }
+        // `handlers[msg.type](msg)`
+        let table = called.map(|c| module.bare(c));
+        let table = table.filter(|c| tree.is(*c, "subscript_expression"));
+        let table = table.and_then(|c| Some((tree.child(c, "object")?, tree.child(c, "index")?)));
+        let Some((object, index)) = table else {
+            return false;
+        };
+        let here = |node| At {
+            file: call.file,
+            node,
+        };
+        let entries = self.entries(here(object));
+        if entries.is_empty() {
+            return false;
+        }
+        let arguments = self.code.arguments(call);
+        for (name, function) in entries {
+            let Some(module) = self.module(function.file) else {
+                continue;
+            };
+            let parameters = parameters(module, function.node);
+            for (argument, parameter) in arguments.iter().zip(parameters) {
+                if self.parts.get(argument) != Some(&from.path) {
+                    continue;
+                }
+                let mut inner = from.clone();
+                inner.depends_on.push(Condition {
+                    on: Some(here(index)),
+                    way: Way::Named(name.clone()),
+                });
+                inner.calls += 1;
+                inner.by.push(call);
+                self.parameter(function, parameter, &inner);
+            }
+        }
+        true
+    }
+
+    /// The names and the functions of a table that is written out.
+    pub(super) fn entries(&self, table: At) -> Vec<(String, At)> {
+        let Some(object) = self.code.object(table) else {
+            return Vec::new();
+        };
+        let Some(module) = self.module(object.file) else {
+            return Vec::new();
+        };
+        let tree = &module.tree;
+        let here = |node| At {
+            file: object.file,
+            node,
+        };
+        let entry = |entry: NodeId| {
+            let (key, value) = match tree.kind(entry) {
+                "pair" => (tree.child(entry, "key")?, tree.child(entry, "value")?),
+                "method_definition" => (tree.child(entry, "name")?, entry),
+                "shorthand_property_identifier" => (entry, entry),
+                _ => return None,
+            };
+            let is_plain = !tree.is(key, "computed_property_name");
+            let function = self.code.function(here(value))?;
+            is_plain.then(|| (plain_key(tree.text(key)).to_string(), function))
+        };
+        let entries = tree.children(object.node);
+        let entries = entries.filter(|e| !tree.is(*e, "comment"));
+        entries
+            .map(entry)
+            .collect::<Option<_>>()
+            .unwrap_or_default()
     }
 
     /// What decides whether the function around `at` gets there.
@@ -553,38 +761,45 @@ impl<'p, 's> Look<'_, 'p, 's> {
                 return found;
             }
             let of = |field: &str| tree.child(up, field);
-            let on = |field: &str| {
-                of(field).map(|node| At {
-                    file: at.file,
-                    node,
-                })
+            let here = |node| At {
+                file: at.file,
+                node,
+            };
+            let on = |field: &str, way: Way| Condition {
+                on: of(field).map(here),
+                way,
             };
             match tree.kind(up) {
                 "if_statement" | "ternary_expression" | "while_statement"
                     if of("condition") != Some(node) =>
                 {
-                    found.push(on("condition"));
+                    let is_no = of("alternative") == Some(node);
+                    found.push(on("condition", if is_no { Way::False } else { Way::True }));
                 }
                 "binary_expression" if of("right") == Some(node) => {
                     let operator = of("operator").map_or("", |o| tree.text(o));
+                    let way = match operator {
+                        "&&" => Way::True,
+                        "||" => Way::False,
+                        _ => Way::NotKnown,
+                    };
                     if matches!(operator, "&&" | "||" | "??") {
-                        found.push(on("left"));
+                        found.push(on("left", way));
                     }
                 }
-                "switch_case" if of("value") != Some(node) => {
+                "switch_case" | "switch_default" if of("value") != Some(node) => {
                     let switch = tree.parent(tree.parent(up));
-                    let value = tree.child(switch, "value");
-                    found.push(value.map(|node| At {
-                        file: at.file,
-                        node,
-                    }));
+                    found.push(Condition {
+                        on: tree.child(switch, "value").map(here),
+                        way: Way::Case(here(up)),
+                    });
                 }
-                "switch_default" | "catch_clause" | "for_statement" | "for_in_statement"
+                "catch_clause" | "for_statement" | "for_in_statement"
                     if of("right") != Some(node) =>
                 {
-                    found.push(None);
+                    found.push(Condition::OTHER);
                 }
-                "try_statement" => found.push(None),
+                "try_statement" => found.push(Condition::OTHER),
                 kind if is_function(kind) => {
                     let is_run = tree.is(tree.parent(up), "call_expression");
                     // The function itself is the one that gets the message, or one inside it.
@@ -592,7 +807,7 @@ impl<'p, 's> Look<'_, 'p, 's> {
                     if outer == up || self.is_followed(module, up) || is_run {
                         return found;
                     }
-                    found.push(None);
+                    found.push(Condition::OTHER);
                 }
                 // `if (!order) return;` before it.
                 "statement_block" | "program" => {
@@ -607,10 +822,22 @@ impl<'p, 's> Look<'_, 'p, 's> {
                                 "return_statement" | "throw_statement" | "continue_statement"
                             )
                         }) {
-                            found.push(tree.child(before, "condition").map(|node| At {
-                                file: at.file,
-                                node,
-                            }));
+                            // Only when it leaves for sure does the rest say something.
+                            let yes = tree.child(before, "consequence");
+                            let last = yes.map(|yes| match tree.kind(yes) {
+                                "statement_block" => tree.children(yes).last().unwrap_or(yes),
+                                _ => yes,
+                            });
+                            let leaves = last.is_some_and(|last| {
+                                matches!(
+                                    tree.kind(last),
+                                    "return_statement" | "throw_statement" | "continue_statement"
+                                )
+                            }) && tree.child(before, "alternative").is_none();
+                            found.push(Condition {
+                                on: tree.child(before, "condition").map(here),
+                                way: if leaves { Way::False } else { Way::NotKnown },
+                            });
                         }
                     }
                 }
@@ -629,6 +856,12 @@ impl<'p, 's> Look<'_, 'p, 's> {
                     .is_some_and(|of| std::ptr::eq(of, module))
         })
     }
+}
+
+/// `console.log`, `logger.warn`
+pub(super) fn is_log(called: &str) -> bool {
+    let method = called.rsplit_once('.').map(|(_, method)| method);
+    method.is_some_and(|method| LOGS.contains(&method))
 }
 
 /// Whether a name gets another value here.

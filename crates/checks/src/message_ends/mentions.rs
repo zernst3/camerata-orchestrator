@@ -508,13 +508,35 @@ impl<'w> Search<'w> {
             Kind::Key => is_all && !one.is_channel,
             // `update` is a word of SQL. What it sends stands between quotes.
             Kind::File if !one.is_channel && !other.path.ends_with(".sql") => {
-                // `message="Released"` is a variable of a script.
-                is_whole && (one.is_distinct || is_quoted || !other.path.ends_with(".sh"))
+                // `message="Released"` is a variable of a script, and `join(room)` a function.
+                let is_word = other.path.ends_with(".sh")
+                    || other.path.ends_with(".py")
+                        && one
+                            .ends
+                            .iter()
+                            .all(|road| road.name.starts_with("Web sockets"))
+                        && !is_text_of_python(before, after);
+                is_whole && (one.is_distinct || is_quoted || !is_word)
             }
             Kind::Literal if is_all => true,
             Kind::File | Kind::Literal | Kind::Prose => is_quoted || (one.is_distinct && is_whole),
         }
     }
+}
+
+/// Whether a word of a Python file stands in a text, or is the name of an argument.
+fn is_text_of_python(before: &str, after: &str) -> bool {
+    let line = before.rsplit('\n').next().unwrap_or(before);
+    let mut quote = None;
+    for sign in line.chars() {
+        match quote {
+            Some(open) if open == sign => quote = None,
+            None if matches!(sign, '"' | '\'') => quote = Some(sign),
+            _ => {}
+        }
+    }
+    let is_argument = after.starts_with('=') && !after.starts_with("==");
+    quote.is_some() || is_argument && line.trim_end().ends_with(['(', ','])
 }
 
 /// Whether the text puts a name together that begins like this one: `f"order:{kind}"`,

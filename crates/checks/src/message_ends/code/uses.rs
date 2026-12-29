@@ -129,7 +129,7 @@ impl<'p, 's> Code<'p, 's> {
             copies: false,
             steps: MAX_STEPS,
         };
-        let walked = flow::uses(self.program, &[Start::Made(function)], reach);
+        let walked = flow::uses(self.program, &[self.start_of(function)], reach);
         let mut found: Vec<Run> = walked
             .uses
             .into_iter()
@@ -235,6 +235,22 @@ impl<'p, 's> Code<'p, 's> {
         }
     }
 
+    /// Where the uses of a function are followed from. `function tell(message) { ... }` inside
+    /// another function is only found by its name.
+    fn start_of(&self, function: At) -> Start<'s> {
+        let named = || {
+            let module = self.program.module(function.file)?;
+            let tree = &module.tree;
+            let up = tree.parent(function.node);
+            let is_it = tree.kind(function.node).ends_with("function_declaration")
+                && tree.is(up, "statement_block");
+            let name = tree.child(function.node, "name").filter(|_| is_it)?;
+            let name = module.key_of(tree.text(name), up)?;
+            Some(Start::Name(function.file, name))
+        };
+        named().unwrap_or(Start::Made(function))
+    }
+
     /// Every call of a function, also of a method and of one that is handed on.
     pub(super) fn callers(&self, function: At) -> Rc<Callers> {
         if let Some(known) = self.callers.borrow().get(&function) {
@@ -245,7 +261,7 @@ impl<'p, 's> Code<'p, 's> {
             copies: false,
             steps: MAX_STEPS,
         };
-        let walked = flow::uses(self.program, &[Start::Made(function)], reach);
+        let walked = flow::uses(self.program, &[self.start_of(function)], reach);
         let mut calls: Vec<(At, bool)> = Vec::new();
         let mut complete = true;
         for used in walked.uses {

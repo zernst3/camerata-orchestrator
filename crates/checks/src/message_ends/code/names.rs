@@ -34,7 +34,7 @@ impl<'p, 's> Code<'p, 's> {
     }
 
     /// The expression that an object gives a key: `EVENTS.paid` in `{ name: EVENTS.paid }`.
-    fn member_in(&self, object: At, key: &str) -> Option<At> {
+    pub(in crate::message_ends) fn member_in(&self, object: At, key: &str) -> Option<At> {
         let tree = &self.program.module(object.file)?.tree;
         let node = tree
             .children(object.node)

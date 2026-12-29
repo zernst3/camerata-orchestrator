@@ -9,6 +9,7 @@ mod python;
 mod socket_io;
 mod supabase;
 mod unfollowed;
+pub(super) mod web_socket;
 
 use std::collections::HashSet;
 
@@ -45,11 +46,12 @@ struct Library {
     follows: fn(package: &str, name: &str) -> Use,
 }
 
-const LIBRARIES: [Library; 4] = [
+const LIBRARIES: [Library; 5] = [
     supabase::LIBRARY,
     inngest::LIBRARY,
     socket_io::LIBRARY,
     bullmq::LIBRARY,
+    web_socket::LIBRARY,
 ];
 
 /// Tools without a reader, by package or by what a browser has. They only give a note that they
@@ -57,8 +59,6 @@ const LIBRARIES: [Library; 4] = [
 const NOT_READ: &[(&str, &str)] = &[
     ("pusher", "Pusher events"),
     ("pusher-js", "Pusher events"),
-    ("ws", "Web sockets without a library"),
-    ("WebSocket", "Web sockets without a library"),
     ("bull", "Bull jobs"),
     ("EventSource", "Server-sent events"),
 ];
@@ -78,7 +78,6 @@ const NOT_READ_IN_PYTHON: &[(&str, &str)] = &[
     ("kafka", "Kafka messages"),
     ("pika", "RabbitMQ messages"),
     ("aio_pika", "RabbitMQ messages"),
-    ("websockets", "Web sockets without a library"),
 ];
 
 /// Whether a reader fills both sides of this road.
@@ -227,6 +226,10 @@ fn may_be_code(path: &str) -> bool {
         ".md",
         ".txt",
         ".json",
+        ".geojson",
+        ".bat",
+        ".cmd",
+        ".ps1",
         ".yaml",
         ".yml",
         ".toml",
@@ -268,6 +271,12 @@ fn may_tell(path: &str) -> bool {
         ".snap",
         // It only says which tables there are.
         ".prisma",
+        "LICENSE",
+        "LICENSE.md",
+        "LICENSE.txt",
+        "COPYING",
+        "NOTICE",
+        "ignore",
     ];
     !is_installed(path) && !is_test_path(path) && !NOTHING.iter().any(|end| path.ends_with(end))
 }

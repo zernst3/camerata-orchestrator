@@ -41,6 +41,8 @@ pub(super) struct Elsewhere<'p> {
     words: HashMap<&'p str, (usize, usize)>,
     /// The same of markup that calls nothing a connection has: `v-if="socket.connected"`.
     in_pages: HashMap<&'p str, (usize, usize)>,
+    /// The same of code that may use a plain web socket.
+    of_sockets: HashMap<&'p str, (usize, usize)>,
     /// The files and folders in paths: `lib` and `live` in `"../lib/live.ts"`.
     paths: HashMap<&'p str, (usize, usize)>,
     /// The files that are read.
@@ -70,6 +72,8 @@ impl<'p> Elsewhere<'p> {
                 true => &mut found.in_pages,
                 false => &mut found.words,
             };
+            let signs = [".send(", "onmessage", "\"message\"", "'message'"];
+            let has_sockets = signs.iter().any(|sign| unread.text.contains(sign));
             for (at, run) in runs(unread.text) {
                 if run.contains('/') {
                     for name in run.split('/').map(stem) {
@@ -78,6 +82,10 @@ impl<'p> Elsewhere<'p> {
                 } else {
                     for (from, word) in words(run) {
                         words_in_file.entry(word).or_insert((file, at + from));
+                        if has_sockets {
+                            let known = found.of_sockets.entry(word);
+                            known.or_insert((file, at + from));
+                        }
                     }
                 }
             }
@@ -93,6 +101,11 @@ impl<'p> Elsewhere<'p> {
     /// Where code that isn't read may send or receive on the connection `at`.
     pub(super) fn reaches_connection(&self, program: &Program<'_>, at: At) -> Option<Mention> {
         self.mentions(program, at, &[&self.words])
+    }
+
+    /// Where code that isn't read may send or receive on the plain web socket `at`.
+    pub(super) fn reaches_web_socket(&self, program: &Program<'_>, at: At) -> Option<Mention> {
+        self.mentions(program, at, &[&self.of_sockets])
     }
 
     fn mentions(

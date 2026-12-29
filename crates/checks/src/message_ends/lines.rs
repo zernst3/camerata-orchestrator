@@ -29,7 +29,7 @@ impl Comparison {
         });
         lines.extend(rows.map(|(_, d)| sentence(d, &lists.ends)));
         lines.extend(notes.iter().map(|note| {
-            let places = listed(note.places.iter().map(|(repo, place)| in_repo(repo, place)));
+            let places = by_file(&note.places);
             match note.messages {
                 0 => format!("Not read: {}, in {places}.", note.cause),
                 1 => format!("Can't tell about 1 message: {}, in {places}.", note.cause),
@@ -41,6 +41,29 @@ impl Comparison {
         }));
         lines
     }
+}
+
+/// The most lines that are named of one file. The rest is counted.
+const MOST_LINES: usize = 5;
+
+/// Places in the order of their files, each file once: `src/a.ts:3, 9, src/b.ts:4`.
+fn by_file(places: &[(String, Place)]) -> String {
+    let mut files: Vec<(String, Vec<u32>)> = Vec::new();
+    for (repo, place) in places {
+        let file = format!("{repo} {}", place.file);
+        match files.iter_mut().find(|(known, _)| *known == file) {
+            Some((_, lines)) => lines.push(place.line),
+            None => files.push((file, vec![place.line])),
+        }
+    }
+    listed(files.into_iter().map(|(file, lines)| {
+        let named: Vec<String> = lines.iter().take(MOST_LINES).map(u32::to_string).collect();
+        let named = named.join(", ");
+        match lines.len().saturating_sub(MOST_LINES) {
+            0 => format!("{file}:{named}"),
+            more => format!("{file}:{named} and {more} more"),
+        }
+    }))
 }
 
 fn in_repo(repo: &str, place: &Place) -> String {

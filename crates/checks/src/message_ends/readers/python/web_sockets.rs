@@ -1,0 +1,854 @@
+//! Web sockets in Python: what FastAPI, Starlette, aiohttp, Django Channels, Tornado and
+//! `websockets` have in common. A message is a dictionary that says itself what it is, sent as
+//! JSON. The roads and the rest of it are those of `readers::web_socket`.
+
+use super::callers::In;
+use super::fields::{From, Look};
+use super::kinds::Told;
+use super::*;
+use crate::message_ends::fields::kinds::{Others, KEYS};
+use crate::message_ends::fields::{Given, Shape};
+use crate::message_ends::readers::web_socket::{no_name, NOT_COMPARED, TO_APP, TO_SERVER};
+
+/// Names for names, helpers around helpers.
+const MAX_DEPTH: usize = 5;
+/// How often the files are looked for that call what was found.
+const MAX_ROUNDS: usize = 3;
+const SEES_EVERY: &str = "a function that sees every message may handle it";
+
+/// Which end of a connection it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum At {
+    App,
+    Server,
+}
+
+/// A message that is sent: the dictionary, the expression that stands for it, and the call of the
+/// helper that gives it. Without a dictionary the code doesn't show it.
+struct Message<'t> {
+    object: Option<In<'t>>,
+    whole: In<'t>,
+    by: Option<In<'t>>,
+}
+
+fn has_one(text: &str) -> bool {
+    ["ebsocket", "ebSocket", "ws_connect(", "WSMsgType"]
+        .iter()
+        .any(|sign| text.contains(sign))
+}
+
+/// Adds the ends of the Python files, and says which parts of them were read.
+pub(super) fn read(
+    source: &Source<'_>,
+    files: &[&(String, String)],
+    lists: &mut Lists,
+) -> super::Read {
+    let speaks = |text: &str| {
+        has_one(text)
+            && [
+                "send",
+                "recv",
+                "receive",
+                "write_message",
+                "on_message",
+                "iter_json",
+            ]
+            .iter()
+            .any(|word| text.contains(word))
+    };
+    let paths: HashSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+    let mut chosen: BTreeSet<&str> = BTreeSet::new();
+    let mut trees: Vec<(&str, &str, Tree)> = Vec::new();
+    for (path, _) in files.iter().filter(|(_, text)| speaks(text)) {
+        add(files, path, &mut chosen, &mut trees);
+    }
+    if trees.is_empty() {
+        return super::Read::new();
+    }
+    // The files that call them, and those that hold their constants.
+    let mut done = 0;
+    let mut signs: BTreeSet<String> = SENDS.iter().map(ToString::to_string).collect();
+    for round in 0..MAX_ROUNDS {
+        let mut calls: BTreeSet<String> = BTreeSet::new();
+        let mut modules: Vec<String> = Vec::new();
+        for (path, text, tree) in &trees[done..] {
+            around_a_send(tree, text, &signs, &mut calls);
+            if round == 0 {
+                modules.extend(imported_by(path, text, tree));
+            }
+        }
+        done = trees.len();
+        for module in modules {
+            if let Some(path) = resolve_python_module(&module, &paths) {
+                add(files, &path, &mut chosen, &mut trees);
+            }
+        }
+        for (path, text) in files {
+            if calls.iter().any(|call| text.contains(call.as_str())) {
+                add(files, path, &mut chosen, &mut trees);
+            }
+        }
+        if done == trees.len() {
+            break;
+        }
+        signs = calls;
+    }
+    trees.sort_by_key(|(path, ..)| *path);
+    let texts = files.iter().map(|(p, t)| (p.as_str(), t.as_str()));
+    let mut walk = Walk::new(source, &trees, texts.collect());
+    walk.look_around();
+    walk.all_web_sockets();
+    walk.done(lists)
+}
+
+/// Reads one more file.
+fn add<'f>(
+    files: &[&'f (String, String)],
+    path: &str,
+    chosen: &mut BTreeSet<&'f str>,
+    trees: &mut Vec<(&'f str, &'f str, Tree)>,
+) {
+    let of = files.iter().find(|(known, _)| known == path);
+    if let Some((path, text)) = of.filter(|(path, _)| !chosen.contains(path.as_str())) {
+        chosen.insert(path);
+        let tree = python::parse(text);
+        trees.extend(tree.map(|tree| (path.as_str(), text.as_str(), tree)));
+    }
+}
+
+/// What sends a message.
+const SENDS: &[&str] = &[
+    ".send(",
+    ".send_json(",
+    ".send_text(",
+    ".send_str(",
+    "write_message(",
+    ".put(",
+    ".put_nowait(",
+];
+
+/// `broadcast(` for each function that calls one of these.
+fn around_a_send(
+    tree: &Tree,
+    source: &str,
+    signs: &BTreeSet<String>,
+    found: &mut BTreeSet<String>,
+) {
+    for node in descendants(tree.root_node()) {
+        if node.kind() != "function_definition" {
+            continue;
+        }
+        let of = text(node, source);
+        let name = node.child_by_field_name("name").map(|n| text(n, source));
+        if let Some(name) = name.filter(|n| !n.starts_with("__") && n.len() > 3) {
+            if signs.iter().any(|sign| of.contains(sign.as_str())) {
+                found.insert(format!("{name}("));
+            }
+        }
+    }
+}
+
+/// The modules that a file imports, from the top of the repository.
+fn imported_by(path: &str, source: &str, tree: &Tree) -> Vec<String> {
+    let folder: Vec<&str> = path.split('/').collect();
+    let whole = |module: &str| {
+        let dots = module.chars().take_while(|c| *c == '.').count();
+        if dots == 0 {
+            return module.to_string();
+        }
+        let mut parts = folder[..folder.len().saturating_sub(dots)].to_vec();
+        parts.extend(module[dots..].split('.').filter(|p| !p.is_empty()));
+        parts.join(".")
+    };
+    let mut found = Vec::new();
+    for node in descendants(tree.root_node()) {
+        if node.kind() != "import_from_statement" {
+            continue;
+        }
+        let Some(module) = node.child_by_field_name("module_name") else {
+            continue;
+        };
+        let base = whole(text(module, source));
+        for part in named_children(node).into_iter().filter(|p| *p != module) {
+            let name = part.child_by_field_name("name").unwrap_or(part);
+            found.push(format!("{base}.{}", text(name, source)));
+        }
+        found.push(base);
+    }
+    found
+}
+
+impl<'t> Walk<'t> {
+    pub(super) fn all_web_sockets(&mut self) {
+        for at in 0..self.files.len() {
+            if has_one(self.files[at].source) {
+                self.web_sockets(at);
+            }
+        }
+    }
+
+    fn web_sockets(&mut self, at: usize) {
+        let nodes = self.files[at].nodes.clone();
+        for node in nodes {
+            match node.kind() {
+                "call" => {
+                    self.is_sent(at, node);
+                    self.is_handed_on(at, node);
+                    self.is_received(at, node);
+                }
+                "for_statement" => self.loops(at, node),
+                "function_definition" => self.is_handler(at, node),
+                _ => {}
+            }
+        }
+    }
+
+    fn method(&self, at: usize, call: Node<'t>) -> Option<(Node<'t>, &'t str)> {
+        let function = call.child_by_field_name("function")?;
+        (function.kind() == "attribute").then_some(())?;
+        let method = function.child_by_field_name("attribute")?;
+        let object = function.child_by_field_name("object")?;
+        Some((object, self.files[at].text(method)))
+    }
+
+    // ── which end it is ──────────────────────────────────────────────────────
+
+    /// Whether an expression is called as a web socket is.
+    fn is_socket(&self, at: usize, object: Node<'t>) -> bool {
+        let file = &self.files[at];
+        let name = last_key(file.text(object)).trim_matches('_').to_lowercase();
+        if name == "self" {
+            return self.is_in_a_consumer(at, object);
+        }
+        let whole = ["ws", "sock", "client", "conn", "connection", "peer"];
+        whole.contains(&name.as_str()) || name.contains("socket") || name.ends_with("_ws")
+    }
+
+    fn is_in_a_consumer(&self, at: usize, node: Node<'t>) -> bool {
+        let file = &self.files[at];
+        let class = file.above(node, &["class_definition"]);
+        let bases = class.and_then(|class| class.child_by_field_name("superclasses"));
+        let bases = bases.map_or("", |bases| file.text(bases));
+        bases.contains("Consumer") || bases.contains("WebSocket")
+    }
+
+    /// The end that a connection is, and whether the code shows that.
+    fn end_of(&self, at: usize, object: Node<'t>) -> (At, bool) {
+        if let Some(end) = self.made_as(at, object, MAX_DEPTH) {
+            return (end, true);
+        }
+        let text = self.files[at].source;
+        let has = |signs: &[&str]| signs.iter().any(|sign| text.contains(sign));
+        let is_app = has(APP);
+        match (is_app, has(SERVER)) {
+            (true, false) => (At::App, true),
+            (true, true) => (At::Server, false),
+            _ => (At::Server, true),
+        }
+    }
+
+    fn made_as(&self, at: usize, object: Node<'t>, left: usize) -> Option<At> {
+        let left = left.checked_sub(1)?;
+        let file = &self.files[at];
+        let says = |text: &str| {
+            let is_app = APP.iter().any(|sign| text.contains(sign));
+            let is_server = SERVER.iter().any(|sign| text.contains(sign));
+            match (is_app, is_server) {
+                (true, false) => Some(At::App),
+                (false, true) => Some(At::Server),
+                _ => None,
+            }
+        };
+        if object.kind() != "identifier" {
+            let key = last_key(file.text(object));
+            let all = file.names.get(key).into_iter().flatten();
+            let values = all.filter_map(|name| {
+                let up = file.up(*name).filter(|up| up.kind() == "attribute")?;
+                let of = file.up(up).filter(|of| of.kind() == "assignment")?;
+                (of.child_by_field_name("left") == Some(up)).then(|| of)?;
+                of.child_by_field_name("right")
+            });
+            let mut found = values.filter_map(|value| match value.kind() {
+                "identifier" => self.made_as(at, value, left),
+                _ => says(file.text(value)),
+            });
+            return found.next();
+        }
+        let name = file.text(object);
+        // `async with session.ws_connect(url) as ws:`
+        let mut around = file.above(object, &["with_statement"]);
+        while let Some(with) = around {
+            let clause = named_children(with).into_iter();
+            for clause in clause.filter(|c| c.kind() == "with_clause") {
+                for item in named_children(clause) {
+                    let item = file.text(item);
+                    if item.ends_with(&format!("as {name}")) {
+                        return says(item);
+                    }
+                }
+            }
+            around = file
+                .up(with)
+                .and_then(|up| file.above(up, &["with_statement"]));
+        }
+        if let Some(values) = self.local_values(at, object) {
+            return values.iter().find_map(|value| says(file.text(*value)));
+        }
+        let function = file.scopes.around(object, name)?;
+        let parameters = function.child_by_field_name("parameters")?;
+        let parameters = named_children(parameters).into_iter();
+        let mut parameters =
+            parameters.filter(|parameter| file.name_of_parameter(*parameter) == Some(name));
+        let kind = parameters.next()?.child_by_field_name("type");
+        let kind = kind.map_or("", |kind| file.text(kind));
+        if kind.contains("ClientWebSocketResponse") || kind.contains("ClientConnection") {
+            return Some(At::App);
+        }
+        if kind.contains("WebSocket") || kind.contains("ServerConnection") {
+            return Some(At::Server);
+        }
+        let given = self.given_by_callers(at, object)?;
+        let mut given = given.all.into_iter();
+        given.find_map(|((at, value), _)| self.made_as(at, value, left))
+    }
+
+    // ── sending ──────────────────────────────────────────────────────────────
+
+    /// `await safely(ws.send_json, message)`
+    fn is_handed_on(&mut self, at: usize, call: Node<'t>) {
+        let plain = Arguments::of(&self.files[at], call).plain;
+        for pair in plain.windows(2) {
+            let [send, value] = pair else {
+                continue;
+            };
+            let file = &self.files[at];
+            let method = send.child_by_field_name("attribute");
+            let method = method.map_or("", |method| file.text(method));
+            let object = send.child_by_field_name("object");
+            let is_it = matches!(method, "send_json" | "send_text" | "send_str");
+            if let Some(object) = object.filter(|_| is_it) {
+                self.sends_value(at, call, (object, method), *value);
+            }
+        }
+    }
+
+    fn is_sent(&mut self, at: usize, call: Node<'t>) {
+        let Some((object, method)) = self.method(at, call) else {
+            return;
+        };
+        let arguments = Arguments::of(&self.files[at], call);
+        let is_socket = self.is_socket(at, object);
+        let is_self = self.files[at].text(object) == "self";
+        let value = match method {
+            "send_json" if is_socket || !is_self => {
+                let name = if is_self { "content" } else { "data" };
+                arguments.get(0, name)
+            }
+            "send_text" | "send_str" if is_socket || !is_self => arguments.get(0, "data"),
+            "write_message" if is_socket || self.is_in_a_consumer(at, call) => {
+                arguments.get(0, "message")
+            }
+            "send" if is_socket => arguments.get(0, "text_data"),
+            _ => return,
+        };
+        if let Some(value) = value {
+            self.sends_value(at, call, (object, method), value);
+        }
+    }
+
+    fn sends_value(
+        &mut self,
+        at: usize,
+        call: Node<'t>,
+        (object, method): (Node<'t>, &str),
+        value: Node<'t>,
+    ) {
+        let mut messages = Vec::new();
+        self.messages((at, value), None, MAX_DEPTH, &mut messages);
+        let is_shown = messages.iter().any(|m| m.object.is_some());
+        // Many things have a `send` and a `client`.
+        if method == "send" && !is_shown {
+            let name = self.files[at].text(object).to_lowercase();
+            if !name.contains("ws") && !name.contains("websocket") {
+                return;
+            }
+        }
+        let (end, proven) = self.end_of(at, object);
+        let road = match end {
+            At::App => TO_SERVER,
+            At::Server => TO_APP,
+        };
+        for message in messages {
+            let Some(object) = message.object else {
+                if self.is_text(message.whole) {
+                    self.has_no_name(at, call);
+                } else {
+                    let name = Pattern::open();
+                    self.add(
+                        (Side::Sends, road),
+                        Pattern::open(),
+                        name,
+                        (at, call),
+                        proven,
+                    );
+                }
+                continue;
+            };
+            let names = self.names_in_message(&message, object);
+            if names.is_empty() {
+                self.has_no_name(at, call);
+            }
+            for (key, name, by) in names {
+                let by = by.or(message.by);
+                let shape = self.shape(message.whole, by, MAX_DEPTH);
+                // The names of others hold it, or it is filled on the way.
+                let shape = match shape {
+                    Shape::Unknown => self.shape(object, by, MAX_DEPTH),
+                    shape => shape,
+                };
+                let channel = key.map_or_else(Pattern::open, Pattern::text);
+                let place = by.unwrap_or((at, call));
+                self.add((Side::Sends, road), channel, name, place, proven);
+                self.carries(Body::Given(Given {
+                    values: vec![shape],
+                    ..Given::default()
+                }));
+            }
+        }
+    }
+
+    /// Everything a value that is sent may be.
+    fn messages(
+        &self,
+        (at, node): In<'t>,
+        by: Option<In<'t>>,
+        left: usize,
+        found: &mut Vec<Message<'t>>,
+    ) {
+        let file = &self.files[at];
+        let not_shown = Message {
+            object: None,
+            whole: (at, node),
+            by,
+        };
+        let Some(left) = left.checked_sub(1) else {
+            return found.push(not_shown);
+        };
+        match node.kind() {
+            "dictionary" => found.push(Message {
+                object: Some((at, node)),
+                whole: (at, node),
+                by,
+            }),
+            "parenthesized_expression" | "await" => match named_children(node).as_slice() {
+                [inner] => self.messages((at, *inner), by, left, found),
+                _ => found.push(not_shown),
+            },
+            "conditional_expression" => match named_children(node).as_slice() {
+                [yes, _, no] => {
+                    self.messages((at, *yes), by, left, found);
+                    self.messages((at, *no), by, left, found);
+                }
+                _ => found.push(not_shown),
+            },
+            "call" => {
+                let called = node.child_by_field_name("function");
+                let name = called.map_or("", |f| last_key(file.text(f)));
+                let first = Arguments::of(file, node).plain.first().copied();
+                match (name, first) {
+                    ("dict", None) => found.push(Message {
+                        object: Some((at, node)),
+                        whole: (at, node),
+                        by,
+                    }),
+                    ("dumps" | "to_json" | "json_encode" | "jsonable_encoder", Some(inner)) => {
+                        self.messages((at, inner), by, left, found);
+                    }
+                    ("decode" | "encode", _) => match self.method(at, node) {
+                        Some((object, _)) => self.messages((at, object), by, left, found),
+                        None => found.push(not_shown),
+                    },
+                    _ => match called.and_then(|called| self.only_return(at, called)) {
+                        Some(value) => self.messages(value, Some((at, node)), left, found),
+                        None => found.push(not_shown),
+                    },
+                }
+            }
+            "identifier" => {
+                if let Some(values) = self.local_values(at, node) {
+                    let is_one = values.len() == 1;
+                    for value in values {
+                        let from = found.len();
+                        self.messages((at, value), by, left, found);
+                        // `message["at"] = now()` comes after it.
+                        let is_it = value.kind() == "dictionary" && is_one;
+                        for message in found[from..].iter_mut().filter(|_| is_it) {
+                            message.whole = (at, node);
+                        }
+                    }
+                    return;
+                }
+                let Some(given) = self.given_by_callers(at, node) else {
+                    return found.push(not_shown);
+                };
+                if !given.complete {
+                    found.push(not_shown);
+                }
+                for (value, call) in given.all {
+                    let by = Some(self.through(call, by));
+                    self.messages(value, by, left, found);
+                }
+            }
+            _ => found.push(not_shown),
+        }
+    }
+
+    /// The value that a function of the repository gives back, when there is only one.
+    fn only_return(&self, at: usize, called: Node<'t>) -> Option<In<'t>> {
+        let (target, function) = match self.own_method(at, called) {
+            Some(method) => (at, method),
+            None => {
+                matches!(called.kind(), "identifier" | "attribute").then_some(())?;
+                let (target, name) = self.names_in(at, called)?;
+                let mut all = self.files[target].functions_called(name);
+                let (function, None) = (all.next()?, all.next()) else {
+                    return None;
+                };
+                (target, function)
+            }
+        };
+        let of = &self.files[target];
+        let returns = descendants(function).into_iter();
+        let mut returns = returns.filter(|node| {
+            node.kind() == "return_statement"
+                && of.above(*node, &["function_definition", "lambda"]) == Some(function)
+        });
+        let (only, None) = (returns.next()?, returns.next()) else {
+            return None;
+        };
+        match named_children(only).as_slice() {
+            [value] => Some((target, *value)),
+            _ => None,
+        }
+    }
+
+    /// The names a message may have, each with the field that holds it.
+    #[allow(clippy::type_complexity)]
+    fn names_in_message(
+        &mut self,
+        message: &Message<'t>,
+        (at, object): In<'t>,
+    ) -> Vec<(Option<&'static str>, Pattern, Option<In<'t>>)> {
+        let mut found = Vec::new();
+        for key in KEYS {
+            let file = &self.files[at];
+            let value = match object.kind() {
+                "dictionary" => named_children(object).into_iter().find_map(|pair| {
+                    let name = pair.child_by_field_name("key")?;
+                    (file.plain_text(name)?.as_str() == *key).then_some(())?;
+                    pair.child_by_field_name("value")
+                }),
+                _ => {
+                    let named = Arguments::of(file, object).named;
+                    let named = named.into_iter().find(|(name, _)| name == key);
+                    named.map(|(_, value)| value)
+                }
+            };
+            if let Some(value) = value.filter(|v| !matches!(v.kind(), "integer" | "dictionary")) {
+                let names = self.names_of(at, value).into_iter();
+                found.extend(names.map(|(name, by)| (Some(*key), name, by)));
+            }
+        }
+        if found.is_empty() {
+            let is_open = match self.shape(message.whole, message.by, MAX_DEPTH) {
+                Shape::Fields(fields) => {
+                    fields.open || KEYS.iter().any(|key| fields.all.contains_key(*key))
+                }
+                _ => true,
+            };
+            if is_open {
+                found.push((None, Pattern::open(), None));
+            }
+        }
+        found
+    }
+
+    /// Whether what is sent is some text and no object.
+    fn is_text(&self, (_, node): In<'t>) -> bool {
+        matches!(
+            node.kind(),
+            "string" | "concatenated_string" | "binary_operator" | "list" | "integer"
+        )
+    }
+
+    // ── receiving ────────────────────────────────────────────────────────────
+
+    /// `await ws.receive_json()`, `json.loads(await ws.receive_text())`, `message.json()`
+    fn is_received(&mut self, at: usize, call: Node<'t>) {
+        let file = &self.files[at];
+        let object = match self.method(at, call) {
+            Some((object, "receive_json")) => Some(object),
+            Some((object, "json")) => self.gives_text(at, object, MAX_DEPTH),
+            _ => {
+                let name = call.child_by_field_name("function");
+                let name = name.map_or("", |name| last_key(file.text(name)));
+                let first = Arguments::of(file, call).plain.first().copied();
+                let first = first.filter(|_| name == "loads");
+                first.and_then(|text| self.gives_text(at, text, MAX_DEPTH))
+            }
+        };
+        let Some(object) = object else {
+            return;
+        };
+        let Some(function) = file.above(call, &["function_definition"]) else {
+            return self.has_no_name(at, call);
+        };
+        let mut look = Look::new(self);
+        look.place((at, call), function, &From::start());
+        let told = Told::of(look, Some((at, call)));
+        self.takes(at, call, object, &told);
+    }
+
+    /// The connection that an expression is the text of a message from.
+    fn gives_text(&self, at: usize, node: Node<'t>, left: usize) -> Option<Node<'t>> {
+        let left = left.checked_sub(1)?;
+        let file = &self.files[at];
+        match node.kind() {
+            "parenthesized_expression" | "await" => {
+                self.gives_text(at, *named_children(node).first()?, left)
+            }
+            "call" => match self.method(at, node) {
+                Some((object, "receive_text" | "receive_str" | "receive_bytes")) => Some(object),
+                Some((object, "recv" | "receive")) if self.is_socket(at, object) => Some(object),
+                Some((object, "decode")) => self.gives_text(at, object, left),
+                // `asyncio.wait_for(ws.receive_text(), 10)`
+                Some((_, "wait_for")) => {
+                    self.gives_text(at, *Arguments::of(file, node).plain.first()?, left)
+                }
+                _ => None,
+            },
+            // `message.data`, `message["text"]`
+            "attribute" => self.gives_text(at, node.child_by_field_name("object")?, left),
+            "subscript" => self.gives_text(at, node.child_by_field_name("value")?, left),
+            "identifier" => {
+                if let Some(over) = self.looped_over(at, node) {
+                    return match over.kind() {
+                        "call" => match self.method(at, over) {
+                            Some((object, "iter_text" | "iter_bytes")) => Some(object),
+                            _ => None,
+                        },
+                        _ => self.is_socket(at, over).then_some(over),
+                    };
+                }
+                if let Some(values) = self.local_values(at, node) {
+                    let mut values = values.into_iter();
+                    return values.find_map(|value| self.gives_text(at, value, left));
+                }
+                let name = file.text(node);
+                let function = file.scopes.around(node, name)?;
+                let method = function.child_by_field_name("name");
+                let method = method.map_or("", |n| file.text(n));
+                let is_handler = matches!(method, "receive" | "on_message")
+                    && self.is_in_a_consumer(at, function);
+                if is_handler {
+                    return Some(function);
+                }
+                let given = self.given_by_callers(at, node)?;
+                let mut given = given.all.into_iter();
+                given.find_map(|((of, value), _)| {
+                    let object = self.gives_text(of, value, left)?;
+                    // Of another file only the function here can be named.
+                    Some(if of == at { object } else { function })
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// What the loop goes over that gives this name its value.
+    fn looped_over(&self, at: usize, node: Node<'t>) -> Option<Node<'t>> {
+        let file = &self.files[at];
+        let mut around = file.above(node, &["for_statement"]);
+        while let Some(loop_) = around {
+            let left = loop_.child_by_field_name("left")?;
+            if file.text(left) == file.text(node) {
+                return loop_.child_by_field_name("right");
+            }
+            around = file
+                .up(loop_)
+                .and_then(|up| file.above(up, &["for_statement"]));
+        }
+        None
+    }
+
+    /// `async for message in ws.iter_json():`
+    fn loops(&mut self, at: usize, node: Node<'t>) {
+        let file = &self.files[at];
+        let left = node.child_by_field_name("left");
+        let right = node.child_by_field_name("right");
+        let (Some(left), Some(right)) = (left, right) else {
+            return;
+        };
+        let object = match self.method(at, right) {
+            Some((object, "iter_json")) if right.kind() == "call" => object,
+            _ => return,
+        };
+        let function = file.above(node, &["function_definition"]);
+        let Some(function) = function.filter(|_| left.kind() == "identifier") else {
+            return self.has_no_name(at, node);
+        };
+        self.of_a_name(at, function, left, object);
+    }
+
+    /// `async def receive_json(self, content)` of Django Channels.
+    fn is_handler(&mut self, at: usize, function: Node<'t>) {
+        let file = &self.files[at];
+        let name = function.child_by_field_name("name");
+        if name.map(|n| file.text(n)) != Some("receive_json")
+            || !self.is_in_a_consumer(at, function)
+        {
+            return;
+        }
+        let parameters = function.child_by_field_name("parameters");
+        let parameters = parameters.map(named_children).unwrap_or_default();
+        if let Some(message) = parameters.get(1) {
+            let message = match message.kind() {
+                "identifier" => Some(*message),
+                _ => named_children(*message).first().copied(),
+            };
+            if let Some(message) = message {
+                self.of_a_name(at, function, message, function);
+            }
+        }
+    }
+
+    fn of_a_name(&mut self, at: usize, function: Node<'t>, name: Node<'t>, object: Node<'t>) {
+        let text = self.files[at].text(name);
+        let mut look = Look::new(self);
+        look.name(at, function, text, &From::start());
+        let told = Told::of(look, None);
+        self.takes(at, name, object, &told);
+    }
+
+    fn takes(&mut self, at: usize, node: Node<'t>, object: Node<'t>, told: &Told<'t>) {
+        let (end, proven) = self.end_of(at, object);
+        let road = match end {
+            At::App => TO_APP,
+            At::Server => TO_SERVER,
+        };
+        let found = self.kinds(told);
+        let Some(key) = found.key else {
+            if found.others != Others::Nothing {
+                self.has_no_name(at, node);
+                self.add(
+                    (Side::Receives, road),
+                    Pattern::any(),
+                    Pattern::any(),
+                    (at, node),
+                    proven,
+                );
+            }
+            return;
+        };
+        for kind in found.all {
+            let name = Pattern::text(&kind.name);
+            let channel = Pattern::text(&key);
+            self.add((Side::Receives, road), channel, name, kind.at, proven);
+            let handler = self.place(kind.leads_to.0, kind.leads_to.1);
+            let handler = format!("{}:{}", handler.file, handler.line);
+            if let Some(end) = self.ends.last_mut() {
+                end.handler = Some(handler);
+                end.body = Body::Taken(kind.taken);
+            }
+        }
+        match found.others {
+            Others::Nothing => {}
+            Others::NotKnown => {
+                let gap = self.gap((Side::Receives, road), (at, node), SEES_EVERY);
+                self.gaps.push(gap);
+            }
+            Others::Every => self.add(
+                (Side::Receives, road),
+                Pattern::any(),
+                Pattern::any(),
+                (at, node),
+                proven,
+            ),
+        }
+    }
+
+    // ── ends ─────────────────────────────────────────────────────────────────
+
+    fn add(
+        &mut self,
+        (side, road): (Side, Road),
+        channel: Pattern,
+        name: Pattern,
+        (at, node): In<'t>,
+        proven: bool,
+    ) {
+        self.ends.push(End {
+            side,
+            road,
+            channel,
+            name,
+            other_end: OtherEnd::InTheCode,
+            handler: None,
+            proven: proven && !self.files[at].is_broken(),
+            not_shown: None,
+            body: Body::NotShown,
+            repo: self.repo.to_string(),
+            place: self.place(at, node),
+        });
+    }
+
+    fn gap(&self, (side, road): (Side, Road), (at, node): In<'t>, why: &str) -> Gap {
+        Gap {
+            repo: self.repo.to_string(),
+            place: self.place(at, node),
+            why: why.to_string(),
+            side: Some(side),
+            road: Some(road.name),
+            channel: Pattern::any(),
+            name: Pattern::any(),
+            is_channel_in_text: false,
+            is_built: false,
+        }
+    }
+
+    fn has_no_name(&mut self, at: usize, node: Node<'t>) {
+        let gap = no_name(self.gap((Side::Sends, TO_APP), (at, node), NOT_COMPARED));
+        self.gaps.push(Gap { side: None, ..gap });
+    }
+}
+
+/// What makes a connection to a server.
+const APP: &[&str] = &[
+    "ws_connect(",
+    "websockets.connect(",
+    "create_connection(",
+    "WebSocketApp(",
+    "websocket_connect(",
+    "connect_ws(",
+    "ClientConnection",
+    "websockets.client",
+    "websockets.asyncio.client",
+    "websockets.sync.client",
+];
+/// What takes one.
+const SERVER: &[&str] = &[
+    ".websocket(",
+    "WebSocketRoute(",
+    "WebSocketResponse(",
+    "WebSocketDisconnect",
+    "WebsocketConsumer",
+    "WebSocketHandler",
+    "websockets.serve(",
+    "fastapi",
+    "starlette",
+];
+
+/// `state` of `app.state`.
+fn last_key(text: &str) -> &str {
+    text.rsplit('.').next().unwrap_or(text)
+}
