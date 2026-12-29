@@ -14,6 +14,7 @@ mod python;
 mod reach;
 mod socket_io;
 mod supabase;
+mod usable_components;
 mod usable_connections;
 mod usable_fields;
 mod usable_page;

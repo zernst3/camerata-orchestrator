@@ -92,6 +92,11 @@ impl Road {
         self.name == "Events of the page"
     }
 
+    /// Whether its events are those of components.
+    pub(super) fn is_of_components(&self) -> bool {
+        self.name == "Events of components"
+    }
+
     /// Whether the name of a message is a field of it.
     pub(super) fn is_by_type(&self) -> bool {
         self.name.starts_with("Web sockets") || self.is_type_of_an_event()
@@ -126,7 +131,11 @@ impl Gap {
     /// Whether an end that is the other end of `end` may stand here.
     pub(super) fn may_hide_other_end_of(&self, end: &End) -> bool {
         self.side.is_none_or(|side| side == end.side.other())
-            && self.road.is_none_or(|road| road == end.road.name)
+            && match self.road {
+                Some(road) => road == end.road.name,
+                // All that a component sends stands in its own file.
+                None => !end.road.is_of_components(),
+            }
             && self.channel.overlaps(&end.channel)
             && self.name.overlaps(&end.name)
     }

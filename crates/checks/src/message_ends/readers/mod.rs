@@ -4,6 +4,7 @@
 pub(super) mod apart;
 mod bullmq;
 mod by_type;
+mod components;
 mod inngest;
 mod nest;
 mod page_events;
@@ -64,7 +65,17 @@ const NOT_READ: &[(&str, &str)] = &[
     ("pusher-js", "Pusher events"),
     ("bull", "Bull jobs"),
     ("EventSource", "Server-sent events"),
+    ("BroadcastChannel", BETWEEN_WINDOWS),
+    ("events", IN_ONE_PROCESS),
+    ("node:events", IN_ONE_PROCESS),
+    ("eventemitter3", IN_ONE_PROCESS),
+    ("mitt", IN_ONE_PROCESS),
+    ("tiny-emitter", IN_ONE_PROCESS),
+    ("nanoevents", IN_ONE_PROCESS),
 ];
+const BETWEEN_WINDOWS: &str = "messages between windows, frames and workers";
+const IN_ONE_PROCESS: &str = "events of an emitter inside one process";
+const OF_ANGULAR: &str = "Angular outputs";
 
 /// The same for Python, by the package that is imported.
 const NOT_READ_IN_PYTHON: &[(&str, &str)] = &[
@@ -86,7 +97,7 @@ const NOT_READ_IN_PYTHON: &[(&str, &str)] = &[
 /// Whether a reader fills both sides of this road.
 pub(super) fn is_compared(road: &str) -> bool {
     let mut roads = LIBRARIES.iter().flat_map(|library| library.roads);
-    roads.any(|known| known.name == road)
+    road == components::ROAD.name || roads.any(|known| known.name == road)
 }
 
 /// Read both sides of every library in all repositories.
@@ -95,6 +106,7 @@ pub fn read(sources: &[Source<'_>]) -> Lists {
     let apart = sources.iter().zip(&files);
     let apart: Vec<Source<'_>> = apart.map(|(s, files)| Source { files, ..*s }).collect();
     let mut lists = read_apart(&apart);
+    components::read(sources, &mut lists);
     apart::together(&mut lists);
     lists
 }
@@ -321,6 +333,21 @@ fn not_read(code: &Code<'_, '_>) -> Vec<Gap> {
             };
             if let Some(at) = at.filter(|_| roads.insert(*road)) {
                 found.push(of_no_reader(code.repo, code.place(at), road));
+            }
+        }
+        // `frame.contentWindow.postMessage(...)`, `@Output() saved = new EventEmitter()`
+        let is_angular = packages.contains("@angular/core");
+        for node in &module.calls {
+            let call = At { file, node: *node };
+            let road = match code.method(call) {
+                Some((_, "postMessage")) => BETWEEN_WINDOWS,
+                _ if is_angular && module.tree.text(*node).starts_with("new EventEmitter") => {
+                    OF_ANGULAR
+                }
+                _ => continue,
+            };
+            if roads.insert(road) {
+                found.push(of_no_reader(code.repo, code.place(call), road));
             }
         }
     }

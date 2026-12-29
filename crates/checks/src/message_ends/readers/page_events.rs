@@ -196,7 +196,7 @@ fn is_custom(code: &Code<'_, '_>, call: At) -> bool {
 }
 
 /// Whether browsers send an event of this name.
-fn is_of_the_browser(name: &str) -> bool {
+pub(super) fn is_of_the_browser(name: &str) -> bool {
     NATIVE.binary_search(&name).is_ok()
 }
 

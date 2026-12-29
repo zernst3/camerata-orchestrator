@@ -122,6 +122,7 @@ From 2026-12-29 on this check is measured on real open source apps and repaired 
 | 3, Celery tasks | the 4 with Celery | 5 | 5 | 0 | 0 | 0 of 2 | 0 | 4 on 4 apps |
 | 4, plain web sockets | 10 | 28 | 26 | 1 | 1 | 0 of 15 | 0 | 16 on 10 apps |
 | 5, a type inside a Socket.IO message | 10 | 32 | 28 | 3 | 1 | 0 of 17 | 0 | 21 on 10 apps |
+| 6, events of components and of the page | 10 | 38 | 34 | 4 | 0 | 0 of 19 | 0 | 22 on 10 apps |
 
 From round 1 on the check also reports 7 places in the unchanged apps. Each was checked by hand and is a real fault of the app: a message that only one end has left, a field that no sender gives, an object where a list is needed.
 
@@ -165,6 +166,14 @@ The fault that is "can't tell" is a renamed branch where the page also hands unk
 3. A type is often a plain word (`join`, `enter`). The same word somewhere else counts only when that code or file names the event as well, or when some place with the event isn't read.
 
 The new lines on unchanged apps come from two apps that hand each message on to a function that the code doesn't show. In one of them the check had not seen the types at all before.
+
+**Events of components and of the page (round 6).**
+
+1. Components of Vue and Svelte. A component may send more than anybody listens to, so only the other direction is a difference: a listener for an event that the component never sends. `$emit`, `defineEmits`, `defineModel`, `createEventDispatcher` and events that are handed on are read, also from a template in Pug. A name that is put together, a `mixin`, `$attrs` or an outermost tag from a package means "can't tell". Only names are compared, not the values.
+2. Events of the page: `new CustomEvent(name, { detail })` and `addEventListener(name, ...)`, with the fields of `detail`. A library, an extension or another page may be the other end of any of them. In the practice apps about 80 names have one end in the code, and all of these are right. So one loose end is no difference. Two loose ends are one when they look meant for each other: nearly the same name, most words in common, or the same fields. The rest is named in one line that says what it is.
+3. Messages between windows, frames and workers, events of an emitter inside one process, and Angular outputs aren't compared. The coverage line names them with their files.
+
+The unchanged apps now have 4 more reports, all listeners for an event that the component no longer sends. Each was checked by hand.
 
 ## For the owner
 

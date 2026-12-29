@@ -112,3 +112,22 @@ fn an_open_name_leaves_it_to_a_person() {
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(found[0].starts_with("For a person to decide"), "{found:#?}");
 }
+
+/// What isn't compared is said, with its file.
+#[test]
+fn other_events_are_named_as_not_read() {
+    let seen = repo(&[
+        ("web/frame.ts", "frame.contentWindow.postMessage({ type: \"ready\" }, \"*\");\n"),
+        ("web/tabs.ts", "export const tabs = new BroadcastChannel(\"tabs\");\n"),
+        ("server/bus.ts", "import { EventEmitter } from \"node:events\";\nexport const bus = new EventEmitter();\nbus.emit(\"paid\");\n"),
+        ("web/box.ts", "import { Output, EventEmitter } from \"@angular/core\";\nexport class Box { @Output() saved = new EventEmitter<string>(); }\n"),
+    ]);
+    let notes = seen.notes();
+    for word in ["between windows", "inside one process", "Angular outputs"] {
+        assert!(
+            notes.iter().any(|note| note.contains(word)),
+            "{word}: {notes:?}"
+        );
+    }
+    assert_eq!(notes.len(), 3, "{notes:?}");
+}
