@@ -3,7 +3,7 @@
 //! line.
 
 use super::ends;
-use crate::ends_shared::assert_rows;
+use crate::ends_shared::{assert_apps, assert_rows};
 use crate::tool_ends::compare::{compare, Compared, Difference, Kind, NotCompared};
 use crate::tool_ends::form::{Need, Read, Run, RunBy};
 
@@ -230,5 +230,56 @@ fn classes_in_python() {
     assert_rows(include_str!("cases/classes_in_python.txt"), |class| {
         let class = class.replace(" / ", "\n");
         described("a.py", &format!("{CLASSES}{class}\n{tool}"))
+    });
+}
+
+/// All lines that a reader gets, and how many tools agree. What the signs in a file of apps stand
+/// for is said above them.
+fn lines(files: &[(&str, &str)], usual: &str) -> String {
+    let files: Vec<(&str, String)> = files
+        .iter()
+        .map(|(path, code)| {
+            let usual = match code.contains("<CR>") {
+                true => usual.replace('\n', "<CR>\n"),
+                false => usual.to_string(),
+            };
+            let code = code.replace("<LOOP>", &usual).replace("<CR>", "\r");
+            (*path, code.replace("<LONG>", &"x".repeat(30_000)))
+        })
+        .collect();
+    let files: Vec<_> = files.iter().map(|(path, code)| (*path, &**code)).collect();
+    let found = compare(&ends(&files));
+    let mut all = found.lines();
+    all.push(format!("{} agree", found.agree));
+    all.join("\n")
+}
+
+#[test]
+fn apps_in_typescript() {
+    let usual = r#"import { tools } from "./tools";
+import { client } from "./client";
+export async function answer(messages) {
+  const response = await client.messages.create({ model: "m", max_tokens: 900, messages, tools: tools });
+  for (const block of response.content) {
+    if (block.type === "tool_use") await run(block.name, block.input);
+  }
+}"#;
+    assert_apps(include_str!("cases/apps_in_typescript.txt"), |files| {
+        lines(files, usual)
+    });
+}
+
+#[test]
+fn apps_in_python() {
+    let usual = r#"from anthropic import Anthropic
+from .tools import TOOLS
+client = Anthropic()
+def answer(messages):
+    response = client.messages.create(model="m", max_tokens=900, messages=messages, tools=TOOLS)
+    for block in response.content:
+        if block.type == "tool_use":
+            run_tool(block.name, block.input)"#;
+    assert_apps(include_str!("cases/apps_in_python.txt"), |files| {
+        lines(files, usual)
     });
 }
