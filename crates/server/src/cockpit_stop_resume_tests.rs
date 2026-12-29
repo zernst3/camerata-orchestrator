@@ -84,7 +84,7 @@ impl StandIn {
     /// And that lists each `api.post("/address")` as a call of the app and each
     /// `app.post("/address")` as an address of its server. A call goes to the app's own server or, with
     /// `API_URL` on its line, to the one that this setting names. The names in `({ due })` are what the
-    /// call reads and what the server gives.
+    /// call reads and what the server gives. The address of `api.post(address())` is not shown.
     pub(crate) fn and_listing_both_ends(mut self) -> Self {
         self.lists_both_ends = true;
         self
@@ -96,6 +96,9 @@ impl StandIn {
         for (path, lines) in room.piece_line_counts() {
             let text = room.read(&path, 1, lines).map(|r| r.text);
             for (i, line) in text.unwrap_or_default().lines().enumerate() {
+                // An address that stands in another file.
+                let line = line.replace("(paths.remind", "(\"/api/orders/remind\"");
+                let line = line.replace("(address(", "(\"/\"");
                 for (object, is_call) in [("api.", true), ("app.", false)] {
                     let Some((_, said)) = line.split_once(object) else {
                         continue;
@@ -103,7 +106,10 @@ impl StandIn {
                     let Some((method, said)) = said.split_once("(\"/") else {
                         continue;
                     };
-                    let address = said.split('"').next().unwrap_or_default();
+                    let address = match said.split('"').next().unwrap_or_default() {
+                        "" => serde_json::json!({"not_shown": "a helper makes it"}),
+                        address => serde_json::json!(format!("/{address}")),
+                    };
                     let names = said
                         .split_once("({ ")
                         .and_then(|(_, n)| n.split_once(" })"));
@@ -115,7 +121,7 @@ impl StandIn {
                         false => serde_json::json!("same_origin"),
                     };
                     let mut entry = serde_json::json!({
-                        "method": method.to_uppercase(), "address": format!("/{address}"),
+                        "method": method.to_uppercase(), "address": address,
                         "path": path, "line": i + 1, "end_line": i + 1,
                     });
                     let more = match is_call {
@@ -133,6 +139,21 @@ impl StandIn {
             }
         }
         found
+    }
+
+    /// The line that reads one of the `names` from an order: `order.due`.
+    fn read_at(room: &Room, names: &[serde_json::Value]) -> Option<serde_json::Value> {
+        let mut names = names.iter().filter_map(|n| n.as_str());
+        names.find_map(|name| {
+            let read = format!("order.{name}");
+            room.piece_line_counts()
+                .into_iter()
+                .find_map(|(path, lines)| {
+                    let text = room.read(&path, 1, lines).ok()?.text;
+                    let at = text.lines().position(|line| line.contains(&read))?;
+                    Some(serde_json::json!({"path": path, "line": at + 1}))
+                })
+        })
     }
 
     /// The second look at each call that no address answers, or that reads a name the server does not
@@ -160,16 +181,20 @@ impl StandIn {
         };
         let found = calls.iter();
         let found: Vec<_> = found
+            .filter(|(_, call)| call["address"].is_string())
             .filter_map(|(_, call)| Some((call, differs(call)?)))
             .collect();
         assert!(!found.is_empty(), "a call that does not fit");
         let answers: Vec<_> = (1..)
             .zip(&found)
             .map(|(n, (call, server))| {
+                let given = names(&server["gives"]);
+                let mut lacking = names(&call["reads"]);
+                lacking.retain(|n| !given.contains(n));
                 serde_json::json!({
                     "n": n, "call": {
                         "method": call["method"], "address": call["address"],
-                        "reads": call["reads"],
+                        "reads": call["reads"], "read_at": Self::read_at(room, &lacking),
                     },
                     "server": server, "answer": "differ", "why": "the server does not have it",
                     "severity": "medium",

@@ -30,7 +30,21 @@ mod target;
 pub(crate) use not_listed::{may_hold_a_server, NotListed};
 pub(crate) use signs::{Signs, NOTHING_TO_COMPARE};
 
-use camerata_api_types::app_server::{Gap, RepoLists, Saved};
+use camerata_api_types::app_server::{Gap, RepoLists, Saved, ThrownOut};
+
+/// What a gap is named after that no part of the review has.
+const WHOLE_REPOSITORY: &str = "the whole repository";
+const NOT_LISTED: &str = " not listed: ";
+
+/// Whether every file that a review agent had is in `lists` with all its calls. The files that no agent
+/// had, as the unchanged ones of a rescan, don't count.
+fn every_part_is_listed(lists: &RepoLists) -> bool {
+    let is_of_no_agent = |g: &Gap| g.part == WHOLE_REPOSITORY && g.reason.contains(NOT_LISTED);
+    let is_no_call = |t: &ThrownOut| {
+        t.reason == entries::OTHER_PART || !matches!(t.kind.as_str(), "call" | "entry")
+    };
+    lists.gaps.iter().all(is_of_no_agent) && lists.thrown_out.iter().all(is_no_call)
+}
 
 /// The block an inspection saves for one repository. `lists` is `None` when its review did not
 /// run to an end. `not_listed` are the files no agent listed: each may hold an address the server
@@ -41,7 +55,7 @@ pub(crate) fn of_repo(
     commit: Option<&str>,
 ) -> Saved<RepoLists> {
     let whole = |reason: String| Gap {
-        part: "the whole repository".to_string(),
+        part: WHOLE_REPOSITORY.to_string(),
         reason,
         only_calls: false,
     };
@@ -56,7 +70,7 @@ pub(crate) fn of_repo(
         };
         lists.gaps.push(Gap {
             only_calls: why == not_listed::A_CLIENT,
-            ..whole(format!("{files} not listed: {why}"))
+            ..whole(format!("{files}{NOT_LISTED}{why}"))
         });
     }
     lists.commit = commit.map(str::to_string);
