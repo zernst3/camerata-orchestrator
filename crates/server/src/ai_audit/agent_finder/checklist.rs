@@ -20,6 +20,9 @@ use crate::scan_routing::AuditRule;
 pub struct ChecklistOption {
     pub id: String,
     pub label: String,
+    /// The way is always wrong ([`crate::choice_rules::is_fault`]), so a place listed under it becomes
+    /// a finding. False under a rule that only notes which way the app does it.
+    pub always_wrong: bool,
 }
 
 /// One checklist line.
@@ -87,6 +90,16 @@ pub struct OptionCount {
     pub id: String,
     pub count: usize,
     pub places: Vec<Place>,
+    /// The agent's statements that the rule's own text calls a place in `places` correct, although it
+    /// is listed under a way that is always wrong ([`super::run`], `correct_here`).
+    pub correct_here: Vec<CorrectHere>,
+}
+
+/// A listed place that the rule's text calls correct, as the agent says, and what in the code shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorrectHere {
+    pub place: Place,
+    pub reason: String,
 }
 
 /// The agent's answer for one rule, as written.
@@ -266,6 +279,8 @@ pub fn build(
                     .map(|o| ChecklistOption {
                         id: o.id.clone(),
                         label: o.label.clone(),
+                        always_wrong: !r.note_only
+                            && crate::choice_rules::is_fault(r.id_str(), &o.id, o.violates),
                     })
                     .collect()
             })
@@ -359,7 +374,12 @@ fn rule_block(rule: &ChecklistRule) -> String {
     if !rule.options.is_empty() {
         out.push_str("Options:\n");
         for o in &rule.options {
-            out.push_str(&format!("- {}: {}\n", o.id, o.label));
+            let mark = if o.always_wrong {
+                " (ALWAYS WRONG)"
+            } else {
+                ""
+            };
+            out.push_str(&format!("- {}{mark}: {}\n", o.id, o.label));
         }
     }
     out
@@ -494,7 +514,15 @@ macro_rules! checklist_steps {
              and list every place you find. \
              When your answer is `problems`, put the places that break the rule in the `places` \
              of the problem they are an instance of. For every answer, `problems` included, \
-             under options give the counts and up to ten places for each option.\n\
+             under options give the counts and up to ten places for each option. \
+             A place that you list under an option marked ALWAYS WRONG becomes a finding. When it is \
+             a fault, write it as a problem and cite the rule. When the rule's own text calls that \
+             very place correct, or the code shows that what the option's label names is not there, \
+             keep the place in the list and also name it in `correct_here` of that option: \
+             `\"correct_here\": [{\"path\": \"src/a.rs\", \"line\": 10, \"reason\": \"One \
+             sentence.\"}]`. The reason says what in the code shows it. When the code does not show it, \
+             or a safeguard is missing at the place, leave `correct_here` out: a person then looks at \
+             the place.\n\
              3. Add. Add a problem only if you would report it to this client on your own \
              judgment. Where the rule says how severe a fault is, use that. Otherwise rate it \
              yourself. If a rule asks for something this code needs and does not have, that is a problem: write \
@@ -898,10 +926,15 @@ impl Checklist {
                 out.not_applicable_from_index.push(rule.id.clone());
             }
             out.downgraded_clean.dedup();
+            let mut options = answer.options.clone();
+            for o in &mut options {
+                o.correct_here
+                    .retain(|s| place_is_valid(&s.place) && o.places.contains(&s.place));
+            }
             out.effective.push(EffectiveAnswer {
                 rule: rule.id.clone(),
                 state,
-                options: answer.options.clone(),
+                options,
             });
         }
         for c in &answers.citations {
@@ -975,11 +1008,20 @@ fn covers(ranges: &[(usize, usize)], lines: usize) -> bool {
     next > lines
 }
 
+/// Whether a way that `n` of `of` places follow is what the app does: at least two thirds.
+pub(super) fn is_convention(n: usize, of: usize) -> bool {
+    n * 3 >= of * 2
+}
+
 /// Add the option counts of a unit's pieces and apply the two thirds rule: an option with at
 /// least two thirds of the counted places is the unit's convention. Rules with no option rows
 /// have no entry. Sorted by rule id.
+///
+/// A place in `correct_here` follows none of the ways. It still counts in the number that the two thirds
+/// are taken of: a place that the agent calls correct must not turn another way into the convention.
 pub fn combine_for_unit(piece_answers: &[Vec<EffectiveAnswer>]) -> Vec<UnitConvention> {
     let mut by_rule: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut of_no_way: BTreeMap<String, usize> = BTreeMap::new();
     for answers in piece_answers {
         for a in answers {
             if a.options.is_empty() {
@@ -989,15 +1031,21 @@ pub fn combine_for_unit(piece_answers: &[Vec<EffectiveAnswer>]) -> Vec<UnitConve
             for o in &a.options {
                 *counts.entry(o.id.clone()).or_insert(0) += o.count;
             }
+            *of_no_way.entry(a.rule.to_ascii_uppercase()).or_default() += a
+                .options
+                .iter()
+                .map(|o| o.correct_here.len())
+                .sum::<usize>();
         }
     }
     by_rule
         .into_iter()
         .map(|(rule, counts)| {
             let total: usize = counts.values().sum();
+            let looked_at = total + of_no_way.get(&rule).copied().unwrap_or(0);
             let convention = counts
                 .iter()
-                .find(|(_, &n)| total > 0 && n * 3 >= total * 2)
+                .find(|(_, &n)| total > 0 && is_convention(n, looked_at))
                 .map(|(id, _)| id.clone());
             UnitConvention {
                 rule,

@@ -12,8 +12,8 @@ use camerata_rules::RuleKind;
 
 use super::super::super::checklist;
 use super::data_kept_together::{
-    answer_problem, armed_by_default, block_of, cases, checked_by_code, review, rules_named,
-    shipped, with_an_entry, words_of, Files,
+    answer_problem, armed_by_default, block_of, cases, checked_by_code, length_of, review,
+    rules_named, shipped, with_an_entry, words_of, Files,
 };
 use super::*;
 
@@ -289,7 +289,7 @@ impl Spec {
         let corpus = shipped().await;
         let files: Files = vec![("src/a.ts".into(), "export {};\n".into())];
         let list = checklist::build(&rules_named(&corpus, &[self.id]), &corpus, &files, true);
-        let size = block_of(&list, self.id).len();
+        let size = length_of(&list, self.id);
         assert!(size <= 2_800, "{size} characters");
     }
 }
