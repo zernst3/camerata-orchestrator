@@ -1,8 +1,8 @@
 # Round 3 of the rule changes: proposals
 
-December 29, 2026, second version. Nothing here is in the library yet. Each changed text waits as a patch in `round-3/library/` and each new
-test case in `round-3/cases/`. The four changes to the engine are commits of their own on this branch, two of them with a repair. For each a patch in
-`round-3/leave-out/` takes it out again.
+December 29, 2026, second version. Nothing here is in the library yet. Each changed text waits as a patch in
+`round-3/library/` and each new test case in `round-3/cases/`. The four changes to the engine are commits of their own on this
+branch, two of them with a repair. For each a patch in `round-3/leave-out/` takes it out again.
 
 ## What the first review changed
 
@@ -17,7 +17,7 @@ An independent review read the first version and asked for six changes. All six 
 | 5 | The command in CICD-PIN-THIRD-PARTY-ACTIONS-1 also printed other versions | It names one version |
 | 6 | Nobody fills the gap for the bucket in the storage rule | It is gone, and the other rules with such a gap are listed under point 7 |
 
-Its two small better wordings are in as well. There are two new cases, and the case on the redirect no longer writes to a log or
+Its two small better wordings are in as well. There are three new cases, and the case on the redirect no longer writes to a log or
 a counter.
 
 ## For the owner
@@ -36,6 +36,7 @@ a counter.
 | 6 | SEC-SIGNIN-RETURN-ADDRESS-EXACT-1 | The highest severity is high, as its text says | Severity down | Yes |
 | 6 | Engine, commits 20b6a4ae1 and a8e6fa6ba | "Without authentication" no longer lifts a plain redirect to high | Severity down | Your decision, I lean to yes |
 | 7 | SUPABASE-REALTIME-AUTHORIZATION-1 | The gap for the topic | Wording only | Yes |
+| 7 | SUPABASE-STORAGE-OBJECT-POLICY-1 | The gap for the bucket, with an example in the commands | Wording only | Yes |
 | 7 | SQL-DB-INDEX-1 | The two gaps for the table and its column | Wording only | Yes |
 | 7 | SQL-ENUM-TEXT-CONSTRAINT-1 | The gaps for the table and its column, with an example of the check | Wording only | Yes |
 | 7 | SQL-INVARIANTS-CONSTRAINTS-1 | The same | Wording only | Yes |
@@ -63,7 +64,7 @@ a counter.
 1. **The redirect on an open route (point 6).** It narrows a decision you made earlier. Without a yes, take it out with
    `round-3/leave-out/point-6-open-route.patch`.
 2. **The maximum for return addresses (point 6).** It takes critical away. The text names nothing above high. Public
-   ratings of such faults are mostly high too, with one critical.
+   ratings of such faults are mostly high too. The details name one that is said to be critical.
 3. **The Supabase client in Python (point 1).** It takes high away from quick queries, although
    the client has a long default time limit.
 
@@ -178,7 +179,7 @@ four, after "Medium."
 - **Files that aren't sensitive. Severity up.** The text had no severity for them, so the AI could choose medium. It is now
   high.
 
-The first review of the earlier round asked for these severities. The words come from the review of this page, except the
+The reviewer asked for these severities in an earlier round. The words come from the review of this page, except the
 sentence on files that aren't sensitive, which is mine and which the review called fine.
 
 **The gap for the bucket. Wording only.** Nobody fills `<bucket>` in this rule, so a client read `bucket_id = 'the affected
@@ -200,8 +201,8 @@ rule reports the policy that lists them. An app can have both, at two places.
   it saw none.
 - **Not confirmed by a test:** I had no live Supabase project, so the behavior of Storage itself comes from the pages.
 
-**Cases.** Three apps, six cases. I ran the new one, `sheets-of-a-paid-course`, on PostgreSQL 16 with small stand-ins for Supabase's
-own tables: a visitor sees the sheets only in the faulty version.
+**Cases.** Four apps, seven cases. I ran the two new ones, `sheets-of-a-paid-course` and `bed-plans-in-a-public-bucket`, on
+PostgreSQL 16 with small stand-ins for Supabase's own tables. A visitor sees the files only in the faulty version.
 
 | Case | Severity | What it shows |
 | --- | --- | --- |
@@ -210,6 +211,7 @@ own tables: a visitor sees the sheets only in the faulty version.
 | `sheets-of-a-paid-course` | high | People without an account read files that all signed-in users share |
 | `photos-of-hired-violins` | high | Every signed-in user reads files of others that aren't sensitive |
 | `invoices-in-a-public-bucket` | critical | Everybody lists invoices in a public bucket |
+| `bed-plans-in-a-public-bucket` | high | Everybody lists drawings in a public bucket that each belong to one user |
 | `portraits-listed-by-anyone` | medium | Everybody lists portraits in a public bucket, as before |
 
 ## Point 3: taking over an account
@@ -381,7 +383,7 @@ medium, on a route without a sign-in. It no longer writes anything, because
 
 ## Point 7: rule texts with gaps
 
-**Wording only, in all 20 rules.** A gap such as `<table>.<column>` is filled in when a check knows the name. In these
+**Wording only, in all 21 rules.** 20 are on your list. The storage rule of point 2 is there because the review found its gap. A gap such as `<table>.<column>` is filled in when a check knows the name. In these
 rules nobody fills it, and the client reads "the affected resource" in the middle of a command. In a recorded report of the
 tests it says "revoke execute on function the affected function(the affected resource)".
 
@@ -673,26 +675,26 @@ SUPABASE-EXPOSURE-MATVIEW-1, SUPABASE-REALTIME-AUTHORIZATION-1 and SUPABASE-REAL
 
 ## What was run
 
+This is the second version of the page. All of it ran again on December 29, 2026.
+
 On this branch, with the library as it is:
 
 | Check | Result |
 | --- | --- |
-| Tests of `camerata-rules` | 608 of 608 pass |
+| Tests of `camerata-rules` | 608 of 608 pass, and the example in the documentation |
 | Tests of `camerata-server`, without the two `30k_site` tests | 11,439 of 11,439 pass |
 | Free check of the cases of `prove-rule` in the library | 18 of 18 pass |
 | `cargo clippy --workspace --all-targets` with `RUSTFLAGS="-D warnings"` | No warning |
 | `scripts/ci-script-tests.sh` | 32 of 32 pass |
 
-After these runs only the tests of the four engine changes moved to other places in their file. The tests on severity and the
-search for warnings ran again after that and pass. Each of the four patches in `leave-out` was also tried alone: the code
-builds without a warning.
+Each of the four patches in `leave-out` was also tried alone: the code builds without a warning. They apply in every order, and
+with all four the engine is as it was before.
 
-With all 24 patches and ten cases in place, in a copy that isn't on the branch:
+With all 24 patches and thirteen cases in place, for the time of the test only:
 
 - The lock took 24 new versions, and all 608 tests of `camerata-rules` pass.
-- The tests of `camerata-server` pass, with the recorded snapshot written again. After the last changes of wording I ran the
-  integration tests again and, of the unit tests, those on severity, advice, reports and recorded outputs.
-- The free check of the cases passes for all of them, the ten new ones included.
+- All 11,439 tests of `camerata-server` pass, with the recorded snapshot written again.
+- The free check of the cases passes for all of them, the thirteen new ones included.
 
 The checks ran on Linux and not on a Mac:
 
