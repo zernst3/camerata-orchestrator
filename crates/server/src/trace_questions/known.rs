@@ -119,10 +119,35 @@ fn asks_a_store(chain: &str, args: &str) -> bool {
     let Some(last) = rest.last() else {
         return false;
     };
+    let is_raw = matches!(
+        last.to_ascii_lowercase().as_str(),
+        "query" | "execute" | "raw" | "$queryrawunsafe" | "queryraw"
+    );
     (is_store || is_table)
+        && (!is_raw || reads_a_table(args))
         && !rest.iter().any(|part| is_like(&WRITE, WRITES, part))
         && !is_like(&SQL, WRITES_IN_SQL, args)
         && (asks(last) || rest.iter().any(|p| asks(&p)) && is_like(&MORE, GOES_ON, last))
+}
+
+/// Whether a statement of SQL gives back what is stored: it names a table, and nothing is put into
+/// what stands before that. `select $1 as path` gives back what it is handed.
+fn reads_a_table(args: &str) -> bool {
+    static FROM: OnceLock<Option<Regex>> = OnceLock::new();
+    static NAME: OnceLock<Option<Regex>> = OnceLock::new();
+    let from = FROM
+        .get_or_init(|| Regex::new(r"(?i)\bfrom\b").ok())
+        .as_ref();
+    let from = from.and_then(|look| look.find(args));
+    // `db.query(LAST_ORDERS, [id])`, `session.execute(select(Order))`
+    let is_named = is_like(&NAME, r"^\s*(?:[A-Z][A-Z0-9_]+\b|select\()", args);
+    from.map_or(is_named, |from| {
+        let before = &args[..from.start()];
+        before.contains(['"', '\'', '`'])
+            && !["${", "$1", "%s", "+", "?", "{"]
+                .iter()
+                .any(|put| before.contains(put))
+    })
 }
 
 /// Whether a call by this name puts what it is handed somewhere: it sends, adds, writes or starts.
@@ -154,7 +179,7 @@ mod tests {
             "fileRepository.FindAsync",
             "db.FindFile",
         ] {
-            assert_eq!(gives(chain, "id"), Gives::Stored, "{chain}");
+            assert_eq!(gives(chain, "ORDERS, id"), Gives::Stored, "{chain}");
         }
         for chain in [
             "queryParam",
@@ -174,5 +199,17 @@ mod tests {
         }
         let sql = "insert into files (path) values ($1) returning path";
         assert_eq!(gives("db.query", sql), Gives::Unknown);
+        for (args, wanted) in [
+            (
+                "'select path from files where id = $1', [id]",
+                Gives::Stored,
+            ),
+            ("select(File).where(File.id == id)", Gives::Stored),
+            ("'select $1 as path', [path]", Gives::Unknown),
+            ("`select '${path}' as path from files`", Gives::Unknown),
+            ("req.body.sql", Gives::Unknown),
+        ] {
+            assert_eq!(gives("db.query", args), wanted, "{args}");
+        }
     }
 }

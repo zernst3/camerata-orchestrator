@@ -21,9 +21,12 @@
 
 pub mod answers;
 pub(crate) mod apply;
+mod checkers;
 mod column_changes;
 mod columns;
+mod conditions;
 mod definitions;
+mod helpers;
 pub(crate) mod in_scan;
 pub mod judge;
 mod known;
@@ -36,6 +39,7 @@ pub mod record;
 mod refusal;
 mod reported;
 pub mod saved;
+mod schemas;
 pub(crate) mod second;
 pub mod second_says;
 pub mod sheet;

@@ -81,6 +81,26 @@ impl Suppliers<'_> {
 }
 
 impl Suppliers<'_> {
+    /// Whether a file declares the name, written like a constant, as one that may change.
+    pub fn is_moved(&self, name: &str) -> bool {
+        if !super::super::origin::is_loud(name) {
+            return false;
+        }
+        let look = format!(r"\b(?:let|var)\s+{}\b", regex::escape(name));
+        let Ok(look) = Regex::new(&look) else {
+            return true;
+        };
+        let mut files = self.repos.iter().flat_map(|repo| repo.code.files.iter());
+        files.any(|(path, text)| {
+            const SCRIPTS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "vue"];
+            let is_script = path
+                .rsplit('.')
+                .next()
+                .is_some_and(|end| SCRIPTS.contains(&end));
+            is_script && runs(path) && has_word(text, name) && look.is_match(text)
+        })
+    }
+
     /// Whether the function `name` stands behind 'use server', at the top of its file or of its
     /// body: the browser calls it like an address.
     pub fn is_an_action(&self, name: &str) -> bool {
@@ -281,7 +301,35 @@ impl Repo<'_> {
         .ok();
         let brings =
             Regex::new(r#"\bimport\s+([A-Za-z_$][\w$]*)[^'"\n]*?from\s+["']([^"'\n]+)["']"#).ok();
+        // `import * as paths from './paths'` and `paths[kind](...)` may call it too.
+        let whole = Regex::new(
+            r#"\bimport\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"'\n]+)["']|\b([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?(?:require|import)\(\s*["']([^"'\n]+)["']"#,
+        )
+        .ok();
         let files = || self.code.files.iter().filter(|(path, _)| runs(path));
+        let homes: BTreeSet<&str> = files()
+            .filter(|(path, text)| {
+                let source = Source::of(path, text);
+                has_word(text, name)
+                    && source
+                        .functions
+                        .iter()
+                        .any(|f| f.name.as_deref() == Some(name))
+            })
+            .map(|(path, _)| stem(path))
+            .collect();
+        for (path, text) in files() {
+            for hit in whole.iter().flat_map(|find| find.captures_iter(text)) {
+                let (Some(own), Some(from)) =
+                    (hit.get(1).or(hit.get(3)), hit.get(2).or(hit.get(4)))
+                else {
+                    continue;
+                };
+                if homes.contains(stem(from.as_str())) {
+                    self.picked_by_a_name(path, text, own.as_str(), found);
+                }
+            }
+        }
         let mut everywhere = BTreeSet::new();
         let mut by_default = BTreeSet::new();
         for (path, text) in files() {
@@ -312,6 +360,22 @@ impl Repo<'_> {
                 if &hit[1] != name && by_default.contains(stem(&hit[2])) {
                     self.uses_of(path, text, &hit[1], found);
                 }
+            }
+        }
+    }
+
+    /// Where a file picks something out of `object` by a name that the code does not show.
+    fn picked_by_a_name(&self, path: &str, text: &str, object: &str, found: &mut BTreeSet<Place>) {
+        let source = Source::of(path, text);
+        for at in words_at(&source.bare, object) {
+            let after = source.code[at + object.len()..].trim_start();
+            let after = after.strip_prefix("?.").unwrap_or(after);
+            let inside = after.strip_prefix('[').map(str::trim_start);
+            if inside.is_some_and(|inside| !inside.starts_with(['"', '\''])) {
+                let mut place = Place::at(self.code.in_room(path), source.line(at));
+                place.hands_on = true;
+                place.supplies = false;
+                place.put(found);
             }
         }
     }

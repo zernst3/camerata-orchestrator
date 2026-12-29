@@ -14,7 +14,7 @@ use crate::onboard::Finding;
 
 const HOOK: &str = "src/api/hook.ts";
 const HOOK_CODE: &str = "app.post('/hooks/paid', async (req, res) => {
-  if (!verifySignature(req.headers, process.env.PAY_SECRET)) return res.sendStatus(401);
+  if (!verifySignature(req.headers, req.rawBody)) return res.sendStatus(401);
   await inngest.send({ name: 'file/uploaded', data: { path: req.body.path } });
 });
 ";

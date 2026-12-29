@@ -71,8 +71,8 @@ async fn a_check_that_refuses_nothing() {
         ),
         check(
             "a function that nobody here can read",
-            "assertOwnPath(req.body.path);",
-            "assertOwnPath(req.body.path)",
+            "assertNothingBad(req.body.path);",
+            "assertNothingBad(req.body.path)",
         ),
         check(
             "a clean copy that is not used",

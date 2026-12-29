@@ -212,7 +212,10 @@ pub(super) fn made_of(
             skip.push(start..call.close + 1);
             continue;
         }
-        if matches!(what, Gives::Stored | Gives::MadeUp) && !is_new(call) {
+        // `nanoid(12)` makes one up, and `customId(req.body.id)` may give back what it is handed.
+        let own = call.open + 1..call.close;
+        let is_made_up = what == Gives::MadeUp && chains(source, &own).is_empty();
+        if (what == Gives::Stored || is_made_up) && !is_new(call) {
             skip.push(start..call.close + 1);
             if what == Gives::Stored {
                 made.lookups.push(start..call.close + 1);
@@ -228,7 +231,7 @@ pub(super) fn made_of(
         let is_time = is_new(call) && call.chain == "Date";
         if holds || is_time || hands && is_of_the_first(call) {
             objects_out.push(call.start);
-        } else if what != Gives::ItsParts {
+        } else if !matches!(what, Gives::ItsParts | Gives::MadeUp) {
             made.unknown.push((call.chain.clone(), call.start));
         }
     }
@@ -387,9 +390,17 @@ pub(super) fn given(source: &Source, name: &str, range: &Range<usize>) -> Vec<Gi
         let first = super::source::parts(&source.bare[inside.clone()])[0]
             .trim()
             .to_string();
-        let puts_into =
-            (callee.ends_with("assign") || callee.ends_with("merge") || callee.ends_with("extend"))
-                && first == name;
+        let puts = [
+            "assign",
+            "merge",
+            "extend",
+            "defaults",
+            ".set",
+            "setattr",
+            "defineProperty",
+        ];
+        let is_of_it = root_of(&first) == name;
+        let puts_into = is_of_it && puts.iter().any(|end| callee.ends_with(end));
         let method = callee
             .strip_prefix(name)
             .and_then(|rest| rest.strip_prefix('.'));
@@ -411,18 +422,26 @@ pub(super) fn given(source: &Source, name: &str, range: &Range<usize>) -> Vec<Gi
 
 /// Every value that goes into `used`, also under the names it had before.
 pub(super) fn all_values(source: &Source, used: &Range<usize>, is: As) -> BTreeSet<String> {
-    let mut found = values(source, used, is);
-    let mut names: Vec<String> = found.iter().map(|v| root_of(v).to_string()).collect();
-    let mut seen = BTreeSet::new();
     let around = source.around(used.start);
     let range = around
         .last()
         .map_or(0..used.end, |f| f.range.start..used.end);
+    all_behind(source, values(source, used, is), &range)
+}
+
+/// `found` and every value that one of them is given in `range`, on all ways back.
+pub(super) fn all_behind(
+    source: &Source,
+    mut found: BTreeSet<String>,
+    range: &Range<usize>,
+) -> BTreeSet<String> {
+    let mut names: Vec<String> = found.iter().map(|v| root_of(v).to_string()).collect();
+    let mut seen = BTreeSet::new();
     while let Some(name) = names.pop() {
         if !seen.insert(name.clone()) || seen.len() > 50 {
             continue;
         }
-        for one in given(source, &name, &range) {
+        for one in given(source, &name, range) {
             for value in values(source, &one.right, As::Value) {
                 names.push(root_of(&value).to_string());
                 found.insert(value);

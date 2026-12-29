@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::made::{chain_before, given, made_of, regex, root_of, As, Given, Made};
+use super::made::{calls_in, chain_before, given, made_of, regex, root_of, As, Given, Made};
 use super::source::{words, Function, Source};
 
 /// Names passed on one after the other before the search gives up.
@@ -181,8 +181,77 @@ pub(super) fn is_fixed(value: &str) -> bool {
         "env",
     ];
     let name = root_of(value);
+    SETTINGS.iter().any(|one| covers(one, value)) || is_loud(name)
+}
+
+/// Whether a name is written like a constant: `MOST_FILES`.
+pub(super) fn is_loud(name: &str) -> bool {
     let is_loud = |c: char| c.is_uppercase() || c.is_numeric() || c == '_';
-    SETTINGS.iter().any(|one| covers(one, value)) || name.len() > 1 && name.chars().all(is_loud)
+    name.len() > 1 && name.chars().all(is_loud)
+}
+
+/// Whether the name `value`, as used at `at`, holds something of the app: every way back ends at
+/// something known, or the file brings in the whole of it from another one.
+pub(super) fn is_known(source: &Source, value: &str, at: usize) -> bool {
+    let is_brought_in = || {
+        let look = format!(r"\bimport\b[^;'\x22()]*\b{}\b", regex::escape(value));
+        !value.contains('.') && Regex::new(&look).is_ok_and(|look| look.is_match(&source.bare))
+    };
+    way_back(source, value, at, &Ends::default(), &mut Vec::new()).is_ok() || is_brought_in()
+}
+
+/// Whether the file gives a name in capitals something more than once, or in a function.
+fn is_moved_here(source: &Source, name: &str) -> bool {
+    let all = given(source, name, &(0..source.bare.len()));
+    // `const settings = req.body` has nothing of the settings but the name.
+    matches!(name, "settings" | "env") && !all.is_empty()
+        || is_loud(name)
+            && (all.len() > 1 || all.iter().any(|one| !source.around(one.at).is_empty()))
+}
+
+/// What may change the object `name` between `from` and `to`, by the byte: somebody else is handed
+/// it, or it is changed under another name.
+fn is_changed(source: &Source, name: &str, from: usize, to: usize) -> Option<usize> {
+    static QUIET: OnceLock<Option<Regex>> = OnceLock::new();
+    let quiet = r"(?i)^(?:console|log|logger|print|debug|tracing|sentry)\b|\.(?:json|log|info|warn|error|debug|captureException)$|^(?:String|Number|Boolean|JSON\.stringify|Object\.(?:keys|values|entries|freeze)|expect|assert|len|str|fmt\.Print\w*)$";
+    let range = from..to.max(from);
+    for call in calls_in(source, &range) {
+        let mut handed = super::source::parts(&source.bare[call.open + 1..call.close]).into_iter();
+        let is_handed = handed.any(|part| part.trim() == name);
+        let args = &source.code[call.open + 1..call.close];
+        let is_known = super::known::gives(&call.chain, args) == super::known::Gives::Stored;
+        if is_handed && call.close < to && !is_known && !is_like(&QUIET, quiet, &call.chain) {
+            return Some(call.start);
+        }
+    }
+    // `const other = row; other.path = x`, `rows.forEach((r) => { r.path = x; })`
+    let text = source.bare.get(range.clone())?;
+    let escaped = regex::escape(name);
+    let names = [
+        format!(r"([A-Za-z_$][\w$]*)\s*(?::[^=;\n]*)?=\s*{escaped}\s*(?:;|\n|$)"),
+        format!(r"\bfor\s*(?:await\s*)?\(?\s*(?:const|let|var)?\s*(\w+)\s+(?:of|in)\s+{escaped}\b"),
+        format!(r"\b{escaped}\s*\??\.\s*(?:forEach|map|each)\s*\(\s*(?:async\s*)?\(?\s*(\w+)"),
+    ];
+    let names = names.iter().filter_map(|look| Regex::new(look).ok());
+    let others: Vec<String> = names
+        .flat_map(|look| {
+            let hits = look.captures_iter(text).map(|hit| hit[1].to_string());
+            hits.collect::<Vec<_>>()
+        })
+        .collect();
+    others
+        .iter()
+        .filter(|other| *other != name)
+        .find_map(|other| {
+            let all = given(source, other, &range).into_iter();
+            let mut into = all.filter(|one| {
+                let left = source.bare[one.at..one.right.start].replace(char::is_whitespace, "");
+                left.contains(&format!("{other}."))
+                    || left.contains(&format!("{other}["))
+                    || left == "("
+            });
+            into.next().map(|one| one.at)
+        })
 }
 
 /// The key that the value at `at` stands behind: `path` for `{ path: pick(event) }` and `{ path }`.
@@ -254,7 +323,7 @@ fn behind(
     let name = root_of(value);
     let line = source.line_range(source.line(at));
     let is_checked = ends.values.iter().any(|one| covers(one, value));
-    if is_checked || is_fixed(value) {
+    if is_checked || is_fixed(value) && !is_moved_here(source, name) {
         return Ok(Vec::new());
     }
     if matches!(name, "this" | "self" | "super") || value.starts_with('.') {
@@ -290,6 +359,24 @@ fn behind(
             }
             lookups.extend(made.lookups);
             next.extend(made.names);
+        }
+        // The fields of what was read may be others by now.
+        let after = source.bare[at..].trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
+        let is_object = value != name
+            || after.starts_with(['.', '[', '?'])
+            || all.iter().any(|one| {
+                let right = source.bare[one.right.clone()].trim_start();
+                right.starts_with(['{', '[']) || right.starts_with("await") || right.contains('(')
+            });
+        let first = all.iter().map(|one| one.right.end).min();
+        let first = first.or(function.filter(|_| is_param).map(|f| f.head.end));
+        if let Some(from) = first.filter(|_| is_object) {
+            if let Some(by) = is_changed(source, name, from, at) {
+                return Err((
+                    format!("line {} there may change `{name}`", source.line(by)),
+                    None,
+                ));
+            }
         }
         if let Some(function) = function.filter(|_| is_param) {
             match (&function.handed_to, &function.name) {

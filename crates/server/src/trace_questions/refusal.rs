@@ -9,23 +9,25 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::made::{all_values, calls_in, given, root_of, values, As, Call};
-use super::origin::{covers, follow, Ends};
-use super::source::{parts, words, Function, Source};
+use super::checkers::{is_tight, reads_a_text};
+use super::conditions::{conditions, leaves, parts_of, Condition};
+use super::made::{calls_in, given, root_of, values, As, Call};
+use super::origin::{covers, follow, is_known, Ends};
+use super::source::{parts, words, Source};
 
-/// Which calls count as a check, and which of them end the function by themselves.
-pub(super) struct Kind<'a> {
-    pub counts: &'a dyn Fn(&str) -> bool,
-    pub throws: &'a dyn Fn(&str) -> Option<Thrower>,
-}
-
-/// A function that throws for a wrong value.
+/// What a function that is a check does with what it is handed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Thrower {
-    /// It gives back a promise, so nothing is refused before somebody waits for it.
+pub(super) struct Looks {
+    /// It gives back a promise, so nothing is known before somebody waits for it.
     pub is_async: bool,
     /// Which of the things it is handed it looks at. `None` is all of them.
     pub of: Option<BTreeSet<usize>>,
+}
+
+/// Which calls count as a check, and which of them end the function by themselves.
+pub(super) struct Kind<'a> {
+    pub counts: &'a dyn Fn(&Source, &Call) -> Option<Looks>,
+    pub throws: &'a dyn Fn(&str) -> Option<Looks>,
 }
 
 /// What a check does with a wrong value.
@@ -42,20 +44,12 @@ pub(super) struct Refusal {
 enum Good {
     WhenTrue,
     WhenFalse,
-    /// `includes('..')` and `startsWith(ROOT)` are written both ways.
-    Either,
-}
-
-struct Condition {
-    range: Range<usize>,
-    /// What runs when it holds.
-    then: Range<usize>,
-    /// It is written the other way round: `unless`, `guard ... else`.
-    is_turned: bool,
 }
 
 const LOOSE: &str = "has no condition that a wrong value fails: a look at its type or its length, \
-                     at whether it is there, or one that lets others pass is none";
+                     at whether it is there, a function whose code is not found or does not \
+                     look at it, a search for something bad and a condition that lets others pass \
+                     are none";
 const NOTHING: &str =
     "refuses nothing: no `if` around it leaves the function and it does not throw";
 
@@ -65,179 +59,23 @@ fn is_like(cell: &'static OnceLock<Option<Regex>>, look: &str, text: &str) -> bo
 }
 
 /// Calls whose result can't be a wrong text.
-fn cleans(chain: &str) -> bool {
+fn cleans(source: &Source, call: &Call, kind: &Kind<'_>) -> bool {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
     let look = r"(?x)^(?:Number|parseInt|parseFloat|BigInt|int|float|(?:uuid\.)?UUID|(?:path\.|os\.path\.)?basename
-        |encodeURIComponent|slugify)$|(?i:^|\.)(?:sanitize|sanitise|escape)\w*$";
-    is_like(&FIND, look, chain)
+        |encodeURIComponent|slugify|secure_filename|sanitizeFilename|(?:DOMPurify|dompurify)\.sanitize)$";
+    // One of the repositories has to make something out of what it is handed.
+    static OWN: OnceLock<Option<Regex>> = OnceLock::new();
+    let own = r"(?:^|\.)(?:sanitize|sanitise|escape)\w*$";
+    is_like(&FIND, look, &call.chain)
+        || is_like(&OWN, own, &call.chain) && (kind.counts)(source, call).is_some()
 }
 
 /// `bodySchema.parse(...)` throws for everything the schema doesn't take.
-fn is_a_schema(chain: &str) -> bool {
+pub(super) fn is_a_schema(chain: &str) -> bool {
     static FIND: OnceLock<Option<Regex>> = OnceLock::new();
     let look = r"(?x)(?:^z\.|^z$|(?i:schema|shape|validator|dto)\w*\.|^[A-Z]\w*\.|^\.)(?:[\w.]*\.)?
         (?:parse|parseAsync|validateSync|model_validate|parse_obj)$";
-    is_like(&FIND, look, chain) && !super::proof::reads_a_text(chain)
-}
-
-/// Every condition of a file.
-fn conditions(source: &Source) -> Vec<Condition> {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    let find = FIND.get_or_init(|| Regex::new(r"\b(if|elif|unless|guard)\b[ \t]*(\()?").ok());
-    let mut found = Vec::new();
-    for hit in find
-        .iter()
-        .flat_map(|find| find.captures_iter(&source.bare))
-    {
-        let Some(whole) = hit.get(0) else {
-            continue;
-        };
-        let word = &hit[1];
-        let line = source.line_range(source.line(whole.start()));
-        let pair = hit
-            .get(2)
-            .and_then(|open| source.pairs.iter().find(|p| p.open == open.start()));
-        let after = pair.map(|pair| source.bare[pair.close + 1..].trim_start());
-        // `if (a) and (b):` goes on behind the bracket.
-        let is_whole = after.is_some_and(|after| {
-            !source.by_indent && !after.starts_with(['&', '|', '=', '!', '.', '<', '>'])
-        });
-        let from = whole.start() + word.len();
-        let (range, body) = match pair.filter(|_| is_whole) {
-            Some(pair) => (pair.open + 1..pair.close, pair.close + 1),
-            None if source.by_indent => {
-                let end = source.bare[from..line.end.max(from)].rfind(':');
-                let end = end.map_or(line.end, |end| from + end);
-                (from..end, (end + 1).min(source.bare.len()))
-            }
-            None => {
-                let block = source.pairs.iter().filter(|p| p.is_block && p.open > from);
-                let Some(block) = block.min_by_key(|p| p.open) else {
-                    continue;
-                };
-                (from..block.open, block.open)
-            }
-        };
-        let head = source.bare[line.start..whole.start()].trim();
-        // `return unless ok?(path)`
-        let then = if source.by_indent && !head.is_empty() && word != "elif" {
-            line.start..whole.start()
-        } else {
-            body_of(source, body, whole.start())
-        };
-        found.push(Condition {
-            range,
-            then,
-            is_turned: matches!(word, "unless" | "guard"),
-        });
-    }
-    found
-}
-
-/// What runs behind a condition: its block, its one statement, or the lines set further in.
-fn body_of(source: &Source, from: usize, at: usize) -> Range<usize> {
-    let start = from + (source.bare[from..].len() - source.bare[from..].trim_start().len());
-    if source.by_indent {
-        let line = source.line_range(source.line(from.saturating_sub(1)));
-        if !source.bare[from.min(line.end)..line.end].trim().is_empty() {
-            return from..line.end;
-        }
-        let own = source.indent(at);
-        let mut end = line.end;
-        for n in source.line(line.start) + 1.. {
-            let next = source.line_range(n);
-            if next.start >= source.bare.len() {
-                break;
-            }
-            let text = &source.bare[next.clone()];
-            if !text.trim().is_empty() && source.indent(next.start) <= own {
-                break;
-            }
-            end = next.end;
-        }
-        return from.min(end)..end;
-    }
-    let block = source
-        .pairs
-        .iter()
-        .find(|p| p.open == start && source.bare[start..].starts_with('{'));
-    match block {
-        Some(block) => block.open + 1..block.close,
-        None => start..source.end_of(start),
-    }
-}
-
-/// Whether the code of a branch always leaves, and whether it does so by throwing.
-fn leaves(source: &Source, then: &Range<usize>) -> Option<bool> {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    let look = r"(?:^|[^.\w$])(?:(return|continue|next)\b|(throw|raise|panic!?|abort|exit|die|bail!|notFound|redirect|process\.exit)\b)";
-    let find = FIND.get_or_init(|| Regex::new(look).ok()).as_ref()?;
-    let text = source.bare.get(then.clone())?;
-    let block = source.block(then.start.max(1)).map(|b| b.open);
-    let indent = first_indent(source, then);
-    let mut hits = find.captures_iter(text).filter_map(|hit| {
-        let own = hit.get(1).or_else(|| hit.get(2))?;
-        let at = then.start + own.start();
-        // Not in a branch of its own, and not in a function that is only made there.
-        let is_own = source.block(at).map(|b| b.open) == block
-            && !source
-                .functions
-                .iter()
-                .any(|f| f.range.contains(&at) && !f.range.contains(&then.start))
-            && (!source.by_indent || source.indent(at) == indent);
-        is_own.then(|| hit.get(2).is_some())
-    });
-    hits.next()
-}
-
-fn first_indent(source: &Source, range: &Range<usize>) -> usize {
-    let text = &source.bare[range.clone()];
-    let at = range.start + (text.len() - text.trim_start().len());
-    source.indent(at.min(source.bare.len().saturating_sub(1)))
-}
-
-/// The parts of a condition between its `&&` or `||`, and whether all of them have to hold. `None`
-/// when it mixes both.
-fn parts_of(source: &Source, range: &Range<usize>) -> Option<(Vec<Range<usize>>, bool)> {
-    let text = source.bare.get(range.clone())?;
-    let trimmed = text.trim();
-    let start = range.start + (text.len() - text.trim_start().len());
-    let is_wrapped =
-        |p: &&super::source::Pair| p.open == start && p.close + 1 == start + trimmed.len();
-    if let Some(pair) = source.pairs.iter().find(is_wrapped) {
-        return parts_of(source, &(pair.open + 1..pair.close));
-    }
-    let bytes = text.as_bytes();
-    let (mut depth, mut from) = (0i32, 0);
-    let mut parts = Vec::new();
-    let (mut ands, mut ors) = (0, 0);
-    let mut at = 0;
-    while at < bytes.len() {
-        let rest = &text[at..];
-        let is_free = at == 0 || !bytes[at - 1].is_ascii_alphanumeric() && bytes[at - 1] != b'_';
-        let joint = ["&&", "||", "and ", "or "].into_iter().find(|joint| {
-            depth == 0 && rest.starts_with(joint) && (is_free || !joint.ends_with(' '))
-        });
-        if let Some(joint) = joint {
-            parts.push(range.start + from..range.start + at);
-            if matches!(joint, "&&" | "and ") {
-                ands += 1;
-            } else {
-                ors += 1;
-            }
-            at += joint.len();
-            from = at;
-            continue;
-        }
-        match bytes[at] {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth -= 1,
-            _ => {}
-        }
-        at += rest.chars().next().map_or(1, char::len_utf8);
-    }
-    parts.push(range.start + from..range.end);
-    (ands == 0 || ors == 0).then_some((parts, ands > 0))
+    is_like(&FIND, look, chain) && !reads_a_text(chain)
 }
 
 /// What one part of a condition says about which value.
@@ -248,7 +86,6 @@ fn part(
 ) -> Option<(BTreeSet<String>, Good)> {
     static VAGUE: OnceLock<Option<Regex>> = OnceLock::new();
     static NEGATIVE: OnceLock<Option<Regex>> = OnceLock::new();
-    static PATTERN: OnceLock<Option<Regex>> = OnceLock::new();
     static FALSE: OnceLock<Option<Regex>> = OnceLock::new();
     let text = source.bare.get(range.clone())?;
     // That something is there, is a text or is not too long says nothing about what stands in it.
@@ -263,9 +100,15 @@ fn part(
     };
     let is_said_false = is_like(&FALSE, r"[!=]==?\s*(?:false|False)\b|\bis\s+False\b", text);
     let calls = calls_in(source, range);
-    let known = calls.iter().filter(|call| (kind.counts)(&call.chain));
-    if let Some(call) = known.min_by_key(|call| call.start) {
+    let known = calls
+        .iter()
+        .filter_map(|call| Some((call, (kind.counts)(source, call)?)));
+    if let Some((call, looks)) = known.min_by_key(|(call, _)| call.start) {
         let before = source.bare[range.start..call.start.max(range.start)].trim_end();
+        // A promise is there whatever it brings.
+        if looks.is_async && !before.ends_with("await") {
+            return None;
+        }
         let before = before
             .trim_end_matches("await")
             .trim_end()
@@ -279,46 +122,34 @@ fn part(
         } else {
             before
         };
-        let is_not = before.ends_with('!') || before.ends_with("not") || is_said_false;
+        let signs = before.len() - before.trim_end_matches('!').len();
+        let is_not = signs % 2 == 1 || before.ends_with("not") || is_said_false;
         let args = call.open + 1..call.close;
         let negative = r"(?i)invalid|unsafe|forbidden|blocked|denied|\bbad|malform|travers|escapes|error|illegal|missing";
         let is_a_text = values(source, &args, As::Value).is_empty();
         let object = call.chain.rsplit_once('.').map(|(object, _)| object);
-        let good = if is_like(
-            &PATTERN,
-            r"\.(?:test|match|search|full_?match|matches)$",
-            &call.chain,
-        ) {
-            // `/^[a-z]+$/` says what is good, `/\.\./` may say what is bad.
-            let whole = &source.code[range.clone()];
-            if whole.contains('^') && whole.contains('$') {
-                Good::WhenTrue
-            } else {
-                Good::Either
-            }
-        } else if matches!(
-            call.last(),
-            "startsWith" | "endsWith" | "startswith" | "endswith"
-        ) {
-            // `path.startsWith('..')` says what is bad.
-            if is_a_text && args.len() <= 5 {
-                Good::Either
-            } else {
-                Good::WhenTrue
-            }
-        } else if is_like(&NEGATIVE, negative, call.last()) {
-            Good::WhenFalse
-        } else if !matches!(call.last(), "includes" | "has" | "contains" | "include?") {
-            Good::WhenTrue
-        } else if is_a_text {
-            // `path.includes('..')`
-            Good::WhenFalse
-        } else if object.is_some_and(|object| is_known_list(source, object, call)) {
-            Good::WhenTrue
-        } else {
-            return None;
+        let are_known = || {
+            let mut all = values(source, &args, As::Value).into_iter();
+            all.all(|value| is_known(source, &value, args.start))
         };
-        return Some((looks_at(source, call), turned(good, is_not)));
+        let good = match call.last() {
+            // Only what says how a good value looks: `/^[a-z]+$/`, and not `/\.\./`.
+            "test" | "match" | "search" | "matches" | "fullmatch" | "full_match" => {
+                shows_a_tight_pattern(source, range, call).then_some(Good::WhenTrue)?
+            }
+            // `path.startsWith(ROOT)`, and not `path.startsWith('..')`.
+            "startsWith" | "startswith" => {
+                (!(is_a_text && args.len() <= 5) && are_known()).then_some(Good::WhenTrue)?
+            }
+            // `path.endsWith('.pdf')` and `path.includes('..')` say nothing about the rest.
+            "endsWith" | "endswith" => return None,
+            "includes" | "has" | "contains" | "include?" => (!is_a_text
+                && object.is_some_and(|object| is_known_list(source, object, call)))
+            .then_some(Good::WhenTrue)?,
+            last if is_like(&NEGATIVE, negative, last) => Good::WhenFalse,
+            _ => Good::WhenTrue,
+        };
+        return Some((looks_at(source, call, &looks.of), turned(good, is_not)));
     }
     if !calls.is_empty() {
         return None;
@@ -360,23 +191,56 @@ fn part(
     let good = match sign {
         "===" | "==" | " in " => Good::WhenTrue,
         "!==" | "!=" | " not in " => Good::WhenFalse,
-        _ => Good::Either,
+        // Only a number has a size, and nothing says that this is one.
+        _ => return None,
     };
     Some((values(source, &value, As::Value), good))
 }
 
 /// Whether the list a value has to be in is one of the app: nobody may bring a list of their own.
 fn is_known_list(source: &Source, object: &str, call: &Call) -> bool {
+    if !object.is_empty() {
+        return is_known(source, object, call.start);
+    }
+    // `['a', 'b'].includes(kind)`
     let end = call.start + source.bare[call.start..call.open].rfind('.').unwrap_or(0);
-    let own = call.start..end;
-    !object.is_empty()
-        && follow(source, &own, As::Value, &Ends::default())
-            .open
-            .is_empty()
+    let own = follow(source, &(call.start..end), As::Value, &Ends::default());
+    own.open.is_empty()
 }
 
-/// What a check is made on and what it is handed: `path` for `path.includes('..')`.
-fn looks_at(source: &Source, call: &Call) -> BTreeSet<String> {
+/// Whether the pattern a value is held against stands in this file and is one for the whole value.
+fn shows_a_tight_pattern(source: &Source, range: &Range<usize>, call: &Call) -> bool {
+    let is_whole = call.last().starts_with("full") || call.last() == "matches";
+    let text = &source.code[range.clone()];
+    if text.contains('^') || is_whole && text.contains(['"', '\'']) {
+        return is_tight(text, is_whole);
+    }
+    let mut names = values(source, &(call.open + 1..call.close), As::Value);
+    names.extend(
+        call.chain
+            .rsplit_once('.')
+            .map(|(object, _)| object.to_string()),
+    );
+    let all = 0..source.bare.len();
+    names.iter().any(|name| {
+        let given = given(source, name, &all);
+        given.len() == 1 && is_tight(&source.code[given[0].right.clone()], is_whole)
+    })
+}
+
+/// What a check is made on and what of the things it is handed it looks at: `path` for
+/// `KINDS.includes(path)`.
+pub(super) fn looks_at(
+    source: &Source,
+    call: &Call,
+    of: &Option<BTreeSet<usize>>,
+) -> BTreeSet<String> {
+    if let Some(of) = of {
+        let handed = handed(source, call);
+        let own = of.iter().filter_map(|n| handed.get(*n));
+        let own = own.flat_map(|range| values(source, range, As::Value));
+        return own.collect();
+    }
     let mut found = values(source, &(call.open + 1..call.close), As::Value);
     if let Some((object, _)) = call.chain.rsplit_once('.') {
         found.insert(object.to_string());
@@ -385,7 +249,7 @@ fn looks_at(source: &Source, call: &Call) -> BTreeSet<String> {
 }
 
 /// The values a condition keeps from being wrong where it is known to be `good` or not.
-fn kept_by(
+pub(super) fn kept_by(
     source: &Source,
     range: &Range<usize>,
     kind: &Kind<'_>,
@@ -401,7 +265,7 @@ fn kept_by(
         .iter()
         .map(|range| {
             let (about, good) = part(source, range, kind)?;
-            (good == wanted || good == Good::Either).then_some(about)
+            (good == wanted).then_some(about)
         })
         .collect();
     // Behind `if (a && b)` both hold; behind `if (!a && !b) return` only one of them does.
@@ -428,51 +292,6 @@ fn handed(source: &Source, call: &Call) -> Vec<Range<usize>> {
         own
     })
     .collect()
-}
-
-/// The values that a function that throws looks at when it is called like this.
-fn refused_by(source: &Source, call: &Call, thrower: &Thrower) -> BTreeSet<String> {
-    let Some(of) = &thrower.of else {
-        return looks_at(source, call);
-    };
-    let handed = handed(source, call);
-    let own = of.iter().filter_map(|n| handed.get(*n));
-    own.flat_map(|range| values(source, range, As::Value))
-        .collect()
-}
-
-/// Which of the things a function is handed it throws for when they are wrong. `None` when it
-/// throws for none.
-pub(super) fn thrower(source: &Source, function: &Function) -> Option<Thrower> {
-    let body = function.head.end..function.range.end;
-    let mut looked: BTreeSet<String> = BTreeSet::new();
-    for one in conditions(source) {
-        if body.contains(&one.range.start) && leaves(source, &one.then) == Some(true) {
-            looked.extend(all_values(source, &one.range, As::Value));
-            // `path.startsWith(ROOT)` is about `path`.
-            for call in calls_in(source, &one.range) {
-                looked.extend(looks_at(source, &call));
-            }
-        }
-    }
-    for call in calls_in(source, &body) {
-        if is_a_schema(&call.chain) {
-            looked.extend(looks_at(source, &call));
-        }
-    }
-    let roots: BTreeSet<&str> = looked.iter().map(|value| root_of(value)).collect();
-    let head = source
-        .bare
-        .get(function.head.start + 1..function.head.end - 1)?;
-    let of = parts(head).into_iter().enumerate();
-    let of = of.filter(|(_, part)| words(part).any(|word| roots.contains(word)));
-    let of: BTreeSet<usize> = of.map(|(n, _)| n).collect();
-    let line = source.line_range(source.line(function.head.start)).start;
-    let before = &source.bare[line..function.head.start.max(line)];
-    (!of.is_empty()).then(|| Thrower {
-        is_async: words(before).any(|word| word == "async"),
-        of: Some(of),
-    })
 }
 
 /// What the check in `proof` does with a wrong value before `used` runs. Without `used` the check
@@ -511,12 +330,13 @@ fn by_a_call(
 ) -> Option<Refusal> {
     let own = Some(call.start..call.close + 1);
     if is_a_schema(&call.chain) {
+        (kind.counts)(source, call)?;
         return Some(Refusal {
-            about: looks_at(source, call),
+            about: looks_at(source, call, &None),
             gives: own,
         });
     }
-    if cleans(&call.chain) {
+    if cleans(source, call, kind) {
         return Some(Refusal {
             gives: own,
             ..Refusal::default()
@@ -526,18 +346,22 @@ fn by_a_call(
         let about = kept_by(source, handed(source, call).first()?, kind, true)?;
         return Some(Refusal { about, gives: None });
     }
-    if !(kind.counts)(&call.chain) {
-        return None;
-    }
+    let looks = (kind.counts)(source, call)?;
+    let before = source.bare[..call.start].trim_end();
+    let is_waited_for = before.ends_with("await");
     if let Some(thrower) = (kind.throws)(&call.chain) {
-        let before = source.bare[..call.start].trim_end();
-        let is_waited_for = before.ends_with("await") || before.ends_with("return");
-        if !thrower.is_async || is_waited_for {
+        let is_waited_for = is_waited_for || before.ends_with("return");
+        // `await assertOwnPath(path).catch(...)` goes on.
+        let goes_on = source.bare[call.close + 1..].trim_start().starts_with('.');
+        if (!thrower.is_async || is_waited_for) && !goes_on {
             return Some(Refusal {
-                about: refused_by(source, call, &thrower),
+                about: looks_at(source, call, &thrower.of),
                 gives: None,
             });
         }
+    }
+    if looks.is_async && !is_waited_for {
+        return None;
     }
     // `const ok = isOwnPath(path); if (!ok) return;`
     let whole = source.statement(call.start);
@@ -571,7 +395,7 @@ fn by_a_call(
         }
         let throws = leaves(source, &one.then);
         (is_inside || throws.is_some()).then(|| Refusal {
-            about: looks_at(source, call),
+            about: looks_at(source, call, &looks.of),
             gives: own.clone(),
         })
     })

@@ -49,7 +49,7 @@ fn writes_in_sql(code: &str, at: usize) -> bool {
 }
 
 /// Verbs of code that write.
-const WRITES: &str = r"(?i)\b(?:insert|upsert|save|merge|copy|into|set)\w*\b|\b(?:create|update)(?:s|_?many|_?or|_?all|_?one|_?bulk)?\b|\bbulk_\w+";
+const WRITES: &str = r"(?i)\b(?:insert|upsert|save|merge|copy|into|set)\w*\b|\b(?:create|update)(?:s|_?many|_?or|_?all|_?one|_?bulk)?\b|\bbulk_\w+|(?-i:\b(?:batch|bulk|mass|many)(?:Insert|Upsert|Save|Update|Create)\w*)";
 /// A write to a table, or a call of a function in the database, whose name is no text.
 const NOT_SHOWN: &str = r"(?x)
     \b(?:from|table|into|collection|knex|db)\s*\(\s*(?P<table>[^\s'\x22`)\[{][^)\n]*)\)
@@ -111,11 +111,12 @@ impl Repo<'_> {
                 let is_class = word.starts_with(|c: char| c.is_uppercase())
                     && word.contains(|c: char| c.is_lowercase());
                 let word_is = plain(word);
-                if is_class && (word_is == wanted || word_is == one) {
+                let is_row = is_a_row(&word_is, &one);
+                if is_class && (word_is == wanted || is_row) {
                     hits.push((at, Named::Class));
                 } else if word_is == wanted {
                     hits.push((at, Named::Table));
-                } else if word_is == one && text[at + word.len()..].trim_start().starts_with('.') {
+                } else if is_row && text[at + word.len()..].trim_start().starts_with('.') {
                     // `prisma.order.create(...)`
                     hits.push((at, Named::Row));
                 }
@@ -153,7 +154,8 @@ impl Repo<'_> {
                 let to = to.max(source.line_range(line).end);
                 let around = &source.code[from..to.max(from)];
                 let is_made = named == Named::Class && is_made_there(&source, at);
-                if writes(around) || is_made {
+                let is_handed = named == Named::Table && is_handed_over(&source, at);
+                if writes(around) || is_made || is_handed || is_an_address(around) {
                     self.add(path, line, found)?;
                 }
                 if let Some(name) = kept_as(&source, at) {
@@ -294,6 +296,51 @@ enum Named {
     Row,
     /// `Order`, the class of its rows.
     Class,
+}
+
+/// Whether a word names one row of the table: `Order`, `OrderModel`, `orderRepository`.
+fn is_a_row(word: &str, one: &str) -> bool {
+    const KINDS: &[&str] = &[
+        "",
+        "model",
+        "entity",
+        "record",
+        "row",
+        "document",
+        "repository",
+        "repo",
+        "dao",
+        "store",
+        "table",
+    ];
+    word.strip_prefix(one)
+        .is_some_and(|rest| KINDS.contains(&rest))
+}
+
+/// Whether the name of the table goes to a call as the first of several things, and the call is
+/// none that is known to read: `load('orders', rows)`.
+fn is_handed_over(source: &Source, at: usize) -> bool {
+    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
+    let before = source.code[..at].trim_end();
+    let Some(before) = before.strip_suffix(['"', '\'', '`']) else {
+        return false;
+    };
+    let before = before.trim_end();
+    let after = source.code[at..].trim_start_matches(in_word);
+    let is_first = before.ends_with('(')
+        && after
+            .strip_prefix(['"', '\'', '`'])
+            .is_some_and(|rest| rest.trim_start().starts_with(','));
+    let look = r"(?i)(?:^|[^\w$])(?:[\w$]*\.)*(?:select|find|get|query|fetch|count|read|list|search|join|\w+Join|log|on|once|off|t|use|watch|references|foreignKey|pgTable|mysqlTable|sqliteTable|table|createTable|hasTable|model|define|import|require|describe|it|test)\w*\s*(?:<[^>()]*>)?\($";
+    is_first && !regex(&FIND, look).is_some_and(|look| look.is_match(before))
+}
+
+/// Whether a request writes to the table by the address that the database gives it.
+fn is_an_address(code: &str) -> bool {
+    let is_sent = ["POST", "PATCH", "PUT"]
+        .iter()
+        .any(|word| code.contains(word));
+    is_sent && code.contains("rest/v1/")
 }
 
 /// Whether a row is made of the class at `at`: `new Order(...)`, `session.add(Order(...))`, or the

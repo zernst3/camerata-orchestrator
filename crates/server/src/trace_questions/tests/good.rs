@@ -290,6 +290,30 @@ fn harder() -> Vec<Good> {
     let helper = "export const folderOf = (id) => `files/${crypto.randomUUID()}`;\n";
     made.files
         .push(("web/folder.ts".to_string(), helper.to_string()));
+    let mut named = check(
+        "a schema that names another",
+        &["const order = orderSchema.parse(req.body);"],
+        "order.path",
+        (2, "orderSchema.parse(req.body)"),
+    );
+    let schemas = "const place = z.enum(['a', 'b']);
+export const orderSchema = z.object({ note: z.string(), path: place.optional() });
+";
+    named
+        .files
+        .push(("src/schemas.ts".to_string(), schemas.to_string()));
+    let pydantic = "class Body(BaseModel):
+    note: str
+    path: Literal['a', 'b']
+
+def finish(raw):
+    body = Body.model_validate(raw)
+    bus.publish('file/uploaded', path=body.path)
+";
+    let files: Files<'_> = &[(JOB, JOB_CODE), ("web/finish.py", pydantic)];
+    let sender = supplier("1-shop/web/finish.py", 7, "path=body.path", "outside");
+    let sender = behind(sender, "check", 6, "Body.model_validate(raw)");
+    let of_python = good("a schema of Python", files, open_row(), no_fault(&[sender]));
     let inside = |what, kind: Option<(&str, usize, &str)>, code: &str, line, quote: &str| {
         let files: Files<'_> = &[(JOB, JOB_CODE), (FINISH, code)];
         let mut sender = supplier("1-shop/web/finish.ts", line, quote, "app");
@@ -318,6 +342,8 @@ fn harder() -> Vec<Good> {
     );
     vec![
         listed,
+        named,
+        of_python,
         made,
         inside(
             "sent only when it is right",
@@ -577,7 +603,7 @@ async fn good_answers_settle_but_for_the_ones_that_are_listed() {
         .into_iter()
         .flatten()
         .collect();
-    assert_eq!(all.len(), 50);
+    assert_eq!(all.len(), 52);
     let mut open = Vec::new();
     for one in all {
         let files: Vec<(&str, &str)> = one

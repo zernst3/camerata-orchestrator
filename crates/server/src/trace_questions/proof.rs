@@ -5,15 +5,16 @@
 
 use std::collections::BTreeSet;
 use std::ops::Range;
-use std::sync::OnceLock;
-
-use regex::Regex;
 
 use super::answers::{Answer, Barrier, BarrierKind, Hop, Supplier};
+use super::checkers::{
+    is_a_check, is_a_login, is_a_message, is_a_public_key, is_a_signature, names_a_signature,
+};
+use super::helpers::Checks;
 use super::judge::{Judge, Row};
-use super::made::{all_values, calls_in, root_of, As};
+use super::made::{all_values, calls_in, root_of, values, As};
 use super::origin::{covers, follow, Ends, Open};
-use super::refusal::{self, Kind, Refusal, Thrower};
+use super::refusal::{self, Kind, Refusal};
 use super::source::{words, Source};
 use super::suppliers::{last_name, runs};
 
@@ -27,56 +28,6 @@ const DATA: &[&str] = &[
 pub(super) fn is_data(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     DATA.iter().any(|end| path.ends_with(end))
-}
-
-/// Calls that look at a value and may refuse it.
-const CHECKS: &str = r"(?x)
-  (?i:valid|check|verif|assert|ensure|sanit|allow|escape|guard|refine|coerce|match|schema)\w*
-  | (?:^|\.)(?:is|has|must|safe)_?[A-Z]\w* | (?:^|\.)(?:is|must)_\w+
-  | (?i:parse|safeParse|parseAsync|safeParseAsync|parseInt|parseFloat|Number|int|float|UUID)$
-  | \.(?:test|includes|startsWith|endsWith|startswith|endswith|has|full_?match|equals)$ | ^(?:basename|includes)$";
-/// Calls named like one of those that look at nothing: they read a text, or make something.
-const NO_CHECKS: &str = r"(?x)(?i:(?:^|\.)(?:JSON|Date|URL|url|qs|querystring|path|cookies?|yaml|csv|dayjs|marked)\.parse\w*$
-  |body_?parser|checkout|allowed_?origins)|(?:^|\.)(?:create|generate|get|make|build|new|load|fetch|set|log)(?:[A-Z_]\w*)?$";
-/// Calls that say who is there. A token does no more: what else the request holds is open.
-const LOGINS: &str = r"(?i)user|session|auth|log_?in|logged|signed_?in|admin|role|permission|member|account|tenant|jwt|jose|id_?token|access_?token|bearer|claims|passport";
-const SIGNATURES: &str = r"(?i)signature|hmac|constructEvent|webhook|timingSafeEqual|compare_digest|secret|api_?key|svix|signing";
-/// Calls that give or make a signature and compare nothing.
-const MAKES: &str = r"(?:^|\.)(?:create|generate|get|make|build|new|load|fetch|set|log|sign|issue|read)(?:[A-Z_]\w*)?$|(?i:(?:^|[._])(?:hmac|sha\d*)|(?:^|\.)digest)$";
-/// Calls of packages that throw for a wrong signature.
-const THROWS: &str = r"(?i)(?:^|\.)constructEvent(?:Async)?$|(?:webhooks?|svix|wh)\.verify$";
-
-fn is_like(cell: &'static OnceLock<Option<Regex>>, look: &str, text: &str) -> bool {
-    let look = cell.get_or_init(|| Regex::new(look).ok()).as_ref();
-    look.is_some_and(|look| look.is_match(text))
-}
-
-/// Whether a call by these names looks at a value and may refuse it.
-fn is_a_check(chain: &str) -> bool {
-    static CHECK: OnceLock<Option<Regex>> = OnceLock::new();
-    static NONE: OnceLock<Option<Regex>> = OnceLock::new();
-    is_like(&CHECK, CHECKS, chain) && !is_like(&NONE, NO_CHECKS, chain) && !is_a_login(chain)
-}
-
-fn is_a_login(chain: &str) -> bool {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    is_like(&FIND, LOGINS, chain)
-}
-
-fn names_a_signature(text: &str) -> bool {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    is_like(&FIND, SIGNATURES, text)
-}
-
-/// Whether a call by these names compares a signature or a key.
-fn is_a_signature(chain: &str) -> bool {
-    static MADE: OnceLock<Option<Regex>> = OnceLock::new();
-    names_a_signature(chain) && !is_like(&MADE, MAKES, chain) && !is_a_login(chain)
-}
-
-pub(super) fn reads_a_text(chain: &str) -> bool {
-    static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-    is_like(&FIND, NO_CHECKS, chain)
 }
 
 /// Whether what a check looks at is one of the `wanted` values, or holds one.
@@ -177,10 +128,23 @@ impl Judge<'_> {
         let used = self.used_names(rows);
         let beside = follow(&source, &whole, As::Supplier, &ends);
         let beside = beside.open.into_iter().filter(|open| {
-            let is_used = open.key.as_ref().is_some_and(|key| used.contains(key));
+            let before = source.bare[..open.at].trim_end();
+            let is_spread = before.ends_with("...") || before.ends_with("**");
+            let is_used = is_spread || open.key.as_ref().is_some_and(|key| used.contains(key));
             !quote.contains(&open.at) && is_used
         });
-        own.open.into_iter().chain(beside).collect()
+        let own = own.open.into_iter().chain(beside);
+        // A name in capitals is a constant, unless the file that has it gives it something later.
+        let loud = all_values(&source, &quote, As::Supplier).into_iter();
+        let moved = loud.filter(|value| self.suppliers.is_moved(root_of(value)));
+        let moved = moved.map(|value| Open {
+            why: format!("`{}` gets another value later", root_of(&value)),
+            value,
+            key: None,
+            at: quote.start,
+            handed_to: None,
+        });
+        own.chain(moved).collect()
     }
 
     /// Every name in the values of the reported lines: `event`, `data` and `path`.
@@ -245,12 +209,23 @@ impl Judge<'_> {
         if !is_one {
             return not("has nothing in it that compares a signature or a key");
         }
-        let throws = |chain: &str| self.throws(chain, is_signature);
-        let kind = Kind {
-            counts: &kind_of,
-            throws: &throws,
+        if is_signature && is_a_public_key(&source.code[proof.clone()]) {
+            return not("compares a key that every browser gets to see");
+        }
+        let mut signed = calls
+            .iter()
+            .filter(|call| is_signature && kind_of(&call.chain));
+        let is_over_nothing = |call: &&super::made::Call| {
+            let name = last_name(&call.chain).to_ascii_lowercase();
+            let of_a_message = ["signature", "hmac", "webhook"]
+                .iter()
+                .any(|of| name.contains(of));
+            let handed = values(&source, &(call.open + 1..call.close), As::Value);
+            of_a_message && !handed.iter().any(|value| is_a_message(value))
         };
-
+        if signed.any(|call| is_over_nothing(&call)) {
+            return not("compares a signature that is not made over what is sent");
+        }
         // In the file of the supplier, and in the one of the finding, it stands before the use.
         let is_here = supplier.at.path == *path;
         let mut uses = Vec::new();
@@ -264,11 +239,26 @@ impl Judge<'_> {
                 uses.extend(places.map(|line| (source.used_at(line), As::Use)));
             }
         }
+        // The fields a schema has to limit are those that the use and the reported lines have.
+        let mut fields = self.used_names(rows);
+        for (used, is) in &uses {
+            let all = all_values(&source, used, *is);
+            fields.extend(last_names(&all).into_iter().map(str::to_string));
+        }
+        let checks = Checks {
+            judge: self,
+            is_signature,
+            fields,
+        };
         if uses.is_empty() {
             return self
-                .by_a_helper(&source, &proof, &kind, is_signature, (supplier, rows))
+                .by_a_helper(&source, &proof, &checks, (supplier, rows))
                 .map_err(said);
         }
+        let kind = Kind {
+            counts: &|source, call| checks.looks_of(source, call, 0),
+            throws: &|chain| checks.throws(chain),
+        };
         let mut found = None;
         for (used, is) in uses {
             let one = refuses(&source, &proof, &used, &kind).map_err(said)?;
@@ -294,59 +284,37 @@ impl Judge<'_> {
         own.map(|place| place.line).collect()
     }
 
-    /// Whether the function called like this throws for a wrong value: every definition of the name
-    /// in the repositories does, or it is one of a package that is known for it.
-    fn throws(&self, chain: &str, is_signature: bool) -> Option<Thrower> {
-        static FIND: OnceLock<Option<Regex>> = OnceLock::new();
-        if is_signature && is_like(&FIND, THROWS, chain) {
-            return Some(Thrower::default());
-        }
-        let name = last_name(chain);
-        let all = self.suppliers.definitions(name);
-        let mut found: Option<Thrower> = None;
-        for one in &all {
-            let source = self.source(&one.path)?;
-            let own = source.functions.iter().filter(|f| {
-                f.name.as_deref() == Some(name)
-                    && (one.from..=one.to).contains(&source.line(f.range.start))
-            });
-            let thrower = refusal::thrower(&source, own.min_by_key(|f| f.range.start)?)?;
-            found = Some(match found {
-                None => thrower,
-                Some(known) => Thrower {
-                    is_async: known.is_async || thrower.is_async,
-                    of: known.of.zip(thrower.of).map(|(a, b)| &a & &b),
-                },
-            });
-        }
-        found
-    }
-
     /// A check in a file that neither sends nor uses the value: it stands in a function that the
     /// sender or the reported code calls before.
     fn by_a_helper(
         &self,
         source: &Source,
         proof: &Range<usize>,
-        kind: &Kind<'_>,
-        is_signature: bool,
+        checks: &Checks<'_, '_>,
         (supplier, rows): (&Supplier, &[&Row]),
     ) -> Result<Option<Refusal>, &'static str> {
         const AWAY: &str = "stands in a file that is not on the way of the value";
         let around = source.around(proof.start);
         let helper = around.iter().rev().find(|f| f.name.is_some()).ok_or(AWAY)?;
         let name = helper.name.as_deref().ok_or(AWAY)?;
-        let own = refusal::of(source, proof, None, kind);
+        let kind = Kind {
+            counts: &|source, call| checks.looks_of(source, call, 0),
+            throws: &|chain| checks.throws(chain),
+        };
+        let own = refusal::of(source, proof, None, &kind);
         // `return path.startsWith(ROOT)` leaves it to whoever calls it.
         let line = source.line_range(source.line(proof.start));
         let gives_back = words(&source.bare[line]).any(|word| word == "return");
         if !gives_back {
             own?;
         }
-        let counts = |chain: &str| last_name(chain) == name;
+        let is_it = |chain: &str| last_name(chain) == name;
         let kind = Kind {
-            counts: &counts,
-            throws: kind.throws,
+            counts: &|source, call| {
+                let looks = || checks.looks_of(source, call, 0);
+                is_it(&call.chain).then(looks).flatten()
+            },
+            throws: &|chain| checks.throws(chain),
         };
         let mut places: Vec<(&str, usize, As)> =
             vec![(&supplier.at.path, supplier.at.line, As::Supplier)];
@@ -367,11 +335,11 @@ impl Judge<'_> {
                 _ => other.used_at(line),
             };
             let all = calls_in(&other, &(0..other.bare.len())).into_iter();
-            for call in all.filter(|call| counts(&call.chain)) {
+            for call in all.filter(|call| is_it(&call.chain)) {
                 let call = call.start..call.close + 1;
                 match refuses(&other, &call, &used, &kind) {
                     Err(not) => why = not,
-                    Ok(_) if is_signature => return Ok(None),
+                    Ok(_) if checks.is_signature => return Ok(None),
                     Ok(one) if is == As::Supplier => {
                         if one.gives.is_some()
                             || is_about(&one.about, &all_values(&other, &used, is))
@@ -463,62 +431,4 @@ fn is_before(
         return Err("stands in a branch that the value need not take");
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{is_a_check, is_a_signature};
-
-    #[test]
-    fn a_check_looks_at_a_value_and_a_login_does_not() {
-        for call in [
-            "pathSchema.parse",
-            "isOwnPath",
-            "path.includes",
-            "schema.safeParse",
-            "Number",
-            "validate",
-            "is_own_path",
-        ] {
-            assert!(is_a_check(call), "{call}");
-        }
-        for call in [
-            "requireUser",
-            "getUser",
-            "inngest.send",
-            "JSON.parse",
-            "auth",
-            "checkSession",
-            "jwt.verify",
-            "verifyIdToken",
-            "getSchema",
-            "log",
-        ] {
-            assert!(!is_a_check(call), "{call}");
-        }
-    }
-
-    #[test]
-    fn a_signature_is_compared_and_not_made() {
-        for call in [
-            "verifySignature",
-            "stripe.webhooks.constructEvent",
-            "timingSafeEqual",
-            "hmac.compare_digest",
-        ] {
-            assert!(is_a_signature(call), "{call}");
-        }
-        for call in [
-            "getUser",
-            "createSignedUrl",
-            "generateToken",
-            "createHmac",
-            "getSecret",
-            "jwt.verify",
-            "verifyIdToken",
-            "log",
-        ] {
-            assert!(!is_a_signature(call), "{call}");
-        }
-    }
 }

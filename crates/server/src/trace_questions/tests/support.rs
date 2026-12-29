@@ -201,6 +201,40 @@ pub async fn run(
     run_with(&[(SHOP, files)], findings, agent, controls, None, 0.0).await
 }
 
+/// The checks that the examples call without showing them. The step counts a check only when it finds
+/// its code.
+const CHECKS: &[(&str, &str)] = &[
+    (
+        "bodySchema",
+        "export const bodySchema = z.object({ id: z.string().uuid(), path: z.enum(['a', 'b']) });",
+    ),
+    ("pathSchema", "export const pathSchema = z.string().regex(/^[a-z]+$/);"),
+    ("isOwnPath", "export const isOwnPath = (path) => path.startsWith(ROOT);"),
+    ("checkPath", "export const checkPath = (path) => path.startsWith(ROOT);"),
+    ("isAllowed", "export const isAllowed = (kind) => KINDS.includes(kind);"),
+    (
+        "assertOwnPath",
+        "export function assertOwnPath(path) {\n  if (!path.startsWith(ROOT)) throw new Error('no');\n}",
+    ),
+    (
+        "verifySignature",
+        "export const verifySignature = (sent, body) => timingSafeEqual(sent, sign(body));",
+    ),
+];
+
+/// The files with a file of the checks they call and nobody defines.
+fn with_checks(files: Vec<(String, String)>) -> Vec<(String, String)> {
+    let has = |text: String| files.iter().any(|(_, code)| code.contains(&text));
+    let missing = CHECKS.iter().filter(|(name, _)| {
+        (has(format!("{name}(")) || has(format!("{name}.")))
+            && !has(format!("function {name}"))
+            && !has(format!("const {name}"))
+    });
+    let code: Vec<&str> = missing.map(|(_, code)| *code).collect();
+    let own = (!code.is_empty()).then(|| ("src/own-checks.ts".to_string(), code.join("\n")));
+    files.into_iter().chain(own).collect()
+}
+
 pub fn owned(files: Files<'_>) -> Vec<(String, String)> {
     let files = files.iter();
     files.map(|(p, t)| (p.to_string(), t.to_string())).collect()
@@ -230,7 +264,8 @@ pub async fn run_on(
     spent: f64,
 ) -> After {
     let repos = repos.iter();
-    let repos = repos.map(|(name, files)| (name.to_string(), Repo::whole(owned(files))));
+    let repos =
+        repos.map(|(name, files)| (name.to_string(), Repo::whole(with_checks(owned(files)))));
     let meter = Arc::new(UsageMeter::with_controls(controls.clone()));
     if spent > 0.0 {
         crate::two_ends::in_scan::test_support::spend(&meter, spent);
