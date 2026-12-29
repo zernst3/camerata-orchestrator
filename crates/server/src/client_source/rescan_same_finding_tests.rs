@@ -233,6 +233,22 @@ async fn a_difference_that_is_mended_in_part_is_still_there() {
     }
 }
 
+/// Two calls, one with two names and one with one of them. One commit mends the second call in full and the
+/// first one in part, and writes its line anew. What is left has the words of the second row, and still both
+/// units don't say that it is gone.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn what_is_left_beside_a_call_that_is_mended_is_still_there() {
+    let both = READS_DUE.replace("id, due", "id, due, total");
+    let found = [(API, 1, "due and total", FOUND), (MORE, 1, "due", FOUND)];
+    let files = [(API, both.as_str()), (MORE, READS_DUE), (SERVER, GIVES_ID)];
+    let story = Story::of(&files, &found).await;
+    let (anew, server) = (READS_DUE.replace("late =", "of ="), commented(GIVES_ID));
+    let after = [(API, anew.as_str()), (MORE, FITS), (SERVER, &server)];
+    let now = [(API, 1, "due", FOUND)];
+    story.change(&after, &now, &[StillThere, StillThere]).await;
+}
+
 /// The page reads the name, and the call stands in another file, which this rescan did not read. The page
 /// also has a call of the same address that fits. That one settles nothing.
 #[tokio::test]

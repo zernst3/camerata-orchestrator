@@ -1085,16 +1085,12 @@ pub(crate) fn retest_verdict(
             let is_a_twins = |o: &&Finding| f.path != sf.path || o.snippet == f.snippet;
             has <= had.len() && had.iter().any(is_a_twins)
         };
-        // Another earlier row had these words, and there are not more of them now.
-        let says_what_another_said = |f: &Finding| {
-            let in_its_words = |o: &&Finding| asks_about(o, f);
-            let had = made_from.iter().filter(in_its_words).count();
-            had > 0 && report.findings.iter().filter(in_its_words).count() <= had
-        };
         let is_it = |f: &Finding, like: Like| {
             is_of_the_comparison(f) && own.iter().any(|o| like(f, o)) && !is_of_another(f, like)
         };
-        let is_left = |f: &Finding| is_it(f, can_be_left_of) && !says_what_another_said(f);
+        // What is left can also be another row in its own words. Only the place shows that: one commit can
+        // mend that one in full and this one in part.
+        let is_left = |f: &Finding| is_it(f, can_be_left_of) && !is_of_another(f, asks_about);
         let mut all = rows.iter().copied();
         let found = all.clone().find(|f| is_it(f, asks_about));
         found
@@ -1825,16 +1821,76 @@ mod tests {
         // one. When there is one such row more, it is what is left of the first.
         for path in [API, MORE] {
             let before = [both.clone(), due(path, "get(b)")];
-            for code in ["get(b)", "anew"] {
-                let now = due(path, code);
-                assert_eq!(said_of_first(&before, &[now]), "gone", "{path} {code}");
-            }
+            assert_eq!(
+                said_of_first(&before, &[due(path, "get(b)")]),
+                "gone",
+                "{path}"
+            );
             let now = [due(path, "get(b)"), due(API, "anew")];
             assert_eq!(said_of_first(&before, &now), "present", "{path}");
+            // The other call is mended in full, and the first one only in part. When both were in one file,
+            // it can also be the first one that is mended. Nobody can tell, so the unit stays open.
+            assert_eq!(
+                said_of_first(&before, &[due(API, "anew")]),
+                "present",
+                "{path}"
+            );
         }
+        // The other file has as many of these rows as before.
+        let before = [both.clone(), due(MORE, "get(b)")];
+        assert_eq!(said_of_first(&before, &[due(MORE, "anew")]), "gone");
+        // A new file has one, and nobody can tell whose it is.
+        let elsewhere = due("src/late.ts", "anew");
+        assert_eq!(said_of_first(&before, &[elsewhere]), "moved");
         // The other call has more names and loses one too.
         let before = [both, reads(MORE, 5, "get(b)", LATE, &["due", "id"])];
         assert_eq!(said_of_first(&before, &[due(MORE, "anew")]), "gone");
+    }
+
+    /// A row about the address or the method has no names, and its text says what else the server has. When
+    /// that changes and the call is written anew, the difference is still the same one, also when the code
+    /// doesn't show the method.
+    #[test]
+    fn retest_verdict_knows_an_address_that_is_still_missing() {
+        const API: &str = "src/api.ts";
+        let row = |code: &str, called: &str, then: &str| {
+            let mut f = reads(API, 1, code, called, &[]);
+            f.detail = format!("The app calls `{called}`. {then}");
+            f
+        };
+        let missing = |closest: &str| {
+            format!("The server in acme/api has no such address. The closest one is `{closest}` in `src/server.js`, line 3.")
+        };
+        let answers = |methods: &str| {
+            format!("At this address the server in acme/api (`src/server.js`, line 3) answers only {methods}.")
+        };
+        for called in ["GET /late", "/late"] {
+            let before = [row("get(a)", called, &missing("GET /later"))];
+            let now = |called: &str, then: &str| [row("anew", called, then)];
+            let still = now(called, &missing("GET /lately"));
+            assert_eq!(said_of_first(&before, &still), "present", "{called}");
+            // The method is shown now, or isn't any more.
+            for other in ["GET /late", "/late"] {
+                let still = now(other, &missing("GET /lately"));
+                assert_eq!(
+                    said_of_first(&before, &still),
+                    "present",
+                    "{called} {other}"
+                );
+            }
+            for other in ["GET /soon", "/soon"] {
+                let another = now(other, &missing("GET /lately"));
+                assert_eq!(said_of_first(&before, &another), "gone", "{called} {other}");
+            }
+            // Another kind of difference.
+            let another = now(called, &answers("`POST`"));
+            assert_eq!(said_of_first(&before, &another), "gone", "{called}");
+        }
+        let before = [row("get(a)", "GET /late", &answers("`POST`"))];
+        let still = [row("anew", "GET /late", &answers("`POST`, `PUT`"))];
+        assert_eq!(said_of_first(&before, &still), "present");
+        let another = [row("anew", "PATCH /late", &answers("`POST`, `PUT`"))];
+        assert_eq!(said_of_first(&before, &another), "gone");
     }
 
     fn delta_entry(report: ScanReport, repos: &[&str], rules_fp: &str) -> InspectionEntry {

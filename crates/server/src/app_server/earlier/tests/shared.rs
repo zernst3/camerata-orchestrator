@@ -136,6 +136,17 @@ fn a_name_that_its_file_takes_out_of_an_object_is_read_there() {
         ("orders.map(({ due = 0 }: Order, i) => show(due));\n", 1),
         ("export function Page({ id, due }: Order): Node {\n", 1),
         ("function page({ due }) {\n", 1),
+        ("const { due }: Order = order;\n", 1),
+        (
+            "const { id, due }: { id: number; due: string } = order;\n",
+            1,
+        ),
+        ("const [{ due }] = orders;\n", 1),
+        ("const [first, { due }]: Order[] = orders;\n", 1),
+        ("[{ due }] = orders;\n", 1),
+        ("const { /* the day */ due } = order;\n", 1),
+        ("const {\n  id, // of the order\n  due,\n} = order;\n", 3),
+        ("const {\n  url = \"https://a.b\",\n  due,\n} = order;\n", 3),
         ("show(order[\"due\"]);\n", 1),
         ("show(order?.['due']);\n", 1),
     ] {
@@ -151,6 +162,10 @@ fn a_name_that_its_file_takes_out_of_an_object_is_read_there() {
         "const { late: due } = order;\n",
         "import { due } from \"./due\";\n",
         "const same = { due } == order;\n",
+        "const all = [{ due }];\n",
+        "const order = isLate ? { due } : (late = load());\n",
+        "const day: { due } = load();\n",
+        "send([{ due }]);\nlate = 1;\n",
     ] {
         assert_eq!(at(text), ("src/bill.ts".to_string(), 1), "{text}");
     }
