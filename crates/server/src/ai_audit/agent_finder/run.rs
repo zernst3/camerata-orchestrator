@@ -11,6 +11,7 @@
 mod activity;
 pub(crate) mod compare;
 mod conventions;
+mod correct_here;
 mod joints;
 mod piece;
 mod plan;
@@ -1656,6 +1657,11 @@ pub async fn find_repo(
                 .map(|r| (r.id.as_str(), r.directive.as_str())),
             corpus,
         ),
+    );
+    correct_here::take_out_correct_places(
+        &mut reports,
+        (&joints_findings, &joints_problems),
+        corpus,
     );
     let answered: Vec<usize> = reports
         .iter()

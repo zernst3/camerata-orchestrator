@@ -6,7 +6,7 @@ use camerata_rules::rule_names::MADE_UP_MARK;
 use std::collections::{BTreeMap, HashSet};
 
 use super::checklist::{
-    AnswerKind, Checklist, ChecklistFile, Citation, OptionCount, Place, RuleAnswer,
+    AnswerKind, Checklist, ChecklistFile, Citation, CorrectHere, OptionCount, Place, RuleAnswer,
 };
 use crate::onboard::{Finding, ProposedRule};
 
@@ -436,6 +436,26 @@ fn parse_places(v: Option<&serde_json::Value>) -> Result<Vec<Place>, String> {
     }
 }
 
+/// The statements that a listed place is correct by the rule's text. One without a place or a reason
+/// is passed over and says nothing: the place is then held for a person, and the answers of the whole
+/// file are not lost over it.
+fn parse_correct_here(v: Option<&serde_json::Value>) -> Vec<CorrectHere> {
+    let items = v.and_then(serde_json::Value::as_array);
+    let mut out: Vec<CorrectHere> = Vec::new();
+    for item in items.into_iter().flatten() {
+        let place = parse_place(item.get("place").unwrap_or(item)).ok();
+        let reason = item.get("reason").and_then(serde_json::Value::as_str);
+        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        if let (Some(place), Some(reason)) = (place, reason) {
+            if !out.iter().any(|s| s.place == place) {
+                let reason = reason.to_string();
+                out.push(CorrectHere { place, reason });
+            }
+        }
+    }
+    out
+}
+
 fn parse_checklist(v: &serde_json::Value) -> Result<ChecklistFile, String> {
     if !v.is_object() {
         return Err("must be a JSON object with `citations` and `answers`".to_string());
@@ -540,7 +560,12 @@ fn parse_checklist(v: &serde_json::Value) -> Result<ChecklistFile, String> {
                     let mut places = parse_places(o.get("places"))
                         .map_err(|e| format!("answer {} option {e}", i + 1))?;
                     places.truncate(10);
-                    options.push(OptionCount { id, count, places });
+                    options.push(OptionCount {
+                        id,
+                        count,
+                        places,
+                        correct_here: parse_correct_here(o.get("correct_here")),
+                    });
                 }
             }
             Some(_) => return Err(format!("answer {} has `options` that is not a list", i + 1)),

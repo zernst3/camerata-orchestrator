@@ -335,11 +335,13 @@ fn a_problems_answer_whose_cited_problem_has_no_row_keeps_its_places_as_engine_r
                 id: "repo".into(),
                 count: 8,
                 places: vec![place("src/a.rs", 1)],
+                correct_here: vec![],
             },
             OptionCount {
                 id: "direct".into(),
                 count: 2,
                 places: vec![place("src/a.rs", 2), place("src/b.rs", 3)],
+                correct_here: vec![],
             },
         ],
     }]];

@@ -52,6 +52,7 @@ pub(crate) fn inspected(
             id: o.id.clone(),
             count: places.len(),
             places,
+            correct_here: Vec::new(),
         }
     });
     let answer = EffectiveAnswer {

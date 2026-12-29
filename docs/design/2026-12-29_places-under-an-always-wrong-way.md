@@ -68,12 +68,12 @@ finding. All of these have to be true, else the place is held for a person as to
 3. No problem that is cited to the rule covers the place.
 4. The rule isn't about a danger: it has no security mark, no text of its ways speaks of an attacker, and
    the engine's finding wouldn't start at critical.
-5. When a problem is cited to the rule, the wrong way keeps at least one other place. The engine works
-   out from the ways in use what a problem at an unlisted place is about, so taking the last place away
-   could lower the severity of that problem.
+5. When a problem is cited to the rule, the wrong way stays in use at another place, and stays what the
+   app does when it is that. From both the engine works out what a problem at an unlisted place is
+   about. Without this the problem could become a difference in style, which is medium at most.
 
-Every statement goes into the operator's list of places that were judged no problem, with rule, file,
-line and reason. The line says whether the place is still held.
+Every statement that fulfils the first two points goes into the operator's list of places that were judged
+no problem, with rule, file, line and reason. The entry says whether the place is still listed.
 
 **Conventions.** The place stays in the number that decides which way the app follows, so a statement
 can't turn another way into the convention and take the findings of that way along. When a wrong way was
@@ -85,7 +85,7 @@ from 12 to 13, and an inspection that was stored before asks again.
 
 ## 5. Cost and risk
 
-- *Cost.* About 150 words in step 2 of the checklist and three words for each marked way, once for each part.
+- *Cost.* The question gets about 110 words longer, once for each part, and each marked way adds two words. With every rule of the library on the list that would be some 2,000 tokens for a part, with a usual choice of rules a few hundred. The answer grows by about 40 tokens for each statement. There is no further call. These figures are estimates from the length of the text and not measured.
 - *The agent excuses a real fault.* It could always do that by not listing the place, and then nobody saw
   it. Now the operator sees the place and the reason.
 - *The mark makes the agent list fewer places.* The instruction says to keep listing them. Only a

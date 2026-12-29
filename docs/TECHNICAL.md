@@ -9084,6 +9084,20 @@ notes the app's way, and a wrong way that is what the app does, which one row re
 That row goes when a problem under the rule tells of this way or covers a place of it, and when problems
 under other rules report every place (`row_for_the_app`). A problem about another way leaves it.
 
+**A listed place that the rule's text calls correct** (`run/correct_here.rs`). The checklist marks each way
+that is always wrong and says that a place listed there becomes a finding. A real fault is to be reported
+as a problem. When the rule's own text calls the place correct, the agent keeps it in the list and also
+names it in `correct_here` of that way, with a reason. The place then no longer counts for the way and
+gets no row. That holds only for a listed place at a line that the agent read, when no problem cited to
+the rule covers it, and never under a rule about a danger (`keeps_every_place`: the security mark, a text
+of its ways that speaks of an attacker, or a row that would start at critical). While a problem is cited to
+the rule, the way stays in use at another place, and stays what the app does when it is that
+(`leaves_the_rank_of`): `option_of_row` and `tag` read from both whether a problem at an unlisted place is a
+fault or a difference in style. In every other case the place is held as before. The place stays in the number
+that the two thirds are taken of (`combine_for_unit`), so a statement makes no other way the convention.
+Every statement at a place that was read is in the operator's list of places judged no problem, and says
+whether the place is still listed (`docs/design/2026-12-29_places-under-an-always-wrong-way.md`).
+
 One fault gets one row. When a problem that stands under another rule was cited to this one and its place
 uses the wrong way, the engine writes no row there. The problem stays asserted, keeps its title and takes the
 severity at which the engine's row would have started, when that is higher (`give_way`, at the scan only).
