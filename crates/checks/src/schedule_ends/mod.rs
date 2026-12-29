@@ -14,6 +14,7 @@
 //! | [`shell`] | the commands of a line of the shell |
 //! | [`workflow`] | workflows of GitHub that run by the clock: what their steps run and ask |
 //! | [`crontab`] | cron files, and the lines a Dockerfile or a script puts into the table |
+//! | [`hosts`] | the commands that Render, Kubernetes, `app.json` and Railway start by the clock |
 //! | [`beat`] | the schedules of Celery and `django-crontab`, with the tasks they name |
 //! | [`sql`], [`worker`] | `cron.schedule(..)` in SQL files, and the workers of Cloudflare |
 //! | [`times`] | the times themselves: hour 24, the 30th of February |
@@ -37,6 +38,7 @@ pub mod compare;
 mod crontab;
 pub mod form;
 mod frameworks;
+mod hosts;
 mod image;
 mod in_front;
 mod lines;
@@ -78,6 +80,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     let mut ends = vercel::read(repo.files);
     workflow::read(repo.files, &mut ends);
     crontab::read(repo.files, &mut ends);
+    hosts::read(repo.files, &mut ends);
     sql::read(repo.files, &mut ends);
     worker::read(repo.files, &mut ends);
     beat::read(repo.files, &mut ends);

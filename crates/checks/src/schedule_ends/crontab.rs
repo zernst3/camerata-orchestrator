@@ -41,28 +41,47 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
                 continue;
             };
             ends.times.extend(times::time(&time, Form::Five, path, i));
-            let command = tree.on_server(without_user(command, path));
-            let job = Job {
-                folder: None,
-                steps: vec![Step {
-                    uses: Some((i, "actions/checkout")),
-                    ..Step::default()
-                }],
-            };
-            let step = Step {
-                script: vec![(i, command.as_str())],
-                ..Step::default()
-            };
-            let mut reader = Reader {
+            let server = Server {
                 tree: &tree,
                 path,
                 text,
-                job: &job,
-                is_on_server: true,
-                ends,
             };
-            reader.step(&step);
+            server.run(without_user(command, path), None, i, ends);
         }
+    }
+}
+
+/// A file with commands that run on a server.
+pub(super) struct Server<'a, 'f> {
+    pub(super) tree: &'a Tree<'f>,
+    pub(super) path: &'a str,
+    pub(super) text: &'a str,
+}
+
+impl Server<'_, '_> {
+    /// Read one command, which starts in `folder` of the repository when the file says so.
+    pub(super) fn run(&self, command: &str, folder: Option<&str>, line: usize, ends: &mut Ends) {
+        let command = self.tree.on_server(command, folder.is_some());
+        let job = Job {
+            folder,
+            steps: vec![Step {
+                uses: Some((line, "actions/checkout")),
+                ..Step::default()
+            }],
+        };
+        let step = Step {
+            script: vec![(line, command.as_str())],
+            ..Step::default()
+        };
+        let mut reader = Reader {
+            tree: self.tree,
+            path: self.path,
+            text: self.text,
+            job: &job,
+            is_on_server: true,
+            ends,
+        };
+        reader.step(&step);
     }
 }
 
@@ -107,14 +126,16 @@ fn without_user<'l>(command: &'l str, path: &str) -> &'l str {
 
 impl Tree<'_> {
     /// The command with the paths of the server written as those of the repository.
-    fn on_server(&self, command: &str) -> String {
+    fn on_server(&self, command: &str, has_folder: bool) -> String {
         let mut into = false;
+        let is_moved = has_folder || command.contains("cd ");
         let words = command.split(' ').map(|word| {
             let is_folder = std::mem::replace(&mut into, word == "cd");
             let bare = word.trim_matches(['"', '\'', ';']);
             let is_path = bare.starts_with(['/', '~', '$', '_']) && bare.contains('/');
             if !is_path || word.contains("://") {
-                return word.to_string();
+                let own = self.only(bare).filter(|_| !is_moved);
+                return own.map_or(word.to_string(), |own| word.replace(bare, own));
             }
             let own = match is_folder {
                 true => Some(self.own_folder(bare, command)),
@@ -123,6 +144,17 @@ impl Tree<'_> {
             own.map_or(word.to_string(), |own| word.replace(bare, &own))
         });
         words.collect::<Vec<_>>().join(" ")
+    }
+
+    /// The one file that `path` can be when the command starts in a folder that is not shown.
+    fn only(&self, path: &str) -> Option<&str> {
+        let is_code = super::shell::CODE.iter().any(|end| path.ends_with(end));
+        if !is_code || self.paths.contains(path) {
+            return None;
+        }
+        let end = format!("/{}", path.trim_start_matches("./"));
+        let mut all = self.paths.iter().filter(|p| p.ends_with(&end));
+        all.next().copied().filter(|_| all.next().is_none())
     }
 
     /// The folder that a command goes to. `/app` may be the repository or its folder `app`: the one

@@ -6,6 +6,7 @@ mod crontab;
 mod differences;
 mod doubt;
 mod final_run;
+mod hosts;
 mod last_look;
 mod named_tests;
 pub(crate) mod proof_apps;
