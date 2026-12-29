@@ -123,6 +123,8 @@ get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: key
 get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: keys of the arguments are read that the code; 1 agree | const { orderId, ...rest } = args; return get(orderId, rest);
 get_order(...); refund_order(amount~, orderId!) => get_order open: the arguments go on in a way that is; 1 agree | let orderId; ({ orderId } = args); return get(orderId.x);
 get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: the arguments go on in a way that is; 1 agree | let id; ({ nope: id } = args); return get(args.orderId, id.x);
+get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const { orderId, nope: { deep } } = args; return get(orderId, deep);
+get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | const { orderId, nope: { deep } = {} } = args; return get(orderId, deep);
 get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: keys of the arguments are read that the code; 1 agree | const { orderId, ["nope"]: x } = args; return get(orderId, x.y);
 get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: keys of the arguments are read that the code; 1 agree | const { orderId, [session.key]: x } = args; return get(orderId, x.y);
 get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const input = args as { orderId: string }; return get(input.orderId, input.nope.x);
@@ -169,4 +171,12 @@ get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: the
 get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | args.nope ??= 1; return get(args.orderId, args.nope.x);
 get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | args.nope ||= 1; return get(args.orderId, args.nope.x);
 get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | args.nope = args.nope ?? 1; return get(args.orderId, args.nope.x);
+get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const { orderId, nope: { deep: { deeper } } } = args; return get(orderId, deeper);
+get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const { orderId, nope: [first] } = args; return get(orderId, first);
+get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | const { orderId, nope: [first] = [] } = args; return get(orderId, first);
+get_order(nope!, note!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const { orderId, "nope": { deep }, note: { more } } = args; return get(orderId, deep, more);
 get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: keys of the arguments are read that the code; 1 agree | const { orderId, [session.key]: { deep } } = args; return get(orderId, deep);
+get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | const { orderId, orderId: { deep } } = args; return get(orderId, deep);
+get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | const { more: { deep } } = session; return get(args.orderId, deep);
+get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | args.nope = 1; const { orderId, nope: { deep } } = args; return get(orderId, deep);
+get_order(nope=, orderId!); refund_order(amount~, orderId!) => get_order open: the code sets `nope` itself only on some ways,; 1 agree | if (session.ok) args.nope = 1; const { orderId, nope: { deep } } = args; return get(orderId, deep);

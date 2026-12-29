@@ -571,6 +571,65 @@ impl<'p, 's> Roles<'p, 's> {
         }
     }
 
+    /// The field that `{ order: { id } }` takes apart, for the `order: { id }` at `pair`, and
+    /// whether it has a default: `{ order: { id } = {} }`.
+    pub(super) fn taken_apart(&self, pair: At) -> Option<(&'s str, By, bool)> {
+        let module = self.program.module(pair.file)?;
+        let tree = &module.tree;
+        let value = tree.child(pair.node, "value")?;
+        let has_default = tree.is(value, "assignment_pattern");
+        let inner = tree.child(value, "left").filter(|_| has_default);
+        if !is_pattern(tree.kind(inner.unwrap_or(value))) {
+            return None;
+        }
+        let mut path = Vec::new();
+        let mut node = pair.node;
+        while let "pair_pattern" | "object_pattern" | "assignment_pattern" = tree.kind(node) {
+            if tree.is(node, "pair_pattern") {
+                let key = tree.child(node, "key")?;
+                if tree.is(key, "computed_property_name") {
+                    return None;
+                }
+                path.insert(0, plain_key(tree.text(key)));
+            }
+            node = tree.parent(node);
+        }
+        let role = if tree.is(node, "variable_declarator") {
+            let from = At {
+                node: tree.child(node, "value")?,
+                ..pair
+            };
+            let along = |role, key: &&'s str| part(&role, key);
+            path.iter().try_fold(self.of(from)?, along)
+        } else {
+            // A parameter, with or without a type.
+            let mut list = node;
+            while !tree.is(list, "formal_parameters") {
+                node = list;
+                list = tree.parent(list);
+                if list == node {
+                    return None;
+                }
+            }
+            let is_it = |one: &NodeId| tree.span(*one).0 <= tree.span(pair.node).0;
+            let param = Param {
+                function: tree.parent(list),
+                index: tree
+                    .children(list)
+                    .take_while(is_it)
+                    .count()
+                    .checked_sub(1)?,
+                path,
+                default: None,
+            };
+            self.param(module, pair, &param, "")
+        };
+        match role? {
+            Role::Field(key, by) => Some((key, by, has_default)),
+            _ => None,
+        }
+    }
+
     /// `calls.map((call) => ...)`, or a list whose items the callback asks for their type.
     fn item_of_list(
         &self,
@@ -661,6 +720,10 @@ impl<'p, 's> Roles<'p, 's> {
                 last.is_some_and(is_call_class)
             })
     }
+}
+
+fn is_pattern(kind: &str) -> bool {
+    matches!(kind, "object_pattern" | "array_pattern")
 }
 
 /// The node of a function's list of parameters that declares `param`.
