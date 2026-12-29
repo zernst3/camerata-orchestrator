@@ -3,6 +3,7 @@
 //! Beside migrations the SQL is the schema, and a model only claims what it says ([`Claim`]).
 //! Without any the model itself is the schema (`prisma db push`, `drizzle-kit push`).
 
+mod by_script;
 mod drizzle;
 mod prisma;
 
@@ -73,6 +74,7 @@ impl Model {
         };
         if has_migrations {
             found.schemas.extend(self.hides());
+            found.schemas.extend(by_script::rules(&self, files));
             found.claims = self.claims();
         } else if !self.tables.is_empty() {
             found.schemas.push(self.schema());
@@ -147,6 +149,7 @@ impl Model {
             });
             Table {
                 foreign_keys: keys.collect(),
+                keys_removed: Vec::new(),
                 columns: t
                     .columns
                     .iter()

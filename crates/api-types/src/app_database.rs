@@ -185,6 +185,8 @@ pub enum SqlGoes {
     NotShown,
     /// To a table that the code itself makes. The schema files need not have it.
     ToItsOwnTable,
+    /// To a table that the same file looks for before it asks (`to_regclass('orders')`).
+    ToATableItLooksFor,
     /// A piece of a statement, on rows that another piece gives their name (`with picked as (...)`).
     ToRowsOfAStatement,
 }
@@ -272,6 +274,9 @@ pub struct Table {
     pub columns: Vec<Column>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub foreign_keys: Vec<ForeignKey>,
+    /// The keys that a statement takes away on its own, and nothing makes again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys_removed: Vec<ForeignKey>,
     /// Why it may have columns that are not listed. `None`: these are all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_whole: Option<String>,

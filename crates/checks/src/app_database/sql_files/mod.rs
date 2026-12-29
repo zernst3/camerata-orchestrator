@@ -15,6 +15,7 @@ mod empty_table;
 mod extensions;
 mod fills;
 mod in_code;
+mod other_dialects;
 mod risk;
 mod state;
 mod statement;
@@ -39,6 +40,8 @@ use crate::supabase::replay_files::{
 };
 use crate::supabase::splitter::{split_statements, split_statements_strict, SqlStatement};
 use crate::system_map::{history, tools};
+
+pub(super) use in_code::migration_in_code;
 
 pub(super) struct SqlFiles;
 
@@ -70,9 +73,13 @@ impl Reader for SqlFiles {
         let named = folders.iter().map(String::as_str).collect();
         let scripts = in_code::scripts(files, &named);
         for folder in &folders {
-            let is_in = |path: &str| series(path).as_deref() == Some(folder);
+            let is_in = |path: &str| in_code::folder_of(path).as_deref() == Some(folder);
             let mut own: Vec<&File> = sql.iter().filter(|f| is_in(&f.0)).copied().collect();
             own.extend(scripts.iter().map(|s| &s.file).filter(|f| is_in(&f.0)));
+            let rewritten = other_dialects::rewritten(&own);
+            let own = rewritten
+                .as_ref()
+                .map_or(own, |files| files.iter().collect());
             schemas.push(schema(folder.clone(), own, &scripts, &loose));
         }
         if let ([], Some(first)) = (folders.as_slice(), loose.first()) {
@@ -131,7 +138,7 @@ fn schema(
             .then_with(|| number_order(&a.0, &b.0))
     });
     // Prisma runs its folders in the order of their names.
-    let is_prisma = own.iter().all(|f| f.0.ends_with("/migration.sql"));
+    let is_prisma = own.iter().all(|f| f.0.contains("/migration."));
     if is_prisma {
         own.clone_from(&by_text);
     }
@@ -467,7 +474,7 @@ fn fixed(statement: &str) -> Option<&str> {
 }
 
 /// Whether the SQL is for a store of another kind than the one of the app.
-fn is_of_another_store(path: &str, text: &str) -> bool {
+pub(super) fn is_of_another_store(path: &str, text: &str) -> bool {
     path.split('/').any(|part| part.contains("clickhouse"))
         || text.to_ascii_lowercase().contains("mergetree")
 }

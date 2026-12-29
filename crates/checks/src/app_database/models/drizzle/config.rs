@@ -77,6 +77,11 @@ impl<'f> Configs<'f> {
         }
     }
 
+    /// Whether a config takes the file.
+    pub(super) fn names(&self, path: &str) -> bool {
+        !self.of(path).is_empty()
+    }
+
     /// Whether another config in the folder has another database.
     fn beside(&self, one: &Config<'_>) -> bool {
         let mut same = self.all.iter().filter(|c| c.folder == one.folder);

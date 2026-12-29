@@ -235,7 +235,9 @@ pub(super) fn home(path: &str) -> Option<&str> {
 /// Gives as well, for each line below a comment that may start such a half, the line of the comment.
 pub(crate) fn plain(path: &str, text: &str) -> (String, Vec<Option<usize>>) {
     // Supabase and Prisma run a file whole, whatever its comments say.
-    let is_whole = tools::is_supabase(path) || format!("/{path}").contains("/prisma/migrations/");
+    let is_whole = tools::is_supabase(path)
+        || format!("/{path}").contains("/prisma/migrations/")
+        || is_of_prisma(path);
     // `--rollback drop table orders;` is a comment as a whole.
     let is_liquibase = text
         .lines()
@@ -274,6 +276,16 @@ pub(crate) fn plain(path: &str, text: &str) -> (String, Vec<Option<usize>>) {
         out.push('\n');
     }
     (out, unclear_at)
+}
+
+/// `schema/20240102030405_orders/migration.sql`, wherever the project keeps it: nobody but Prisma
+/// names both the folder and the file so.
+fn is_of_prisma(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let is_file = parts.next() == Some("migration.sql");
+    let folder = parts.next().unwrap_or_default();
+    let digits = folder.chars().take_while(char::is_ascii_digit).count();
+    is_file && digits == 14 && folder[digits..].starts_with('_')
 }
 
 /// `` `orders` `` and `[orders]` as `"orders"`. A text in single quotes is left as it is.

@@ -13,6 +13,11 @@ pub(super) struct Own {
 }
 
 impl Own {
+    /// The tables that a file of SQL makes.
+    pub(super) fn add_tables(&mut self, text: &str) {
+        made(text, &mut self.tables);
+    }
+
     pub(super) fn add(&mut self, text: &str) {
         made(text, &mut self.tables);
         named(text, &mut self.rows);
@@ -63,6 +68,22 @@ fn named(text: &str, found: &mut BTreeSet<String>) {
             found.insert(name[start..].to_string());
         }
     }
+}
+
+/// The tables that a file looks for before it asks them for something: `to_regclass('shop.orders')`.
+pub(super) fn looked_for(text: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for (at, call) in text.match_indices("to_regclass(") {
+        let rest = text[at + call.len()..].trim_start();
+        let Some(rest) = rest.strip_prefix('\'') else {
+            continue;
+        };
+        let name = rest.split('\'').next().unwrap_or_default();
+        let name = name.replace('"', "");
+        let bare = name.strip_prefix("public.").unwrap_or(&name);
+        found.insert(bare.to_string());
+    }
+    found
 }
 
 fn made(text: &str, found: &mut BTreeSet<(Option<String>, String)>) {

@@ -23,6 +23,7 @@ use camerata_api_types::app_database::{
 };
 
 use self::look::{Database, Found, Look, Seen};
+use super::sql_files::migration_in_code;
 
 /// So many used tables that no file makes mean that the database is changed outside the files. A
 /// table or a function that they never had is then not reported, and everything on the tables that
@@ -46,6 +47,16 @@ pub(in crate::app_database) mod reasons {
     pub(super) const OF_ITS_OWN: &str = "queries on tables that the code itself makes";
     pub(in crate::app_database) const PUT_TOGETHER: &str =
         "SQL queries that are put together while the app runs";
+    pub(super) const IN_A_MIGRATION: &str =
+        "queries in migrations, which ran on the tables of their time,";
+    pub(super) const LOOKED_FOR: &str = "queries on tables that the code looks for first";
+    pub(super) const NOT_IN_MODEL: &str =
+        "no migration makes the table, and its model does not have the column";
+    /// A model needs the key to join two tables, whether the database has it or not.
+    pub(super) const KEY_REMOVED: &str =
+        "a migration removes this key, and nothing shows whether the model keeps it only to join \
+         the tables";
+    pub(super) const NOTHING_IN_SCHEMA: &str = "no file makes anything in the schema";
     pub(super) const MAY_BE_REQUIRED: &str =
         "a statement that may not have run makes the column required, and nothing shows whether \
          it did";
@@ -73,6 +84,11 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
         all_columns += found.queries.iter().filter(|q| q.all_columns).count();
         for query in &found.queries {
             done.repo = repo;
+            // It ran once, on the tables of its time.
+            if migration_in_code(&query.place.path).is_some() {
+                (done.elsewhere).insert((repo, reasons::IN_A_MIGRATION, &query.place));
+                continue;
+            }
             // Models in code alone say too little about what the database holds.
             let has_files = found.schemas.iter().any(look::makes_something);
             if !has_files && query.sql.is_some() {
@@ -136,7 +152,10 @@ fn each_once(mut all: Vec<NotCompared>) -> Vec<NotCompared> {
     let mut found: Vec<NotCompared> = Vec::with_capacity(all.len());
     let mut known: HashMap<(String, String, String), usize> = HashMap::new();
     for one in all {
+        let is_one_cause = one.reason == reasons::KEY_REMOVED
+            || one.reason.starts_with(reasons::NOTHING_IN_SCHEMA);
         let name = match &one.name {
+            Some(_) if is_one_cause => String::new(),
             Some(name) => name.clone(),
             // A repository without schema files is one open question too.
             None if one.reason == reasons::NO_SCHEMA => String::new(),
@@ -328,6 +347,7 @@ impl<'a> Pass<'a> {
         let seen = self.look.table(database, table);
         let outside = match (self.sql, &seen) {
             (_, Seen::Found { .. } | Seen::NotMade | Seen::Gone(_)) => None,
+            (Some(SqlGoes::ToATableItLooksFor), _) => Some(reasons::LOOKED_FOR),
             (Some(SqlGoes::ToItsOwnTable), _) => Some(reasons::OF_ITS_OWN),
             (Some(SqlGoes::ToRowsOfAStatement), _) => Some(reasons::PUT_TOGETHER),
             (Some(SqlGoes::NotShown), Seen::Never(_)) => {
@@ -369,6 +389,12 @@ impl<'a> Pass<'a> {
         seen
     }
 
+    /// Whether neither a model of the table nor the types of the live database have the column.
+    fn is_new_to_models(&self, table: &Name, column: &str) -> bool {
+        self.look.no_model_has(table, column)
+            && self.look.in_types(self.repo, table, Some(column)) != Some(true)
+    }
+
     fn columns(
         &mut self,
         database: Database<'_>,
@@ -376,6 +402,15 @@ impl<'a> Pass<'a> {
         table: &Name,
         asked: [&Fields; 2],
     ) {
+        if let Seen::Hidden(_) = seen {
+            let names = asked.into_iter().flat_map(|fields| &fields.names);
+            let names: BTreeSet<&String> = names.collect();
+            let is_new = |n: &&String| self.is_new_to_models(table, n);
+            let new: Vec<&String> = names.into_iter().filter(is_new).collect();
+            for name in new {
+                self.leave_open(Some(format!("{table}.{name}")), reasons::NOT_IN_MODEL);
+            }
+        }
         let Seen::Found { .. } = seen else {
             return;
         };

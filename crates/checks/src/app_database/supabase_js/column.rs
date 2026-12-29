@@ -80,17 +80,14 @@ fn of_a_parameter(program: &Clients<'_, '_>, at: At, deep: usize) -> Option<BTre
     if let Some(texts) = typed::texts_of_param(program, file, &param) {
         return Some(texts);
     }
-    if !param.path.is_empty() {
-        return None;
-    }
     given(program, file, &param, deep)
 }
 
 /// What all callers give for the parameter, with its default. `None` when one call is not shown.
-fn given(
-    program: &Clients<'_, '_>,
+fn given<'s>(
+    program: &Clients<'_, 's>,
     file: FileId,
-    param: &Param<'_>,
+    param: &Param<'s>,
     deep: usize,
 ) -> Option<BTreeSet<String>> {
     let function = At {
@@ -110,6 +107,18 @@ fn given(
             file: call.file,
             node,
         });
+        // `useOrders({ by: "id" })` for `({ by }) => ...`
+        let given = match (given, param.path.as_slice()) {
+            (Some(at), [_, ..]) => {
+                let keys = param.path.iter();
+                match keys.fold(program.value(at), |v, key| program.member_of(v, key)) {
+                    Value::Code(at) => Some(at),
+                    Value::Absent => None,
+                    _ => return None,
+                }
+            }
+            (given, _) => given,
+        };
         // A call without it gets the default, or nothing that names a column.
         let at = given.or(default)?;
         match text(program, at) {

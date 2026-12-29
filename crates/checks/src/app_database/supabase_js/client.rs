@@ -202,6 +202,8 @@ fn made_with(program: &Clients<'_, '_>, module: &Module<'_>, call: At) -> Client
             }
             match value {
                 Value::Absent => {}
+                // `{ ...options, auth }`, where no options in the whole code name a schema.
+                _ if !program.names_a_schema() => {}
                 Value::Code(at) => schema = text(program, at),
                 _ => schema = None,
             }
@@ -410,6 +412,23 @@ fn of_type(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Opt
     }
 }
 
+/// `{ from: (table: keyof Database["public"]["Tables"]) => any }`: the shape of a client, written by
+/// hand, with the tables of the types that the platform generates.
+fn is_like_a_client(program: &Clients<'_, '_>, at: At) -> bool {
+    let Some(module) = program.module(at.file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let mut members = tree.subtree(at.node).filter(|n| {
+        matches!(tree.kind(*n), "property_signature" | "method_signature")
+            && tree.child(*n, "name").map(|n| tree.text(n)) == Some("from")
+    });
+    members.any(|member| {
+        let text = tree.text(member).replace('\'', "\"");
+        text.contains("Database[\"public\"][\"Tables\"]")
+    })
+}
+
 fn type_at(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Option<Client> {
     let module = program.module(at.file)?;
     let tree = &module.tree;
@@ -428,6 +447,9 @@ fn type_at(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Opt
         if let Some(typed) = member.and_then(|m| tree.child(m, "type")) {
             return of_type(program, here(typed), rest, left);
         }
+    }
+    if path.is_empty() && is_like_a_client(program, at) {
+        return Some(Client::of_default());
     }
     tree.subtree(at.node).find_map(|node| {
         let kind = tree.kind(node);

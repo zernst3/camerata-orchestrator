@@ -38,6 +38,7 @@ fn a_repository_comes_back_as_it_was_saved() {
                 columns: vec![id()],
                 to: Name::public("customers"),
             }],
+            keys_removed: Vec::new(),
             not_whole: None,
         }],
         views: vec![View {

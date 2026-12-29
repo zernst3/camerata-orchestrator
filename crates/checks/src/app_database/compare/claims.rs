@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
-    Claim, Claimed, Column, Comparison, Name, RepoDatabase, Rule, Schema, Table, What, Why,
+    Claim, Claimed, Column, Comparison, Name, NotCompared, RepoDatabase, Rule, Schema, Table, What,
+    Why,
 };
 
 use crate::app_database::models::NAMED_BY_A_MODEL;
@@ -31,8 +32,40 @@ pub(super) fn add(to: &mut Comparison, repos: &BTreeMap<String, RepoDatabase>) {
     to.models = compare(&mut pass, &repos);
     to.differences.extend(pass.differences);
     to.not_compared.extend(pass.not_compared);
+    without_migrations(&mut to.not_compared, &repos);
     to.not_compared = super::each_once(std::mem::take(&mut to.not_compared));
     to.in_types_only.extend(pass.in_types_only);
+}
+
+/// Where no migrations make most of a model, each table that only the model names stays open for that
+/// one cause. It is said once, with how many places ask for such a table.
+fn without_migrations(all: &mut Vec<NotCompared>, repos: &BTreeMap<String, RepoDatabase>) {
+    let causes: Vec<NotCompared> = all
+        .iter()
+        .filter(|one| one.reason == MOSTLY_ELSEWHERE)
+        .cloned()
+        .collect();
+    for cause in causes {
+        let Some(claims) = repos.get(&cause.repo).map(|found| &found.claims) else {
+            continue;
+        };
+        let Some(first) = claims.iter().find(|c| c.place == cause.place) else {
+            continue;
+        };
+        let own = claims.iter().filter(|c| c.model == first.model);
+        let files: BTreeSet<&str> = own.map(|c| c.place.path.as_str()).collect();
+        let is_of_it = |one: &NotCompared| {
+            let at = one.reason.split_once(NAMED_BY_A_MODEL);
+            let at = at.and_then(|(_, at)| at.strip_prefix(" ("));
+            let path = at.and_then(|at| at.split(" line ").next());
+            one.repo == cause.repo && path.is_some_and(|path| files.contains(path))
+        };
+        let more: usize = all.iter().filter(|o| is_of_it(o)).map(|o| 1 + o.more).sum();
+        all.retain(|one| !is_of_it(one));
+        if let Some(one) = all.iter_mut().find(|one| **one == cause) {
+            one.more += more;
+        }
+    }
 }
 
 /// Gives the number of tables that were compared.
@@ -191,6 +224,12 @@ fn column<'a>(
     }
     if rule == Rule::Required && there.may_be_required {
         return Some(reasons::MAY_BE_REQUIRED.to_string());
+    }
+    if let Rule::ForeignKey(to) = &rule {
+        let mut gone = table.keys_removed.iter();
+        if gone.any(|k| k.to.name == to.name && k.columns.contains(&claim.column)) {
+            return Some(reasons::KEY_REMOVED.to_string());
+        }
     }
     if let Some(why) = &table.not_whole {
         return Some(format!("not all of {} is read: {why}", claim.table));

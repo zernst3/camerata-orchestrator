@@ -4,6 +4,7 @@
 
 mod columns;
 mod config;
+mod in_use;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -37,6 +38,7 @@ impl Reader for Drizzle {
         let own = files.iter().filter(|(p, t)| makes_tables(p, t));
         let own: Vec<&(String, String)> = own.collect();
         let mut found = RepoDatabase::default();
+        let own = in_use::only(own, files, &mut found);
         if own.is_empty() {
             return found;
         }
@@ -77,12 +79,21 @@ fn makes_tables(path: &str, text: &str) -> bool {
     let mut makers = TABLES.iter().chain(SCHEMAS).chain(CREATORS);
     is_ecma(path)
         && !skipped(path)
-        && (makers.any(|t| text.contains(&format!("{t}("))) || uses_a_creator(text))
+        && (makers.any(|t| in_a_line(text, &format!("{t}("))) || uses_a_creator(text))
 }
 
 /// `import { createTable } from "./creator"` and a table made with it, as a starter does.
 fn uses_a_creator(text: &str) -> bool {
-    text.contains("drizzle-orm") && text.contains("createTable(")
+    text.contains("drizzle-orm") && in_a_line(text, "createTable(")
+}
+
+/// Whether a line that is no comment as a whole holds the call. A schema that was put aside line by
+/// line makes no table.
+fn in_a_line(text: &str, call: &str) -> bool {
+    text.contains(call)
+        && text
+            .lines()
+            .any(|line| line.contains(call) && !line.trim_start().starts_with("//"))
 }
 
 fn at(path: &str, line: usize) -> Place {

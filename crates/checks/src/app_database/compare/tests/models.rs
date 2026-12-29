@@ -125,7 +125,9 @@ fn a_key_that_only_the_model_has() {
     let key = "alter table orders add constraint a foreign key (user_id) references users (id);";
     assert!(differences(&asked(relation, &[key])).is_empty());
     let dropped = asked(relation, &[key, "alter table orders drop constraint a;"]);
-    assert_eq!(differences(&dropped).len(), 1);
+    // It is said and left open: see `models_in_part.rs`.
+    assert!(differences(&dropped).is_empty());
+    assert_eq!(reason(&dropped, "orders.user_id"), reasons::KEY_REMOVED);
 }
 
 #[test]

@@ -4,18 +4,23 @@ use super::*;
 use crate::app_database::{read, readers, Reader};
 
 mod another_client;
+mod clients_by_hand;
 mod correct_apps;
 mod filters;
 mod given;
 mod joins;
+mod listeners;
 mod little_hidden;
 mod loaded_later;
 mod models;
+mod models_in_part;
 mod new_rows;
 mod nothing_silent;
+mod old_migrations;
 mod own_project;
 mod rows;
 mod sql_in_code;
+mod sqlite;
 mod triggers;
 mod typed_rows;
 

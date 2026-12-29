@@ -178,6 +178,12 @@ impl Read<'_, '_> {
             }
         }
         let is_text = |at: &At| matches!(self.program.kind(*at), "string" | "template_string");
+        // `(name = "created_at") => integer(name)`: a caller that gives another name says it.
+        let usual = first.and_then(|at| match self.program.value(at) {
+            Value::Param(file, param) => param.default.map(|node| At { file, node }),
+            _ => None,
+        });
+        let first = usual.or(first);
         column.name = match first.filter(|at| is_text(at) || self.is_a_name(*at)) {
             Some(at) => self.text(at)?,
             None if self.is_snake => snake(key),

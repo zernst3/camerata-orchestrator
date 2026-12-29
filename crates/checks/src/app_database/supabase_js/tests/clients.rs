@@ -265,7 +265,7 @@ fn every_way_around_the_client_is_said_with_its_line() {
         (
             "c.on('postgres_changes', { table: 'a' }, f);",
             2,
-            reasons::LISTENER,
+            reasons::CLIENT,
         ),
     ] {
         let text = format!("{MAKE}{code}");

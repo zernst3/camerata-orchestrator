@@ -140,6 +140,7 @@ impl State {
             made: false,
             columns: Vec::new(),
             foreign_keys: Vec::new(),
+            keys_removed: Vec::new(),
             not_whole: Some("no file makes it, the files only change it".to_string()),
         })
     }
@@ -227,8 +228,12 @@ impl State {
                 }
                 Part::ForeignKey(key) => self.add_key(name, key, place),
                 Part::DropRule(rule) if sure == Sure::Yes => {
-                    let keys = &mut self.table(name, place).foreign_keys;
-                    keys.retain(|k| k.name.as_deref() != Some(&*rule));
+                    let table = self.table(name, place);
+                    let is_it = |k: &ForeignKey| k.name.as_deref() == Some(&*rule);
+                    let gone = table.foreign_keys.iter().filter(|k| is_it(k)).cloned();
+                    let gone: Vec<ForeignKey> = gone.collect();
+                    table.foreign_keys.retain(|k| !is_it(k));
+                    table.keys_removed.extend(gone);
                     self.unique.drop_rule(name, &rule);
                 }
                 Part::DropRule(_) => {}
@@ -344,8 +349,9 @@ impl State {
         let name = key
             .name
             .or_else(|| Some(format!("{}_{}_fkey", table.name, key.columns.join("_"))));
-        let keys = &mut self.table(table, place).foreign_keys;
-        keys.push(ForeignKey {
+        let found = self.table(table, place);
+        found.keys_removed.retain(|k| k.columns != key.columns);
+        found.foreign_keys.push(ForeignKey {
             name,
             columns: key.columns,
             to: key.to,
@@ -482,6 +488,7 @@ impl State {
             made: true,
             columns: columns.into_iter().map(column).collect(),
             foreign_keys: Vec::new(),
+            keys_removed: Vec::new(),
             not_whole: None,
         });
         // Nothing shows which of the two is there, so a column of either one may be.
@@ -641,7 +648,11 @@ impl State {
             self.may_go(from.clone(), Some(to.to_string()), place.clone());
         }
         for table in self.tables.values_mut() {
-            for key in table.foreign_keys.iter_mut().filter(|k| k.to == *from) {
+            let keys = table.foreign_keys.iter_mut();
+            for key in keys
+                .chain(&mut table.keys_removed)
+                .filter(|k| k.to == *from)
+            {
                 key.to = to.clone();
             }
         }

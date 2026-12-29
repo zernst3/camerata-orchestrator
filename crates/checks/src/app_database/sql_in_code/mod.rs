@@ -9,12 +9,15 @@ mod statement;
 
 use std::collections::{BTreeSet, HashSet};
 
-use camerata_api_types::app_database::{Asks, Fields, Place, Query, RepoDatabase, Shown, SqlGoes};
+use camerata_api_types::app_database::{
+    Asks, Fields, Name, Place, Query, RepoDatabase, Shown, SqlGoes, DEFAULT_SCHEMA,
+};
 
 use self::origin::Goes;
-use self::own_tables::Own;
+use self::own_tables::{looked_for, Own};
 use self::statement::HOLE;
 use super::compare::reasons::PUT_TOGETHER;
+use super::sql_files::is_of_another_store;
 use super::tag_types::without_tag_types;
 use super::Reader;
 use crate::client_server::syntax::module::Module;
@@ -117,8 +120,15 @@ impl Reader for SqlInCode {
         for (_, text) in files.iter().filter(|(p, _)| is_ecma(p) && !skipped(p)) {
             own.add(text);
         }
+        // Files that make the tables of another kind of store tell which tables those are.
+        let mut elsewhere = Own::default();
+        for (path, text) in files.iter().filter(|(path, _)| path.ends_with(".sql")) {
+            if is_of_another_store(path, text) {
+                elsewhere.add_tables(text);
+            }
+        }
         for path in candidates {
-            of_file(&program, path, &own, &mut found);
+            of_file(&program, path, [&own, &elsewhere], &mut found);
         }
         found
     }
@@ -166,10 +176,25 @@ fn may_make_a_client(text: &str) -> bool {
     })
 }
 
+/// The tables that a tool for migrations makes for itself, and how the coverage line calls them.
+const KEEPS_THE_LIST: &[&str] = &[
+    "__drizzle_migrations",
+    "_prisma_migrations",
+    "knex_migrations",
+    "pgmigrations",
+    "schema_migrations",
+];
+const OF_A_TOOL: &str = "queries on the table where a tool keeps the list of the migrations";
+
 /// How the coverage line calls what is not read of SQL in the code.
 const ANOTHER_KIND: &str = "SQL queries to a store of another kind";
 
-fn of_file(program: &Program<'_>, path: &str, own: &Own, found: &mut RepoDatabase) {
+fn of_file(
+    program: &Program<'_>,
+    path: &str,
+    [own, elsewhere]: [&Own; 2],
+    found: &mut RepoDatabase,
+) {
     let Some(file) = program.file_at(path) else {
         return;
     };
@@ -184,6 +209,7 @@ fn of_file(program: &Program<'_>, path: &str, own: &Own, found: &mut RepoDatabas
         .filter_map(|node| text(program, At { file, node }, &mut MOST_PIECES.clone()))
         .flat_map(|text| statement::named_rows(&text))
         .collect();
+    let looked_for = looked_for(tree.text(tree.root()));
     for call in &module.calls {
         let Some(callee) = tree.child(*call, "function") else {
             continue;
@@ -247,9 +273,19 @@ fn of_file(program: &Program<'_>, path: &str, own: &Own, found: &mut RepoDatabas
         }
         for asked in statement::read(&written, &rows, is_part) {
             let table = &asked.table;
+            if KEEPS_THE_LIST.contains(&table.name.as_str()) {
+                found.leave_out(OF_A_TOOL, &place);
+                continue;
+            }
+            if elsewhere.makes(Some(&table.schema), &table.name) {
+                found.leave_out(ANOTHER_KIND, &place);
+                continue;
+            }
             let is_a_piece = is_part || (is_tag && !is_run(module, *call));
             let goes = if own.makes(Some(&table.schema), &table.name) {
                 SqlGoes::ToItsOwnTable
+            } else if looked_for.contains(&own_name(table)) {
+                SqlGoes::ToATableItLooksFor
             } else if is_a_piece && own.names_rows(&table.name) {
                 SqlGoes::ToRowsOfAStatement
             } else {
@@ -276,6 +312,14 @@ fn of_file(program: &Program<'_>, path: &str, own: &Own, found: &mut RepoDatabas
                 sql: Some(goes),
             });
         }
+    }
+}
+
+/// The name with its schema, unless that is the usual one.
+fn own_name(table: &Name) -> String {
+    match table.schema.as_str() {
+        DEFAULT_SCHEMA => table.name.clone(),
+        schema => format!("{schema}.{}", table.name),
     }
 }
 

@@ -12,6 +12,7 @@ mod client;
 mod clients;
 mod column;
 mod filter;
+mod listeners;
 mod origin;
 mod other_places;
 mod prepared;
@@ -91,8 +92,8 @@ impl Reader for SupabaseJs {
                 }
                 found.queries_not_read.push(whole_file(path, reason));
             }
-            other_places::by_text(files, &prepared, &mut found);
         }
+        let mut listeners = Vec::new();
         let addresses = Addresses::read(&program, files);
         let traced = Clients::new(&program);
         for (file, module) in program.files() {
@@ -106,8 +107,14 @@ impl Reader for SupabaseJs {
                 clients: RefCell::default(),
             };
             asks.read(&mut found);
+            listeners.extend(asks.listeners(&mut found));
         }
         prepared.name_back(&mut found);
+        if signs.any {
+            let listeners = listeners.into_iter();
+            let read = listeners.map(|(path, line)| (prepared.name_of(path), line));
+            other_places::by_text(files, &prepared, &read.collect(), &mut found);
+        }
         found
     }
 }

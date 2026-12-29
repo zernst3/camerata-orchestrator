@@ -5,15 +5,15 @@
 //! with the number of ways instead of the number of names. What is remembered belongs to the number
 //! of steps that were left, so an answer is the same as without the memory.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ops::Deref;
 use std::rc::Rc;
 
-use super::client::Client;
+use super::client::{is_supabase, Client};
 use crate::client_server::syntax::module::{Binding, Export, Origin};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, FileId, Program};
+use crate::client_server::syntax::{At, FileId, Program, Value};
 
 /// One thing that is asked, with the steps that are left for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,6 +44,7 @@ pub(super) struct Clients<'p, 's> {
     names: RefCell<HashMap<FileId, Rc<Names<'s>>>>,
     known: RefCell<HashMap<Asked<'s>, Option<Client>>>,
     looks: Cell<usize>,
+    names_a_schema: OnceCell<bool>,
 }
 
 impl<'s> Deref for Clients<'_, 's> {
@@ -61,7 +62,38 @@ impl<'p, 's> Clients<'p, 's> {
             names: RefCell::default(),
             known: RefCell::default(),
             looks: Cell::new(0),
+            names_a_schema: OnceCell::new(),
         }
+    }
+
+    /// Whether some options in the code may give a client a schema: `{ db: { schema: "shop" } }`, or
+    /// a `db` beside a package of Supabase that is not written out.
+    pub(super) fn names_a_schema(&self) -> bool {
+        *self.names_a_schema.get_or_init(|| {
+            self.program.files().any(|(file, module)| {
+                let tree = &module.tree;
+                let is_near = module.specifiers().iter().any(|s| is_supabase(s));
+                let mut set = module.members_called("db").iter();
+                // `options.db = ...`
+                if is_near && set.any(|m| tree.field(*m) == "left") {
+                    return true;
+                }
+                let is_one = |at: &NodeId| {
+                    let value = tree.child(*at, "value").unwrap_or(*at);
+                    match self.program.value(At { file, node: value }) {
+                        Value::Code(at) if self.program.kind(at) == "object" => {
+                            let made = self.program.module(at.file);
+                            made.is_some_and(|m| m.tree.text(at.node).contains("schema"))
+                        }
+                        // `{ db }` with a client of another package, as a context hands it on.
+                        Value::Code(_) | Value::Module(_) | Value::Outside(_) => false,
+                        Value::Instance(_) | Value::Absent => false,
+                        _ => is_near,
+                    }
+                };
+                module.given_as("db").iter().any(is_one)
+            })
+        })
     }
 
     /// The answer, looked up only when nobody asked before.

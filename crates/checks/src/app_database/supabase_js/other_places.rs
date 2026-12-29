@@ -1,6 +1,8 @@
 //! The places that ask the database for something and are not read as a query. Nothing of them is
 //! compared, so each is said with its line.
 
+use std::collections::BTreeSet;
+
 use camerata_api_types::app_database::{Hides, NotRead, Place, RepoDatabase};
 
 use super::chain::chain;
@@ -127,7 +129,13 @@ fn not_read(path: &str, line: usize, reason: &str) -> NotRead {
 }
 
 /// The lines of all files that ask for something in a way that is known by its text.
-pub(super) fn by_text(files: &Files, prepared: &Prepared<'_>, found: &mut RepoDatabase) {
+/// `read` are the listeners that were read.
+pub(super) fn by_text(
+    files: &Files,
+    prepared: &Prepared<'_>,
+    read: &BTreeSet<(String, usize)>,
+    found: &mut RepoDatabase,
+) {
     for (path, text) in files.iter().filter(|(path, _)| !skipped(path)) {
         let calls = calls_of(path);
         if calls.is_none() && !is_ecma(path) {
@@ -147,7 +155,9 @@ pub(super) fn by_text(files: &Files, prepared: &Prepared<'_>, found: &mut RepoDa
             let mut say = |why: &str| {
                 found.queries_not_read.push(not_read(path, at + 1, why));
             };
-            if line.contains("postgres_changes") || line.contains("onPostgresChanges(") {
+            let is_listener =
+                line.contains("postgres_changes") || line.contains("onPostgresChanges(");
+            if is_listener && !read.contains(&(path.clone(), at + 1)) {
                 say(reasons::LISTENER);
             }
             let Some(calls) = calls else { continue };

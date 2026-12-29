@@ -41,12 +41,34 @@ const BUILDERS: &[&str] = &[
     "renameTable",
 ];
 
+/// The folder of the migrations that a file belongs to, as [`series`] tells it. A migration that is
+/// code may have a folder of its own: `migrations/20240102_orders/migration.ts`.
+pub(super) fn folder_of(path: &str) -> Option<String> {
+    let stem = ENDINGS
+        .iter()
+        .find_map(|end| path.strip_suffix(end))
+        .filter(|stem| stem.ends_with("/migration"));
+    series(path).or_else(|| series(&format!("{}.sql", stem?)))
+}
+
+/// The folder of the migrations when `path` is one of them and is code. Its name or the one of its
+/// own folder starts with a number, as each tool for migrations gives it.
+pub(in crate::app_database) fn migration_in_code(path: &str) -> Option<String> {
+    ENDINGS.iter().find(|end| path.ends_with(**end))?;
+    let mut last = path.rsplit('/').take(2);
+    let is_numbered = |name: &str| {
+        let digits = name.chars().take_while(char::is_ascii_digit);
+        digits.count() >= 3
+    };
+    last.any(is_numbered).then(|| folder_of(path))?
+}
+
 /// The scripts in the folders that hold SQL migrations too.
 pub(super) fn scripts(files: &[File], folders: &BTreeSet<&str>) -> Vec<Script> {
     let is_script = |path: &str| {
         ENDINGS.iter().any(|end| path.ends_with(end))
             && !path.ends_with(".d.ts")
-            && series(path).is_some_and(|folder| folders.contains(folder.as_str()))
+            && folder_of(path).is_some_and(|folder| folders.contains(folder.as_str()))
     };
     let own: Vec<File> = files
         .iter()

@@ -80,6 +80,12 @@ impl<'f> Prepared<'f> {
         self.beside.get(path).map_or(text, String::as_str)
     }
 
+    /// The name that a file has in the repository.
+    pub(super) fn name_of(&self, name: String) -> String {
+        let own = self.of.iter().find(|(own, _)| **own == name);
+        own.map_or(name, |(_, path)| path.to_string())
+    }
+
     /// Give every place the name that its file has in the repository.
     pub(super) fn name_back(&self, found: &mut RepoDatabase) {
         if self.of.is_empty() {

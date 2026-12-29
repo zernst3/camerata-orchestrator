@@ -26,6 +26,8 @@ pub(super) struct Look<'a> {
     /// The names in the generated types of each repository that has such types.
     types: BTreeMap<&'a str, BTreeSet<&'a LiveName>>,
     may_be_left_out: BTreeSet<&'a LiveName>,
+    /// The columns of each table of the models that stand beside migrations.
+    models: BTreeMap<&'a Name, BTreeSet<&'a str>>,
 }
 
 /// Where a name stood, and why it is not there.
@@ -96,7 +98,13 @@ impl<'a> Look<'a> {
             .iter()
             .filter(|(_, found)| !found.in_types.is_empty())
             .map(|(repo, found)| (repo.as_str(), found.in_types.iter().collect()));
+        let mut models: BTreeMap<&Name, BTreeSet<&str>> = BTreeMap::new();
+        for claim in repos.values().flat_map(|found| &found.claims) {
+            let columns = models.entry(&claim.table).or_default();
+            columns.insert(&claim.column);
+        }
         Look {
+            models,
             schemas: repos.iter().flat_map(of).collect(),
             types: types.collect(),
             may_be_left_out: repos.values().flat_map(|r| &r.may_be_left_out).collect(),
@@ -236,9 +244,15 @@ impl<'a> Look<'a> {
     fn not_known(&self, database: Database<'_>, name: &Name, kind: Kind) -> Option<String> {
         if !self.has_schema(&name.schema) {
             let schema = &name.schema;
-            return Some(format!("no file makes anything in the schema {schema}"));
+            return Some(format!("{} {schema}", reasons::NOTHING_IN_SCHEMA));
         }
         self.hidden(database, (&name.schema, &name.name), kind)
+    }
+
+    /// Whether a model has the table and not the column.
+    pub(super) fn no_model_has(&self, table: &Name, column: &str) -> bool {
+        let columns = self.models.get(table);
+        columns.is_some_and(|all| !all.contains(column) && !SYSTEM.contains(&column))
     }
 
     pub(super) fn table(&self, database: Database<'_>, name: &Name) -> Seen<'a> {
