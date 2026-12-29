@@ -18,6 +18,7 @@ pub struct Note {
     pub places: Vec<(String, Place)>,
 }
 
+const ONE_END: &str = "the other end of events that a library or another page may send or take";
 const BUILT: &str = "a name that is put together at run time could fit";
 
 /// A cause, the number of its messages, and its places: repository, file and line.
@@ -33,6 +34,10 @@ pub fn notes(lists: &Lists, found: &Comparison) -> Vec<Note> {
     for (end, outcome) in lists.ends.iter().zip(&found.outcomes) {
         let reason = match outcome {
             Outcome::NotCompared(reason) => reason,
+            Outcome::Silent(Silence::OneEnd) => {
+                add(ONE_END.to_string(), (&end.repo, &end.place), None);
+                continue;
+            }
             Outcome::Silent(Silence::SomethingElse) => {
                 add(Reason::NotProven.to_string(), (&end.repo, &end.place), None);
                 continue;

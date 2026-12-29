@@ -629,7 +629,7 @@ fn runs(text: &str) -> impl Iterator<Item = (usize, &str)> {
 }
 
 /// `order`, `paid` for `order:paid`, `orderPaid` and `ORDER_PAID`.
-fn words_in(text: &str) -> Vec<String> {
+pub(super) fn words_in(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut last: Option<char> = None;
     for c in text.chars() {

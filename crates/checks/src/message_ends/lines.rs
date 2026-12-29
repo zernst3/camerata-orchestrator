@@ -107,6 +107,10 @@ fn sentence(difference: &Difference, ends: &[End]) -> String {
             Like::Spelling => "is nearly the same name",
             Like::Writing => "is the same name in other letters or signs",
             Like::NotStarted => "has the same name, and nothing starts it",
+            Like::LooseToo => "has no other end either",
+            Like::LooseBesideOpen => {
+                "has no other end either, unless a name that is put together at run time is one"
+            }
         };
         if let Some(other) = other {
             line += &format!(" `{other}` in {others} {why}.");

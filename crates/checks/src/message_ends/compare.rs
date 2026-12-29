@@ -33,6 +33,8 @@ pub enum Silence {
     /// `x.on(name)` of something that nothing ties to the library: not its name, not the names on
     /// the other side. The result says how many there are.
     SomethingElse,
+    /// A library or another page may be the other end. The result says how many there are.
+    OneEnd,
 }
 
 /// Why an end was not compared.
@@ -109,6 +111,10 @@ pub enum Like {
     Writing,
     /// It has the same name, and nothing starts it.
     NotStarted,
+    /// Events that may have one end: this one has none either, and both look meant for each other.
+    LooseToo,
+    /// The same, but a name that is put together at run time could fit one of them.
+    LooseBesideOpen,
 }
 
 /// What a difference looks like the other half of.
@@ -154,7 +160,10 @@ impl Difference {
     pub fn is_held(&self) -> bool {
         self.told.is_some()
             || self.beside.is_some()
-            || self.alike.as_ref().is_some_and(|a| a.why == Like::Spelling)
+            || self
+                .alike
+                .as_ref()
+                .is_some_and(|a| matches!(a.why, Like::Spelling | Like::LooseBesideOpen))
     }
 }
 
@@ -205,12 +214,36 @@ pub fn compare(lists: &Lists) -> Comparison {
         }
         !is_kept
     });
+    let one_end = with_one_end(lists, &found.outcomes);
+    left.retain(|at| !one_end.contains(at));
+    for at in one_end {
+        found.outcomes[at] = Outcome::Silent(Silence::OneEnd);
+    }
+    // Two loose ends that look meant for each other say more than an open name somewhere.
+    let is_open = |at: &usize| {
+        let end = &lists.ends[*at];
+        let outcome = &found.outcomes[*at];
+        end.road.may_have_one_end()
+            && !end.name.is_open()
+            && matches!(outcome, Outcome::NotCompared(Reason::MayBe { .. }))
+    };
+    let beside_open: BTreeSet<usize> = (0..lists.ends.len()).filter(is_open).collect();
+    left.extend(&beside_open);
     let beside: HashSet<usize> = alike_beside_a_text(lists, &left, &found.outcomes)
         .into_iter()
         .collect();
     left.extend(&beside);
     left.sort_unstable();
     found.differences = differences(lists, &left, &found.outcomes);
+    for difference in &mut found.differences {
+        let Some(alike) = &mut difference.alike else {
+            continue;
+        };
+        let mut ends = difference.ends.iter().chain(&alike.ends);
+        if alike.why == Like::LooseToo && ends.any(|end| beside_open.contains(end)) {
+            alike.why = Like::LooseBesideOpen;
+        }
+    }
     // The text may still be the other end of either of them.
     for difference in &mut found.differences {
         let alike = difference.alike.as_mut();
@@ -563,6 +596,23 @@ fn alike_beside_a_text(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> V
     ends.copied().filter(|end| open.contains(end)).collect()
 }
 
+/// The ends that are nothing to wonder about without their other end, and that no loose end on the
+/// other side looks meant for.
+fn with_one_end(lists: &Lists, outcomes: &[Outcome]) -> BTreeSet<usize> {
+    let ends = lists.ends.iter().zip(outcomes).enumerate();
+    let loose = ends.filter(|(_, (end, outcome))| {
+        end.road.may_have_one_end() && !matches!(outcome, Outcome::Met | Outcome::Silent(_))
+    });
+    let loose: Vec<(usize, &End)> = loose.map(|(at, (end, _))| (at, end)).collect();
+    let is_alone = |(_, end): &&(usize, &End)| {
+        let mut others = loose.iter().filter(|(_, other)| {
+            other.side != end.side && other.road == end.road && !other.name.is_open()
+        });
+        !others.any(|(_, other)| near::meant_for(end, other).is_some())
+    };
+    loose.iter().filter(is_alone).map(|(at, _)| *at).collect()
+}
+
 /// All ends of one name that have no other end.
 struct Group<'l> {
     end: &'l End,
@@ -621,6 +671,7 @@ fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Diffe
         }
         let why = match distance {
             None => Like::SameSide,
+            Some(_) if groups[sender].end.road.may_have_one_end() => Like::LooseToo,
             Some(_) if is_not_started(groups[receiver].end) => Like::NotStarted,
             Some(_) if is_one_word(groups[sender].end, groups[receiver].end) => Like::Writing,
             Some(_) => Like::Spelling,
@@ -685,7 +736,11 @@ fn pairs(groups: &[Group<'_>]) -> Vec<(Option<usize>, usize, usize)> {
             {
                 continue;
             }
-            if one.road.name == other.road.name {
+            if one.road.name == other.road.name && one.road.may_have_one_end() {
+                if let Some(distance) = near::meant_for(one, other) {
+                    found.push((Some(distance), *sender, *receiver));
+                }
+            } else if one.road.name == other.road.name {
                 let channel = distance(&one.channel, &other.channel);
                 let name = distance(&one.name, &other.name);
                 if let (Some(channel), Some(name)) = (channel, name) {

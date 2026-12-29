@@ -86,6 +86,12 @@ impl End {
 }
 
 impl Road {
+    /// Whether an end without its other end is nothing to wonder about: a library or another page
+    /// may be the other one. Only two loose ends that look meant for each other are a difference.
+    pub(super) fn may_have_one_end(&self) -> bool {
+        self.name == "Events of the page"
+    }
+
     /// Whether the name of a message is a field of it.
     pub(super) fn is_by_type(&self) -> bool {
         self.name.starts_with("Web sockets") || self.is_type_of_an_event()

@@ -6,6 +6,7 @@ mod bullmq;
 mod by_type;
 mod inngest;
 mod nest;
+mod page_events;
 mod python;
 mod socket_io;
 mod supabase;
@@ -47,12 +48,13 @@ struct Library {
     follows: fn(package: &str, name: &str) -> Use,
 }
 
-const LIBRARIES: [Library; 5] = [
+const LIBRARIES: [Library; 6] = [
     supabase::LIBRARY,
     inngest::LIBRARY,
     socket_io::LIBRARY,
     bullmq::LIBRARY,
     web_socket::LIBRARY,
+    page_events::LIBRARY,
 ];
 
 /// Tools without a reader, by package or by what a browser has. They only give a note that they
