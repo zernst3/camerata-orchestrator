@@ -134,6 +134,21 @@ fn no_kind_claims_more_than_the_engine_knows() {
     assert!(kind_word("deviation").1.contains("standard"));
 }
 
+/// A row in test code is held as unsure whatever the first reviewer said, a floor can give a row the
+/// very severity the second reviewer gave, and checks of the engine set the confidence too.
+#[test]
+fn unsure_another_severity_and_confidence_are_true_for_every_row() {
+    let held = hold_sentence(HoldReason::UnsureWithoutDecision);
+    assert!(held.contains("test code"), "{held}");
+    assert!(!held.contains("not sure"), "{held}");
+    assert!(
+        STAGE2_OTHER_SEVERITY.contains("than the first AI reviewer"),
+        "{STAGE2_OTHER_SEVERITY}"
+    );
+    let confidence = ColumnWord::Confidence.sentence();
+    assert!(confidence.contains("or the engine"), "{confidence}");
+}
+
 /// A tick does not put a high, critical or unsure outlier into a group decision, so no text on the
 /// row may promise that it does.
 #[test]

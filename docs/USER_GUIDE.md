@@ -2563,7 +2563,7 @@ same sentences.
 | Column head | `Kind` | What sort of row this is, for example a fault (Defect) or a place that departs from the standard used for its rule (Deviation). |
 | Column head | `Stage 1` | What the first AI reviewer said about this place alone: if the problem is real (Y yes, N no, ? not sure) and then how much work the fix is. |
 | Column head | `Stage 2` | Why a person should look at this row or how it differs from its group, as the second AI reviewer or the engine saw it. |
-| Column head | `Confidence` | How sure the first AI reviewer is that the problem is real, which you see when you point at Stage 1. |
+| Column head | `Confidence` | How sure the first AI reviewer or the engine is that the problem is real, which you see when you point at Stage 1. |
 | Stage 1, first part | `Y` | The first AI reviewer says the problem is real, so decide what to do about it. |
 | Stage 1, first part | `N` | The first AI reviewer says this is not a real problem, so read its reason and rule the row out if you agree. |
 | Stage 1, first part | `?` | The first AI reviewer is not sure the problem is real, so read the code before you decide. |
@@ -2606,7 +2606,7 @@ same sentences.
 | Stage 2, differs from its group | `Could be intentional` | Someone may have written it this way on purpose, so find out before you confirm it. |
 | Stage 2, differs from its group | `Wording flag` | The text tells how the problem was found and not what is wrong, so reword it before a client reads it. |
 | Stage 2, empty cell | `(empty)` | The second AI reviewer left no remark in this column or did not read the row, so judge it by the rest of the row and the code. |
-| Stage 2, empty cell | `(empty, another severity in the detail)` | The second AI reviewer gave this row another severity, so open the row and compare the two ratings. |
+| Stage 2, empty cell | `(empty, another severity in the detail)` | The second AI reviewer gave another severity than the first AI reviewer, so open the row and compare the two ratings. |
 | Marker | `held` | This row stops the export, so decide it before you make the package. |
 | Marker | `Possible false positive` | There is a reason to doubt this row, so check that it is real before you confirm it. |
 | Marker | `ESC` | This row is on the list of rows a person should look at, so decide the rows with this mark first. |
@@ -2629,7 +2629,7 @@ same sentences.
 | Why a row is held | `Engine Check said No, no correction yet` | You said No to this row in the Engine Check, so correct it or decide it. |
 | Why a row is held | `critical, no decision` | This row is critical and has no decision yet, so decide it before you export. |
 | Why a row is held | `high, no decision` | This row is rated high and has no decision yet, so decide it before you export. |
-| Why a row is held | `the finder was unsure, no decision` | The engine was not sure that this problem is real, so read the code and decide. |
+| Why a row is held | `the finder was unsure, no decision` | Something about this row is uncertain, for example because it is test code, so read the code and decide. |
 | Flag on a text | `The summary does not name a place that differs` | The place named here differs from its group and the summary does not say so, so open that row and decide it on its own. |
 | Flag on a text | `The summary gives a count that the inspection does not have` | The number in the summary is not the number of rows, so trust the rows and correct the summary. |
 | Flag on a text | `The group review of this rule could be read only in part: some of what it said is missing` | Part of the second AI reviewer's answer was lost, so read the rows of this rule yourself. |

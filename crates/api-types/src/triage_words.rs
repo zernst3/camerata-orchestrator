@@ -130,8 +130,8 @@ impl ColumnWord {
                  second AI reviewer or the engine saw it."
             }
             Self::Confidence => {
-                "How sure the first AI reviewer is that the problem is real, which you see when \
-                 you point at Stage 1."
+                "How sure the first AI reviewer or the engine is that the problem is real, which \
+                 you see when you point at Stage 1."
             }
         }
     }
@@ -287,8 +287,8 @@ pub const STAGE2_EMPTY: &str =
 /// What an empty Stage 2 cell means when the second reviewer rated the severity one step off, which
 /// puts the row on no list. The detail shows both ratings.
 pub const STAGE2_OTHER_SEVERITY: &str =
-    "The second AI reviewer gave this row another severity, so open the row and compare the two \
-     ratings.";
+    "The second AI reviewer gave another severity than the first AI reviewer, so open the row and \
+     compare the two ratings.";
 
 /// Why the row is on the list of rows to look at. The engine puts rows there too: a severity a
 /// floor raised (`ConflictingVerdicts`), a quote that was not found (`EvidenceUnverified`) and a
@@ -498,7 +498,8 @@ pub fn hold_sentence(reason: HoldReason) -> &'static str {
             "This row is rated high and has no decision yet, so decide it before you export."
         }
         HoldReason::UnsureWithoutDecision => {
-            "The engine was not sure that this problem is real, so read the code and decide."
+            "Something about this row is uncertain, for example because it is test code, so read \
+             the code and decide."
         }
     }
 }
