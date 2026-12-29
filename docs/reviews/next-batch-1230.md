@@ -32,6 +32,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | A key asked for elsewhere, and a secret in a YAML file, no longer clear a finding | Trace open questions 6, the next round, still switched off | `dce6197d0` | none |
 | Only a file that is brought in asks for a setting | Trace open questions 7, the next round, still switched off | `8b534a224` | none |
 | Rescan: a method that isn't shown makes no other call's place | Rescan units 2, the next round | `ee09ac37c` | none |
+| A count of nothing no longer loses the places listed under a wrong way | Count of nothing 1, built on Always wrong way | `76532dc72` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -94,7 +95,7 @@ so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 29, 22:45 UTC.
+Looked at on December 29, 22:55 UTC.
 
 | Piece | State |
 |---|---|

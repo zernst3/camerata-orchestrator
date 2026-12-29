@@ -13,6 +13,7 @@ pub(crate) mod compare;
 mod conventions;
 mod correct_here;
 mod joints;
+mod listed_places;
 mod own_texts;
 mod piece;
 mod plan;
@@ -1769,6 +1770,7 @@ async fn find_repo_in(
             corpus,
         ),
     );
+    listed_places::count_when_all_say_nothing(&mut reports, corpus);
     correct_here::take_out_correct_places(
         &mut reports,
         (&joints_findings, &joints_problems),

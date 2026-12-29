@@ -9181,6 +9181,10 @@ notes the app's way, and a wrong way that is what the app does, which one row re
 That row goes when a problem under the rule tells of this way or covers a place of it, and when problems
 under other rules report every place (`row_for_the_app`). A problem about another way leaves it.
 
+**A count of nothing** (`run/listed_places.rs`). When the numbers of all ways of a rule are 0, the convention
+step passes over the rule. If a place is listed under a way that is always wrong all the same, the listed
+places count, each once, so none of them is lost.
+
 **A listed place that is no fault** (`run/correct_here.rs`). The checklist marks each way that is always
 wrong and says that a place listed there becomes a finding. A real fault is to be reported as a problem.
 When the rule's own text calls the place correct, or what the way's label names is not there, the agent

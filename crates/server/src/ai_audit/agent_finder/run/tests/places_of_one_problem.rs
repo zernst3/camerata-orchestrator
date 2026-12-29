@@ -444,6 +444,39 @@ async fn an_entry_for_the_line_that_the_problem_only_seems_to_stand_at_has_its_o
     }
 }
 
+/// A place that isn't in the file: the words of one entry raise the row, and those of another one don't take
+/// that back.
+#[tokio::test]
+async fn the_entries_of_a_place_that_is_not_there_never_lower_each_other() {
+    let entry = |title: &str| json!({"path": APP, "line": 99, "title": title});
+    let (raised, other) = ("`e` is an open redirect", "`b` runs without authentication");
+    let last = "`d` might be fine";
+    for (titles, severity) in [
+        (vec![raised], "medium"),
+        (vec![other], "low"),
+        (vec![raised, other], "medium"),
+        (vec![other, raised], "medium"),
+        (vec![last, other, raised], "medium"),
+        (vec![other, last], "low"),
+    ] {
+        let places: Vec<Value> = titles.iter().map(|t| entry(t)).collect();
+        let main = main_at(2, "low", "`a` saves a room", "It saves all.");
+        for rows in reported(with_places(main, json!(places)), &[2], true).await {
+            let row = at(&rows, APP, 99);
+            assert_eq!(
+                (row.severity.as_str(), row.needs_review),
+                (severity, true),
+                "{titles:?}"
+            );
+            assert!(
+                titles.iter().all(|t| row.detail.contains(t)),
+                "{}",
+                row.detail
+            );
+        }
+    }
+}
+
 /// The severity of a place that can't be found stays within the limits of the rule.
 #[tokio::test]
 async fn a_place_that_cannot_be_checked_keeps_to_the_limits_of_its_rule() {

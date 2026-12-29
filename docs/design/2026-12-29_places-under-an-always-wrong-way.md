@@ -323,7 +323,19 @@ change that.
   the exception. A rescan in which no file changed takes that row away and says that the code follows the
   exception, because the saved record doesn't have the places that were called correct. In the reviewer's
   tests only such low rows about a difference in style went, 4 times in about 400 answers. No fault went.
-- **Older than this work:** when the agent lists places under a wrong way, writes a count of 0 and counts nothing
-  under the other ways either, all listed places are lost, without any statement. The convention step
-  passes over a rule with a total of 0. A count that is never below the number of listed places, set where
-  the answer is read, would cure it. It is rare but hides faults, so it should get a small piece of its own.
+  The repair needs a new field in the saved record, and the code of the rescan is being rebuilt elsewhere at
+  the moment. So it waits.
+- **A number that is too low.** When the agent counts something and too little, the numbers stay as it wrote them.
+  Every listed place has its row or is told of in the row for the whole app. Only the shares of the ways
+  can be a little off.
+
+## 10. A count of nothing
+
+The agent gives a number and up to ten places for each way. When all numbers of a rule are 0, the convention step
+passes over the rule. Places that were listed under a wrong way went with it, and nobody heard of them. This
+is older than the statements of section 4.
+
+Now the listed places count, each once, when all parts together count 0 for the rule and at least one place is
+listed under a way that is always wrong (`run/listed_places.rs`). The report is then the one of an agent that counts
+what it lists. When only accepted ways are listed, the rule is passed over as before: there is no fault to
+report, and nothing says which way the app follows.

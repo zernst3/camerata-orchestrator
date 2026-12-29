@@ -131,7 +131,7 @@ impl Problems {
 }
 
 /// Whether the ways of the answer count for the conventions.
-fn counts(state: &Effective) -> bool {
+pub(super) fn counts(state: &Effective) -> bool {
     matches!(state, Effective::Problems(_) | Effective::Clean(_))
 }
 
