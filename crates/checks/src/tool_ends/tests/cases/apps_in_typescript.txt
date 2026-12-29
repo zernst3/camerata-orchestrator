@@ -1444,7 +1444,7 @@ export async function answer(input) {
 `refund_order` is described in tools.ts:4 and nothing runs it. loop.ts:7 runs another tool of its list.
 1 agree
 
-=== OPEN a choice of a tool that nothing describes
+=== GOOD a choice of a tool that nothing describes
 --- tools.ts
 export const tools = [
   { type: "function", function: { name: "get_order", description: "d", parameters: { type: "object", properties: { orderId: { type: "string" } }, required: ["orderId"] } } },
@@ -1475,7 +1475,6 @@ export const choice = { type: "function", function: { name: "list_orders" } };
 export const old = { role: "assistant", tool_calls: [{ id: "1", type: "function", function: { name: "list_orders", arguments: "{}" } }] };
 
 --- expected
-Can't tell whether both ends of `list_orders` (old.ts:1) say the same: the name also stands in old.ts:2, where nothing is seen to run it.
 2 agree
 
 === GOOD the tool that must be used is named
@@ -2549,3 +2548,46 @@ async function run(name, args) {
 `get_order` needs `person` in worker/run.ts:6. Its description in a/tools.ts:2 has no such field, but `orderId`, which the code does not read.
 `refund_order` is described in a/tools.ts:3 and nothing runs it. worker/run.ts:6 runs another tool of its list.
 1 agree
+
+=== GOOD the whole answer is taken apart at once
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { order: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }, required: ["order"] } },
+];
+
+--- loop.ts
+import { tools } from "./tools";
+import { client } from "./client";
+export async function answer(messages) {
+  const response = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of response.content) {
+    if (block.type === "tool_use" && block.name === "get_order") {
+      const { input: { order: { id } } } = block;
+      await go(id);
+    }
+  }
+}
+--- expected
+1 agree
+
+=== BAD the whole answer is taken apart at once
+--- tools.ts
+export const tools = [
+  { name: "get_order", description: "d", input_schema: { type: "object", properties: { person: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }, required: ["person"] } },
+];
+
+--- loop.ts
+import { tools } from "./tools";
+import { client } from "./client";
+export async function answer(messages) {
+  const response = await client.messages.create({ model: "m", max_tokens: 900, messages, tools });
+  for (const block of response.content) {
+    if (block.type === "tool_use" && block.name === "get_order") {
+      const { input: { order: { id } } } = block;
+      await go(id);
+    }
+  }
+}
+--- expected
+`get_order` needs `order` in loop.ts:7. Its description in tools.ts:2 has no such field, but `person`, which the code does not read.
+0 agree

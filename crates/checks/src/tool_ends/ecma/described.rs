@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::named;
 use super::objects::{code_of, constant, members, object, Members};
 use super::parts;
 use super::schema::{fields, is_schema};
@@ -55,8 +56,9 @@ pub(super) fn read<'s>(program: &Program<'s>) -> (ToolEnds, Vec<Own<'s>>) {
         for node in module.tree.subtree(module.tree.root()) {
             let at = At { file, node };
             match module.tree.kind(node) {
+                "array" if named::says_what_is_allowed(program, at) => {}
                 "array" => reader.list(at),
-                "object" if only_names_a_tool(program, at) => only_named.push(at),
+                "object" if named::only_names_a_tool(program, at) => only_named.push(at),
                 // A tool that stands in no list the code writes out.
                 "object" if !is_given_to_a_package(program, at) => {
                     reader.element(at);
@@ -68,8 +70,8 @@ pub(super) fn read<'s>(program: &Program<'s>) -> (ToolEnds, Vec<Own<'s>>) {
             }
         }
     }
-    for at in only_named {
-        reader.only_named(at);
+    for at in named::put_into_a_list(program, &only_named) {
+        reader.element(at);
     }
     parts::read(program, &reader.known, &mut reader.ends.described);
     (reader.ends, reader.own)
@@ -181,18 +183,6 @@ impl<'s> Reader<'_, 's> {
             }
             Some(Some(kind)) => self.of_the_provider(code, kind, &outer),
             Some(None) => Element::Other,
-        }
-    }
-
-    /// `{ type: "function", function: { name } }` outside of a list says which tool to use
-    /// (`tool_choice`), unless nothing else describes a tool of that name.
-    fn only_named(&mut self, code: At) {
-        let inner = members(self.program, code).get("function");
-        let inner = inner.and_then(|inner| object(self.program, inner));
-        let name = inner.and_then(|inner| name_of(self.program, &members(self.program, inner)));
-        let is_known = |name: String| self.ends.described.iter().any(|tool| tool.name == name);
-        if !name.is_some_and(is_known) {
-            self.element(code);
         }
     }
 
@@ -333,23 +323,6 @@ impl<'s> Reader<'_, 's> {
         self.known.insert(code, tool);
         Element::Tool(tool)
     }
-}
-
-/// Whether an object that stands in no list only says the name of a tool: `{ type: "function",
-/// function: { name } }`.
-fn only_names_a_tool(program: &Program<'_>, code: At) -> bool {
-    let Some(tree) = program.module(code.file).map(|m| &m.tree) else {
-        return false;
-    };
-    if tree.children(code.node).count() != 2 || tree.is(tree.parent(code.node), "array") {
-        return false;
-    }
-    let outer = members(program, code);
-    let is_function = outer.get("type").and_then(|t| constant(program, t));
-    let inner = outer.get("function").and_then(|f| object(program, f));
-    let inner = inner.map(|inner| members(program, inner));
-    is_function.as_deref() == Some("function")
-        && inner.is_some_and(|i| i.whole && i.list.len() == 1 && i.get("name").is_some())
 }
 
 fn name_of(program: &Program<'_>, parts: &Members<'_>) -> Option<String> {

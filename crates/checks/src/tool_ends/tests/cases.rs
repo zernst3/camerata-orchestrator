@@ -291,3 +291,11 @@ fn loops_with_a_name_from_before_them() {
         |files| lines(files, ""),
     );
 }
+
+#[test]
+fn tools_that_are_only_named() {
+    assert_apps(
+        include_str!("cases/tools_that_are_only_named.txt"),
+        |files| lines(files, ""),
+    );
+}

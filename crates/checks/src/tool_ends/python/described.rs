@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
+use super::named;
 use super::parts;
 use super::reads;
 use super::schema::{fields, is_schema};
@@ -49,8 +50,9 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
         for node in tree.subtree(tree.root()) {
             let at = At { file, node };
             match tree.kind(node) {
+                "list" if named::says_what_is_allowed(program, at) => {}
                 "list" => reader.list(at),
-                "dictionary" if only_names_a_tool(program, at) => only_named.push(at),
+                "dictionary" if named::only_names_a_tool(program, at) => only_named.push(at),
                 // A tool that stands in no list the code writes out.
                 "dictionary" | "call" if !is_given_to_a_package(program, at) => {
                     reader.element(at);
@@ -62,8 +64,8 @@ pub(super) fn read(program: &PythonProgram<'_>) -> (ToolEnds, Vec<Own>) {
             }
         }
     }
-    for at in only_named {
-        reader.only_named(at);
+    for at in named::put_into_a_list(program, &only_named) {
+        reader.element(at);
     }
     parts::read(program, &reader.known, &mut reader.ends.described);
     (reader.ends, reader.own)
@@ -148,20 +150,6 @@ impl Reader<'_, '_> {
             }
             Some(Some(kind)) => self.of_the_provider(code, kind, &outer),
             Some(None) => None,
-        }
-    }
-
-    /// `{"type": "function", "function": {"name": ..}}` outside of a list says which tool to use
-    /// (`tool_choice`), unless nothing else describes a tool of that name.
-    fn only_named(&mut self, code: At) {
-        let program = self.program;
-        let inner = members(program, code).get("function");
-        let inner = inner.and_then(|inner| dict(program, inner));
-        let name = inner.and_then(|inner| members(program, inner).get("name"));
-        let name = name.and_then(|name| program.text(name));
-        let is_known = |name: String| self.ends.described.iter().any(|tool| tool.name == name);
-        if !name.is_some_and(is_known) {
-            self.element(code);
         }
     }
 
@@ -331,23 +319,6 @@ impl Reader<'_, '_> {
         self.known.insert(code, Some(tool));
         tool
     }
-}
-
-/// Whether a dict that stands in no list only says the name of a tool: `{"type": "function",
-/// "function": {"name": ..}}`.
-fn only_names_a_tool(program: &PythonProgram<'_>, code: At) -> bool {
-    let Some(tree) = program.tree(code.file) else {
-        return false;
-    };
-    if tree.children(code.node).count() != 2 || tree.is(tree.parent(code.node), "list") {
-        return false;
-    }
-    let outer = members(program, code);
-    let is_function = outer.get("type").and_then(|t| program.text(t));
-    let inner = outer.get("function").and_then(|f| dict(program, f));
-    let inner = inner.map(|inner| members(program, inner));
-    is_function.as_deref() == Some("function")
-        && inner.is_some_and(|i| i.whole && i.list.len() == 1 && i.get("name").is_some())
 }
 
 /// Whether a dict is written as an argument of a function of a package, which decides what it
