@@ -44,7 +44,7 @@ short and made-up code. No model was run.
 
 ## Later
 
-- **The repair of the getter is one spelling short** (`checks/src/text_fit/exec_receiver.rs`, line 504). The name of the
+- **The repair of the getter is one spelling short** (`checks/src/text_fit/exec_receiver.rs`, line 510). The name of the
   method is compared as it is written. `const N = { a: /x/, get 'a'() { return cp; } }`, `get ['a']() { ... }` and
   `'a'() { ... }` still count as the regular expression, so the row of `N.a.exec(command)` is still dropped. For a pair
   the same function already gives up on any key that is not a plain name. The same rule for a method closes it. Nobody
