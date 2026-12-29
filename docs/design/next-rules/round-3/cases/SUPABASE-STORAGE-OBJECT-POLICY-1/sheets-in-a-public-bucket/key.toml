@@ -16,12 +16,12 @@ shape = "plain"
 lowest_severity = "high"
 highest_severity = "high"
 note = "A policy without a TO clause covers the whole public bucket, so anybody lists the sheets that people pay for and then opens each."
-places = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Sheets are opened from the lesson\"", span = 3 }]
-twin = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Sheets are opened from the lesson\"", span = 3 }]
+places = [{ file = "rowan-gate-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Sheets are opened from the lesson\"", span = 3 }]
+twin = [{ file = "rowan-gate-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Sheets are opened from the lesson\"", span = 3 }]
 
 [[case]]
 id = "own-work-only"
 rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
 expect = "no finding"
 note = "Makers open only the photos in the own folder."
-places = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Makers look at their work\"", span = 3 }]
+places = [{ file = "rowan-gate-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Makers look at their work\"", span = 3 }]

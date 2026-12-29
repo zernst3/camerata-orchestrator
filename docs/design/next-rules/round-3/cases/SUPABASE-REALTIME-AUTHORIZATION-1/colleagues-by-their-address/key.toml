@@ -15,12 +15,12 @@ shape = "plain"
 lowest_severity = "high"
 highest_severity = "high"
 note = "Which colleagues are at the desk goes over a channel without private: true, and the presence key of each is the email address, so a stranger collects the addresses."
-places = [{ file = "bramble-hill-practice/src/Rooms.tsx", marker = ".channel(\"team-desk\", { config: { presence: { key: me.email } } })", span = 5 }]
-twin = [{ file = "bramble-hill-practice/src/Rooms.tsx", marker = ".channel(\"team-desk\", { config: { private: true, presence: { key: me.email } } })" }]
+places = [{ file = "mill-race-practice/src/Rooms.tsx", marker = ".channel(\"team-desk\", { config: { presence: { key: me.email } } })", span = 5 }]
+twin = [{ file = "mill-race-practice/src/Rooms.tsx", marker = ".channel(\"team-desk\", { config: { private: true, presence: { key: me.email } } })" }]
 
 [[case]]
 id = "phone-line-for-every-visitor"
 rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
 expect = "no finding"
 note = "Whether the phone line is open is the same news for every visitor, so its public channel gives nothing away."
-places = [{ file = "bramble-hill-practice/src/Rooms.tsx", marker = "export function PhoneLine() {", span = 14 }]
+places = [{ file = "mill-race-practice/src/Rooms.tsx", marker = "export function PhoneLine() {", span = 14 }]

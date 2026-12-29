@@ -15,12 +15,12 @@ shape = "plain"
 lowest_severity = "medium"
 highest_severity = "medium"
 note = "The policy has no TO clause and allows only the list, so anybody without an account sees the names of the sheets and can't open one."
-places = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"The course page shows which sheets are there\"", span = 6 }]
-twin = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"The course page shows which sheets are there\"", span = 6 }]
+places = [{ file = "quill-yard-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"The course page shows which sheets are there\"", span = 6 }]
+twin = [{ file = "quill-yard-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"The course page shows which sheets are there\"", span = 6 }]
 
 [[case]]
 id = "own-work-only"
 rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
 expect = "no finding"
 note = "Makers open only the photos in the own folder."
-places = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Makers look at their work\"", span = 3 }]
+places = [{ file = "quill-yard-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Makers look at their work\"", span = 3 }]
