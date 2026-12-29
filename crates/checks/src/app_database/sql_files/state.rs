@@ -45,6 +45,8 @@ pub(super) struct State {
     types_with_default: BTreeSet<String>,
     /// Whether the files run in the order they are read.
     pub(super) order_is_clear: bool,
+    /// Whether the files that are read now are ones that nothing is known to run.
+    pub(super) is_loose: bool,
 }
 
 /// Finds the line on which a statement writes a name.
@@ -97,8 +99,13 @@ impl State {
     fn is_back(&mut self, of: &Name, column: Option<&str>, place: &Place) {
         let is_it =
             |r: &Removed| r.of == *of && (column.is_none() || r.column.as_deref() == column);
+        let clear = self.order_is_clear && !self.is_loose;
+        // An old copy of the migrations, or a script that ran last: nothing shows which.
+        if self.is_loose {
+            let open = self.removed.iter().filter(|r| is_it(r)).cloned();
+            self.may_be_gone.extend(open.collect::<Vec<_>>());
+        }
         self.removed.retain(|r| !is_it(r));
-        let clear = self.order_is_clear;
         self.may_be_gone
             .retain(|r| !(is_it(r) && (clear || r.place.path == place.path)));
     }

@@ -81,8 +81,8 @@ fn what_a_loose_file_or_a_block_takes_away_may_be_gone() {
              drop table if exists orders; create table orders (id int);",
         ),
     ]));
-    // The script makes `orders` again, and with it every column may be back.
-    assert_eq!(may_be_gone(&schema), ["tags", "f", "v"]);
+    // The script makes `orders` again, and nothing shows whether it ran after the block.
+    assert_eq!(may_be_gone(&schema), ["orders.old", "tags", "f", "v"]);
     assert_eq!(tables_of(&schema), ["orders", "tags"]);
 }
 

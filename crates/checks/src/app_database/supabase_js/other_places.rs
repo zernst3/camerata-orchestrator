@@ -6,6 +6,7 @@ use camerata_api_types::app_database::{Hides, NotRead, Place, RepoDatabase};
 use super::chain::chain;
 use super::clients::Clients;
 use super::origin::{origin, package, From};
+use super::prepared::Prepared;
 use super::{client, reasons, STARTS};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
@@ -143,13 +144,14 @@ fn not_read(path: &str, line: usize, reason: &str) -> NotRead {
 }
 
 /// The lines of all files that ask for something in a way that is known by its text.
-pub(super) fn by_text(files: &Files, found: &mut RepoDatabase) {
+pub(super) fn by_text(files: &Files, prepared: &Prepared<'_>, found: &mut RepoDatabase) {
     for (path, text) in files.iter().filter(|(path, _)| !skipped(path)) {
         let calls = calls_of(path);
         if calls.is_none() && !is_ecma(path) {
             continue;
         }
         let lines: Vec<&str> = text.lines().collect();
+        let beside: Vec<&str> = prepared.beside(path, text).lines().collect();
         let is_named = names_it(text);
         for (at, line) in lines.iter().enumerate() {
             let start = line.trim_start();
@@ -169,14 +171,22 @@ pub(super) fn by_text(files: &Files, found: &mut RepoDatabase) {
                 say(reasons::LISTENER);
             }
             let Some(calls) = calls else { continue };
-            let near = &lines[at..lines.len().min(at + 3)];
+            let near = &beside[at.min(beside.len())..beside.len().min(at + 3)];
             let does = near.iter().any(|l| DOES.iter().any(|d| l.contains(d)));
-            let asks = calls.iter().any(|call| is_called(line, call));
+            let asks = near
+                .first()
+                .is_some_and(|line| calls.iter().any(|call| is_called(line, call)));
             if asks && (is_named || does) {
                 say(reasons::FILE);
             }
         }
     }
+}
+
+/// Whether the code of a file may ask a client for something, by its text alone.
+pub(super) fn asks_in_text(text: &str) -> bool {
+    let asks = |line: &str| [".from", ".rpc"].iter().any(|call| is_called(line, call));
+    text.lines().any(asks) || API.iter().any(|a| text.contains(a))
 }
 
 /// Whether the line holds the call on something that may be a client.

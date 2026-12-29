@@ -48,3 +48,60 @@ fn a_block_that_builds_one_function_hides_that_one() {
         execute format('create table %I (id int)', name); end $$;";
     assert!(differences(&missing_after(any)).is_empty());
 }
+
+#[test]
+fn a_block_that_fills_a_variable_makes_no_table() {
+    let block = "do $$ declare ids int[]; begin
+        select array_agg(o.id) into ids from orders o join refunds r on r.id = o.id; end $$;";
+    assert_eq!(
+        differences(&missing_after(block)),
+        ["table refunds (never made)"]
+    );
+    let outside = "select id into refunds from orders;";
+    assert!(differences(&missing_after(outside)).is_empty());
+}
+
+#[test]
+fn a_function_that_runs_hides_what_it_makes_and_no_name_it_only_reads() {
+    let make = "create function setup() returns void language plpgsql as $$ begin
+        create table refunds (id int); perform colour from orders; end $$; select setup();";
+    let code = "supabase.from('refunds').select('id'); supabase.from('orders').select('colour');";
+    let found = compared(&[ORDERS, make], code);
+    assert_eq!(differences(&found), ["column orders.colour (never made)"]);
+    assert!(reason(&found, "refunds").contains("runs a function"));
+}
+
+#[test]
+fn an_old_copy_of_the_migrations_is_no_proof_that_a_column_is_back() {
+    let files = |last: &str, copy: &str| {
+        vec![
+            (
+                "supabase/migrations/1_a.sql".to_string(),
+                ORDERS.to_string(),
+            ),
+            ("supabase/migrations/2_b.sql".to_string(), last.to_string()),
+            ("supabase/old/1_a.sql".to_string(), copy.to_string()),
+            (
+                "src/a.ts".to_string(),
+                format!("{CLIENT}supabase.from('orders').select('id, note');"),
+            ),
+        ]
+    };
+    let of = |files: Vec<(String, String)>| {
+        compare(&BTreeMap::from([(
+            "shop".to_string(),
+            read(&files, &readers()),
+        )]))
+    };
+    let renamed = "alter table orders rename column note to text;";
+    let found = of(files(renamed, ORDERS));
+    assert!(differences(&found).is_empty());
+    assert!(reason(&found, "orders.note").contains("may be gone"));
+    let nothing_taken = of(files("select 1;", ORDERS));
+    assert!(nothing_taken.not_compared.is_empty());
+    let other_copy = of(files(renamed, "create table notes (id int);"));
+    assert_eq!(
+        differences(&other_copy),
+        ["column orders.note (renamed to text)"]
+    );
+}

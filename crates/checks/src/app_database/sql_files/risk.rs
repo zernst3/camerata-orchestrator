@@ -39,17 +39,19 @@ pub(super) fn hides(code: &str) -> Hides {
         return Hides::Nothing;
     }
     let is_built = code.contains("execute") && (code.contains('%') || code.contains("||"));
-    if !is_built {
-        return Hides::Names(words(&code));
-    }
     // Only a name that is put together may be any name. One that is written out is that one, also
     // when other parts of the text are filled in: `format('create function next_no() ... %s', x)`.
-    match written_names(&code) {
-        None => Hides::Everything,
-        Some(names) if names.iter().all(|(kind, _)| is_function(kind)) => {
-            Hides::Functions(names.into_iter().map(|(_, name)| name).collect())
-        }
-        Some(_) => Hides::Names(words(&code)),
+    let Some(made) = written_names(&code) else {
+        return match is_built {
+            true => Hides::Everything,
+            false => Hides::Names(words(&code)),
+        };
+    };
+    let only_functions = made.iter().all(|(kind, _)| is_function(kind));
+    let names = made.into_iter().map(|(_, name)| name).collect();
+    match only_functions {
+        true => Hides::Functions(names),
+        false => Hides::Names(names),
     }
 }
 
@@ -69,6 +71,8 @@ fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
         rest = after;
         let kind = match word {
             "create" => match made(after) {
+                // Nobody says what it creates.
+                Some(("extension", _)) => return None,
                 Some((kind, after)) => {
                     rest = after;
                     kind

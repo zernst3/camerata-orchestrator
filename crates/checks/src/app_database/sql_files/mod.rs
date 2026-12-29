@@ -107,6 +107,7 @@ fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
         replay(&mut state, file, sure);
     }
     state.triggers.order_is_clear = false;
+    state.is_loose = true;
     for file in loose {
         replay(&mut state, file, Sure::No);
     }
@@ -157,6 +158,7 @@ fn replay(state: &mut State, (path, text): &File, sure: Sure) {
             place,
             lines: &lines,
             sure,
+            in_block: false,
         };
         one.apply(state, &mut schema);
     }
@@ -181,6 +183,8 @@ struct One<'a> {
     place: Place,
     lines: &'a [&'a str],
     sure: Sure,
+    /// Whether a `DO` block runs it. There `select ... into x` fills a variable.
+    in_block: bool,
 }
 
 impl One<'_> {
@@ -189,7 +193,7 @@ impl One<'_> {
         let is_sure = self.sure == Sure::Yes;
         let mut from = place.line;
         let mut line_of = |name: &str| self.line_of(name, &mut from);
-        match statement::read(self.text, schema) {
+        match statement::read(self.text, schema, self.in_block) {
             Change::Nothing => {}
             Change::MakeTable {
                 name,
@@ -292,6 +296,7 @@ impl One<'_> {
                     place: self.place.clone(),
                     lines: self.lines,
                     sure: Sure::No,
+                    in_block: true,
                 };
                 one.apply(state, schema);
             }

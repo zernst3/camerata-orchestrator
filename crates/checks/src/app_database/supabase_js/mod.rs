@@ -12,6 +12,7 @@ mod clients;
 mod column;
 mod origin;
 mod other_places;
+mod prepared;
 mod query;
 mod rows;
 mod select;
@@ -31,7 +32,8 @@ use self::address::{Addresses, Project};
 use self::chain::{chain, Chain, Link};
 use self::client::Client;
 use self::clients::Clients;
-use self::other_places::Signs;
+use self::other_places::{asks_in_text, Signs};
+use self::prepared::Prepared;
 use self::query::Reading;
 use super::Reader;
 use crate::client_server::syntax::module::{Module, Scoped};
@@ -68,14 +70,21 @@ const STARTS: &[&str] = &["select", "insert", "update", "upsert", "delete"];
 impl Reader for SupabaseJs {
     fn read(&self, files: &[(String, String)]) -> RepoDatabase {
         let mut found = RepoDatabase::default();
-        let (program, unread) = Program::read(files, |path| !skipped(path));
+        let prepared = Prepared::new(files);
+        let (program, unread) = Program::read(&prepared.files, |path| !skipped(path));
         let signs = Signs::read(&program, files);
         if signs.any {
             other_places::other_packages(&program, &mut found);
-            for (path, reason) in unread {
-                found.queries_not_read.push(whole_file(&path, reason));
+            // A file that asks for nothing has nothing to lose. What a query elsewhere takes from
+            // it is said there.
+            let lost = |path: &String, text: &str| Some((*unread.get(path)?, asks_in_text(text)));
+            for (path, text) in prepared.files.iter() {
+                let Some((reason, true)) = lost(path, text) else {
+                    continue;
+                };
+                found.queries_not_read.push(whole_file(path, reason));
             }
-            other_places::by_text(files, &mut found);
+            other_places::by_text(files, &prepared, &mut found);
         }
         let addresses = Addresses::read(&program, files);
         let traced = Clients::new(&program);
@@ -91,6 +100,7 @@ impl Reader for SupabaseJs {
             };
             asks.read(&mut found);
         }
+        prepared.name_back(&mut found);
         found
     }
 }

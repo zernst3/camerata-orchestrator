@@ -142,8 +142,9 @@ pub(super) struct NewFunction {
     pub(super) types: Vec<String>,
 }
 
-/// Read one statement without comments. A name without a schema stands in `schema`.
-pub(super) fn read(text: &str, schema: &str) -> Change {
+/// Read one statement without comments. A name without a schema stands in `schema`. `in_block`: it
+/// is a statement of a `DO` block.
+pub(super) fn read(text: &str, schema: &str, in_block: bool) -> Change {
     let all = tokens(text);
     let mut at = Cursor::new(&all);
     if at.is_done() || at.take_one_of(HARMLESS) {
@@ -157,7 +158,7 @@ pub(super) fn read(text: &str, schema: &str) -> Change {
     } else if at.take(&["drop"]) {
         statement.drop(at)
     } else if at.take_one_of(&["select", "with", "call", "perform"]) {
-        Some(statement.runs(&all))
+        Some(statement.runs(&all, in_block))
     } else if at.take(&["set"]) {
         at.take_one_of(&["session", "local"]);
         Some(match at.take(&["search_path"]) {
@@ -551,12 +552,13 @@ impl Statement<'_> {
     }
 
     /// `select add_tenant('orders')`: the functions that the statement calls.
-    fn runs(&self, all: &[Spanned]) -> Change {
+    fn runs(&self, all: &[Spanned], in_block: bool) -> Change {
         if self.text.to_lowercase().contains("set_config") && self.text.contains("search_path") {
             return search_path(self.text);
         }
         // `select ... into copies from orders` makes a table.
-        if all.iter().any(|s| is_word(s, "into")) && !all.iter().any(|s| is_word(s, "insert")) {
+        let has_into = !in_block && all.iter().any(|s| is_word(s, "into"));
+        if has_into && !all.iter().any(|s| is_word(s, "insert")) {
             return Change::Unread(None);
         }
         let mut names = Vec::new();

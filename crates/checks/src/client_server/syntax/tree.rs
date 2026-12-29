@@ -117,6 +117,21 @@ impl<'s> Syntax<'s> {
         self.damaged
     }
 
+    /// What the grammar could not read, the outermost node of each place.
+    pub(crate) fn damage(&self) -> Vec<NodeId> {
+        let mut found = Vec::new();
+        let mut at = 1;
+        while let Some(raw) = self.nodes.get(at) {
+            if self.language.node_kind_for_id(raw.kind) == Some("ERROR") {
+                found.push(NodeId(u32::try_from(at).unwrap_or(u32::MAX)));
+                at = raw.after as usize;
+            } else {
+                at += 1;
+            }
+        }
+        found
+    }
+
     fn raw(&self, id: NodeId) -> &Raw {
         crate::ends_stop::look();
         #[cfg(test)]
