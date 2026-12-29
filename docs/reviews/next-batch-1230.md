@@ -27,6 +27,9 @@ only to this branch and to its review branch. The commits can be taken over as t
 | A tool that is only a name never goes without a word | Missing tests comparisons 3, the next round | `54e357496` | none |
 | What a check or a signature proves is followed and not read from its name | Trace open questions 5, the next round, still switched off | `eb5b70eef` | none |
 | The fixed text of a full inspection knows the passage on always wrong options | Written for this batch: a test of the train holds the exact text that the AI gets, and "Always wrong way" adds a passage to it. Without the passage the old values come back, so nothing else changed | not reviewed by another session yet | none |
+| The words beside a run's cost say what the figure is | Cost words 2. Only its own commits. The ones on the same branch about the open points of the row conversations weren't part of the review, so they stay out | `ed57adf25` | none |
+| A key asked for elsewhere, and a secret in a YAML file, no longer clear a finding | Trace open questions 6, the next round, still switched off | `dce6197d0` | none |
+| Rescan: a method that isn't shown makes no other call's place | Rescan units 2, the next round | `ee09ac37c` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -60,7 +63,7 @@ At `1ca6bebd1`, after the first three commits of the table:
 | All tests of `camerata-checks` | 4,935 pass |
 | 516 server tests: tools first, rescan, units, the app and server comparison, Firebase | pass |
 
-Format and clippy, as above, are clean with every commit of the table.
+Format and clippy, as above, are clean at `cc3ef5c93`. For the last three pieces they are running.
 
 At `7d5302836`, before the two "next round" commits:
 
@@ -73,24 +76,29 @@ At `7d5302836`, before the two "next round" commits:
 | 5,454 server tests: chat, review, rescan, remediation, the agent finder, tracing, stored runs, the inspection | 5,450 pass, 4 fail |
 | All UI tests without a browser | 2,505 pass |
 
-**The four failures:** one was real, `a_full_inspection_is_given_what_it_was_given_before`. It is the last but one commit
-of the table, and passes with it. The other three come from this container:
+**The four failures:** one was real, `a_full_inspection_is_given_what_it_was_given_before`. The commit "The fixed text of a full inspection"
+repairs it. The other three come from this container:
 `the_session_runs_in_isolation_with_the_room_as_its_folder` fails here on earlier commits too, and
 `a_link_inside_a_mirror_is_removed_not_followed` and
 `after_a_delete_no_copy_of_the_clients_files_remains_under_the_state_folders` fail because everything runs as root here.
 
-**Still running:** the click-throughs for chat, groups and severities. After them come the tests that the two "next
-round" commits touch. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
+The 20 click-throughs for chat, "depends on a check", groups and severities pass at `7d5302836` too.
+
+At `cc3ef5c93`, with the first two "next round" commits: all 5,017 tests of `camerata-checks`, 30 guard tests, and 1,140 of
+1,141 tests of the agent finder and the tracing. The one that fails is the one with the isolated session again.
+
+**Still running:** the tests of the last three pieces of the table: cost words, tracing 6 and rescan units 2. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
 so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 29, 21:30 UTC.
+Looked at on December 29, 22:15 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
 | Depends on a check 2 | CHANGES (`44c29087d`) |
+| Open points of the row conversations | on the branch of the cost words, not reviewed |
 | Group decision stopped | 1 was CHANGES |
 | Messages | 1 was CHANGES |
 | Look up in the code | 1 was CHANGES |
@@ -109,3 +117,9 @@ Navigation stays out: the owner tries it first.
    agent finder is given, and a place that the finder calls correct with a proof gets no row. The questions on which more
    rules should hold every place stand in `docs/reviews/always-wrong-way-2.md`. If you want to measure it first, this
    batch has to land without it.
+
+## For whoever lands this
+
+The review of the cost words saw `rescan_moved_calls_tests::two_places_of_one_problem_go_to_two_calls` run out of stack
+with the usual 2 MB in a debug build, which ends the whole test program. It passed here at `7d5302836`. If it aborts on
+CI, `RUST_MIN_STACK` or the large futures on the heap are the way out.
