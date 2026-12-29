@@ -1866,6 +1866,37 @@ fn severity_floor_knows_the_words_for_more_than_a_plain_redirect() {
     assert!(lifted.is_empty(), "still plain redirects: {lifted:#?}");
 }
 
+/// A fault with a rule of its own, named beside a plain redirect, keeps no minimum for the redirect. What
+/// the open route itself gives away still does.
+#[test]
+fn severity_floor_leaves_a_fault_with_its_own_rule_to_that_rule() {
+    let plain = "The route redirects the browser to any address in `to`, without authentication.";
+    let rated = |more: &str| {
+        let text = format!("{plain} {more}");
+        let f = finding_with_detail("SEC-NO-OPEN-REDIRECT-1", "medium", &text);
+        apply_severity_ceiling_rule(apply_severity_calibration_rule(f)).severity
+    };
+    for beside in [
+        "The `Content-Security-Policy` header is missing too.",
+        "The answer has no `X-Frame-Options` header.",
+        "The route has no rate limit either.",
+        "The redirect isn't logged.",
+        "The error page shows the version of the server.",
+        // Where phishing can end is no second fault.
+        "Attackers can use it for phishing to take over an account.",
+        "A visitor can be phished, which leads to account takeover.",
+    ] {
+        assert_eq!(rated(beside), "medium", "{beside}");
+    }
+    for own in [
+        "The same request can delete the entry.",
+        "The page also shows personal data.",
+        "It leaks the session cookie.",
+    ] {
+        assert_ne!(rated(own), "medium", "{own}");
+    }
+}
+
 /// What a real bump must still catch: a security rule of the corpus, a security category, and
 /// an invented row whose message is the whole account of the defect.
 #[test]
