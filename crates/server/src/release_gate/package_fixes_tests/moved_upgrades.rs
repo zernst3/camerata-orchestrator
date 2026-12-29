@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::decisions::{Decision, DecisionState, Scope};
 use camerata_api_types::edits::{Edit, EditField};
+use camerata_api_types::package_paths::TICKETS_CSV;
 
 use super::after_review::{advisory, moved_to};
 use super::*;
@@ -304,7 +305,7 @@ fn a_text_on_a_group_is_not_lost_when_an_upgrade_gets_its_name() {
             assert_eq!(upgrades(&entries, &json).len(), groups, "{field:?} {new:?}");
             if field == EditField::WhyBusiness && !new.is_empty() {
                 assert!(render_data_json(&json).unwrap().contains(words));
-                let tickets = String::from_utf8_lossy(&entries["csv/tickets.csv"]).to_string();
+                let tickets = String::from_utf8_lossy(&entries[TICKETS_CSV]).to_string();
                 assert!(tickets.contains(words), "{tickets}");
             }
             agrees(&entries, &json);

@@ -186,6 +186,9 @@ These sentences keep their words and stand in fewer or other places:
 | An upgrade with nothing of its own left | All its advisories are ruled out or moved away and only the problem of another package is in it. That problem goes back to the upgrade of its own package. When there is none, the upgrade takes the name of that package. The name the reviewer chose is gone either way | Keep. The chosen name would name an advisory that was ruled out. A reviewer can still give the group a name of their own |
 | An upgrade with another package in it | The name and the instruction speak of the package the upgrade was made for. The other package counts in "closes 3 advisories" and is listed with its places, no line names it | A line on the second package would help. It is a new sentence, so it needs the owner |
 | One name in two repositories, for other rules | Only the upgrades of dependencies are kept apart by repository. A group of any other rule can hold problems of several repositories, so one name is one group there | Keep. Those groups are made across repositories on purpose |
+| Two upgrades of one name in one repository | Still possible when two upgrades have nothing of their own left and the package moved into both has no upgrade of its own any more. The review found it in 5 of 600 random reviews. Each has the right version and the right number of advisories, and nothing is counted twice | Join the two as well, in a change of its own |
+| The name of an upgrade only the other repository has | A problem moved to it gets a group of that name in its own repository. The name can say a lower version than the instruction. The gate does not compare it, because the reviewer chose the name | Offer only the names of the problem's own repository on the review screen |
+| A request of an older app | With the rulings in the request and none in the store, a moved problem can end in another group than with the same rulings from the store. The review found it in 71 of 497 cases, none refused. Nobody checked whether it was so before this work | Check that first, then decide |
 
 ## 5. Rules whose own text holds a gap
 
@@ -277,8 +280,10 @@ The random packages also hold rescans now: conventions counted in the earlier in
 
 The random packages now have two repositories in half of the cases, with moves between their upgrades and texts on the groups that makes. They also check that no repository has two upgrades of one name, unless a person wrote on one. That found one more case: a problem moved into an upgrade whose own advisories were all ruled out made a second upgrade of its package. It goes back to the first now, unless a decision or a text holds the group.
 
-The newest state of the rescan work is in too (another call of the same address settles no earlier difference). No sentence a client reads is new.
+The newest state of the rescan work is in too: another call of the same address settles no earlier difference, and a question of a rescan carries a note whether its place is known or a guess. The note is bookkeeping, and a test looks for it in every file of the package. No sentence a client reads is new.
 
 **Recorded outputs.** The repairs after the review change none. Before that, in `count_surfaces` the fingerprint of the workbook changes, and the PDF data holds one number more: how many critical tasks are marked First. No count changes. In `export_faults/900.txt` four places in the workbook move by two. The number of fix texts in the tests is 40.
 
-**What ran on the joined state.** The full run after the last repairs is not finished yet.
+**What ran on the joined state.** Formatting, clippy for the whole workspace, all library tests of `camerata-server` without the one of 30,000 places, its integration tests, the tests of the other crates, of the command line and of the app, and 1,000 random packages. None of those packages was refused. One test failed, the guard that no code spells out the path of a package file: a new test did. It uses the shared name now, and the guard passes. 31 tests fail only for the root user of this machine and pass for an ordinary user.
+
+**What did not run on it.** The click-through tests of the app, and what part 10 lists. The sentence "Start with the ones marked First." was read in the data of the PDF, not looked at in a picture.
