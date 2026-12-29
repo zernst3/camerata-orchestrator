@@ -29,7 +29,7 @@ The same six apps, faults and look-alikes as in `usable-messages-0.md`.
 | False reports, 26 look-alikes and unchanged apps | 0 | 0 |
 | Can't tell on the unchanged apps, in lines | 30 | 15 |
 
-Every certain report on the unchanged apps was read in the code, and all are real. For events of components the check also ran on 11 published packages with their sources, which nobody had looked at. It reports 4 places there, and all 4 are real: listeners for events that the component never sends.
+Every certain report on the unchanged apps was read in the code, and all are real. For events of components the check also ran on 11 published packages that nobody had looked at. In 5 of them it compared such events, and it reports 4 places there. All 4 are real: listeners for events that the component never sends. In the other 6 it found nothing to compare.
 
 ## Correct code that is reported for certain
 
