@@ -73,3 +73,9 @@ Every cause from 1 to 3 was tried again on small made-up apps.
 7. **A type inside a message whose fields are renamed:** in a small app it is found, in a real one with other uses of the message (it is handed on whole, or built in several steps) nothing is said. One line "the message is handed on whole" is enough where it can't be read.
 8. **A missing callback inside `try`:** the sender leaves one value out, so the callback stands one place too early. The line says "the code goes on without it", but it calls the missing callback. In a small app it is found.
 9. **The lines are long.** One line can name twenty files. A reader can't see which one matters.
+
+### A second look, `5e37a4796`
+
+Still no verdict. Of the 27 faults, 10 are now certain (8 before), 11 are "can't tell" or left to a person (10), and 6 are passed over (9). There is still no false report. Causes 3 and 4 are done: `delay_on_commit` and component events are found, and window events are left to a person. One more app got five new certain reports about component events in its unchanged code. All five were read by hand and are real: a parent listens to an event that the component never sends.
+
+**New cause, the time.** One app with many translation files takes 6.1 s. The start took 1.8 s, and `059cb8bc0` took 3.1 s. Without its `.po` files the same app takes 1.7 s. So those files are searched for the names of messages, and every new kind of message makes that search longer. In another app one such file is too large to read, and 21 messages get that as their reason, which is not true for them. Files that only hold translated text (`.po`, `.pot`) can be neither a sender nor a receiver. The branch for settings already leaves them out.
