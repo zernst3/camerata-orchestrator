@@ -53,6 +53,7 @@ fn rule_id_edit(own: &crate::onboard::Finding, new: &str) -> camerata_api_types:
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
     }
 }
 

@@ -388,6 +388,7 @@ fn edit_of(n: usize, f: &Finding, field: EditField, old: &str, new: &str) -> Edi
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
     }
 }
 

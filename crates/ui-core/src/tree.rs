@@ -21,6 +21,7 @@ pub mod csv;
 pub mod export;
 pub mod facets;
 pub mod feed;
+pub mod group_severity;
 pub mod in_hand;
 pub mod jump;
 pub mod keys;

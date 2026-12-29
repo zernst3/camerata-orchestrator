@@ -1125,3 +1125,41 @@ fn a_severity_in_another_case_is_no_change() {
         Err(EditStoreError::NoChange)
     ));
 }
+
+/// The severities of a group are one write: when one row got another edit since the check, or one
+/// draft is refused, none of them is there. Together they carry one tie, and are taken back by it.
+#[test]
+fn edits_written_together_are_all_there_or_none() {
+    let store = EditStore::new();
+    let low = |key: &str| draft(key, EditField::Severity, "high", "low");
+    let own = store.record_edit("p", low("b"), ctx()).unwrap();
+    let unseen = vec![(low("a"), None), (low("b"), None)];
+    assert!(matches!(
+        store.record_together("p", unseen, ctx()),
+        Err(EditStoreError::EditedMeanwhile)
+    ));
+    let same = draft("b", EditField::Severity, "low", "low");
+    let unchanged = vec![(low("a"), None), (same, Some(own.id.clone()))];
+    assert!(matches!(
+        store.record_together("p", unchanged, ctx()),
+        Err(EditStoreError::NoChange)
+    ));
+    assert_eq!(store.active("p"), vec![own.clone()]);
+
+    let seen = vec![(low("a"), None), (low("b"), Some(own.id.clone()))];
+    let written = store.record_together("p", seen, ctx()).unwrap();
+    let tie = written[0].group.clone().expect("a tie");
+    assert!(written.iter().all(|e| e.group.as_ref() == Some(&tie)));
+    assert_eq!(store.active("p").len(), 3);
+    let taken = store.discard_together("p", &tie, NOW).unwrap();
+    assert_eq!(taken.len(), 2);
+    assert_eq!(store.active("p"), vec![own]);
+    assert!(matches!(
+        store.discard_together("p", &tie, NOW),
+        Err(EditStoreError::AlreadyDiscarded(_))
+    ));
+    assert!(matches!(
+        store.discard_together("p", "group-none", NOW),
+        Err(EditStoreError::NotFound(_))
+    ));
+}

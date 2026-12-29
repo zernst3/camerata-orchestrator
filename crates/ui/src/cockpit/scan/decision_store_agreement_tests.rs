@@ -1712,6 +1712,7 @@ async fn an_export_does_not_go_out_while_a_text_is_on_its_way() {
     screen.pump(200).await;
     for region in screen.keyed_regions() {
         screen.press_key(region, Key::Character("e".to_string()));
+        screen.press_key(region, Key::Character("e".to_string()));
         screen.pump(100).await;
         if dioxus_ssr::render(&screen.vdom).contains(PROMPT_TEXT) {
             break;

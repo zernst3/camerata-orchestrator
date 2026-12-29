@@ -52,6 +52,7 @@ fn edit(id: &str, at: &str, discarded_at: Option<&str>) -> Edit {
         stale: false,
         discarded_at: discarded_at.map(str::to_string),
         reapplied_from: None,
+        group: None,
     }
 }
 

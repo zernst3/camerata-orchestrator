@@ -17,6 +17,7 @@ use camerata_ui::review_io::ReviewProject;
 use camerata_ui::review_source::{ReviewSource, ReviewSourceError};
 use camerata_ui_core::review_timer::RowRef;
 use camerata_ui_core::tree::after_decision::GroupSent;
+use camerata_ui_core::tree::group_severity::SeverityForm;
 use dioxus::prelude::*;
 
 use super::super::one_table::{KeptTable, Waiting};
@@ -274,6 +275,10 @@ impl PageWrites {
                 TreePrompt::Batch { error, .. }
                 | TreePrompt::Summary { error, .. }
                 | TreePrompt::Why { error, .. }
+                | TreePrompt::Severity {
+                    form: Some(SeverityForm { error, .. }),
+                    ..
+                }
                 | TreePrompt::Site { error, .. },
             ) = prompt.write().as_mut()
             {

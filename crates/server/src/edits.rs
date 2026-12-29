@@ -121,6 +121,8 @@ pub enum EditStoreError {
     NotFound(String),
     #[error("edit {0} is already discarded")]
     AlreadyDiscarded(String),
+    #[error("a row was edited meanwhile, so nothing was written")]
+    EditedMeanwhile,
     #[error("the edit file for this project is damaged and was moved aside; nothing was changed")]
     Corrupt,
     #[error("the edits could not be saved: {0}")]
@@ -138,6 +140,7 @@ impl EditStoreError {
             Self::AddedFindingIncomplete(_) => "added_finding_incomplete",
             Self::NotFound(_) => "not_found",
             Self::AlreadyDiscarded(_) => "already_discarded",
+            Self::EditedMeanwhile => "edited_meanwhile",
             Self::Corrupt => "store_corrupt",
             Self::Persist(_) => "persist_failed",
         }
@@ -399,6 +402,69 @@ impl EditStore {
         })
     }
 
+    /// Record one edit for each of `drafts`, tied to each other ([`Edit::group`]), all together or
+    /// not at all. Each comes with the newest live edit of its row and field when it was looked
+    /// at; when one has another by now, nothing is written.
+    pub fn record_together(
+        &self,
+        project_id: &str,
+        drafts: Vec<(EditDraft, Option<String>)>,
+        ctx: EditCtx<'_>,
+    ) -> Result<Vec<Edit>, EditStoreError> {
+        for (draft, _) in &drafts {
+            validate_draft(draft)?;
+        }
+        self.mutate(project_id, |pd| {
+            let newest: HashMap<(&str, EditField), &str> = pd
+                .edits
+                .iter()
+                .filter(|e| e.is_active())
+                .map(|e| ((e.key.as_str(), e.field), e.id.as_str()))
+                .collect();
+            let as_seen = drafts.iter().all(|(draft, seen)| {
+                newest.get(&(draft.key.trim(), draft.field)).copied() == seen.as_deref()
+            });
+            if !as_seen {
+                return Err(EditStoreError::EditedMeanwhile);
+            }
+            let group = format!("group-{}", next_edit_id(&pd.edits));
+            let mut written = Vec::with_capacity(drafts.len());
+            for (draft, _) in drafts {
+                let mut edit = make_edit(&pd.edits, draft, ctx, None);
+                edit.group = Some(group.clone());
+                pd.edits.push(edit.clone());
+                written.push(edit);
+            }
+            Ok(written)
+        })
+    }
+
+    /// Discard the live edits of one write ([`Self::record_together`]), all of them or none.
+    pub fn discard_together(
+        &self,
+        project_id: &str,
+        group: &str,
+        now: &str,
+    ) -> Result<Vec<Edit>, EditStoreError> {
+        self.mutate(project_id, |pd| {
+            let of_group = |e: &&mut Edit| e.group.as_deref() == Some(group);
+            let mut found = false;
+            let mut discarded = Vec::new();
+            for edit in pd.edits.iter_mut().filter(of_group) {
+                found = true;
+                if edit.is_active() {
+                    edit.discarded_at = Some(now.to_string());
+                    discarded.push(edit.clone());
+                }
+            }
+            match (found, discarded.is_empty()) {
+                (false, _) => Err(EditStoreError::NotFound(group.to_string())),
+                (true, true) => Err(EditStoreError::AlreadyDiscarded(group.to_string())),
+                (true, false) => Ok(discarded),
+            }
+        })
+    }
+
     /// Discard an edit: stamp `discarded_at`. Nothing is deleted. Returns the edit as stamped.
     pub fn discard(
         &self,
@@ -640,6 +706,7 @@ fn make_edit(existing: &[Edit], draft: EditDraft, ctx: EditCtx<'_>, from: Option
         stale: false,
         discarded_at: None,
         reapplied_from: from,
+        group: None,
     }
 }
 
@@ -768,6 +835,7 @@ fn validate_added(a: &AddedFinding) -> Result<(), EditStoreError> {
     Ok(())
 }
 
+pub(crate) mod group_severity;
 pub(crate) mod routes;
 #[cfg(test)]
 mod tests;

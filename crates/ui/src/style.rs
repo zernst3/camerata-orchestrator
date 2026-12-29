@@ -7472,7 +7472,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .tree-kept-names-buttons { display: flex; gap: 8px; }
 .batch-major ul { margin: 4px 0 0; padding-left: 18px; max-height: 30vh; overflow: auto; }
-.batch-major li { margin: 0 0 2px; overflow-wrap: anywhere; }
+.batch-major li, .group-severity-rows li { margin: 0 0 2px; overflow-wrap: anywhere; }
+.group-severity-rows { margin: 4px 0 8px; padding-left: 18px; max-height: 30vh; overflow: auto; font-size: 12.5px; }
+.group-severity-why { color: var(--ink-soft); }
 /* The gear at the end of the strip, and the settings it opens over the table. */
 .progress-strip .review-gear { margin-left: auto; }
 .review-gear.on { border-color: var(--accent); color: var(--ink); }

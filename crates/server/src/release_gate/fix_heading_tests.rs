@@ -479,6 +479,7 @@ async fn a_fix_the_reviewer_wrote_stays_as_written() {
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
     };
     let reviewed = crate::report_export::apply_overlay(&sealed, &[], &[edit], &[]);
     let json = crate::report_export::build_report_json(&reviewed, Some(&corpus), &client_options());

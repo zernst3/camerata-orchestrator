@@ -699,6 +699,9 @@ pub struct TreeUndo {
     pub timed_rows: Vec<String>,
     /// The review timer's rows the `also_revoke` records decided.
     pub also_timed_rows: Vec<String>,
+    /// Set when the bar stands for edits that were written together and for no decision: what
+    /// takes all of them back.
+    pub edit_group: Option<String>,
 }
 
 impl TreeUndo {
@@ -731,6 +734,7 @@ impl TreeUndo {
             done: false,
             timed_rows: Vec::new(),
             also_timed_rows: Vec::new(),
+            edit_group: None,
         }
     }
 
@@ -746,6 +750,16 @@ impl TreeUndo {
             done: false,
             timed_rows: Vec::new(),
             also_timed_rows: Vec::new(),
+            edit_group: None,
+        }
+    }
+
+    /// The bar after edits that were written together (`Edit::group`).
+    pub fn for_edits(group: &str, message: String, now_ms: u64) -> Self {
+        Self {
+            message,
+            edit_group: Some(group.to_string()),
+            ..Self::for_site("", TriageState::Unresolved, now_ms)
         }
     }
 
@@ -789,6 +803,7 @@ impl TreeUndo {
             // The first record is revoked: what is left decided the `also` rows.
             timed_rows: self.also_timed_rows.clone(),
             also_timed_rows: Vec::new(),
+            edit_group: None,
         })
     }
 

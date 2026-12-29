@@ -2171,6 +2171,33 @@ If nothing is left to write, the prompt says "Nothing to write: every site here 
 you did not tick, already recorded or kept its own decision." After a batch the Undo bar works for five
 seconds, then stays, greyed.
 
+**One severity for a whole group.** Rows that share one cause can still have different severities.
+With the cursor on a Fix, a rule group, a rule or an area press **E**, then **S** (or **Severity,
+all** in its pane). The form names every row with its severity, file and headline. Choose the
+severity and read what changes ("3 high to medium, 1 is medium already."), type the reason and press
+Enter or **Commit →**. One reason stands for all of them and is required: the client reads it beside
+each row. Then:
+
+- Each row that changes gets an ordinary severity edit, all of them or none. A row that has the
+  severity already is left as it is. **Undo** takes all of them back at once; a row you changed again
+  since keeps the later severity, and the message names it.
+- Decisions stay. A Confirmed row is covered too and is still Confirmed.
+- A row whose severity you set before keeps it and is named. **Change them too** takes those rows
+  along.
+- Left out, each with the reason: held rows, merged rows, outliers you did not tick, and every
+  critical, high or unsure outlier. For a rule or an area also every critical, high and unsure row:
+  change those on the row or in their own group. A rule or an area cannot make rows critical or high
+  either.
+- A severity you set counts as your own decision on that row, as it does when you edit the row
+  itself: the export no longer waits for one there, and a later decision on the group leaves the row
+  as it is. To confirm the group and change its severity, confirm it first.
+- When a row changed since you opened the form (in another window, for example), nothing is written.
+  The message names the row, the form shows it as it is now, and what you typed is still there.
+- As with a decision on a group, nothing is saved in the first third of a second after the rows came
+  up, or came up anew.
+
+After an inspection these edits hold or go stale row by row, like any other edit.
+
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
 Ignore and False positive ask for a reason first ("Reason for “False positive” on 1 site (required)"
@@ -6320,7 +6347,7 @@ Rules that hold everywhere:
 | Table | `Shift+Left` | Close everything |
 | Table | `Enter` | On a node: open it and step into its sites |
 | Table, node | `C` `I` `F` `T` | Batch decision: shows the plan first. `C` offers a note, the others need a reason. Rows you already decided yourself keep their own decision ("N rows kept their own decision") |
-| Table, node | `E` | Edit the node's summary (reason required) |
+| Table, node | `E` then a letter | `S` one severity for its rows, `E` its summary (both need a reason). `Esc` or any other letter does nothing |
 | Table, outlier row | `Space` | Tick or untick the outlier for the next batch. A major or unsure outlier is always left out, and a ticked one stays out |
 | Table, after a group decision | (button) | **Apply to them too** applies the decision to the rows that kept their own decision, after a list that names the critical, high and unsure ones; **Keep their own** dismisses the offer |
 | Table, place | `C` `T` / `I` `F` | Apply at once with Undo / ask for a reason |
@@ -6614,6 +6641,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "A reason is required to move 1 site to “X”." / "This decision needs a reason. Only Confirm can be left without one." / "A reason is required to ..." | Ignore, False positive, every batch decision but Confirm and most corrections need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
+| "This group changed after you looked: ... No severity was changed. ..." | A row of the group has another severity, is held, was merged or left the group since the form opened. | The form shows the rows as they are now. Check them and save again. |
+| "A rule or an area cannot make rows critical or high. ..." | One severity for a rule or an area can only be medium or low. | Raise the row itself, or its Fix or rule group. |
 | "An edit needs a reason. Say what was wrong." / "That is the value it already has." / "Severity must be critical, high, medium or low." / "The fix type must be Tailored fix or Standard fix." | An edit was refused. | Fix the field. |
 | "A row can be moved to the kind defect. A deviation needs the convention numbers the engine measured, so it cannot be set by hand." | Kind edits only go to defect. | Choose defect or leave the kind. |
 | "A rule group needs a name." / "The site is already in that rule group." / "A new rule group needs a label." | A move was refused. | Fix the name or pick another group. |

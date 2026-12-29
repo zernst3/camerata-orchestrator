@@ -2004,6 +2004,14 @@ fn router_listening_on(
             post(crate::edits::routes::post_split),
         )
         .route(
+            "/api/projects/:id/edits/group-severity",
+            post(crate::edits::routes::post_group_severity),
+        )
+        .route(
+            "/api/projects/:id/edits/groups/:group_id/discard",
+            post(crate::edits::routes::discard_group_severity),
+        )
+        .route(
             "/api/projects/:id/edits/:edit_id/reapply",
             post(crate::edits::routes::reapply_edit),
         )

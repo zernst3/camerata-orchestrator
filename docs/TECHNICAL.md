@@ -9900,7 +9900,7 @@ empty. The rule is `DecisionState::group_needs_reason` (`crates/api-types/src/de
 the store and the forms share. What a Confirm may cover is unchanged, the plan still shows first, and
 a held Enter or the second click of a double click commits nothing. Nor does any press within
 `HANDED_OVER_MS` after the plan was drawn, or drawn again with other rows
-(`decide_guard::use_commit_once_seen`, for the table's form and the Queue's): it was meant for what
+(`decide_guard::use_commit_once_seen`, for the table's forms and the Queue's): it was meant for what
 opened the form. The package marks such a record
 `has_reason: false` ("Reason recorded" empty on the Reviewer decisions sheet) and the release gate
 passes it. The placeholder of a reason field says who reads the reason
@@ -9913,6 +9913,39 @@ and `ui/src/cockpit/tree/tests.rs`). In the batch form ("False positive all N"),
 covers all the checked cards, a blank reason is refused and the prompt stays open. A group decision
 never covers the rows held for a ruling of their own (next sections). The reviewer may be held to
 the reason: it is stored on the record.
+
+### One severity for a group
+
+`POST /api/projects/:id/edits/group-severity` (`GroupSeverityReq`) sets one severity on rows of a
+Fix, a rule group, a rule or an area. `edits::group_severity::set` in
+`crates/server/src/edits/group_severity.rs` is the one function that does it and `take_back` is its
+undo (`POST .../edits/groups/:group_id/discard`): whoever sets a severity on several rows at once
+calls these two.
+
+- **Stored as single edits.** `EditStore::record_together` writes one `severity` edit for each row in
+  one write of the file, all or none. They share `Edit::group`, which only the undo reads
+  (`discard_together`). An older version ignores the field and reads single edits. So the overlay,
+  the staleness after a rescan, the limits a rule sets on a severity, the gate and the package work
+  as after an edit on the row.
+- **As the sender saw them.** The request names each row with the severity and the severity edit
+  (`SeveritySeen::edit`) its screen showed. When one differs by now, nothing is written: 409
+  `group_changed`, with the rows and what they are. A severity a person set is replaced only when
+  the request names that edit. The store checks under its lock that no row got a severity edit since
+  the check.
+- **What it covers.** A member of the group that is not held, not merged and, when it is critical,
+  high or unsure, not an outlier. A rule or an area covers no critical, high or unsure row and sets
+  no critical or high: a severity a person set counts as their decision on the row
+  (`release_gate/needs_decision.rs`), and such a row is decided by name or in its own group. A decided
+  row is covered and its decision stays.
+- **The form.** `SeverityPlan` and `SeverityForm` (`crates/ui-core/src/tree/group_severity.rs`) work
+  out the rows, the count sentence and the request; `crates/ui/src/cockpit/tree/group_severity.rs`
+  draws and sends it. Rows that have the severity already are counted and not sent. An outlier that
+  is not ticked is left out by the form; the server cannot know the ticks and takes what is named.
+  `use_commit_once_seen` guards its commit too: the rows can come up anew after a refusal with the
+  reason still typed.
+
+Tests: `crates/server/tests/group_severity_e2e.rs`, `tree/group_severity/tests.rs` in ui-core,
+`one_table_tests/severity.rs` and the click-through `group_severity.rs`.
 
 ### Held rows
 

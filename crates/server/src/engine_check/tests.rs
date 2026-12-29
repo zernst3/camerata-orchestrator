@@ -215,6 +215,7 @@ fn edit(id: &str, key: &str, at: &str) -> Edit {
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
     }
 }
 

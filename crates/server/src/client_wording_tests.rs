@@ -78,6 +78,7 @@ pub(super) fn edit(key: &str, field: EditField, new: &str, fingerprint: String) 
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
     }
 }
 

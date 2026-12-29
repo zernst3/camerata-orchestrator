@@ -35,6 +35,7 @@ mod cards;
 mod in_hand;
 mod palette;
 mod scroll;
+mod severity;
 
 type Toasts = Signal<Vec<crate::toast::Toast>>;
 /// What a test reads of the page: its buttons, the kept table, the toasts and whether the
@@ -1033,6 +1034,8 @@ async fn a_text_without_an_answer_says_so_and_has_the_table_read_again() {
     let (_, node, _) = group_with_major_rows();
     let mut on = Page::on(Some(Door::Node { id: node })).await;
     for region in on.page.keyed_regions() {
+        // Once for the edits of the group, once more for its summary.
+        on.page.press_key(region, Key::Character("e".to_string()));
         on.page.press_key(region, Key::Character("e".to_string()));
         on.page.pump(100).await;
         if on.html().contains(PROMPT_TEXT) {

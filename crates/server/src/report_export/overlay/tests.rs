@@ -67,6 +67,7 @@ fn edit(n: usize, f: &Finding, field: EditField, old: &str, new: &str) -> Edit {
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
     }
 }
 
@@ -650,6 +651,7 @@ fn summary_edit_of(n: usize, sealed: &SealedReport, node_id: &str, new: &str) ->
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
     }
 }
 

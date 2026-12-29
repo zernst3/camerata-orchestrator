@@ -136,6 +136,16 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     route("POST", "/api/projects/:id/edits/split", Access::Write),
     route(
         "POST",
+        "/api/projects/:id/edits/group-severity",
+        Access::Write,
+    ),
+    route(
+        "POST",
+        "/api/projects/:id/edits/groups/:group_id/discard",
+        Access::Write,
+    ),
+    route(
+        "POST",
         "/api/projects/:id/edits/:edit_id/reapply",
         Access::Write,
     ),

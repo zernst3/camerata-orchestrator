@@ -10,7 +10,8 @@ use camerata_api_types::decisions::{
     DecisionState, NeededMeReq, NewDecisionReq, PostStandardReq, Scope, StandardChoice,
 };
 use camerata_api_types::edits::{
-    AddFindingReq, ClientAckReq, DiscardReq, EditField, MergeReq, NewEditReq, ReapplyReq, SplitReq,
+    AddFindingReq, ClientAckReq, DiscardReq, EditField, GroupSeverityReq, MergeReq, NewEditReq,
+    ReapplyReq, SeveritySeen, SplitReq,
 };
 use camerata_api_types::review::EscalationReason;
 use camerata_api_types::review_view::{
@@ -247,6 +248,7 @@ impl Fixture {
             .replace(":key", &enc(&self.latest_key()))
             .replace(":decision_id", &self.decision_id)
             .replace(":edit_id", &self.edit_id)
+            .replace(":group_id", "group-none")
             .replace(":ruling_id", "std-none");
         let mut query: Vec<String> = match route.path {
             "/api/projects/:id/review/sites" => {
@@ -344,6 +346,19 @@ impl Fixture {
                 reason: "a different cause".to_string(),
                 by: "reviewer".to_string(),
             }),
+            "/api/projects/:id/edits/group-severity" => json!(GroupSeverityReq {
+                node: "rule:SEC-NO-COMMAND-INJECTION-1".to_string(),
+                severity: "low".to_string(),
+                reason: "one cause".to_string(),
+                by: "reviewer".to_string(),
+                run_id: String::new(),
+                rows: vec![SeveritySeen {
+                    key,
+                    severity: self.latest.report.findings[0].severity.clone(),
+                    edit: String::new(),
+                }],
+            }),
+            "/api/projects/:id/edits/groups/:group_id/discard" => json!({}),
             "/api/projects/:id/edits/:edit_id/reapply" => json!(ReapplyReq::default()),
             "/api/projects/:id/edits/:edit_id/discard" => json!(DiscardReq::default()),
             "/api/projects/:id/added-findings" => json!(AddFindingReq {
@@ -565,6 +580,8 @@ per_route! {
     edits_read: "GET" "/api/projects/:id/edits";
     edits_write: "POST" "/api/projects/:id/edits";
     edits_split: "POST" "/api/projects/:id/edits/split";
+    edits_group_severity: "POST" "/api/projects/:id/edits/group-severity";
+    edits_group_discard: "POST" "/api/projects/:id/edits/groups/:group_id/discard";
     edit_reapply: "POST" "/api/projects/:id/edits/:edit_id/reapply";
     edit_discard: "POST" "/api/projects/:id/edits/:edit_id/discard";
     client_texts_read: "GET" "/api/projects/:id/client-texts";

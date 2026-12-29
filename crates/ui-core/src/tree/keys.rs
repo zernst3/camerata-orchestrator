@@ -44,8 +44,12 @@ pub enum TreeCommand {
     /// `C`, `I`, `F` or `T` on a site: the Queue's own split (Confirm and Tech debt apply,
     /// Ignore and False positive prompt).
     Site(PaneCommand),
-    /// `E` on a node: edit its summary.
+    /// `E` on a node: the next letter says what is edited ([`group_edit_command`]).
+    EditGroup,
+    /// `E` twice on a node: edit its summary.
     EditSummary,
+    /// `E` then `S` on a node: one severity for its rows.
+    GroupSeverity,
     /// `O` on a site: the code viewer.
     OpenCode,
     /// `B` on a node or site: the stacked view of its sub-group.
@@ -120,7 +124,7 @@ pub fn tree_command(
         };
     }
     match (key.to_ascii_lowercase().as_str(), at) {
-        ("e", CursorKind::Node) => Some(TreeCommand::EditSummary),
+        ("e", CursorKind::Node) => Some(TreeCommand::EditGroup),
         ("e" | "m" | "a" | "u", CursorKind::Site | CursorKind::OutlierSite) => {
             crate::edits::detail_key(key).map(TreeCommand::Detail)
         }
@@ -129,6 +133,22 @@ pub fn tree_command(
         ("b", CursorKind::Node | CursorKind::Site | CursorKind::OutlierSite) => {
             Some(TreeCommand::OpenStack)
         }
+        _ => None,
+    }
+}
+
+/// What the pane says while `E` waits on a group.
+pub const GROUP_EDIT_HINT: &str =
+    "Edit this group: S the severity of its rows, E its summary. Esc cancels.";
+
+/// The letter after `E` on a group.
+pub fn group_edit_command(key: &str, mods: KeyMods) -> Option<TreeCommand> {
+    if mods.ctrl || mods.alt || mods.meta {
+        return None;
+    }
+    match key.to_ascii_lowercase().as_str() {
+        "s" => Some(TreeCommand::GroupSeverity),
+        "e" => Some(TreeCommand::EditSummary),
         _ => None,
     }
 }
@@ -208,7 +228,7 @@ pub fn tree_keys_armed(focus: PaneFocus) -> bool {
 /// the stacked view, and E, M, A and U open the site detail's forms.
 pub fn keys_hint(armed: bool, prompt_open: bool) -> &'static str {
     if armed {
-        "Keys: \u{2191}\u{2193} move \u{b7} \u{2192} open \u{b7} \u{2190} close \u{b7} Enter into the sites \u{b7} C I F T decide \u{b7} Space tick an outlier \u{b7} E edit (a node's summary, or a site's field then H D X T S R K G) \u{b7} M merge \u{b7} A add \u{b7} U split \u{b7} O code \u{b7} B stack \u{b7} S settings"
+        "Keys: \u{2191}\u{2193} move \u{b7} \u{2192} open \u{b7} \u{2190} close \u{b7} Enter into the sites \u{b7} C I F T decide \u{b7} Space tick an outlier \u{b7} E edit (a group: then S severity or E summary; a site: then its field H D X T S R K G) \u{b7} M merge \u{b7} A add \u{b7} U split \u{b7} O code \u{b7} B stack \u{b7} S settings"
     } else if prompt_open {
         "Keys are off while you type. Enter commits, Esc cancels."
     } else {
@@ -374,7 +394,16 @@ mod tests {
         ] {
             assert_eq!(on(key), Some(TreeCommand::BatchPrompt(state)), "{key}");
         }
-        assert_eq!(on("e"), Some(TreeCommand::EditSummary));
+        assert_eq!(on("e"), Some(TreeCommand::EditGroup));
+        for (key, then) in [
+            ("s", Some(TreeCommand::GroupSeverity)),
+            ("S", Some(TreeCommand::GroupSeverity)),
+            ("e", Some(TreeCommand::EditSummary)),
+            ("x", None),
+            ("Escape", None),
+        ] {
+            assert_eq!(group_edit_command(key, KeyMods::none()), then, "{key}");
+        }
         assert_eq!(on("b"), Some(TreeCommand::OpenStack));
         assert_eq!(on("o"), None, "the code viewer is for a site");
         assert_eq!(on(" "), None, "Space ticks an outlier only");
@@ -461,10 +490,10 @@ mod tests {
     }
 
     #[test]
-    fn the_detail_keys_belong_to_a_site_and_a_node_keeps_its_summary_edit() {
+    fn the_detail_keys_belong_to_a_site_and_a_node_keeps_its_own_edits() {
         let on = |key, at| press(PaneFocus::Cursor, key, at);
-        // On a node `E` is still the summary; merge, add and split are a site's.
-        assert_eq!(on("e", CursorKind::Node), Some(TreeCommand::EditSummary));
+        // On a node `E` is for the group's own texts and severity; merge, add and split are a site's.
+        assert_eq!(on("e", CursorKind::Node), Some(TreeCommand::EditGroup));
         for key in ["m", "a", "u"] {
             assert_eq!(on(key, CursorKind::Node), None, "{key}");
             assert_eq!(on(key, CursorKind::None), None, "{key}");

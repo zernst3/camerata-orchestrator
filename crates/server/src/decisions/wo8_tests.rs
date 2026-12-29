@@ -1370,6 +1370,7 @@ fn the_whole_place_check_reads_the_severity_the_reviewer_set() {
             stale: false,
             discarded_at: None,
             reapplied_from: None,
+            group: None,
         }
     };
     let (one, two) = (key("SEC-1"), key("SEC-2"));

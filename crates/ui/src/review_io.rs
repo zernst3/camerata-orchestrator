@@ -23,8 +23,9 @@ use camerata_api_types::decisions::{
     RevokeResp,
 };
 use camerata_api_types::edits::{
-    AddFindingReq, ClientAckRecorded, ClientAckReq, Edit, EditDiscarded, EditError, EditRecorded,
-    FindingAdded, NewEditReq,
+    AddFindingReq, ClientAckRecorded, ClientAckReq, Edit, EditDiscarded, EditError, EditField,
+    EditGroupDiscarded, EditRecorded, FindingAdded, GroupSeverityRecorded, GroupSeverityReq,
+    NewEditReq,
 };
 use camerata_api_types::review_view::{
     ClientTextsRecorded, ClientTextsReq, EngineCheckLane, EngineCheckVerdict,
@@ -66,6 +67,18 @@ pub trait ReviewWrites {
     /// Discard.
     fn discard_edit<'a>(&'a self, _edit_id: &'a str) -> SourceFuture<'a, EditDiscarded> {
         unsupported("discarding an edit")
+    }
+    /// `POST /api/projects/:id/edits/group-severity`: one severity for rows of a group, all
+    /// written or none.
+    fn set_group_severity(
+        &self,
+        _req: GroupSeverityReq,
+    ) -> SourceFuture<'_, GroupSeverityRecorded> {
+        unsupported("changing the severity of a group")
+    }
+    /// `POST /api/projects/:id/edits/groups/:id/discard`: its undo.
+    fn discard_edit_group<'a>(&'a self, _group: &'a str) -> SourceFuture<'a, EditGroupDiscarded> {
+        unsupported("taking a group's severity back")
     }
     /// `POST /api/projects/:id/edits/:id/reapply`: a stale edit's Reapply, as a new edit with the
     /// site's current fingerprint.
@@ -557,6 +570,18 @@ impl ReviewWrites for HttpReviewSource {
         })
     }
 
+    fn set_group_severity(&self, req: GroupSeverityReq) -> SourceFuture<'_, GroupSeverityRecorded> {
+        Box::pin(async move { self.post_json("edits/group-severity", &req).await })
+    }
+
+    fn discard_edit_group<'a>(&'a self, group: &'a str) -> SourceFuture<'a, EditGroupDiscarded> {
+        Box::pin(async move {
+            let body = camerata_api_types::edits::DiscardReq::default();
+            self.post_json(&format!("edits/groups/{group}/discard"), &body)
+                .await
+        })
+    }
+
     fn reapply_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditRecorded> {
         Box::pin(async move {
             let body = camerata_api_types::edits::ReapplyReq::default();
@@ -678,6 +703,10 @@ pub enum Written {
     StageModel(String, String),
     /// The edit with this id was discarded.
     DiscardEdit(String),
+    /// One severity for rows of a group.
+    GroupSeverity(GroupSeverityReq),
+    /// The edits of that write were discarded, by its id.
+    DiscardEditGroup(String),
     /// The stale edit with this id was reapplied.
     ReapplyEdit(String),
     /// A finding was added.
@@ -869,6 +898,7 @@ impl ReviewWrites for RecordingWrites {
                     stale: false,
                     discarded_at: None,
                     reapplied_from: None,
+                    group: None,
                 };
                 self.log.borrow_mut().push(Written::Edit(req));
                 Ok(EditRecorded { edit })
@@ -895,6 +925,44 @@ impl ReviewWrites for RecordingWrites {
         Box::pin(std::future::ready(result))
     }
 
+    fn set_group_severity(&self, req: GroupSeverityReq) -> SourceFuture<'_, GroupSeverityRecorded> {
+        let result = match self.refused() {
+            Some(e) => Err(e),
+            None => {
+                let edits = req.rows.iter().map(|row| Edit {
+                    key: row.key.clone(),
+                    field: EditField::Severity,
+                    old: row.severity.clone(),
+                    new: req.severity.clone(),
+                    reason: req.reason.clone(),
+                    ..a_made_up_edit(&format!("edit-of-{}", row.key))
+                });
+                let done = GroupSeverityRecorded {
+                    group: format!("group-{:06}", self.log.borrow().len() + 1),
+                    edits: edits.collect(),
+                };
+                self.log.borrow_mut().push(Written::GroupSeverity(req));
+                Ok(done)
+            }
+        };
+        self.in_time(result)
+    }
+
+    fn discard_edit_group<'a>(&'a self, group: &'a str) -> SourceFuture<'a, EditGroupDiscarded> {
+        let result = match self.refused() {
+            Some(e) => Err(e),
+            None => {
+                let undone = Written::DiscardEditGroup(group.to_string());
+                self.log.borrow_mut().push(undone);
+                Ok(EditGroupDiscarded {
+                    edits: Vec::new(),
+                    edited_since: Vec::new(),
+                })
+            }
+        };
+        self.in_time(result)
+    }
+
     fn reapply_edit<'a>(&'a self, edit_id: &'a str) -> SourceFuture<'a, EditRecorded> {
         let result = match self.refused() {
             Some(e) => Err(e),
@@ -906,6 +974,7 @@ impl ReviewWrites for RecordingWrites {
                 Ok(EditRecorded {
                     edit: Edit {
                         reapplied_from: Some(edit_id.to_string()),
+                        group: None,
                         ..a_made_up_edit(&new_id)
                     },
                 })
@@ -1118,6 +1187,7 @@ fn a_made_up_edit(id: &str) -> Edit {
         stale: false,
         discarded_at: None,
         reapplied_from: None,
+        group: None,
     }
 }
 

@@ -454,6 +454,9 @@ fn group_decision_label(state: TriageState) -> Option<&'static str> {
     })
 }
 
+/// The two letters of a group's severity, one after the other.
+const GROUP_SEVERITY_KEYS: &str = "E S";
+
 /// The one table's lines that act on what its cursor is on, then Undo. Each is the command the
 /// table's own key map returns for the key: a line can never do something the key would not, and
 /// a key that does nothing there has no line.
@@ -520,6 +523,14 @@ pub fn table_row_entries(ctx: &TableContext) -> Vec<PaletteEntry> {
             label,
             hint: key_hint(key),
             keywords,
+        });
+    }
+    if ctx.at == CursorKind::Node && ctx.group_allowed {
+        out.push(PaletteEntry {
+            action: PaletteAction::Table(TreeCommand::GroupSeverity),
+            label: "Change the severity of this group (asks for a reason)".to_string(),
+            hint: GROUP_SEVERITY_KEYS.to_string(),
+            keywords: "edit critical high medium low rows",
         });
     }
     if ctx.has_hub {
@@ -778,6 +789,11 @@ mod shell_tests {
                     continue;
                 };
                 let key = match e.hint.as_str() {
+                    GROUP_SEVERITY_KEYS => {
+                        let then = crate::tree::keys::group_edit_command("s", KeyMods::none());
+                        assert_eq!((at, then), (CursorKind::Node, Some(cmd)));
+                        continue;
+                    }
                     "Down" => "ArrowDown".to_string(),
                     "Up" => "ArrowUp".to_string(),
                     letter => letter.to_lowercase(),
@@ -825,7 +841,7 @@ mod shell_tests {
             hints(table(CursorKind::OutlierSite)),
             "C I T F M Down Up O B"
         );
-        assert_eq!(hints(table(CursorKind::Node)), "C I T F Down Up B");
+        assert_eq!(hints(table(CursorKind::Node)), "C I T F Down Up B E S");
         // A row that left the view and no row at all: nothing to decide.
         for at in [CursorKind::LeftSite, CursorKind::None] {
             assert_eq!(hints(table(at)), "Down Up", "{at:?}");
