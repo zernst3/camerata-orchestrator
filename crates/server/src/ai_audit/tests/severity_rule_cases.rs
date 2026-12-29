@@ -1520,6 +1520,19 @@ fn severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule() {
             "A `javascript:` address passes too.",
             "Whoever follows it loses the account: a full account takeover.",
             "The same request can delete the entry.",
+            // What the rule's text calls high: a secret goes along, or the target runs as script.
+            "It appends the sign-in code.",
+            "It appends the authorization code.",
+            "A one-time code that starts a session goes along.",
+            "The login ticket stands in the query.",
+            "The magic link goes along.",
+            "It leaks the token.",
+            "It leaks the id_token.",
+            "It leaks the JWT.",
+            "It leaks the session cookie.",
+            "A secret goes along.",
+            "The page then calls `window.location.assign(next)`.",
+            "A javascript URL can run code in the page.",
         ] {
             let text = format!("{plain} {worse}");
             let out = rated(own, "medium", &text, by_the_agent);
@@ -1528,9 +1541,20 @@ fn severity_floor_leaves_a_plain_redirect_on_an_open_route_to_its_rule() {
                 "{out}: {worse}"
             );
         }
-        // A row filed there that is about something else is lifted as before.
-        let other = "The route can be reached without authentication and lists every order.";
-        assert_ne!(rated(own, "medium", other, by_the_agent), "medium");
+        // A row filed there that is about something else is lifted as before, also when it names a
+        // redirect.
+        for other in [
+            "The route can be reached without authentication and lists every order.",
+            "The admin list can be reached without authentication and should redirect to the sign-in.",
+            "The route fetches any address, follows its redirect and returns the body, without \
+             authentication.",
+        ] {
+            assert_ne!(
+                rated(own, "medium", other, by_the_agent),
+                "medium",
+                "{other}"
+            );
+        }
         // Only the rule whose text names the severity.
         for other in ["SUPABASE-STORAGE-OBJECT-POLICY-1", "AI-REDIRECT-1"] {
             let text = "The list can be read without authentication.";

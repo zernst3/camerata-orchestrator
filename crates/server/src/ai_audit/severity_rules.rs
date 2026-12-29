@@ -409,14 +409,53 @@ pub(crate) fn note_sure_twin(row: &mut Finding, source: &Finding) {
 /// The rule on open redirects. Its text says "An open redirect is medium, also after a sign-in".
 const OPEN_REDIRECT_RULE: &str = "SEC-NO-OPEN-REDIRECT-1";
 
+/// Words that speak for more than a plain redirect: the cases that the rule's text calls high (a
+/// sign-in code, a token or another secret goes along, or the target runs as script) and a fault that
+/// is none and only names a redirect. They count inside other words too (`id_token`): one word too
+/// many leaves the severity too high and not too low.
+const MORE_THAN_A_PLAIN_REDIRECT: &[&str] = &[
+    "token",
+    "jwt",
+    "cookie",
+    "secret",
+    "ticket",
+    "credential",
+    "session id",
+    "sign-in code",
+    "signin code",
+    "sign in code",
+    "login code",
+    "log-in code",
+    "authorization code",
+    "authorisation code",
+    "auth code",
+    "one-time code",
+    "verification code",
+    "magic link",
+    "sign-in link",
+    "login link",
+    "reset link",
+    "window.location",
+    "location.href",
+    "location.assign",
+    "location.replace",
+    "javascript",
+    "fetches",
+    "returns the body",
+    "can be reached without",
+    "can be opened without",
+    "reachable without",
+];
+
 /// Whether `f` is a plain open redirect under the rule that rates it: its wording or its code says
-/// "redirect". A redirect takes nobody past a sign-in, so that its route asks for none doesn't lift it
-/// above the severity of the rule's text.
+/// "redirect" and nothing in it speaks for more. A redirect takes nobody past a sign-in, so that its
+/// route asks for none doesn't lift it above the severity of the rule's text.
 /// Anything worse in the wording still does: a credential or personal data, a write, a full
 /// compromise or an effect of its own such as script.
 fn is_a_plain_redirect_of_its_rule(f: &Finding, text: &str) -> bool {
     f.rule_id == OPEN_REDIRECT_RULE
         && text.contains("redirect")
+        && !MORE_THAN_A_PLAIN_REDIRECT.iter().any(|w| text.contains(w))
         && !mentions_escalating_data_class(text)
         && !mentions_worse_effect_than_a_redirect(text)
         && !FULL_COMPROMISE_PHRASES
