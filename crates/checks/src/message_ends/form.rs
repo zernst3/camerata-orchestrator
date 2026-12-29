@@ -85,6 +85,18 @@ impl End {
     }
 }
 
+impl Road {
+    /// Whether the name of a message is a field of it.
+    pub(super) fn is_by_type(&self) -> bool {
+        self.name.starts_with("Web sockets") || self.is_type_of_an_event()
+    }
+
+    /// Whether its messages are types of an event that is compared as a whole too.
+    pub(super) fn is_type_of_an_event(&self) -> bool {
+        self.name.contains(" by type")
+    }
+}
+
 /// Something that was not read, and what it may hide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gap {
@@ -135,4 +147,16 @@ pub struct Lists {
     /// Texts that hold the start of a channel and do not look as if they send or receive. They
     /// hide nothing either, but nobody can be sure, so a person decides.
     pub beside: Vec<Gap>,
+    /// What messages say of themselves, until the ends are made of it.
+    pub(super) by_type: Vec<ByType>,
+}
+
+/// One type of the messages of an event: `paid` of `emit("update", { type: "paid" })`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ByType {
+    pub(super) event: Pattern,
+    /// The repository and the place of the end of the whole event.
+    pub(super) of: (String, Place),
+    /// Its channel is the field with the type, and its name is the type.
+    pub(super) end: End,
 }

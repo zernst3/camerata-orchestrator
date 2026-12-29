@@ -16,6 +16,7 @@ impl Walk<'_, '_, '_> {
             let side = match method {
                 "emit" | "emitWithAck" => Some(Side::Sends),
                 "on" | "once" => Some(Side::Receives),
+                "send" if self.is_sent_as_an_object(object) => Some(Side::Sends),
                 method if STOPS.contains(&method) => None,
                 _ => continue,
             };
@@ -59,7 +60,11 @@ impl Walk<'_, '_, '_> {
             let Some(name) = self.code.argument(call, 0) else {
                 continue;
             };
-            let names = self.code.names(name);
+            let is_send = method == "send";
+            let names = match is_send {
+                true => vec![Written::of(Pattern::text("message"))],
+                false => self.code.names(name),
+            };
             // What a server is told itself, on something that may be another server.
             if side == Side::Receives
                 && names
@@ -73,8 +78,9 @@ impl Walk<'_, '_, '_> {
             // A socket that a store, a class or the page keeps: its name says what it is, and the
             // code around it on which side it stands.
             let is_a_socket = is_socket;
-            let is_socket =
-                app != server && is_socket && !names.iter().any(|name| may_be_plain(&name.pattern));
+            let is_socket = app != server
+                && is_socket
+                && (is_send || !names.iter().any(|name| may_be_plain(&name.pattern)));
             for (part, stands_there) in [
                 (Part::AppSocket, app && (has_app || is_hidden)),
                 (Part::ServerSocket, server && (has_server || is_hidden)),
@@ -99,6 +105,14 @@ impl Walk<'_, '_, '_> {
         self.lists.ends.extend(ends);
     }
 
+    /// `socket.json.send(message)`: no other socket has this.
+    fn is_sent_as_an_object(&self, object: At) -> bool {
+        self.code
+            .member(object)
+            .is_some_and(|(_, key)| key == "json")
+            && self.is_a_socket_by_name(object)
+    }
+
     /// `get(live)`, `app.get("live")`: what somebody put there.
     fn is_taken_out(&self, object: At) -> bool {
         let Value::Code(made) = self.code.program.value(object) else {
@@ -121,6 +135,7 @@ impl Walk<'_, '_, '_> {
             "to",
             "in",
             "except",
+            "sockets",
         ];
         let code = self.code;
         let mut object = object;

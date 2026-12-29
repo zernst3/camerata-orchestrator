@@ -4,7 +4,7 @@
 use super::callers::In;
 use super::fields::{Condition, From, Look, Way, Went};
 use super::*;
-use crate::message_ends::fields::kinds::{Others, KEYS};
+use crate::message_ends::fields::kinds::{is_at, is_on_the_way, key_of, Others, KEYS};
 use crate::message_ends::fields::{Need, Path, Read as Reads, Taken, When};
 
 /// What a receiver makes of messages.
@@ -49,14 +49,18 @@ struct Test<'t> {
 }
 
 impl<'t> Walk<'t> {
-    pub(super) fn kinds(&mut self, told: &Told<'t>) -> Kinds<'t> {
+    /// The names it tells apart by a field of the message, or by one of an `inner` object.
+    pub(super) fn kinds(&mut self, told: &Told<'t>, inner: bool) -> Kinds<'t> {
         let mut tests = self.tests(told);
+        tests.retain(|key, _| key.contains('.') == inner);
         let best = tests.iter().max_by_key(|(key, tests)| {
-            let known = KEYS.iter().position(|k| k == key);
+            let last = key.rsplit('.').next().unwrap_or(key);
+            let known = KEYS.iter().position(|k| *k == last);
             let rank = known.map(|at| KEYS.len() - at);
             (known.is_some(), tests.len(), rank)
         });
-        let best = best.filter(|(key, tests)| KEYS.contains(&key.as_str()) || tests.len() > 1);
+        let best =
+            best.filter(|(key, tests)| inner || KEYS.contains(&key.as_str()) || tests.len() > 1);
         let key = best.map(|(key, _)| key.clone());
         let mut others = self.others(told, key.as_deref().unwrap_or_default());
         let mut all: Vec<Kind<'t>> = Vec::new();
@@ -121,11 +125,7 @@ impl<'t> Walk<'t> {
 
     /// The one field that an expression stands for.
     fn key_at(&self, told: &Told<'t>, node: In<'t>) -> Option<String> {
-        let path = self.path_of(told, node)?;
-        match path.fields.as_slice() {
-            [key] if path.value == 0 => Some(key.clone()),
-            _ => None,
-        }
+        key_of(&self.path_of(told, node)?)
     }
 
     fn files_of(told: &Told<'t>) -> BTreeSet<usize> {
@@ -274,7 +274,7 @@ impl<'t> Walk<'t> {
             ..Taken::default()
         };
         for (read, depends_on) in &told.raw {
-            if read.path.fields == [key.to_string()] {
+            if is_at(&read.path, key) {
                 continue;
             }
             let Some(left) = self.left_of(told, depends_on, key, name) else {
@@ -346,10 +346,11 @@ impl<'t> Walk<'t> {
 
     /// What is done with a name that the receiver doesn't mention.
     fn others(&mut self, told: &Told<'t>, key: &str) -> Others {
-        let is_name = |path: &Path| path.fields == [key.to_string()];
+        let is_name = |path: &Path| is_at(path, key);
         let mut found = Others::Nothing;
         let reads = told.raw.iter().filter(|(read, _)| {
-            read.need != Need::Asked && !read.path.fields.is_empty() && !is_name(&read.path)
+            let is_name = is_on_the_way(&read.path, key);
+            read.need != Need::Asked && !read.path.fields.is_empty() && !is_name
         });
         let reads = reads.map(|(_, depends_on)| (false, depends_on));
         let went = told.went.iter();

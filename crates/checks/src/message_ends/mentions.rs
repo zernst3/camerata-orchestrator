@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::code::Code;
 use super::constants::{self, By, Climbed};
+use super::fields::kinds::HOLDERS;
 use super::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use super::pattern::{Fit, Pattern, Piece};
 use super::readers::apart::BUILT;
@@ -61,6 +62,15 @@ pub(super) struct Other<'t> {
 }
 
 impl Other<'_> {
+    /// Whether a text stands in it that no reader has read as an end.
+    fn holds(&self, text: &str) -> bool {
+        let mut places = self.text.match_indices(text);
+        places.any(|(at, _)| {
+            let next = self.read.partition_point(|(_, end)| *end <= at);
+            self.read.get(next).is_none_or(|(start, _)| *start > at)
+        })
+    }
+
     pub(super) fn followed(self, is_followed: bool) -> Self {
         Other {
             is_followed,
@@ -258,11 +268,13 @@ struct Wanted {
     is_distinct: bool,
     ends: Vec<Road>,
     pattern: Pattern,
+    /// Whether a text that isn't read as an end may be its other end all the same.
+    may_be_there: bool,
 }
 
 /// Add what the other texts hold of the names that have no other end.
 pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
-    let wanted = wanted(&lists.ends);
+    let wanted = wanted(&lists.ends, others);
     if wanted.is_empty() {
         return;
     }
@@ -273,6 +285,9 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
     for other in others {
         let shown = senders.in_text(other);
         search.look(other, |one, kind, at| {
+            if kind != Kind::Prose && !wanted[one].may_be_there {
+                return;
+            }
             let may_send = match kind {
                 Kind::Prose => MaySend::Yes,
                 _ => shown.may_meet(&wanted[one], at),
@@ -332,7 +347,37 @@ pub(super) fn add(lists: &mut Lists, others: &[Other<'_>]) {
     }
 }
 
-fn wanted(ends: &[End]) -> Vec<Wanted> {
+/// A text, and whether it is a start, a rest and a channel.
+type Words = (String, bool, bool, bool);
+/// The roads of its ends, and whether a text may hold their other end.
+type Ends = (BTreeSet<Road>, bool);
+
+/// The event of `events.data.type`, or more than that.
+fn event_of(channel: &Pattern) -> Option<&str> {
+    let Some(Piece::Text(text)) = channel.pieces().first() else {
+        return None;
+    };
+    let (event, _) = text.rsplit_once('.')?;
+    Some(match event.rsplit_once('.') {
+        Some((outer, holder)) if HOLDERS.contains(&holder) => outer,
+        _ => event,
+    })
+}
+
+fn wanted(ends: &[End], others: &[Other<'_>]) -> Vec<Wanted> {
+    // Who sends or takes a type of an event also names the event somewhere. When every place
+    // with the event is read, a word somewhere is just a word.
+    let events = ends.iter().filter(|end| end.road.is_type_of_an_event());
+    let events: BTreeSet<&str> = events.filter_map(|end| event_of(&end.channel)).collect();
+    let is_named = |event: &&str| {
+        let mut texts = others.iter().filter(|other| other.kind != Kind::Prose);
+        texts.any(|text| text.holds(event))
+    };
+    let named: BTreeSet<&str> = events.into_iter().filter(is_named).collect();
+    let may_be_elsewhere = |end: &End| {
+        let event = event_of(&end.channel).filter(|_| end.road.is_type_of_an_event());
+        event.is_none_or(|event| named.contains(event))
+    };
     let mut plain: HashMap<(&str, Side, &str), Vec<&Pattern>> = HashMap::new();
     for end in ends {
         if let Some(name) = end.name.plain() {
@@ -347,7 +392,7 @@ fn wanted(ends: &[End]) -> Vec<Wanted> {
             .and_then(|name| plain.get(&(end.road.name, end.side.other(), name)));
         others.is_some_and(|all| all.iter().any(|c| c.fits(&end.channel) == Fit::Yes))
     };
-    let mut found: BTreeMap<(String, bool, bool, bool), BTreeSet<Road>> = BTreeMap::new();
+    let mut found: BTreeMap<Words, Ends> = BTreeMap::new();
     for end in ends {
         if matches!(end.other_end, OtherEnd::TheLibrary | OtherEnd::NotNeeded) || is_met(end) {
             continue;
@@ -359,7 +404,9 @@ fn wanted(ends: &[End]) -> Vec<Wanted> {
         };
         if let Some((name, is_start)) = name {
             let key = (name.clone(), is_start, false, false);
-            found.entry(key).or_default().insert(end.road);
+            let of = found.entry(key).or_default();
+            of.0.insert(end.road);
+            of.1 |= may_be_elsewhere(end);
         }
         // `topic:${id}` is one topic for each record. Its fixed part says which they are.
         let pieces = end.channel.pieces();
@@ -370,13 +417,12 @@ fn wanted(ends: &[End]) -> Vec<Wanted> {
         });
         if let (true, Some((at, channel))) = (end.road.takes_whole_channels, texts.next()) {
             let key = (channel.clone(), at + 1 < pieces.len(), at > 0, true);
-            found.entry(key).or_default().insert(end.road);
+            let of = found.entry(key).or_default();
+            of.0.insert(end.road);
+            of.1 |= may_be_elsewhere(end);
         }
     }
-    let read = |((text, is_start, is_rest, is_channel), ends): (
-        (String, bool, bool, bool),
-        BTreeSet<Road>,
-    )| {
+    let read = |((text, is_start, is_rest, is_channel), (ends, may_be_there)): (Words, Ends)| {
         let words = words_in(&text);
         let has_sign = text.contains(|c: char| !c.is_alphanumeric());
         let before = is_rest.then_some(Piece::Any);
@@ -394,6 +440,7 @@ fn wanted(ends: &[End]) -> Vec<Wanted> {
             is_start,
             is_rest,
             is_channel,
+            may_be_there,
         }
     };
     let found = found.into_iter().map(read);
@@ -511,10 +558,7 @@ impl<'w> Search<'w> {
                 // `message="Released"` is a variable of a script, and `join(room)` a function.
                 let is_word = other.path.ends_with(".sh")
                     || other.path.ends_with(".py")
-                        && one
-                            .ends
-                            .iter()
-                            .all(|road| road.name.starts_with("Web sockets"))
+                        && one.ends.iter().all(|road| road.is_by_type())
                         && !is_text_of_python(before, after);
                 is_whole && (one.is_distinct || is_quoted || !is_word)
             }

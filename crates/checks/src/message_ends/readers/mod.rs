@@ -3,6 +3,7 @@
 
 pub(super) mod apart;
 mod bullmq;
+mod by_type;
 mod inngest;
 mod nest;
 mod python;
@@ -138,6 +139,7 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
             });
         }
     }
+    by_type::add(&mut lists);
     mentions::add(&mut lists, &others);
     for library in &LIBRARIES {
         (library.settle)(&mut lists);

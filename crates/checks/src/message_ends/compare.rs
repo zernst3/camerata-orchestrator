@@ -247,6 +247,10 @@ fn parts(
     says_new: &HashSet<(&'static str, Side)>,
     found: &mut Comparison,
 ) {
+    // The whole event comes before its types, and what was said of it isn't said again.
+    let mut said: HashSet<(&str, Path, Place)> = HashSet::new();
+    let mut of_types: HashSet<(&str, Path, Place)> = HashSet::new();
+    let unsent = of_types_nobody_sends(lists, found);
     for (at, end) in lists.ends.iter().enumerate() {
         let Body::Taken(taken) = &end.body else {
             continue;
@@ -267,7 +271,13 @@ fn parts(
         });
         let bodies: Vec<&Body> = bodies.collect();
         let held = hold(taken, &bodies, is_whole);
+        let is_type = end.road.is_type_of_an_event();
         for part in held.parts {
+            let is_new = said.insert((&end.repo, part.path.clone(), part.read.clone()));
+            let of = (end.repo.as_str(), &part.path, &part.read);
+            if is_type && !is_new || !is_type && unsent.contains(&of) {
+                continue;
+            }
             // Who waits for an answer may get it from another receiver.
             if part.wrong == Wrong::NotAnswered {
                 let all = part.senders.iter().map(|at| &lists.ends[senders[*at]]);
@@ -287,6 +297,11 @@ fn parts(
                 part: Some(part),
             });
         }
+        if is_type {
+            let is_open = |path: &Path| held.unclear.iter().any(|(_, open, _)| open == path);
+            let reads = taken.reads.iter().filter(|read| !is_open(&read.path));
+            of_types.extend(reads.map(|r| (end.repo.as_str(), r.path.clone(), r.place.clone())));
+        }
         let doubts = held.unclear.into_iter();
         found.doubts.extend(doubts.map(|(why, path, place)| Doubt {
             why,
@@ -295,6 +310,36 @@ fn parts(
             place,
         }));
     }
+    // The types of an event tell what the whole event leaves open.
+    found.doubts.retain(|doubt| {
+        let end = &lists.ends[doubt.end];
+        let of = (end.repo.as_str(), doubt.path.clone(), doubt.place.clone());
+        end.road.is_type_of_an_event() || !of_types.contains(&of)
+    });
+}
+
+/// What is read only for types that nobody sends. That the type is missing says it all.
+fn of_types_nobody_sends<'l>(
+    lists: &'l Lists,
+    found: &Comparison,
+) -> HashSet<(&'l str, &'l Path, &'l Place)> {
+    let mut unsent = HashSet::new();
+    let mut others = HashSet::new();
+    for (end, outcome) in lists.ends.iter().zip(&found.outcomes) {
+        let Body::Taken(taken) = &end.body else {
+            continue;
+        };
+        if !end.road.is_type_of_an_event() {
+            continue;
+        }
+        let nobody = matches!(outcome, Outcome::Differs(at)
+            if found.differences[*at].kind == Kind::NobodySends);
+        let all = if nobody { &mut unsent } else { &mut others };
+        let reads = taken.reads.iter();
+        all.extend(reads.map(|read| (end.repo.as_str(), &read.path, &read.place)));
+    }
+    unsent.retain(|read| !others.contains(read));
+    unsent
 }
 
 /// The ends by road, side and name.

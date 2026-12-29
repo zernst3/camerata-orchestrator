@@ -18,6 +18,7 @@ mod usable_connections;
 mod usable_fields;
 mod usable_sockets;
 mod usable_tasks;
+mod usable_types;
 mod whole_app;
 
 use super::compare::Outcome;

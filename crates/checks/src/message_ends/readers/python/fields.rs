@@ -239,6 +239,7 @@ impl<'t> Walk<'t> {
                 ..Given::default()
             });
         };
+        self.about.set(Some(About::Message((at, data), by)));
         let mut given = Given::default();
         match self.shape((at, data), by, MAX_DEPTH) {
             Shape::Nothing => {}
@@ -257,8 +258,15 @@ impl<'t> Walk<'t> {
 
     /// The end that was added last carries this.
     pub(super) fn carries(&mut self, body: Body) {
+        let about = self.about.take();
+        if !self.is_added {
+            return;
+        }
         if let Some(end) = self.ends.last_mut() {
             end.body = body;
+        }
+        if let Some(end) = self.ends.last().cloned() {
+            self.types_of(&end, about);
         }
     }
 
@@ -391,6 +399,7 @@ impl<'t> Walk<'t> {
             .collect();
         let first = parameters.first().and_then(|p| file.name_of_parameter(*p));
         let skip = skip + usize::from(matches!(first, Some("self" | "cls")));
+        self.about.set(Some(About::Handler(at, function, skip)));
         let mut look = Look::new(self);
         let is_open = parameters.iter().any(|p| {
             p.kind() == "list_splat_pattern"

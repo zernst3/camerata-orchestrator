@@ -121,6 +121,7 @@ From 2026-12-29 on this check is measured on real open source apps and repaired 
 | 2, fields inside a message (Socket.IO) | the 5 with Socket.IO | 14 | 14 | 0 | 0 | 0 of 6 | 0 | 20 on 5 apps |
 | 3, Celery tasks | the 4 with Celery | 5 | 5 | 0 | 0 | 0 of 2 | 0 | 4 on 4 apps |
 | 4, plain web sockets | 10 | 28 | 26 | 1 | 1 | 0 of 15 | 0 | 16 on 10 apps |
+| 5, a type inside a Socket.IO message | 10 | 32 | 28 | 3 | 1 | 0 of 17 | 0 | 21 on 10 apps |
 
 From round 1 on the check also reports 7 places in the unchanged apps. Each was checked by hand and is a real fault of the app: a message that only one end has left, a field that no sender gives, an object where a list is needed.
 
@@ -156,6 +157,14 @@ Everything else gets one of two lines: a sender leaves the field out and the cod
 4. A connection that code out of sight may use stays open, but only that one and not every connection of the app.
 
 The fault that is "can't tell" is a renamed branch where the page also hands unknown names on. The one without a word is a window event, which comes next. The other practice apps carry no planted faults. In the 20 of them that have messages the check reports two differences, both real: events that this version of the library no longer gives to a socket.
+
+**A type inside a Socket.IO message (round 5).** Many apps send everything under one event, and the message says what it is: `{ type: "paid", ... }`, or one level deeper, `{ id, data: { type: "paid" } }`. Each such type is now compared like a name of its own, with its fields. The event as a whole is still compared, and nothing is said twice. `socket.json.send(...)` is a sender too.
+
+1. A receiver that asks for one type only may leave out the others on purpose, so a type it doesn't know is "can't tell".
+2. A function that does something with every message may handle a type without a branch. That is "can't tell" too, with the place of the function.
+3. A type is often a plain word (`join`, `enter`). The same word somewhere else counts only when that code or file names the event as well, or when some place with the event isn't read.
+
+The new lines on unchanged apps come from two apps that hand each message on to a function that the code doesn't show. In one of them the check had not seen the types at all before.
 
 ## For the owner
 

@@ -464,8 +464,13 @@ impl<'t> Walk<'t> {
         let is_listener = matches!(key, "on" | "on_event" | "event");
         if is_listener && self.ends.len() > from {
             let body = self.taken_by(at, member, call, conn.part);
+            let about = self.about.take();
             for end in &mut self.ends[from..] {
                 end.body = body.clone();
+            }
+            let added = self.ends[from..].to_vec();
+            for end in &added {
+                self.types_of(end, about);
             }
         }
     }
@@ -575,7 +580,9 @@ impl<'t> Walk<'t> {
             };
             let (at, node) = by.unwrap_or((at, node));
             self.end(of, channel.clone(), name, at, node);
-            self.carries(body);
+            if of.0 == Side::Sends {
+                self.carries(body);
+            }
         }
     }
 

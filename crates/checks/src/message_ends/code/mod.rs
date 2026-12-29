@@ -262,6 +262,21 @@ impl<'p, 's> Code<'p, 's> {
         self.read.borrow_mut().extend(places);
     }
 
+    /// The name of a message was read out of what these calls are given: `send(message)`.
+    pub(super) fn mark_message(&self, calls: impl IntoIterator<Item = At>) {
+        for call in calls {
+            for value in self.arguments(call) {
+                let Some(module) = self.program.module(value.file) else {
+                    continue;
+                };
+                let names = module.tree.subtree(value.node);
+                let names = names.filter(|node| module.tree.is(*node, "identifier"));
+                let names = names.map(|node| At { node, ..value });
+                self.read.borrow_mut().extend(names);
+            }
+        }
+    }
+
     /// Everything in here was read, and is known to send and receive nothing.
     pub(super) fn mark_all_read(&self, at: At) {
         if let Some(module) = self.program.module(at.file) {

@@ -4,6 +4,7 @@
 //! A use that isn't one of the forms below may take and send any name, so nothing is compared
 //! with that side then.
 
+mod by_type;
 mod callers;
 mod fields;
 mod kinds;
@@ -14,7 +15,7 @@ mod upward;
 mod uses;
 mod web_sockets;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use tree_sitter::{Node, Tree};
@@ -27,7 +28,7 @@ use crate::extract::paths::is_test_path;
 use crate::extract::python;
 use crate::extract::resolver::resolve_python_module;
 use crate::message_ends::fields::Body;
-use crate::message_ends::form::{End, Gap, Lists, OtherEnd, Road, Side};
+use crate::message_ends::form::{ByType, End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::near;
 use crate::message_ends::pattern::Pattern;
 use scopes::{Import, Scope, Scopes};
@@ -144,13 +145,28 @@ struct Walk<'t> {
     /// at last: that value may be found to be a connection itself.
     hidden: Vec<(By, Node<'t>, Conn)>,
     ends: Vec<End>,
+    /// Whether the end that was looked at last is one, and no gap.
+    is_added: bool,
     gaps: Vec<Gap>,
+    /// What messages say of themselves.
+    by_type: Vec<ByType>,
+    /// The message or the handler that was looked at last.
+    about: Cell<Option<About<'t>>>,
     /// The parts that were read, by file.
     read: Vec<Vec<(usize, usize)>>,
     /// The calls of helpers that were passed on the way to a call further out.
     passed: RefCell<HashMap<Start, Vec<Start>>>,
     /// The constants a name was read from, by their file and their first and last byte.
     constants: BTreeMap<(usize, usize, usize), Constant>,
+}
+
+/// What an end is about, for its types.
+#[derive(Clone, Copy)]
+enum About<'t> {
+    /// What is sent, and the call of the helper that is meant.
+    Message((usize, Node<'t>), Option<(usize, Node<'t>)>),
+    /// A function, and which of its parameters is the message.
+    Handler(usize, Node<'t>, usize),
 }
 
 struct Constant {
@@ -383,6 +399,9 @@ impl<'t> Walk<'t> {
             ends: Vec::new(),
             gaps: Vec::new(),
             read: vec![Vec::new(); trees.len()],
+            is_added: false,
+            by_type: Vec::new(),
+            about: Cell::new(None),
             passed: RefCell::default(),
             constants: BTreeMap::new(),
         }
@@ -395,6 +414,7 @@ impl<'t> Walk<'t> {
         ends.sort_by(|a, b| (&a.place.file, a.place.line).cmp(&(&b.place.file, b.place.line)));
         lists.ends.append(ends);
         lists.gaps.append(&mut self.gaps);
+        lists.by_type.append(&mut self.by_type);
         let read = self.files.iter().zip(self.read);
         read.map(|(file, mut parts)| {
             parts.sort_unstable();
@@ -568,6 +588,7 @@ impl<'t> Walk<'t> {
         file: usize,
         node: Node<'_>,
     ) {
+        self.is_added = !conn.is_hidden;
         if conn.is_hidden {
             let gap = Gap {
                 repo: self.repo.to_string(),

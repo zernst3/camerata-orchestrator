@@ -56,6 +56,30 @@ pub(in crate::message_ends) enum Others {
     Every,
 }
 
+/// The parts of a message that often hold another one: `{ id, data: { type: "paid" } }`.
+pub(in crate::message_ends) const HOLDERS: &[&str] = &[
+    "data", "payload", "body", "detail", "message", "event", "msg", "content",
+];
+
+/// `type`, or `data.type`.
+pub(in crate::message_ends) fn key_of(path: &Path) -> Option<String> {
+    let is_key = match path.fields.as_slice() {
+        [_] => true,
+        [_, inner] => KEYS.contains(&inner.as_str()),
+        _ => false,
+    };
+    (is_key && path.value == 0).then(|| path.fields.join("."))
+}
+
+/// `data` of `data.type`: it is read on the way to the name.
+pub(in crate::message_ends) fn is_on_the_way(path: &Path, key: &str) -> bool {
+    is_at(path, key) || key.starts_with(&format!("{}.", path.fields.join(".")))
+}
+
+pub(in crate::message_ends) fn is_at(path: &Path, key: &str) -> bool {
+    path.fields.join(".") == key
+}
+
 /// One comparison with the name: the field, the expression of the names, and the code it leads to.
 struct Test {
     at: At,
@@ -75,12 +99,39 @@ pub(in crate::message_ends) fn kinds(
     if !look.follow_wire(handler, wire) {
         return None;
     }
+    told_apart(&look, false)
+}
+
+/// The same for a function whose first value is the message, or the text of it.
+pub(in crate::message_ends) fn kinds_of_value(code: &Code<'_, '_>, function: At) -> Vec<Kinds> {
+    let mut as_object = Look::new(code);
+    let mut as_text = Look::new(code);
+    if !as_object.follow_value(function) {
+        return Vec::new();
+    }
+    as_text.follow_wire(function, Wire { text: Vec::new() });
+    let mut found: Vec<Kinds> = Vec::new();
+    for look in [&as_object, &as_text] {
+        let all = [false, true].map(|inner| told_apart(look, inner));
+        found.extend(all.into_iter().flatten().filter(|one| one.key.is_some()));
+    }
+    if found.is_empty() {
+        found.extend(told_apart(&as_object, false));
+    }
+    found
+}
+
+/// The names it tells apart by a field of the message, or by one of an `inner` object.
+fn told_apart(look: &Look<'_, '_, '_>, inner: bool) -> Option<Kinds> {
+    let code = look.code;
     if !look.parts.values().any(|path| path.value == 0) {
         return None;
     }
     let mut tests = look.tests();
+    tests.retain(|key, _| key.contains('.') == inner);
     let best = tests.iter().max_by_key(|(key, tests)| {
-        let known = KEYS.iter().position(|k| k == key);
+        let last = key.rsplit('.').next().unwrap_or(key);
+        let known = KEYS.iter().position(|k| *k == last);
         (
             known.is_some(),
             tests.len(),
@@ -88,7 +139,7 @@ pub(in crate::message_ends) fn kinds(
         )
     });
     let key = best
-        .filter(|(key, tests)| KEYS.contains(&key.as_str()) || tests.len() > 1)
+        .filter(|(key, tests)| inner || KEYS.contains(&key.as_str()) || tests.len() > 1)
         .map(|(key, _)| key.clone());
     let Some(key) = key else {
         let others = look.others("");
@@ -145,7 +196,7 @@ impl Look<'_, '_, '_> {
         let mut parts: Vec<(&At, &Path)> = self.parts.iter().collect();
         parts.sort();
         for (at, path) in parts {
-            let ([key], 0) = (path.fields.as_slice(), path.value) else {
+            let Some(key) = key_of(path) else {
                 continue;
             };
             let Some(module) = self.code.program.module(at.file) else {
@@ -265,7 +316,7 @@ impl Look<'_, '_, '_> {
             ..Taken::default()
         };
         for (read, depends_on) in &self.raw {
-            let is_of_it = read.path.value == 0 && read.path.fields != [key.to_string()];
+            let is_of_it = read.path.value == 0 && !is_at(&read.path, key);
             let Some(left) = self.left_of(depends_on, key, name).filter(|_| is_of_it) else {
                 continue;
             };
@@ -304,7 +355,7 @@ impl Look<'_, '_, '_> {
         };
         let (from, to) = module.tree.span(on.node);
         self.parts.iter().any(|(at, path)| {
-            let is_name = path.value == 0 && path.fields == [key.to_string()];
+            let is_name = path.value == 0 && is_at(path, key);
             is_name && at.file == on.file && {
                 let (start, end) = module.tree.span(at.node);
                 from <= start && end <= to
@@ -334,9 +385,10 @@ impl Look<'_, '_, '_> {
     fn others(&self, key: &str) -> Others {
         // No name is empty.
         const NO_NAME: &str = "";
-        let is_name = |path: &Path| path.fields == [key.to_string()];
+        let is_name = |path: &Path| is_at(path, key);
         let reads = self.raw.iter().filter(|(read, _)| {
-            read.need != Need::Asked && !read.path.fields.is_empty() && !is_name(&read.path)
+            let is_name = is_on_the_way(&read.path, key);
+            read.need != Need::Asked && !read.path.fields.is_empty() && !is_name
         });
         let reads = reads.map(|(read, depends_on)| (&read.path, depends_on));
         let went = self.went.iter().filter(|(path, _)| !is_name(path));
@@ -361,7 +413,7 @@ impl Look<'_, '_, '_> {
     /// `this.dispatch(msg.type)`, `handlers[msg.type]` with a table that isn't shown.
     fn name_goes_on(&self, key: &str) -> bool {
         self.parts.iter().any(|(at, path)| {
-            if path.value != 0 || path.fields != [key.to_string()] {
+            if path.value != 0 || !is_at(path, key) {
                 return false;
             }
             let Some(module) = self.code.program.module(at.file) else {
@@ -466,7 +518,7 @@ impl Look<'_, '_, '_> {
             node: module.bare(at.node),
             ..at
         };
-        let is_it = |path: &Path| path.value == 0 && path.fields == [key.to_string()];
+        let is_it = |path: &Path| path.value == 0 && is_at(path, key);
         self.parts.get(&at).is_some_and(is_it) || self.parts.get(&bare).is_some_and(is_it)
     }
 

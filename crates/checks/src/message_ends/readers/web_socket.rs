@@ -264,7 +264,7 @@ impl<'s> Walk<'_, '_, 's> {
         match method {
             "send" => {
                 let given = self.code.argument(call, 0);
-                if given.is_some_and(|given| !self.messages(given).is_empty()) {
+                if given.is_some_and(|given| !messages(self.code, given).is_empty()) {
                     self.sends(call, part, false, true);
                 }
             }
@@ -289,21 +289,6 @@ impl<'s> Walk<'_, '_, 's> {
 
     // ── ends ─────────────────────────────────────────────────────────────────
 
-    /// What a value holds that is sent as text: the arguments of `JSON.stringify`, each with the
-    /// call of the helper that gives it.
-    fn messages(&self, at: At) -> Vec<(At, Option<By>)> {
-        let items = self.code.sent(at).into_iter();
-        let items = items.filter_map(|item| {
-            let Item::Code(call, by) = item else {
-                return None;
-            };
-            let of = self.code.called_from(call)?;
-            let is_it = of.0.is_empty() && of.1 == ["JSON", "stringify"];
-            Some((self.code.argument(call, 0).filter(|_| is_it)?, by))
-        });
-        items.collect()
-    }
-
     fn sends(&mut self, call: At, part: Part, is_elsewhere: bool, proven: bool) {
         if !self.seen.insert((call, part)) {
             return;
@@ -313,7 +298,7 @@ impl<'s> Walk<'_, '_, 's> {
             return;
         };
         let road = part.sends_on();
-        let messages = self.messages(text);
+        let messages = messages(code, text);
         if messages.is_empty() {
             // Plain text and bytes have no name.
             match self.may_be_an_object(text) {
@@ -331,7 +316,7 @@ impl<'s> Walk<'_, '_, 's> {
                         continue;
                     }
                 };
-                let names = self.names_in(object);
+                let names = names_in(code, object);
                 if names.is_empty() {
                     self.no_name(call);
                 }
@@ -346,31 +331,6 @@ impl<'s> Walk<'_, '_, 's> {
                 }
             }
         }
-    }
-
-    /// The names an object may have, each with the field that holds it.
-    fn names_in(&self, object: At) -> Vec<(Option<&'static str>, Written)> {
-        let code = self.code;
-        let mut found = Vec::new();
-        let mut is_open = false;
-        for key in KEYS {
-            // `{ type, ...more }`: nobody gives the name a second time.
-            if let Some(at) = code.member_in(object, key) {
-                let names = code.names(at).into_iter();
-                found.extend(names.map(|name| (Some(*key), name)));
-                continue;
-            }
-            for name in code.names_of_member(object, key).unwrap_or_default() {
-                match name.pattern.is_open() {
-                    true => is_open = true,
-                    false => found.push((Some(*key), name)),
-                }
-            }
-        }
-        if found.is_empty() && is_open {
-            found.push((None, Written::open()));
-        }
-        found
     }
 
     /// Whether a value that is sent may be the text of an object.
@@ -487,6 +447,45 @@ impl<'s> Walk<'_, '_, 's> {
             .end(Side::Receives, road, &Pattern::any(), &every, at);
         self.add(end, is_elsewhere);
     }
+}
+
+/// What a value holds that is sent as text: the arguments of `JSON.stringify`, each with the
+/// call of the helper that gives it.
+pub(super) fn messages(code: &Code<'_, '_>, at: At) -> Vec<(At, Option<By>)> {
+    let items = code.sent(at).into_iter();
+    let items = items.filter_map(|item| {
+        let Item::Code(call, by) = item else {
+            return None;
+        };
+        let of = code.called_from(call)?;
+        let is_it = of.0.is_empty() && of.1 == ["JSON", "stringify"];
+        Some((code.argument(call, 0).filter(|_| is_it)?, by))
+    });
+    items.collect()
+}
+
+/// The names an object may have, each with the field that holds it.
+pub(super) fn names_in(code: &Code<'_, '_>, object: At) -> Vec<(Option<&'static str>, Written)> {
+    let mut found = Vec::new();
+    let mut is_open = false;
+    for key in KEYS {
+        // `{ type, ...more }`: nobody gives the name a second time.
+        if let Some(at) = code.member_in(object, key) {
+            let names = code.names(at).into_iter();
+            found.extend(names.map(|name| (Some(*key), name)));
+            continue;
+        }
+        for name in code.names_of_member(object, key).unwrap_or_default() {
+            match name.pattern.is_open() {
+                true => is_open = true,
+                false => found.push((Some(*key), name)),
+            }
+        }
+    }
+    if found.is_empty() && is_open {
+        found.push((None, Written::open()));
+    }
+    found
 }
 
 pub(in crate::message_ends) fn no_name(gap: Gap) -> Gap {

@@ -6,14 +6,16 @@ mod by_name;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::{apart, Library, Use};
+use super::web_socket::{messages, names_in};
+use super::{apart, by_type, Library, Use};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{At, FileId, Value};
-use crate::message_ends::code::{Code, Maker, Written};
+use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::given;
+use crate::message_ends::fields::kinds::{kinds_of_value, Others, HOLDERS};
 use crate::message_ends::fields::taken::taken;
 use crate::message_ends::fields::{Body, Shape, What};
-use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side, NOBODY_KNOWS};
+use crate::message_ends::form::{ByType, End, Lists, OtherEnd, Road, Side, NOBODY_KNOWS};
 use crate::message_ends::pattern::{Pattern, Piece};
 use by_name::is_called_a_server;
 
@@ -70,7 +72,7 @@ const OWN_UP_TO_2: &[&str] = &[
 pub(super) const LIBRARY: Library = Library {
     read,
     settle,
-    roads: &[TO_APP, TO_SERVER],
+    roads: &[TO_APP, TO_SERVER, by_type::ROADS[0], by_type::ROADS[1]],
     family: "socket.io",
     follows: |package, name| match (package, name) {
         ("socket.io", "" | "Server" | "listen")
@@ -576,6 +578,7 @@ impl<'s> Walk<'_, '_, 's> {
                 end.body = self.given(name, call);
             }
             end.proven &= proven;
+            self.by_type(&end, name, function, call);
             match name.by {
                 Some(by) if !by.sure => self.not_sure.push((by.call, end)),
                 _ => self.lists.ends.push(end),
@@ -585,15 +588,112 @@ impl<'s> Walk<'_, '_, 's> {
 
     /// What a listener takes out of the message.
     fn taken(&self, name: &Written, function: Option<At>) -> Body {
-        let code = self.code;
-        let function = name.beside.or_else(|| {
+        let function = self.listener(name, function);
+        let taken = function.and_then(|function| taken(self.code, function, 0));
+        taken.map_or(Body::NotShown, Body::Taken)
+    }
+
+    /// The function that gets the messages of this name.
+    fn listener(&self, name: &Written, function: Option<At>) -> Option<At> {
+        name.beside.or_else(|| {
             let by = name.by.map(|by| by.call);
-            let mut all = code.functions(function?).into_iter();
+            let mut all = self.code.functions(function?).into_iter();
             all.find(|(given, _)| given.is_none_or(|given| Some(given.call) == by))?
                 .1
+        })
+    }
+
+    /// What the message says of itself.
+    fn by_type(&mut self, of: &End, name: &Written, function: Option<At>, call: At) {
+        let code = self.code;
+        let listener = self.listener(name, function);
+        let open = Written::open();
+        if of.side == Side::Receives {
+            let every = Written::of(Pattern::any());
+            let Some(listener) = listener else {
+                return self.add_type(of, Pattern::any(), &every, call, Body::NotShown);
+            };
+            for found in kinds_of_value(code, listener) {
+                let key = found.key.as_deref();
+                let key = key.map_or_else(Pattern::any, Pattern::text);
+                for kind in found.all {
+                    let body = Body::Taken(kind.taken);
+                    self.add_type(of, key.clone(), &kind.name, kind.at, body);
+                }
+                let others = match found.others {
+                    Others::Nothing => continue,
+                    Others::NotKnown => &open,
+                    Others::Every => &every,
+                };
+                self.add_type(of, key, others, call, Body::NotShown);
+            }
+            return;
+        }
+        let method = code.method(call).map(|(_, method)| method);
+        let first = usize::from(matches!(method, Some("emit" | "emitWithAck")));
+        let Some(message) = code.argument(call, first) else {
+            return;
+        };
+        let texts = messages(code, message);
+        let texts = match texts.is_empty() {
+            true => vec![(message, None)],
+            false => texts,
+        };
+        for (message, outer) in texts {
+            for item in code.sent(message) {
+                let (object, by) = match item {
+                    Item::Object(object, by) => (object, both(by, outer)),
+                    Item::NotShown => {
+                        self.add_type(of, Pattern::open(), &open, call, Body::NotShown);
+                        continue;
+                    }
+                    Item::Code(at, _) => {
+                        // A text, a number and a list have no type.
+                        let kind = code.program.kind(at);
+                        let is_plain = ["string", "template_string", "number", "array", "true"];
+                        if !is_plain.contains(&kind) && kind != "false" {
+                            self.add_type(of, Pattern::open(), &open, call, Body::NotShown);
+                        }
+                        continue;
+                    }
+                };
+                // Another call of the helper gives another name.
+                let is_other = |by: By| name.by.is_some_and(|own| own.call != by.call);
+                if by.is_some_and(is_other) {
+                    continue;
+                }
+                let own = names_in(code, object).into_iter();
+                let mut all: Vec<_> = own
+                    .map(|(key, name)| (key.map(ToString::to_string), name))
+                    .collect();
+                all.extend(names_inside(code, object));
+                for (key, mut kind) in all {
+                    if kind.by.is_some_and(is_other) {
+                        continue;
+                    }
+                    kind.by = both(kind.by, by);
+                    let by = both(kind.by, name.by).map(|by| by.call);
+                    let body = Body::Given(given(code, &[object], call, by));
+                    let channel = key.map_or_else(Pattern::open, |key| Pattern::text(&key));
+                    self.add_type(of, channel, &kind, call, body);
+                }
+            }
+        }
+    }
+
+    fn add_type(&mut self, of: &End, channel: Pattern, name: &Written, at: At, body: Body) {
+        let mut end = self.code.end(of.side, of.road, &channel, name, at);
+        if of.side == Side::Sends && name.pattern.plain().is_some() {
+            let calls = [Some(at), name.by.map(|by| by.call)];
+            self.code.mark_message(calls.into_iter().flatten());
+        }
+        end.proven &= of.proven;
+        end.body = body;
+        self.lists.by_type.push(ByType {
+            event: of.name.clone(),
+            of: (of.repo.clone(), of.place.clone()),
+            end,
         });
-        let taken = function.and_then(|function| taken(code, function, 0));
-        taken.map_or(Body::NotShown, Body::Taken)
     }
 
     /// `emit(name, ...)` and `send(...)`.
@@ -632,6 +732,30 @@ impl<'s> Walk<'_, '_, 's> {
 /// is not followed.
 fn is_by_callers(names: &[Written]) -> bool {
     names.len() > 1 && names.iter().any(|name| name.by.is_some())
+}
+
+/// The names in an object of the message: `{ id: 1, data: { type: "paid" } }`.
+fn names_inside(code: &Code<'_, '_>, object: At) -> Vec<(Option<String>, Written)> {
+    let mut found = Vec::new();
+    for holder in HOLDERS {
+        let Some(inner) = code.member_in(object, holder) else {
+            continue;
+        };
+        for item in code.sent(inner) {
+            let Item::Object(object, by) = item else {
+                if item == Item::NotShown {
+                    found.push((Some(format!("{holder}.type")), Written::open()));
+                }
+                continue;
+            };
+            for (key, mut name) in names_in(code, object) {
+                name.by = both(name.by, by);
+                let key = key.unwrap_or("type");
+                found.push((Some(format!("{holder}.{key}")), name));
+            }
+        }
+    }
+    found
 }
 
 /// `admin` and `/admin` are one namespace.

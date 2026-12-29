@@ -615,6 +615,16 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
     /// the function.
     pub(super) fn follow_wire(&mut self, handler: At, wire: Wire) -> bool {
         self.wire = Some(wire);
+        self.follow_first(handler, EVENT)
+    }
+
+    /// The first value is the message.
+    pub(super) fn follow_value(&mut self, handler: At) -> bool {
+        self.wire = Some(Wire { text: Vec::new() });
+        self.follow_first(handler, 0)
+    }
+
+    fn follow_first(&mut self, handler: At, value: usize) -> bool {
         let Some(function) = self.code.function(handler) else {
             return false;
         };
@@ -623,7 +633,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         };
         if let Some(first) = parameters(module, function.node).first() {
             let event = From {
-                path: Path::of(EVENT),
+                path: Path::of(value),
                 ..From::default()
             };
             self.parameter(function, *first, &event);

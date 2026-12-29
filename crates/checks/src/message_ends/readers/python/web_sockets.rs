@@ -27,10 +27,10 @@ enum At {
 
 /// A message that is sent: the dictionary, the expression that stands for it, and the call of the
 /// helper that gives it. Without a dictionary the code doesn't show it.
-struct Message<'t> {
-    object: Option<In<'t>>,
-    whole: In<'t>,
-    by: Option<In<'t>>,
+pub(super) struct Message<'t> {
+    pub(super) object: Option<In<'t>>,
+    pub(super) whole: In<'t>,
+    pub(super) by: Option<In<'t>>,
 }
 
 fn has_one(text: &str) -> bool {
@@ -429,7 +429,7 @@ impl<'t> Walk<'t> {
     }
 
     /// Everything a value that is sent may be.
-    fn messages(
+    pub(super) fn messages(
         &self,
         (at, node): In<'t>,
         by: Option<In<'t>>,
@@ -552,7 +552,7 @@ impl<'t> Walk<'t> {
 
     /// The names a message may have, each with the field that holds it.
     #[allow(clippy::type_complexity)]
-    fn names_in_message(
+    pub(super) fn names_in_message(
         &mut self,
         message: &Message<'t>,
         (at, object): In<'t>,
@@ -592,7 +592,7 @@ impl<'t> Walk<'t> {
     }
 
     /// Whether what is sent is some text and no object.
-    fn is_text(&self, (_, node): In<'t>) -> bool {
+    pub(super) fn is_text(&self, (_, node): In<'t>) -> bool {
         matches!(
             node.kind(),
             "string" | "concatenated_string" | "binary_operator" | "list" | "integer"
@@ -754,7 +754,7 @@ impl<'t> Walk<'t> {
             At::App => TO_APP,
             At::Server => TO_SERVER,
         };
-        let found = self.kinds(told);
+        let found = self.kinds(told, false);
         let Some(key) = found.key else {
             if found.others != Others::Nothing {
                 self.has_no_name(at, node);
@@ -805,6 +805,7 @@ impl<'t> Walk<'t> {
         (at, node): In<'t>,
         proven: bool,
     ) {
+        self.is_added = true;
         self.ends.push(End {
             side,
             road,
