@@ -435,10 +435,14 @@ impl<'p, 's> Reader<'p, 's> {
         let Some(module) = self.program.module(array.file) else {
             return vec![vec![Piece::Open]];
         };
-        let separator = arguments
-            .first()
-            .map(|a| unquote(module.tree.text(*a)))
-            .unwrap_or(",");
+        let between = match arguments.first() {
+            None => vec![text(",".to_string())],
+            // It may be a name, or anything else that is no text here.
+            Some(node) => {
+                let node = *node;
+                self.read_in(At { node, ..array }, left)
+            }
+        };
         let mut parts = Vec::new();
         for (i, item) in module.tree.children(array.node).enumerate() {
             if module.tree.is(item, "spread_element") {
@@ -446,7 +450,7 @@ impl<'p, 's> Reader<'p, 's> {
                 continue;
             }
             if i > 0 {
-                parts.push(vec![text(separator.to_string())]);
+                parts.push(between.clone());
             }
             parts.push(self.read_in(
                 At {

@@ -264,7 +264,8 @@ impl<'s> Module<'s> {
                 | "generator_function"
                 | "arrow_function"
                 | "method_definition" => self.read_params(id),
-                "for_in_statement" => {
+                // Without `const` the loop makes no name of its own: see `read_writes`.
+                "for_in_statement" if self.tree.child(id, "kind").is_some() => {
                     if let Some(left) = self.tree.child(id, "left") {
                         self.shadow(id, left);
                     }
@@ -694,6 +695,12 @@ impl<'s> Module<'s> {
                     }
                 }
                 "augmented_assignment_expression" => {
+                    if let Some(left) = self.tree.child(id, "left") {
+                        self.write(left, None);
+                    }
+                }
+                // `for (name of list)` without `const` gives a name of before another value.
+                "for_in_statement" if self.tree.child(id, "kind").is_none() => {
                     if let Some(left) = self.tree.child(id, "left") {
                         self.write(left, None);
                     }

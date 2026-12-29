@@ -7,6 +7,7 @@ mod clients;
 mod escapes;
 mod every_step;
 mod fields;
+mod names;
 mod on_the_way;
 mod replaced;
 mod shapes;
