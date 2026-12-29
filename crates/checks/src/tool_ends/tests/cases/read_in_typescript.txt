@@ -62,7 +62,11 @@ get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | args.nope = 10
 get_order(nope=, orderId!); refund_order(amount~, orderId!) => get_order open: the code sets `nope` itself only on some ways,; 1 agree | if (session.x) args.nope = 10; return get(args.orderId, args.nope.x);
 get_order(orderId!); refund_order(amount~, orderId!) => 2 agree | delete args.nope; return get(args.orderId);
 get_order(nope~ for orderId, orderId?); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | let id = args.orderId; if (!id) id = args.nope; return get(id);
+get_order(nope! for orderId, orderId?); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | const id = args.orderId ?? args.nope; return get(id);
+get_order(id?, nope! for id); refund_order(amount~, orderId!) => get_order needs nope, not orderId; note on get_order: the code reads `id`, which the description does not; 1 agree | const id = args.id ?? args.nope; return get(id);
+get_order(id?, orderId! for id); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | const id = args.id || args.orderId; return get(id);
 get_order(order_id!); refund_order(amount~, orderId!) => get_order needs order_id, not orderId (spelling); 1 agree | const id = args.order_id; return get(id);
+get_order(orderId! for order_id, order_id?); refund_order(amount~, orderId!) => note on get_order: the code reads `order_id`, which the description does not; 2 agree | const id = args.order_id ?? args.orderId; return get(id);
 get_order(order_id?); refund_order(amount~, orderId!) => get_order reads order_id, not orderId (spelling); 1 agree | const id = args.order_id ?? 1; return get(id);
 get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const id = args["orderId"]; return get(id, args["nope"].x);
 get_order(orderId!, ...); refund_order(amount~, orderId!) => get_order open: keys of the arguments are read that the code; 1 agree | const key = "nope"; return get(args.orderId, args[key].x);
@@ -100,11 +104,16 @@ get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order
 get_order(nope?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `nope`, which the description does not; 2 agree | return get(args.orderId, args.nope instanceof Date);
 get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const id = session.id ?? args.nope; return get(args.orderId, id.x);
 get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const id = session.ok ? args.nope : 1; return get(args.orderId, id.x);
+get_order(nope!, orderId!); refund_order(amount~, orderId!) => get_order needs nope; 1 agree | const id = session.ok ? args.orderId : args.nope; return get(id);
 get_order(orderId?); refund_order(amount~, orderId!) => 2 agree | const id = args.orderId || session.id; return get(id);
 get_order(id?, orderId?); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | let id = args.id ?? args.orderId; if (!id) id = 1; return get(id);
 get_order(id?, orderId~ for id); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | let id; id = args.id ?? args.orderId; return get(id);
 get_order(id?, orderId! for id); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | return get(args.id ?? args.orderId);
 get_order(code?, id?, orderId! for id); refund_order(amount~, orderId!) => note on get_order: the code reads `code`, which the description does not; note on get_order: the code reads `id`, which the description does not; 2 agree | return get(args.id ?? args.code ?? args.orderId);
+get_order(code?, id?, orderId! for id); refund_order(amount~, orderId!) => note on get_order: the code reads `code`, which the description does not; note on get_order: the code reads `id`, which the description does not; 2 agree | const id = args.id ?? args.code ?? args.orderId; return get(id);
+get_order(id?, orderId?); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | const id = args.id ?? args.orderId; console.log(id); return null;
+get_order(id?, orderId?); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | const id = args.id ?? args.orderId;
 get_order(id?, orderId~); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | const { id = args.orderId } = args; return get(id);
+get_order(id?, orderId! for id); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | const id = args.id !== undefined ? args.id : args.orderId; return get(id);
 get_order(id?, orderId! for id); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | const id = Number(args.id ?? args.orderId); return get(id);
 get_order(id?, orderId!); refund_order(amount~, orderId!) => note on get_order: the code reads `id`, which the description does not; 2 agree | const id = Number(args.id) || Number(args.orderId); return get(id);

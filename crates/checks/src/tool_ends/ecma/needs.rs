@@ -118,6 +118,8 @@ fn goes_on(
     let mut is_missing = false;
     // Whether it was held against another value: a missing one is not larger and not smaller.
     let mut is_compared = false;
+    // Whether it is one of two values, so a name for them may stand for the other field.
+    let mut is_one_of_two = false;
     for _ in 0..MAX_UP {
         let up = tree.parent(node);
         if up == node {
@@ -166,14 +168,15 @@ fn goes_on(
             "ternary_expression" if field == "condition" => {
                 return Some(if is_compared { Need::Compared } else { asked });
             }
-            "ternary_expression" => {}
+            "ternary_expression" => is_one_of_two = true,
             "binary_expression" => {
                 let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
                 match operator {
                     "&&" | "||" if is_missing || is_compared => {}
                     "??" if field == "left" && converted.is_some() => return Some(Need::HandedOn),
                     "??" | "||" | "&&" if field == "left" => return Some(asked),
-                    "??" | "||" | "&&" => {}
+                    "??" | "||" => is_one_of_two = true,
+                    "&&" => {}
                     _ if is_compared => return Some(asked),
                     "===" | "==" | "!==" | "!=" => {
                         let other = if field == "left" { "right" } else { "left" };
@@ -219,12 +222,13 @@ fn goes_on(
                 if !tree.is(name, "identifier") {
                     return Some(Need::Needed);
                 }
-                if converted.is_some() && field == "value" {
-                    return Some(by_name(program, here(name), None, converted, left));
-                }
                 // `let id = args.id; if (!id) id = args.code`: no use says which one it is.
-                let is_set_again = field == "value" && is_set_again(module, name);
-                return is_set_again.then_some(Need::Copes);
+                if field == "value" && converted.is_none() && is_set_again(module, name) {
+                    return Some(Need::Copes);
+                }
+                let speaks_for_itself = converted.is_none() && !is_one_of_two;
+                let is_followed = field == "value" && !speaks_for_itself;
+                return is_followed.then(|| by_name(program, here(name), None, converted, left));
             }
             "arguments" => {
                 let index = tree.children(up).position(|a| a == node)?;
