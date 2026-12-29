@@ -49,6 +49,9 @@ impl<'s> Parts<'_, 's> {
             return changed(Some(opens));
         }
         let is_no_part = |node| self.of(here(node)).is_none();
+        if self.is_picked(tree, at) {
+            return None;
+        }
         match tree.kind(up) {
             "attribute" if tree.is(tree.parent(up), "call") && tree.field(up) == "function" => {
                 self.called_on(tree, here(tree.parent(up)), level)
@@ -58,6 +61,12 @@ impl<'s> Parts<'_, 's> {
                 let key = self.program.text(index);
                 let around = tree.parent(up);
                 let is_set = tree.field(up) == "left" && tree.kind(around).contains("assignment");
+                // `TABLE[name] = tool` puts a described tool into it.
+                let value = tree.child(around, "right").map(here);
+                let is_known = value.is_some_and(|value| self.of(value).is_some());
+                if is_set && level == Level::List && is_known {
+                    return None;
+                }
                 if is_set || tree.is(around, "delete_statement") {
                     return changed(level.opens(key.as_deref()));
                 }
@@ -120,6 +129,18 @@ impl<'s> Parts<'_, 's> {
             // It is only read, takes a name, or is a part of what is looked at by itself.
             _ => None,
         }
+    }
+
+    /// Whether the entries of the part at `at` are taken over into another dict.
+    fn is_picked(&self, tree: &Syntax<'s>, at: At) -> bool {
+        let mut node = at.node;
+        for _ in 0..4 {
+            node = tree.parent(node);
+            if tree.is(node, "dictionary_comprehension") {
+                return self.picked_from(tree, At { node, ..at }) == Some(at);
+            }
+        }
+        false
     }
 
     /// What is written beside a copied part: `{**tool, "input_schema": more}`.

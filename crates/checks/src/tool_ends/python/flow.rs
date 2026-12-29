@@ -17,6 +17,8 @@ use crate::tool_ends::names::{Decides, Names};
 const MAX_INNER: usize = 40;
 /// Functions that call one another.
 const MAX_CALLS: usize = 6;
+/// Lists put into one another.
+const MAX_LISTS: usize = 8;
 
 pub(super) struct Flow<'a, 'p, 's> {
     pub(super) program: &'a PythonProgram<'s>,
@@ -84,13 +86,15 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
     /// Whether the code of a function counts as code of the one around it: it is written as an
     /// argument, or no call and no table is known that runs it.
     fn runs_where_it_stands(&self, function: At) -> bool {
+        if self.tables.borrow().contains_key(&function) {
+            return false;
+        }
         self.program
             .tree(function.file)
             .is_some_and(|tree| is_inline(tree, function.node))
             || (self.program.function_of(function).is_some()
                 && self.program.class_of_method(function).is_none()
-                && self.program.callers(function).is_empty()
-                && !self.tables.borrow().contains_key(&function))
+                && self.program.callers(function).is_empty())
     }
 
     /// The names the code at `at` can run for.
@@ -571,10 +575,13 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         }
         let tree = program.tree(list.file)?;
         match tree.kind(list.node) {
-            "list" | "tuple" | "set" => tree
-                .children(list.node)
-                .map(|node| program.text(At { node, ..list }))
-                .collect(),
+            "list" | "tuple" | "set" | "binary_operator" => {
+                let items = items(program, list, MAX_LISTS)?.into_iter();
+                items.map(|item| program.text(item)).collect()
+            }
+            "list_comprehension" | "set_comprehension" | "generator_expression" => {
+                self.texts_by(tree, list)
+            }
             "call" => {
                 let arguments = program.arguments(list);
                 let is_keys = program
@@ -633,7 +640,11 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
                 let first = here(arguments.first().filter(|a| a.star == Star::None)?.value);
                 let other = arguments.get(1).map(|a| here(a.value));
                 let other = other.filter(|o| program.source(*o) != "None");
-                if outside(program, at).as_deref() == Some("builtins.next") {
+                let of_language = outside(program, at);
+                if matches!(
+                    of_language.as_deref(),
+                    Some("builtins.next" | "builtins.any")
+                ) {
                     let list = self.found_in(tree, first)?;
                     return Some(list.map(|list| Taken {
                         list,
@@ -660,8 +671,12 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         }
         let body = tree.child(generator.node, "body")?;
         let each = tree.child_of_kind(generator.node, "for_in_clause")?;
-        let asks = tree.child_of_kind(generator.node, "if_clause")?;
-        let asks = tree.children(asks).next()?;
+        let condition = tree.child_of_kind(generator.node, "if_clause");
+        let each_is_all = condition.is_none();
+        let asks = match condition {
+            Some(condition) => tree.children(condition).next()?,
+            None => body,
+        };
         let item = tree.text(tree.child(each, "left")?);
         let sides = operands(tree, asks);
         let [one, other] = sides.as_slice() else {
@@ -670,45 +685,34 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let other = if self.is_name(here(*one)) { other } else { one };
         let is_asked = operator(tree, asks) == "=="
             && (self.is_name(here(*one)) || sides.iter().any(|s| self.is_name(here(*s))));
-        if !is_asked || tree.text(body) != item {
+        // `any(tool["name"] == name for tool in TOOLS)`.
+        let is_kept = tree.text(body) == item || (asks == body && each_is_all);
+        if !is_asked || !is_kept {
             return None;
         }
-        let on = tree
-            .child(*other, "value")
-            .or_else(|| tree.child(*other, "object"))?;
-        let key = match tree.kind(*other) {
-            "subscript" => program.text(here(tree.child(*other, "subscript")?))?,
-            _ => tree.text(tree.child(*other, "attribute")?).to_string(),
-        };
-        if tree.text(on) != item {
-            return None;
-        }
-        Some(self.items_by(here(tree.child(each, "right")?), &key))
+        let path = path_from(program, here(*other), item)?;
+        Some(self.items_by(here(tree.child(each, "right")?), &path))
     }
 
-    fn items_by(&self, list: At, key: &str) -> Option<Vec<(String, At)>> {
-        let program = self.program;
-        let Value::Code(list) = program.value(list) else {
-            return None;
-        };
-        let tree = program.tree(list.file)?;
-        if !matches!(tree.kind(list.node), "list" | "tuple") || !program.changes(list).is_empty() {
+    /// The items of a list, each with the text it has under `path`.
+    fn items_by(&self, list: At, path: &[String]) -> Option<Vec<(String, At)>> {
+        let items = items(self.program, list, MAX_LISTS)?.into_iter();
+        items
+            .map(|item| Some((text_under(self.program, item, path)?, item)))
+            .collect()
+    }
+
+    /// `[tool["name"] for tool in TOOLS]`.
+    fn texts_by(&self, tree: &Syntax<'s>, made: At) -> Option<Vec<String>> {
+        let here = |node| At { node, ..made };
+        if tree.child_of_kind(made.node, "if_clause").is_some() {
             return None;
         }
-        let items = tree.children(list.node);
-        items
-            .map(|node| {
-                let item = At { node, ..list };
-                let name = match dict(program, item) {
-                    Some(dict) => program.text(members(program, dict).get(key)?)?,
-                    None => match program.attribute(item, key) {
-                        Value::Code(name) => program.text(name)?,
-                        _ => return None,
-                    },
-                };
-                Some((name, item))
-            })
-            .collect()
+        let each = tree.child_of_kind(made.node, "for_in_clause")?;
+        let item = tree.text(tree.child(each, "left")?);
+        let path = path_from(self.program, here(tree.child(made.node, "body")?), item)?;
+        let named = self.items_by(here(tree.child(each, "right")?), &path)?;
+        Some(named.into_iter().map(|(name, _)| name).collect())
     }
 }
 
@@ -724,6 +728,77 @@ pub(super) fn operator(tree: &Syntax<'_>, comparison: NodeId) -> String {
         return operator.map_or(String::new(), |o| tree.text(o).to_string());
     }
     words.join(" ")
+}
+
+/// The items of a list, a tuple or a set, with those of the lists that are put into it. `None`
+/// when not all of them are shown.
+fn items(program: &PythonProgram<'_>, list: At, left: usize) -> Option<Vec<At>> {
+    let left = left.checked_sub(1)?;
+    let Value::Code(list) = program.value(list) else {
+        return None;
+    };
+    let tree = program.tree(list.file)?;
+    let here = |node| At { node, ..list };
+    if !program.changes(list).is_empty() {
+        return None;
+    }
+    let mut found = Vec::new();
+    match tree.kind(list.node) {
+        "list" | "tuple" | "set" => {
+            for node in tree.children(list.node) {
+                if tree.is(node, "list_splat") {
+                    found.extend(items(program, here(tree.children(node).next()?), left)?);
+                } else {
+                    found.push(here(node));
+                }
+            }
+        }
+        "binary_operator" if tree.text(tree.child(list.node, "operator")?) == "+" => {
+            for side in ["left", "right"] {
+                found.extend(items(program, here(tree.child(list.node, side)?), left)?);
+            }
+        }
+        _ => return None,
+    }
+    Some(found)
+}
+
+/// The text that `item` has under the keys of `path`.
+fn text_under(program: &PythonProgram<'_>, item: At, path: &[String]) -> Option<String> {
+    let mut at = item;
+    for key in path {
+        at = match dict(program, at) {
+            Some(dict) => members(program, dict).get(key)?,
+            None => match program.attribute(at, key) {
+                Value::Code(value) => value,
+                _ => return None,
+            },
+        };
+    }
+    program.text(at)
+}
+
+/// The keys behind `item` in `item["function"]["name"]`.
+fn path_from(program: &PythonProgram<'_>, at: At, item: &str) -> Option<Vec<String>> {
+    let mut path = Vec::new();
+    let mut on = at;
+    while program.kind(on) != "identifier" {
+        let (key, inner) = match program.kind(on) {
+            "subscript" => (
+                program.text(program.child(on, "subscript")?)?,
+                program.child(on, "value")?,
+            ),
+            "attribute" => (
+                program.source(program.child(on, "attribute")?).to_string(),
+                program.child(on, "object")?,
+            ),
+            _ => return None,
+        };
+        path.push(key);
+        on = inner;
+    }
+    path.reverse();
+    (!path.is_empty() && program.source(on) == item).then_some(path)
 }
 
 /// Whether a function is written as the argument of a call: it runs where it stands.

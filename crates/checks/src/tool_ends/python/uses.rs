@@ -15,6 +15,7 @@ use super::dicts::{bare, is_log, made_texts, members};
 use super::dispatch::called;
 use super::flow::{operator, Flow};
 use super::needs::named_by_callers;
+use super::registered::store_of;
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
@@ -81,6 +82,8 @@ pub(super) struct Known<'k> {
     pub(super) picks: &'k HashSet<(At, At)>,
     /// The keys under which described tools hold their code.
     pub(super) own_keys: &'k BTreeSet<String>,
+    /// The tables that functions put tools into, when each of them is read.
+    pub(super) tables: &'k BTreeSet<String>,
 }
 
 pub(super) struct Uses<'f, 'a, 'p, 's> {
@@ -565,7 +568,11 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }
         let is_known = || {
             // `next(t for t in TOOLS if t["name"] == name)` over a list that is shown.
-            let generator = tree.parent(tree.parent(comparison.node));
+            let mut generator = tree.parent(comparison.node);
+            // `any(t["name"] == name for t in TOOLS)` has no condition of its own.
+            if tree.is(generator, "if_clause") {
+                generator = tree.parent(generator);
+            }
             let mut call = tree.parent(generator);
             if tree.is(call, "argument_list") {
                 call = tree.parent(call);
@@ -701,7 +708,16 @@ impl<'s> Uses<'_, '_, '_, 's> {
     fn index(&self, tree: &Syntax<'s>, at: At, what: What) -> Fate {
         let is_shown =
             what == What::Name && matches!(self.flow.taken(at), Some(Some(taken)) if taken.whole);
-        if is_shown || called(self.program(), tree, at).is_none() {
+        // A table that functions of the repository fill, one read call for each tool.
+        let table = match tree.kind(at.node) {
+            "call" => tree
+                .child(at.node, "function")
+                .and_then(|c| tree.child(c, "object")),
+            _ => tree.child(at.node, "value"),
+        };
+        let table = table.and_then(|node| store_of(self.program(), At { node, ..at }));
+        let is_read = what == What::Name && table.is_some_and(|t| self.known.tables.contains(&t));
+        if is_shown || is_read || called(self.program(), tree, at).is_none() {
             Understood
         } else {
             Loose(LOOKED_UP.to_string())

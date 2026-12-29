@@ -1,17 +1,20 @@
 //! The tools a list gives a model, as the code writes them out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::about;
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
 use super::makers::{self, filled_by_the_model, Takes};
 use super::parts;
 use super::reads;
+use super::registered::{self, Registered};
 use super::roles::Roles;
 use super::schema::{fields, is_schema};
-use crate::client_server::syntax::At;
+use crate::client_server::syntax::{At, FileId};
+use crate::client_server::Place;
 use crate::extract::python_program::{PythonProgram, Star, Value};
 use crate::tool_ends::form::{Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList};
+use crate::tool_ends::reasons::NAME_IS_MADE;
 use crate::tool_ends::words::{of_provider, OfProvider};
 
 /// Lists put into one another.
@@ -35,6 +38,15 @@ pub(super) struct Given {
     pub(super) only: Option<String>,
 }
 
+/// A call that takes in a tool.
+struct TakenIn {
+    call: At,
+    name: At,
+    tool: usize,
+    /// The description has another name.
+    is_other: bool,
+}
+
 struct Reader<'p, 's> {
     program: &'p PythonProgram<'s>,
     ends: ToolEnds,
@@ -44,26 +56,40 @@ struct Reader<'p, 's> {
     known: HashMap<At, Option<usize>>,
     /// The names of what gets the arguments of a tool call: `tool.execute(**call.input)`.
     run_by: HashSet<String>,
+    /// The functions of the repository that take in tools, each with the calls that are read.
+    registered: HashMap<At, Vec<TakenIn>>,
 }
+
+/// The tables that functions of the repository put tools into, one by one.
+#[derive(Default)]
+pub(super) struct Tables {
+    /// Their names, when every call that adds to one is read.
+    pub(super) names: BTreeSet<String>,
+    /// The files of the functions that fill them.
+    pub(super) files: HashSet<FileId>,
+    /// All names in a table, each with its place, when the model gets a tool under another name.
+    pub(super) with_others: Vec<Vec<(String, At)>>,
+}
+
+/// What is read here: both ends, the tools that hold their code, and what a model is given.
+type Read = (ToolEnds, Vec<Own>, Vec<Given>, Tables);
 
 /// The tools and the lists, and what is given to a model where. What the code beside a
 /// description reads is filled in later.
-pub(super) fn read(
-    program: &PythonProgram<'_>,
-    roles: &Roles<'_, '_>,
-) -> (ToolEnds, Vec<Own>, Vec<Given>) {
+pub(super) fn read(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> Read {
     let mut reader = Reader {
         program,
         ends: ToolEnds::default(),
         own: Vec::new(),
         known: HashMap::new(),
         run_by: reads::run_by(program, roles),
+        registered: HashMap::new(),
     };
     for (file, tree) in program.files() {
         for node in tree.subtree(tree.root()) {
             let at = At { file, node };
             match tree.kind(node) {
-                "list" => reader.list(at),
+                "list" | "binary_operator" => reader.list(at),
                 // A tool that stands in no list the code writes out.
                 "dictionary" | "call" if !is_given_to_a_package(program, at) => {
                     reader.element(at);
@@ -75,9 +101,14 @@ pub(super) fn read(
             }
         }
     }
-    parts::read(program, &reader.known, &mut reader.ends.described);
+    let copies = parts::read(program, &reader.known, &mut reader.ends.described);
+    // `{ name: tool.name, .. }` of a tool that is described is no other one.
+    let copies: Vec<Place> = copies.iter().map(|at| program.place(*at)).collect();
+    let is_copy = |one: &NotRead| one.reason == NAME_IS_MADE && copies.contains(&one.place);
+    reader.ends.unread.retain(|one| !is_copy(one));
     let given = reader.given();
-    (reader.ends, reader.own, given)
+    let tables = reader.tables();
+    (reader.ends, reader.own, given, tables)
 }
 
 impl Reader<'_, '_> {
@@ -129,6 +160,19 @@ impl Reader<'_, '_> {
         let (Some(tree), Some(left)) = (program.tree(list.file), left.checked_sub(1)) else {
             return;
         };
+        // `ONE + OTHER`.
+        if tree.is(list.node, "binary_operator") {
+            for side in ["left", "right"] {
+                let side = tree.child(list.node, side);
+                let side = side.map(|node| program.value(At { node, ..list }));
+                if let Some(Value::Code(inner)) = side {
+                    if matches!(program.kind(inner), "list" | "tuple" | "binary_operator") {
+                        self.items(inner, left, tools);
+                    }
+                }
+            }
+            return;
+        }
         for node in tree.children(list.node) {
             if tree.is(node, "list_splat") {
                 let from = tree.children(node).next();
@@ -165,10 +209,14 @@ impl Reader<'_, '_> {
             return self.dict(code);
         }
         match self.program.kind(code) {
-            "call" => self.of_a_model(code).or_else(|| self.of_an_object(code)),
+            "call" => {
+                let tool = self.of_a_model(code).or_else(|| self.of_an_object(code));
+                tool.or_else(|| self.taken_in(code, registered::called(self.program, code)?))
+            }
             "function_definition" => {
                 let tool = self.of_a_function(code);
-                tool.or_else(|| self.of_a_library(code))
+                let tool = tool.or_else(|| self.of_a_library(code));
+                tool.or_else(|| self.taken_in(code, registered::above(self.program, code)?))
             }
             "class_definition" => self.of_a_class(code),
             _ => None,
@@ -400,6 +448,93 @@ impl Reader<'_, '_> {
         }
     }
 
+    /// `register("search", schema, search)` with a function of the repository, at `code`.
+    fn taken_in(&mut self, code: At, found: Registered) -> Option<usize> {
+        let program = self.program;
+        let name = program.text(found.name)?;
+        let (tool, is_other) = self.taken_as(code, name, &found)?;
+        self.registered.entry(found.by).or_default().push(TakenIn {
+            call: code,
+            name: found.name,
+            tool,
+            is_other,
+        });
+        Some(tool)
+    }
+
+    /// The tool that is taken in under `name`, and whether its description has another name.
+    fn taken_as(&mut self, code: At, name: String, found: &Registered) -> Option<(usize, bool)> {
+        let program = self.program;
+        let takes = self.takes(found);
+        let described =
+            dict(program, found.schema).filter(|at| registered::describes(program, *at));
+        let Some(at) = described else {
+            let fields = fields(program, found.schema);
+            let tool = self.add_own(code, found.name, name, fields, found.code, takes);
+            return Some((tool, false));
+        };
+        // The description names the tool as well.
+        let tool = self.element(at)?;
+        self.known.insert(code, Some(tool));
+        if self.ends.described[tool].name != name {
+            if !names_anew(program) {
+                return Some((tool, true));
+            }
+            self.ends.described[tool].name = name;
+        }
+        if matches!(self.ends.described[tool].by, RunBy::Code) {
+            self.ends.described[tool].by = RunBy::Itself(None);
+            self.own.push(Own {
+                tool,
+                takes,
+                at: found.code,
+            });
+        }
+        Some((tool, false))
+    }
+
+    /// How the code of a tool that a function takes in gets the arguments.
+    fn takes(&self, found: &Registered) -> Takes {
+        let key = found.keys.iter().find(|key| self.run_by.contains(*key));
+        let first = || found.keys.first().cloned().unwrap_or_default();
+        let by_call = || Takes::ByCall(key.cloned().unwrap_or_else(first));
+        if key.is_some() {
+            return by_call();
+        }
+        makers::takes_alone(self.program, found.code, found.schema).unwrap_or_else(by_call)
+    }
+
+    /// The tables that are read in full, and the names in them that no description has.
+    fn tables(&mut self) -> Tables {
+        let program = self.program;
+        let mut tables = Tables::default();
+        let mut registered: Vec<_> = self.registered.iter().collect();
+        registered.sort_by_key(|(by, _)| (by.file, by.node));
+        for (by, taken) in registered {
+            let calls: HashSet<At> = taken.iter().map(|one| one.call).collect();
+            let is_read = |call: At| {
+                program.callee(call) != Some(*by) || calls.contains(&decorated_by(program, call))
+            };
+            let place = program.place(*by);
+            let tools = taken.iter().map(|one| one.tool).collect();
+            self.ends.lists.push(ToolList { tools, place });
+            if program.all("call").all(is_read) {
+                tables.names.extend(registered::stores(program, *by));
+                tables.files.insert(by.file);
+                if taken.iter().any(|one| one.is_other) {
+                    let names = taken.iter();
+                    let names = names.filter_map(|one| Some((program.text(one.name)?, one.name)));
+                    tables.with_others.push(names.collect());
+                }
+            }
+            // What makes a list of these tools for the model is no tool by itself.
+            let file = program.path(by.file);
+            let is_made = |one: &NotRead| one.reason == NAME_IS_MADE && one.place.file == file;
+            self.ends.unread.retain(|one| !is_made(one));
+        }
+        tables
+    }
+
     /// A tool with its own code. `at`: where its description stands.
     fn add_own(
         &mut self,
@@ -435,7 +570,7 @@ impl Reader<'_, '_> {
         if found.is_none() && self.known.insert(code, None).is_none() {
             self.ends.unread.push(NotRead {
                 place: self.program.place(code),
-                reason: "the name of a tool is made while the app runs".to_string(),
+                reason: NAME_IS_MADE.to_string(),
                 hides_code: false,
             });
         }
@@ -464,6 +599,33 @@ fn is_a_choice(program: &PythonProgram<'_>, code: At, inner: &Members) -> bool {
         .is_some_and(|tree| tree.is(tree.parent(code.node), "list"));
     let only_a_name = inner.whole && inner.list.len() == 1;
     inner.get("arguments").is_some() || (only_a_name && !is_in_a_list)
+}
+
+/// The function under the decorator at `call`, or the call itself.
+fn decorated_by(program: &PythonProgram<'_>, call: At) -> At {
+    let under = program.tree(call.file).and_then(|tree| {
+        let decorator = tree.parent(call.node);
+        let all = tree.parent(decorator);
+        tree.child(all, "definition")
+            .filter(|_| tree.is(decorator, "decorator"))
+    });
+    under.map_or(call, |node| At { node, ..call })
+}
+
+/// Whether the code gives a description another name: `{**schema, "name": entry.name}`.
+fn names_anew(program: &PythonProgram<'_>) -> bool {
+    let is_new = |code: At| {
+        let tree = program.tree(code.file);
+        let has_more = tree.is_some_and(|tree| {
+            let mut parts = tree.children(code.node);
+            parts.any(|part| tree.is(part, "dictionary_splat"))
+        });
+        has_more
+            && members(program, code)
+                .get("name")
+                .is_some_and(|name| program.text(name).is_none())
+    };
+    program.all("dictionary").any(is_new)
 }
 
 /// Whether a dict is written as an argument of a function of a package, which decides what it

@@ -59,15 +59,16 @@ struct Parts<'p, 's> {
 }
 
 /// Leave the tools open whose description is changed later, or goes where it is not followed.
-/// `written` says where each of them stands.
+/// `written` says where each of them stands. Gives back the objects that are made of one.
 pub(super) fn read(
     program: &Program<'_>,
     written: &HashMap<At, usize>,
     described: &mut [Described],
-) {
+) -> Vec<At> {
     if written.is_empty() {
-        return;
+        return Vec::new();
     }
+    let mut copies = Vec::new();
     let mut parts = Parts {
         program,
         written: HashMap::new(),
@@ -90,6 +91,9 @@ pub(super) fn read(
             let Some(part) = parts.of(at) else {
                 continue;
             };
+            if part.level == Level::Tool && module.tree.is(node, "object") {
+                copies.push(at);
+            }
             if let Some((opens, reason)) = parts.used(module, at, &part) {
                 let unsure = Unsure {
                     place: Place::of(program, at),
@@ -99,6 +103,7 @@ pub(super) fn read(
             }
         }
     }
+    copies
 }
 
 impl<'s> Parts<'_, 's> {

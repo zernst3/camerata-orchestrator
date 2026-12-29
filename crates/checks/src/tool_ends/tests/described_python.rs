@@ -247,6 +247,7 @@ fn names_schemas_and_tools_are_followed_across_files() {
         [
             vec!["get_order"],
             vec!["get_order", "refund_order"],
+            vec!["get_order", "refund_order"],
             vec!["refund_order"]
         ]
     );

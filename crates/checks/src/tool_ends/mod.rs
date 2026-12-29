@@ -31,6 +31,7 @@ mod parts;
 mod python;
 mod reasons;
 mod services;
+mod watching;
 mod words;
 
 #[cfg(test)]

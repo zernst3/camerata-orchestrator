@@ -2,7 +2,7 @@
 
 use super::{
     entries, handed_to, is_collection, is_followed, is_function, key_of, members, method, object,
-    At, Entry, Level, Module, Part, Parts, Value, READS_LIST, TOOLS,
+    At, Entry, Level, Module, NodeId, Part, Parts, Value, READS_LIST, TOOLS,
 };
 use crate::tool_ends::ecma::needs::is_log;
 use crate::tool_ends::parts::Opens;
@@ -48,6 +48,12 @@ impl<'s> Parts<'_, 's> {
                 let is_set = tree.field(up) == "left" && tree.kind(around).contains("assignment");
                 let is_gone =
                     tree.is(around, "unary_expression") && tree.text(around).starts_with("delete");
+                // `table[name] = tool` puts a described tool into it.
+                let value = tree.child(around, "right").map(here);
+                let is_known = value.is_some_and(|value| self.of(value).is_some());
+                if is_set && level == Level::List && is_known {
+                    return None;
+                }
                 let is_set = is_set || is_gone || tree.is(around, "update_expression");
                 changed(is_set.then(|| level.opens(key))?)
             }
@@ -239,7 +245,7 @@ impl<'s> Parts<'_, 's> {
                 return None;
             }
         }
-        if self.is_request(at) {
+        if self.is_request(at) || only_asks(module, call.node) {
             return None;
         }
         Some((level.lost(), description_goes_to(text)))
@@ -267,5 +273,41 @@ impl<'s> Parts<'_, 's> {
         self.callers.of(self.program, function).is_empty()
             && !self.callbacks.contains_key(&function)
             && handed_to(module, function).is_none()
+    }
+}
+
+/// Whether what a call gives back only decides something: `if (isEnabled(tool))`,
+/// `tools.filter((tool) => isEnabled(tool))`.
+fn only_asks(module: &Module<'_>, call: NodeId) -> bool {
+    let tree = &module.tree;
+    let mut node = call;
+    loop {
+        let up = tree.parent(node);
+        match tree.kind(up) {
+            "parenthesized_expression" | "await_expression" | "unary_expression" => {}
+            "binary_expression" => match tree.child(up, "operator").map(|o| tree.text(o)) {
+                Some("===" | "==" | "!==" | "!=" | "<" | ">" | "<=" | ">=") => return true,
+                Some("&&" | "||") => {}
+                _ => return false,
+            },
+            "if_statement" => return true,
+            "ternary_expression" => return tree.field(node) == "condition",
+            "return_statement" | "arrow_function" => {
+                let function = match tree.is(up, "arrow_function") {
+                    true => Some(up),
+                    false => module.function_of(up),
+                };
+                let call = function.map(|function| tree.parent(tree.parent(function)));
+                let callee = call.and_then(|call| tree.child(call, "function"));
+                let method = callee.and_then(|callee| tree.child(callee, "property"));
+                let method = method.map(|method| tree.text(method));
+                return matches!(
+                    method,
+                    Some("filter" | "some" | "every" | "find" | "findIndex")
+                );
+            }
+            _ => return false,
+        }
+        node = up;
     }
 }

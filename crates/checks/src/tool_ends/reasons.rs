@@ -88,6 +88,7 @@ pub(super) const ANSWERS_ALL: &str =
     "it holds no code, and the code takes the calls of every tool without asking for its name";
 pub(super) const NO_ANSWER: &str = "it holds no code, and no code is seen that answers its call";
 
+pub(super) const NAME_IS_MADE: &str = "the name of a tool is made while the app runs";
 pub(super) const TOOLS_NOT_SHOWN: &str = "a list of tools that the code does not show";
 pub(super) const TOOL_NOT_SHOWN: &str = "a tool that the code does not show";
 

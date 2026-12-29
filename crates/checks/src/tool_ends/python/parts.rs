@@ -43,15 +43,16 @@ struct Parts<'p, 's> {
 }
 
 /// Leave the tools open whose description is changed later, or goes where it is not followed.
-/// `written` says where each of them stands.
+/// `written` says where each of them stands. Gives back the dicts that are made of one.
 pub(super) fn read(
     program: &PythonProgram<'_>,
     written: &HashMap<At, Option<usize>>,
     described: &mut [Described],
-) {
+) -> Vec<At> {
     if described.is_empty() {
-        return;
+        return Vec::new();
     }
+    let mut copies = Vec::new();
     let mut parts = Parts {
         program,
         written: HashMap::new(),
@@ -76,12 +77,16 @@ pub(super) fn read(
             let Some(part) = is_plain.then(|| parts.of(at)).flatten() else {
                 continue;
             };
+            if part.level == Level::Tool && tree.is(node, "dictionary") {
+                copies.push(at);
+            }
             if let Some((opens, reason)) = parts.used(tree, at, &part) {
                 let place = program.place(at);
                 open(described, &part, opens, &Unsure { place, reason });
             }
         }
     }
+    copies
 }
 
 impl<'s> Parts<'_, 's> {
@@ -192,6 +197,9 @@ impl<'s> Parts<'_, 's> {
                 (part.level <= Level::Tool).then(|| part.at(Level::List))
             }
             // `{tool["name"]: tool for tool in TOOLS}`.
+            "dictionary_comprehension" if self.picked_from(tree, at).is_some() => {
+                self.of(self.picked_from(tree, at)?)
+            }
             "dictionary_comprehension" => {
                 let part = self.of(here(tree.child(tree.child(at.node, "body")?, "value")?))?;
                 (part.level <= Level::Tool).then(|| part.at(Level::List))
@@ -237,6 +245,31 @@ impl<'s> Parts<'_, 's> {
             found = Part::mix(found, part);
         }
         found
+    }
+
+    /// The dict of which a comprehension takes some entries: `{key: tool[key] for key in KEYS}`
+    /// and `{key: value for key, value in tool.items() if key != "run"}`.
+    fn picked_from(&self, tree: &Syntax<'s>, at: At) -> Option<At> {
+        let here = |node| At { node, ..at };
+        let body = tree.child(at.node, "body")?;
+        let (key, value) = (tree.child(body, "key")?, tree.child(body, "value")?);
+        let from = if tree.is(value, "subscript") {
+            let index = tree.child(value, "subscript")?;
+            let is_same = tree.text(index) == tree.text(key);
+            is_same.then(|| tree.child(value, "value"))??
+        } else {
+            let each = tree.child_of_kind(at.node, "for_in_clause")?;
+            let pair: Vec<&str> = tree
+                .children(tree.child(each, "left")?)
+                .map(|node| tree.text(node))
+                .collect();
+            let method = tree.child(tree.child(each, "right")?, "function")?;
+            let is_items = tree.child(method, "attribute").map(|m| tree.text(m)) == Some("items");
+            let is_same = pair == [tree.text(key), tree.text(value)];
+            (is_items && is_same).then(|| tree.child(method, "object"))??
+        };
+        let is_one = |part: Part| matches!(part.level, Level::Tool | Level::Schema);
+        self.of(here(from)).is_some_and(is_one).then(|| here(from))
     }
 
     /// The entries of a dict as written, `dict(tool, key=value)` included.

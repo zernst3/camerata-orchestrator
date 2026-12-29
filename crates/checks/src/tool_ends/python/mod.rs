@@ -18,6 +18,7 @@
 //! - [`dispatch`]: the code that picks what to run by the name.
 //! - [`reads`]: the fields the code for one tool reads.
 //! - [`needs`]: whether the code can do without a field, from how it is read.
+//! - [`registered`]: the tools that a function of the repository takes in one by one.
 //! - [`missing`]: the fields that are read only where another one is missing.
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
@@ -33,6 +34,7 @@ mod missing;
 mod needs;
 mod parts;
 mod reads;
+mod registered;
 mod roles;
 mod schema;
 mod uses;
@@ -53,14 +55,20 @@ pub(super) fn reads(path: &str) -> bool {
 pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = PythonProgram::read(files, |path| !skipped(path));
     let roles = Roles::new(&program);
-    let (mut ends, own, given) = described::read(&program, &roles);
+    let (mut ends, own, given, tables) = described::read(&program, &roles);
     let damaged: HashSet<_> = program
         .files()
         .map(|(file, _)| file)
         .filter(|file| unread.contains_key(program.path(*file)))
         .collect();
-    dispatch::read(&program, &roles, (&own, &given), &damaged, &mut ends);
-    libraries::read(&program, &mut ends);
+    dispatch::read(
+        &program,
+        &roles,
+        (&own, &given, &tables),
+        &damaged,
+        &mut ends,
+    );
+    libraries::read(&program, &tables, &mut ends);
     ends.unread
         .extend(unread.into_iter().map(|(file, reason)| NotRead {
             place: Place::top(&file),

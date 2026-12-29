@@ -280,10 +280,12 @@ fn a_text_made_from_the_arguments_is_followed_to_where_it_goes() {
             "label = f\"Order {{args}}\"\n{then}\nif name == \"get_order\":\n    return db.load(args[\"order_id\"])\nif name == \"refund_order\":\n    return pay(args[\"order_id\"], args[\"amount\"])"
         ))
     };
-    silent(&run("print(label)"), 2);
+    // Whoever gets it and gives nothing back takes no field out of it.
+    for then in ["print(label)", "post(label)", "post(label.strip())"] {
+        silent(&run(then), 2);
+    }
     for then in [
-        "post(label)",
-        "post(label.strip())",
+        "sent = post(label)",
         "both = [args]\npost(both[0])",
         "for one in [args]:\n    post(one)",
     ] {

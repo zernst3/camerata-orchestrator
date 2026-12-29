@@ -495,10 +495,12 @@ fn a_text_made_from_the_arguments_is_followed_to_where_it_goes() {
             "const label = `Order ${{JSON.stringify(args)}}`;\n{then}\nif (name === \"get_order\") return orders.load(args.orderId);\nif (name === \"refund_order\") return pay(args.orderId, args.amount);"
         ))
     };
-    silent(&run("console.log(label);"), 2);
+    // Whoever gets it and gives nothing back takes no field out of it.
+    for then in ["console.log(label);", "post(label);", "post(label.trim());"] {
+        silent(&run(then), 2);
+    }
     for then in [
-        "post(label);",
-        "post(label.trim());",
+        "const sent = post(label);",
         "[args].forEach(post);",
         "const all = [args]; post(all[0]);",
     ] {

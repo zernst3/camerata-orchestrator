@@ -7,6 +7,7 @@ use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{Argument, Bound, PythonProgram, Star, Value};
 use crate::tool_ends::reasons::{is_callback, is_record, What, KEYS_READ, LOADED};
+use crate::tool_ends::watching::{does, Does};
 use Fate::{Loose, Understood};
 
 impl<'s> Uses<'_, '_, '_, 's> {
@@ -188,8 +189,43 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }
     }
 
-    /// `value` is the value of an argument, or the `*list` or `**dict` around it.
+    /// `value` is the value of an argument, or the `*list` or `**dict` around it. Where any tool
+    /// may be called, a function out of sight that gives nothing back is only told of the call.
     pub(super) fn argument(&self, tree: &Syntax<'s>, value: At, what: What, held: bool) -> Fate {
+        let fate = self.argument_of(tree, value, what, held);
+        let Loose(reason) = fate else {
+            return fate;
+        };
+        let program = self.program();
+        let call = call_around(tree, value);
+        let names = self.flow.names(value);
+        let for_any = names.listed().is_none() && !names.is_rest();
+        let callee = program.child(call, "function");
+        let (Some(callee), true) = (callee, for_any && what != What::Calls) else {
+            return Loose(reason);
+        };
+        let mut up = tree.parent(call.node);
+        if tree.is(up, "await") {
+            up = tree.parent(up);
+        }
+        let is_dropped = tree.is(up, "expression_statement");
+        // `complete(args)` may put more into them.
+        let first = program.arguments(call).first().map(|a| a.value);
+        let may_change = what == What::Whole
+            && first == Some(value.node)
+            && !matches!(
+                program.kind(value),
+                "dictionary" | "list" | "tuple" | "call" | "string"
+            );
+        match (does(program.source(callee)), is_dropped) {
+            (Does::Keeps, true) => Understood,
+            (Does::Keeps, false) => Fate::Told(reason),
+            (Does::NotSaid, true) if !may_change => Fate::Told(reason),
+            _ => Loose(reason),
+        }
+    }
+
+    fn argument_of(&self, tree: &Syntax<'s>, value: At, what: What, held: bool) -> Fate {
         let program = self.program();
         let call = call_around(tree, value);
         let callee = program.child(call, "function");

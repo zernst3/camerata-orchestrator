@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::described::{Given, Own};
+use super::described::{Given, Own, Tables};
 use super::dicts::{code_of, dict, function, made_texts, may_be_function, members};
 use super::flow::{operator, Flow};
 use super::makers::Takes;
@@ -14,8 +14,9 @@ use super::roles::{operands, Role, Roles};
 use super::uses::{self, Known, Use, Uses};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
+use crate::client_server::Place;
 use crate::extract::python_program::{is_function, PythonProgram, Value};
-use crate::tool_ends::form::{fields_of, Dispatch, Loose, RunBy, ToolEnds, Unsure};
+use crate::tool_ends::form::{fields_of, Dispatch, Loose, RunBy, ToolEnds, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CODE_NOT_SHOWN, EVERY_OTHER, NO_CALL, PICKED, TESTED};
 
@@ -28,6 +29,8 @@ const MAX_NAMES: usize = 8;
 struct Pick {
     name: String,
     place: At,
+    /// Where a table has it.
+    entry: Option<At>,
     /// The function a table holds for it.
     function: Option<At>,
     /// The call that runs what a table holds for it.
@@ -54,7 +57,7 @@ struct Picked {
 pub(super) fn read<'s>(
     program: &PythonProgram<'s>,
     roles: &Roles<'_, 's>,
-    (own, given): (&[Own], &[Given]),
+    (own, given, tables): (&[Own], &[Given], &Tables),
     damaged: &HashSet<FileId>,
     ends: &mut ToolEnds,
 ) {
@@ -85,7 +88,7 @@ pub(super) fn read<'s>(
     for (function, name) in alone(&flow, given) {
         flow.gives_only(function, name);
     }
-    let files = uses::files(program, roles);
+    let mut files = uses::files(program, roles);
     let mut picked = Picked::default();
     for _ in 0..MAX_ROUNDS {
         picked = find(&flow, &files);
@@ -95,6 +98,8 @@ pub(super) fn read<'s>(
                 continue;
             };
             flow.hand(function, &Names::only([one.name.clone()]));
+            // What a table holds may ask for the name once more.
+            is_new |= files.insert(function.file);
             if let Some(call) = one.call {
                 is_new |= roles.hand(call, function);
             }
@@ -104,7 +109,7 @@ pub(super) fn read<'s>(
         }
     }
     picked.picks.extend(unnamed(&flow, given, &picked.picks));
-    let files = uses::files(program, roles);
+    files.extend(uses::files(program, roles));
     let table_calls: HashSet<At> = picked.table_calls.iter().copied().collect();
     let places: HashSet<(At, At)> = picked
         .picks
@@ -124,6 +129,7 @@ pub(super) fn read<'s>(
             table_calls: &table_calls,
             picks: &places,
             own_keys: &own_keys,
+            tables: &tables.names,
         },
     };
     let mut found: Vec<Use> = Vec::new();
@@ -166,14 +172,39 @@ pub(super) fn read<'s>(
         names: Names::clone(&one.names),
     }));
     let described = fields_of(&ends.described);
+    let mut asks: HashMap<At, BTreeSet<String>> = HashMap::new();
+    for one in picked.picks.iter().filter(|one| !one.is_list) {
+        let names = asks.entry(flow.owner(one.place)).or_default();
+        names.insert(one.name.clone());
+    }
     let runner = Runner {
         flow: &flow,
         uses: &found,
         damaged,
         described: &described,
+        asks: &asks,
         nodes: RefCell::default(),
     };
-    ends.dispatches.extend(build(&runner, picked.picks));
+    let (dispatches, no_use) = build(&runner, picked.picks);
+    ends.dispatches.extend(dispatches);
+    ends.no_use.extend(no_use);
+    // Taken in under a name that no description has.
+    let taken_in = tables.with_others.iter().map(|names| {
+        let runs = names.iter().map(|(name, at)| Start {
+            name,
+            place: program.place(*at),
+            picked_in: Vec::new(),
+            runs: Vec::new(),
+            lost: None,
+            holds_its_code: false,
+        });
+        Dispatch {
+            runs: runs.map(|start| runner.run(start).0).collect(),
+            uses_arguments: true,
+            place: program.place(names[0].1),
+        }
+    });
+    ends.dispatches.extend(taken_in);
     for one in own {
         let code = function(program, one.at);
         if let (Takes::Each, Some(code)) = (&one.takes, code) {
@@ -244,6 +275,7 @@ fn unnamed(flow: &Flow<'_, '_, '_>, given: &[Given], picks: &[Pick]) -> Vec<Pick
         Some(Pick {
             name: name.to_string(),
             place,
+            entry: None,
             function: None,
             call: None,
             hidden: None,
@@ -262,14 +294,17 @@ fn unsure(program: &PythonProgram<'_>, (at, reason): (At, &str)) -> Unsure {
 }
 
 /// The picks of one function are one dispatch.
-fn build(runner: &Runner<'_, '_, '_, '_>, picks: Vec<Pick>) -> Vec<Dispatch> {
+fn build(
+    runner: &Runner<'_, '_, '_, '_>,
+    picks: Vec<Pick>,
+) -> (Vec<Dispatch>, Vec<(String, Place)>) {
     let (flow, program) = (runner.flow, runner.flow.program);
     let mut homes: BTreeMap<(FileId, NodeId), Vec<Pick>> = BTreeMap::new();
     for one in picks {
         let owner = flow.owner(one.place);
         homes.entry((owner.file, owner.node)).or_default().push(one);
     }
-    let mut dispatches = Vec::new();
+    let (mut dispatches, mut no_use) = (Vec::new(), Vec::new());
     for ((file, node), picks) in homes {
         let owner = At { file, node };
         let mut names: Vec<&str> = Vec::new();
@@ -288,7 +323,7 @@ fn build(runner: &Runner<'_, '_, '_, '_>, picks: Vec<Pick>) -> Vec<Dispatch> {
             // The function a table holds says more than a check that the name is in it.
             let first = own.iter().find(|p| p.call.is_some()).unwrap_or(&own[0]);
             let hidden = own.iter().find_map(|p| p.hidden);
-            let (run, uses) = runner.run(Start {
+            let (run, with) = runner.run(Start {
                 name,
                 place: program.place(first.place),
                 picked_in: vec![owner],
@@ -299,10 +334,17 @@ fn build(runner: &Runner<'_, '_, '_, '_>, picks: Vec<Pick>) -> Vec<Dispatch> {
                 lost: hidden.map(|hidden| unsure(program, hidden)),
                 holds_its_code: false,
             });
-            if own.iter().all(|p| p.is_list) && !uses {
+            let is_called = own.iter().any(|p| p.call.is_some());
+            let is_list = own.iter().all(|p| p.is_list);
+            if with == With::Others {
+                let places = own.iter().flat_map(|p| [Some(p.place), p.entry]);
+                let places = places.flatten().map(|at| program.place(at));
+                no_use.extend(places.map(|place| (name.to_string(), place)));
+            }
+            if with == With::Others || (is_list && with == With::Nothing) {
                 continue;
             }
-            dispatch.uses_arguments |= uses || own.iter().any(|p| p.call.is_some());
+            dispatch.uses_arguments |= with == With::Arguments || is_called;
             dispatch.runs.push(run);
         }
         if !dispatch.runs.is_empty() {
@@ -310,7 +352,7 @@ fn build(runner: &Runner<'_, '_, '_, '_>, picks: Vec<Pick>) -> Vec<Dispatch> {
         }
     }
     dispatches.sort_by(|a, b| a.place.cmp(&b.place));
-    dispatches
+    (dispatches, no_use)
 }
 
 fn find(flow: &Flow<'_, '_, '_>, files: &BTreeSet<FileId>) -> Picked {
@@ -366,6 +408,7 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
         self.found.picks.push(Pick {
             name,
             place,
+            entry: None,
             function: None,
             call: None,
             hidden: hidden.map(|reason| (place, reason)),
@@ -520,6 +563,7 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
             self.found.picks.push(Pick {
                 name,
                 place: self.at(node),
+                entry: Some(at),
                 function: held.filter(|_| call.is_some()),
                 call: call.as_ref().map(|c| c.call),
                 hidden: held.is_none().then_some((at, CODE_NOT_SHOWN)),

@@ -5,7 +5,7 @@
 //! without it, `args.get("id")` does not.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::fits::Fits;
@@ -13,6 +13,7 @@ use super::flow::Flow;
 use super::makers::filled_by_the_model;
 use super::missing::instead_of;
 use super::needs::{asked_for, named_by_callers, need, MAX_NAMES};
+use super::registered::held_as;
 use super::roles::{Role, Roles};
 use super::schema::checked_by;
 use super::uses::Use;
@@ -21,7 +22,7 @@ use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
 use crate::extract::python_program::{Bound, Parameter, PythonProgram, Star};
 use crate::tool_ends::added::By;
-use crate::tool_ends::form::{FieldUse, FieldsOf, How, Need, Read, Run, Unsure};
+use crate::tool_ends::form::{FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_READ, TOO_DEEP};
 
@@ -65,6 +66,8 @@ pub(super) struct Runner<'f, 'a, 'p, 's> {
     /// Files with a part that could not be read.
     pub(super) damaged: &'f HashSet<FileId>,
     pub(super) described: &'f FieldsOf,
+    /// The names each function asks for one by one.
+    pub(super) asks: &'f HashMap<At, BTreeSet<String>>,
     /// The places of each function that say something about a tool call.
     pub(super) nodes: RefCell<HashMap<FileId, Rc<Nodes>>>,
 }
@@ -81,6 +84,8 @@ struct Found<'n> {
     shared: BTreeMap<String, Read>,
     seen: HashSet<At>,
     checked: HashSet<At>,
+    /// The functions that are given the tool call on the way down.
+    below: HashSet<At>,
     /// Whether code that runs for this tool and not for every one uses the arguments.
     uses_arguments: bool,
 }
@@ -107,13 +112,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
     }
 
     /// The code that runs a tool, and whether it does something with the arguments.
-    pub(super) fn run(&self, start: Start<'_>) -> (Run, bool) {
+    pub(super) fn run(&self, start: Start<'_>) -> (Run, With) {
         let mut found = Found {
             reads: BTreeMap::new(),
             uses: BTreeMap::new(),
             shared: BTreeMap::new(),
             seen: HashSet::new(),
             checked: HashSet::new(),
+            below: HashSet::new(),
             uses_arguments: false,
             start,
         };
@@ -121,6 +127,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             if let Some(call) = call {
                 self.parameters(call, function, true, &mut found);
             }
+            found.below.insert(function);
             self.enter(function, MAX_FUNCTIONS, &mut found);
         }
         for owner in found.start.picked_in.clone() {
@@ -165,7 +172,21 @@ impl<'s> Runner<'_, '_, '_, 's> {
             }),
             place: found.start.place,
         };
-        (run, found.uses_arguments)
+        // It goes on into code that asks for other names and does nothing for this one.
+        let runs_nothing = run.lost.is_none()
+            && run.reads.is_empty()
+            && found.below.iter().any(|function| {
+                let asks = self.asks.get(function);
+                asks.is_some_and(|names| !names.contains(name))
+            });
+        let with = if runs_nothing {
+            With::Others
+        } else if found.uses_arguments {
+            With::Arguments
+        } else {
+            With::Nothing
+        };
+        (run, with)
     }
 
     fn lose(&self, found: &mut Found<'_>, at: At, reason: &str) {
@@ -240,6 +261,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             }
             if let Some(function) = program.callee(*at) {
                 self.parameters(*at, function, is_for_it, found);
+                found.below.insert(function);
                 match left.checked_sub(1) {
                     Some(left) => self.enter(function, left, found),
                     None if found.seen.contains(&function) => {}
@@ -555,15 +577,7 @@ pub(super) fn run_by(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> Hash
 
 /// The last word of what is called: `run` in `tool["run"](..)` and in `tool.run(..)`.
 fn called_by(program: &PythonProgram<'_>, call: At) -> Option<String> {
-    let callee = program.child(call, "function")?;
-    match program.kind(callee) {
-        "attribute" => {
-            let last = program.child(callee, "attribute")?;
-            Some(program.source(last).to_string())
-        }
-        "subscript" => program.text(program.child(callee, "subscript")?),
-        _ => None,
-    }
+    held_as(program, program.child(call, "function")?)
 }
 
 fn gives_arguments(program: &PythonProgram<'_>, roles: &Roles<'_, '_>, call: At) -> bool {

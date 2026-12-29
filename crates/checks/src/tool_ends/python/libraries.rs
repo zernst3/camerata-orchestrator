@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use super::described::Tables;
 use super::dicts::{dict, members};
 use super::makers;
 use crate::client_server::syntax::tree::NodeId;
@@ -20,7 +21,7 @@ const MAX_INNER: usize = 6;
 /// 2026-12-24.
 const TOOL_ARGUMENTS: &[&str] = &["tools", "toolConfig"];
 
-pub(super) fn read(program: &PythonProgram<'_>, ends: &mut ToolEnds) {
+pub(super) fn read(program: &PythonProgram<'_>, tables: &Tables, ends: &mut ToolEnds) {
     let mut named = BTreeSet::new();
     let mut unread = Vec::new();
     for (file, _) in program.files() {
@@ -41,6 +42,14 @@ pub(super) fn read(program: &PythonProgram<'_>, ends: &mut ToolEnds) {
     for call in program.all("call") {
         given(program, call, &mut named, &mut unread, ends);
     }
+    // `tools=registry.definitions()`, beside the function that takes in each of them.
+    let is_table = |at: At| match program.value(at) {
+        Value::Code(made) => program
+            .callee(made)
+            .is_some_and(|function| tables.files.contains(&function.file)),
+        _ => false,
+    };
+    unread.retain(|(at, reason)| reason != TOOLS_NOT_SHOWN || !is_table(*at));
     ends.unread
         .extend(unread.into_iter().map(|(at, reason)| NotRead {
             place: program.place(at),
@@ -183,6 +192,8 @@ fn holds_tools(program: &PythonProgram<'_>, at: At, left: usize, ends: &ToolEnds
     }
     let mut parts: Vec<NodeId> = Vec::new();
     match tree.kind(at.node) {
+        // `tools=specs()`, a function of the repository.
+        "call" if gives_lists(program, at, left, ends) => return true,
         "call" => {
             let callee = tree.child(at.node, "function");
             parts.extend(callee.and_then(|c| tree.child(c, "object")));
@@ -205,5 +216,13 @@ fn holds_tools(program: &PythonProgram<'_>, at: At, left: usize, ends: &ToolEnds
     parts.into_iter().any(|node| {
         matches!(program.value(At { node, ..at }), Value::Code(code)
             if (code != at) && holds_tools(program, code, left, ends))
+    })
+}
+
+/// Whether every list that a function of the repository gives back is shown.
+fn gives_lists(program: &PythonProgram<'_>, call: At, left: usize, ends: &ToolEnds) -> bool {
+    let returns = program.callee(call).map(|f| program.returns(f));
+    returns.is_some_and(|returns| {
+        !returns.is_empty() && returns.iter().all(|at| is_shown(program, *at, left, ends))
     })
 }

@@ -377,6 +377,7 @@ The brief is `docs/plans/2026-12-29_comparisons-until-usable.md` on `brief/revie
 | 1, the package `ai` | 244 | 186 | 0 | 33 | 6 | 4 | 14 |
 | 2, values in TypeScript | 244 | 187 | 0 | 32 | 16 | 3 | 5 |
 | 3, tools of an app's own style | 351 | 293 | 0 | 11 | 22 | 2 | 0 |
+| 4, the first review's causes | 351 | 293 | 0 | 11 | 22 | 2 | 0 |
 
 **What round 3 reads now**
 
@@ -384,3 +385,11 @@ The brief is `docs/plans/2026-12-29_comparisons-until-usable.md` on `brief/revie
 - **Python:** functions under the decorator of a library, a class for each tool, a class with a method that gives its description, an object of a class with its code, a class of the app that carries a tool call (`ToolCall(name, args)`), and values as in TypeScript.
 - **What only looks at the arguments** no longer leaves a tool open: a text made of them, a callback that is told of them, a record such as `metadata`, a check of which fields are set, the answer to the model.
 - **Where the arguments go as a whole to code that is not followed**, the tool stays open only when a described field has no place yet. The columns of a table of Drizzle and the keys of a written type count as places. A wrong name always leaves a described field without a place, so this hides no wrong name. It does pass over one kind: code out of sight that reads a field nobody describes, while each described field is read in sight.
+
+**What round 4 reads now.** The nine apps show no change, because the author's apps have none of these ways. Each cause of the first review (`usable-ai-tools-0.md`) was rebuilt in made-up apps instead, with a wrong field and a wrong name in each: `tool_ends/tests/taken_in.rs`.
+
+- **Python: a function that takes in one tool for each call,** or stands above the code as a decorator. The name, the schema and the code are read at the call, and the table the function fills counts as shown once every call to it is read. A tool taken in under another name than its description has is a fault, unless the code gives the description that name.
+- **A call that passes a loop which logs, counts or saves it** (`watching.rs`). Code out of sight whose name says that it keeps something, or whose result nobody takes, hides nothing. Code that may give the arguments other keys still does: `args = check(name, args)`, `normalize(name, args)`, `complete(args)`.
+- **A list of objects and a map made from it,** also when a copy leaves out the code: `({ execute, ...spec }) => spec`, `{k: v for k, v in tool.items() if k != "run"}`.
+- **Lists that are joined, filtered and handed on:** `[...A, ...B]`, `A.concat(B)`, `A + B`, and the ways to ask whose tool a name is (`A.some(..)`, `any(..)`, a set of the names).
+- **A name that is handed on to code which does nothing for it** counts as run by nobody.

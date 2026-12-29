@@ -73,9 +73,11 @@ fn mention(ends: &ToolEnds, path: &str, source: &str, name: &str) -> Option<u32>
     let described = ends.described.iter().filter(|t| t.name == name);
     let runs = ends.dispatches.iter().flat_map(|d| &d.runs);
     let runs = runs.filter(|r| r.name == name);
+    let no_use = ends.no_use.iter().filter(|(known, _)| known == name);
     let known: Vec<&Place> = described
         .map(|t| &t.place)
         .chain(runs.map(|r| &r.place))
+        .chain(no_use.map(|(_, place)| place))
         .filter(|place| place.file == path)
         .collect();
     let is_known = |line: u32| {

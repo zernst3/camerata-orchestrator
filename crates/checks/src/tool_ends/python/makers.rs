@@ -143,7 +143,7 @@ fn is_of(program: &PythonProgram<'_>, callee: At, library: &Library) -> bool {
 }
 
 /// The arguments of a call by their names. The ones without get those of `in_order`.
-fn by_name(program: &PythonProgram<'_>, call: At, in_order: &[&str]) -> Members {
+pub(super) fn by_name(program: &PythonProgram<'_>, call: At, in_order: &[&str]) -> Members {
     let mut whole = true;
     let mut order = in_order.iter();
     let mut list = Vec::new();
@@ -327,13 +327,27 @@ fn runs(program: &PythonProgram<'_>, run_by: &HashSet<String>, class: At) -> Opt
         return Some((code, Takes::ByCall(name_of.to_string())));
     }
     let code = METHODS.iter().find_map(|name| method(name))?;
-    let takes = match filled_by_the_model(program, code).as_slice() {
+    Some((code, as_written(program, code)))
+}
+
+/// How a function gets the fields, by its parameters alone.
+fn as_written(program: &PythonProgram<'_>, code: At) -> Takes {
+    match filled_by_the_model(program, code).as_slice() {
         [(index, only)] if only.star == Star::None && WHOLE.contains(&only.name) => {
             Takes::AsOne(*index)
         }
         _ => Takes::Each,
-    };
-    Some((code, takes))
+    }
+}
+
+/// How a function gets the fields when no call shows it. `None`: its parameters don't say.
+pub(super) fn takes_alone(program: &PythonProgram<'_>, code: At, schema: At) -> Option<Takes> {
+    let takes = as_written(program, code);
+    let described = super::schema::fields(program, schema);
+    let is_one = |name: &str| described.needed.contains_key(name);
+    let parameters = filled_by_the_model(program, code);
+    let is_sure = takes != Takes::Each || parameters.iter().any(|(_, p)| is_one(p.name));
+    is_sure.then_some(takes)
 }
 
 /// `super().__init__(name="..", input_schema={..})`.

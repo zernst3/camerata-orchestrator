@@ -259,6 +259,8 @@ fn holds_tools(program: &Program<'_>, at: At, left: usize, ends: &ToolEnds) -> b
     let tree = &module.tree;
     let mut parts: Vec<NodeId> = Vec::new();
     match tree.kind(at.node) {
+        // `[...ONE, ...OTHER].filter(isOn)`.
+        "array" => return tree.children(at.node).next().is_some() && is_shown(program, at, ends),
         "call_expression" => {
             let callee = tree.child(at.node, "function").map(|c| module.bare(c));
             parts.extend(callee.and_then(|c| tree.child(c, "object")));

@@ -235,6 +235,15 @@ pub struct Loose {
     pub names: Names,
 }
 
+/// What code does with the arguments of one tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum With {
+    Arguments,
+    Nothing,
+    /// It gives them on to code that asks for other tools and does nothing for this one.
+    Others,
+}
+
 /// The code that runs one tool, and the fields it reads. A field the code gives itself is not
 /// listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -277,6 +286,8 @@ pub struct ToolEnds {
     /// Where else the name of a described tool stands as a text or a key, the first place of each
     /// file: code that is not recognised may run it there.
     pub mentions: BTreeMap<String, Vec<Place>>,
+    /// Where code asks for a name and then does nothing for it, by the names.
+    pub(super) no_use: Vec<(String, Place)>,
     pub loose: Vec<Loose>,
     /// Files of the repository of which the first takes something from the second.
     pub links: BTreeSet<(String, String)>,
@@ -299,6 +310,7 @@ impl ToolEnds {
         }));
         self.dispatches.extend(other.dispatches);
         self.mentions.extend(other.mentions);
+        self.no_use.extend(other.no_use);
         self.loose.extend(other.loose);
         self.links.extend(other.links);
         self.asks.extend(other.asks);

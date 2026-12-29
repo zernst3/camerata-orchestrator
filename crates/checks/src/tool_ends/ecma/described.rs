@@ -6,7 +6,7 @@ use super::makers::{self, Code, Made, Schema};
 use super::objects::{code_of, constant, members, object, Members};
 use super::own::{self, OwnTool};
 use super::parts;
-use super::schema::{fields, is_schema};
+use super::schema::{fields, is_schema, method};
 use super::sets::Sets;
 use crate::client_server::syntax::module::{is_class, Module};
 use crate::client_server::syntax::tree::NodeId;
@@ -15,6 +15,7 @@ use crate::client_server::Place;
 use crate::tool_ends::form::{
     Answer, Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList,
 };
+use crate::tool_ends::reasons::NAME_IS_MADE;
 use crate::tool_ends::words::{of_provider, OfProvider};
 
 /// Lists followed into one another.
@@ -110,6 +111,9 @@ pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> Read<'s> {
                     reader.element(at);
                 }
                 "call_expression" => {
+                    if matches!(method(program, at), Some((_, "concat"))) {
+                        reader.list(at);
+                    }
                     if let Some(made) = makers::made(program, at) {
                         reader.made(at, made);
                     }
@@ -120,7 +124,11 @@ pub(super) fn read<'s>(program: &Program<'s>, sets: &Sets<'_, 's>) -> Read<'s> {
     }
     let mut written = reader.known.clone();
     written.retain(|at, _| !reader.made.contains(at));
-    parts::read(program, &written, &mut reader.ends.described);
+    let copies = parts::read(program, &written, &mut reader.ends.described);
+    // `{ name: tool.name, .. }` of a tool that is described is no other one.
+    let copies: Vec<Place> = copies.iter().map(|at| Place::of(program, *at)).collect();
+    let is_copy = |one: &NotRead| one.reason == NAME_IS_MADE && copies.contains(&one.place);
+    reader.ends.unread.retain(|one| !is_copy(one));
     let given = reader.given.iter().map(|at| Given {
         at: *at,
         only: reader.only(*at),
@@ -164,6 +172,20 @@ impl<'s> Reader<'_, 's> {
         else {
             return;
         };
+        // `one.concat(other)`.
+        if let Some((on, "concat")) = method(self.program, array) {
+            let others = module.arguments(array.node).into_iter();
+            let others = others.map(|node| At { node, ..array });
+            for list in std::iter::once(on).chain(others) {
+                if let Value::Code(inner) = self.program.value(list) {
+                    let is_joined = matches!(method(self.program, inner), Some((_, "concat")));
+                    if is_joined || self.program.kind(inner) == "array" {
+                        self.items(inner, left, tools);
+                    }
+                }
+            }
+            return;
+        }
         for node in module.tree.children(array.node) {
             let item = At {
                 file: array.file,
@@ -467,7 +489,7 @@ impl<'s> Reader<'_, 's> {
         if found.is_none() && self.not_shown.insert(code) {
             self.ends.unread.push(NotRead {
                 place: Place::of(self.program, code),
-                reason: "the name of a tool is made while the app runs".to_string(),
+                reason: NAME_IS_MADE.to_string(),
                 hides_code: false,
             });
         }

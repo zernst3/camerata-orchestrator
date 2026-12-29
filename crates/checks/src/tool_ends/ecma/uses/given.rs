@@ -9,6 +9,7 @@ use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, Value};
 use crate::tool_ends::reasons::{is_callback, What, KEYS_READ, LOADED, LOOKED_UP};
+use crate::tool_ends::watching::{does, Does};
 use Fate::{Loose, Understood};
 
 impl<'s> Uses<'_, '_, '_, 's> {
@@ -114,6 +115,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }))
     }
 
+    /// What becomes of an argument. Where any tool may be called, a function out of sight that
+    /// gives nothing back is only told of the call.
     pub(super) fn argument(
         &self,
         module: &Module<'s>,
@@ -121,6 +124,38 @@ impl<'s> Uses<'_, '_, '_, 's> {
         what: What,
         held: bool,
     ) -> Fate {
+        let fate = self.argument_of(module, argument, what, held);
+        let Loose(reason) = fate else {
+            return fate;
+        };
+        let tree = &module.tree;
+        let call = tree.parent(tree.parent(argument.node));
+        let callee = tree.child(call, "function").map(|c| module.bare(c));
+        let names = self.flow.names(argument);
+        let for_any = names.listed().is_none() && !names.is_rest();
+        let (Some(callee), true) = (callee, for_any && what != What::Calls) else {
+            return Loose(reason);
+        };
+        let mut up = tree.parent(call);
+        while matches!(tree.kind(up), "await_expression" | "unary_expression") {
+            up = tree.parent(up);
+        }
+        // `complete(args)` may put more into them.
+        let may_change = what == What::Whole
+            && tree.children(tree.parent(argument.node)).next() == Some(argument.node)
+            && !matches!(
+                tree.kind(argument.node),
+                "object" | "array" | "call_expression" | "template_string"
+            );
+        match (does(tree.text(callee)), tree.is(up, "expression_statement")) {
+            (Does::Keeps, true) => Understood,
+            (Does::Keeps, false) => Fate::Told(reason),
+            (Does::NotSaid, true) if !may_change => Fate::Told(reason),
+            _ => Loose(reason),
+        }
+    }
+
+    fn argument_of(&self, module: &Module<'s>, argument: At, what: What, held: bool) -> Fate {
         let tree = &module.tree;
         let here = |node| At { node, ..argument };
         let list = tree.parent(argument.node);

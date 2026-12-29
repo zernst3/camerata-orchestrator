@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::objects::{constant, members, object};
 use super::roles::{Role, Roles};
+use super::schema::method;
 use crate::client_server::syntax::module::{is_function, Binding, Module};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, Program, Value};
@@ -17,6 +18,8 @@ use crate::tool_ends::names::{Decides, Names};
 const MAX_INNER: usize = 40;
 /// Functions that call one another.
 const MAX_CALLS: usize = 6;
+/// Lists put into one another.
+const MAX_LISTS: usize = 8;
 
 pub(super) struct Flow<'a, 'p, 's> {
     pub(super) program: &'a Program<'s>,
@@ -521,13 +524,26 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             let first = module.arguments(list.node).first().copied()?;
             list.node = is_set.then_some(first)?;
         }
-        if !tree.is(list.node, "array") {
+        if tree.is(list.node, "call_expression") {
+            return self.texts_by(module, list);
+        }
+        let named = self.items_by(list, &[], MAX_LISTS)?;
+        Some(named.into_iter().map(|(name, _)| name).collect())
+    }
+
+    /// `tools.map((tool) => tool.name)`.
+    fn texts_by(&self, module: &Module<'s>, made: At) -> Option<Vec<String>> {
+        let tree = &module.tree;
+        let callee = tree.child(made.node, "function")?;
+        let list = tree.child(callee, "object")?;
+        let callback = module.arguments(made.node).first().copied()?;
+        let (item, path) = path_of(tree, module.bare(tree.child(callback, "body")?))?;
+        let is_map = tree.child(callee, "property").map(|p| tree.text(p)) == Some("map");
+        if !is_map || !takes(tree, callback, tree.text(item)) {
             return None;
         }
-        let items = tree.children(list.node);
-        items
-            .map(|node| constant(self.program, At { node, ..list }))
-            .collect()
+        let named = self.items_by(At { node: list, ..made }, &path, MAX_LISTS)?;
+        Some(named.into_iter().map(|(name, _)| name).collect())
     }
 
     /// Whether code of the same file puts something into the list or the map made at `made`.
@@ -604,39 +620,48 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             (other, one) if self.is_name(At { node: one, ..list }) => other,
             _ => return None,
         };
-        let text = tree.text(tree.child(other, "object")?);
-        let is_own = tree
-            .child(callback.node, "parameter")
-            .is_some_and(|p| tree.text(p) == text)
-            || tree.child(callback.node, "parameters").is_some_and(|p| {
-                tree.children(p).any(|p| {
-                    let name = tree.child(p, "pattern").unwrap_or(p);
-                    tree.text(name) == text
-                })
-            });
-        if !matches!(operator, "===" | "==") || !is_own {
+        let (root, path) = path_of(tree, other)?;
+        let text = tree.text(root);
+        if !matches!(operator, "===" | "==") || !takes(tree, callback.node, text) {
             return None;
         }
-        let key = tree.text(tree.child(other, "property")?);
-        Some(self.items_by(list, key))
+        Some(self.items_by(list, &path, MAX_LISTS))
     }
 
-    fn items_by(&self, list: At, key: &str) -> Option<Vec<(String, At)>> {
+    /// The items of a list, each with the text it has under `path`. A list put into another one
+    /// counts with its own items.
+    fn items_by(&self, list: At, path: &[&str], left: usize) -> Option<Vec<(String, At)>> {
+        let left = left.checked_sub(1)?;
         let Value::Code(list) = self.program.value(list) else {
             return None;
         };
         let module = self.program.module(list.file)?;
+        let mut found = Vec::new();
+        // `one.concat(other)`.
+        if let Some((on, "concat")) = method(self.program, list) {
+            found.extend(self.items_by(on, path, left)?);
+            for node in module.arguments(list.node) {
+                found.extend(self.items_by(At { node, ..list }, path, left)?);
+            }
+            return Some(found);
+        }
         if !module.tree.is(list.node, "array") || self.is_filled(module, list) {
             return None;
         }
-        let items = module.tree.children(list.node);
-        items
-            .map(|node| {
-                let item = At { node, ..list };
-                let parts = members(self.program, object(self.program, item)?);
-                Some((constant(self.program, parts.get(key)?)?, item))
-            })
-            .collect()
+        for node in module.tree.children(list.node) {
+            let item = At { node, ..list };
+            if module.tree.is(node, "spread_element") {
+                let node = module.tree.children(node).next()?;
+                found.extend(self.items_by(At { node, ..list }, path, left)?);
+                continue;
+            }
+            let mut at = item;
+            for key in path {
+                at = members(self.program, object(self.program, at)?).get(key)?;
+            }
+            found.push((constant(self.program, at)?, item));
+        }
+        Some(found)
     }
 
     /// The entries of `new Map([["name", function], ...])` that nothing is added to.
@@ -665,6 +690,26 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             })
             .collect()
     }
+}
+
+/// Whether a callback has a parameter of this name.
+fn takes(tree: &Syntax<'_>, callback: NodeId, name: &str) -> bool {
+    let one = tree.child(callback, "parameter");
+    let list = tree.child(callback, "parameters").into_iter();
+    let mut all = list.flat_map(|list| tree.children(list)).chain(one);
+    all.any(|p| tree.text(tree.child(p, "pattern").unwrap_or(p)) == name)
+}
+
+/// The name in front of `tool.function.name`, and the keys after it.
+fn path_of<'s>(tree: &Syntax<'s>, at: NodeId) -> Option<(NodeId, Vec<&'s str>)> {
+    let mut path = Vec::new();
+    let mut node = at;
+    while tree.is(node, "member_expression") {
+        path.push(tree.text(tree.child(node, "property")?));
+        node = tree.child(node, "object")?;
+    }
+    path.reverse();
+    (!path.is_empty()).then_some((node, path))
 }
 
 /// Whether a function is written as the argument of a call: it runs where it stands.
