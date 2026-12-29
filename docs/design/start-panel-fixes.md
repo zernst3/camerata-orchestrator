@@ -45,7 +45,8 @@ shown, but it is not the last one.
 
 **Proof by repetition.** The click-throughs of the limit, of fast typing and of an unticked rule (ten tests)
 ran 22 times on a machine kept busy, four cores with a load of 4 to 7. No run failed. They wait for events and no
-longer for a fixed time.
+longer for a fixed time. After the field of a resume was changed too, the tests of all three limit
+fields and of fast typing (eleven) ran 21 times more in the same way. No run failed.
 
 **What is not proven.** The check in the real app ran on WebKit for Linux, not on a Mac.
 
