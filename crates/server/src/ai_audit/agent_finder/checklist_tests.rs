@@ -942,6 +942,8 @@ fn a_place_is_correct_only_at_a_line_that_was_read() {
     let said = |line| CorrectHere {
         place: place(line),
         reason: "Small.".into(),
+        code: None,
+        way: None,
     };
     let answers = ChecklistFile {
         citations: vec![],

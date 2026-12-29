@@ -482,12 +482,19 @@ fn parse_correct_here(v: Option<&serde_json::Value>) -> Vec<CorrectHere> {
     let mut out: Vec<CorrectHere> = Vec::new();
     for item in items.into_iter().flatten() {
         let place = parse_place(item.get("place").unwrap_or(item)).ok();
-        let reason = item.get("reason").and_then(serde_json::Value::as_str);
-        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
-        if let (Some(place), Some(reason)) = (place, reason) {
+        let text = |key: &str| {
+            let text = item.get(key).and_then(serde_json::Value::as_str);
+            let text = text.map(str::trim).filter(|t| !t.is_empty());
+            text.map(str::to_string)
+        };
+        if let (Some(place), Some(reason)) = (place, text("reason")) {
             if !out.iter().any(|s| s.place == place) {
-                let reason = reason.to_string();
-                out.push(CorrectHere { place, reason });
+                out.push(CorrectHere {
+                    place,
+                    reason,
+                    code: text("code"),
+                    way: text("way"),
+                });
             }
         }
     }

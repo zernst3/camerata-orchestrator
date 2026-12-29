@@ -90,16 +90,21 @@ pub struct OptionCount {
     pub id: String,
     pub count: usize,
     pub places: Vec<Place>,
-    /// The agent's statements that the rule's own text calls a place in `places` correct, although it
+    /// The agent's statements that a place in `places` is no fault, although it
     /// is listed under a way that is always wrong ([`super::run`], `correct_here`).
     pub correct_here: Vec<CorrectHere>,
 }
 
-/// A listed place that the rule's text calls correct, as the agent says, and what in the code shows it.
+/// A listed place that is no fault, as the agent says, and what in the code shows it: the rule's text calls
+/// the place correct, or what the way's label names is not there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorrectHere {
     pub place: Place,
     pub reason: String,
+    /// Code that stands at the place, word for word. The engine looks for it.
+    pub code: Option<String>,
+    /// The accepted way of the same rule that the place follows.
+    pub way: Option<String>,
 }
 
 /// The agent's answer for one rule, as written.
@@ -520,8 +525,10 @@ macro_rules! checklist_steps {
              very place correct, or the code shows that what the option's label names is not there, \
              keep the place in the list and also name it in `correct_here` of that option: \
              `\"correct_here\": [{\"path\": \"src/a.rs\", \"line\": 10, \"reason\": \"One \
-             sentence.\"}]`. The reason says what in the code shows it. When the code does not show it, \
-             or a safeguard is missing at the place, leave `correct_here` out: a person then looks at \
+             sentence.\", \"code\": \"the code there that shows it\", \"way\": \"id-of-an-option\"}]`. \
+             The reason says what in the code shows it. Give a proof too, which is checked: `code`, \
+             copied word for word from that place, or `way`, the id of the accepted option of this rule \
+             that the place follows. When the code does not show it, or a safeguard is missing at the place, leave `correct_here` out: a person then looks at \
              the place.\n\
              3. Add. Add a problem only if you would report it to this client on your own \
              judgment. Where the rule says how severe a fault is, use that. Otherwise rate it \

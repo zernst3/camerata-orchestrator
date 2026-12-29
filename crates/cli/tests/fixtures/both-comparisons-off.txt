@@ -1184,7 +1184,7 @@
     "ai_key": {
       "audit_model": "<model>",
       "calibration_model": "",
-      "prompt_schema_version": 13,
+      "prompt_schema_version": 14,
       "directives_fingerprint": "<hash>",
       "terse_output": true,
       "applies_to_routing": true
@@ -2660,7 +2660,7 @@ You write ONE concrete, codebase-specific fix per finding for a paying client's 
     "ai_key": {
       "audit_model": "<model>",
       "calibration_model": "",
-      "prompt_schema_version": 13,
+      "prompt_schema_version": 14,
       "directives_fingerprint": "<hash>",
       "terse_output": true,
       "applies_to_routing": true

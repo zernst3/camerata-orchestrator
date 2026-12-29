@@ -242,7 +242,7 @@ pub fn build_digest(files: &[(String, String)], nonce: &crate::prompt_frame::Fra
 ///
 /// 13: the agent finder's checklist marks the ways that are always wrong, says that a place listed there
 /// becomes a finding, and takes a statement that the rule's own text calls such a place correct.
-pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 13;
+pub const AUDIT_PROMPT_SCHEMA_VERSION: u32 = 14;
 
 /// H5: the sampling temperature asked for on every pass that decides WHICH findings exist (the
 /// scan passes, batch or not, the alternatives choice, calibration and the deep security pass).

@@ -37,8 +37,15 @@ fn at(path: &str, line: usize) -> Value {
     json!({"path": path, "line": line})
 }
 
+/// A statement on a place of the made-up rule, with an accepted way as its proof.
 fn correct(path: &str, line: usize, reason: &str) -> Value {
-    json!({"path": path, "line": line, "reason": reason})
+    json!({"path": path, "line": line, "reason": reason, "way": "exception"})
+}
+
+/// A statement that quotes the line of `text` that it is about.
+fn quoting(path: &str, text: &str, line: usize, reason: &str) -> Value {
+    let code = text.lines().nth(line - 1).expect("the line");
+    json!({"path": path, "line": line, "reason": reason, "code": code})
 }
 
 /// The rows of `rule` with their lines, whoever wrote them.
@@ -88,7 +95,7 @@ async fn forty_shelves_sorted_in_the_code_are_no_finding() {
         ]})
     };
     let reason = "The shop has forty shelves, so the table doesn't grow.";
-    let said = json!([correct(path, shelves, reason)]);
+    let said = json!([quoting(path, text, shelves, reason)]);
     let r = inspect_sample(&file, vec![], vec![], answer(said)).await;
     assert!(
         rows_of(&r, FILTER).iter().all(|f| f.line != shelves),
@@ -127,8 +134,8 @@ async fn a_table_that_grows_stays_beside_the_forty_shelves() {
             "correct_here": said}])
     };
     let said = json!([
-        correct(path, shelves, "The shop has forty shelves."),
-        correct(path, sales, "A maker has few sales.")
+        quoting(path, text, shelves, "The shop has forty shelves."),
+        quoting(path, text, sales, "A maker has few sales.")
     ]);
     let line = text.lines().nth(sales - 1).unwrap().trim();
     let r = inspect_sample(
@@ -143,7 +150,7 @@ async fn a_table_that_grows_stays_beside_the_forty_shelves() {
     assert_eq!(rows[0].severity, "medium");
 
     // Listed only, with no word on the sales: held at the highest severity.
-    let shelves_only = json!([correct(path, shelves, "The shop has forty shelves.")]);
+    let shelves_only = json!([quoting(path, text, shelves, "The shop has forty shelves.")]);
     let answer = json!({"rule": FILTER, "answer": "clean", "places": [at(path, 1)],
         "options": options(shelves_only)});
     let r = inspect_sample(&file, vec![], vec![], answer).await;
@@ -172,8 +179,13 @@ async fn four_rooms_and_an_export_in_batches_are_no_finding() {
         ]})
     };
     let both = json!([
-        correct(path, rooms, "The house has four rooms."),
-        correct(path, export, "The rows come in batches through a cursor.")
+        quoting(path, text, rooms, "The house has four rooms."),
+        quoting(
+            path,
+            text,
+            export,
+            "The rows come in batches through a cursor."
+        )
     ]);
     let r = inspect_sample(&file, vec![], vec![], answer(both)).await;
     let rows = rows_of(&r, FILTER);
@@ -183,7 +195,7 @@ async fn four_rooms_and_an_export_in_batches_are_no_finding() {
     );
     assert!(r.0.iter().all(|f| !is_held_row(f)), "{:?}", r.0);
 
-    let one = json!([correct(path, rooms, "The house has four rooms.")]);
+    let one = json!([quoting(path, text, rooms, "The house has four rooms.")]);
     let r = inspect_sample(&file, vec![], vec![], answer(one)).await;
     let rows = rows_of(&r, FILTER);
     assert!(
@@ -237,11 +249,24 @@ async fn inspect(
     said: Value,
     problems: &[(usize, &str)],
 ) -> FinderResult {
+    let written: Vec<_> = problems.iter().map(|(l, s)| (*l, *l, *s)).collect();
+    inspect_counted(corpus, ways, ways[2].len(), said, &written).await
+}
+
+/// [`inspect`], with the number that the agent gives for the wrong way, and for each problem the line that
+/// it writes and the line that it quotes.
+async fn inspect_counted(
+    corpus: &RuleSet,
+    ways: [&[usize]; 3],
+    count: usize,
+    said: Value,
+    problems: &[(usize, usize, &str)],
+) -> FinderResult {
     let places = |lines: &[usize]| lines.iter().map(|l| at(FILE, *l)).collect::<Vec<_>>();
     let options = json!([
         {"id": "right", "count": ways[0].len(), "places": places(ways[0])},
         {"id": "exception", "count": ways[1].len(), "places": places(ways[1])},
-        {"id": "wrong", "count": ways[2].len(), "places": places(ways[2]), "correct_here": said}
+        {"id": "wrong", "count": count, "places": places(ways[2]), "correct_here": said}
     ]);
     let files = [(FILE.to_string(), rust_file(40))];
     let text = |line: usize| files[0].1.lines().nth(line - 1).unwrap().to_string();
@@ -255,10 +280,10 @@ async fn inspect(
     let script = full_script(
         &[(FILE, 40)],
         numbered()
-            .map(|(n, (line, severity))| problem(n, FILE, *line, severity, &text(*line)))
+            .map(|(n, (line, quoted, severity))| problem(n, FILE, *line, severity, &text(*quoted)))
             .collect(),
         numbered()
-            .map(|(n, (_, severity))| json!({"n": n, "rule": RULE, "severity": severity}))
+            .map(|(n, (_, _, severity))| json!({"n": n, "rule": RULE, "severity": severity}))
             .collect(),
         vec![answer],
     );
@@ -286,8 +311,8 @@ async fn a_statement_that_does_not_hold_up_changes_nothing() {
     let without = inspect(&corpus, ways, Value::Null, &[]).await;
     assert_eq!(held_lines(&without), vec![10, 99], "{:?}", without.0);
     for said in [
-        json!([{"path": FILE, "line": 10}]),
-        json!([{"path": FILE, "line": 10, "reason": "  "}]),
+        json!([{"path": FILE, "line": 10, "way": "exception"}]),
+        json!([{"path": FILE, "line": 10, "reason": "  ", "way": "exception"}]),
         json!([{"reason": "Small."}]),
         // Nobody listed line 11, and the file has no line 99.
         json!([correct(FILE, 11, "Small.")]),
@@ -300,6 +325,56 @@ async fn a_statement_that_does_not_hold_up_changes_nothing() {
     }
     let r = inspect(&corpus, ways, json!([correct(FILE, 10, "Small.")]), &[]).await;
     assert_eq!(held_lines(&r), vec![99], "{:?}", r.0);
+}
+
+/// The reason is the agent's word. What takes a place away is a proof that the engine finds: code that
+/// stands there, or an accepted way of the rule.
+#[tokio::test]
+async fn a_statement_needs_a_proof_that_can_be_checked() {
+    let corpus = made_up(false, WRONG);
+    let ways: [&[usize]; 3] = [&[1, 2, 3], &[], &[10, 20]];
+    let text = rust_file(40);
+    let line = |n: usize| text.lines().nth(n - 1).unwrap();
+    let said = |proof: &Value| {
+        let mut one = json!({"path": FILE, "line": 10, "reason": "Only forty shelves."});
+        let given = proof.as_object().unwrap().clone();
+        one.as_object_mut().unwrap().extend(given);
+        json!([one])
+    };
+    for proof in [
+        json!({"code": line(10)}),
+        json!({"way": "exception"}),
+        json!({"way": "Right", "code": line(10)}),
+    ] {
+        let r = inspect(&corpus, ways, said(&proof), &[]).await;
+        assert_eq!(held_lines(&r), vec![20], "{proof}");
+        let notes = &r.5.not_a_problem_notes;
+        let note = notes.iter().find(|n| n.contains("Only forty shelves."));
+        assert!(!note.expect("a note").contains("still listed"), "{proof}");
+    }
+    let without = inspect(&corpus, ways, Value::Null, &[]).await;
+    for proof in [
+        json!({}),
+        json!({"code": "", "way": " "}),
+        json!({"code": 10, "way": ["exception"]}),
+        // Code that stands nowhere, far away or is too short to show anything.
+        json!({"code": "const SHELVES: usize = 40;"}),
+        json!({"code": line(30)}),
+        json!({"code": "run(10)"}),
+        // The wrong way itself, and one that the rule doesn't have.
+        json!({"way": "wrong"}),
+        json!({"way": "small-lists"}),
+        // One proof holds and the other one doesn't.
+        json!({"way": "exception", "code": line(30)}),
+        json!({"way": "wrong", "code": line(10)}),
+    ] {
+        let r = inspect(&corpus, ways, said(&proof), &[]).await;
+        assert_eq!(r.0, without.0, "{proof}");
+        assert_eq!(r.5.conventions, without.5.conventions, "{proof}");
+        let notes = &r.5.not_a_problem_notes;
+        let note = notes.iter().find(|n| n.contains("Only forty shelves."));
+        assert!(note.expect("a note").contains("still listed"), "{proof}");
+    }
 }
 
 /// Every listed place stays under a rule about a danger, also when the agent calls it correct.
@@ -346,6 +421,39 @@ async fn every_security_rule_of_the_library_keeps_its_places() {
         assert!(keeps(library.get_by_id(id).expect(id)), "{id}");
     }
     assert!(!keeps(library.get_by_id(FILTER).expect(FILTER)));
+
+    // Where a fault does great harm, a person looks at each place.
+    for id in super::super::correct_here::GREAT_HARM {
+        let rule = library.get_by_id(id);
+        let rule = rule.unwrap_or_else(|| panic!("{id} is not in the library"));
+        assert!(keeps(rule), "{id}");
+        let is_known = with_a_wrong_way.iter().any(|r| r.id_str() == *id);
+        assert!(is_known, "{id} has no way that is always wrong");
+    }
+    let is_at_least_high =
+        |r: &camerata_rules::Rule| matches!(r.min_severity.as_deref(), Some("high" | "critical"));
+    let always_high = with_a_wrong_way.iter().filter(|r| is_at_least_high(r));
+    let mut names = Vec::new();
+    for r in always_high {
+        assert!(keeps(r), "{}", r.id_str());
+        names.push(r.id_str());
+    }
+    assert!(names.contains(&"SQL-FK-CASCADE-FINANCIAL-1"), "{names:?}");
+}
+
+/// The same for a made-up rule, so the lowest severity counts by itself.
+#[tokio::test]
+async fn a_rule_whose_lowest_severity_is_high_keeps_its_places() {
+    let ways: [&[usize]; 3] = [&[1, 2, 3], &[], &[10]];
+    let said = json!([correct(FILE, 10, "Nobody deletes a user.")]);
+    for (lowest, stays) in [("high", true), ("medium", false)] {
+        let mut corpus = RuleSet::default();
+        let mut rule = made_up(false, WRONG).get_by_id(RULE).unwrap().clone();
+        rule.min_severity = Some(lowest.to_string());
+        corpus.push(rule);
+        let r = inspect(&corpus, ways, said.clone(), &[]).await;
+        assert_eq!(!held_lines(&r).is_empty(), stays, "{lowest}: {:?}", r.0);
+    }
 }
 
 /// A problem at a place that no way lists is about the only other way in use. When that is the wrong
@@ -407,13 +515,244 @@ async fn a_statement_makes_no_other_way_the_convention() {
     assert!(held_lines(&r).is_empty(), "{:?}", r.0);
 }
 
+/// The agent lists two places under the wrong way, counts one and calls one of them correct. The other one
+/// is still a fault, and nobody said anything about it.
+#[tokio::test]
+async fn a_count_that_is_too_low_loses_no_listed_place() {
+    let corpus = made_up(false, WRONG);
+    let ways: [&[usize]; 3] = [&[], &[], &[10, 20]];
+    let said = || json!([correct(FILE, 10, "Small.")]);
+    let without = inspect_counted(&corpus, ways, 1, Value::Null, &[]).await;
+    assert_eq!(rows_of(&without, RULE).len(), 1, "{:?}", without.0);
+    let r = inspect_counted(&corpus, ways, 1, said(), &[]).await;
+    let rows = rows_of(&r, RULE);
+    assert_eq!(rows.len(), 1, "{:?}", r.0);
+    let row = rows[0];
+    assert_eq!((row.severity.as_str(), is_held_row(row)), ("high", true));
+    let tells_of_it = row.line == 20 || row.detail.contains("src/a.rs:20");
+    assert!(tells_of_it, "{row:?}");
+
+    // Beside the right way the row goes to the place itself, and the right way stays what the app does.
+    let ways: [&[usize]; 3] = [&[1, 2], &[3], &[10, 20]];
+    let without = inspect_counted(&corpus, ways, 1, Value::Null, &[]).await;
+    let r = inspect_counted(&corpus, ways, 1, said(), &[]).await;
+    assert_eq!(held_lines(&without), vec![10, 20], "{:?}", without.0);
+    assert_eq!(held_lines(&r), vec![20], "{:?}", r.0);
+    assert_eq!(
+        r.5.conventions[0].observed_option_id,
+        without.5.conventions[0].observed_option_id
+    );
+
+    // While a problem is cited to the rule, too: the way is still in use at line 20.
+    let ways: [&[usize]; 3] = [&[1], &[2], &[10, 20]];
+    let r = inspect_counted(&corpus, ways, 1, said(), &[(30, 30, "high")]).await;
+    let row = r.0.iter().find(|f| f.line == 30).expect("the problem");
+    let without = inspect_counted(&corpus, ways, 1, Value::Null, &[(30, 30, "high")]).await;
+    let same = without
+        .0
+        .iter()
+        .find(|f| f.line == 30)
+        .expect("the problem");
+    let is_deviation = |f: &Finding| matches!(f.kind, Some(FindingKind::Deviation(_)));
+    assert_eq!(
+        (is_deviation(row), &row.severity),
+        (is_deviation(same), &same.severity)
+    );
+    assert_eq!(held_lines(&without), vec![10, 20], "{:?}", without.0);
+    assert_eq!(held_lines(&r), vec![20], "{:?}", r.0);
+
+    // A count of nothing stays one: a statement about one place says nothing of another.
+    let ways: [&[usize]; 3] = [&[1, 2], &[], &[10, 20]];
+    let without = inspect_counted(&corpus, ways, 0, Value::Null, &[]).await;
+    let r = inspect_counted(&corpus, ways, 0, said(), &[]).await;
+    let others = |r: &FinderResult| {
+        let rows = r.0.iter().filter(|f| f.line != 10);
+        rows.cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(others(&r), others(&without));
+}
+
+/// The agent quotes the code of line 12 and writes line 10. The quote decides where a problem stands, so
+/// the problem covers line 12 and stays a high fault.
+#[tokio::test]
+async fn a_problem_whose_line_is_a_little_off_covers_the_place_that_it_quotes() {
+    let corpus = made_up(false, WRONG);
+    let ways: [&[usize]; 3] = [&[1, 2, 3], &[4], &[12, 20]];
+    let said = json!([correct(FILE, 12, "Small.")]);
+    for written in [10, 12] {
+        let problems = [(written, 12, "high")];
+        let without = inspect_counted(&corpus, ways, 2, Value::Null, &problems).await;
+        let r = inspect_counted(&corpus, ways, 2, said.clone(), &problems).await;
+        assert_eq!(r.0, without.0, "written {written}");
+        let row = r.0.iter().find(|f| f.line == 12).expect("the problem");
+        assert_eq!(row.kind, Some(FindingKind::Defect));
+        let severity = crate::severity_bounds::bounded_severity(row, Some(&corpus));
+        assert_eq!(severity, "high");
+    }
+    // The line that was written counts, too: the quote stands at line 12 and the statement is about line 10.
+    let ways: [&[usize]; 3] = [&[1, 2, 3], &[4], &[10, 20]];
+    let said = json!([correct(FILE, 10, "Small.")]);
+    let problems = [(10, 12, "high")];
+    let without = inspect_counted(&corpus, ways, 2, Value::Null, &problems).await;
+    let r = inspect_counted(&corpus, ways, 2, said, &problems).await;
+    assert_eq!(r.0, without.0);
+}
+
+/// A further place of a problem is covered like its first one.
+#[tokio::test]
+async fn a_further_place_of_a_problem_outweighs_the_statement() {
+    let corpus = made_up(false, WRONG);
+    let files = [(FILE.to_string(), rust_file(40))];
+    let text = |line: usize| files[0].1.lines().nth(line - 1).unwrap().to_string();
+    let rows = |said: Value| {
+        let mut one = problem(1, FILE, 10, "high", &text(10));
+        one["places"] = json!([at(FILE, 20)]);
+        let options = json!([
+            {"id": "right", "count": 3, "places": [at(FILE, 1), at(FILE, 2), at(FILE, 3)]},
+            {"id": "exception", "count": 1, "places": [at(FILE, 4)]},
+            {"id": "wrong", "count": 3, "places": [at(FILE, 10), at(FILE, 20), at(FILE, 30)],
+                "correct_here": said}
+        ]);
+        full_script(
+            &[(FILE, 40)],
+            vec![one],
+            vec![json!({"n": 1, "rule": RULE, "severity": "high"})],
+            vec![json!({"rule": RULE, "answer": "problems", "problems": [1], "options": options})],
+        )
+    };
+    let rules = [AuditRule::new(RULE, "Do it the right way.")];
+    let mut found = Vec::new();
+    for said in [Value::Null, json!([correct(FILE, 20, "Small.")])] {
+        let agent = ScriptedAgent::new(rows(said));
+        found.push(run_with(&agent, &files, &rules, &corpus, &super::options()).await);
+    }
+    assert_eq!(found[1].0, found[0].0);
+    let row = found[1].0.iter().find(|f| f.line == 20).expect("the place");
+    assert_eq!(row.kind, Some(FindingKind::Defect));
+    let notes = &found[1].5.not_a_problem_notes;
+    assert!(
+        notes.iter().any(|n| n.contains("still listed")),
+        "{notes:?}"
+    );
+}
+
+/// The statement belongs to a way that is always wrong. Under an accepted way it changes nothing, also not
+/// the number of places that follow it.
+#[tokio::test]
+async fn a_statement_under_an_accepted_way_changes_nothing() {
+    let corpus = made_up(false, WRONG);
+    let run = |said: Value| {
+        let options = json!([
+            {"id": "right", "count": 2, "places": [at(FILE, 1), at(FILE, 2)]},
+            {"id": "exception", "count": 2, "places": [at(FILE, 3), at(FILE, 4)], "correct_here": said},
+            {"id": "wrong", "count": 1, "places": [at(FILE, 10)]}
+        ]);
+        full_script(
+            &[(FILE, 40)],
+            vec![],
+            vec![],
+            vec![
+                json!({"rule": RULE, "answer": "clean", "places": [at(FILE, 1)],
+                "options": options}),
+            ],
+        )
+    };
+    let files = [(FILE.to_string(), rust_file(40))];
+    let rules = [AuditRule::new(RULE, "Do it the right way.")];
+    let mut found = Vec::new();
+    for said in [Value::Null, json!([correct(FILE, 3, "Small.")])] {
+        let agent = ScriptedAgent::new(run(said));
+        found.push(run_with(&agent, &files, &rules, &corpus, &super::options()).await);
+    }
+    assert_eq!(found[1].0, found[0].0);
+    assert_eq!(found[1].5.conventions, found[0].5.conventions);
+}
+
+/// The step between the parts reports the place that one part calls correct.
+#[tokio::test]
+async fn a_problem_of_the_joints_pass_outweighs_the_statement() {
+    let corpus = made_up(false, WRONG);
+    let line = |path: &str, n: usize| {
+        let files = repo_files();
+        let file = files.iter().find(|f| f.0 == path).expect("a file");
+        file.1.lines().nth(n - 1).unwrap().to_string()
+    };
+    let part = |path: &str, lines: usize, options: Value| {
+        let answer = json!({"rule": RULE, "answer": "clean", "places": [at(path, 1)],
+            "options": options});
+        ScriptedAgent::new(full_script(&[(path, lines)], vec![], vec![], vec![answer]))
+    };
+    let mut found = Vec::new();
+    for said in [Value::Null, json!([correct("src/a.rs", 5, "Small.")])] {
+        let of_a = json!([
+            {"id": "right", "count": 1, "places": [at("src/a.rs", 1)]},
+            {"id": "exception", "count": 1, "places": [at("src/a.rs", 2)]},
+            {"id": "wrong", "count": 2, "places": [at("src/a.rs", 4), at("src/a.rs", 5)],
+                "correct_here": said}
+        ]);
+        let mut seen = problem(1, "src/a.rs", 5, "high", &line("src/a.rs", 5));
+        seen["label"] = json!(RULE);
+        let agent = ByPiece::new(vec![
+            ("src/a.rs", part("src/a.rs", 6, of_a)),
+            ("src/b.rs", part("src/b.rs", 4, json!([]))),
+            (
+                "joints",
+                ScriptedAgent::new(vec![out("problems-1.json", &json!([seen]))]),
+            ),
+        ]);
+        let mut options = super::options();
+        options.force_pieces = Some(2);
+        let rules = [AuditRule::new(RULE, "Do it the right way.")];
+        found.push(run_with(&agent, &repo_files(), &rules, &corpus, &options).await);
+    }
+    assert_eq!(found[1].0, found[0].0);
+    let row = found[1]
+        .0
+        .iter()
+        .find(|f| f.line == 5)
+        .expect("the problem");
+    assert_eq!(row.kind, Some(FindingKind::Defect));
+    let notes = &found[1].5.not_a_problem_notes;
+    assert!(
+        notes.iter().any(|n| n.contains("still listed")),
+        "{notes:?}"
+    );
+}
+
+/// An answer that says nothing of the ways doesn't count for them, so a statement in it doesn't either.
+#[tokio::test]
+async fn a_statement_in_an_answer_that_does_not_count_changes_nothing() {
+    let corpus = made_up(false, WRONG);
+    let files = [(FILE.to_string(), rust_file(40))];
+    let rules = [AuditRule::new(RULE, "Do it the right way.")];
+    let mut found = Vec::new();
+    for said in [
+        Value::Null,
+        json!([correct(FILE, 10, "Only forty shelves.")]),
+    ] {
+        let answer = json!({"rule": RULE, "answer": "not_a_problem_here", "place": at(FILE, 1),
+            "places": [at(FILE, 1)], "reason": "The list is short.",
+            "options": [{"id": "wrong", "count": 1, "places": [at(FILE, 10)], "correct_here": said}]});
+        let agent = ScriptedAgent::new(full_script(&[(FILE, 40)], vec![], vec![], vec![answer]));
+        found.push(run_with(&agent, &files, &rules, &corpus, &super::options()).await);
+    }
+    assert_eq!(found[1].0, found[0].0);
+    assert_eq!(found[1].5.conventions, found[0].5.conventions);
+    let notes = &found[1].5.not_a_problem_notes;
+    assert_eq!(notes, &found[0].5.not_a_problem_notes);
+    assert!(
+        notes.iter().any(|n| n.contains("The list is short.")),
+        "{notes:?}"
+    );
+}
+
 /// The counter-check over many answers: beside the places that the agent calls correct nothing goes,
 /// changes its rule or becomes less severe.
 #[tokio::test]
 async fn only_the_places_that_are_called_correct_go() {
     let corpus = made_up(false, WRONG);
     let mut gone = 0;
-    for seed in 0usize..240 {
+    for seed in 0usize..360 {
         let mut n = seed.wrapping_mul(2_654_435_761) % 1_000_003;
         let mut next = |of: usize| {
             n = (n * 48_271 + 11) % 2_147_483_647;
@@ -426,19 +765,27 @@ async fn only_the_places_that_are_called_correct_go() {
             }
         }
         let called_correct: Vec<usize> = ways[2].iter().copied().filter(|_| next(2) == 0).collect();
-        let mut problems: Vec<(usize, &str)> = Vec::new();
+        // The agent can write a line that is off by a few, and quotes the right one.
+        let mut problems: Vec<(usize, usize, &str)> = Vec::new();
         for line in [3, 7, 20] {
             if next(3) == 0 {
-                problems.push((line, ["low", "medium", "high"][next(3)]));
+                let off = [0, 0, 2][next(3)];
+                problems.push((line - off, line, ["low", "medium", "high"][next(3)]));
             }
         }
+        // It can also count one place too few or two too many.
+        let count = match next(4) {
+            0 if ways[2].len() > 1 => ways[2].len() - 1,
+            1 if !ways[2].is_empty() => ways[2].len() + 2,
+            _ => ways[2].len(),
+        };
         let said: Vec<Value> = called_correct
             .iter()
             .map(|l| correct(FILE, *l, "Small."))
             .collect();
         let ways: [&[usize]; 3] = [&ways[0], &ways[1], &ways[2]];
-        let before = inspect(&corpus, ways, Value::Null, &problems).await;
-        let after = inspect(&corpus, ways, json!(said), &problems).await;
+        let before = inspect_counted(&corpus, ways, count, Value::Null, &problems).await;
+        let after = inspect_counted(&corpus, ways, count, json!(said), &problems).await;
         let rank = |f: &Finding| {
             crate::rated_text::SEVERITIES
                 .iter()
@@ -472,7 +819,7 @@ async fn only_the_places_that_are_called_correct_go() {
                 continue;
             }
             assert!(
-                called_correct.contains(&b.line) && !problems.iter().any(|p| p.0 == b.line),
+                called_correct.contains(&b.line) && !problems.iter().any(|p| p.1 == b.line),
                 "{seed}: {b:?} is gone: {:?}",
                 after.0
             );

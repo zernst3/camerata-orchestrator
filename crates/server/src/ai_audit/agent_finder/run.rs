@@ -1684,6 +1684,7 @@ pub async fn find_repo(
     correct_here::take_out_correct_places(
         &mut reports,
         (&joints_findings, &joints_problems),
+        &model_files,
         corpus,
     );
     let answered: Vec<usize> = reports
