@@ -33,18 +33,18 @@ this page and from the branches. Don't wait for a message. This page is updated 
 | Chat per row 2, then 3 | `claude/intelligent-rubin-qfbe0m` | the same | 1 was CHANGES |
 | Next rules drafts 4 | `claude/next-rules-drafts` | the same, `next-rules-drafts-4.md` | being written |
 | Text per place 2, then 3 | `claude/jolly-hopper-y4638s` | "Review: more accurate findings", `claude/reviews-1229` | 1 was CHANGES |
-| Always wrong way | `claude/always-wrong-way` | the same, `always-wrong-way-1.md` | being built |
+| Always wrong way | `claude/always-wrong-way` | the same, `always-wrong-way-1.md` | **ready** at `34d476305` |
 | Cost words | `claude/cost-words` | the same, `cost-words-1.md` | after Chat per row 2 |
 | Depends on a check 1c | `claude/depends-on-a-check-build` | "Review: navigation screens", `claude/nav-screens-review` | 1b was CHANGES. Comes first |
 | Navigation settings overlay 2 | `claude/nav-screens` at `dcead2839` | the same, `nav-screens-5.md` | ready |
 | Navigation walls of text | `claude/nav-screens` at `42f7da958` | the same, `nav-walls-of-text-1.md` | ready |
 | Depends on a check 2, Look up in the code | `claude/depends-on-a-check-build` | the same | being built |
-| Group confirm 2 | `claude/eager-thompson-gbkcu7` at `aff4d6b4c` | "Reviewer B", `claude/gallant-carson-2mztaa` | in review |
-| Group severity 2 | `claude/eager-thompson-gbkcu7` | the same, `group-severity-1.md` | being changed |
+| Group confirm 2 | `claude/eager-thompson-gbkcu7` at `aff4d6b4c` | "Reviewer B", `claude/gallant-carson-2mztaa` | approved, in the next batch |
+| Group severity 2 | `claude/eager-thompson-gbkcu7` | "Reviewer B", `claude/gallant-carson-2mztaa`, `group-severity-1.md` | being changed |
 | Rescan follow-up | `claude/rescan-follow-up` or `claude/funny-dirac-o9o5ox` | "Reviewer C", `claude/friendly-ramanujan-6orphw` | being built |
 | Missing tests client_server, Missing tests comparisons | `claude/missing-tests-comparisons` | the same, `missing-tests-comparisons-1.md` | started today |
 | Missing tests recent | `claude/missing-tests-recent` | the same, `missing-tests-recent-1.md` | started today |
-| Landing train 1229 b | `integrate/landing-train-1229` at `436a2a49b` | "Review: three comparisons", `claude/review-three-comparisons` | asked |
+| Landing train 1229 b | `integrate/landing-train-1229` at `436a2a49b` | "Review: three comparisons", `claude/review-three-comparisons` | approved, lands when green |
 | Next batch | `claude/next-batch-1229` | the same, `next-batch-1229.md` | ready |
 
 **The comparison checks** (AI tools, messages, settings, app against database) have their own page with their own
