@@ -1026,38 +1026,88 @@ fn clamp_to(f: &mut Finding, target: &str, rationale: &str) {
     f.calibration_rationale = Some(rationale.to_string());
 }
 
-/// What a rule that the customer wrote says about the severity of `f`, for the limit on redirects:
-/// the severities its text names, most serious first, as places in
-/// [`crate::rated_text::SEVERITIES`]. Empty for a rule of the library, for a rule whose text names
-/// none and for an id with no rule behind it.
-fn severities_of_the_customers_rule(f: &Finding, rules: &[(String, String)]) -> Vec<usize> {
+/// The text of the rule that the customer wrote and that `f` counts under, in small letters and with one
+/// space between the words. `None` for a rule of the library and for an id with no rule behind it.
+fn text_of_the_customers_rule(f: &Finding, rules: &[(String, String)]) -> Option<String> {
     if camerata_rules::rule_names::library().has_rule(&f.rule_id) {
-        return Vec::new();
+        return None;
     }
-    let Some((_, text)) = rules
+    let (_, text) = rules
         .iter()
-        .find(|(id, _)| id.trim().eq_ignore_ascii_case(f.rule_id.trim()))
-    else {
-        return Vec::new();
-    };
+        .find(|(id, _)| id.trim().eq_ignore_ascii_case(f.rule_id.trim()))?;
     // People write their own rules, so a severity may start with a capital letter.
     let words: Vec<String> = text
         .split_whitespace()
         .map(str::to_ascii_lowercase)
         .collect();
-    let text = words.join(" ");
-    let finding = calibration_floor_scan_text(f);
+    Some(words.join(" "))
+}
+
+/// The severities that the text of a customer's rule names for a redirect, most serious first, as places
+/// in [`crate::rated_text::SEVERITIES`]. `finding` is the text of the finding.
+fn severities_of_the_customers_rule(rule: &str, finding: &str) -> Vec<usize> {
     (0..crate::rated_text::SEVERITIES.len())
         .filter(|i| match crate::rated_text::SEVERITIES[*i] {
             // The only one that lets a finding end below the redirect's own severity.
             "low" => {
-                rates_with_low(&text)
+                rates_with(rule, "low")
                     && !finding.contains(" code")
-                    && !speaks_for_more_than_a_redirect(&finding)
+                    && !speaks_for_more_than_a_redirect(finding)
             }
-            severity => crate::rated_text::names(&text, severity),
+            severity => crate::rated_text::names(rule, severity),
         })
         .collect()
+}
+
+fn leaks_a_secret(text: &str) -> bool {
+    asserted_words::names_a_secret(text) || mentions_redirect_chained_to_credential_capture(text)
+}
+
+fn runs_as_script(text: &str) -> bool {
+    ["javascript", "scripting", "xss"]
+        .iter()
+        .any(|w| text.contains(w))
+        || contains_phrase_as_word(text, "script")
+}
+
+/// What a redirect can do beside sending a visitor on. What a customer's rule says about redirects in
+/// general never makes one of these milder.
+const HARMS_OF_A_REDIRECT: [fn(&str) -> bool; 3] = [
+    leaks_a_secret,
+    runs_as_script,
+    asserted_words::takes_over_an_account,
+];
+
+/// The severities that the text of a customer's rule names for just the harm that `finding` describes ("a
+/// redirect that leaks a token is medium"), most serious first. `None` when the finding describes no such
+/// harm or when the text leaves out one of them.
+fn severities_for_the_same_harm(rule: &str, finding: &str) -> Option<Vec<usize>> {
+    // "A redirect is low unless it leaks a token" rates the redirect without the harm.
+    const OTHERWISE: [&str; 5] = ["unless", "except", "other", "else", "otherwise"];
+    let mut parts = vec![rule];
+    for end in [". ", "; ", ", ", " and ", " but ", " while "] {
+        parts = parts.iter().flat_map(|p| p.split(end)).collect();
+    }
+    parts.retain(|p| {
+        !asserted_words::words(p).any(|w| asserted_words::denies(w) || OTHERWISE.contains(&w))
+    });
+    if names_an_effect_worse_than_a_redirect(finding) && !runs_as_script(finding) {
+        return None;
+    }
+    let mut named = Vec::new();
+    for names_it in HARMS_OF_A_REDIRECT.iter().filter(|h| h(finding)) {
+        let before = named.len();
+        named.extend((0..crate::rated_text::SEVERITIES.len()).filter(|i| {
+            parts
+                .iter()
+                .any(|p| names_it(p) && rates_with(p, crate::rated_text::SEVERITIES[*i]))
+        }));
+        if named.len() == before {
+            return None;
+        }
+    }
+    named.sort_unstable();
+    (!named.is_empty()).then_some(named)
 }
 
 /// Words that speak for more than a plain redirect, beside those for a secret: the target runs as
@@ -1098,10 +1148,10 @@ fn speaks_for_more_than_a_redirect(text: &str) -> bool {
             .any(|p| contains_phrase_as_word(text, p))
 }
 
-/// Whether `text` rates something low ("a redirect is low", "low: help pages", "low severity") and
-/// doesn't merely use the word ("keep the number low", "low-traffic pages", "it is low effort"). The
+/// Whether `text` rates something with `severity` ("a redirect is low", "low: help pages", "low severity")
+/// and doesn't merely use the word ("keep the number low", "low-traffic pages", "it is low effort"). The
 /// words of `text` are in small letters and stand one space apart.
-fn rates_with_low(text: &str) -> bool {
+fn rates_with(text: &str, severity: &str) -> bool {
     const RATES: [&str; 11] = [
         "is", "are", "be", "stays", "stay", "remains", "rated", "as", "and", "or", "but",
     ];
@@ -1126,11 +1176,11 @@ fn rates_with_low(text: &str) -> bool {
         .iter()
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-'))
         .collect();
-    (0..words.len()).filter(|i| bare[*i] == "low").any(|i| {
+    (0..words.len()).filter(|i| bare[*i] == severity).any(|i| {
         let before = if i == 0 { "" } else { bare[i - 1] };
         let after = bare.get(i + 1).copied().unwrap_or_default();
         // The sentence or its part ends here, or goes on with the case that is meant.
-        let ends = !words[i].ends_with("low") || after.is_empty() || GOES_ON.contains(&after);
+        let ends = !words[i].ends_with(severity) || after.is_empty() || GOES_ON.contains(&after);
         words[i].ends_with(':')
             || before == "severity"
             || after == "severity"
@@ -1288,6 +1338,41 @@ pub(super) fn apply_severity_ceiling_rule_inner(
     } else {
         "medium"
     };
+    let own_rule = text_of_the_customers_rule(&f, rules);
+    // A rule that the customer wrote for just this harm rates it, up and down.
+    if mentions_open_redirect(&text) && !floor_earned_critical {
+        if let Some(named) = own_rule
+            .as_deref()
+            .and_then(|rule| severities_for_the_same_harm(rule, &text))
+        {
+            let ranks = named
+                .iter()
+                .map(|i| severity_rank(crate::rated_text::SEVERITIES[*i]));
+            let rank = severity_rank(&f.severity);
+            let nearest = if ranks.clone().all(|r| r < rank) {
+                named.first()
+            } else if ranks.clone().all(|r| r > rank) {
+                named.last()
+            } else {
+                None
+            };
+            if let Some(i) = nearest {
+                clamp_to(
+                    &mut f,
+                    crate::rated_text::SEVERITIES[*i],
+                    "Severity ceiling: the text of the project's own rule rates this harm of a \
+                     redirect.",
+                );
+            }
+            return f;
+        }
+    }
+    // What it says about redirects in general takes nothing from a high rating of such a harm.
+    let is_a_harm = HARMS_OF_A_REDIRECT.iter().any(|h| h(&text));
+    if own_rule.is_some() && is_a_harm && mentions_open_redirect(&text) && f.severity == "high" {
+        return f;
+    }
+
     let hides_a_worse_effect = severity_rank(&f.severity) > severity_rank(redirect_target)
         && mentions_worse_effect_than_a_redirect(&text);
     if mentions_open_redirect(&text)
@@ -1298,9 +1383,13 @@ pub(super) fn apply_severity_ceiling_rule_inner(
         // A rule that the customer wrote rates its fault too. A severity that its text names stays,
         // and the limit is never below the highest one it names. A text without a severity changes
         // nothing.
-        // Such a text can't make a redirect milder that hands a credential over.
-        let mut named = severities_of_the_customers_rule(&f, rules);
-        if redirect_target == "high" {
+        // Such a text can't make a redirect milder that hands a secret over, runs script or takes over
+        // an account.
+        let mut named = own_rule
+            .as_deref()
+            .map(|rule| severities_of_the_customers_rule(rule, &text))
+            .unwrap_or_default();
+        if redirect_target == "high" || is_a_harm {
             named.retain(|i| {
                 severity_rank(crate::rated_text::SEVERITIES[*i]) >= severity_rank(redirect_target)
             });

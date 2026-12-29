@@ -1113,6 +1113,70 @@ fn severity_ceiling_lets_a_customers_low_hold_only_for_a_plain_redirect() {
     assert!(low.is_empty(), "these stayed low: {low:#?}");
 }
 
+/// What a customer's rule says about redirects in general, at any severity, never makes a leaked secret,
+/// a script target or a taken over account milder. What it says about just that harm holds.
+#[test]
+fn severity_ceiling_customers_rating_never_covers_a_harm_it_does_not_name() {
+    let id = "CUSTOM-exact-targets";
+    let rated = |severity: &str, more: &str, rule: &str| {
+        let f = finding_with_detail(id, severity, &format!("{OPEN_REDIRECT_TEXT} {more}"));
+        apply_severity_ceiling_rules_with(vec![f], &[(id.to_string(), rule.to_string())])
+            .remove(0)
+            .severity
+    };
+    let secret = "It leaks the session token to the target.";
+    let script = "A `javascript:` address passes too and runs in the page.";
+    let account = "A stranger takes over the account of the visitor.";
+    let ticket = "The login ticket stands in the address.";
+    for harm in [secret, script, account, ticket] {
+        for rule in [
+            "A redirect is info.",
+            "A redirect is low.",
+            "A redirect is medium.",
+            "A redirect is medium, also when it takes long.",
+            // The harm is named and not rated with this severity.
+            "A redirect is medium unless it leaks a token, runs script or takes over the account.",
+            "A redirect is medium. Look for tokens, script and ways to take over the account.",
+            "A redirect that leaks no token is low.",
+        ] {
+            assert_eq!(rated("high", harm, rule), "high", "{harm} {rule}");
+        }
+    }
+    for (harm, rule) in [
+        (secret, "A redirect that leaks a token is SEVERITY."),
+        (
+            script,
+            "A redirect is high, and one that runs script is SEVERITY.",
+        ),
+        (
+            account,
+            "A redirect that takes over the account is SEVERITY.",
+        ),
+        (
+            secret,
+            "A redirect is low. SEVERITY severity: a token goes along.",
+        ),
+    ] {
+        for named in ["critical", "high", "medium", "low"] {
+            let rule = rule.replace("SEVERITY", named);
+            for given in ["critical", "high", "medium", "low"] {
+                assert_eq!(rated(given, harm, &rule), named, "{given}: {harm} {rule}");
+            }
+        }
+    }
+    // With two harms the text has to rate both.
+    let both = format!("{secret} {script}");
+    let one = "A redirect that leaks a token is medium.";
+    assert_eq!(rated("high", &both, one), "high");
+    let two = "A redirect that leaks a token is medium, one that runs script is high.";
+    assert_eq!(rated("critical", &both, two), "high");
+    // A plain redirect follows the text as before.
+    for named in ["medium", "low"] {
+        let rule = format!("A redirect is {named}.");
+        assert_eq!(rated(named, "It is used after the sign-in.", &rule), named);
+    }
+}
+
 /// The severity check hands the rules of the inspection on to the ceiling.
 #[tokio::test]
 async fn the_severity_check_keeps_what_the_customers_own_rule_says_about_a_redirect() {
