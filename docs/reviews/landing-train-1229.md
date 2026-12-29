@@ -1,12 +1,29 @@
 Cloud review (landing train 1229)
-Head: c94dd6344f727e7bdadff9a546c160c05f6a53ed
-VERDICT: CHANGES
+Head: 436a2a49bb26de3d4ee271015728fe748fe73cbe
+VERDICT: APPROVE
 
-Two must fixes, both in tests, and both keep the gate red: a test of the rescan overflows its stack, and a
-click-through depends on an order of work that tools first has changed. The joins themselves are right: I found nothing
-wrong that a user or a client sees.
+Both must fixes are repaired in 436a2a49b, which changes tests only. I read that difference alone; the rest of this
+page is the review of c94dd6344. **Before you land it, run partition 1 of the test gate again:** at 436a2a49b it ran no
+test, because the download of the test archive failed.
 
-## Must fix
+## Landing train 1229 b: the two repairs
+
+1. **The stack overflow is gone.** The test needs between 1,000 and 1,100 KiB of its 2,048 now. All 109 tests of
+   `rescan_moved_calls` and `pinned_tools` pass.
+2. **The order is certain now.** `provision_tool_set` installs one tool after the other in a fixed order, typst comes
+   after eslint, and no tool runs before the last one is there. So with typst held, eslint can't have run. The
+   click-through passed in 3 of 3 runs unchanged and in 11 more with my measuring lines in it (before the repair it
+   failed in 3 of 5).
+   - **Other tests:** the hold changes nothing for them. It is off until a test asks for it, and each test has its own
+     download source. When the test fails while it holds, the run still ends.
+   - **The header is right.**
+
+**Later, one small thing:** the new check "the start still waits for typst" can come too early. The test sees eslint
+as soon as it is published, and the download of typst starts up to 0.65 ms later (measured). The test looks every
+50 ms, so by this figure it fails for no reason about once in 100 runs, more often on a slow machine. It did not happen
+in my 11 runs at normal speed. Wait until typst is in the list of downloads instead of asking once. Nothing else changes.
+
+## Must fix at c94dd6344 (both repaired)
 
 1. **`rescan_moved_calls_tests::two_places_of_one_problem_go_to_two_calls` aborts with a stack overflow.**
    It happens in every run here, at 465bfcb3a and at c94dd6344. At bc9d45648 the test passes. Neither piece shows it
