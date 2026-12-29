@@ -34,6 +34,12 @@ no model. `docs/TECHNICAL.md` ("A conversation per row") has the routes and the 
 * **A conversation opened from the list is the one of that line.** A row opens the newest conversation
   held for it, also one that could not be saved.
 
+* **A damaged file never takes an earlier copy with it.** Each copy that was put aside keeps its own
+  name, the list says so for as long as one is there, and both deletions remove them all. The file that
+  follows takes ids no earlier one had.
+* **A refused deletion leaves the chat alone.** The conversations about a repository leave the screen
+  when something was deleted, also a part, and not when the server refused.
+
 ## Open points
 
 None of these is built. Each needs a decision or is small enough to wait.
