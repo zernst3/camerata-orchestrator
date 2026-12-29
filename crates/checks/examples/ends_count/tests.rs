@@ -128,7 +128,7 @@ fn shop_has_a_difference_at_both_places_and_storage_only_counts() {
 }
 
 #[test]
-fn an_empty_folder_has_all_five_zero_counts() {
+fn an_empty_folder_has_only_zero_counts() {
     let app = folder("empty", &[]);
     for check in ALL {
         let result = counts::in_folder(check, &app);
@@ -201,4 +201,41 @@ fn timeout_is_reported_instead_of_empty_counts() {
     let json = serde_json::to_value(run).unwrap();
     assert_eq!(json["reason"], "took too long, not compared");
     assert!(json.get("agree").is_none());
+}
+
+/// Two faults, a query that the code shows only in part, and a file that was not given.
+#[test]
+fn the_database_counts_faults_agreements_and_what_is_open() {
+    let mut app = folder(
+        "shop",
+        &[
+            (
+                "supabase/migrations/0001_start.sql",
+                "create table orders (id bigint primary key, due_date date);",
+            ),
+            (
+                "src/orders.ts",
+                r#"import { createClient } from "@supabase/supabase-js";
+const db = createClient(process.env.SUPABASE_URL!, process.env.KEY!);
+export const one = () => db.from("orders").select("id, due_date");
+export const two = () => db.from("orders").select("id, note");
+export const three = () => db.from("orders").select("id, dueDate");
+export const four = (column) => db.from("orders").select("id").eq(column, 1);"#,
+            ),
+        ],
+    );
+    let found = counts::in_folder(Check::Database, &app);
+    assert_eq!(found.sides["queries"], 4);
+    assert_eq!((found.agree, found.certain, found.held), (1, 1, 1));
+    assert_eq!(found.cant_tell, 1, "{:?}", found.causes);
+    assert!(found.differences[0].starts_with("src/orders.ts:4: column `orders.note`"));
+    assert!(found.differences[1].contains("the files have `due_date`"));
+
+    app.not_given.push((
+        "supabase/migrations/0002_big.sql".into(),
+        "too large".into(),
+    ));
+    let found = counts::in_folder(Check::Database, &app);
+    assert_eq!(found.certain + found.held, 0, "{:?}", found.differences);
+    assert_eq!(found.cant_tell, 3);
 }

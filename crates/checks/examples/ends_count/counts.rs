@@ -32,12 +32,12 @@ pub(super) struct Counts {
 }
 
 impl Counts {
-    fn open(&mut self, cause: &str) {
+    pub(super) fn open(&mut self, cause: &str) {
         self.cant_tell += 1;
         *self.causes.entry(cause.to_string()).or_default() += 1;
     }
 
-    fn difference(&mut self, held: bool) {
+    pub(super) fn difference(&mut self, held: bool) {
         if held {
             self.held += 1;
         } else {
@@ -147,6 +147,7 @@ pub(super) fn in_folder(check: Check, folder: &Folder) -> Counts {
         Check::Schedules => schedules(&view, folder),
         Check::Tools => tools(&view, folder),
         Check::Stored => stored(&view, folder),
+        Check::Database => super::database::count(folder),
     }
 }
 

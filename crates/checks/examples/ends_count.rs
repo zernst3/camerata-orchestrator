@@ -1,7 +1,7 @@
 //! Count the two ends of one app, reading local text only. No model, commands or writes.
 //!
 //! `cargo run -p camerata-checks --example ends_count -- <folder> [<folder> ...]`
-//! Add `--only messages,settings,schedules,ai-tools,stored-data` to select checks or
+//! Add `--only messages,settings,schedules,ai-tools,stored-data,app-database` to select checks or
 //! `--json` to print one object.
 //!
 //! The server's file inventory and output redaction are private. This walks the working tree
@@ -18,13 +18,15 @@ use serde::Serialize;
 
 #[path = "ends_count/counts.rs"]
 mod counts;
+#[path = "ends_count/database.rs"]
+mod database;
 pub mod shared;
 
 use counts::Counts;
 use shared::{Folder, Selection};
 
 const USAGE: &str = "usage: ends_count <folder> [<folder> ...] [--json] \
-    [--only messages,settings,schedules,ai-tools,stored-data]";
+    [--only messages,settings,schedules,ai-tools,stored-data,app-database]";
 const LIMITS: &str = "Local UTF-8 files only. No Git ignore rules, submodule checks or project \
     exclusions. File filters approximate inspection. Generated and extra files share the same \
     limits of 20,000 files per folder, 1 MiB per file and 99,984 bytes per line. \
@@ -38,14 +40,16 @@ enum Check {
     Schedules,
     Tools,
     Stored,
+    Database,
 }
 
-const ALL: [Check; 5] = [
+const ALL: [Check; 6] = [
     Check::Messages,
     Check::Settings,
     Check::Schedules,
     Check::Tools,
     Check::Stored,
+    Check::Database,
 ];
 
 impl Check {
@@ -56,6 +60,7 @@ impl Check {
             Self::Schedules => "schedules",
             Self::Tools => "ai-tools",
             Self::Stored => "stored-data",
+            Self::Database => "app-database",
         }
     }
 
@@ -63,6 +68,7 @@ impl Check {
         match name.trim() {
             "tools" | "ai_tools" | "AI tools" => Ok(Self::Tools),
             "stored" | "stored_data" | "stored data" => Ok(Self::Stored),
+            "database" | "app_database" => Ok(Self::Database),
             word => ALL
                 .into_iter()
                 .find(|check| check.name() == word)
