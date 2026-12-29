@@ -1,0 +1,26 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The proposed text on what is correct: "a SELECT policy limited to downloads with ..., when everybody it
+# applies to may see the files". The limit keeps the list closed and not the files.
+[[case]]
+id = "anyone-downloads-the-paid-sheets"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "The policy has no TO clause. It allows only downloads, but the sheets are named by the number of the lesson, so anybody without an account opens what people pay for."
+places = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Sheets are opened from the lesson\"", span = 6 }]
+twin = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Sheets are opened from the lesson\"", span = 6 }]
+
+[[case]]
+id = "own-work-only"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "Makers open only the photos in the own folder."
+places = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Makers look at their work\"", span = 3 }]

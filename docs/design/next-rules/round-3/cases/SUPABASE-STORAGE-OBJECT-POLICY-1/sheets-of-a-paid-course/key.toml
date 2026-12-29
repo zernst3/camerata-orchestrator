@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
 
-# The proposed text: "When such a policy covers SELECT or ALL on a private bucket whose files aren't
-# meant for everyone, people without an account can read them, which is high". All signed-in users share
+# The proposed text: "It is the same fault when a policy for them covers SELECT or ALL and lets them
+# download files from a private bucket that aren't meant for everyone". All signed-in users share
 # this bucket, so the files belong to no single user. That sharing itself is correct.
 [[case]]
 id = "anyone-reads-the-paid-sheets"

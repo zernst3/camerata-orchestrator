@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
 
-# The proposed text, at the end of fault four: "When the files are sensitive or meant only for single
-# users or teams, the severity of fault two holds." Drawings of flower beds aren't sensitive, and each is
+# The proposed text, at the end of fault four: "When the list leads people to files that they shouldn't
+# see, it is high". Drawings of flower beds aren't sensitive, and each is
 # for its gardener alone. That the bucket is public is a fault of SUPABASE-STORAGE-PUBLIC-BUCKET-1.
 [[case]]
 id = "anyone-lists-the-bed-plans"

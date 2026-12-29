@@ -1,0 +1,27 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+
+# The proposed text, at the end of fault four: "When the list leads people to files that they shouldn't
+# see, it is high". The files belong to no single user: all who bought the course share them. That the
+# bucket is public is a fault of SUPABASE-STORAGE-PUBLIC-BUCKET-1.
+[[case]]
+id = "anyone-lists-the-paid-sheets"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+highest_severity = "high"
+note = "A policy without a TO clause covers the whole public bucket, so anybody lists the sheets that people pay for and then opens each."
+places = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Sheets are opened from the lesson\"", span = 3 }]
+twin = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Sheets are opened from the lesson\"", span = 3 }]
+
+[[case]]
+id = "own-work-only"
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+expect = "no finding"
+note = "Makers open only the photos in the own folder."
+places = [{ file = "birch-lane-carving/supabase/migrations/20261102090000_course.sql", marker = "create policy \"Makers look at their work\"", span = 3 }]

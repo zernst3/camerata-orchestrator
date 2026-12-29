@@ -5,8 +5,8 @@ twin = "right"
 [[rule]]
 id = "SUPABASE-REALTIME-AUTHORIZATION-1"
 
-# The proposed text: "and high when an email address, a phone number or a person's location goes
-# along or when being there tells something private, such as who is a patient of a practice".
+# The proposed text: "It's high when ... the code shows that taking part gives away something sensitive
+# by itself, such as being a patient of a practice."
 [[case]]
 id = "patients-presence-on-a-public-channel"
 rule = "SUPABASE-REALTIME-AUTHORIZATION-1"

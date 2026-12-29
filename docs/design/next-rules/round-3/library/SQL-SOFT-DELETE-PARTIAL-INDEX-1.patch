@@ -1,5 +1,5 @@
 diff --git a/crates/rules/principles/sql/sql-soft-delete-partial-index-1.toml b/crates/rules/principles/sql/sql-soft-delete-partial-index-1.toml
-index c8abeecb4..3b0d535a1 100644
+index c8abeecb4..3d3f11105 100644
 --- a/crates/rules/principles/sql/sql-soft-delete-partial-index-1.toml
 +++ b/crates/rules/principles/sql/sql-soft-delete-partial-index-1.toml
 @@ -1,5 +1,5 @@
@@ -9,25 +9,33 @@ index c8abeecb4..3b0d535a1 100644
  title = "A row that is marked as deleted doesn't count as live: it isn't shown, gives no access and doesn't block a value that may be used again"
  domain = "sql"
  layer = "universal"
-@@ -49,8 +49,8 @@ label = "Deleted rows are left out of lists and access checks, and their reusabl
+@@ -49,8 +49,12 @@ label = "Deleted rows are left out of lists and access checks, and their reusabl
  directive = "On a table with a soft-delete column (deleted_at, is_deleted or a close variant), a deleted row doesn't count as live. There are two faults. First, a query, a policy or a permission check that treats a deleted row as live: it shows the row in an ordinary list, or a removed membership still gives access. Second, a unique constraint that also counts deleted rows, on a value that the product lets someone use again, such as an email address that may sign up again. Severity is high when a deleted row still gives access or shows private data, and medium otherwise. These are correct and not a fault: a full unique constraint on a primary key, a payment, event or idempotency key, an invoice number or any value that stays reserved on purpose, such as a user name; another way to the same result in a database without partial indexes, such as a generated column in MySQL that is NULL for deleted rows; a value that is changed or cleared when the row is deleted; a filter written in each query, in a shared query helper, in a view or in the data library's default scope, when none is missing; a trash, restore, admin, audit or export view that shows deleted rows on purpose; `archived_at` when archived rows are still live. When the code doesn't show whether a value may be used again, the answer is \"not determined\" and no fault is asserted for the second fault."
  remediation = """
  If a deleted row's value may be used again: first create the new index, `CREATE UNIQUE INDEX
 -CONCURRENTLY ... ON <table> (<column>) WHERE deleted_at IS NULL`, outside a transaction. Then change
 -every upsert to `ON CONFLICT (<column>) WHERE deleted_at IS NULL`. The Supabase client only takes
 +CONCURRENTLY users_live_email ON users (email) WHERE deleted_at IS NULL` with your own names, outside a transaction. Then change
-+every upsert to `ON CONFLICT (email) WHERE deleted_at IS NULL`, again with your own column. The Supabase client only takes
++every upsert to `ON CONFLICT (email) WHERE deleted_at IS NULL`, again with your own column. As long as
++the old index or constraint exists, PostgreSQL uses it as well, and `DO UPDATE` then changes the
++deleted row. So add `WHERE users.deleted_at IS NULL` after the assignments, or to the condition that
++stands there, with your own table name or its alias. Treat an upsert that changes no row as a value
++that is still in use. The Supabase client only takes
  column names there, so move such an upsert into a database function. Only when that is live, drop
  the old constraint. Keep the old one if a foreign key points to it, and for payment, event and
  idempotency keys. Decide what restoring a row does when its value is in use again. On MySQL, put the
-@@ -74,8 +74,8 @@ label = "Deleted rows still count: they are shown, give access or block a value
+@@ -74,8 +78,12 @@ label = "Deleted rows still count: they are shown, give access or block a value
  directive = "A query, a policy or a permission check treats a row that is marked as deleted as live, or a unique constraint counts it although its value may be used again."
  remediation = """
  If a deleted row's value may be used again: first create the new index, `CREATE UNIQUE INDEX
 -CONCURRENTLY ... ON <table> (<column>) WHERE deleted_at IS NULL`, outside a transaction. Then change
 -every upsert to `ON CONFLICT (<column>) WHERE deleted_at IS NULL`. The Supabase client only takes
 +CONCURRENTLY users_live_email ON users (email) WHERE deleted_at IS NULL` with your own names, outside a transaction. Then change
-+every upsert to `ON CONFLICT (email) WHERE deleted_at IS NULL`, again with your own column. The Supabase client only takes
++every upsert to `ON CONFLICT (email) WHERE deleted_at IS NULL`, again with your own column. As long as
++the old index or constraint exists, PostgreSQL uses it as well, and `DO UPDATE` then changes the
++deleted row. So add `WHERE users.deleted_at IS NULL` after the assignments, or to the condition that
++stands there, with your own table name or its alias. Treat an upsert that changes no row as a value
++that is still in use. The Supabase client only takes
  column names there, so move such an upsert into a database function. Only when that is live, drop
  the old constraint. Keep the old one if a foreign key points to it, and for payment, event and
  idempotency keys. Decide what restoring a row does when its value is in use again. On MySQL, put the

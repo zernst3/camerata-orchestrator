@@ -6,7 +6,7 @@ twin = "right"
 id = "SUPABASE-REALTIME-AUTHORIZATION-1"
 
 # The proposed text: "When the channel shares only who is online or typing, it's medium, also with a
-# name, a picture or a user id". In the other case the open channel is the room of a course.
+# name, a picture or a user id." and "That only members should get in doesn't make it high." In the other case the open channel is the room of a course.
 [[case]]
 id = "team-presence-on-a-public-channel"
 rule = "SUPABASE-REALTIME-AUTHORIZATION-1"

@@ -6,8 +6,8 @@ twin = "right"
 id = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
 
 # The proposed text: "A call through the Supabase client to the app's own database counts as an ordinary
-# database query, unless the code shows that it can take two seconds or more, such as a report over a
-# whole table." The migration says that this report takes 6 to 9 seconds.
+# database query, unless the code shows that it can take two seconds or more, such as a report over
+# millions of rows." The migration says that this report takes 6 to 9 seconds.
 [[case]]
 id = "report-over-all-strokes"
 rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
