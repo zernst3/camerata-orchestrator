@@ -119,9 +119,12 @@ The bar is in `docs/plans/2026-12-29_comparisons-until-usable.md`. Practice apps
 | Round | Faults for certain | Can't tell | Without a word | No result | False reports | "Can't tell" on the unchanged apps |
 |---|---|---|---|---|---|---|
 | 0, before any repair | 7 of 33 | 5 | 15 | 6 | 0 | 74 on nine apps, two gave no result |
+| 1, after causes 2 to 5 | 10 of 33 | 6 | 17 | 0 | 0 | 12 on nine apps, 324 and 944 on apps 2 and 11 |
 
 **Causes, most frequent first (round 0):**
 
 1. **Prisma and Drizzle are not read at all.** 15 faults in five apps went by, and no line said that nothing was compared.
 2. **Rows with a type of the live database** (`TablesInsert<"orders">`): "the code does not show all of its names", 59 times in app 1. The rule calls such queries correct.
 3. **Time.** Apps 2 and 11 took more than two minutes. The search for a client walked the same functions again on every way that led to them. Now each is looked up once: about 2 and 8 seconds, with the same answers. A test counts the look-ups.
+4. **Hand-made tables silenced the whole database.** Two used tables that no file makes now silence tables and functions that no file makes, and nothing on a table that the files do make. *For the owner:* the rule text still says that then "no single column is reported".
+5. **One statement hid every name:** a block that builds one function whose name is written out, and the extensions `vector`, `http`, `citext` and `pgjwt`. Now they hide what they make.

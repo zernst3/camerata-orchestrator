@@ -172,9 +172,12 @@ fn two_wrong_tables_do_not_hide_what_the_files_prove() {
     let found = compared(&[&sql], code);
     assert_eq!(
         differences(&found),
-        ["column profiles.nick (renamed to handle)"]
+        [
+            "column orders.colour (never made)",
+            "column profiles.nick (renamed to handle)"
+        ]
     );
-    for held_back in ["order", "customer", "orders.colour"] {
+    for held_back in ["order", "customer"] {
         assert_eq!(reason(&found, held_back), reasons::NOT_DESCRIBED);
     }
 }

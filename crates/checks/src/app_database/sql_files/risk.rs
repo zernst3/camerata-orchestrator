@@ -39,11 +39,90 @@ pub(super) fn hides(code: &str) -> Hides {
         return Hides::Nothing;
     }
     let is_built = code.contains("execute") && (code.contains('%') || code.contains("||"));
-    if is_built {
-        Hides::Everything
-    } else {
-        Hides::Names(words(&code))
+    if !is_built {
+        return Hides::Names(words(&code));
     }
+    // Only a name that is put together may be any name. One that is written out is that one, also
+    // when other parts of the text are filled in: `format('create function next_no() ... %s', x)`.
+    match written_names(&code) {
+        None => Hides::Everything,
+        Some(names) if names.iter().all(|(kind, _)| is_function(kind)) => {
+            Hides::Functions(names.into_iter().map(|(_, name)| name).collect())
+        }
+        Some(_) => Hides::Names(words(&code)),
+    }
+}
+
+fn is_function(kind: &str) -> bool {
+    matches!(kind, "function" | "procedure")
+}
+
+/// Words that may stand between what is made and its name.
+const BETWEEN: &[&str] = &["if", "not", "exists", "column", "only"];
+
+/// What the text makes, each with its kind and its name. `None` when a name is not written out, or
+/// something is made in a way that names nothing.
+fn written_names(code: &str) -> Option<Vec<(&str, String)>> {
+    let mut found = Vec::new();
+    let mut rest = code;
+    while let Some((word, after)) = next_word(rest) {
+        rest = after;
+        let kind = match word {
+            "create" => match made(after) {
+                Some((kind, after)) => {
+                    rest = after;
+                    kind
+                }
+                None => continue,
+            },
+            "add" if next_word(after).is_some_and(|(next, _)| !RULES.contains(&next)) => "column",
+            // `add %I uuid`: no word follows at all.
+            "add" if after.trim_start().starts_with(['%', '\'']) => return None,
+            "rename" | "inherit" | "import" => return None,
+            _ => continue,
+        };
+        let mut name = rest.trim_start();
+        while let Some((word, after)) = next_word(name) {
+            if !BETWEEN.contains(&word) || !name.starts_with(word) {
+                break;
+            }
+            name = after.trim_start();
+        }
+        let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '"' | '$');
+        let end = name.find(|c| !is_part(c)).unwrap_or(name.len());
+        let (own, next) = name.split_at(end);
+        // `'create table orders_' || year`, `create table %I`
+        let goes_on = next.starts_with(['%', '\'', '|']);
+        let last = own.rsplit('.').next().unwrap_or_default().trim_matches('"');
+        if goes_on || last.is_empty() {
+            return None;
+        }
+        found.push((kind, last.to_string()));
+        rest = next;
+    }
+    Some(found)
+}
+
+/// What stands after `create`, when a query may ask for it.
+fn made(after: &str) -> Option<(&str, &str)> {
+    let mut rest = after;
+    loop {
+        let (word, after) = next_word(rest)?;
+        rest = after;
+        match word {
+            "or" | "replace" | "unlogged" | "materialized" | "recursive" | "foreign" => {}
+            _ => return KINDS.contains(&word).then_some((word, rest)),
+        }
+    }
+}
+
+/// The next word with what follows it.
+fn next_word(text: &str) -> Option<(&str, &str)> {
+    let is_part = |c: char| c.is_alphanumeric() || c == '_';
+    let start = text.find(is_part)?;
+    let word = &text[start..];
+    let end = word.find(|c| !is_part(c)).unwrap_or(word.len());
+    Some(word.split_at(end))
 }
 
 fn makes_something(code: &str) -> bool {
@@ -83,9 +162,14 @@ mod tests {
     #[test]
     fn a_name_that_is_built_may_be_any_name() {
         for code in [
-            "execute format('alter table %I add column tenant_id uuid', t)",
             "execute format('alter table %I add %I uuid', t, c)",
+            "execute format('alter table orders add column if not exists %I uuid', c)",
             "execute 'create table ' || name || ' (id int)'",
+            "execute 'create table orders_' || year || ' (id int)'",
+            "execute format('create table %I.orders_%s (id int)', s, y)",
+            "execute format('alter table orders rename note to %I', c)",
+            "execute format('create function one() returns int as $f$ select %s $f$', n); \
+             execute format('create view %I as select 1', v)",
         ] {
             assert_eq!(hides(code), Hides::Everything, "{code}");
         }
@@ -99,5 +183,19 @@ mod tests {
         };
         assert!(names.contains(&"note".to_string()));
         assert!(!names.contains(&"total".to_string()));
+    }
+
+    #[test]
+    fn a_name_that_is_written_out_in_a_built_text_hides_itself_only() {
+        let column = "execute format('alter table %I add column if not exists tenant_id uuid', t)";
+        let Hides::Names(names) = hides(column) else {
+            panic!("{:?}", hides(column));
+        };
+        assert!(names.contains(&"tenant_id".to_string()));
+        assert!(!names.contains(&"note".to_string()));
+        let function = "execute format('create or replace function \"jobs\".next_no(kind text) \
+             returns int as $f$ select %s $f$', columns)";
+        let expected = Hides::Functions(vec!["next_no".to_string()]);
+        assert_eq!(hides(function), expected);
     }
 }

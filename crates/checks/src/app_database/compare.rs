@@ -5,7 +5,7 @@
 //!
 //! Only when every schema that may hold it was read far enough to say that it is not there, and the
 //! files describe the database at all ([`SEVERAL`]). A name that the files themselves take away or
-//! rename needs no such measure. Everything else is not compared, with its reason.
+//! rename, and one on a table that they make, needs no such measure. Everything else is not compared, with its reason.
 
 mod look;
 
@@ -23,8 +23,9 @@ use camerata_api_types::app_database::{
 use self::look::{Database, Found, Look, Seen};
 
 /// So many used tables that no file makes mean that the database is changed outside the files. A
-/// name that they never had is then not reported. The rule says "several". A name that may be the
-/// one of a key is no table and does not count.
+/// table or a function that they never had is then not reported, and everything on the tables that
+/// they do make still is. The rule says "several". A name that may be the one of a key is no table
+/// and does not count.
 pub const SEVERAL: usize = 2;
 
 /// The second measure also asks that at least one in so many of the used tables is made by no file.
@@ -132,11 +133,11 @@ impl<'a> Pass<'a> {
         let mut not_compared: Vec<NotCompared> = self.not_compared.into_iter().collect();
         let given = |described: bool| -> Vec<Difference> {
             let all = self.differences.iter();
-            let stays = all.filter(|d| described || d.why.is_proven());
+            let stays = all.filter(|d| described || !rests_on_measure(d));
             stays.cloned().collect()
         };
         if !described {
-            let held_back = self.differences.iter().filter(|d| !d.why.is_proven());
+            let held_back = self.differences.iter().filter(|d| rests_on_measure(d));
             not_compared.extend(held_back.map(|d| NotCompared {
                 repo: d.repo.clone(),
                 place: d.place.clone(),
@@ -498,7 +499,7 @@ impl<'a> Pass<'a> {
             other_spelling: gone.other_spelling,
             not_in_types: in_types == Some(false),
         };
-        self.rests_on_measure |= !difference.why.is_proven();
+        self.rests_on_measure |= rests_on_measure(&difference);
         // Only a query at the same place can give the same one, and it comes right after.
         let last = self.differences.iter().rev();
         let mut same_place =
@@ -507,6 +508,13 @@ impl<'a> Pass<'a> {
             self.differences.push(difference);
         }
     }
+}
+
+/// Whether the difference counts only while the files describe the database: a whole table or a
+/// function that they never had. Somebody may have made it by hand, as other tables of the app. What
+/// is wrong with a table that the files do make says so whatever else is missing.
+fn rests_on_measure(one: &Difference) -> bool {
+    !one.why.is_proven() && matches!(one.what, What::Table | What::Function)
 }
 
 /// The given names that the function doesn't have, and the ones it needs and doesn't get.

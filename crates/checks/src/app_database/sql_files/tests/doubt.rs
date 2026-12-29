@@ -184,7 +184,7 @@ fn a_block_adds_and_takes_nothing_away() {
 fn a_name_that_a_block_builds_may_be_any_name() {
     let schema = migrated(&["do $$ declare t text; begin
         for t in select tablename from pg_tables loop
-          execute format('alter table %I add column tenant_id uuid', t);
+          execute format('alter table %I add column %I uuid', t, c);
         end loop; end $$;"]);
     assert!(
         hidden(&schema).contains(&&Hides::Everything),
@@ -206,7 +206,7 @@ fn a_block_that_builds_only_rules_hides_nothing() {
 #[test]
 fn a_function_that_runs_may_make_columns() {
     let make = "create function add_tenant(t text) returns void language plpgsql as $$ begin
-        execute format('alter table %I add column tenant_id uuid', t); end $$;";
+        execute format('alter table %I add column %I uuid', t, c); end $$;";
     let schema = migrated(&[make]);
     assert!(hidden(&schema).is_empty(), "it is not called");
     let schema = migrated(&[make, "select add_tenant('orders');"]);

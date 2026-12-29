@@ -113,14 +113,17 @@ fn one_table_that_no_file_makes_and_one_that_was_dropped() {
 }
 
 #[test]
-fn several_tables_that_no_file_makes_mean_that_nothing_is_compared() {
-    let code = "supabase.from('a').select('id'); supabase.from('b').select('id');
+fn several_tables_that_no_file_makes_silence_themselves_and_no_other_table() {
+    let code = "supabase.from('a').select('id'); supabase.from('b').select('id, note');
+        supabase.rpc('unknown_one'); supabase.from('orders').select('id, b(id)');
         supabase.from('orders').select('colour');";
     let found = compared(&[SHOP], code);
     assert!(!found.described && !found.second_measure.described);
-    assert_eq!(found.differences, []);
-    assert_eq!(reason(&found, "a"), reasons::NOT_DESCRIBED);
-    assert_eq!(reason(&found, "orders.colour"), reasons::NOT_DESCRIBED);
+    assert_eq!(differences(&found), ["column orders.colour (never made)"]);
+    for name in ["a", "b", "unknown_one"] {
+        assert_eq!(reason(&found, name), reasons::NOT_DESCRIBED, "{name}");
+    }
+    assert_eq!(found.compared, 1);
 }
 
 #[test]
@@ -326,7 +329,7 @@ fn a_part_of_a_schema_that_hides_nothing_changes_nothing() {
 #[test]
 fn what_the_files_take_away_is_a_difference_whatever_the_measure_says() {
     let code = "supabase.from('a').select('id'); supabase.from('b').select('id');
-        supabase.from('orders').select('colour, sent_at, note');";
+        supabase.from('orders').select('sent_at, note');";
     let found = compared(
         &[
             SHOP,
@@ -342,8 +345,8 @@ fn what_the_files_take_away_is_a_difference_whatever_the_measure_says() {
             "column orders.sent_at (renamed to shipped_at)"
         ]
     );
-    assert_eq!(reason(&found, "orders.colour"), reasons::NOT_DESCRIBED);
-    assert_eq!((found.queries, found.compared), (3, 0));
+    assert_eq!(reason(&found, "a"), reasons::NOT_DESCRIBED);
+    assert_eq!((found.queries, found.compared), (3, 1));
 }
 
 #[test]
