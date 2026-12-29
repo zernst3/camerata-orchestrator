@@ -249,7 +249,9 @@ fn not_proven(problem: &ProblemStatus) -> Option<String> {
 
 /// The mark of `status` with the evidence of `problem` at the final commits of `repos`. The code
 /// around a place that a reason names is a part of the evidence, and only the commit says that it
-/// is the same. In which order the evidence was handed in makes no difference.
+/// is the same. The order in which the evidence was handed in makes no difference, except where the
+/// same code was delivered at several places and several reports fit it: another order can give
+/// another mark there, and then the owner confirms again.
 fn mark(repos: &[CommitPair], problem: &ProblemStatus, status: FixStatus) -> StatusMark {
     let mut seen = serde_json::json!({
         "repos": repos,

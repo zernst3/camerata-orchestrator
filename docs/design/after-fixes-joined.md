@@ -39,6 +39,20 @@ digest of the rules or none, depending on the test that runs beside it, and befo
 The PDF is compared by the data that it is drawn from. No golden file changed. The prompts of a full
 inspection are also pinned in `every_file_chosen.rs`.
 
+## To do with the start of such a run (#420)
+
+The first review found no fault to fix now and named three things that the start has to do, because
+nothing calls these functions yet.
+
+1. **A comparison that was left out blocks the sentence about the changed code.** A run over chosen
+   files does not compare the app with its server or its database, and a changed route can break a call
+   in a file that did not change. When the original inspection compared them, the start names both rules
+   in `RulesUsed.changed`, so "the changed code shows no new ones" is not given.
+2. **The files of a part that failed count as not read.** The run marks them as read in full as soon as
+   the reviewer had them, also when no answer could be used.
+3. **The money limit needs the stored spend.** The start hands `RunControls::stored_spend_usd` over, as
+   a full inspection does. Without it every start has a fresh limit.
+
 ## For the owner
 
 1. **Should a difference between the app and its server be compared again after the fixes?**
