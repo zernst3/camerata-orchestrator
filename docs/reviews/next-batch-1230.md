@@ -11,15 +11,24 @@ only to this branch and to its review branch. The commits can be taken over as t
 | Commit | Piece | Approved at | Conflicts |
 |---|---|---|---|
 | Tool phase test: wait for the end of the job before the resume | The repair of a test that failed now and then with "already running" | not reviewed by another session yet | none |
+| Rescan follow-up: a unit knows what is left of a difference | Rescan follow-up 1 | `51b70cae7` | One, in three places of `docs/design/2026-10-25_firebase-rules.md`. The piece has the newer version of the same paragraphs, with everything the older one says, so the newer one stays |
+| Missing tests of the client and server comparison, with their repairs | Missing tests client_server 2 | `421391ff5` | None. See below for what stays out |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
 the old test fails with "An inspection of this project is already running" and the repaired one passes. The delay isn't
 in the commit. Only the case that ran out of credit has this gap: a stopped inspection counts as over at once, so the
 other tests of the file stay as they are.
 
+**What stays out of "Missing tests client_server":** its branch also holds ten commits of the next piece, "Missing tests
+comparisons" (`f312514b0` to `18b732351`). Nobody has reviewed them yet, so they aren't here. The commit takes only
+`crates/checks/src/client_server`, `crates/checks/src/ends_shared.rs` and the author's page. The approved part has one
+test file outside of that, `tool_ends/tests/cases/loops_with_an_older_name.txt` with its test. It needs the unreviewed
+commits, so it comes with them. Until then no test here holds that the comparison of AI tools isn't changed by the
+repair of the loops; the reviewer compared 22 small apps for that.
+
 ## What waits for an approval
 
-Looked at on December 29, 15:20 UTC.
+Looked at on December 29, 15:40 UTC.
 
 | Piece | State |
 |---|---|
@@ -27,9 +36,8 @@ Looked at on December 29, 15:20 UTC.
 | Trace open questions | 3 was CHANGES (`b9bd0c89b`) |
 | Chat per row | 2 was CHANGES (`40b3e1844`) |
 | Always wrong way | 1 was CHANGES (`34d476305`) |
-| Missing tests client_server | 1 was CHANGES, 2 is ready (`421391ff5`) |
 | Text per place 2 | ready (`d1817b385`), no review yet |
 | Depends on a check 2 | ready (`44c29087d`), no review yet |
-| Rescan follow-up | ready (`51b70cae7`), no review yet |
+| Missing tests comparisons | being written |
 
 Navigation stays out: the owner tries it first.
