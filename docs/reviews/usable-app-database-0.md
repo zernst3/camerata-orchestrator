@@ -82,6 +82,6 @@ What still tells a real fault from this, in general words: a name that the files
 needed value that is left out, and a name that only one place uses while the others use a near one. What should not be lost:
 the operator should still hear, once per table and not per place, that the files are behind the database.
 
-**Most of the "can't tell" left** comes from three causes of the start: the address of the client that may be another
-project (more than half), a row or a list of names that the code does not show whole, and conditions that a function in
-another file adds.
+**The 104 "can't tell" left**, by cause: the address of the client may be another project (45), the code does not
+show all names of a row or a list (24), the name is put together while the app runs (13), a condition in a function of
+another file adds to the query (12), several used tables that no file makes (9), other (1).
