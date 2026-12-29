@@ -21,33 +21,43 @@ use crate::app_server::{address, entries, every_part_is_listed, fit};
 use crate::onboard::files::has_code_ext;
 use crate::onboard::{redact, Finding};
 
-/// The `rows` whose own file changed or is gone, each where it stands now. `lists` is `None` when the
-/// inspection had no app and server to compare.
+/// Which of the calls that the lists show with the method and the address of a row is its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Own {
+    /// The one at the place of the row: it still stands on the line that the row quotes.
+    Here,
+    /// One of them, and nobody can say which.
+    AnyOfThem,
+    /// It can be a call that the lists don't show, or not with its address.
+    NotShown,
+}
+
+/// The `rows` whose own file changed or is gone, each where it stands now and with what the lists say of
+/// its call. `lists` is `None` when the inspection had no app and server to compare.
 pub(super) fn places(
     earlier: &Earlier,
     rows: Vec<Finding>,
     lists: Option<&AppServer>,
-) -> Vec<Finding> {
-    let list = lists.and_then(|l| l.repos.get(&earlier.repo.repo).and_then(Saved::read));
-    let mut now = Now {
-        earlier,
-        has_lists: lists.is_some(),
-        list,
-        is_whole: list.is_some_and(every_part_is_listed),
-        taken: HashSet::new(),
-    };
+) -> Vec<(Finding, Own)> {
+    let mut now = Now::of(earlier, lists);
     // The rows whose place is known best choose first.
     let mut in_order: Vec<(usize, &Finding)> = rows.iter().enumerate().collect();
     in_order.sort_by_key(|(_, f)| now.doubt(f));
-    let mut found: Vec<(usize, Finding)> = Vec::new();
+    let mut found = Vec::new();
     for (at, f) in in_order {
-        if let Some(f) = now.place(f) {
-            now.taken.insert(Taken::by(&f, &f.path, f.line));
-            found.push((at, f));
+        if let Some(there) = now.place(f) {
+            now.taken.insert(Taken::by(&there, &there.path, there.line));
+            let own = now.own_call(f, &there);
+            found.push((at, (there, own)));
         }
     }
     found.sort_by_key(|(at, _)| *at);
     found.into_iter().map(|(_, f)| f).collect()
+}
+
+/// What the lists say of the call of `f`, whose own file stayed as it was.
+pub(super) fn own_call(earlier: &Earlier, f: &Finding, lists: Option<&AppServer>) -> Own {
+    Now::of(earlier, lists).own_call(f, f)
 }
 
 /// A line of a file.
@@ -88,6 +98,46 @@ struct Now<'a> {
 }
 
 impl<'a> Now<'a> {
+    fn of(earlier: &'a Earlier, lists: Option<&'a AppServer>) -> Self {
+        let list = lists.and_then(|l| l.repos.get(&earlier.repo.repo).and_then(Saved::read));
+        Now {
+            earlier,
+            has_lists: lists.is_some(),
+            list,
+            is_whole: list.is_some_and(every_part_is_listed),
+            taken: HashSet::new(),
+        }
+    }
+
+    /// What the lists say of the call of `f`, which stands at `there` now. Another call can have the same
+    /// address, and the comparison of that one says nothing of this one.
+    fn own_call(&self, f: &Finding, there: &Finding) -> Own {
+        let Some(called) = Called::of(f) else {
+            return Own::NotShown;
+        };
+        let calls = || self.list.into_iter().flat_map(calls_of);
+        let is_listed_there = calls()
+            .any(|c| (&c.place.path, c.place.line) == (&there.path, there.line) && called.is(c));
+        let code = self.text_of(&there.path);
+        let code = code.and_then(|text| text.lines().nth(there.line.checked_sub(1)?));
+        let end = end_of_its_address(f);
+        let shows_the_address =
+            |line: &&str| end.as_deref().is_some_and(|end| holds_whole(line, end));
+        let is_its_line = code
+            .filter(shows_the_address)
+            .is_some_and(|line| is_quoted(f, line));
+        if there.path == f.path && is_listed_there && is_its_line {
+            return Own::Here;
+        }
+        // A list that isn't whole can lack the call, also when another one with the address is still in
+        // the file.
+        let can_be_hidden = calls().any(|c| called.can_be(c) && !called.is(c));
+        match self.is_whole && !can_be_hidden {
+            true => Own::AnyOfThem,
+            false => Own::NotShown,
+        }
+    }
+
     /// How little says where the row stands now: nothing when a call of its file is on the line it quotes,
     /// then when its file has the call or the line.
     fn doubt(&self, f: &Finding) -> u8 {

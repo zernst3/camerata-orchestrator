@@ -243,6 +243,16 @@ does the row when a further rescan comes.
   server for somebody else's. **The call must have been held against the server that the row names.** When
   the address of the server is a setting, the calls show which server it is, and with fewer files read they
   can show another one. When the server can't be told, the question stays.
+- **Another call with the same address settles nothing.** The call of the row can have gone to another file
+  or be written anew, so that its names or its address aren't shown. A second call with the address that fits
+  says nothing of it. So a row is settled only in one of two cases (`app_server/earlier/place.rs`, `Own`):
+  - Its call still stands in its file on the line that the row quotes, and that line shows the address.
+  - Every call in the lists with the method and the address was compared, in the other files too, no call has
+    an address that isn't shown and can be this one, and the lists of all changed files are whole.
+
+  In any other case the question stays where the search put it (choice made: rather one too many). The lists
+  have to be whole also when a call with the address is still in the file, because that one can be the second
+  call, and the call of the row can be in the part that nobody listed.
 - **The rescan found the same difference itself.** Then its own row says it, and nobody is asked.
 - **Every file was read again.** Then the comparison has seen all the code, and no earlier row is needed.
 
@@ -329,9 +339,24 @@ group, so no decision moves.
       whole list.
     - The question also stays when the server has the address now and the names of the call could not all be
       compared.
-    - When a file calls one address twice and the list lost one of the two calls, the other one settles the
-      row of the lost one when it fits. A full inspection with such a list misses the difference too. It
-      would be safer when one of the listed calls has to stand at the line of the row.
+    - When a file calls one address twice and the list lost one of the two calls without a word, the other
+      one can settle the row of the lost one when it fits. A full inspection with such a list misses the
+      difference too.
+    - When a file has the quoted line twice, word for word, and the call of the row goes to another file,
+      the line that is left counts as its own and can settle it.
+    - A question can stand at a call that doesn't have the problem. When the call went to a new file and
+      another changed file has a call with the same address, the file name decides, also when the line in the
+      new file still reads the name. A call that reads the names of the row should come first.
+    - Four forms of taking a name out of an object are not recognized (`app_server/earlier/reads.rs`):
+      `const { due }: Order = order`, `const [{ due }] = orders`, and a comment in front of the name, on its
+      line or at the end of the line before. When another changed file has `.due`, the question goes there.
+    - A unit can say "gone" when its call takes the place of another one. The call goes into a file whose own
+      call with the same problem is taken out in the same commit, and it is written anew on the way. The
+      number of places there is the same as before. The report still asks about the call, and the unit of the
+      other row says "not rechecked".
+    - A unit says "gone" when the rescan finds the difference itself on a line that was written anew, as in a
+      new file when the server's file changes too. The report has the new row. The unit compares the line,
+      as it does for every rule.
     - A row about several calls stays when all of them go in one commit. It then stands at the old line of
       the next call. Looking for each of the calls in the lists would settle it.
     - When a name is read in another file than the one with the call, the row stands where the name is read.
