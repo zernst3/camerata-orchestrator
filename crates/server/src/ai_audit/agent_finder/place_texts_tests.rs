@@ -79,6 +79,7 @@ fn a_place_keeps_what_is_written_about_it() {
         severity: Some("medium".into()),
         sure: Some(false),
         unsure_why: "The form may check it.".into(),
+        beside: String::new(),
     };
     assert_eq!(place, Some(expected));
 }
@@ -124,8 +125,9 @@ fn a_place_listed_twice_keeps_the_text_and_the_higher_severity() {
         {"path": "src/desks.rs", "line": 9, "title": "Something else", "severity": "critical"}
     ]))
     .unwrap();
-    assert_eq!(place.title, "Desk numbers");
     assert_eq!(place.severity.as_deref(), Some("critical"));
+    assert_eq!(place.title, "Something else", "the more severe text leads");
+    assert_eq!(place.beside, "Desk numbers.");
 }
 
 /// With the switch off a reply is read as if it held none of the new fields.

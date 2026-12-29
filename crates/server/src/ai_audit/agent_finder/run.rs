@@ -1247,17 +1247,38 @@ fn places_as_rows(
                 None
             };
             match checked {
+                Some((path, line, _)) if (&path, line) == (&findings[i].path, findings[i].line) => {
+                    texts.note_main_place(&findings[i], p, place);
+                }
                 Some((path, line, text)) => {
                     let mut snippet = text.trim().to_string();
                     crate::onboard::redact::redact_string(&mut snippet);
                     let mut row =
                         crate::review_tree::sibling_row(&findings[i], repo, &path, line, &snippet);
-                    own_texts::write_on(&mut row, p, place, texts);
+                    if own_texts::has_texts(p) {
+                        own_texts::mark_place(&mut row);
+                    }
+                    if let Some(own) = &place.own {
+                        own_texts::write_on(&mut row, p, own, texts);
+                    }
                     add_sibling(out, &findings[i], row);
                 }
                 None => {
-                    let held =
+                    let own = place.own.clone().unwrap_or_default();
+                    let severity = match own.severity.clone() {
+                        None => severity.clone(),
+                        Some(severity) if aligned => {
+                            let severity = Finding {
+                                severity,
+                                ..findings[i].clone()
+                            };
+                            crate::severity_bounds::bounded_severity(&severity, Some(corpus))
+                        }
+                        Some(severity) => severity,
+                    };
+                    let mut held =
                         conventions::held_problem_place_row(repo, &p.title, &severity, place);
+                    own_texts::write_on_held(&mut held, &own, texts);
                     let listed = out.iter_mut().find(|f| {
                         f.rule_id == held.rule_id
                             && (&f.path, f.line) == (&held.path, held.line)
@@ -1767,6 +1788,10 @@ pub async fn find_repo(
         &mut texts,
         &mut siblings,
     );
+    for r in &mut reports {
+        texts.finish_main_rows(&mut r.findings, &r.problems);
+    }
+    texts.finish_main_rows(&mut joints_findings, &joints_problems);
     if options.text_per_place {
         let mut counts = super::place_texts::Counts::default();
         for problems in reports
@@ -1779,6 +1804,10 @@ pub async fn find_repo(
         let mut left_out: Vec<_> = reports.iter().flat_map(|r| r.left_out.clone()).collect();
         left_out.append(&mut joints_left_out);
         extras.notes.extend(counts.notes(repo, &left_out));
+        let notes = std::mem::take(&mut texts.notes).into_iter();
+        extras
+            .notes
+            .extend(notes.map(|note| format!("{repo}: {note}")));
     }
 
     restore_places_no_way_lists(&mut siblings, &conv.records, &conv.open_choices, &note_only);

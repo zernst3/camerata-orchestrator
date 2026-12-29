@@ -16,8 +16,8 @@ The agent has read every place when it writes the list. What it knows about a pl
 | Rows of places (`run.rs`, `places_as_rows`, `add_sibling`, `review_tree/unfold.rs::sibling_row`) | Clones the row of the problem, then changes file, line and code | Yes: this is the copy |
 | Joints step (`run/joints.rs`) | A second agent call with the same reply format. Its problems go through the same copy | Yes, by the same code |
 | A place outside the agent's part (`reply.rs`, a lead) | Gives the title and text of the problem to the joints step as a hint | Yes: the hint uses the text of the place |
-| A place that can't be found in its file (`held_problem_place_row`) | An open question that names the problem it was listed under | No: what it says is true |
-| Duplicate check (`dedup_findings_keep_max_severity`, `collapse_identical`) | Makes one row of several at **one** place and keeps one text. It copies nothing to another place | No |
+| A place that can't be found in its file (`held_problem_place_row`) | An open question that names the problem it was listed under | Yes: what the agent wrote about the place is added, and it takes the severity named for the place |
+| Duplicate check (`dedup_findings_keep_max_severity`, `collapse_identical`) | Makes one row of several at **one** place and keeps one text. It copies nothing to another place | Yes: two places of one problem with texts of their own stay two rows |
 | Rows of a rule with several ways (`conventions.rs`, `departure_rows`) | One sentence built by the engine for every place: which way it uses and which one is the standard | No: true at each place, though it names nothing there. See the question in section 7 |
 | Fixed checks and outside tools | The message of the check, for every line it matched | No: the same |
 | Comparison of an app and its server (`two_ends/rows.rs`) | One difference between two ends, with the places of the app that show it | No: the text is about the difference and names it |
@@ -76,6 +76,27 @@ A place raised for its words this way carries a note that its problem is rated h
 
 The rule of the row, its group, its fix and everything else come from the problem as before.
 
+### Through the merge and a rescan
+
+When something is written about a place, every row of that problem gets a mark with the line of its place (`finder-place`, for the engine only). Rows of one problem can have the same rule, file and line of code. The mark tells them apart:
+
+- The merge at the end of an inspection takes some notes off the rows and puts them back: sure or unsure, the reason, why a severity moved. They go back to their own row, or to the row that took it in. A rescan reads these notes, so it doesn't lower a row for the doubt of another one.
+- Close places with the same line of code become one row only when they say the same.
+
+### Two statements about one place
+
+| Case | What happens |
+|---|---|
+| Two entries for one line, also with different end lines | One row. The more severe statement counts and its text comes first, the text of the other one follows. If either is unsure, the row is unsure |
+| An entry names no severity or no doubt | It stands for what the problem has |
+| Both are as severe and say it in other words | The first text stays. The operator's notes have the other one |
+| An entry for the line of the problem itself | The same, for the row of the problem alone. The other places don't change |
+| The line isn't in the file, or is missing | The held row has the severity and the text of the entry. Two entries without a line are two places |
+| The line is written as text (`"12"`) | It is read as the line |
+| The place is outside the agent's part | The hint for the joints step has the severity, the text and the doubt of the entry |
+
+The words of the less severe text never lower the row.
+
 ## 6. The switch
 
 `CAMERATA_FEATURE_TEXT_PER_PLACE=true` turns it on. A run records it and a resume keeps it, because the stored replies belong to the instructions they were asked with. The record has the field only when it is on. With the switch off the prompts are the same byte for byte, and the new fields are ignored if a reply has them, so the results are the same as today.
@@ -86,7 +107,7 @@ The estimate before a run doesn't count the extra text yet. The first measuremen
 
 **"Rescan changes"** keeps the rows of unchanged files as they were written, whatever the switch says. So measure with full inspections.
 
-**What to compare in the measurement:** the number of places, the places that were left out and whether each was left out rightly, the severities, how many rows share a text, how many statements about a place are wrong, and the output tokens of the finder.
+**What to compare in the measurement:** the number of places, the places that were left out and whether each was left out rightly, the severities, how many rows share a text, how many statements about a place are wrong, and the output tokens of the finder. Compare the number of turns too: "Read the lines of a place before you list it" can add some, and each turn reads the whole conversation again.
 
 ## 7. Questions for the owner
 
@@ -94,3 +115,10 @@ None of these holds up the work. Until they are answered, the texts stay as they
 
 1. Rows of a rule with several ways say one sentence at every place ("this place does it another way than most of the code"). Should the client read there what the place does? The agent lists these places with a line only, so it would have to write a text for them, too.
 2. When a place has no text of its own, it shows the text of the problem, as today. Should it say instead that the text was written for another place, as a fix does ("Written for src/a.ts:12")? That would be a new sentence for clients.
+3. A place that can't be found in its file is an open question. With the switch on it ends with a new sentence: "The reviewer wrote about it: ...". Is that wording right?
+4. The task for a problem at three places has the headline of one place "and 2 similar problems", because each place has its own headline now. Should it have the headline of the problem?
+
+## 8. Known limits
+
+- The brief allows 40 problems in a file. With a text for each place such a file gets much longer, and a reply is cut at 32,000 tokens. A second cut fails the part, which the report says. A smaller number while the switch is on would avoid the second attempt. The measurement will show whether it happens.
+- All places left out stand in one note. With many of them it is hard to read, and the assistant in the app sees only its start.

@@ -9192,8 +9192,12 @@ problems never reads as one cause. Then:
   the place gets them, followed by the `why` of the problem (`run/own_texts.rs`). An entry that says
   nothing of its own gives the row of today, and with the switch off these fields are not read. A place
   that names no severity ends no lower than it would with the text of its problem, whatever words its
-  own text has, and a higher rating at the citation replaces a lower one written at a place before. The
-  agent names the places it looked at and left out in `left_out`. They make no row: the operator's notes
+  own text has, and a higher rating at the citation replaces a lower one written at a place before. Of
+  two entries about one place the more severe one counts, also for the main place and for a place that
+  is not in its file, and a doubt stays (`place_texts::join`). Each row of such a problem carries the
+  line of its place (`finder-place`). By it two places with the same code and different texts stay two
+  rows (`are_two_problems`), and the notes that the last merge holds aside go back to their own row
+  (`BookkeepingCaptures`). The agent names the places it looked at and left out in `left_out`. They make no row: the operator's notes
   list them with file, line and reason, and count how many places have a text of their own. The run
   records the switch (`text_per_place`) and a resume keeps it. The estimate does not count the extra
   text.

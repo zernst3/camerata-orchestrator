@@ -7,7 +7,7 @@ use crate::ai_audit::finding_headline;
 use crate::onboard::Finding;
 use camerata_rules::severity_bounds::severity_rank;
 
-fn switched(on: bool) -> FinderOptions {
+pub(super) fn switched(on: bool) -> FinderOptions {
     FinderOptions {
         text_per_place: on,
         ..options()
@@ -15,7 +15,7 @@ fn switched(on: bool) -> FinderOptions {
 }
 
 /// `one` with its further places.
-fn with_places(mut one: Value, places: Value) -> Value {
+pub(super) fn with_places(mut one: Value, places: Value) -> Value {
     one["places"] = places;
     one
 }
@@ -28,7 +28,7 @@ async fn rows_of(problems: Vec<Value>, on: bool) -> (Vec<Finding>, Vec<String>) 
     (rows, extras.notes)
 }
 
-fn at<'a>(rows: &'a [Finding], path: &str, line: usize) -> &'a Finding {
+pub(super) fn at<'a>(rows: &'a [Finding], path: &str, line: usize) -> &'a Finding {
     let mut found = rows
         .iter()
         .filter(|f| (f.path.as_str(), f.line) == (path, line));

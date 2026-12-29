@@ -271,6 +271,7 @@ mod note_only;
 mod one_piece;
 mod one_row;
 mod outside_services;
+mod places_of_one_problem;
 mod problems_beside_the_engines_note;
 mod resume;
 mod rule_index;

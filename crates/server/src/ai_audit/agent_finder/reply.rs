@@ -76,6 +76,10 @@ pub const FINDER_END_LINE_CAPTURE: &str = "finder-end-line";
 /// The first line the finder named, on a row that was moved down to where its quote starts inside
 /// the lines the finder named.
 pub const FINDER_START_LINE_CAPTURE: &str = "finder-start-line";
+/// The line the agent named for the place of this row, on the rows of a problem that has something
+/// written about one of its places ([`super::place_texts`]). It tells these rows apart where their
+/// file, their rule and their code are the same.
+pub const FINDER_PLACE_CAPTURE: &str = "finder-place";
 /// Every checklist rule id the problem was cited to, comma separated, strictest first.
 pub const FINDER_RULES_CAPTURE: &str = "finder-rules";
 /// The rule with several accepted ways whose own text names the fault of this problem, so the
@@ -342,7 +346,7 @@ fn parse_problem_places(
     };
     let mut out = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        match entry_place(item) {
+        match entry_place(item, with_texts) {
             Some((path, line, end_line)) => out.push(ProblemPlace {
                 path,
                 line,
@@ -364,16 +368,24 @@ fn parse_problem_places(
 
 /// Where an entry of a list of places is: its path, its line and its last line. `None` without a
 /// path. A path with no usable line is a place at line 0, which the runner holds as a problem
-/// needing a decision, so nothing the model listed vanishes.
-pub(super) fn entry_place(item: &serde_json::Value) -> Option<(String, usize, Option<usize>)> {
+/// needing a decision, so nothing the model listed vanishes. `with_texts`: a line written as text
+/// (`"12"`, `"12-14"`) is a line too.
+pub(super) fn entry_place(
+    item: &serde_json::Value,
+    with_texts: bool,
+) -> Option<(String, usize, Option<usize>)> {
     let (path, line, end_line) = match item {
         serde_json::Value::String(text) => split_place_text(text),
         _ => {
             let number = |key: &str| {
-                item.get(key)
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|n| usize::try_from(n).ok())
+                let value = item.get(key)?;
+                let written = || {
+                    let text = value.as_str().filter(|_| with_texts)?;
+                    text.split('-').next()?.trim().parse().ok()
+                };
+                value.as_u64().or_else(written)
             };
+            let number = |key: &str| number(key).and_then(|n| usize::try_from(n).ok());
             (
                 item.get("path")
                     .or_else(|| item.get("file"))
@@ -727,38 +739,13 @@ pub(super) fn parse_outputs_asked(
                 seen_numbers.insert(p.n);
                 if in_piece.contains(&p.path) {
                     let listed = parse_problem_places(item, p.n, with_texts, &mut out.notes);
-                    for mut place in listed {
+                    for place in listed {
                         if in_piece.contains(&place.path) {
-                            let own = place.own.take();
-                            let at = p.places.iter().position(|q| {
-                                (&q.path, q.line, q.end_line)
-                                    == (&place.path, place.line, place.end_line)
-                            });
-                            let at = at.unwrap_or_else(|| {
-                                p.places.push(place);
-                                p.places.len() - 1
-                            });
-                            match (&mut p.places[at].own, own) {
-                                (Some(first), Some(own)) => first.join(own),
-                                (first @ None, own) => *first = own,
-                                (Some(_), None) => {}
-                            }
+                            place_texts::add_place(&mut p, place, with_texts, &mut out.notes);
                         } else {
                             // A place outside the part is a lead, as a problem whose own path is
                             // outside the part is.
-                            let own = place.own.as_ref().filter(|own| own.has_text());
-                            let what = match own {
-                                Some(own) => format!("{}. {}", own.title, own.what),
-                                None => format!("{}. {}", p.title, p.what),
-                            };
-                            out.leads.push(Lead {
-                                n: 0,
-                                path: place.path,
-                                line: place.line,
-                                what: lead_text(&what),
-                                source_problem: Some(p.n),
-                                severity: Some(p.severity.clone()),
-                            });
+                            out.leads.push(place_texts::lead_of(&p, place));
                         }
                     }
                     if with_texts {
