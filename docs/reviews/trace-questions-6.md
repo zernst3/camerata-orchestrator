@@ -5,7 +5,7 @@ VERDICT: APPROVE
 # Trace open questions 6
 
 **Both points that I wanted closed before the measurement are closed, and the smaller ones too.** Of 24 new bad answers one passes the code and has only the second reader left. In round 5
-that were 6 of 33. I found no way to "no fault" or a lower rating without the second reader. **From my side the step can be measured now.** More rounds of made up cases would tell less
+it was 6 of 33. I found no way to "no fault" or a lower rating without the second reader. **From my side the step can be measured now.** More rounds of made up cases would tell less
 than the first measured run.
 
 I ran 9489bd17a. The marker commit after it writes one search over a list in another way, with the same result.
@@ -15,7 +15,7 @@ I ran 9489bd17a. The marker commit after it writes one search over a list in ano
 | Point | Now |
 | --- | --- |
 | 1. A key that is asked for somewhere else | Closed (proven). It counts on the way to the comparison in the same function or at the start of the app. A question in another route, in a branch, in a callback, only for production or with only a warning doesn't count |
-| 2. A secret that stands in a YAML file | Closed (proven), in eight forms: compose with a value, a list, quotes, both kinds of default and in one line, a Dockerfile in both forms and Kubernetes. A bare `${HOOK_SECRET}` and a reference to a secret still count as unknown to others |
+| 2. A secret that stands in a YAML file | Closed (proven), in nine forms: compose with a value, a list, quotes, both kinds of default and in one line, a Dockerfile in both forms and Kubernetes. A bare `${HOOK_SECRET}` and a reference to a secret still count as unknown to others |
 | A spread behind the field | Closed (proven) |
 | Two good answers that stayed open | Both settle (proven) |
 | A secret that goes to the browser | Named on the page as a limit |
