@@ -52,6 +52,11 @@ fn a_task_gets_the_values_it_takes() {
         "app.send_task(\"orders.close\", kwargs={\"order_id\": 1})",
         "signature(\"orders.close\", args=(1,)).delay()",
         "app.conf.beat_schedule = {\"a\": {\"task\": \"orders.close\", \"schedule\": 5, \"args\": (1,)}}",
+        // Django starts them after the transaction.
+        "pay.delay_on_commit(1, 2)",
+        "pay.apply_async_on_commit(args=(1,), kwargs={\"amount\": 2})",
+        "transaction.on_commit(partial(pay.delay, 1, amount=2))",
+        "partial(pay.apply_async, (1, 2))",
         // Nobody sees what these hold, and they may fit.
         "close.delay(*more)",
         "pay.delay(**more)",
@@ -194,4 +199,19 @@ fn a_sentence_hides_no_task() {
     assert_eq!(of("\"We can't find this order.\""), 1);
     assert_eq!(of("\"order.\" + kind"), 0);
     assert_eq!(of("f\"order.{kind}\""), 0);
+}
+
+#[test]
+fn a_start_after_the_transaction_is_a_start() {
+    for starts in [
+        "pay.delay_on_commit(1)",
+        "pay.apply_async_on_commit(args=(1,))",
+        "transaction.on_commit(partial(pay.delay, 1))",
+        "transaction.on_commit(functools.partial(pay.apply_async, kwargs={\"order_id\": 1}))",
+        "transaction.on_commit(lambda: pay.delay(1))",
+    ] {
+        let line = wrong(starts);
+        assert!(line.contains("amount"), "{line}");
+        assert!(line.contains("src/shop/views.py:7"), "{line}");
+    }
 }

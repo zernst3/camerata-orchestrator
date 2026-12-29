@@ -44,8 +44,8 @@ pub(super) fn may_hold_one(path: &str, text: &str) -> bool {
         "elery",
         "task",
         "Task",
-        ".delay(",
-        ".apply_async(",
+        ".delay",
+        ".apply_async",
         ".s(",
         ".si(",
         ".signature(",
@@ -278,6 +278,8 @@ impl<'t> Walk<'t> {
         const STARTS: &[&str] = &[
             "delay",
             "apply_async",
+            "delay_on_commit",
+            "apply_async_on_commit",
             "apply",
             "s",
             "si",
@@ -295,9 +297,17 @@ impl<'t> Walk<'t> {
                 let call = member.and_then(|m| file.up(m)).filter(|call| {
                     call.kind() == "call" && call.child_by_field_name("function") == member
                 });
+                // `partial(send_receipt.delay, order.id)`
+                let later = member.and_then(|member| {
+                    let call = file.up(file.up(member)?)?;
+                    let of = call.child_by_field_name("function").map(|f| file.text(f));
+                    let is_first = Arguments::of(file, call).plain.first() == Some(&member);
+                    (is_first && matches!(of, Some("partial" | "functools.partial")))
+                        .then_some(call)
+                });
                 let known = object.and_then(|object| self.definition(at, object));
                 let task = known.and_then(|known| by_function.get(&known));
-                if let (Some(_), None, "delay" | "apply_async") = (call, task, *method) {
+                if let (Some(_), None, true) = (call, task, is_start(method)) {
                     let object = object.map_or("", |object| file.text(object));
                     // `super().apply_async(..)`, `chain(..).delay()`: what they start is seen.
                     let is_seen = ["super(", "chain(", "group(", "chord("];
@@ -305,11 +315,12 @@ impl<'t> Walk<'t> {
                         self.starts_unseen(at, node);
                     }
                 }
-                let (Some(call), Some(task)) = (call, task) else {
+                let (Some(call), Some(task)) = (call.or(later), task) else {
                     continue;
                 };
                 let task = &tasks[*task];
-                let given = self.values_of_start(at, call, method, &task.of_base);
+                let given =
+                    self.values_of_start((at, call), later.is_some(), method, &task.of_base);
                 self.starts((at, call), &task.name, given, OtherEnd::InTheCode);
             }
         }
@@ -348,14 +359,18 @@ impl<'t> Walk<'t> {
 
     fn values_of_start(
         &self,
-        at: usize,
-        call: Node<'t>,
+        (at, call): In<'t>,
+        is_later: bool,
         method: &str,
         of_base: &HashSet<String>,
     ) -> Given {
-        let arguments = Arguments::of(&self.files[at], call);
+        let mut arguments = Arguments::of(&self.files[at], call);
+        if is_later {
+            // The first one is the start itself.
+            arguments.plain.remove(0);
+        }
         let mut given = match method {
-            "delay" | "s" | "si" => {
+            "delay" | "delay_on_commit" | "s" | "si" => {
                 let mut given = Given {
                     open: arguments.is_open,
                     ..Given::default()
@@ -519,4 +534,9 @@ fn without(body: Body, of_base: &HashSet<String>) -> Body {
     // Nothing is sent as code, and a dictionary may become anything on the way.
     taken.reads.retain(|read| read.what != Some(What::Function));
     Body::Taken(taken)
+}
+
+/// Whether a method of this name starts a task, and is nothing else.
+fn is_start(method: &str) -> bool {
+    method.starts_with("delay") || method.starts_with("apply_async")
 }
