@@ -165,8 +165,14 @@ fn a_check_is_written_undone_as_one_answered_and_said_in_the_package() {
     answer();
     stack.wait_for("the row to go", "T.count('.site-row') === 0");
     stack.click(".site-detail-undo button", "Undo");
-    stack.wait_text(".site-detail-undo", "Undone.");
+    // "Undone." goes when the pane is on the row again, so the row and the store say it here.
     stack.wait_for("the row to be back", "T.count('.site-row') === 1");
+    let back = checks(&stack, &key);
+    let given = back[0]["answers_given"].as_array().expect("answers");
+    assert!(
+        given.iter().all(|g| g.get("taken_back_at").is_some()),
+        "{back:?}"
+    );
 
     // Answered for good, the check is closed and the row keeps its Confirmed.
     answer();
