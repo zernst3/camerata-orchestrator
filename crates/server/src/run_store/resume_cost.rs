@@ -206,6 +206,7 @@ fn finder_line(key: &str) -> FinderLine {
         "joints:",
         compare::KEY_START,
         crate::trace_questions::in_scan::KEY_START,
+        crate::trace_questions::second::KEY_START,
     ];
     if key == "joints" || beside_the_pieces.iter().any(|start| key.starts_with(start)) {
         return FinderLine::Joints;

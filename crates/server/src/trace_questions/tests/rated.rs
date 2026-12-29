@@ -55,7 +55,7 @@ const FILES: Files<'_> = &[(EMPTY, READS), ("src/orders.ts", WRITES), (START, UU
 const EFFECT: &str = "a user can have the folder of somebody else emptied";
 const DOUBT: &str = "Where the order number is written is not in this part.";
 
-fn high_row() -> Finding {
+pub fn high_row() -> Finding {
     let mut row = open_at(EMPTY, 3, DOUBT);
     row.rule_id = RULE.to_string();
     row.severity = "high".to_string();
@@ -96,10 +96,14 @@ async fn after(files: Files<'_>, answer: Value) -> After {
     run_with(&repos, rows, says(&[answer]), controls, Some(&library), 0.0).await
 }
 
+/// A finding that is rated lower with everything that takes.
+pub async fn a_lower_one() -> After {
+    after(FILES, with(behind_the_column("low"), "rating", rating())).await
+}
+
 #[tokio::test]
 async fn a_rating_falls_when_the_effect_it_rests_on_is_disproved() {
-    let answer = with(behind_the_column("low"), "rating", rating());
-    let after = after(FILES, answer).await;
+    let after = a_lower_one().await;
     let row = &after.findings[0];
     assert_eq!(row.severity, "low", "{:?}", after.lines);
     // What was disproved, and what was only a doubt, is gone from the text and kept beside it.

@@ -13,7 +13,9 @@
 
 use super::answers::{BarrierKind, Verdict};
 use super::judge::{rank, Judge, Settled};
-use super::record::{Between, Check, CheckAnswer, Disagrees, Lowered, Outcome, SuppliedAt, Traced};
+use super::record::{
+    Between, Check, CheckAnswer, Disagrees, Lowered, Outcome, RuledOut, SuppliedAt, Traced,
+};
 use crate::ai_audit::agent_finder::reply::{
     FINDER_SURE_CAPTURE, FINDER_SURE_TWIN_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
 };
@@ -294,6 +296,19 @@ fn record_of(question: &str, settled: &Settled, before: &str, code: &[RepoCode])
                 .collect(),
         }),
         lowered: None,
+        ruled_out: settled
+            .ruled_out
+            .iter()
+            .map(|at| {
+                let (repo, path) = own(&at.path);
+                RuledOut {
+                    repo,
+                    path,
+                    line: at.line,
+                    quote: code_line(&at.quote),
+                }
+            })
+            .collect(),
         keeps_rating: None,
         text_before: None,
         disagrees_with: Vec::new(),

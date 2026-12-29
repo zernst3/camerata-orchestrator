@@ -27,6 +27,8 @@ pub struct Settled {
     pub keeps_rating: Option<String>,
     /// Whether the code's own search found nobody that supplies the value.
     pub nobody: bool,
+    /// The code that ruled the finding out for the second reader, when one was asked.
+    pub ruled_out: Vec<Quoted>,
 }
 
 /// How a question ended after the last word of the agent.
@@ -121,6 +123,7 @@ impl Judge<'_> {
                 complete,
                 keeps_rating: lacks.rating.first().cloned(),
                 nobody: self.finds_nobody(answer),
+                ruled_out: Vec::new(),
             })),
         }
     }

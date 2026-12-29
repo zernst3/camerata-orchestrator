@@ -77,6 +77,15 @@ pub struct Disagrees {
     pub why: String,
 }
 
+/// Code that a second reader names against the finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuledOut {
+    pub repo: String,
+    pub path: String,
+    pub line: usize,
+    pub quote: String,
+}
+
 /// Why a rating fell: the effect it rested on, and the code that shows it can't happen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lowered {
@@ -112,6 +121,9 @@ pub struct Traced {
     pub severity_before: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lowered: Option<Lowered>,
+    /// The code that rules the finding out for a second reader, who did not see the first answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ruled_out: Vec<RuledOut>,
     /// The answer gave a lower rating without the proof for it, and why the old one stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeps_rating: Option<String>,

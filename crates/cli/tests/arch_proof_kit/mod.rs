@@ -19,7 +19,7 @@ use camerata::inspect_cmd::{run_inspect_pipeline_with, InspectArgs, InspectOutco
 use camerata_server::ai_audit::agent_finder::api_agent::scripted::{ScriptedFailure, ScriptedWire};
 use camerata_server::ai_audit::agent_finder::api_agent::ApiPieceAgent;
 use camerata_server::ai_audit::agent_finder::brief_text::{
-    COMPARE_BRIEF, DATABASE_BRIEF, JOINTS_BRIEF, TRACE_BRIEF,
+    COMPARE_BRIEF, DATABASE_BRIEF, JOINTS_BRIEF, SECOND_READER_BRIEF, TRACE_BRIEF,
 };
 use camerata_server::ai_audit::agent_finder::run::{
     with_agent_factory_override, AgentFactoryOverride,
@@ -365,6 +365,37 @@ pub fn trace(room: &Room, answers: &[Value]) -> Vec<Vec<Value>> {
     ]
 }
 
+/// The second reader of what was traced: it finds no way round and quotes the line of each finding.
+fn find_no_way(room: &Room) -> Vec<Vec<Value>> {
+    const SHEET: &str = "_camerata/trace/challenge.md";
+    let sheet = room.read(SHEET, 1, 100_000).unwrap().text;
+    let mut answers: Vec<Value> = Vec::new();
+    for line in sheet.lines().filter_map(|l| l.split_once('\t')) {
+        if let Some(n) = line.1.strip_prefix("## Finding ") {
+            let n: u32 = n.parse().unwrap();
+            answers.push(json!({"n": n, "answer": "cannot_happen", "how": "", "shown_by": []}));
+        }
+        let place = line
+            .1
+            .strip_prefix("Place: ")
+            .and_then(|p| p.rsplit_once(" line "));
+        if let (Some((path, n)), Some(answer)) = (place, answers.last_mut()) {
+            let n: usize = n.parse().unwrap();
+            let text = room.piece_file_text(path).unwrap();
+            let quote = text.lines().nth(n - 1).unwrap().split_once('\t').unwrap().1;
+            answer["shown_by"] = json!([{"path": path, "line": n, "quote": quote.trim()}]);
+        }
+    }
+    let write = json!({
+        "file_path": "_camerata/out/answers-1.json",
+        "content": json!(answers).to_string(),
+    });
+    vec![
+        vec![rehearsal::tool("Read", json!({"file_path": SHEET}))],
+        vec![rehearsal::tool("Write", write)],
+    ]
+}
+
 /// The reviewer of the differences: it reads its questions and every file it answers from, where
 /// the `other` side stands, searches for `words`, and answers.
 fn second_look(room: &Room, answers: &[Value], other: &str, words: &[String]) -> Vec<Vec<Value>> {
@@ -594,6 +625,8 @@ impl PieceAgent for Playback {
             second_look(room, answers, "schema", words)
         } else if brief.starts_with(TRACE_BRIEF) {
             trace(room, &self.compared.traced)
+        } else if brief.starts_with(SECOND_READER_BRIEF) {
+            find_no_way(room)
         } else {
             script_for(
                 room,

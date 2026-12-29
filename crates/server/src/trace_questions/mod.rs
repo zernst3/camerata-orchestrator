@@ -12,7 +12,9 @@
 //! 3. Code holds each answer against the files and against its own search for the suppliers
 //!    ([`judge`], [`suppliers`]). What doesn't hold is asked for once more; after that the question
 //!    stays open and the rows stay as they are.
-//! 4. What was settled goes onto the rows ([`apply`]).
+//! 4. A second agent, which never sees the answer, tries to show that a finding which would leave
+//!    the list or be rated lower can still happen ([`second`]). Only when it can't does that count.
+//! 5. What was settled goes onto the rows ([`apply`]).
 //!
 //! In doubt a question stays open: a weakness is never lost for being unlikely. The design is
 //! `docs/design/2026-12-29_trace-open-questions.md`.
@@ -29,6 +31,7 @@ mod proof;
 mod rating;
 pub mod record;
 pub mod saved;
+pub(crate) mod second;
 pub mod sheet;
 mod source;
 pub mod suppliers;

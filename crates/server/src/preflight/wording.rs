@@ -862,8 +862,8 @@ pub fn build_agent_finder(
     if total.trace_calls > 0 {
         writeln!(
             out,
-            "  tracing open questions is in the finder stage: {} more call(s) for about ${:.2}. How \
-             many questions stay open is not known before the run, so this part is calculated from \
+            "  tracing open questions is in the finder stage: {} more call(s) for about ${:.2}, half of \
+             them for a second reader. How many questions stay open is not known before the run, so this part is calculated from \
              the number of files",
             total.trace_calls, total.trace_calls_usd
         )
@@ -1638,7 +1638,7 @@ mod tests {
             ..inputs(&repos, None)
         };
         let text = |on| build_agent_finder(&with(on), None, FINDER);
-        let said = "tracing open questions is in the finder stage: 4 more call(s) for about $";
+        let said = "tracing open questions is in the finder stage: 8 more call(s) for about $";
         assert!(!text(false).text.contains("tracing"));
         assert!(text(true).text.contains(said), "{}", text(true).text);
         assert!(text(true).estimate_usd > text(false).estimate_usd);

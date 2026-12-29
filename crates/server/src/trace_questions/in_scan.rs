@@ -6,6 +6,7 @@ use super::apply::{self, Applied};
 use super::judge::{Ended, Judge};
 use super::others::Named;
 use super::record::{Disagrees, Outcome, Traced};
+use super::second::{self, Reading};
 use super::sheet::{self, Asked, SHEET_PATH};
 use super::suppliers::{Suppliers, Unread};
 use super::{collect, Question, PER_SHEET};
@@ -27,7 +28,7 @@ pub(crate) const LINES: &str = "Traced open questions";
 const STAGE: &str = "trace-open-questions";
 
 const NOT_ASKED: &str = "the question was not asked";
-const CALL_FAILED: &str = "the call for this question failed";
+pub(super) const CALL_FAILED: &str = "the call for this question failed";
 
 /// The names of the step in the run.
 fn call() -> Call {
@@ -129,6 +130,11 @@ pub(crate) async fn trace(
         .iter()
         .map(|question| vec![Ended::Open(NOT_ASKED.to_string()); question.rows.len()])
         .collect();
+    let reading = Reading {
+        names: &names,
+        files: &files,
+        room: &room,
+    };
     let mut others = Vec::new();
     let named = Named::of(in_scan.findings);
     let all: Vec<usize> = (0..questions.len()).collect();
@@ -172,6 +178,7 @@ pub(crate) async fn trace(
                     }
                     ended[asked.question][asked.at] = settled;
                 }
+                second::read_again(these, &questions, &mut ended, &judge, &reading, in_scan).await;
             }
             Looked::GivenUp { .. } => {
                 let why = "the call for this question failed, and failed again on a resume";

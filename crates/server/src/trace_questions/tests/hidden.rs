@@ -561,7 +561,10 @@ async fn a_writer_of_the_table_that_is_left_out() {
         let files: Files<'_> = &[
             (EMPTY, READS),
             ("src/start.ts", good),
-            ("src/names.ts", "export const T = { ORDERS: 'orders' };\n"),
+            (
+                "src/names.ts",
+                "export const T_O = 'orders';\n\n\n\nexport const T = { ORDERS: 'orders' };\n",
+            ),
             ("src/again.ts", other),
         ];
         let quote = "order_number: crypto.randomUUID()";
@@ -573,7 +576,7 @@ async fn a_writer_of_the_table_that_is_left_out() {
     stay_open(vec![
         of(
             "a constant",
-            "const T_O = 'orders';\nexport const a = (req) => db.from(T_O).insert({ order_number: \
+            "import { T_O } from './names';\nexport const a = (req) => db.from(T_O).insert({ order_number: \
              req.body.n });\n",
         ),
         of(

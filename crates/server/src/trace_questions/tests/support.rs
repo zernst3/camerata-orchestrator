@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use super::super::in_scan::{trace, Line};
 use super::super::record::Traced;
+use super::readers::WithSecond;
 use crate::ai_audit::agent_finder::reply::{
     FINDER_PIECE_CAPTURE, FINDER_PROBLEM_CAPTURE, FINDER_SURE_CAPTURE, FINDER_UNSURE_WHY_CAPTURE,
 };
@@ -252,7 +253,7 @@ pub async fn run_on(
         groups: &mut groups,
     };
     let step = trace(repos.collect(), &mut discarded, &mut scan);
-    let lines = with_agent_override(Arc::new(agent), step).await;
+    let lines = with_agent_override(Arc::new(WithSecond(agent)), step).await;
     After {
         findings,
         discarded,

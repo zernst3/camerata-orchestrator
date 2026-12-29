@@ -113,7 +113,9 @@ impl Saved {
     pub fn estimate_usd(&self, controls: &RunControls) -> f64 {
         let model = finder_model_for(controls);
         let pricing = crate::preflight::agent_finder_pricing(Some(&model));
-        let call = camerata_ui_core::scan::AGENT_FINDER_TRACE_CALL.usd(&pricing.prices);
+        let of = |tokens: camerata_ui_core::scan::FinderTokens| tokens.usd(&pricing.prices);
+        let call = of(camerata_ui_core::scan::AGENT_FINDER_TRACE_CALL)
+            + of(camerata_ui_core::scan::AGENT_FINDER_SECOND_READER_CALL);
         self.questions.div_ceil(PER_SHEET) as f64 * call
     }
 
@@ -273,6 +275,22 @@ fn answer_of(traced: &Traced) -> String {
         Outcome::CannotTell => "the code doesn't tell",
     };
     out.push_str(&format!("   answer: {answer}: {}\n", traced.why));
+    if let Some(lowered) = &traced.lowered {
+        out.push_str(&format!(
+            "   rated lower: \"{}\" can't happen, by {} {}:{}: {}\n",
+            lowered.effect, lowered.repo, lowered.path, lowered.line, lowered.quote
+        ));
+        out.push_str(&format!("      the rule says: {}\n", lowered.rule_says));
+    }
+    if let Some(why) = &traced.keeps_rating {
+        out.push_str(&format!("   the rating stays: {why}\n"));
+    }
+    for at in &traced.ruled_out {
+        out.push_str(&format!(
+            "   a second reader finds no way either, by {} {}:{}: {}\n",
+            at.repo, at.path, at.line, at.quote
+        ));
+    }
     if let Some(check) = &traced.check {
         out.push_str(&format!("   to check: {}, at {}\n", check.what, check.how));
         for a in &check.answers {

@@ -1959,6 +1959,15 @@ pub const AGENT_FINDER_TRACE_CALL: FinderTokens = FinderTokens {
     cache_write: 100_000.0,
     output: 18_000.0,
 };
+/// The call behind it, in which a second agent looks for a way round the answers that would take a
+/// finding off the list or lower its rating. NOT fitted: calculated for three findings, each
+/// followed through about five files, in about twenty turns, and priced for every tracing call.
+pub const AGENT_FINDER_SECOND_READER_CALL: FinderTokens = FinderTokens {
+    input: 0.0,
+    cache_read: 1_000_000.0,
+    cache_write: 75_000.0,
+    output: 9_000.0,
+};
 /// How many questions one such call is given (`camerata_server::trace_questions::PER_SHEET`).
 pub const AGENT_FINDER_QUESTIONS_PER_TRACE_CALL: usize = 6;
 /// How many open questions a run leaves for each problem it finds, the places nobody looked at
@@ -2081,7 +2090,8 @@ pub struct AgentFinderEstimate {
     /// The calls that compare the app with its database, for the differences the code shows now.
     pub database_calls: usize,
     pub database_calls_usd: f64,
-    /// The calls that trace the questions the pieces leave open, 0 while that is off
+    /// The calls that trace the questions the pieces leave open, each with the call of its second
+    /// reader, 0 while that is off
     /// ([`Self::with_open_questions`]).
     pub trace_calls: usize,
     pub trace_calls_usd: f64,
@@ -2176,10 +2186,11 @@ impl AgentFinderEstimate {
     pub fn with_open_questions(mut self, pricing: &AgentFinderPricing<'_>) -> Self {
         let files: usize = self.rows.iter().map(|r| r.files).sum();
         let questions = files as f64 * RUN_FIT.sites_per_file * AGENT_FINDER_QUESTIONS_PER_PROBLEM;
-        self.trace_calls =
-            (questions / AGENT_FINDER_QUESTIONS_PER_TRACE_CALL as f64).ceil() as usize;
-        self.trace_calls_usd =
-            self.trace_calls as f64 * AGENT_FINDER_TRACE_CALL.usd(&pricing.prices);
+        let batches = (questions / AGENT_FINDER_QUESTIONS_PER_TRACE_CALL as f64).ceil() as usize;
+        self.trace_calls = 2 * batches;
+        self.trace_calls_usd = batches as f64
+            * (AGENT_FINDER_TRACE_CALL.usd(&pricing.prices)
+                + AGENT_FINDER_SECOND_READER_CALL.usd(&pricing.prices));
         self.expected_usd += self.trace_calls_usd;
         self.with_range()
     }
