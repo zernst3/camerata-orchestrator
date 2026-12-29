@@ -1449,18 +1449,16 @@ fn instantiate_remediation_falls_back_to_a_readable_generic_for_unfilled_known_t
 }
 
 #[test]
-fn instantiate_remediation_never_emits_a_raw_token_for_an_unknown_placeholder() {
+fn instantiate_remediation_leaves_what_is_no_token_of_the_library() {
+    // A tag or a type of a project's own rule. That every token of the library is known is held by
+    // `report_export::placeholders`.
     let captures = std::collections::BTreeMap::new();
-    let text = instantiate_remediation(
-        "Check <some-totally-unmapped-token> before shipping.",
-        "a.rs",
-        &captures,
-    );
-    assert!(
-        !text.contains('<') && !text.contains('>'),
-        "raw token escaped: {text:?}"
-    );
-    assert_eq!(text, "Check the affected resource before shipping.");
+    for own in [
+        "Put the items of `<ul>` in <my-list> before shipping.",
+        "Return a Promise<file> and no Promise<string>.",
+    ] {
+        assert_eq!(instantiate_remediation(own, "a.rs", &captures), own);
+    }
 }
 
 // ── C4-R3 defect 4: a literal angle-bracketed EXAMPLE in authored prose is not a token ──
@@ -1511,15 +1509,13 @@ fn instantiate_remediation_still_fills_a_real_token_alongside_a_literal_example(
 }
 
 #[test]
-fn is_placeholder_token_shape_accepts_only_lowercase_hyphenated_identifiers() {
-    assert!(is_placeholder_token_shape("path"));
-    assert!(is_placeholder_token_shape("function-name"));
-    assert!(is_placeholder_token_shape("secret-kind"));
-    assert!(!is_placeholder_token_shape(""));
-    assert!(!is_placeholder_token_shape("img src=x onerror=alert(1)"));
-    assert!(!is_placeholder_token_shape("SELECT 1"));
-    assert!(!is_placeholder_token_shape("Entity"));
-    assert!(!is_placeholder_token_shape("T, E"));
+fn only_the_tokens_of_the_library_are_placeholders() {
+    for token in ["path", "function-name", "secret-kind", "privileged action"] {
+        assert!(is_placeholder_token(token), "{token}");
+    }
+    for own in ["", "img src=x onerror=alert(1)", "string", "ul", "T, E"] {
+        assert!(!is_placeholder_token(own), "{own}");
+    }
 }
 
 #[test]

@@ -202,7 +202,7 @@ impl std::fmt::Display for ToolSetRefusal {
 }
 
 /// The tool set an inspection needs, from the rules it previews and the stacks of its
-/// repositories. Mirrors `merge_scan_preview` exactly: per repository, the preview rules that
+/// repositories. Mirrors `crate::collect_scan_preview` exactly: per repository, the preview rules that
 /// apply to it, gated by the languages its admitted files are in
 /// ([`crate::scan_tools::group_by_tool`]). Reads the repositories' file lists (no tool runs, no
 /// network).

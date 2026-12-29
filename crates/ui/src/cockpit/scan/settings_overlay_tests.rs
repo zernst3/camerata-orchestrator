@@ -350,3 +350,42 @@ async fn settings_that_open_again_show_the_change_that_was_on_its_way() {
     let select = &select[..select.find("</select>").expect("its end")];
     assert!(select.contains("value=\"engine\" selected"), "{select}");
 }
+
+/// A plan was made with the settings of then. When one of them changes, also after the settings had
+/// closed, the pre-flight says so and Start is off until it was worked out again.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_changed_setting_makes_the_open_preflight_an_old_one() {
+    let change = &every_change()[0];
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_plan(&server, plan(None)).await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p-1/step-models"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(&change.stored)
+                .set_delay(Duration::from_millis(500)),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_proposed);
+    screen.pump(900).await;
+    screen.click_tour("run-inspection");
+    screen.pump(1500).await;
+    assert!(!tag_of(&screen.html(), "preflight-start").contains("disabled"));
+    open_settings(&mut screen).await;
+    (change.make)(&screen);
+    screen.pump(50).await;
+    close_settings(&mut screen).await;
+    let said = "The choices for this run changed. Work out the pre-flight again before you start.";
+    wait_for(&mut screen, "the pre-flight", said).await;
+    assert!(tag_of(&screen.html(), "preflight-start").contains("disabled"));
+    screen.click("preflight-again");
+    screen.pump(1500).await;
+    assert!(!tag_of(&screen.html(), "preflight-start").contains("disabled"));
+    let sent = server.received_requests().await.expect("recorded");
+    let started = |r: &&wiremock::Request| r.url.path().ends_with("/audit/start");
+    assert_eq!(sent.iter().filter(started).count(), 0);
+}

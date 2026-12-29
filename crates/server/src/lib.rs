@@ -274,6 +274,8 @@ pub mod terminal;
 #[doc(hidden)]
 pub mod test_git;
 pub mod test_tamper;
+/// The external tools of an inspection, run before the AI review and joined after it.
+pub mod tool_phase;
 pub mod tool_provisioning;
 mod tool_row_groups;
 pub use tool_row_groups::settle_tool_causes;
@@ -1300,7 +1302,72 @@ impl AppState {
         // The rules the run kept, copied beside the inspection (#560): an imported run (#562)
         // keeps them the same way as an app scan.
         entry.rule_digest = self.keep_run_rule_snapshot(project_id, report.run_id.as_deref());
+        // The delivered inspection the run continues from (#416), as the run recorded it.
+        entry.earlier = report
+            .run_id
+            .as_deref()
+            .and_then(|run| crate::run_store::read_record(run).ok())
+            .and_then(|record| record.earlier);
         Some(entry)
+    }
+
+    /// The delivered inspection the exported one continues from, as its package names it (#418):
+    /// of the entry `entry_id`, or of the latest without one.
+    fn earlier_named(
+        &self,
+        project_id: &str,
+        entry_id: Option<&str>,
+    ) -> Option<crate::reinspection::earlier::naming::EarlierNamed> {
+        self.inspections.read(project_id, |entries| {
+            let entry = match entry_id {
+                Some(id) => entries.iter().find(|e| e.id == id),
+                None => entries.last(),
+            };
+            entry
+                .and_then(|e| e.earlier.as_ref())
+                .map(crate::reinspection::earlier::naming::EarlierNamed::of)
+        })
+    }
+
+    /// Freeze the rows of a client package that was just released (#417), while the inspection
+    /// after the fixes is switched on. A failure never blocks the export: the inspection then
+    /// can't be continued from until its package is exported again, and the refusal says so.
+    fn keep_delivered_rows(
+        &self,
+        project_id: &str,
+        released: &crate::release_gate::ReleasedZip,
+        package: &crate::inspections::PackageRecord,
+        reviewed: &crate::report_export::ReviewedReport,
+    ) {
+        if !self
+            .feature_flags
+            .is_on(crate::feature_flags::Feature::InspectionAfterFixes)
+        {
+            return;
+        }
+        let kept = crate::reinspection::delivered::freeze(released, package, reviewed)
+            .map_err(|e| e.to_string())
+            .and_then(|rows| {
+                self.inspections
+                    .keep_delivered(project_id, rows)
+                    .map_err(|e| e.to_string())
+            });
+        match kept {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(
+                    project = project_id,
+                    "no inspection holds the package that was released, so its rows were not kept"
+                );
+            }
+            Err(e) => {
+                tracing::warn!(
+                    project = project_id,
+                    error = %e,
+                    "could not keep the rows that were delivered"
+                );
+            }
+        }
     }
 
     /// Remember Claude Code sessions that model calls made AFTER the inspection finished (the
@@ -2050,6 +2117,18 @@ fn router_listening_on(
             post(crate::client_source::outside_runs::import_route),
         )
         .route("/api/inspections/:id/figures", get(inspection_figures))
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes",
+            get(reinspection::after_fixes::routes::read),
+        )
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes/review",
+            post(reinspection::after_fixes::routes::review),
+        )
+        .route(
+            "/api/projects/:id/inspections/:inspection/after-fixes/report",
+            post(reinspection::after_fixes::routes::report),
+        )
         .route("/api/inspections/:id/plan", get(run_resume_plan))
         .route("/api/inspections/:id/resume", post(run_resume_start))
         .route("/api/inspections/:id/restart", post(run_restart_start))
@@ -3303,7 +3382,7 @@ pub(crate) async fn start_audit_job(
                 } else {
                     // Derive the UNION of all languages present across every source repo.
                     // Stack-gating uses this union so the pre-declared tool count matches the
-                    // tools that `merge_scan_preview` will actually run (which gates per-repo
+                    // tools that the tool phase will actually run (which gates per-repo
                     // but adds to the same job). Using the union is conservative: a tool
                     // present in ANY repo stays in the denominator.
                     let mut union_languages = std::collections::HashSet::<String>::new();
@@ -3799,6 +3878,47 @@ pub(crate) async fn start_audit_job(
                 );
                 return;
             }
+            // The external tools run before the first model call, so one that cannot be provisioned
+            // ends the run before anything is paid for (#587, #582). What they found is held and
+            // joins the report after the review, where it always did (`tool_phase`).
+            #[allow(unused_mut)]
+            let mut dep_audit_limit = std::time::Duration::from_secs(60);
+            #[cfg(test)]
+            if let Some(short) = crate::tool_phase::short_dep_audit_limit() {
+                dep_audit_limit = short;
+            }
+            let tool_inputs = run_deterministic.then(|| crate::tool_phase::ToolInputs {
+                sources: &sources,
+                preview_rules: &preview_rules,
+                corpus: corpus.as_ref(),
+                scope: &scan_scope,
+                tooling: client_tooling,
+                tools: &tools,
+                job: Some((&body_jobs, &body_jid)),
+                // The app never waits longer than this for one repository's dependency scan; a scan
+                // past it is a disclosed note.
+                dep_audit_limit: Some(dep_audit_limit),
+            });
+            #[cfg(test)]
+            let (tool_inputs, after_the_review) =
+                match std::env::var_os(crate::tool_phase::AFTER_THE_REVIEW) {
+                    Some(_) => (None, tool_inputs),
+                    None => (tool_inputs, None),
+                };
+            let mut tool_phase = None;
+            if let Some(inputs) = tool_inputs {
+                let run = Box::pin(crate::tool_phase::run_tools_until_stopped(
+                    inputs,
+                    &run_control,
+                ));
+                match run.await {
+                    Ok(phase) => tool_phase = Some(phase),
+                    Err(stop) => {
+                        body_jobs.fail(&body_jid, stop.to_string());
+                        return;
+                    }
+                }
+            }
             // The run's control is in scope, so the meters the audit makes link the run's outage
             // stop to it: a call that is waiting out the network never sends after the stop.
             // Boxed from the inside out: a future built by value inside another is copied through
@@ -3844,8 +3964,7 @@ pub(crate) async fn start_audit_job(
             // Stage 1's sessions; taken again after stage 2, before the run is saved (#831).
             report.provenance.model_sessions = sessions.snapshot();
             // TEST SUPPORT (#889): the job fails here, after stage 1's model calls and before any
-            // inspection is saved, the way a preview or dependency audit tool that cannot be
-            // provisioned ends it. Production builds have no such seam.
+            // inspection is saved. Production builds have no such seam.
             #[cfg(any(test, feature = "test-support"))]
             if std::env::var_os("CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE").is_some() {
                 body_jobs.fail(
@@ -3875,128 +3994,18 @@ pub(crate) async fn start_audit_job(
                 engagement_project.as_ref(),
                 &report,
             ));
-            // SCAN-TIME deterministic PREVIEW pass (advisory; not enforced until wired). Gated on
-            // the deterministic selection; reports per-tool progress into the job so the cockpit's
-            // deterministic progress view shows each preview tool start/run/done live.
-            if run_deterministic {
-                // A tool that could not be provisioned mid-run stops the run (#587, #582).
-                if let Err(stop) = Box::pin(merge_scan_preview(
-                    &mut report,
-                    &sources,
-                    &preview_rules,
-                    corpus.as_ref(),
-                    Some((&body_jobs, &body_jid)),
-                    client_tooling,
-                    &scan_scope,
-                    &tools,
-                ))
-                .await
-                {
-                    body_jobs.fail(&body_jid, stop.to_string());
-                    return;
-                }
-                body_jobs.settle_unstarted_tools(&body_jid, crate::jobs::NEVER_STARTED, |tool| {
-                    !tool.ends_with("dep-audit")
-                });
+            // What the tools found joins the reviewed report here, after the review and before the
+            // evidence gate, the severity bounds and the group review, which all read every row.
+            #[cfg(test)]
+            if let Some(inputs) = after_the_review {
+                let found = Box::pin(crate::tool_phase::run_tools(inputs)).await;
+                let found = found.expect("the comparison's tools run");
+                tool_phase = Some(crate::tool_phase::ToolPhase::Done(Box::new(found)));
             }
-
-            // ── Always-on dep-audit (osv-scanner) — runs LAST, hard-bounded ──────────
-            //
-            // dep-audit runs AFTER the floor AND the preview linters so a slow osv-scanner never
-            // blocks them. osv-scanner is provisioned first, outside the bound; a provisioning
-            // failure fails the job (#587). Only the scan is bounded, at 60 s; a scan past it
-            // is a disclosed note and the scan completes without dep-audit findings.
-            //
-            // Gated on `run_deterministic` (dep-audit is part of the deterministic floor);
-            // CAMERATA_DISABLE_DEP_AUDIT bypasses it entirely for test isolation.
-            if run_deterministic {
-                use tokio::time::Duration;
-                let dep_audit_timeout = Duration::from_secs(60);
-                // Pass-1 W1 seal fix: snapshotted so the whole loop's net additions get ONE ledger
-                // stage entry (see `crate::scan_ledger::record_addition_stage`).
-                // Runtime and framework end of life and known runtime vulnerabilities: the rows
-                // join the enrichment range below, labelled and floored like a dependency one.
-                let runtime_rows_in = report.findings.len();
-                Box::pin(crate::runtime_audit::run_runtime_audit(
-                    &mut report,
-                    &sources,
-                    &scan_scope,
-                ))
-                .await;
-                let dep_audit_rows_in = report.findings.len();
-                let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
-                for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
-                    let spec = spec.as_str();
-                    let repo_scope = scan_scope.for_repo(spec);
-                    let dep_key =
-                        crate::jobs::progress_tool_key(spec, "dep-audit", sources.len() > 1);
-                    // Running from the moment it starts, not queued until it has ended (#198).
-                    body_jobs.det_tool_running(&body_jid, &dep_key);
-                    // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
-                    // (#587, the run-integrity rule). Only the scan is bounded.
-                    let run = Box::pin(crate::dep_audit::run_dep_audit_bounded(
-                        spec,
-                        dir,
-                        &repo_scope,
-                        &tools,
-                        dep_audit_timeout,
-                    ));
-                    let (dep_findings, dep_note, dep_files) = match run.await {
-                        Ok(result) => result,
-                        Err(stop) => {
-                            body_jobs.fail(&body_jid, stop.to_string());
-                            return;
-                        }
-                    };
-                    let dep_note = dep_note.map(|mut note| {
-                        note.repo.get_or_insert_with(|| spec.to_string());
-                        note
-                    });
-                    // An audit that checked nothing never reads as zero findings (#198).
-                    crate::dep_audit::show_dep_audit_progress(
-                        &body_jobs,
-                        &body_jid,
-                        &dep_key,
-                        &crate::dep_audit::dep_audit_progress(
-                            dep_findings.len(),
-                            dep_note.as_ref(),
-                            dep_files.len(),
-                        ),
-                    );
-                    osv_runs.push(crate::vuln_intel::OsvRun::from_note(
-                        spec,
-                        dep_note.as_ref(),
-                    ));
-                    crate::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
-                    if !dep_findings.is_empty() {
-                        report.findings.extend(dep_findings);
-                    }
-                    if let Some(note) = dep_note {
-                        report.coverage_notes.push(note);
-                    }
-                }
+            if let Some(phase) = tool_phase {
+                phase.join(&mut report, &sources, corpus.as_ref());
+                // A check of a repository that could not be read never started.
                 body_jobs.settle_unstarted_tools(&body_jid, crate::jobs::NEVER_STARTED, |_| true);
-                // KEV / EPSS enrichment and the "vulnerability data as of" stamp, once per run
-                // (the one implementation, shared with the CLI). The job receives the dependency
-                // rows only after enrichment, so the live view never shows an unlabelled row. The
-                // wait is bounded: both feeds share `vuln_intel::ENRICHMENT_BUDGET` (45 s), after
-                // which a feed counts as failed (cache, or not checked) and the rows are released.
-                Box::pin(crate::vuln_intel::enrich_dependency_findings(
-                    &mut report,
-                    runtime_rows_in,
-                    &osv_runs,
-                ))
-                .await;
-                if report.findings.len() > runtime_rows_in {
-                    body_jobs.add_findings(&body_jid, report.findings[runtime_rows_in..].to_vec());
-                }
-                crate::scan_ledger::record_addition_stage(
-                    &mut report.ledger,
-                    "dependency-audit-merge",
-                    dep_audit_rows_in,
-                    report.findings.len(),
-                    "dep_audit_findings",
-                );
             }
 
             // ── Pass-1 W1 seal fix: evidence-of-violation gate — LAST row-adding pass ────
@@ -4212,6 +4221,7 @@ pub(crate) async fn start_audit_job(
                         // Units created from findings learn which of their findings are gone.
                         crate::remediation::record_retest_evidence(
                             &scan_state.uow,
+                            &scan_state.inspections,
                             id,
                             &entry,
                             &base_rules_fingerprint,
@@ -5400,6 +5410,7 @@ async fn export_product(
     // The same options, set the same way, as the PDF route (`prepare_export_options`).
     prepare_export_options(&mut req.options, &project, &report);
     req.options.operator_roots = state.export_operator_roots(&project);
+    req.options.earlier = state.earlier_named(&id, exported_id.as_deref());
 
     // ONE assembly (`release_gate::build_product_package`) and ONE path to zip bytes
     // (`release_gate::release`), shared by this handler, the PDF route, `camerata inspect
@@ -5434,8 +5445,14 @@ async fn export_product(
     // not be the latest any more. A failure to save never blocks the export the operator asked for.
     if let Some(entry) = exported_id.as_deref() {
         let package = released.package_record();
-        if let Err(e) = state.inspections.set_package_of(&id, entry, package) {
+        if let Err(e) = state
+            .inspections
+            .set_package_of(&id, entry, package.clone())
+        {
             tracing::warn!(project = %id, "could not record the delivered package: {e}");
+        }
+        if !req.options.internal {
+            state.keep_delivered_rows(&id, &released, &package, &reviewed);
         }
     }
     // A client package released from a saved run is recorded on that run (#646), as the command
@@ -5624,17 +5641,33 @@ pub fn product_export_readme(
         String::new()
     };
     let tickets_end = tickets_paragraph_end();
+    // One line, and only for an inspection that continues from a delivered one (#418).
+    let earlier = provenance
+        .earlier
+        .as_ref()
+        .map(|named| format!("{}\n", named.readme_line()))
+        .unwrap_or_default();
+    let sharing = indented(
+        &package_paths::Sharing::new(
+            provenance.client_name.as_deref().unwrap_or_default(),
+            &provenance.made_by,
+        )
+        .readme(),
+    );
     let files = format!(
         "Codebase Inspection - Product Export\n\
          =====================================\n\
          \n\
          This ZIP holds the files below. All of them come from the same inspection.\n\
+         {earlier}\n\
+         Sharing this package\n\
+{sharing}\
          \n\
          {pdf}\n\
          \x20 The report to read first. It has the cover, the executive summary, the scorecard by\n\
          \x20 area, the severity by effort matrix, the problems with their citations and fixes,\n\
          \x20 what is healthy, the dependency snapshot and how the inspection was done. It is\n\
-         \x20 written for a board, a buyer or a decision maker. Problems ruled out are left out\n\
+         \x20 written for the people who decide about the fixes. Problems ruled out are left out\n\
          \x20 and counted once, in the methodology section.\n\
          \n\
          {workbook}\n\
@@ -5691,9 +5724,9 @@ pub fn product_export_readme(
          \x20 the ticket addresses, one to a line. To import the file:\n\
          \x20 - Jira: map {title} to Summary, {description} to Description, {priority} to Priority\n\
          \x20   (Highest, High, Medium or Low), {labels} to Labels (split on commas) and {place_list} to\n\
-         \x20   any text field. {estimate} is text, not a duration: for one fix it is the estimate\n\
-         \x20   for one place, and for a ticket of several fixes it is the total: each fix's\n\
-         \x20   estimate for one place times its places, added up.\n\
+         \x20   any text field. {estimate} is text, not a duration. It is for the whole ticket:\n\
+         \x20   a fix is one change with one estimate, however many places it has. A ticket of\n\
+         \x20   several fixes adds their estimates up.\n\
          \x20 - Linear: {title}, {description} and {labels} map to the fields of the same name.\n\
          \x20   {priority} maps as Highest to Urgent, High to High, Medium to Medium and Low to\n\
          \x20   Low.\n\
@@ -5891,6 +5924,9 @@ pub struct ManifestProvenance {
     /// 22c: who the inspection was prepared for (the inspection setup's client name, the same
     /// name the confidentiality marking prints). `None` only for a caller that set none.
     pub client_name: Option<String>,
+    /// Who made the package: the brand, else the preparer. The README names them, as the first
+    /// page of the PDF does.
+    pub made_by: String,
     /// 22c: how many corpus rules the inspection applied (the distinct audited rule ids found
     /// in the loaded corpus). `None` when no corpus was loaded.
     pub corpus_rules_applied: Option<usize>,
@@ -5921,6 +5957,9 @@ pub struct ManifestProvenance {
     /// [`crate::report_export::CoverJson::scanned_with`]); `None` for an inspection saved before
     /// it was recorded. The package build is the running binary ([`Self::package_built_with`]).
     pub scanned_with: Option<crate::onboard::ScanBuild>,
+    /// The delivered inspection this one continues from (#418); `None` for a first inspection,
+    /// whose README and manifest say nothing about it.
+    pub earlier: Option<crate::reinspection::earlier::naming::EarlierNamed>,
 }
 
 /// The report version a package states and its two dates (#720), as the cover states them.
@@ -6063,6 +6102,10 @@ impl ManifestProvenance {
         // Present only on an internal package of a new report version (#646).
         if let Some(seal) = &self.replaces_report_seal {
             inspection["replaces_report_seal"] = serde_json::json!(seal);
+        }
+        // Present only for an inspection that continues from a delivered one (#418).
+        if let Some(earlier) = &self.earlier {
+            inspection[crate::reinspection::earlier::naming::KEY] = serde_json::json!(earlier);
         }
         inspection
     }
@@ -6217,6 +6260,20 @@ pub const BUILD_LINE_PACKAGE: &str = "Package built with: ";
 pub const INTERNAL_INCOMPLETE_README_LINE: &str = "INTERNAL INCOMPLETE: this inspection did not \
      run to completion and is not for a client.";
 
+/// `text` in lines of at most 88 characters, two blanks before each, as the README's paragraphs are.
+fn indented(text: &str) -> String {
+    let mut lines = vec![String::from(" ")];
+    for word in text.split_whitespace() {
+        if lines.last().map_or(0, String::len) + 1 + word.len() > 88 {
+            lines.push(String::from(" "));
+        }
+        let line = lines.last_mut().expect("there is always a line");
+        line.push(' ');
+        line.push_str(word);
+    }
+    lines.join("\n") + "\n"
+}
+
 /// The README line that states the inspection was stopped by the operator's spend limit. Printed
 /// only when [`ManifestProvenance::cost_cap_reached`] is true; the release gate parses it back.
 pub const COST_CAP_README_LINE: &str = "Spend limit: reached. This inspection is INCOMPLETE; the \
@@ -6233,7 +6290,7 @@ pub const COST_CAP_UNENFORCED_README_LINE: &str = "Spend limit: could not be enf
 fn manifest_file_facts(path: &str) -> (String, Option<String>) {
     let base = path.rsplit('/').next().unwrap_or(path);
     let purpose = if path.ends_with(".pdf") {
-        "The report for a decision maker: the problems, their fixes and how the inspection was done."
+        "The report for the people who decide about the fixes: the problems, their fixes and how the inspection was done."
     } else if path.ends_with(".xlsx") {
         "The complete working list, sheet by sheet, for the engineers doing the fixes."
     } else if path == INSPECTION_JSON {

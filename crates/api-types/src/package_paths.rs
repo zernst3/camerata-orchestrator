@@ -13,6 +13,67 @@
 //! The `const` is always built from the macro, so the two cannot differ. A source-grep test in
 //! the server crate (`package_paths_guard`) fails the build if a path is spelled any other way.
 
+/// What the package says of sharing it, in one place for the PDF's first page, the README and the
+/// app's help. The client may share it with anybody; who may rely on it is limited.
+pub struct Sharing {
+    /// Who it was made for, on one line.
+    client: String,
+    /// Who made it and answers for it to the client alone, on one line.
+    made_by: String,
+}
+
+impl Sharing {
+    /// `client`: the client's name, or an empty text when none is known. `made_by`: the brand, else
+    /// the preparer. A name is printed on one line whatever it holds.
+    pub fn new(client: &str, made_by: &str) -> Self {
+        let one_line = |name: &str| name.split_whitespace().collect::<Vec<_>>().join(" ");
+        Self {
+            client: one_line(client),
+            made_by: one_line(made_by),
+        }
+    }
+
+    /// On the first page of the PDF, which has said who the report was prepared for.
+    pub fn first_page(&self) -> String {
+        let whose = if self.client.is_empty() {
+            "The company it was made for"
+        } else {
+            &self.client
+        };
+        format!("{whose} may share it as it sees fit. {}", self.terms())
+    }
+
+    /// In the README, which speaks to the client.
+    pub fn readme(&self) -> String {
+        format!(
+            "You may share this package as you see fit. {}",
+            self.terms()
+        )
+    }
+
+    /// What both say word for word.
+    pub fn terms(&self) -> String {
+        let client = if self.client.is_empty() {
+            "the company it was made for"
+        } else {
+            &self.client
+        };
+        format!(
+            "It names the exact places of weaknesses, so we suggest sharing it only with people \
+             you trust until they are fixed. It was written for {client} alone: {} accepts no \
+             responsibility to anybody else who relies on it.",
+            self.made_by
+        )
+    }
+}
+
+/// The same for the operator, in the app's help.
+pub const SHARING_FOR_THE_OPERATOR: &str =
+    "The client may share the package as it sees fit. The package names the exact places of \
+     weaknesses, so it suggests sharing it only with people the client trusts until they are \
+     fixed. It was written for the client alone: the brand, or else the preparer, accepts no \
+     responsibility to anybody else who relies on it.";
+
 /// The name of the top level of the client package (#690): one thing a developer needs to do,
 /// covering one or more Fixes, and one ticket in the tickets file. THE ONE PLACE the word is
 /// written: the server's vocabulary builds every header, sheet name, sentence and Glossary entry

@@ -117,7 +117,7 @@ async fn a_short_table_stands_on_one_page() {
             .iter()
             .find(|p| p.contains("Area-0"))
             .expect("the scorecard");
-        assert!(page.contains("Rules clean"), "{areas} areas: {page}");
+        assert!(page.contains("Rules of the area"), "{areas} areas: {page}");
         for i in 0..areas {
             assert!(page.contains(&format!("Area-{i}")), "{areas} areas: {page}");
         }

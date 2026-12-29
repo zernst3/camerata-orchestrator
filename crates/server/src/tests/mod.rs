@@ -27,6 +27,7 @@ mod chat_ask_finding;
 mod chat_router_lock;
 pub(crate) mod client_package;
 mod credentials_engagement;
+mod delivered_rows_export;
 mod exec_receivers;
 mod exports_context;
 mod governance_write;

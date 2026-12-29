@@ -46,19 +46,6 @@ fn priority_of(severity: &str) -> &'static str {
     }
 }
 
-/// `low` effort as the band the report states for a finding of that effort.
-fn estimate_of(effort: &str, places: usize) -> String {
-    if effort.is_empty() {
-        return "not estimated this run".to_string();
-    }
-    let (_, band) = crate::report_export::effort_hours_bounds(Some(effort));
-    if places > 1 {
-        format!("{band} {}", v::PER_PLACE)
-    } else {
-        band
-    }
-}
-
 fn label_part(text: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -74,6 +61,13 @@ fn label_part(text: &str) -> String {
         }
     }
     out
+}
+
+/// That problems of a Fix wait for the client to confirm the risk; `None` when none does.
+fn client_line(g: &FixFacts) -> Option<String> {
+    let waits = |s: &&super::subgroups::SiteFact| v::waits_for_the_client(&s.decided);
+    let waiting = g.to_do.iter().filter(waits).count();
+    (waiting > 0).then(|| v::waits_for_the_client_line(waiting, g.to_do.len()))
 }
 
 /// Why a Fix waits for a decision, in the words of the rules that wait; empty when none says.
@@ -115,6 +109,9 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
     if g.class == crate::review_tree::FixClass::NeedsDecision {
         description.push(v::needs_a_decision_line(&decision_why(g)));
     }
+    if let Some(line) = client_line(g) {
+        description.push(line);
+    }
     // The reviewer's summary is not here: a ticket carries the two reasons written for the client.
     if !g.why_business.is_empty() {
         description.push(format!("{}: {}", v::H_WHY_BUSINESS, g.why_business));
@@ -139,11 +136,9 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         })
         .collect();
     description.push(format!("{}\n{}", v::TICKET_CLOSES, closes.join("\n")));
-    if !g.fix.is_empty() {
-        description.push(format!("Fix: {}", g.fix));
-    }
-    if !g.worked_example.is_empty() {
-        description.push(format!("{}: {}", v::H_EXAMPLE, g.worked_example));
+    description.push(format!("{}: {}", v::H_WHAT_TO_DO, g.what_to_do()));
+    if let Some(general) = g.general_advice() {
+        description.push(format!("{}: {general}", v::H_GENERAL_ADVICE));
     }
     if !g.compared_with.is_empty() {
         description.push(compared_lines(g, ""));
@@ -199,7 +194,7 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         description.join("\n\n"),
         priority_of(&g.severity).to_string(),
         labels.join(","),
-        estimate_of(&g.effort, g.to_do_places.len()),
+        crate::report_export::estimate::words(&g.effort),
         g.id.clone(),
         g.id.clone(),
         g.to_do_places.len().to_string(),
@@ -227,26 +222,20 @@ fn place_lines(places: &[crate::onboard::SitePlace], with_repo: bool) -> String 
     shown.join("\n")
 }
 
-/// The Estimate of a ticket of several Fixes: the true total. Each Fix that has an estimate counts
-/// its per-place band once for every place of it, and the total is stated for those places and
-/// Fixes, with the Fixes that have no estimate counted apart.
-fn total_estimate(fixes: &[&FixFacts]) -> String {
-    let (mut low, mut high, mut estimated, mut places) = (0u32, 0u32, 0, Vec::new());
-    for g in fixes {
-        if let (Some((lo, hi)), _) = crate::report_export::effort_hours_bounds(Some(&g.effort)) {
-            let n = g.to_do_places.len().max(1);
-            low += lo * n as u32;
-            high += hi * n as u32;
-            places.extend(g.to_do_places.iter().cloned());
-            estimated += 1;
-        }
+/// The Estimate of a Task: of its one Fix the estimate of that Fix, of several the sum of the
+/// estimate of each, once ([`crate::report_export::estimate`]), with the Fixes that have none
+/// counted apart.
+pub(super) fn estimate_of(fixes: &[&FixFacts]) -> String {
+    use crate::report_export::estimate::{hours_of_words, words, Total};
+    if let [one] = fixes {
+        return words(&one.effort);
     }
-    v::task_estimate(
-        (estimated > 0).then_some((low, high)),
-        crate::review_tree::distinct_places(places).len(),
-        estimated,
-        fixes.len() - estimated,
-    )
+    let total = Total::of(
+        fixes
+            .iter()
+            .map(|g| (g.id.clone(), hours_of_words(&words(&g.effort)))),
+    );
+    v::task_estimate(&total)
 }
 
 /// The ticket of a Task of several Fixes: what to do once, then every Fix it covers with its
@@ -271,6 +260,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
         description.push(format!("{}: {}", v::H_WHAT_TO_DO, task.what_to_do));
     }
     let mut shown_why: std::collections::BTreeSet<(&str, String)> = Default::default();
+    let mut shown_advice: std::collections::BTreeSet<&str> = Default::default();
     let listed: Vec<String> = fixes
         .iter()
         .map(|g| {
@@ -285,15 +275,19 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
                 v::fix_class_label(g.class)
             );
             // The Fix's own instruction, under the Fix: it is this Fix's, not the Task's.
-            if !g.fix.is_empty() && g.fix != task.what_to_do {
-                line.push_str(&format!("\n  {}: {}", v::H_WHAT_TO_DO, g.fix));
+            if g.what_to_do() != task.what_to_do {
+                line.push_str(&format!("\n  {}: {}", v::H_WHAT_TO_DO, g.what_to_do()));
             }
-            // The example from the client's own code, as the Fix's own ticket gives it.
-            if !g.worked_example.is_empty() {
-                line.push_str(&format!("\n  {}: {}", v::H_EXAMPLE, g.worked_example));
+            // The Fixes of one rule share its advice: it is there once.
+            let general = g.general_advice();
+            if let Some(general) = general.filter(|text| shown_advice.insert(*text)) {
+                line.push_str(&format!("\n  {}: {general}", v::H_GENERAL_ADVICE));
             }
             if !g.compared_with.is_empty() {
                 line.push_str(&format!("\n{}", compared_lines(g, "  ")));
+            }
+            if let Some(client) = client_line(g) {
+                line.push_str(&format!("\n  {client}"));
             }
             // Why it matters, as the Fix's own ticket says it, once for each distinct text.
             for (head, text) in [
@@ -348,7 +342,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
         description.join("\n\n"),
         priority_of(&task.severity).to_string(),
         labels.join(","),
-        total_estimate(&fixes),
+        estimate_of(&fixes),
         task.id.clone(),
         fixes
             .iter()

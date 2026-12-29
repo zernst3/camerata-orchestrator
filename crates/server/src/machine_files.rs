@@ -187,9 +187,8 @@ fn url_list(urls: &str) -> Vec<String> {
 }
 
 /// The numbers beside a row's prose: `(citation_url_list, est_hours_min, est_hours_max)`.
-fn added_values(urls: &str, effort: &str) -> (Value, Value, Value) {
-    let bounds =
-        crate::report_export::effort_hours_bounds(Some(effort).filter(|e| !e.is_empty())).0;
+fn added_values(urls: &str, est_hours: &str) -> (Value, Value, Value) {
+    let bounds = crate::report_export::estimate::hours_of_words(est_hours);
     (
         json!(url_list(urls)),
         bounds.map_or(Value::Null, |(low, _)| json!(low)),
@@ -204,7 +203,7 @@ fn with_added_fields(row: &Map<String, Value>) -> Map<String, Value> {
         return row.clone();
     }
     let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
-    let (list, low, high) = added_values(text("citation_urls"), text("effort"));
+    let (list, low, high) = added_values(text("citation_urls"), text("est_hours"));
     let mut out = Map::new();
     for (key, value) in row {
         out.insert(key.clone(), value.clone());
@@ -339,7 +338,7 @@ fn finish_csv_rows(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
         return Ok(bytes.to_vec());
     }
     let index_of = |name: &str| headers.iter().position(|h| h == name);
-    let (urls_at, effort_at) = (index_of("citation_urls"), index_of("effort"));
+    let (urls_at, hours_at) = (index_of("citation_urls"), index_of("est_hours"));
     let mut writer = csv::WriterBuilder::new().from_writer(Vec::new());
     let mut new_headers: Vec<String> = Vec::new();
     for h in headers.iter() {
@@ -357,7 +356,7 @@ fn finish_csv_rows(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     for record in reader.records() {
         let record = record.context("a dataset CSV row is unreadable")?;
         let cell = |at: Option<usize>| at.and_then(|i| record.get(i)).unwrap_or("");
-        let (list, low, high) = added_values(cell(urls_at), cell(effort_at));
+        let (list, low, high) = added_values(cell(urls_at), cell(hours_at));
         let mut out: Vec<String> = Vec::new();
         for (i, value) in record.iter().enumerate() {
             out.push(value.to_string());

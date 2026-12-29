@@ -2532,16 +2532,28 @@ impl Stack {
     }
 
     /// Press **Inspect code against selected rules** and wait for the pre-flight to show its
-    /// figures (#1193). The rules must be proposed ([`Self::propose_rules`]).
+    /// figures (#1193). The rules must be proposed ([`Self::propose_rules`]). The figures of a
+    /// pre-flight that a changed choice made old do not count.
     #[allow(dead_code)]
+    ///
+    /// The page may show the figures of an earlier pre-flight still, so this first sees the new one
+    /// being worked out. The page draws its changes in order: once these figures show, everything the
+    /// app drew before them has been drawn.
     pub fn press_inspect(&self) {
+        self.js("(() => { window.__planUnderWay = false; \
+             const o = new MutationObserver(() => { \
+             if (!document.querySelector('#preflight-loading')) return; \
+             window.__planUnderWay = true; o.disconnect(); }); \
+             o.observe(document.body, { subtree: true, childList: true, attributes: true }); })()");
         self.click(
             "[data-tour='run-inspection']",
             "Inspect code against selected rules",
         );
         self.wait_for(
-            "the pre-flight to show its figures",
-            "T.has('#inspection-preflight .preflight-figures', 'Spend limit')",
+            "the new pre-flight to show its figures",
+            "window.__planUnderWay && !document.querySelector('#preflight-loading') && \
+             !document.querySelector('#preflight-changed') && \
+             T.has('#inspection-preflight .preflight-figures', 'Spend limit')",
         );
     }
 

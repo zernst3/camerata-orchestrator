@@ -27,7 +27,7 @@ fn finding(coord: &str, fixed: &str, id: &str, captures: &[(&str, &str)]) -> Fin
 
 fn upgrade(rows: &[Finding]) -> Upgrade {
     let rows: Vec<UpgradeRow> = rows.iter().filter_map(UpgradeRow::of).collect();
-    Upgrade::of(&rows).expect("the group has rows")
+    Upgrade::of(&rows, []).expect("the group has rows")
 }
 
 /// `(current, target, change, closed)` of a group.
@@ -366,5 +366,5 @@ fn a_row_that_is_no_advisory_or_names_no_package_has_no_upgrade() {
     other.rule_id = "SEC-1".to_string();
     assert_eq!(UpgradeRow::of(&other), None);
     assert_eq!(UpgradeRow::of(&finding("", "2.0.0", "GHSA-1", &[])), None);
-    assert_eq!(Upgrade::of(&[]), None);
+    assert_eq!(Upgrade::of(&[], []), None);
 }

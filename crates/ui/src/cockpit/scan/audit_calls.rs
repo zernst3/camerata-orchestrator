@@ -1424,19 +1424,24 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
             div { class: "det-progress-tools",
                 for t in progress.tools.iter() {
                     {
-                        let label = det_tool_label(&t.tool);
+                        let tool = camerata_ui_core::det_tools::det_tool(&t.tool);
                         let row = det_tool_row(t);
                         rsx! {
-                            div { key: "{t.tool}", class: "{row.class}", "data-status": "{t.status}",
-                                span { class: "det-tool-glyph", "{row.glyph}" }
-                                span { class: "det-tool-name", "{label}" }
-                                if t.status == "done" {
-                                    span { class: "det-tool-findings", "{row.state}" }
-                                } else {
-                                    span { class: "det-tool-state", "{row.state}" }
+                            div { key: "{t.tool}",
+                                div { class: "{row.class}", "data-status": "{t.status}", "data-tool": "{t.tool}",
+                                    span { class: "det-tool-glyph", "{row.glyph}" }
+                                    span { class: "det-tool-name", "{tool.name}" }
+                                    if t.status == "done" {
+                                        span { class: "det-tool-findings", "{row.state}" }
+                                    } else {
+                                        span { class: "det-tool-state", "{row.state}" }
+                                    }
+                                    if let Some(reason) = row.reason {
+                                        span { class: "det-tool-reason", LongText { text: reason } }
+                                    }
                                 }
-                                if let Some(reason) = row.reason {
-                                    span { class: "det-tool-reason", LongText { text: reason } }
+                                if let Some(about) = tool.about {
+                                    div { class: "det-tool-about", "{about}" }
                                 }
                             }
                         }
@@ -1444,7 +1449,7 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
                 }
             }
             span { class: "det-progress-note",
-                "Deterministic scans run locally: no model call and no tokens. The security floor is always on; preview tools (clippy, ruff, eslint and semgrep) run for your selected mechanical rules. A tool that checked nothing says so, with the reason the run records. One that has not started yet waits for its turn: with an AI review, most of them run after it."
+                "Deterministic scans run locally: no model call and no tokens. The security floor is always on; the tools for a language run for your selected mechanical rules. A tool that checked nothing says so, with the reason the run records."
             }
         }
     }

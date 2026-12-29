@@ -42,14 +42,13 @@ fn fix_names(
     tree: &ReviewTree,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> std::collections::BTreeMap<String, String> {
-    use crate::xlsx_export::{fix_lead, vocabulary::name_of_fix};
+    use crate::xlsx_export::fix_lead;
     let leads = fix_lead::leading_groups(reviewed, &tree.fixes, corpus);
     tree.fixes
         .iter()
         .filter_map(|fix| {
             let lead = leads.get(fix.id.as_str())?;
-            let name = name_of_fix(&lead.group.label, &lead.rule_title);
-            Some((fix.node_id(), name))
+            Some((fix.node_id(), lead.name(&lead.group.label)))
         })
         .collect()
 }

@@ -64,16 +64,17 @@ fn overlays_open_and_return_focus() {
         "the keyboard back on the link",
         "#preflight-open-setting",
     );
-    // The new limit closes the pre-flight, and the link goes with it: the keyboard goes on to
-    // **Change** beside the line that says the limit.
+    // With the new limit the pre-flight is an old one, and the link of its refusal goes: the keyboard
+    // goes on to **Change** beside the line that says the limit.
     stack.click("#preflight-open-setting", "Change the spend limit");
     stack.wait_settings();
     wait_focus(&stack, "the keyboard in the limit again", LIMIT);
     stack.enter(LIMIT, "40");
     stack.close_settings();
     stack.wait_text(".this-run-line", "spend limit $40");
+    stack.wait_text("#preflight-changed", "The spend limit changed.");
     stack.wait_for(
-        "the pre-flight to close",
+        "the link of the old refusal to go",
         "T.count('#preflight-open-setting') === 0",
     );
     wait_focus(&stack, "the keyboard on the page", "#change-this-run");

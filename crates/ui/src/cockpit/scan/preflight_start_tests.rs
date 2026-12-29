@@ -11,6 +11,7 @@ use super::inspection_screen_tests::{
     close_settings, mount_job, open_settings, requests_to, rules_proposed, stub_server, tag_of,
     visible_text, Screen, Sizes,
 };
+use super::*;
 
 const REFUSAL: &str = "This client inspection did not start: it needs a spend limit. Enter a \
                        spend limit above zero in US dollars (the pre-flight suggests one), then \
@@ -63,14 +64,19 @@ pub(super) async fn mount_plan(server: &MockServer, body: Value) {
         .await;
 }
 
+/// Another spend limit, typed in the settings.
+async fn change_limit(screen: &mut Screen, limit: &str) {
+    open_settings(screen).await;
+    screen.type_into("inspection-spend-limit", limit);
+    screen.pump(300).await;
+    close_settings(screen).await;
+}
+
 /// The screen with rules proposed, the spend limit typed and Inspect pressed.
 async fn inspect_with_limit(limit: &str) -> Screen {
     let mut screen = Screen::mount(rules_proposed);
     screen.pump(900).await;
-    open_settings(&mut screen).await;
-    screen.type_into("inspection-spend-limit", limit);
-    screen.pump(200).await;
-    close_settings(&mut screen).await;
+    change_limit(&mut screen, limit).await;
     screen.click_tour("run-inspection");
     screen.pump(1500).await;
     screen
@@ -175,28 +181,231 @@ async fn back_closes_the_preflight_without_starting() {
         .is_empty());
 }
 
-/// A plan is for the choices it was made with: changing the spend limit closes it, so a Start
-/// never sends a limit the operator did not see the pre-flight for.
+const AGAIN: &str = "preflight-again";
+const LIMIT_CHANGED: &str =
+    "The spend limit changed. Work out the pre-flight again before you start.";
+
+/// Whether the pre-flight's Start is off, and that it names the sentence `why_id` as the reason.
+fn start_is_off_for(html: &str, why_id: &str) -> bool {
+    let start = tag_of(html, "preflight-start");
+    start.contains("disabled")
+        && start.contains(&format!("aria-describedby=\"{why_id}\""))
+        && html.contains(&format!("id=\"{why_id}\""))
+}
+
+/// A plan is for the choices it was made with. A new spend limit used to close the panel without a
+/// word, so Start seemed to have vanished. The panel stays, says what changed and works the plan out
+/// again from there; the old plan can't be started.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
-async fn changing_the_spend_limit_closes_the_preflight() {
+async fn a_changed_spend_limit_is_said_and_worked_out_again_in_the_panel() {
     let (server, _) = stub_server("agent", Sizes::Back).await;
     mount_job(&server, "running").await;
     mount_plan(&server, plan(None)).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = inspect_with_limit("50").await;
-    assert!(screen.html().contains("id=\"inspection-preflight\""));
+    change_limit(&mut screen, "5").await;
+    let html = screen.html();
+    let text = visible_text(&html);
+    assert!(
+        text.contains(LIMIT_CHANGED),
+        "what changed is said:\n{text}"
+    );
+    assert!(
+        text.contains("What follows is from before the change.") && text.contains("Lines: 1,234"),
+        "the old figures stay, marked as old:\n{text}"
+    );
+    assert!(start_is_off_for(&html, "preflight-changed"), "{html}");
+    screen.click("preflight-start");
+    screen.pump(500).await;
+    assert!(
+        requests_to(&server, "/api/onboard/audit/start")
+            .await
+            .is_empty(),
+        "a plan made with the old limit is never started"
+    );
+
+    screen.click(AGAIN);
+    screen.pump(1500).await;
+    let asked = requests_to(&server, "/api/onboard/plan").await;
+    let limits: Vec<&Value> = asked.iter().map(|a| &a["max_cost_usd"]).collect();
+    assert_eq!(limits, [&json!(50.0), &json!(5.0)]);
+    assert_eq!(asked[0]["rules"], asked[1]["rules"], "the ticked rules");
+    let html = screen.html();
+    assert!(!visible_text(&html).contains(LIMIT_CHANGED), "{html}");
+    assert!(
+        !tag_of(&html, "preflight-start").contains("disabled"),
+        "{html}"
+    );
+    screen.click("preflight-start");
+    screen.pump(1500).await;
+    let started = requests_to(&server, "/api/onboard/audit/start").await;
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["max_cost_usd"], json!(5.0), "{}", started[0]);
+}
+
+/// While the plan is worked out, Start says why it is off. A limit changed meanwhile makes that plan
+/// an old one: when it comes, it is not shown and can't be started.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_plan_that_comes_after_the_limit_changed_is_never_startable() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/plan"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_millis(2500))
+                .set_body_json(plan(None)),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = inspect_with_limit("50").await;
+    let html = screen.html();
+    assert!(start_is_off_for(&html, "preflight-loading"), "{html}");
+    assert!(
+        visible_text(&html)
+            .contains("Working out the pre-flight\u{2026} Start is off until it is ready."),
+        "{html}"
+    );
+    change_limit(&mut screen, "").await;
+    screen.pump(2500).await;
+    let html = screen.html();
+    let text = visible_text(&html);
+    assert!(text.contains(LIMIT_CHANGED), "{text}");
+    assert!(!text.contains("Lines: 1,234"), "the old plan came:\n{text}");
+    assert!(!text.contains("Working out the pre-flight"), "{text}");
+    assert!(start_is_off_for(&html, "preflight-changed"), "{html}");
+}
+
+/// The other choices of a run are part of the plan as well.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn another_changed_choice_is_said_too() {
+    let (server, _) = stub_server("engine", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    mount_plan(&server, plan(None)).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = inspect_with_limit("50").await;
+    change_limit(&mut screen, "60").await;
     open_settings(&mut screen).await;
-    screen.type_into("inspection-spend-limit", "5");
+    screen.pick("inspection-full", "true");
     screen.pump(300).await;
     close_settings(&mut screen).await;
-    assert!(
-        !screen.html().contains("id=\"inspection-preflight\""),
-        "a new limit needs a new pre-flight"
-    );
-    assert!(requests_to(&server, "/api/onboard/audit/start")
-        .await
-        .is_empty());
+    let html = screen.html();
+    let said = "The choices for this run changed. Work out the pre-flight again before you start.";
+    assert!(visible_text(&html).contains(said), "{html}");
+    assert!(start_is_off_for(&html, "preflight-changed"), "{html}");
+    screen.click(AGAIN);
+    screen.pump(1500).await;
+    let asked = requests_to(&server, "/api/onboard/plan").await;
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[1]["incremental"], json!(false), "{}", asked[1]);
+    assert_eq!(asked[1]["max_cost_usd"], json!(60.0), "{}", asked[1]);
+}
+
+/// The inspection screen with two rules proposed and ticked.
+fn two_rules_proposed() -> Element {
+    let rule = |id: &str| {
+        json!({
+            "id": id, "title": format!("Rule {id}"), "kind": "semantic", "scope": "repo-local",
+            "repos": ["me/api"], "is_auto_recommended": true, "recommended": true,
+            "verification": "grounded"
+        })
+    };
+    let report = serde_json::from_value(json!({
+        "repos": ["me/api"], "files_scanned": 10, "code_chars": 4000, "findings": [],
+        "gated": false, "proposed_rules": [rule("R-1"), rule("R-2")]
+    }));
+    super::inspection_screen_tests::providers(Some(report.expect("a scan with two rules")));
+    rsx! { OnboardView { connection: None } }
+}
+
+/// A rule unticked after the pre-flight was still started, without a word from the panel. The ticks
+/// are a part of the plan as well, also when Start is pressed before the screen was drawn again.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_rule_unticked_after_the_preflight_is_never_started() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    mount_plan(&server, plan(None)).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    for start_at_once in [false, true] {
+        let mut screen = Screen::mount(two_rules_proposed);
+        screen.pump(900).await;
+        if screen.html().contains("Expand all groups") {
+            screen.click_title("Expand all groups");
+            screen.pump(300).await;
+        }
+        screen.click_tour("run-inspection");
+        screen.pump(1500).await;
+        assert!(!tag_of(&screen.html(), "preflight-start").contains("disabled"));
+        screen.click_row_box("R-2");
+        if start_at_once {
+            screen.click("preflight-start");
+        }
+        screen.pump(500).await;
+        let html = screen.html();
+        let said =
+            "The choices for this run changed. Work out the pre-flight again before you start.";
+        assert!(visible_text(&html).contains(said), "{html}");
+        assert!(start_is_off_for(&html, "preflight-changed"), "{html}");
+        let started = requests_to(&server, "/api/onboard/audit/start").await;
+        assert!(started.is_empty(), "{started:?}");
+
+        screen.click(AGAIN);
+        screen.pump(1500).await;
+        let asked = requests_to(&server, "/api/onboard/plan").await;
+        let rules = asked.last().unwrap()["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 1, "{rules:?}");
+        assert_eq!(rules[0]["id"], "R-1");
+        assert!(!tag_of(&screen.html(), "preflight-start").contains("disabled"));
+    }
+}
+
+/// The inspection screen of two repositories, each with its own rule ticked.
+fn two_repositories_proposed() -> Element {
+    let rule = |id: &str, repo: &str| {
+        json!({
+            "id": id, "title": format!("Rule {id}"), "kind": "semantic", "scope": "repo-local",
+            "repos": [repo], "is_auto_recommended": true, "recommended": true,
+            "verification": "grounded"
+        })
+    };
+    let report = serde_json::from_value(json!({
+        "repos": ["me/api", "me/web"], "files_scanned": 10, "code_chars": 4000, "findings": [],
+        "gated": false, "proposed_rules": [rule("R-1", "me/api"), rule("R-2", "me/web")]
+    }));
+    super::inspection_screen_tests::providers(Some(report.expect("a scan of two repositories")));
+    rsx! { OnboardView { connection: None } }
+}
+
+/// A look at the other repository's rules changes nothing of the run, so the plan still counts.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_look_at_another_repositorys_rules_leaves_the_preflight_as_it_is() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_job(&server, "running").await;
+    mount_plan(&server, plan(None)).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(two_repositories_proposed);
+    screen.pump(900).await;
+    screen.click_tour("run-inspection");
+    screen.pump(1500).await;
+    for (shown, repo) in [("me/api", "me/web"), ("me/web", "me/api")] {
+        screen.pick_from(shown, repo);
+        screen.pump(900).await;
+        let html = screen.html();
+        assert!(!html.contains("id=\"preflight-changed\""), "{repo}: {html}");
+        assert!(!tag_of(&html, "preflight-start").contains("disabled"));
+    }
+    screen.click("preflight-start");
+    screen.pump(900).await;
+    let started = requests_to(&server, "/api/onboard/audit/start").await;
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["rules"].as_array().map(Vec::len), Some(2));
 }
 
 /// The panel's words follow the client text rules: no dashes, no serial comma.
@@ -207,15 +416,18 @@ async fn the_preflight_panel_has_no_dashes_and_no_serial_comma() {
     mount_job(&server, "running").await;
     mount_plan(&server, plan(Some(REFUSAL))).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let screen = inspect_with_limit("").await;
-    let html = screen.html();
-    let at = html.find("id=\"inspection-preflight\"").expect("the panel");
-    let panel = visible_text(&html[at..]);
-    assert!(
-        !panel.contains('\u{2014}') && !panel.contains('\u{2013}'),
-        "{panel}"
-    );
-    assert!(!panel.contains(", and "), "{panel}");
+    let mut screen = inspect_with_limit("").await;
+    let before = screen.html();
+    change_limit(&mut screen, "5").await;
+    for html in [before, screen.html()] {
+        let at = html.find("id=\"inspection-preflight\"").expect("the panel");
+        let panel = visible_text(&html[at..]);
+        assert!(
+            !panel.contains('\u{2014}') && !panel.contains('\u{2013}'),
+            "{panel}"
+        );
+        assert!(!panel.contains(", and "), "{panel}");
+    }
 }
 
 /// #1202: a plan with no suggestion in it (a server that did not send one) says so, and never

@@ -206,11 +206,34 @@ title says "may", and its text says that an earlier inspection found it, that th
 compared again and that somebody has to check it or run a full inspection. The severity stays, and so
 does the row when a further rescan comes.
 
-- **The file of the call changed.** The question stays while the file still has the line that the row
-  quotes, or a line with the last word of the address (`/remind`). It moves to that line. In doubt it
-  stays.
-- **The file of the call was renamed.** The question moves to the changed file that holds the quoted line.
-- **The call is gone.** Then there is nothing to ask.
+- **The file of the call changed or is gone.** The rescan looks for the call in every file that changed
+  (`app_server/earlier/place.rs`), because code is often split into another file while the old one stays.
+  - **Its lists go first.** The question stands at the call with the same method and address: in its own file,
+    else in another one.
+  - **Then the line that the row quotes**, in its own file, else in another changed one. A line like
+    `api.post(` is in many files, so elsewhere it counts only when a call there can be the one.
+  - **Then a line with the last word of the address** (`/remind`). A line where the list has another call is
+    not taken, unless somebody may have corrected the method or a word of the address there: nobody compared
+    that with the server, so the question stays.
+  - **It goes only when all of this finds nothing**, the lists of all changed files are whole and none of
+    their calls can be the one. A call whose address could not be read can be. So can one whose address ends
+    the same, because one list writes it with what stands in front of it and the next one without. In any
+    other case the question stays with its old line, and the check of the quotes says that the line isn't
+    there any more.
+- **One problem with several places** has a row for each, all in the same words. Each row goes to a place of
+  its own as long as there is one, and the rows whose place is known best choose first. When the lists show
+  every call that a row can be about and other rows have them all, its call is gone. When a changed file has a
+  call whose address isn't shown, or a list isn't whole, the question stays with its old line (choice made:
+  rather one too many).
+- **A row that stands where a name is read** (`show(order.due)`) is looked for by its line and then by that
+  name, in its own file and then in the other changed files of the app. `order["due"]`,
+  `const { due } = order` and `({ due }) =>` read it too (`app_server/earlier/reads.rs`). A bare `due` can be
+  about anything, so it comes last. The text of the row says that its call stands at another place, so an
+  address on the line says nothing. The lists don't hold such lines. The row goes when no changed file has
+  the name. A common name (`total`) can keep a question that is settled (choice made: rather one too many).
+- **A row about several calls** stands at the first one. When that one is gone, it goes on to another.
+- **The inspection leaves the file out now**, as one that became too large. The file is still there, so the
+  question stays as it is.
 - **The rescan compared the call itself.** One commit often mends both sides, and the rescan reads both files.
   When its list of the file has the call with the same method and address and the comparison left nothing
   open there, nobody is asked. Either the two places fit now, or the difference has a row of its own. Open
@@ -220,13 +243,99 @@ does the row when a further rescan comes.
   server for somebody else's. **The call must have been held against the server that the row names.** When
   the address of the server is a setting, the calls show which server it is, and with fewer files read they
   can show another one. When the server can't be told, the question stays.
-- **The rescan found the same difference itself.** Then its own row says it, and nobody is asked.
+- **Another call with the same address settles nothing.** The call of the row can have gone to another file
+  or be written anew, so that its names or its address aren't shown. A second call with the address that fits
+  says nothing of it. So a row is settled only in one of two cases (`app_server/earlier/place.rs`, `Own`):
+  - Its call still stands in its file on the line that the row quotes, and that line shows the address. When
+    several rows of the file quoted that line, word for word, and fewer such lines are left, it counts for none
+    of them.
+  - Every call in the lists with the method and the address was compared, in the other files too, no call has
+    an address that isn't shown and can be this one, and the lists of all changed files are whole.
+
+  In any other case the question stays where the search put it (choice made: rather one too many). The lists
+  have to be whole also when a call with the address is still in the file, because that one can be the second
+  call, and the call of the row can be in the part that nobody listed.
+
+  A row that stands where a name is read has its call in another file, which its text names. When that file did
+  not change, the lists don't have the call, so the calls that they do have settle nothing.
+- **A place can be a guess, and then it stays one.** The question can stand at another call than its own, and
+  it quotes that line from then on. The next rescan would take that call for its own. Its lists also hold only
+  the files that changed since, so the call that nobody could compare isn't in them. So every question has a
+  note with it, `earlier-place`, which says `known` or `guess` (`earlier.rs`, `PLACE_CAPTURE`). Known is the
+  place of a row only when one of these holds:
+  - Its call still stands in its file on the line that the row quotes, and that line shows the address (the
+    first of the two cases above).
+  - The row stands in its own file on the line that it quotes. For a row at its call that line has to show the
+    address, because two calls can begin with the same `await api.post(`. A quoted line in another file is no
+    proof, for the same reason. When several rows quoted the line and fewer such lines are left, it is no proof
+    either.
+  - The lists of all changed files are whole, they have exactly one call with the method and the address, and no
+    call whose address isn't shown can be this one. **This doesn't say that the call was compared.** It says only
+    where it stands.
+  - The file was not read this time, so nobody looked.
+
+  For a row that stands where a name is read, its call must also still be in the file that the text names: that
+  file did not change, or it has the only call with the address.
+
+  In any other case it is a guess. No later rescan makes it known, settles it or drops it, also when the
+  changed files hold no such call any more. **Only a full inspection settles it** (choice made: rather one too
+  many). When two questions become one, or the rescan finds a difference of its own at that place, the row that
+  is left takes the note over. The note is in no client file and changes no count.
+- **An inspection that was saved before the note existed** still reads. A row of a full inspection is no
+  question yet, and its place is known. A question that an earlier rescan made has no note, and nobody can say
+  where its call went. It counts as a guess and stays until the next full inspection.
+- **The rescan found the same difference itself.** Then its own row says it, and nobody is asked. It is the
+  same only when the row stands at the place of the question **and says the same**. Two calls of one address can
+  each read a name that the server doesn't send. Both have one title, and the question about the first can land
+  on the line of the second. What is compared is the whole explanation, without the line numbers in it and
+  without the links to other rows ("See also ..."), because those change without the difference
+  (`earlier.rs`, `say_the_same`).
+- **A question that went to another line has a key of its own** (`earlier-line`, `Finding::key_parts`). What a
+  person decided of a row hangs on its file, its rule and its line of code. Without this, a question that lands
+  on the line of a settled finding would take over that finding's "False positive" and be hidden. A question
+  that stays where it was keeps its key, and so its decision.
 - **Every file was read again.** Then the comparison has seen all the code, and no earlier row is needed.
 
 The cover counts the questions that are in the report as findings carried on, and none that was dropped.
 
 This holds also when neither side of the row changed: the row is a question then too, because the change can
 be in a file that puts a prefix in front of the address. A full inspection says nothing new of all this.
+
+**A unit that was made from such a row** says "not rechecked" while the report asks about it. The question can
+stand on another line or in another file than the unit recorded, and even at the line of another finding. It
+holds the words of the row that it comes from. So the unit finds its own row in the inspection it was made from
+and compares the words (`earlier::asks_about`), not the lines. One problem with several places has a row for
+each in the same words, and there the file decides. When the file has more places with these words than that
+inspection had rows there, one of them came from another file, and then nobody can say which. When that inspection is not saved any more, or doesn't know
+the question, any question in the file keeps the unit's finding open (`remediation::retest_verdict`).
+
+The rescan can also find the difference itself on a line that was written anew. A row with the same words, which
+no other place of the earlier inspection accounts for, says "still open", and "moved" when it is in another file.
+When that row took in a question whose place is a guess, nobody knows which place it stands for, and the unit says
+"not rechecked".
+
+### What counts as "the same"
+
+Every place where a rescan takes two things for one, looked through for this section. "Enough" means that no
+problem goes without a word.
+
+| Where | What is compared | Why that is enough |
+|---|---|---|
+| A question and a row that the rescan found (`is_found_again`) | repository, file, line, title and explanation | **Repaired.** It was the place and the title |
+| A question and the lists (`has_settled`, `Own`) | method, address, server, and the line in its file or every call that can be it | **Repaired** for a name that is read elsewhere and for a line that several rows quoted |
+| The place of a row, known or a guess (`is_known`) | see the list above | **Repaired** for a line without the address and for a line in another file |
+| A question and its earlier row, for a unit (`asks_about`) | repository and explanation, then the number of places in the file | A second place with the same words is counted |
+| A unit and a row found on another line (`found_anew`) | the same, and the places that the earlier inspection had | **Repaired.** The unit said "gone" |
+| A unit and a row in general (`retest_verdict`) | rule and line of code | Errs towards "still open". For a line written anew see point 15 |
+| A decision and a row (`key_parts`, `site_keys_of`) | repository, file, rule, line of code, and which of several | **Repaired** for a question that moved. For all rules see point 18 |
+| Two questions that became one (`leave_one_of_each`) | file, line and the whole text | Nothing differs that a person could read |
+| Two rows that ask for one place (`Taken`) | place and explanation | It only sends the second row to another place |
+| Rows of the two comparisons (`is_one_problem`) | kind of problem, repositories, method, address, names, place at the server | Another name is another problem |
+| Doubled rows (`collapse_identical`) | title too | Two titles stay two rows. The rows of this comparison are added later |
+| Rows of a check and of the reviewer (`joined.rs`) | key and line, in one run | Nothing earlier is involved |
+| Files that did not change (`scan_cache`) | path and whole content | The same file |
+| Rows about the repository (`same_about_the_repo`) | file, rule, line of code and text | The whole row |
+| Ways of a rule (`one_way`) | rule, way, file and line | The row for the app counts every place |
 
 ## Two groups with one name
 
@@ -291,8 +400,6 @@ group, so no decision moves.
     files, would settle all: the rows could then be made anew in every rescan. Until then:
     - A question can stay until the next full inspection, also when the server has been repaired.
     - "Compared with" names the server's line of the earlier inspection, which can have moved.
-    - When the file of a call was renamed and its line written anew in the same step, the question goes, and
-      the rule reads as not fully checked.
     - The comparison with the database still carries its rows as they are.
     - When the app's address was corrected and its last word stayed, as from `/api/order/remind` to
       `/api/orders/remind`, the question stays at the line and names the old address. The lists of the
@@ -300,9 +407,33 @@ group, so no decision moves.
       whole list.
     - The question also stays when the server has the address now and the names of the call could not all be
       compared.
-    - When a file calls one address twice and the list lost one of the two calls, the other one settles the
-      row of the lost one when it fits. A full inspection with such a list misses the difference too. It
-      would be safer when one of the listed calls has to stand at the line of the row.
+    - When a file calls one address twice and the list lost one of the two calls without a word, the other
+      one can settle the row of the lost one when it fits. A full inspection with such a list misses the
+      difference too.
+    - When a file has the quoted line twice, word for word, only one of the two calls had a row, and that one
+      goes to another file, the line that is left counts as its own and can settle it. Two functions can both have
+      `await api.post("/api/orders", {`, for example. It takes three changes in one commit: the call moves, its
+      names aren't shown there, and the server's file is touched. The earlier inspection doesn't save how many
+      such lines the file had.
+    - One question more when the address is on a line of its own. The quoted `api.post(` doesn't show the
+      address, so every call with the address counts. When the server is mended and another changed file has a
+      call with an address that isn't shown, the question stays.
+    - One question more when the call was written anew, another call has the address and the server is mended in
+      a later commit. The place is a guess then, so the question stays until the next full inspection.
+    - A question can stand at a call that doesn't have the problem. When the call went to a new file and
+      another changed file has a call with the same address, the file name decides, also when the line in the
+      new file still reads the name. A call that reads the names of the row should come first.
+    - Four forms of taking a name out of an object are not recognized (`app_server/earlier/reads.rs`):
+      `const { due }: Order = order`, `const [{ due }] = orders`, and a comment in front of the name, on its
+      line or at the end of the line before. When another changed file has `.due`, the question goes there.
+    - A unit can say "gone" when its call takes the place of another one. The call goes into a file whose own
+      call with the same problem is taken out in the same commit, and it is written anew on the way. The
+      number of places there is the same as before. The report still asks about the call, and the unit of the
+      other row says "not rechecked".
+    - A unit of any other rule says "gone" when its line was written anew and the problem is still there. The
+      report has the row. The unit compares the rule and the line of code.
+    - A row about several calls stays when all of them go in one commit. It then stands at the old line of
+      the next call. Looking for each of the calls in the lists would settle it.
     - When a name is read in another file than the one with the call, the row stands where the name is read.
       The rescan looks for the call in that file, so the question stays, also when all sides were read and
       compared. It only shows more.
@@ -311,3 +442,6 @@ group, so no decision moves.
     would help.
 17. **A title that a person wrote stays on the question.** "Reminders never go out" then stands over a text
     that says nobody has compared the two places again.
+18. **A decision can go to another place with the same line of code.** When a file has the same line twice
+    under one rule and the first one goes, the second one is the first now and takes its decision over. That
+    holds for every rule and for full inspections too.

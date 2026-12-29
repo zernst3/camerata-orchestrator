@@ -474,7 +474,14 @@ impl<'a> ReviewComposer<'a> {
         };
         for f in &self.report.findings {
             let standing = self.index.standings.get(&f.site_key);
-            match standing.and_then(|s| s.decision.as_ref()).map(|d| &d.state) {
+            let decision = standing.and_then(|s| s.decision.as_ref());
+            let waits_for_the_client = decision.is_some_and(|d| {
+                let record = self.record(&d.decision_id);
+                d.state == DecisionState::Ignored
+                    && record.is_none_or(|r| r.confirmed_by_client.is_none())
+            });
+            counts.awaiting_client += usize::from(waits_for_the_client);
+            match decision.map(|d| &d.state) {
                 None => counts.unresolved += 1,
                 Some(DecisionState::Confirmed) => counts.confirmed += 1,
                 Some(DecisionState::Ignored) => counts.ignored += 1,

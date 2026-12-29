@@ -247,7 +247,7 @@ fn the_workbook_labels_each_fix_beside_the_fix() {
         seen["Use a parameterized query for the SQL built at this place."],
         STANDARD_FIX_LABEL
     );
-    assert_eq!(seen[""], "");
+    assert_eq!(seen[crate::xlsx_export::vocabulary::NO_FIX_WRITTEN], "");
 }
 
 /// The curated sites of the report data carry the label in `fix_type`, the same one the workbook

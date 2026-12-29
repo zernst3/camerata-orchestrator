@@ -41,9 +41,9 @@ fn reviewed_of(rows: Vec<Finding>, ruled: &[(&str, usize, &str)]) -> ReviewedRep
             let (state, bucket) = state.split_once(' ').unwrap_or((state, ""));
             let wire = DispositionWire {
                 state: state.to_string(),
+                confirmed_by_client: state == "Ignored",
                 bucket: bucket.to_string(),
                 reason: "The risk is small".to_string(),
-                ..DispositionWire::default()
             };
             Some((finding_key(f), wire))
         })
@@ -104,6 +104,7 @@ fn a_group_that_is_accepted_or_ruled_out_does_not_name_the_fix() {
     for state in ["Ignored", "FalsePositive"] {
         let wire = DispositionWire {
             state: state.to_string(),
+            confirmed_by_client: state == "Ignored",
             reason: "The helper is only for tests".to_string(),
             ..DispositionWire::default()
         };

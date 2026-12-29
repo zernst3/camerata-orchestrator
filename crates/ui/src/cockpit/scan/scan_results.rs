@@ -3,7 +3,6 @@
 use super::*;
 use crate::cockpit::long_text::{FoldedBlock, LongList, LongText};
 use crate::cockpit::settings_overlay::OpenTheSetting;
-use crate::cockpit::viewer::focus_first_there;
 use crate::delivery_notice::Delivery;
 use camerata_ui_core::inspection_views::{view_to_show, InspectionView, ViewCounts};
 use camerata_ui_core::project_inspection;
@@ -24,6 +23,8 @@ fn refusal_of(state: PreflightState) -> Option<String> {
         PreflightState::Ready { start_refusal, .. } => start_refusal,
         PreflightState::Failed(why) => Some(why),
         PreflightState::Loading | PreflightState::Refused { .. } => None,
+        // The refusal was for the plan before the change.
+        PreflightState::Changed { .. } => None,
     }
 }
 
@@ -174,18 +175,32 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Output is ADVISORY — never a SOC-2 report or a penetration test.
     let audit_deep = choices.deep;
     // The pre-flight of the inspection the operator asked for, and that inspection, held until
-    // Start in the pre-flight panel sends it (#564). A change to the run's choices closes it.
+    // Start in the pre-flight panel sends it (#564). A change to the run's choices takes that
+    // inspection away, so an old plan can't be started, also one that is still being worked out; the
+    // panel stays and offers to work the plan out again.
     let mut preflight = use_signal(|| Option::<PreflightState>::None);
     let mut pending_start = use_signal(|| Option::<PendingStart>::None);
+    let mut plan_is_old = move |what: ChangedChoice| {
+        pending_start.set(None);
+        let state = preflight.peek().clone();
+        if let Some(state) = state {
+            preflight.set(Some(state.after_change(what)));
+        }
+    };
     let mut planned_for = use_signal(|| choices.clone());
     use_effect(move || {
         let now = run_choices.get();
         if *planned_for.peek() != now {
+            let limit_only = RunChoices {
+                spend_limit: now.spend_limit.clone(),
+                ..planned_for.peek().clone()
+            } == now;
             planned_for.set(now);
-            if preflight.replace(None).is_some() {
-                focus_first_there(&[CHANGE_THIS_RUN], true);
-            }
-            pending_start.set(None);
+            plan_is_old(if limit_only {
+                ChangedChoice::SpendLimit
+            } else {
+                ChangedChoice::Other
+            });
         }
     });
     // A setting of the project does the same, also one that was stored after the settings had
@@ -197,11 +212,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         let now = live.or_else(|| active_project_res.read().clone().flatten());
         let before = planned_project.replace(now.clone());
         if before.is_some() && before != now && pending_start.peek().is_some() {
-            pending_start.set(None);
-            preflight.set(None);
-            focus_first_there(&[CHANGE_THIS_RUN], true);
+            plan_is_old(ChangedChoice::Other);
         }
     });
+    let mut ask_again = use_signal(|| 0_u32);
+    let would_inspect = use_signal(|| Option::<RulesNow>::None);
+    // Whether a press on Inspect would now send other rules than the inspection that waits for Start:
+    // one was ticked or unticked, another alternative was chosen or a custom rule changed.
+    let rules_changed = move || {
+        let now = *would_inspect.peek();
+        pending_start.peek().as_ref().is_some_and(|waiting| {
+            now.is_some_and(|now| !same_rules(&waiting.rules, &now.call(())))
+        })
+    };
     // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
     // two request flags the two checkboxes it replaced sent.
     let checks = choices.checks;
@@ -375,6 +398,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // from the active project's existing custom rules (so re-opening shows them); the draft
     // restore below overlays any in-flight onboarding additions.
     let custom_rules = review_now.custom;
+    // A plan is for the rules it was made with too. The table puts each tick in the map one step
+    // later, so this hears of a tick when the panel can already tell the rules of now.
+    use_effect(move || {
+        let _ = (repo_selection.read(), chosen.read(), custom_rules.read());
+        let _ = would_inspect.read();
+        if rules_changed() {
+            plan_is_old(ChangedChoice::Other);
+        }
+    });
     use_context_provider(|| custom_rules);
 
     // Per-rule repo placement OVERRIDE (rule id -> repos it installs into). Starts EMPTY:
@@ -1369,6 +1401,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
         if is_running() {
             return;
         }
+        // A tick of this very moment, before the screen was drawn again.
+        if rules_changed() {
+            plan_is_old(ChangedChoice::Other);
+            return;
+        }
         let Some(p) = pending_start.take() else {
             return;
         };
@@ -2242,6 +2279,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                         view_repo,
                         repo_selection,
                         findings: findings.clone(),
+                        ask_again,
+                        would_inspect,
                         auditing: is_running(),
                         scan_block: scan_blocked.clone(),
                         over_limit: over_limit.clone(),
@@ -2338,13 +2377,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             preflight.set(None);
                             pending_start.set(None);
                         },
+                        on_again: move |()| ask_again += 1,
                         on_start: move |()| {
                             let (writes, project) = (writes_start.clone(), project_start.clone());
                             if !writes.any(&project) {
                                 return start_now.call(());
                             }
                             // The plan is of the settings as they were. When the one that is on
-                            // its way changes them, the pre-flight closes and nothing starts.
+                            // its way changes them, the plan is old and nothing starts.
                             let planned = pending_start.peek().clone();
                             spawn(async move {
                                 let stored = writes.over(&project, WRITES_WAIT).await;

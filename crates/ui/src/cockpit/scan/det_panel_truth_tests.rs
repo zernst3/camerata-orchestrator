@@ -79,6 +79,10 @@ fn panel(html: &str) -> String {
     rest[..end].to_string()
 }
 
+/// The names the panel gives the dependency audit and clippy.
+const AUDIT: &str = "Known problems in packages";
+const CLIPPY: &str = "Clippy for Rust";
+
 /// One tool's row on the panel as the operator reads it: the text from its name to the next row.
 fn row(panel: &str, label: &str) -> String {
     let text = visible_text(panel);
@@ -86,7 +90,7 @@ fn row(panel: &str, label: &str) -> String {
         .find(label)
         .unwrap_or_else(|| panic!("no {label} row: {text}"));
     let rest = &text[start..];
-    let next = ["Security floor", "dep-audit", "clippy"]
+    let next = ["Security floor", AUDIT, CLIPPY]
         .iter()
         .filter(|l| **l != label)
         .filter_map(|l| rest[label.len()..].find(l).map(|i| i + label.len()))
@@ -117,7 +121,7 @@ async fn the_live_panel_shows_tools_not_started_and_a_dependency_audit_that_chec
     assert!(page.contains("The local checks are running"), "{page}");
     assert!(!page.contains("0/0 passes"), "{page}");
     let first = panel(&screen.html());
-    let waiting = row(&first, "dep-audit");
+    let waiting = row(&first, AUDIT);
     assert!(
         waiting.contains("not started yet"),
         "a tool not started yet says so: {waiting}"
@@ -128,7 +132,7 @@ async fn the_live_panel_shows_tools_not_started_and_a_dependency_audit_that_chec
         visible_text(&first)
     );
     assert!(
-        row(&first, "clippy").contains("not started yet"),
+        row(&first, CLIPPY).contains("not started yet"),
         "{}",
         visible_text(&first)
     );
@@ -139,7 +143,7 @@ async fn the_live_panel_shows_tools_not_started_and_a_dependency_audit_that_chec
     }
     screen.pump(200).await;
     let later = panel(&screen.html());
-    let dep = row(&later, "dep-audit");
+    let dep = row(&later, AUDIT);
     assert!(
         dep.contains("not checked"),
         "a dependency audit that checked nothing says so: {dep}"

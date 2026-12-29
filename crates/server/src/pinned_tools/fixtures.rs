@@ -26,6 +26,7 @@ pub struct FakeSource {
     fetched: Mutex<Vec<String>>,
     fail_all: Mutex<Option<String>>,
     delay: Mutex<Option<std::time::Duration>>,
+    held: Mutex<Option<String>>,
 }
 
 impl FakeSource {
@@ -47,6 +48,21 @@ impl FakeSource {
         *self.delay.lock().unwrap_or_else(|e| e.into_inner()) = Some(delay);
     }
 
+    /// Keep every fetch of a URL that contains `part` waiting until [`Self::let_go`].
+    pub fn hold(&self, part: &str) {
+        *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(part.to_string());
+    }
+
+    /// Let the fetches held by [`Self::hold`] go on.
+    pub fn let_go(&self) {
+        *self.held.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn holds(&self, url: &str) -> bool {
+        let held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        held.as_deref().is_some_and(|part| url.contains(part))
+    }
+
     /// Every URL fetched so far, in order.
     pub fn fetched(&self) -> Vec<String> {
         self.fetched
@@ -66,6 +82,9 @@ impl ArtifactSource for FakeSource {
         let delay = *self.delay.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(delay) = delay {
             tokio::time::sleep(delay).await;
+        }
+        while self.holds(url) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         if let Some(why) = self
             .fail_all
@@ -488,18 +507,29 @@ impl FakeTools {
     /// Fakes where the single-program tool `artifact` (ruff, osv-scanner or CPython) is `script`,
     /// packed the way its release is (a bare binary for osv-scanner, else a tar archive).
     pub fn with_tool_script(artifact: Artifact, script: &str) -> Self {
+        Self::with_tool_scripts(&[(artifact, script)])
+    }
+
+    /// [`Self::with_tool_script`] for several tools at once.
+    pub fn with_tool_scripts(scripts: &[(Artifact, &str)]) -> Self {
         let platform = Platform::current().unwrap_or(Platform::LinuxX64);
-        let real = pins::pins(artifact);
-        let entry = real
-            .for_platform(platform)
-            .expect("the real pins cover every platform")
-            .files[0];
-        let bytes = match real.kind {
-            ArchiveKind::TarGz => tar_gz(&[(entry, script.as_bytes())]),
-            ArchiveKind::TarXz => tar_xz(&[(entry, script.as_bytes())]),
-            ArchiveKind::Binary => script.as_bytes().to_vec(),
+        let archive = |artifact: Artifact, script: &str| {
+            let real = pins::pins(artifact);
+            let entry = real
+                .for_platform(platform)
+                .expect("the real pins cover every platform")
+                .files[0];
+            match real.kind {
+                ArchiveKind::TarGz => tar_gz(&[(entry, script.as_bytes())]),
+                ArchiveKind::TarXz => tar_xz(&[(entry, script.as_bytes())]),
+                ArchiveKind::Binary => script.as_bytes().to_vec(),
+            }
         };
-        Self::with_archives(platform, &[(artifact, bytes)])
+        let archives: Vec<(Artifact, Vec<u8>)> = scripts
+            .iter()
+            .map(|(artifact, script)| (*artifact, archive(*artifact, script)))
+            .collect();
+        Self::with_archives(platform, &archives)
     }
 
     /// Fakes whose `artifact` archive also holds `extra` files under its install folder (a

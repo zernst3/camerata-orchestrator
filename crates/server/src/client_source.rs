@@ -99,11 +99,15 @@ mod rescan_judgment_tests;
 #[cfg(test)]
 mod rescan_mending_tests;
 #[cfg(test)]
+mod rescan_moved_calls_tests;
+#[cfg(test)]
 mod rescan_not_read_tests;
 #[cfg(test)]
 mod rescan_one_story_tests;
 #[cfg(test)]
 mod rescan_rules_tests;
+#[cfg(test)]
+mod rescan_same_finding_tests;
 #[cfg(test)]
 mod rescan_statement_tests;
 #[cfg(test)]

@@ -615,11 +615,16 @@ pub struct Finding {
 
 impl Finding {
     /// What its site key is made of beside the repository and the rule: the path and the code, or
-    /// for a row about all calls of a kind, what they lie between and their fingerprint.
+    /// for a row about all calls of a kind, what they lie between and their fingerprint. A question of a
+    /// rescan that went to another line has its words in it, so that it is no other finding of that line
+    /// ([`crate::app_server::earlier::LINE_CAPTURE`]).
     pub(crate) fn key_parts(&self) -> (&str, &str) {
         match &self.all_calls {
             Some(all) => (&all.between, &all.fingerprint),
-            None => (&self.path, &self.snippet),
+            None => {
+                let line = self.captures.get(crate::app_server::earlier::LINE_CAPTURE);
+                (&self.path, line.unwrap_or(&self.snippet))
+            }
         }
     }
 
@@ -1995,8 +2000,8 @@ impl ScanReport {
     /// [`SealedReport`]. Call this exactly once, as the LAST step of a scan pipeline, strictly
     /// AFTER every row-adding pass has already run against `self.findings`: the deterministic
     /// floor, the architectural engine, the semantic/AI tier and its cross-family/structural
-    /// merges (all inside [`audit_repos`]), the scan-time external-tool preview pass
-    /// (`crate::merge_scan_preview`), the dependency audit, and the evidence-of-violation gate
+    /// merges (all inside [`audit_repos`]), the results of the external tools and the dependency
+    /// audit, which ran before all that ([`crate::tool_phase`]), and the evidence-of-violation gate
     /// (`crate::report_export::apply_evidence_gate`) — see each of those call sites in
     /// `lib.rs`'s `start_audit_job` and `camerata-cli`'s
     /// `run_inspect_with_key_presence` for the exact order.
@@ -2729,8 +2734,8 @@ pub async fn audit_repos_with_llm_controlled(
     // semantic per-repo audit AND the deep tier) — false skips ALL model calls / tokens.
     // `run_deterministic` gates the always-on security floor (`audit_files`). Both default
     // true (today's behaviour) at the request layer; if BOTH arrive false the caller forces
-    // them back to true (never a no-op scan). The scan-preview pass is gated by the caller
-    // (`merge_scan_preview`) on the same `run_deterministic` flag.
+    // them back to true (never a no-op scan). The external tools are gated by the caller
+    // (`crate::tool_phase`) on the same `run_deterministic` flag.
     run_ai_review: bool,
     run_deterministic: bool,
     // The compliance-safety backend gate (see
@@ -3207,6 +3212,18 @@ pub async fn audit_repos_with_llm_controlled(
                 names_left_out,
                 ends,
             )) => {
+                // A row of such a file is not gone (#1839).
+                let not_read: std::collections::HashSet<String> = [
+                    &skipped_oversize,
+                    &skipped_beyond_cap,
+                    &skipped_unreadable,
+                    &skipped_long_line,
+                    &skipped_too_deep,
+                ]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
                 let walk_skipped_for_map = skipped_oversize.len()
@@ -4132,9 +4149,12 @@ pub async fn audit_repos_with_llm_controlled(
                         carried.len(),
                         prior_commit.clone(),
                     );
-                    if !part.compared.is_empty() {
+                    if !(part.compared.is_empty() && part.compared_to_look_for.is_empty()) {
                         let mut rows = part.compared.clone();
-                        crate::scan_cache::mark_carried(&mut rows, prior_commit.as_deref());
+                        let mut to_look_for = part.compared_to_look_for.clone();
+                        for rows in [&mut rows, &mut to_look_for] {
+                            crate::scan_cache::mark_carried(rows, prior_commit.as_deref());
+                        }
                         earlier_differences.push(crate::app_server::earlier::Earlier {
                             repo: crate::two_ends::in_scan::Inspected {
                                 repo: spec.to_string(),
@@ -4142,6 +4162,9 @@ pub async fn audit_repos_with_llm_controlled(
                                 root: repo_root_for_history.clone(),
                             },
                             rows,
+                            to_look_for,
+                            changed: part.changed.iter().map(|(path, _)| path.clone()).collect(),
+                            not_read: not_read.clone(),
                         });
                     }
                     ai_for_repo = carried.clone();
@@ -5121,11 +5144,10 @@ pub async fn audit_repos_with_llm_controlled(
     });
     report.repos_not_inspected = repos_not_inspected;
     // Fold the always-on dep-audit coverage notes into the report.  The scan-tools
-    // preview notes are merged separately (via `merge_scan_preview` in lib.rs); both
-    // sets land in `coverage_notes` so the UI sees them in one place.
-    // Dep-audit (osv-scanner) runs AFTER this function returns — in the caller
-    // (`onboard_audit_start` in lib.rs), AFTER the preview linters, so it never
-    // blocks them.  Its coverage notes are appended to the report by the caller.
+    // preview notes are merged separately (by `crate::tool_phase`, when this function has returned);
+    // both sets land in `coverage_notes` so the UI sees them in one place.
+    // Dep-audit (osv-scanner) runs BEFORE this function, in the caller's tool phase, AFTER the
+    // preview linters, so it never blocks them.  Its rows and notes join the report afterwards.
     if !notes.is_empty() {
         report.message = Some(notes.join(" · "));
     }

@@ -136,7 +136,22 @@ pub fn triage_counts(c: &ReviewCounts) -> TriageCounts {
 
 /// The strip's counts text: the Queue's own words ([`progress_text`]), nothing counted here.
 pub fn strip_text(c: &ReviewCounts) -> String {
-    progress_text(triage_counts(c))
+    let counts = progress_text(triage_counts(c));
+    match awaiting_client_text(c) {
+        Some(waiting) => format!("{counts} \u{b7} {waiting}"),
+        None => counts,
+    }
+}
+
+/// How many of the ignored rows wait for the client's word and are open until then; `None` when
+/// none does.
+pub fn awaiting_client_text(c: &ReviewCounts) -> Option<String> {
+    (c.awaiting_client > 0).then(|| {
+        format!(
+            "{} of the ignored open until the client confirms",
+            thousands(c.awaiting_client)
+        )
+    })
 }
 
 /// `Held 3`, drawn after the counts and red; `None` when nothing is held.
@@ -290,6 +305,7 @@ mod tests {
             unresolved: 187,
             confirmed: 310,
             ignored: 71,
+            awaiting_client: 0,
             false_positive: 29,
             tech_debt: 15,
             merged: 0,
@@ -299,6 +315,12 @@ mod tests {
             strip_text(&counts),
             "Undecided 187 of 612 \u{b7} Confirmed 310 \u{b7} Ignored 71 \u{b7} FP 29 \u{b7} Tech debt 15"
         );
+        let waiting = ReviewCounts {
+            awaiting_client: 2,
+            ..counts
+        };
+        assert!(strip_text(&waiting)
+            .ends_with("Tech debt 15 \u{b7} 2 of the ignored open until the client confirms"));
         assert_eq!(held_text(&counts).as_deref(), Some("Held 3"));
         assert_eq!(held_text(&ReviewCounts { held: 0, ..counts }), None);
     }

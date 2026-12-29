@@ -234,6 +234,11 @@ mod anthropic_key;
 #[path = "clickthrough/start_panel.rs"]
 mod start_panel;
 
+/// The spend limit field: a limit that was deleted stays deleted, and a changed one asks for the
+/// pre-flight again without closing it.
+#[path = "clickthrough/spend_limit.rs"]
+mod spend_limit;
+
 #[path = "clickthrough/framework_items.rs"]
 mod framework_items;
 /// #488: framework references on each finding, read from the package the Export button saves.

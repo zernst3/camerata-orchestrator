@@ -219,6 +219,7 @@ fn reviewed_of(
                         finding_key(&f),
                         DispositionWire {
                             state: state.to_string(),
+                            confirmed_by_client: state == "Ignored",
                             reason: "the code is never reached".to_string(),
                             ..DispositionWire::default()
                         },
@@ -437,6 +438,22 @@ fn assert_true_everywhere(repos: &[&str], rules: &BTreeMap<String, Facts>, entri
     assert_eq!(of_file("rules_checked"), checked, "inspection.json");
     assert_eq!(sum(|r| r.audited_rules), checked, "scorecard");
     assert_eq!(sum(|r| r.clean_rules), count(&["clean"]), "scorecard");
+    // Rules checked says of such a rule that there is nothing to report, so the scorecard does not
+    // say that it reported something.
+    let nothing_reported = (want.iter())
+        .filter(|(id, w)| w.0 == "not_shown_clean" && places(&rules[**id]) == 0)
+        .count();
+    let said = |r: &crate::report_export::CategoryRowJson| {
+        let parts = r.rules_line.split([':', ',']);
+        let number = |part: &str| {
+            part.trim()
+                .strip_suffix(" not counted as clean")?
+                .parse::<usize>()
+                .ok()
+        };
+        parts.filter_map(number).sum::<usize>()
+    };
+    assert_eq!(sum(said), nothing_reported, "scorecard");
     let line = start_line(&package);
     assert!(
         checked == 0 || line.starts_with(&format!("We checked {checked} rule")),

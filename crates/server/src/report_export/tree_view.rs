@@ -183,7 +183,22 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
         .collect();
     // One node for each Fix, after the tree: it is named by its anchor rule group and counts every
     // row of the rule groups folded into it.
+    // A question has no group ([`crate::review_tree::questions`]): its node has its own words.
+    let asked: BTreeMap<String, String> = report
+        .findings
+        .iter()
+        .filter(|f| crate::review_tree::questions::is_question(&f.rule_id))
+        .map(|f| {
+            let headline = crate::ai_audit::finding_headline(f);
+            (fixes.fix_id_of(f), client_text("label", &headline).text)
+        })
+        .collect();
     for fx in fixes.fixes() {
+        let question = asked.get(&fx.id);
+        let of_the_group = |text: &String| match question {
+            Some(_) => String::new(),
+            None => text.clone(),
+        };
         let members: Vec<&TreeNodeView> = out
             .iter()
             .filter(|n| n.level == "subgroup" && fx.members.contains(&n.id))
@@ -207,9 +222,9 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
             parent: String::new(),
             fix_id: fx.id.clone(),
             fix_ids: Vec::new(),
-            label: anchor.label.clone(),
-            cause: anchor.cause.clone(),
-            summary: anchor.summary.clone(),
+            label: question.unwrap_or(&anchor.label).clone(),
+            cause: of_the_group(&anchor.cause),
+            summary: of_the_group(&anchor.summary),
             sites: if fx.is_split() {
                 fix_sites.get(&fx.id).copied().unwrap_or(0)
             } else {

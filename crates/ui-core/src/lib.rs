@@ -21,6 +21,7 @@ pub mod decision_queue;
 pub mod decision_sync;
 pub mod decisions;
 pub mod designs;
+pub mod det_tools;
 pub mod draft_follow;
 pub mod edits;
 pub mod engine_check;

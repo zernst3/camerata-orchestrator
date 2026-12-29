@@ -202,6 +202,7 @@ async fn seed_review_loads_a_fixture_run_with_its_overlays() {
             unresolved: 16,
             confirmed: 11,
             ignored: 1,
+            awaiting_client: 1,
             false_positive: 2,
             tech_debt: 1,
             merged: 1,
@@ -996,7 +997,9 @@ fn source_files() -> Vec<(String, String)> {
                 let is_test = name == "tests.rs"
                     || name == "test_support.rs"
                     || name.ends_with("_tests.rs")
-                    || rel.split('/').any(|part| part == "tests");
+                    || rel
+                        .split('/')
+                        .any(|part| part == "tests" || part.ends_with("_tests"));
                 if !is_test {
                     out.push((rel, std::fs::read_to_string(&path).unwrap()));
                 }

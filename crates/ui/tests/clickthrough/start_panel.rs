@@ -340,3 +340,34 @@ fn start_during_the_read_of_the_decisions_inspects_the_rules_ticked_on_screen() 
             .is_some_and(|m| m.values().eq([&json!(["R-2"])]))
     });
 }
+
+/// A pre-flight is for the rules it was made with. A rule unticked after it was started all the same:
+/// the panel said nothing and the run cost money for it. Now the panel says that a choice changed,
+/// and only a pre-flight with the ticks of now can be started.
+#[test]
+fn a_rule_unticked_after_the_preflight_is_never_started() {
+    const PLAN: &str = "/api/onboard/plan";
+    const START: &str = "/api/onboard/audit/start";
+    let stack = Stack::open_app(Seed::WithOneRepoRules);
+    let screen = &stack.app_server().screen;
+    continue_the_saved_scan(&stack);
+    open_the_group_of(&stack, 2);
+    tick(&stack, "R-2", "R-1 R-2");
+    stack.press_inspect();
+    stack.wait_for_start_on();
+
+    tick(&stack, "R-2", "R-1");
+    stack.wait_text(
+        "#preflight-changed",
+        "The choices for this run changed. Work out the pre-flight again before you start.",
+    );
+    assert!(!stack.start_is_on());
+    stack.click("#preflight-again", "Work out the pre-flight again");
+    stack.wait_for_start_on();
+    assert_eq!(
+        screen.rules_sent_to(PLAN),
+        [vec!["R-1", "R-2"], vec!["R-1"]]
+    );
+    assert!(screen.rules_sent_to(START).is_empty(), "nothing started");
+    stack.assert_no_model_calls();
+}

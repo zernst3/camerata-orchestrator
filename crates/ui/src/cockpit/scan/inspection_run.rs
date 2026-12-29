@@ -156,13 +156,12 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
                 class: "audit-model-row",
                 label { class: "audit-model-label", r#for: SPEND_LIMIT_ID, "Spend limit (USD)" }
                 div { class: "audit-run-control",
-                    input {
+                    crate::own_text_field::OwnTextField {
                         id: SPEND_LIMIT_ID,
-                        r#type: "text",
                         placeholder: "no limit",
-                        value: "{props.spend_limit}",
+                        text: props.spend_limit.clone(),
                         disabled: props.busy,
-                        oninput: move |e| on_spend.call(e.value()),
+                        on_text: on_spend,
                     }
                     HelpButton { topic: help_text::spend_limit_topic() }
                 }
@@ -576,7 +575,7 @@ impl ScreenModels {
 }
 
 /// The Engine finder's estimate: the one run estimate the command line's pre-flight prints from
-/// (`camerata_ui_core::scan::cockpit_run_estimate`), over the inputs the screen has. The models
+/// (`camerata_ui_core::scan::estimate_run_cost_by_repo`), over the inputs the screen has. The models
 /// priced are the project's own (Inspection settings), the ones the run will use.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::cockpit) fn engine_estimate_block(
@@ -592,7 +591,7 @@ pub(in crate::cockpit) fn engine_estimate_block(
     deep_on: bool,
 ) -> EstimateShown {
     use camerata_ui_core::scan::{
-        cockpit_run_estimate, estimate_mode, repo_estimate_line, unknown_rules_repo_line,
+        estimate_mode, estimate_run_cost_by_repo, repo_estimate_line, unknown_rules_repo_line,
         unreadable_repo_line, RunFlags, RunRepoInput,
     };
     // The run reads each stage's effort from the project's limits and refuses to start when one
@@ -635,7 +634,7 @@ pub(in crate::cockpit) fn engine_estimate_block(
         efforts: camerata_ui_core::scan::RunEfforts::of(&efforts),
     };
     let run_estimate =
-        |inputs: &[RunRepoInput]| cockpit_run_estimate(inputs, &est_mode, &run_models, flags);
+        |inputs: &[RunRepoInput]| estimate_run_cost_by_repo(inputs, &est_mode, &run_models, flags);
     // Several repos: one estimate per repo, summed (each repo is chunked and calibrated on its
     // own). One repo, or sizes not back yet: the one-stream estimate.
     let all_sizes: Option<Vec<RepoSizeView>> = sizes.clone().flatten();

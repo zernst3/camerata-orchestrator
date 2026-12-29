@@ -260,7 +260,7 @@ fn a_row_with_no_repo_beside_named_repos_is_in_exactly_one_fix() {
     let ids: std::collections::BTreeSet<String> = rows.iter().map(|f| index.fix_id_of(f)).collect();
     assert_eq!(ids.len(), 3, "each row in its own Fix: {ids:?}");
     for f in &rows {
-        let fx = tree.fix_of_row("sub:A/1", &f.repo).unwrap();
+        let fx = tree.fix_of_row("sub:A/1", &f.repo, &f.site_key).unwrap();
         assert_eq!(fx.repo, f.repo, "{f:?}");
         assert_eq!(fx.id, index.fix_id_of(f));
     }

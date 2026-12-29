@@ -447,7 +447,7 @@ fn checked_run_dir(run_id: &str) -> Result<PathBuf, SnapshotRefusal> {
 
 #[cfg(test)]
 #[path = "rule_snapshot_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "rule_snapshot_backfill_tests.rs"]

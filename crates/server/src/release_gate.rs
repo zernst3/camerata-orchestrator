@@ -38,6 +38,7 @@
 mod archive;
 mod at;
 mod consistency;
+mod contradictions;
 #[allow(
     dead_code,
     reason = "built but not yet enforced: work order C wires the counts check into gate_report"
@@ -58,10 +59,11 @@ pub mod needs_decision;
 mod operator_only;
 // Public so a test can check the operator roots the gate builds (#592), not a copy of them.
 pub mod operator_paths;
+mod plan_check;
 mod reading;
 mod report;
 pub mod rule_claim;
-mod secrets;
+pub(crate) mod secrets;
 mod severity_as_shown;
 pub(crate) mod side_by_side;
 pub mod split_rules;
@@ -354,6 +356,18 @@ fn assemble_checked_report(
     Ok(package)
 }
 
+/// The PDF of the inspection after the fixes (#394). Its checks are its own
+/// ([`crate::reinspection::after_fixes::gate`]): only they make a [`CheckedPage`], and they read
+/// the finished PDF again before it is handed out.
+///
+/// [`CheckedPage`]: crate::reinspection::after_fixes::gate::CheckedPage
+pub(crate) async fn compile_after_fixes(
+    page: &crate::reinspection::after_fixes::gate::CheckedPage,
+) -> anyhow::Result<Vec<u8>> {
+    let release = ReleaseAssembly { _sealed: () };
+    crate::report_export::compile_after_fixes_pdf(&release, page.data()).await
+}
+
 /// Why a package could not be dated (#780). Its `Display` is the plain sentence the operator
 /// sees (the 422 body's `message`, the command line's error).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -444,12 +458,13 @@ pub(crate) fn assemble_package(
         // sheet, built from the SAME reviewed report/corpus pass (and `report_json`'s cover and
         // executive summary), so it can never disagree with the PDF or the workbook.
         || {
-            let export = crate::xlsx_export::build_findings_export(
+            let mut export = crate::xlsx_export::build_findings_export(
                 reviewed,
                 corpus,
                 &report_json,
                 &options.chosen_options,
             );
+            export.earlier_inspection.clone_from(&options.earlier);
             let bytes = serde_json::to_vec_pretty(&export);
             (export, bytes)
         },
@@ -483,8 +498,10 @@ pub(crate) fn assemble_package(
         .model
         .clone()
         .map(|m| m.with_models_from(&report.provenance));
+    provenance.earlier.clone_from(&options.earlier);
     let client = crate::report_export::clean_client_name(&options.client_name);
     provenance.client_name = (!client.is_empty()).then_some(client);
+    provenance.made_by = crate::report_export::made_by(options);
     // A new report version's seal is the operator's (#646): an internal package only.
     if options.internal {
         provenance.replaces_report_seal = report
@@ -1135,6 +1152,12 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         checks.add(CheckId::Content, move || {
             fix_heading::problems(archive.entries(), &package.report_json, &package.own_fixes)
         });
+        checks.add(CheckId::Provenance, move || {
+            crate::reinspection::earlier::naming::problems(
+                archive.entries(),
+                package.provenance.earlier.as_ref(),
+            )
+        });
     }
     checks.add(CheckId::Secrets, move || {
         sweeps.of(sweeps::Sweep::Secrets, data, "", || {
@@ -1346,6 +1369,9 @@ pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod package_fixes_tests;
 
 #[cfg(test)]
 mod package_layout_tests;

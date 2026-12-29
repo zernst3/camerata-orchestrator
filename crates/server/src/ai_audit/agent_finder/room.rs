@@ -107,6 +107,16 @@ pub struct BuiltRoom {
     pub not_served: Vec<NotServed>,
 }
 
+/// Which files outside its piece a room serves. None of them is ever owed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Serves {
+    /// The files the piece imports, up to a share of its size: every full inspection.
+    Linked,
+    /// Every file of the repository: a run over chosen files (#264), whose agent has to be able to
+    /// follow a change into the files that did not change.
+    EveryFile,
+}
+
 /// The room. Methods take `&self`; the output files sit behind a lock so a transport can share
 /// the room across turns.
 #[derive(Debug)]
@@ -247,15 +257,27 @@ fn shared_folders(a: &str, b: &str) -> usize {
 
 impl Room {
     /// Build the room for `piece` from `repo_files` (the whole repository, already redacted) and
-    /// the rendered checklist text. The files are redacted once more here, so a room built from
-    /// raw text still serves no credential value.
+    /// the rendered checklist text. The files the room shows, whole or as an outline, are redacted
+    /// once more here, so a room built from raw text still serves no credential value. Only those:
+    /// the search for secrets is slow, and every piece of the repository has a room.
     pub fn build(piece: &Piece, repo_files: &[(String, String)], checklist_md: &str) -> BuiltRoom {
+        Self::build_serving(piece, repo_files, checklist_md, Serves::Linked)
+    }
+
+    /// [`Self::build`], with the files outside the piece that the room serves chosen by `serves`.
+    pub fn build_serving(
+        piece: &Piece,
+        repo_files: &[(String, String)],
+        checklist_md: &str,
+        serves: Serves,
+    ) -> BuiltRoom {
         // A repository file named like the room's own files is left out of the room entirely: it
         // is neither served nor listed, so it cannot shadow a room file. A piece file among them
         // stays owed and is reported below.
-        let repo: Vec<(String, String)> = crate::onboard::redact::files_for_model(repo_files)
-            .into_iter()
+        let mut repo: Vec<(String, String)> = repo_files
+            .iter()
             .filter(|(p, _)| !is_room_path(p))
+            .cloned()
             .collect();
         let by_path: HashMap<String, usize> = repo
             .iter()
@@ -287,13 +309,43 @@ impl Room {
         piece_idx.sort_unstable();
         piece_idx.dedup();
         let in_piece: BTreeSet<usize> = piece_idx.iter().copied().collect();
+
+        // What the piece imports, and what imports the piece.
+        let mut candidates: BTreeSet<usize> = BTreeSet::new();
+        let mut importing: BTreeSet<usize> = BTreeSet::new();
+        for &i in &piece_idx {
+            candidates.extend(imports[i].iter().copied().filter(|j| !in_piece.contains(j)));
+            importing.extend(
+                importers[i]
+                    .iter()
+                    .copied()
+                    .filter(|j| !in_piece.contains(j)),
+            );
+        }
+
+        // Every file whose text the room shows is one of these three; nothing below reads the text
+        // of another.
+        let shown: Vec<usize> = in_piece
+            .iter()
+            .chain(&candidates)
+            .chain(&importing)
+            .copied()
+            .collect::<BTreeSet<usize>>()
+            .into_iter()
+            .collect();
+        let raw: Vec<(String, String)> = shown
+            .iter()
+            .map(|&i| std::mem::take(&mut repo[i]))
+            .collect();
+        for (&i, masked) in shown
+            .iter()
+            .zip(crate::onboard::redact::files_for_model(&raw))
+        {
+            repo[i] = masked;
+        }
         let piece_bytes: usize = piece_idx.iter().map(|&i| repo[i].1.len()).sum();
 
         // Context files: what the piece imports, nearest folder first, within the budget.
-        let mut candidates: BTreeSet<usize> = BTreeSet::new();
-        for &i in &piece_idx {
-            candidates.extend(imports[i].iter().copied().filter(|j| !in_piece.contains(j)));
-        }
         let mut ranked: Vec<usize> = candidates.iter().copied().collect();
         ranked.sort_by_key(|&j| {
             let nearest = piece_idx
@@ -316,15 +368,6 @@ impl Room {
         context_idx.sort_by(|&a, &b| repo[a].0.cmp(&repo[b].0));
 
         // The neighbours: outlines of what the piece imports and what imports the piece.
-        let mut importing: BTreeSet<usize> = BTreeSet::new();
-        for &i in &piece_idx {
-            importing.extend(
-                importers[i]
-                    .iter()
-                    .copied()
-                    .filter(|j| !in_piece.contains(j)),
-            );
-        }
         let outline = |set: &BTreeSet<usize>| -> String {
             let mut text = String::new();
             let mut names: Vec<&usize> = set.iter().collect();
@@ -353,13 +396,19 @@ impl Room {
         tree_paths.sort_unstable();
         let tree = group_tree(&tree_paths);
 
-        let context_list = if context_idx.is_empty() {
+        // Serving every file, the list still names only the files linked to the piece by an import
+        // in either direction, so the agent knows where to look first.
+        let mut listed = context_idx.clone();
+        if serves == Serves::EveryFile {
+            listed = candidates.union(&importing).copied().collect();
+            listed.sort_by(|&a, &b| repo[a].0.cmp(&repo[b].0));
+            context_idx = (0..repo.len()).filter(|i| !in_piece.contains(i)).collect();
+            context_idx.sort_by(|&a, &b| repo[a].0.cmp(&repo[b].0));
+        }
+        let context_list = if listed.is_empty() {
             "none\n".to_string()
         } else {
-            context_idx
-                .iter()
-                .map(|&j| format!("{}\n", repo[j].0))
-                .collect()
+            listed.iter().map(|&j| format!("{}\n", repo[j].0)).collect()
         };
 
         let mut files: BTreeMap<String, String> = BTreeMap::new();

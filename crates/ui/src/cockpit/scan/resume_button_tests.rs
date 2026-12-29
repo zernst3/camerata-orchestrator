@@ -884,3 +884,85 @@ async fn a_refused_plan_on_the_banner_shows_start_switched_off_with_the_reason()
     pump(&mut vdom, 100).await;
     assert_eq!(BANNER_RESUMED.with(|n| *n.borrow()), 0);
 }
+
+thread_local! {
+    static RESUMED_WITH: std::cell::RefCell<Vec<Option<f64>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The real banner with a plan that can be started, its Start wired to note the limit it sends.
+fn banner_with_a_plan() -> Element {
+    rsx! {
+        IncompletePassesBanner {
+            failed_passes: vec![FailedPassView {
+                repo: "me/api".to_string(),
+                pass: "calibration".to_string(),
+                ..FailedPassView::default()
+            }],
+            compact: false,
+            run_id: Some("run-77".to_string()),
+            plan: Some(ResumePlanView {
+                text: "Resume: what remains".to_string(),
+                refusal: None,
+                saved_limit_usd: Some(5.0),
+            }),
+            on_resume: EventHandler::new(|(_, limit): (String, Option<f64>)| {
+                RESUMED_WITH.with(|sent| sent.borrow_mut().push(limit));
+            }),
+        }
+    }
+}
+
+/// The limit of a resume goes to the run with no pre-flight in between. The app reads what is typed
+/// and never writes it back, so a late redraw can't leave a number there that nobody typed.
+#[tokio::test(flavor = "current_thread")]
+async fn a_typed_resume_limit_is_sent_and_never_written_back() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(banner_with_a_plan);
+    let first = vdom.rebuild_to_vec();
+    let mut seen = Listeners::default();
+    seen.take(&first);
+    let start = first.edits.iter().find_map(|edit| match edit {
+        Mutation::SetAttribute {
+            name: "data-control",
+            value: dioxus::dioxus_core::AttributeValue::Text(mark),
+            id,
+            ..
+        } if mark == RESUME_CONFIRM_CONTROL => Some(*id),
+        _ => None,
+    });
+    let start = start.expect("the Start of a resume");
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("value=\"5.00\""), "the saved limit: {html}");
+    let (_, field) = seen
+        .0
+        .iter()
+        .find(|(n, _)| n == "input")
+        .expect("the field");
+    let field = *field;
+    for typed in ["1", "12", "125", "12", "1250.75"] {
+        let data: std::rc::Rc<dyn std::any::Any> =
+            std::rc::Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+                dioxus::html::SerializedFormData::new(typed.to_string(), Vec::new()),
+            )));
+        let event = dioxus::dioxus_core::Event::new(data, true);
+        vdom.runtime().handle_event("input", event, field);
+        let drawn = vdom.render_immediate_to_vec();
+        for edit in &drawn.edits {
+            if let Mutation::SetAttribute {
+                name, id, value, ..
+            } = edit
+            {
+                assert!(*id != field, "{name} was written in the field: {value:?}");
+            }
+        }
+    }
+    let data: std::rc::Rc<dyn std::any::Any> =
+        std::rc::Rc::new(dioxus::html::PlatformEventData::new(Box::<
+            dioxus::html::SerializedMouseData,
+        >::default()));
+    let event = dioxus::dioxus_core::Event::new(data, true);
+    vdom.runtime().handle_event("click", event, start);
+    let sent = RESUMED_WITH.with(|sent| sent.borrow().clone());
+    assert_eq!(sent, [Some(1250.75)]);
+}

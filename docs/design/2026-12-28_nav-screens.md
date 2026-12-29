@@ -87,7 +87,7 @@ Made without asking, each the careful way.
 
 - Until the strip is built (D2) there are two gears: one at the top of the page, and the one in the progress line that opens the settings of the review.
 - The choices of a run show in the settings once there are rules to run with, as before.
-- Changing a choice of the run still closes the pre-flight. So does a changed setting of the project now, for example another finder: the figures were for the old one.
+- Changing a choice of the run makes the pre-flight an old one, as the start panel has it since December 29. So does a changed setting of the project now, for example another finder: the figures were for the old one.
 - **Inspect** and **Start** wait for a setting that is still on its way to the server. Without an answer they start nothing and say why.
 - Esc in a field of the settings closes them. In the escalation formula and the sample size Esc used to put the saved number back; now what was typed stays, with "Not saved yet." beside it, because closing must not lose it.
 - A client name that the server refused stays in its field. It is sent again when the field is left the next time.

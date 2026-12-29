@@ -598,6 +598,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/ui/src/cockpit/scan/one_figure_tests.rs",
+        "UI tests: point the check for an installed `claude` at a script that only prints a version, \
+         to compare the cost shown on both backends; they start nothing and send nothing themselves",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/ui/src/gallery/stack_states.rs",
         "the component gallery: sample AI-app stack states that show a model host as text",
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],

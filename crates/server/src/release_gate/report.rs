@@ -268,8 +268,8 @@ impl GateReport {
             .collect();
         (!lines.is_empty()).then(|| {
             format!(
-                "WARNING: the package holds words that sound like a certificate. Read these places \
-                 before you send it:\n{}",
+                "WARNING: the package holds words that sound like a certificate or gaps that were \
+                 never filled in. Read these places before you send it:\n{}",
                 lines.join("\n")
             )
         })

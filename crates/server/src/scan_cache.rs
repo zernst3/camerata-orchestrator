@@ -319,10 +319,12 @@ pub struct Partition {
     /// Cached AI rows of this repo that name no file (a rule with no file to look at, a pattern
     /// with no single way): they are about the repo, so no file decides whether they still hold.
     pub about_the_repo: Vec<Finding>,
-    /// Cached rows of the comparison of an app with its server, of an unchanged file or of a changed one
-    /// that still holds the call. They are about two places, so an unchanged file does not decide
-    /// whether they still hold ([`crate::app_server::earlier`]). None of them is in `carried`.
+    /// Cached rows of the comparison of an app with its server, of the unchanged files. They are about
+    /// two places, so an unchanged file does not decide whether they still hold
+    /// ([`crate::app_server::earlier`]). None of them is in `carried`.
     pub compared: Vec<Finding>,
+    /// Such rows whose file changed or is gone. The lists of this rescan say where each stands now.
+    pub compared_to_look_for: Vec<Finding>,
     /// How many of the repo's files were unchanged (and so skipped by the AI audit).
     pub unchanged_count: usize,
 }
@@ -358,6 +360,7 @@ pub fn partition(
             carried: Vec::new(),
             about_the_repo: Vec::new(),
             compared: Vec::new(),
+            compared_to_look_for: Vec::new(),
             unchanged_count: 0,
         };
     };
@@ -378,19 +381,11 @@ pub fn partition(
     use crate::app_server::earlier;
     let here = |f: &&Finding| f.repo.eq_ignore_ascii_case(repo);
     let of_the_comparison = |f: &&Finding| earlier::is_of_the_comparison(f);
-    let compared: Vec<Finding> = prior
-        .findings
-        .iter()
-        .filter(here)
+    let all = prior.findings.iter().filter(here);
+    let (compared, compared_to_look_for) = all
         .filter(of_the_comparison)
-        .filter_map(|f| {
-            if unchanged_paths.contains(&f.path) {
-                return Some(f.clone());
-            }
-            let is_there = files.iter().any(|(path, _)| *path == f.path);
-            earlier::where_it_stands(f, &changed, is_there)
-        })
-        .collect();
+        .cloned()
+        .partition(|f| unchanged_paths.contains(&f.path));
     let of_the_repo = prior.findings.iter().filter(here);
     let of_the_repo = of_the_repo.filter(|f| !of_the_comparison(f));
     let carried: Vec<Finding> = of_the_repo
@@ -405,6 +400,7 @@ pub fn partition(
         carried,
         about_the_repo,
         compared,
+        compared_to_look_for,
         unchanged_count: unchanged_paths.len(),
     }
 }
