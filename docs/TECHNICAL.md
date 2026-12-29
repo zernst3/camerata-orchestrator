@@ -17072,7 +17072,7 @@ them), not in the client package, a CSV, a ticket or a log. The project deletion
 looks at that under the lock it writes with, so no question or answer that comes in during the
 deletion brings the file back. A deletion that fails opens the project again. The deletion of a
 repository's source removes its conversations (`PurgedKind::RowChats`), and `RowChatMarks::source_deleted`
-takes the ones held by the chat off the screen. The design and its open points are in
+takes the ones held by the chat off the screen (called by the deletion and by "Finish deleting"). The design and its open points are in
 `docs/design/2026-12-29_chat-per-row.md`.
 Tests: `row_chats/tests.rs`, `row_chats/deletion_tests.rs`, `version_one_path_tests.rs` (every file of the client package),
 `client_source/delete_project_tests.rs`, `cockpit/ask/row_chat_tests.rs`,
