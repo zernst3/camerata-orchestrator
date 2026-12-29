@@ -3,8 +3,8 @@ Head: 436a2a49bb26de3d4ee271015728fe748fe73cbe
 VERDICT: APPROVE
 
 Both must fixes are repaired in 436a2a49b, which changes tests only. I read that difference alone; the rest of this
-page is the review of c94dd6344. **Before you land it, run partition 1 of the test gate again:** at 436a2a49b it ran no
-test, because the download of the test archive failed.
+page is the review of c94dd6344. CI is green at 436a2a49b. Partition 1 of the test
+gate first ran no test there, because a download failed; its second run passed.
 
 ## Landing train 1229 b: the two repairs
 
