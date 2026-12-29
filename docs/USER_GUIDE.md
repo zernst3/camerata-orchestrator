@@ -1626,8 +1626,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Camerata's own checks** (whole-project checks such as database access rules, unused code and
    imports across layers), **ESLint for JavaScript and TypeScript**, **Clippy for Rust**, **Ruff for
    Python**, **Semgrep code patterns**, **Rules without a tool** and **Known problems in packages**.
-   The outside tools run first, before any AI work, and their findings show in the live view as each
-   one ends. The security floor and Camerata's own checks follow, then the AI review of the same
+   The outside tools run first, before any AI work, and each row says how much its tool found as soon
+   as it ends. The number of findings so far leaves the linters' findings out until the end, so a line
+   that two checks report never counts twice. The security floor and Camerata's own checks follow, then the AI review of the same
    repository. So a tool that cannot be set up stops the inspection before any AI work is paid for.
    The AI review never sees what the tools found, and the finished report is the same as when they
    ran after it. **Stop** ends a running tool at once; **Run what remains** runs the tools again, so

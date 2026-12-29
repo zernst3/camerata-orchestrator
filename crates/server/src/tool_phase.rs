@@ -35,7 +35,7 @@ pub struct ToolInputs<'a> {
     /// Whether a tool that runs the repository's own code may run.
     pub tooling: crate::client_lock::ClientTooling,
     pub tools: &'a crate::pinned_tools::ToolEnv,
-    /// The job whose live view shows each tool and its rows; `None` on the command line.
+    /// The job whose live view shows each tool and how much it found; `None` on the command line.
     pub job: Option<(&'a crate::jobs::JobStore, &'a str)>,
     /// How long one repository's dependency scan may take; `None` for no limit of its own.
     pub dep_audit_limit: Option<Duration>,

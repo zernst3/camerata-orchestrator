@@ -26,7 +26,7 @@ const BOTH: &str = "cur.execute(\"SELECT * FROM a WHERE id = \" + ident)";
 /// A CVE of the one vulnerable package, listed as known exploited in the cached feed.
 const CVE: &str = "CVE-2030-0001";
 
-/// `ruff` reports the line both see and one more; every start is noted beside it.
+/// `ruff` reports the line both see, one more and one that nobody else reports; every start is noted beside it.
 fn ruff() -> String {
     format!(
         r#"#!/bin/sh
@@ -36,7 +36,8 @@ echo run >> "$(rec scans)"
 if [ -e "$CAMERATA_TEST_HOLD_RUFF" ]; then echo held >> "$(rec held)"; fi
 while [ -e "$CAMERATA_TEST_HOLD_RUFF" ]; do sleep 0.05; done
 cat <<'EOF'
-[{{"code":"S608","message":"Possible SQL injection","filename":"src/store.py","location":{{"row":2,"column":1}}}},
+[{{"code":"S608","message":"Possible SQL injection","filename":"src/store.py","location":{{"row":1,"column":1}}}},
+ {{"code":"S608","message":"Possible SQL injection","filename":"src/store.py","location":{{"row":2,"column":1}}}},
  {{"code":"S608","message":"Possible SQL injection","filename":"src/store.py","location":{{"row":5,"column":1}}}}]
 EOF
 exit 1
@@ -313,11 +314,13 @@ impl PieceAgent for Obeying {
     }
 }
 
-/// When the reviewer is asked for the first time, every tool is over and the live view has its
-/// rows, each once: the linter's, and the dependency's already labelled as known exploited.
+/// When the reviewer is asked for the first time, every tool is over and the live view says how much
+/// each found. The count of the findings so far has the dependency row, already labelled as known
+/// exploited, and a line that a tool and a built-in check both report only once: the tool's own rows
+/// join with the report, where the two are merged.
 #[test]
 #[serial_test::serial(process_env)]
-fn every_tool_is_over_and_its_rows_show_before_the_first_model_call() {
+fn every_tool_is_over_before_the_first_model_call_and_no_line_counts_twice() {
     on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("every_tool_is_over") {
             return;
@@ -329,13 +332,17 @@ fn every_tool_is_over_and_its_rows_show_before_the_first_model_call() {
         assert_eq!(job.status, "done", "{:?}", job.message);
 
         let seen = agent.seen.lock().unwrap().clone().expect("it was asked");
-        for tool in ["ruff", "dep-audit"] {
+        for (tool, found) in [("ruff", 3), ("dep-audit", 1)] {
             let row = seen.deterministic.tools.iter().find(|t| t.tool == tool);
             let row = row.unwrap_or_else(|| panic!("{tool}: {:?}", seen.deterministic));
             assert_eq!(row.status, det_status::DONE, "{row:?}");
+            assert_eq!(row.findings, found, "{row:?}");
         }
-        let shown = |f: &&crate::onboard::Finding| f.preview_tool.as_deref() == Some("ruff");
-        assert_eq!(seen.findings.iter().filter(shown).count(), 2);
+        for line in [2, 5] {
+            let on = |f: &&crate::onboard::Finding| f.path == "src/store.py" && f.line == line;
+            let rows: Vec<_> = seen.findings.iter().filter(on).collect();
+            assert_eq!(rows.len(), 1, "line {line} counts once: {rows:#?}");
+        }
         let dependency: Vec<_> = seen
             .findings
             .iter()
@@ -672,6 +679,54 @@ fn the_report_and_the_prompts_are_those_of_the_old_order() {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// What joins the report, in which order and into what, as text. The comparison above uses one join
+/// for both orders, so it would not see two stages change places. This text was made by the code from
+/// before the tools ran first.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_tools_join_the_report_at_the_places_they_always_did() {
+    on_runtime_workers(async {
+        if !camerata_test_env::python3_on_path_for("the_tools_join_the_report") {
+            return;
+        }
+        let stage = stage(both_tools());
+        let (_, report) = stage.inspect().await;
+        let stages = report
+            .ledger
+            .stages()
+            .iter()
+            .map(|s| format!("{}: {} to {}", s.stage, s.rows_in, s.rows_out));
+        let rows = report.findings.iter().map(|f| {
+            format!(
+                "{} {}:{} {} {}",
+                f.rule_id,
+                f.path,
+                f.line,
+                f.severity,
+                f.also_matches.join("+")
+            )
+        });
+        let text: Vec<String> = stages.chain(rows).map(|l| l.trim().to_string()).collect();
+        let was = [
+            "agent-finder: 1 to 1",
+            "ai-location-merge: 1 to 1",
+            "collapse-identical: 3 to 3",
+            "group: 3 to 3",
+            "external-tool-preview-merge: 3 to 4",
+            "runtime-audit-merge: 4 to 5",
+            "dependency-audit-merge: 5 to 6",
+            "ai-group-review: 6 to 6",
+            "SEC-NO-RAW-SQL-CONCAT-1 src/store.py:2 critical S608",
+            "SEC-NO-RAW-SQL-CONCAT-1 src/store.py:5 critical S608",
+            "SEC-NO-RAW-SQL-CONCAT-1 src/store.py:2 critical",
+            "S608 src/store.py:1 medium",
+            "SEC-NO-END-OF-LIFE-RUNTIME-1 Dockerfile:1 high",
+            "DEP-AUDIT-1 package-lock.json:0 critical",
+        ];
+        assert_eq!(text, was);
     });
 }
 

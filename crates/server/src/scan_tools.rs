@@ -163,38 +163,6 @@ pub async fn run_scan_tools<'r>(
     // Where the pinned tools live and where a missing one is downloaded from.
     tools: &crate::pinned_tools::ToolEnv,
 ) -> Result<ScanToolsOutcome, ToolProvisioningStop> {
-    run_scan_tools_telling(
-        repo,
-        dir,
-        selected,
-        lookup,
-        present_languages,
-        progress,
-        tooling,
-        multi_repo,
-        tools,
-        None,
-    )
-    .await
-}
-
-/// Told the rows of each tool as it ends, so the live view can show them.
-pub type RowsOfTool<'a> = &'a (dyn Fn(&[Finding]) + Send + Sync);
-
-/// [`run_scan_tools`], which also hands the rows of each tool to `on_rows` when that tool ends.
-#[allow(clippy::too_many_arguments)] // the pass's inputs, and who is told its rows
-pub async fn run_scan_tools_telling<'r>(
-    repo: &str,
-    dir: &Path,
-    selected: &[SelectedRule],
-    lookup: &(dyn Fn(&str) -> Option<&'r Rule> + Send + Sync),
-    present_languages: Option<&HashSet<String>>,
-    progress: Option<(&crate::jobs::JobStore, &str)>,
-    tooling: crate::client_lock::ClientTooling,
-    multi_repo: bool,
-    tools: &crate::pinned_tools::ToolEnv,
-    on_rows: Option<RowsOfTool<'_>>,
-) -> Result<ScanToolsOutcome, ToolProvisioningStop> {
     let progress_key = |tool: &str| crate::jobs::progress_tool_key(repo, tool, multi_repo);
     let (by_tool, ungrouped) = group_by_tool(selected, lookup, present_languages);
     let attempted: HashSet<&'static str> = by_tool.keys().map(|t| t.name()).collect();
@@ -275,9 +243,6 @@ pub async fn run_scan_tools_telling<'r>(
             Ok((mut fs, mut gaps, mut files)) => {
                 left_out.append(&mut files);
                 let n = fs.len();
-                if let Some(tell) = on_rows {
-                    tell(&fs);
-                }
                 findings.append(&mut fs);
                 // A tool can RUN and still have covered less than was selected —
                 // disclose those partial gaps alongside the findings rather than

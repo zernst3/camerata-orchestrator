@@ -17,8 +17,11 @@ dependency audit must not hold the linters back. That still holds: the audit run
 `crates/server/src/tool_phase.rs` runs the tools and holds what they found.
 
 1. The tool set is made ready, as before.
-2. `run_tools` runs every tool. In the app the rows show in the live view as each tool ends. The
-   dependency rows show once they carry their labels.
+2. `run_tools` runs every tool. In the app the panel shows how much each tool found as it
+   ends. The dependency rows count in "finding(s) so far" once they carry their labels. The rows of the
+   linters and of Semgrep do not: a line that a built-in check reports too would count twice until the join
+   merges them. A review found that fault (405 lines read as 812), so these rows are no longer given to the
+   live view.
 3. `audit_repos` runs: the floor, Camerata's own checks, then the AI review.
 4. `ToolResults::join` adds the held results to the reviewed report, at the place where the tools ran
    before and in the same order.
@@ -41,6 +44,8 @@ still take in a tool's row and not the other way round.
   ids and folders were left out of the comparison. The other tests of the file fail on that code.
 - The command line uses the same two steps. Its own tests (`crates/cli/tests/`) hold its report; the nine
   inspections were compared in the app only.
+- One more test holds the stages and rows of one report as a fixed text made by the code from before. The
+  comparison of the two orders uses one join for both, so it would not see two stages change places.
 - `stage_boxing_parity.rs` holds both paths to the order tools, review, join.
 
 Not checked: a real inspection. No model was called, and the tools in these tests are small stand-ins for the
@@ -70,11 +75,19 @@ review of the first. The outside tools all run before the first model call. The 
 no download and cannot fail to be set up, so they cannot stop a run after money was spent. Moving
 them too means splitting the loop in `audit_repos` in two. That is not done.
 
+## Known limit: a tool that never ends
+
+The dependency audit (60 seconds in the app) and Semgrep have a time limit. ESLint, Ruff and Clippy have none,
+and Clippy runs build scripts of the repository. If one of them hangs, no AI work starts. **Stop** ends the
+tool and saves the run, and **Run what remains** then hangs at the same tool. The way to the AI review is a
+new inspection without the checks. In the old order such an inspection did not finish either, and the AI work
+was paid for by then. A time limit for the three tools, with a note that the tool did not finish, would solve
+it. That changes what an inspection reports, so it is not done here.
+
 ## Other effects
 
 - The start time in the report's provenance is still taken when the review begins, so the time of the
   tools is not in it.
-- A polled job carries the tool rows from the start, so its answer is larger during the review.
 - The same tools now run in an attempt that an outage stops during the review. Before, they did not
   run then. This costs time on the computer and no money.
 

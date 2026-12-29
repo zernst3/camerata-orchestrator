@@ -861,8 +861,9 @@ pub async fn collect_scan_preview(
     sources: &[(String, std::path::PathBuf)],
     preview_rules: &[crate::onboard::SelectedRule],
     corpus: Option<&camerata_rules::RuleSet>,
-    // The async job to report per-tool progress and rows into (`(store, id)`), or `None` with no
-    // job (the command line).
+    // The async job to report per-tool progress into (`(store, id)`), or `None` with no job (the
+    // command line). It gets no rows: a line that a built-in check reports too would count twice
+    // until the join merges them.
     job: Option<(&crate::jobs::JobStore, &str)>,
     // Whether a preview tool that executes the repository's code (`cargo clippy`) may run: the
     // engagement's client-tooling decision (see `crate::client_lock`).
@@ -932,21 +933,7 @@ pub async fn collect_scan_preview(
             }
         };
         let copy_failed = mirror.copy_failed.clone();
-        // The rows the report can hold: none in a file the exclusion list names, none of a parked
-        // rule.
-        let kept = |rows: Vec<crate::onboard::Finding>| {
-            let mut rows = admitted_previews(rows, spec, scope);
-            crate::parked_rules::drop_tool_findings(&mut rows, corpus);
-            rows
-        };
-        let show = |rows: &[crate::onboard::Finding]| {
-            if let Some((jobs, id)) = job {
-                let mut rows = kept(rows.to_vec());
-                crate::tool_row_groups::rate_style_lint_rows(&mut rows);
-                jobs.add_findings(id, rows);
-            }
-        };
-        let ran = crate::scan_tools::run_scan_tools_telling(
+        let ran = crate::scan_tools::run_scan_tools(
             spec,
             mirror.path(),
             &for_repo,
@@ -956,7 +943,6 @@ pub async fn collect_scan_preview(
             tooling,
             sources.len() > 1,
             tools,
-            Some(&show),
         )
         .await;
         let (rows, mut notes, attempted, left_out) = match ran {
@@ -997,7 +983,10 @@ pub async fn collect_scan_preview(
         for note in &mut notes {
             note.repo.get_or_insert_with(|| spec.clone());
         }
-        let rows = kept(rows);
+        // The rows the report can hold: none in a file the exclusion list names, none of a parked
+        // rule.
+        let mut rows = admitted_previews(rows, spec, scope);
+        crate::parked_rules::drop_tool_findings(&mut rows, corpus);
         run.repos.push(RepoPreview {
             spec: spec.clone(),
             dir: dir.clone(),

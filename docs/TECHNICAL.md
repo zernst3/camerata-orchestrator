@@ -4203,7 +4203,7 @@ overlap the floor. `dedup_preview_against_floor` (`lib.rs`) in
 
 **Wiring: the tools run first.** Every external tool of an inspection runs in one phase,
 `tool_phase::run_tools`, before the first model call: the preview tools (`collect_scan_preview`,
-which calls `run_scan_tools_telling` per repository), the end of life checks
+which calls `run_scan_tools` per repository), the end of life checks
 (`collect_runtime_audit`), the dependency audit per repository (60 seconds each in the app, no limit
 of its own on the command line) and the KEV and EPSS feeds (`fetch_dependency_feeds`). The app's
 audit job (`start_audit_job`, so also a rescan and "Run what remains") and `camerata inspect` both
@@ -4212,9 +4212,11 @@ after `audit_repos` returns (`ToolResults::join`: `join_scan_preview`, `join_run
 dependency rows, `join_dependency_feeds`, the ledger stage `dependency-audit-merge`), at the place
 and in the order they were merged when the tools ran after the review. So the review sees no tool
 row, no prompt changes, and the merges, severities, ledger and notes are those of the old order
-(`tool_phase/tests.rs` compares the two on one repository). The group review still runs after the
-join, because it needs every row. In the app the rows go to the live view as each tool ends, the
-dependency rows once they are labelled. A stop ends the phase within 200 ms with everything the tool
+(`tool_phase/tests.rs` compares the two on nine made-up inspections, some with two repositories). The group review still runs after the
+join, because it needs every row. In the app the panel shows how much each tool found as it
+ends. The preview rows themselves stay out of the job's findings until the join, because a line that a
+built-in check reports too would count twice in "finding(s) so far"; the dependency rows go in once they are
+labelled. A stop ends the phase within 200 ms with everything the tool
 had started (`run_tools_until_stopped`); the report then names "Checks by tools" as a part that did
 not run. Nothing of the phase is saved with the run, so a resume runs it again, also for a run an
 older build saved. The built-in checks (the floor and the architectural checkers) still run inside
