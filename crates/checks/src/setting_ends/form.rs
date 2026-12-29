@@ -134,6 +134,8 @@ pub struct Ends {
     pub may_read: BTreeMap<SettingName, Reader>,
     /// Code whose names stand nowhere as a word may use any.
     pub any_name: bool,
+    /// Files that are loaded only when somebody wants what is in them.
+    pub on_demand: BTreeSet<String>,
 }
 
 /// Why something is not compared.

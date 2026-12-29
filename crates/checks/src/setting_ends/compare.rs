@@ -392,12 +392,16 @@ impl<'e> Look<'e> {
             };
         }
         let has_example = self.examples.iter().any(|(u, _)| *u == unit);
-        let stops = reads.iter().filter(|r| !is_beside(&r.place));
-        let stops = stops.map(|r| r.need).max().filter(|n| *n >= Need::Must);
-        let is_sure = match stops {
-            None => return Outcome::LeftOut(Why::NothingSetsIt),
-            Some(need) => need == Need::ToStart || self.complete.contains(unit),
-        };
+        let stops = |r: &&&Read| !is_beside(&r.place) && r.need >= Need::Must;
+        let stops: Vec<&&Read> = reads.iter().filter(stops).collect();
+        if stops.is_empty() {
+            return Outcome::LeftOut(Why::NothingSetsIt);
+        }
+        // A part that is loaded only when somebody wants it stops only then.
+        let in_any_case = |r: &&&&Read| !self.ends.on_demand.contains(&r.place.file);
+        let need = stops.iter().filter(in_any_case).map(|r| r.need).max();
+        let to_start = need == Some(Need::ToStart);
+        let is_sure = to_start || (need.is_some() && self.complete.contains(unit));
         // Who sets up the app reads the page.
         let is_told = self.ends.on_pages.contains(name);
         if !has_example || !is_sure || is_told {
@@ -407,7 +411,7 @@ impl<'e> Look<'e> {
         } else if self.ends.not_read.iter().any(sets_more) {
             Outcome::Not(Why::WritesNotShown, None)
         } else {
-            Outcome::Missing(stops == Some(Need::ToStart))
+            Outcome::Missing(to_start)
         }
     }
 

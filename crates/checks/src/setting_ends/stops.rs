@@ -2,6 +2,7 @@
 //! `if (!process.env.X) throw ..`, also after `const x = process.env.X`, and `assert(x)`.
 
 use super::form::Need;
+use super::loading::is_start;
 use super::without::can_do_without;
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
@@ -22,6 +23,20 @@ pub(super) fn need(module: &Module<'_>, node: NodeId) -> Need {
 /// Whether the code at `node` runs in any case when its file is loaded: it stands in no function, no
 /// branch, no loop and no `try`.
 pub(super) fn runs_at_start(module: &Module<'_>, node: NodeId) -> bool {
+    is_reached(module, node, &|_| false)
+}
+
+/// Whether the `require` at `node` runs each time the program starts. `main` is the start.
+pub(super) fn is_loaded_at_start(module: &Module<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    is_reached(module, node, &|function| {
+        let name = tree.child(function, "name").map_or("", |n| tree.text(n));
+        is_start(name)
+    })
+}
+
+/// Whether the code at `node` runs in any case. `goes_on` says which functions do so.
+fn is_reached(module: &Module<'_>, node: NodeId, goes_on: &dyn Fn(NodeId) -> bool) -> bool {
     let tree = &module.tree;
     let (mut node, mut up) = (node, tree.parent(node));
     while up != node {
@@ -36,7 +51,7 @@ pub(super) fn runs_at_start(module: &Module<'_>, node: NodeId) -> bool {
                 | "switch_statement"
                 | "ternary_expression"
         );
-        if may_be_left_out || is_function(tree.kind(up)) {
+        if may_be_left_out || (is_function(tree.kind(up)) && !goes_on(up)) {
             return false;
         }
         (node, up) = (up, tree.parent(up));

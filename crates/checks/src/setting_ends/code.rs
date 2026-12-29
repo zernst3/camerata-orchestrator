@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::form::{Ends, Kind, Need, NotRead, Read, Set, SettingName, Why};
+use super::loading::Loads;
 use super::mentions::loads_env_file;
 use super::schema::{self, Field};
 use super::stops;
@@ -21,8 +22,10 @@ pub(super) fn read(
     packages: &Packages,
     tools: &Tools,
     ends: &mut Ends,
+    loads: &mut Loads,
 ) {
     let (program, unread) = Program::read(files, |path| !skipped(path));
+    who_loads_whom(&program, loads);
     for path in unread.keys() {
         ends.not_read.push(NotRead {
             place: Place::top(path),
@@ -40,6 +43,18 @@ pub(super) fn read(
         reader.file(file);
     }
     reader.calls_of_helpers();
+}
+
+/// The files that each file imports. `require` and `import()` may do so only in a branch.
+fn who_loads_whom(program: &Program<'_>, loads: &mut Loads) {
+    for (id, module) in program.files() {
+        for (specifier, node) in module.imports() {
+            if let Some(to) = program.import(id, specifier) {
+                let in_any_case = stops::is_loaded_at_start(module, node);
+                loads.add(program.path(id), program.path(to), in_any_case);
+            }
+        }
+    }
 }
 
 /// Whether `value` is what holds all settings.

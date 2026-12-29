@@ -5,6 +5,7 @@ use crate::client_server::syntax::At;
 use crate::ends_shared::holds_word;
 use crate::extract::python_program::{is_function, PythonProgram, Star};
 use crate::setting_ends::form::Need;
+use crate::setting_ends::loading::is_start;
 
 /// What the value `node` says that is taken when the setting is missing: nothing, or a value to go
 /// on with.
@@ -58,6 +59,42 @@ pub(super) fn at_start(program: &PythonProgram<'_>, at: At) -> bool {
     tree.is_some_and(|tree| always_runs(tree, at.node))
 }
 
+/// Whether the `import` at `at` runs each time the program starts. An `except ImportError` around it
+/// only looks for the module in another place, and `main` is the start.
+pub(super) fn is_loaded_at_start(program: &PythonProgram<'_>, at: At) -> bool {
+    let Some(tree) = program.tree(at.file) else {
+        return false;
+    };
+    let mut node = at.node;
+    let mut up = tree.parent(node);
+    while up != node {
+        let is_left_out = match tree.kind(up) {
+            "if_statement" => {
+                let condition = tree.child(up, "condition").map_or("", |c| tree.text(c));
+                !condition.contains("__name__") && tree.child(up, "condition") != Some(node)
+            }
+            "try_statement" => {
+                let mut handlers = tree
+                    .children(up)
+                    .filter(|n| tree.is(*n, "except_clause") && takes_missing(tree, *n));
+                tree.child(up, "body") == Some(node) && handlers.next().is_some()
+            }
+            "for_statement" | "while_statement" | "match_statement" => true,
+            kind if is_function(kind) => {
+                let name = tree.child(up, "name").map_or("", |n| tree.text(n));
+                !is_start(name)
+            }
+            _ => false,
+        };
+        if is_left_out {
+            return false;
+        }
+        node = up;
+        up = tree.parent(node);
+    }
+    true
+}
+
 fn always_runs(tree: &Syntax<'_>, from: NodeId) -> bool {
     let mut node = from;
     let mut up = tree.parent(node);
@@ -103,6 +140,8 @@ fn need_in(tree: &Syntax<'_>, from: NodeId, known: Need) -> (Need, NodeId) {
     }
     let mut node = from;
     let mut up = tree.parent(node);
+    // Whether the code asks for what is missing, and whether something else can take its place.
+    let (mut is_not, mut has_other) = (false, false);
     while up != node {
         match tree.kind(up) {
             // `.strip()`, `int(..)` and the like go on with the same value.
@@ -112,11 +151,24 @@ fn need_in(tree: &Syntax<'_>, from: NodeId, known: Need) -> (Need, NodeId) {
                 let is_or = is("operator").is_some_and(|(_, sign)| sign == "or");
                 let is_left = is("left").is_some_and(|(left, _)| left == node);
                 let other = is("right").map_or(Need::Needed, |(r, _)| need_of_value(tree, r));
-                if is_or && is_left && other == Need::CanDoWithout {
+                // `not a or not b` stops for each of them.
+                let is_either = is_or && !is_not && other == Need::CanDoWithout;
+                if is_either && is_left && !is_asked(tree, up) {
                     return (other, from);
                 }
+                has_other |= is_either;
             }
-            "not_operator" | "comparison_operator" => {}
+            "not_operator" => is_not = !is_not,
+            "comparison_operator" => {
+                let asks = [" is None", " == ''", " == \"\""];
+                is_not ^= asks.iter().any(|sign| tree.text(up).ends_with(sign));
+            }
+            // One of two is enough.
+            "if_statement" | "elif_clause" | "assert_statement" | "assignment"
+                if has_other && known < Need::Must =>
+            {
+                return (known, from);
+            }
             "if_statement" | "elif_clause" if tree.child(up, "condition") == Some(node) => {
                 return (if_without(tree, up), up);
             }
@@ -137,11 +189,32 @@ fn need_in(tree: &Syntax<'_>, from: NodeId, known: Need) -> (Need, NodeId) {
     (known, from)
 }
 
+/// Whether the expression at `node` is what an `assert` or an `if` asks for.
+fn is_asked(tree: &Syntax<'_>, node: NodeId) -> bool {
+    let mut node = node;
+    loop {
+        let up = tree.parent(node);
+        match tree.kind(up) {
+            "parenthesized_expression" | "not_operator" | "boolean_operator" if up != node => {
+                node = up;
+            }
+            "assert_statement" => return true,
+            "if_statement" | "elif_clause" => return tree.child(up, "condition") == Some(node),
+            _ => return false,
+        }
+    }
+}
+
 /// What an `if` that looks at the setting says: it stops the program, or something is switched.
 fn if_without(tree: &Syntax<'_>, statement: NodeId) -> Need {
     let condition = tree.child(statement, "condition");
-    // `if in_production and not KEY` asks for more than the setting.
-    if condition.is_some_and(|c| tree.text(c).contains(" and ")) {
+    // `if in_production and not KEY` asks for more than the setting, and with `not (KEY or TOKEN)`
+    // one of two is enough.
+    if condition.is_some_and(|c| {
+        let text = tree.text(c);
+        let is_either = text.contains("not (") && text.contains(" or ");
+        text.contains(" and ") || is_either || text.contains("any(")
+    }) {
         return Need::Needed;
     }
     let body = tree.child(statement, "consequence");
@@ -209,10 +282,11 @@ fn checked_later(tree: &Syntax<'_>, assignment: NodeId, name: &str) -> Option<No
                 && holds_word(condition, name, &['_'])
                 && if_without(tree, *node) == Need::Must
         }
-        "assert_statement" => tree
-            .children(*node)
-            .next()
-            .is_some_and(|c| holds_word(tree.text(c), name, &['_'])),
+        "assert_statement" => tree.children(*node).next().is_some_and(|c| {
+            let text = tree.text(c);
+            let is_either = text.contains(" or ") || text.contains("any(");
+            holds_word(text, name, &['_']) && !is_either
+        }),
         _ => false,
     };
     let (start, _) = tree.span(assignment);

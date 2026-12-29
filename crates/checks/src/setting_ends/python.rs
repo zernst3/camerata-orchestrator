@@ -8,8 +8,9 @@ mod need;
 
 use std::collections::BTreeSet;
 
-use self::need::{at_start, default_of, need_at, stops_in};
+use self::need::{at_start, default_of, is_loaded_at_start, need_at, stops_in};
 use super::form::{Ends, Kind, Need, NotRead, Read, Set, SettingName, Why};
+use super::loading::Loads;
 use super::mentions::loads_env_file;
 use super::tools::of_system;
 use crate::client_server::server::packages::Packages;
@@ -21,8 +22,14 @@ use crate::model_calls::skipped;
 /// Helpers that hand a name on to another helper.
 const MAX_HELPERS: usize = 4;
 
-pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut Ends) {
+pub(super) fn read(
+    files: &[(String, String)],
+    packages: &Packages,
+    ends: &mut Ends,
+    loads: &mut Loads,
+) {
     let (program, unread) = PythonProgram::read(files, |path| !skipped(path));
+    who_loads_whom(&program, loads);
     for path in unread.keys() {
         ends.not_read.push(NotRead {
             place: Place::top(path),
@@ -49,6 +56,27 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         reader.dict(dict);
     }
     classes::read(&mut reader);
+}
+
+/// The files that each file imports. A module loads the packages around it too.
+fn who_loads_whom(program: &PythonProgram<'_>, loads: &mut Loads) {
+    let paths: BTreeSet<&str> = program.files().map(|(id, _)| program.path(id)).collect();
+    for (id, _) in program.files() {
+        for (at, _, file) in program.imports(id) {
+            let Some(file) = file else {
+                continue;
+            };
+            let in_any_case = is_loaded_at_start(program, at);
+            let to = program.path(file);
+            loads.add(program.path(id), to, in_any_case);
+            for (i, _) in to.match_indices('/') {
+                let around = format!("{}/__init__.py", &to[..i]);
+                if paths.contains(around.as_str()) {
+                    loads.add(program.path(id), &around, in_any_case);
+                }
+            }
+        }
+    }
 }
 
 /// A name of a setting as the code writes it.

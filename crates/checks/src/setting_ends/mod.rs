@@ -50,6 +50,7 @@ mod example_file;
 pub mod form;
 pub(crate) mod installed;
 mod lines;
+mod loading;
 mod may_read;
 mod mentions;
 pub(crate) mod names;
@@ -68,7 +69,9 @@ mod writes;
 #[cfg(test)]
 mod tests;
 
-use self::form::{Comparison, Ends};
+use std::collections::BTreeSet;
+
+use self::form::{Comparison, Ends, Need};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
 use crate::ends_files::{may_name_something, LONG_LINE, TOO_LARGE};
@@ -99,8 +102,12 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     let mut ends = Ends::default();
     let programs = programs::Programs::read(repo.files, &packages);
     let tools = tools::Tools::read(repo.files, &packages, &programs);
-    code::read(repo.files, &packages, &tools, &mut ends);
-    python::read(repo.files, &packages, &mut ends);
+    let mut loads = loading::Loads::default();
+    code::read(repo.files, &packages, &tools, &mut ends, &mut loads);
+    python::read(repo.files, &packages, &mut ends, &mut loads);
+    let stops = ends.reads.iter().filter(|r| r.need >= Need::Must);
+    let stops: BTreeSet<&str> = stops.map(|r| r.place.file.as_str()).collect();
+    ends.on_demand = loads.on_demand(repo.files, &stops);
     unread_forms::read(repo.files, &mut ends);
     example_file::read(repo.files, &packages, &mut ends);
     pages::read(repo.files, &packages, &mut ends);

@@ -7,6 +7,7 @@ mod final_run;
 mod fresh_apps;
 mod last_look;
 mod missing;
+mod on_demand;
 mod places;
 mod probes;
 mod python;
