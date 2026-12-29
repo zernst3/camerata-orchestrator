@@ -251,3 +251,6 @@ pub fn out_of_room<'a, 'p>(code: &'a [RepoCode], path: &'p str) -> Option<(&'a R
         Some((c, own))
     })
 }
+
+#[cfg(test)]
+mod tests;

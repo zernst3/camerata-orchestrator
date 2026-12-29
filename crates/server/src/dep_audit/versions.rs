@@ -381,12 +381,20 @@ mod tests {
                     "1.0.post1",
                     "1.0.1",
                     "1.10",
+                    "2.0",
                     "1!0.1",
                 ],
             ),
             (
                 Scheme::RubyGems,
-                &["7.0.0.beta1", "7.0.0.rc1", "7.0.0", "7.0.0.1", "7.0.10"],
+                &[
+                    "7.0.0.beta1",
+                    "7.0.0.rc1",
+                    "7.0.0",
+                    "7.0.0.1",
+                    "7.0.10",
+                    "10.0.0",
+                ],
             ),
             (
                 Scheme::Maven,
@@ -400,6 +408,7 @@ mod tests {
                     "1.0-sp1",
                     "1.0-jre",
                     "1.0.1",
+                    "2.0",
                 ],
             ),
             (
@@ -412,6 +421,7 @@ mod tests {
                     "1.0.0",
                     "1.0.0-p1",
                     "1.0.1",
+                    "2.0.0",
                 ],
             ),
             (Scheme::Plain, &["1.2", "1.2.1", "1.10"]),
@@ -427,6 +437,34 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The platform a gem was built for is no part of its version, and a pre-release is.
+    #[test]
+    fn a_word_after_a_dash_of_a_gem_is_its_platform_only_when_it_names_one() {
+        let order = |a, b| Scheme::RubyGems.order(a, b);
+        assert_eq!(order("7.0.0-rc1", "7.0.0"), Some(Ordering::Less));
+        assert_eq!(order("7.0.0-java", "7.0.0"), Some(Ordering::Equal));
+    }
+
+    /// A saved row without the ecosystem has its order from the file alone.
+    #[test]
+    fn a_file_name_tells_the_order_of_its_versions() {
+        for (path, scheme) in [
+            ("requirements.txt", Scheme::PyPi),
+            ("api/requirements-dev.txt", Scheme::PyPi),
+            ("api\\Dev-Requirements.TXT", Scheme::PyPi),
+            ("bin/App.deps.json", Scheme::SemVer),
+            ("web/package-lock.json", Scheme::SemVer),
+            ("Gemfile.lock", Scheme::RubyGems),
+            ("composer.lock", Scheme::Packagist),
+            ("pom.xml", Scheme::Maven),
+            ("requirements.in", Scheme::Plain),
+            ("notes.txt", Scheme::Plain),
+            ("requirements/list.json", Scheme::Plain),
+        ] {
+            assert_eq!(Scheme::of_file(path), scheme, "{path}");
         }
     }
 
