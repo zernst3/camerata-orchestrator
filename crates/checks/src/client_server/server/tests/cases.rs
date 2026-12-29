@@ -172,38 +172,85 @@ fn a_middleware_of_next_js() {
     });
 }
 
-#[test]
-fn patterns() {
-    // A section starts with the framework.
-    let text = include_str!("cases/patterns.txt");
-    for (framework, start, end) in [
-        (
-            "express",
-            "import express from 'express'; const app = express();",
-            "(req, res) => res.end());",
-        ),
-        (
-            "fastify",
-            "import Fastify from 'fastify'; const app = Fastify();",
-            "async () => 1);",
-        ),
-        (
-            "hono",
-            "import { Hono } from 'hono'; const app = new Hono();",
-            "(c) => c.text('')); export default app;",
-        ),
-    ] {
-        let from = text.split(&format!("# {framework}\n")).nth(1);
-        let rows = from
-            .and_then(|t| t.split("\n\n").next())
-            .expect("a section");
-        assert_rows(&format!("{framework}\n\n{rows}"), |pattern| {
-            let pattern = pattern.replace('\\', "\\\\");
-            let source = format!("{start} app.get('{pattern}', {end}");
-            let said = without_places(&[("server.ts", &source)], "");
-            said.replace("GET ", "").replace(" gives[+]", "")
+/// Each section of the rows starts with the name of a framework. `source` makes a file of it.
+fn by_framework(text: &str, source: fn(&str, &str) -> String, tidy: fn(String) -> String) {
+    let mut sections = text.trim_end().split("\n\n");
+    let about = sections.next().unwrap_or_default();
+    for section in sections {
+        let (name, rows) = section.split_once('\n').expect("a name and rows");
+        let name = name.trim_start_matches("# ");
+        assert_rows(&format!("{about} {name}\n\n{rows}\n"), |code| {
+            tidy(without_places(&[("server.ts", &source(name, code))], ""))
         });
     }
+}
+
+/// A server called `app`, and an empty handler for it.
+fn started(framework: &str) -> (&'static str, &'static str) {
+    match framework {
+        "express" => (
+            "import express from 'express'; const app = express();",
+            "(req, res) => res.end()",
+        ),
+        "fastify" => (
+            "import Fastify from 'fastify'; const app = Fastify();",
+            "async () => 1",
+        ),
+        "hono" => (
+            "import { Hono } from 'hono'; const app = new Hono(); export default app;",
+            "(c) => c.text('')",
+        ),
+        other => panic!("{other} is no framework"),
+    }
+}
+
+/// What the rows say beside the route that every server has.
+fn beside_the_route(said: String) -> String {
+    let more: Vec<&str> = said
+        .split("; ")
+        .filter(|l| *l != "GET /a gives[+]")
+        .collect();
+    or_nothing(&more.join("; ").replace(" gives[+]", ""))
+}
+
+#[test]
+fn patterns() {
+    by_framework(
+        include_str!("cases/patterns.txt"),
+        |framework, pattern| {
+            let (start, handler) = started(framework);
+            let pattern = pattern.replace('\\', "\\\\");
+            format!("{start} app.get('{pattern}', {handler});")
+        },
+        |said| said.replace("GET ", "").replace(" gives[+]", ""),
+    );
+}
+
+#[test]
+fn registrations() {
+    by_framework(
+        include_str!("cases/registrations.txt"),
+        |framework, line| {
+            let (start, handler) = started(framework);
+            format!("{start} app.get('/a', {handler}); {line}")
+        },
+        beside_the_route,
+    );
+}
+
+#[test]
+fn ways_to_make_a_server() {
+    by_framework(
+        include_str!("cases/made_servers.txt"),
+        |framework, made| {
+            let (_, handler) = started(framework);
+            format!(
+                "import {{ Hono }} from 'hono'; import Fastify, {{ fastify }} from 'fastify';
+                 const app = {made}; app.get('/a', {handler}); export default app;"
+            )
+        },
+        beside_the_route,
+    );
 }
 
 #[test]

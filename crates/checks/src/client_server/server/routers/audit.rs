@@ -9,7 +9,7 @@ use super::effects::Effect;
 use super::served::only_in_development;
 use super::{created, gives_router_back, is_dev_proxy, Key, Kind, Routers, Shown, What, VERBS};
 use crate::client_server::app::flow::{self, Act, Reach, Start, ANY};
-use crate::client_server::app::slot::{slot, Slot};
+use crate::client_server::app::slot::{setting, Slot};
 use crate::client_server::limits::MAX_ROUTER_USES;
 use crate::client_server::server::middleware::front::{front, owner_of_request};
 use crate::client_server::server::middleware::known::{known_package, package_behind};
@@ -226,7 +226,8 @@ impl<'s> Routers<'_, 's> {
             }
             let at = match one.act {
                 Act::Copied | Act::Replaced(_) => continue,
-                Act::Called(call) | Act::Leaves(Some(call)) if self.read.contains(&call) => {
+                Act::Called(call) if !one.path.is_empty() && self.read.contains(&call) => continue,
+                Act::Leaves(Some(call)) if self.read.contains(&call) => {
                     continue;
                 }
                 // `app(req, res)`, `app.handle(req, res)` and `app.fetch(request)`.
@@ -321,7 +322,7 @@ impl<'s> Routers<'_, 's> {
         let Some(function) = owner_of_request(program, call) else {
             return false;
         };
-        let hands_on = |c: At| c == call || self.read.contains(&c);
+        let hands_on = |c: At| c == call || self.hands_to_server(c);
         let front = front(program, function, style, &hands_on);
         front.hidden.is_none() && !front.answers
     }
@@ -382,7 +383,7 @@ impl<'s> Routers<'_, 's> {
         let Some(options) = options else {
             return Vec::new();
         };
-        let is_given = |key: &&'static str| !matches!(slot(program, options, key), Slot::Absent);
+        let is_given = |key: &&'static str| !matches!(setting(program, options, key), Slot::Absent);
         if address.iter().any(is_given) {
             return Effect::lost(Pattern::default(), OpenReason::Rewrites, Some(made));
         }

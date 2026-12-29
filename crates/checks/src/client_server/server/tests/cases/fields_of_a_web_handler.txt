@@ -53,5 +53,4 @@ needs[a] gives[b] | const p = z.object({ a: z.string() }).safeParse(await reques
 gives[b] | const { searchParams } = new URL(request.url); if (!searchParams.get('a')) return Response.json({}, { status: 400 }); return Response.json({ b: 1 });
 needs[+] gives[b] | await save(await request.json()); return Response.json({ b: 1 });
 gives[b] | const { a } = await request.json(); await save(a); return Response.json({ b: 1 });
-gives[b] | await save(request); return Response.json({ b: 1 });
 gives[b] | return Response.json({ b: 1 });

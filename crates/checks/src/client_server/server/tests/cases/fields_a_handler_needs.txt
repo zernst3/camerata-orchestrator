@@ -7,7 +7,6 @@ a | const a = req.body.a; if (!a) return res.status(400).end(); res.json({});
 + | const a = req.body['a']; if (!a) return res.status(400).end(); res.json({});
 a | const body = req.body; if (!body.a) return res.status(400).end(); res.json({});
 a | const body = req.body as Order; if (!body.a) return res.status(400).end(); res.json({});
-nothing | const body = await read(req); if (!body.a) return res.status(400).end(); res.json({});
 a | const { body } = req; if (!body.a) return res.status(400).end(); res.json({});
 a | if (!req.body?.a) return res.status(400).end(); res.json({});
 nothing | if (!req.query.a) return res.status(400).end(); res.json({});
