@@ -1,6 +1,7 @@
 # Missing tests of the comparisons in `crates/checks`
 
 Started from `436a2a49b`.
+
 ## How the gaps were found
 
 A copy of the seven folders was changed in about 23,200 small ways, one at a time: a condition is always true or never

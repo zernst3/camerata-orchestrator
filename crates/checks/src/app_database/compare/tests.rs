@@ -4,6 +4,7 @@ use super::*;
 use crate::app_database::{read, readers, Reader};
 
 mod another_client;
+mod cases;
 mod correct_apps;
 mod joins;
 mod loaded_later;
