@@ -11,6 +11,7 @@
 //! A name that needs none of this is read as it stands. A statement that can't be read says which
 //! names it may hide ([`Hides`]).
 
+pub(super) mod dialect;
 mod empty_table;
 mod extensions;
 mod fills;
@@ -73,6 +74,10 @@ impl Reader for SqlFiles {
             .copied()
             .collect();
         loose.sort_by(|a, b| run_order(&a.0, &b.0));
+        let loose_rewritten = other_dialects::rewritten(&loose);
+        let loose = loose_rewritten
+            .as_ref()
+            .map_or(loose, |files| files.iter().collect());
         let mut schemas = Vec::new();
         let named = folders.iter().map(String::as_str).collect();
         let scripts = in_code::scripts(files, &named);

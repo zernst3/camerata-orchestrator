@@ -264,6 +264,7 @@ impl<'s> Asking<'_, 's> {
                 place,
                 does: chain.does(method),
                 asks,
+                one_of: Vec::new(),
                 all_columns: false,
                 open: Vec::new(),
             });
@@ -294,6 +295,7 @@ impl<'s> Asking<'_, 's> {
                 place: place.clone(),
                 does: chain.does(method),
                 asks: read.asks,
+                one_of: Vec::new(),
                 all_columns: read.all_columns,
                 open,
             });

@@ -163,6 +163,9 @@ pub struct Query {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub does: Vec<Does>,
     pub asks: Asks,
+    /// Names that a column of any of several tables may have.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub one_of: Vec<OneOf>,
     /// It asks for every column of a table and names none of them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all_columns: bool,
@@ -173,6 +176,17 @@ pub struct Query {
     /// Set when the code writes the query as SQL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<SqlGoes>,
+}
+
+/// A name in a query that does not say of which of its tables it is a column.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OneOf {
+    pub name: String,
+    /// The closest one first.
+    pub tables: Vec<Name>,
+    /// It may also stand for something that the query itself makes and that was not read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_be_another: bool,
 }
 
 /// Where SQL in the code goes.

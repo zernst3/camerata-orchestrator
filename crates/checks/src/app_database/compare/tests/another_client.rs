@@ -20,6 +20,7 @@ impl Reader for Lines {
                         end_line: i + 1,
                     },
                     does: vec![Does::Read],
+                    one_of: Vec::new(),
                     all_columns: false,
                     open: Vec::new(),
                     asks: Asks::Table {

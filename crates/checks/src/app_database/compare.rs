@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camerata_api_types::app_database::{
     Argument, Asks, Comparison, Difference, Does, Fields, Function, InTypesOnly, Name, NotCompared,
-    NotCovered, Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown, SqlGoes,
-    TablesUsed, Used, What, Why, FORMAT,
+    NotCovered, OneOf, Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown,
+    SqlGoes, TablesUsed, Used, What, Why, FORMAT,
 };
 
 use self::look::{Database, Found, Look, Seen};
@@ -68,6 +68,8 @@ pub(in crate::app_database) mod reasons {
     pub(super) const NOT_ALL_NAMES: &str = "the code does not show all of its names";
     pub(super) const MAY_HOLD_MORE: &str =
         "the type of the new row does not name it, and the row may hold more than its type says";
+    pub(super) const MAY_BE_ANOTHER: &str =
+        "no table of the query has it, and it may be a name that the query itself gives";
     pub(super) const NO_KEY: &str =
         "no table has this name, and no key or key column with it was found in the files";
     pub(super) const ANOTHER_STORE: &str =
@@ -345,6 +347,9 @@ impl<'a> Pass<'a> {
                 arguments,
             } => self.function(database, function, arguments),
         }
+        for one in &query.one_of {
+            self.one_of(database, one);
+        }
     }
 
     /// Look the table up and say it when it is missing.
@@ -392,6 +397,46 @@ impl<'a> Pass<'a> {
             }
         }
         seen
+    }
+
+    /// A name that a column of any of the tables may have. When none of them has it, that is said
+    /// of the table with the closest name, or else of the closest table.
+    fn one_of(&mut self, database: Database<'_>, one: &OneOf) {
+        let mut gone: Vec<(&Name, look::Gone<'a>)> = Vec::new();
+        let mut hidden = None;
+        for table in &one.tables {
+            let seen = self.look.table(database, table);
+            // What is unclear about the table itself is said already.
+            if !matches!(seen, Seen::Found { .. }) {
+                return;
+            }
+            match self.look.column(database, &seen, table, &one.name) {
+                Found::There => return,
+                Found::Hidden(why) => {
+                    hidden.get_or_insert((table, why));
+                }
+                Found::Gone(why) => gone.push((table, why)),
+            }
+        }
+        if let Some((table, why)) = hidden {
+            return self.leave_open(Some(format!("{table}.{}", one.name)), &why);
+        }
+        let by_name = gone.iter().position(|(_, gone)| {
+            gone.other_spelling.is_some() || !matches!(gone.why, Why::NeverMade)
+        });
+        let Some((table, why)) = gone.into_iter().nth(by_name.unwrap_or_default()) else {
+            return;
+        };
+        if one.may_be_another {
+            let name = format!("{table}.{}", one.name);
+            return self.leave_open(Some(name), reasons::MAY_BE_ANOTHER);
+        }
+        self.missing(
+            What::Column,
+            table,
+            (Some(&one.name), Some(Used::Read)),
+            why,
+        );
     }
 
     /// Whether neither a model of the table nor the types of the live database have the column.

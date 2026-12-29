@@ -5,18 +5,51 @@
 
 use std::collections::BTreeSet;
 
+use super::dialect::{shown, Dialect};
 use super::File;
 
 /// The files as PostgreSQL would have them, when they are written for one of the two. Each keeps
 /// its lines.
 pub(super) fn rewritten(files: &[&File]) -> Option<Vec<File>> {
-    if !files.iter().any(|(_, text)| is_other(text)) {
+    let is_sqlite = files
+        .iter()
+        .any(|(_, text)| shown(text).contains(&Dialect::Sqlite))
+        || files
+            .iter()
+            .any(|(_, text)| is_other(text) && has_a_key_of_sqlite(text));
+    if !is_sqlite && !files.iter().any(|(_, text)| is_other(text)) {
         return None;
     }
     let names: BTreeSet<&str> = files.iter().flat_map(|(_, text)| in_quotes(text)).collect();
     let known = |word: &str| names.get(word).copied();
-    let one = |(path, text): &&File| (path.clone(), with_commas(&quoted(text, known)));
+    let one = |(path, text): &&File| {
+        let text = with_commas(&quoted(text, known));
+        let text = if is_sqlite { with_numbers(&text) } else { text };
+        (path.clone(), text)
+    };
     Some(files.iter().map(one).collect())
+}
+
+const KEY_OF_SQLITE: &str = "integer primary key";
+
+/// MySQL calls the type `int`, and its tools write that.
+fn has_a_key_of_sqlite(text: &str) -> bool {
+    text.to_ascii_lowercase().contains(KEY_OF_SQLITE)
+}
+
+/// `id integer primary key` gets the next number by itself in SQLite.
+fn with_numbers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    let lower = text.to_ascii_lowercase();
+    let mut from = 0;
+    for (at, key) in lower.match_indices(KEY_OF_SQLITE) {
+        let end = at + key.len();
+        out.push_str(&text[from..end]);
+        out.push_str(" default 0");
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// Whether the file makes a table whose name stands in backticks.
@@ -98,6 +131,14 @@ mod tests {
     fn one(text: &str) -> Option<String> {
         let file = ("a.sql".to_string(), text.to_string());
         rewritten(&[&file]).map(|all| all[0].1.clone())
+    }
+
+    #[test]
+    fn a_whole_number_as_the_key_of_sqlite_fills_itself() {
+        let found =
+            one("CREATE TABLE a (id INTEGER PRIMARY KEY, at text DEFAULT (strftime('%s')));");
+        assert!(found.unwrap().contains("INTEGER PRIMARY KEY default 0,"));
+        assert_eq!(one("CREATE TABLE a (id INTEGER PRIMARY KEY);"), None);
     }
 
     #[test]

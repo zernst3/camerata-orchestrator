@@ -6,25 +6,32 @@
 mod letters;
 mod origin;
 mod own_tables;
+mod runners;
+mod scopes;
 mod statement;
+mod texts;
+mod words;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use camerata_api_types::app_database::{
-    Asks, Fields, Name, Place, Query, RepoDatabase, Shown, SqlGoes, DEFAULT_SCHEMA,
+    Asks, Fields, Name, OneOf, Place, Query, RepoDatabase, Shown, SqlGoes, DEFAULT_SCHEMA,
 };
 
 use self::letters::{Letters, OTHER_LETTERS};
 use self::origin::Goes;
 use self::own_tables::{columns_made, looked_for, Own};
-use self::statement::HOLE;
+use self::runners::Runners;
+use self::statement::How;
+use self::texts::Texts;
 use super::compare::reasons::PUT_TOGETHER;
+use super::models::drizzle::{makes_tables, tables_made};
 use super::sql_files::is_of_another_store;
 use super::tag_types::without_tag_types;
 use super::Reader;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{is_ecma, At, Program, Value};
+use crate::client_server::syntax::{is_ecma, At, Program};
 use crate::model_calls::skipped;
 
 pub(super) struct SqlInCode;
@@ -87,24 +94,24 @@ const TAGS: &[&str] = &[
     "unsafe",
 ];
 
-/// Pieces of one text that is put together.
-const MOST_PIECES: usize = 200;
-
 impl Reader for SqlInCode {
     fn read(&self, files: &[(String, String)]) -> RepoDatabase {
-        let mut found = RepoDatabase::default();
         let candidates: BTreeSet<&str> = files
             .iter()
             .filter(|(path, text)| is_ecma(path) && !skipped(path) && may_hold(text))
             .map(|(path, _)| path.as_str())
             .collect();
         if candidates.is_empty() {
-            return found;
+            return RepoDatabase::default();
         }
         // The files that make a client show where a query goes.
         let shows: HashSet<&str> = files
             .iter()
-            .filter(|(path, text)| is_ecma(path) && !skipped(path) && may_make_a_client(text))
+            .filter(|(path, text)| {
+                is_ecma(path)
+                    && !skipped(path)
+                    && (may_make_a_client(text) || makes_tables(path, text))
+            })
             .map(|(path, _)| path.as_str())
             .collect();
         let is_wanted = |path: &str| shows.contains(path) || candidates.contains(path);
@@ -129,12 +136,23 @@ impl Reader for SqlInCode {
                 elsewhere.add_tables(text);
             }
         }
-        let letters = Letters::of(files);
+        let runners = Runners::of(&program);
+        let tables = tables_made(&program);
+        let mut pass = Pass {
+            program: &program,
+            tables: &tables,
+            runners: &runners,
+            own: &own,
+            elsewhere: &elsewhere,
+            letters: Letters::of(files),
+            called: BTreeSet::new(),
+            used: BTreeSet::new(),
+            found: RepoDatabase::default(),
+        };
         for path in candidates {
-            let own = [&own, &elsewhere];
-            of_file(&program, path, own, letters.as_ref(), &mut found);
+            pass.file(path);
         }
-        found
+        pass.finish()
     }
 }
 
@@ -193,132 +211,222 @@ const OF_A_TOOL: &str = "queries on the table where a tool keeps the list of the
 /// How the coverage line calls what is not read of SQL in the code.
 const ANOTHER_KIND: &str = "SQL queries to a store of another kind";
 
-fn of_file(
-    program: &Program<'_>,
-    path: &str,
-    [own, elsewhere]: [&Own; 2],
-    letters: Option<&Letters>,
-    found: &mut RepoDatabase,
-) {
-    let Some(file) = program.file_at(path) else {
-        return;
-    };
-    let Some(module) = program.module(file) else {
-        return;
-    };
-    let tree = &module.tree;
-    let texts = tree.subtree(tree.root());
-    let texts = texts.filter(|n| tree.is(*n, "template_string"));
-    let with_rows = texts.filter(|n| tree.text(*n).to_ascii_lowercase().contains(" as"));
-    let rows: BTreeSet<String> = with_rows
-        .filter_map(|node| text(program, At { file, node }, &mut MOST_PIECES.clone()))
-        .flat_map(|text| statement::named_rows(&text))
-        .collect();
-    let looked_for = looked_for(tree.text(tree.root()));
-    for call in &module.calls {
-        let Some(callee) = tree.child(*call, "function") else {
-            continue;
-        };
-        let is_tag = tree
-            .child(*call, "arguments")
-            .is_some_and(|a| tree.is(a, "template_string"));
-        let names = if is_tag { TAGS } else { RUNS };
-        if !last_name(module, callee).is_some_and(|name| names.contains(&name)) {
-            continue;
-        }
-        let given = match is_tag {
-            true => tree.child(*call, "arguments"),
-            false => module
-                .arguments(*call)
-                .first()
-                .map(|n| with_text(module, *n)),
-        };
-        let here = |node| At { file, node };
-        let place = |at: At| Place {
-            path: program.path(at.file).to_string(),
-            line: lines(program, at).0,
-            end_line: lines(program, at).1,
-        };
-        let Some(given) = given.and_then(|node| shown(program, here(node))) else {
-            // `pool.query(text)`, where the text is a parameter. A tag in the brackets is read by
-            // itself.
-            let is_plain = given
-                .is_some_and(|node| matches!(tree.kind(node), "identifier" | "member_expression"));
-            let is_sql = is_plain
-                && last_name(module, callee).is_some_and(|name| ONLY_SQL.contains(&name))
-                && origin::goes(program, here(callee)) == Goes::ToTheDatabase;
-            if is_sql {
-                found.leave_out(PUT_TOGETHER, &place(here(*call)));
+/// How it calls names in a query that no text shows.
+const PARTS: &str = "names that are put into SQL queries while the app runs";
+
+/// One pass over the files.
+struct Pass<'p, 's> {
+    program: &'p Program<'s>,
+    runners: &'p Runners<'s>,
+    tables: &'p HashMap<At, Name>,
+    /// Tables that the code itself makes, and those of another kind of store.
+    own: &'p Own,
+    elsewhere: &'p Own,
+    letters: Option<Letters>,
+    /// The functions of the app that run SQL and that something calls.
+    called: BTreeSet<At>,
+    /// The tagged texts that were read as a part of another one.
+    used: BTreeSet<At>,
+    found: RepoDatabase,
+}
+
+/// One text that a call runs.
+struct Given<'t> {
+    at: At,
+    place: Place,
+    texts: &'t [String],
+    goes: Goes,
+    is_tag: bool,
+    /// It goes into another text.
+    is_part: bool,
+    /// The whole text of the file, and the names that it gives to rows.
+    file: &'t str,
+    rows: &'t BTreeSet<String>,
+}
+
+impl<'s> Pass<'_, 's> {
+    fn finish(mut self) -> RepoDatabase {
+        // Nothing here calls the function, so all that is known is that it runs something.
+        let all: Vec<(At, At)> = self.runners.all().collect();
+        for (function, call) in all {
+            if !self.called.contains(&function) {
+                let place = self.place(call);
+                self.found.leave_out(PUT_TOGETHER, &place);
             }
-            continue;
-        };
-        let Some(written) = text(program, given, &mut MOST_PIECES.clone()) else {
-            continue;
-        };
-        if !statement::is_statement(&written) {
-            continue;
         }
-        let goes = match origin::goes(program, At { file, node: callee }) {
-            Goes::Elsewhere => {
-                found.leave_out(ANOTHER_KIND, &place(given));
+        self.found
+    }
+
+    fn place(&self, at: At) -> Place {
+        let (line, end_line) = lines(self.program, at);
+        Place {
+            path: self.program.path(at.file).to_string(),
+            line,
+            end_line,
+        }
+    }
+
+    fn file(&mut self, path: &str) {
+        let program = self.program;
+        let Some(file) = program.file_at(path) else {
+            return;
+        };
+        let Some(module) = program.module(file) else {
+            return;
+        };
+        let tree = &module.tree;
+        let whole = tree.text(tree.root());
+        let texts = tree.subtree(tree.root());
+        let texts = texts.filter(|n| tree.is(*n, "template_string"));
+        let with_rows = texts.filter(|n| tree.text(*n).to_ascii_lowercase().contains(" as"));
+        let rows: BTreeSet<String> = with_rows
+            .filter_map(|node| Texts::of(program, self.tables, At { file, node }, true))
+            .flat_map(|(texts, _)| texts)
+            .flat_map(|text| statement::named_rows(&text))
+            .collect();
+        let mut all = Vec::new();
+        for call in &module.calls {
+            let call = At { file, node: *call };
+            let Some(run) = self.runners.run(program, module, call) else {
+                continue;
+            };
+            self.called.extend(run.through);
+            if self.runners.is_inside(program, run.given).is_some() {
                 continue;
             }
-            Goes::ToTheDatabase => SqlGoes::ToTheDatabase,
-            Goes::NotShown => SqlGoes::NotShown,
+            let shown = Texts::of(program, self.tables, run.given, run.is_tag);
+            let shown = shown.filter(|(texts, _)| !texts.iter().all(|t| statement::is_open(t)));
+            let Some((mut texts, used)) = shown else {
+                // `pool.query(text)`, where the text is a parameter. A tag in the brackets is read
+                // by itself.
+                let inside = tree.child(module.bare(run.given.node), "arguments");
+                let is_tagged = inside.is_some_and(|given| tree.is(given, "template_string"));
+                if run.is_sql && !is_tagged && run.goes != Goes::Elsewhere {
+                    let is_ours = run.goes == Goes::ToTheDatabase || run.through.is_some();
+                    let place = self.place(call);
+                    if is_ours {
+                        self.found.leave_out(PUT_TOGETHER, &place);
+                    }
+                }
+                continue;
+            };
+            texts.retain(|text| statement::is_statement(text));
+            if texts.is_empty() {
+                continue;
+            }
+            self.used.extend(used);
+            all.push((call, run, texts));
+        }
+        for (call, run, texts) in all {
+            // It is read with the text that it stands in.
+            if self.used.contains(&call) {
+                continue;
+            }
+            let place = self.place(run.given);
+            if run.goes == Goes::Elsewhere {
+                self.found.leave_out(ANOTHER_KIND, &place);
+                continue;
+            }
+            self.texts(&Given {
+                at: call,
+                place,
+                texts: &texts,
+                goes: run.goes,
+                is_tag: run.is_tag,
+                is_part: run.is_tag && is_inside_a_text(module, call.node),
+                file: whole,
+                rows: &rows,
+            });
+        }
+    }
+
+    /// The queries of the texts that one call may run. What more than one of them asks for counts
+    /// once.
+    fn texts(&mut self, given: &Given<'_>) {
+        let mut queries: Vec<Query> = Vec::new();
+        let (mut is_open, mut has_open_table) = (false, false);
+        for text in given.texts {
+            has_open_table |= !given.is_part && statement::has_open_table(text);
+            let (new, has_open_parts) = self.text(given, text);
+            is_open |= has_open_parts;
+            for query in new {
+                if !queries.contains(&query) {
+                    queries.push(query);
+                }
+            }
+        }
+        if has_open_table {
+            self.found.leave_out(PUT_TOGETHER, &given.place);
+        } else if is_open {
+            self.found.leave_out(PARTS, &given.place);
+        }
+        self.found.queries.extend(queries);
+    }
+
+    fn text(&mut self, given: &Given<'_>, written: &str) -> (Vec<Query>, bool) {
+        let letters = self.letters.as_ref();
+        let kept = letters.map(|letters| letters.kept(written));
+        let kept = kept.as_deref().unwrap_or(written);
+        let how = How {
+            rows: given.rows,
+            is_part: given.is_part,
+            quotes_texts: letters.is_some(),
         };
-        let is_part = is_tag && is_inside_a_text(module, *call);
-        let place = place(given);
+        let read = statement::read(kept, &how);
+        let looked_for = looked_for(given.file);
         // A piece may stand in a statement that is put together far from it.
-        let goes = match is_tag && !is_run(module, *call) {
-            true => SqlGoes::NotShown,
-            false => goes,
-        };
-        if !is_part && statement::has_open_table(&written) {
-            found.leave_out(PUT_TOGETHER, &place);
-        }
-        let kept = letters.map(|letters| letters.kept(&written));
-        let kept = kept.as_ref().unwrap_or(&written);
-        for asked in statement::read(kept, &rows, is_part) {
+        let module = self.program.module(given.at.file);
+        let is_run = module.is_some_and(|module| is_run(module, given.at.node));
+        let is_a_piece = given.is_part || (given.is_tag && !is_run);
+        let mut one_of = read.one_of;
+        let mut queries: Vec<Query> = Vec::new();
+        for asked in read.asked {
             let table = &asked.table;
-            let differ = letters.is_some_and(|letters| letters.differ(&written, &table.name));
+            let differ = letters.is_some_and(|letters| letters.differ(written, &table.name));
             if KEEPS_THE_LIST.contains(&table.name.as_str()) {
-                found.leave_out(OF_A_TOOL, &place);
+                self.found.leave_out(OF_A_TOOL, &given.place);
                 continue;
             }
-            if elsewhere.makes(Some(&table.schema), &table.name) {
-                found.leave_out(ANOTHER_KIND, &place);
+            if self.elsewhere.makes(Some(&table.schema), &table.name) {
+                self.found.leave_out(ANOTHER_KIND, &given.place);
                 continue;
             }
-            let is_a_piece = is_part || (is_tag && !is_run(module, *call));
-            let goes = if own.makes(Some(&table.schema), &table.name) {
+            let goes = if self.own.makes(Some(&table.schema), &table.name) {
                 SqlGoes::ToItsOwnTable
             } else if looked_for.contains(&own_name(table)) {
                 SqlGoes::ToATableItLooksFor
-            } else if is_a_piece && own.names_rows(&table.name) {
+            } else if is_a_piece && self.own.names_rows(&table.name) {
                 SqlGoes::ToRowsOfAStatement
+            } else if is_a_piece && given.is_tag && !is_run {
+                SqlGoes::NotShown
             } else {
-                goes
+                match given.goes {
+                    Goes::ToTheDatabase => SqlGoes::ToTheDatabase,
+                    Goes::Elsewhere | Goes::NotShown => SqlGoes::NotShown,
+                }
             };
             let made_here = match goes {
-                SqlGoes::ToItsOwnTable => columns_made(tree.text(tree.root()), &table.name),
+                SqlGoes::ToItsOwnTable => columns_made(given.file, &table.name),
                 _ => BTreeSet::new(),
             };
+            one_of.retain(|ask| !(ask.of.contains(table) && made_here.contains(&ask.name)));
             let fields = |names: BTreeSet<String>| Fields {
                 names: names.difference(&made_here).cloned().collect(),
                 all: true,
             };
-            found.queries.push(Query {
+            queries.push(Query {
                 database: None,
-                place: place.clone(),
+                place: given.place.clone(),
                 does: vec![asked.does],
                 asks: Asks::Table {
                     table: Shown::Shown(asked.table),
                     reads: fields(asked.reads),
                     writes: fields(asked.writes),
-                    adds_rows: false,
+                    adds_rows: asked.adds_rows && goes != SqlGoes::ToItsOwnTable,
                     rows_may_hold_more: false,
                     related: Vec::new(),
                 },
+                one_of: Vec::new(),
                 all_columns: false,
                 open: differ
                     .then(|| OTHER_LETTERS.to_string())
@@ -327,6 +435,24 @@ fn of_file(
                 sql: Some(goes),
             });
         }
+        // They stand with the first of their tables.
+        for ask in one_of {
+            let is_it = |query: &&mut Query| match &query.asks {
+                Asks::Table {
+                    table: Shown::Shown(table),
+                    ..
+                } => ask.of.contains(table),
+                _ => false,
+            };
+            if let Some(query) = queries.iter_mut().find(is_it) {
+                query.one_of.push(OneOf {
+                    name: ask.name,
+                    tables: ask.of,
+                    may_be_another: ask.is_open,
+                });
+            }
+        }
+        (queries, read.has_open_parts)
     }
 }
 
@@ -356,119 +482,6 @@ fn last_name<'s>(module: &Module<'s>, callee: NodeId) -> Option<&'s str> {
         "member_expression" => tree.child(callee, "property").map(|p| tree.text(p)),
         _ => None,
     }
-}
-
-/// `query({ text: "...", values })`
-fn with_text(module: &Module<'_>, given: NodeId) -> NodeId {
-    let tree = &module.tree;
-    if !tree.is(given, "object") {
-        return given;
-    }
-    let mut pairs = tree.children(given).filter(|m| tree.is(*m, "pair"));
-    let is_text = |pair: &NodeId| {
-        let key = tree.child(*pair, "key").map(|k| tree.text(k));
-        matches!(key, Some("text" | "sql" | "query"))
-    };
-    let value = pairs.find(is_text).and_then(|p| tree.child(p, "value"));
-    value.unwrap_or(given)
-}
-
-/// The text itself, also when a name stands for it.
-fn shown(program: &Program<'_>, at: At) -> Option<At> {
-    let module = program.module(at.file)?;
-    let at = At {
-        node: module.bare(at.node),
-        ..at
-    };
-    let is_text = |at: &At| {
-        matches!(
-            program.kind(*at),
-            "string" | "template_string" | "binary_expression" | "call_expression"
-        )
-    };
-    if program.kind(at) != "call_expression" && is_text(&at) {
-        return Some(at);
-    }
-    match program.value(at) {
-        Value::Code(value) if is_text(&value) => Some(value),
-        _ => None,
-    }
-}
-
-/// The SQL with [`HOLE`] for everything that is put in. `None` for no text at all.
-fn text(program: &Program<'_>, at: At, left: &mut usize) -> Option<String> {
-    *left = left.checked_sub(1)?;
-    let module = program.module(at.file)?;
-    let tree = &module.tree;
-    let node = module.bare(at.node);
-    match tree.kind(node) {
-        "string" => {
-            let inside = tree.text(node);
-            let inside = inside.get(1..inside.len().saturating_sub(1))?;
-            Some(unescaped(inside))
-        }
-        "template_string" => {
-            let whole = tree.text(node);
-            let (start, _) = tree.span(node);
-            let mut out = String::new();
-            let mut from = 1;
-            for hole in tree.children(node) {
-                if !tree.is(hole, "template_substitution") {
-                    continue;
-                }
-                let (open, close) = tree.span(hole);
-                out.push_str(whole.get(from..open - start)?);
-                out.push_str(HOLE);
-                from = close - start;
-            }
-            out.push_str(whole.get(from..whole.len().saturating_sub(1))?);
-            Some(without_marks(&unescaped(&out)))
-        }
-        "binary_expression" => {
-            let here = |node| At { node, ..at };
-            let side = |name: &str| tree.child(node, name).map(here);
-            let mut of = |side: Option<At>| {
-                let text = side.and_then(|at| text(program, at, left));
-                text.unwrap_or_else(|| HOLE.to_string())
-            };
-            let first = of(side("left"));
-            Some(first + &of(side("right")))
-        }
-        _ => None,
-    }
-}
-
-/// `\n` as a line, any other escaped sign as itself.
-fn unescaped(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => match chars.next() {
-                Some('n' | 't' | 'r') => out.push('\n'),
-                Some(other) => out.push(other),
-                None => {}
-            },
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// `{{websiteId::uuid}}`, the way some helpers write a value, as a hole.
-fn without_marks(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once("{{") {
-        let Some((_, after)) = after.split_once("}}") else {
-            break;
-        };
-        out.push_str(before);
-        out.push_str(HOLE);
-        rest = after;
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Whether a tagged text is run where it stands: `` await db.$queryRaw`...` ``,

@@ -198,6 +198,7 @@ fn queries(heard: Heard, place: &Place) -> Vec<Query> {
             rows_may_hold_more: false,
             related: Vec::new(),
         },
+        one_of: Vec::new(),
         all_columns: false,
         open: match is_mixed {
             true => vec![reasons::MIXED.to_string()],

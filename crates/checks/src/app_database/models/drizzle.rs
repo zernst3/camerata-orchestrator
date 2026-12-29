@@ -83,7 +83,12 @@ impl Reader for Drizzle {
     }
 }
 
-fn makes_tables(path: &str, text: &str) -> bool {
+/// The calls of a program that make a table, each with its name.
+pub(in crate::app_database) fn tables_made(program: &Program<'_>) -> HashMap<At, Name> {
+    Read::new(program, false).names
+}
+
+pub(in crate::app_database) fn makes_tables(path: &str, text: &str) -> bool {
     let mut makers = TABLES.iter().chain(SCHEMAS).chain(CREATORS);
     is_ecma(path)
         && !skipped(path)

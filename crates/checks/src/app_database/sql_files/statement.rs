@@ -425,7 +425,7 @@ impl Statement<'_> {
                 column.required = true;
             } else if at.take(&["set", "default"]) {
                 // `references orders on delete set default`
-            } else if at.take_one_of(&["default", "generated"]) {
+            } else if at.take_one_of(&["default", "generated", "auto_increment", "autoincrement"]) {
                 column.default = true;
             } else if at.take(&["primary", "key"]) {
                 column.required = true;

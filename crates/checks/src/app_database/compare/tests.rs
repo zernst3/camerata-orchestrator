@@ -22,6 +22,7 @@ mod old_migrations;
 mod own_project;
 mod rows;
 mod sql_in_code;
+mod sql_scopes;
 mod sqlite;
 mod triggers;
 mod typed_rows;

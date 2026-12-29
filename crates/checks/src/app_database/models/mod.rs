@@ -4,7 +4,7 @@
 //! Without any the model itself is the schema (`prisma db push`, `drizzle-kit push`).
 
 mod by_script;
-mod drizzle;
+pub(super) mod drizzle;
 mod prisma;
 
 pub(super) use drizzle::Drizzle;
