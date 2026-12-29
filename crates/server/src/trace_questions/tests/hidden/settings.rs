@@ -250,3 +250,127 @@ async fn a_question_in_a_file_that_is_not_brought_in_asks_nothing() {
     ])
     .await;
 }
+
+/// The file is named in an import that is gone when the app runs.
+#[tokio::test]
+async fn an_import_that_is_only_a_type_brings_nothing_in() {
+    const ASKS: &str = "if (!process.env.HOOK_SECRET) throw new Error('not set');\nexport const env = { a: 1 };\nexport interface Env { a: string }\n";
+    let env = |what, name: &str, uses: &str| {
+        let lines = format!("import {{ {name} }} from './env';\n{uses}\n");
+        elsewhere(what, &lines, "src/env.ts", ASKS)
+    };
+    let two_steps = elsewhere(
+        "two steps away",
+        "import { log } from './log';\nlog();\n",
+        "src/env.ts",
+        ASKS,
+    );
+    let all = vec![
+        env("in a map", "Env", "const a: Map<string, Env> = new Map();"),
+        env("in a record", "Env", "type A = Record<string, Env>;"),
+        env("in a pair", "Env", "let a: [string, Env];"),
+        env("behind another one", "Env", "interface A extends B, Env {}"),
+        env("its keys", "Env", "let a: keyof Env;"),
+        env("it fits", "Env", "const a = { a: '' } satisfies Env;"),
+        env(
+            "it is one",
+            "Env",
+            "const isOne = (a: unknown): a is Env => true;",
+        ),
+        env("read only", "Env", "let a: readonly Env[];"),
+        env("another name for it", "Env", "type Own = Env;"),
+        env("what a function gives back", "Env", "let a: () => Env;"),
+        env("a list in brackets", "Env", "type A = (Env)[];"),
+        env("handed on", "Env", "export { Env };"),
+        env("handed on as a type", "Env", "export type { Env };"),
+        env("a part of it", "Env", "let a: Env.Own;"),
+        env("a part of it as another name", "Env", "type A = Env.Own;"),
+        env(
+            "a part of it for a start",
+            "Env",
+            "function f<T = Env.Own>(a: T) { return a; }",
+        ),
+        env("a key", "env", "export const a = { env: 1 };"),
+        env("a parameter", "env", "export const a = (env) => env.a;"),
+        env(
+            "a parameter without brackets",
+            "env",
+            "export const a = env => env.a;",
+        ),
+        env("a field", "env", "class A { env = 1; }"),
+        env(
+            "a function of a class",
+            "env",
+            "class A {\n  env() {\n    return 1;\n  }\n}",
+        ),
+        env(
+            "a function of an object",
+            "env",
+            "export const a = {\n  env() { return 1; },\n};",
+        ),
+        env(
+            "a function of an interface",
+            "env",
+            "interface A {\n  env(): string;\n}",
+        ),
+        env(
+            "a name of its own",
+            "env",
+            "export function a() {\n  const env = { a: 1 };\n  return env.a;\n}",
+        ),
+        env("its type", "env", "let a: typeof env.a;"),
+        elsewhere(
+            "handed on from there",
+            "export { Env } from './env';\n",
+            "src/env.ts",
+            ASKS,
+        ),
+        plus(
+            two_steps,
+            "src/log.ts",
+            "import { Env } from './env';\nexport const log = (a?: Array<Env>) => a;\n",
+        ),
+    ];
+    stay_open(all).await;
+}
+
+/// The file is loaded, but it goes on without the setting.
+#[tokio::test]
+async fn a_schema_that_does_not_stop_the_app_asks_nothing() {
+    let env = |what, code: &str| elsewhere(what, "import './env';\n", "src/env.ts", code);
+    let schema = |what, more: &str| {
+        let code =
+            format!("const schema = z.object({{ HOOK_SECRET: z.string().min(9) }});\n{more}\n");
+        env(what, &code)
+    };
+    let field = |what, field: &str| {
+        env(what, &format!("export const env = z.object({{\n  HOOK_SECRET: {field},\n}}).parse(process.env);\n"))
+    };
+    stay_open(vec![
+        schema("nobody asks it", ""),
+        schema("only when it is called", "export const load = () => schema.parse(process.env);"),
+        schema("in a function", "export function load() {\n  return schema.parse(process.env);\n}"),
+        schema("an answer nobody looks at", "export const env = schema.safeParse(process.env);"),
+        schema("an answer that is only written down", "const env = schema.safeParse(process.env);\nif (!env.success) console.warn('no key');"),
+        schema("another answer", "const env = schema.safeParse(process.env);\nconst b = other.safeParse(process.env);\nif (!b.success) throw new Error('no');"),
+        schema("an error that is caught", "try {\n  schema.parse(process.env);\n} catch (e) {\n  console.warn(e);\n}"),
+        schema("another schema", "export const env = other.parse(process.env);"),
+        schema("a part of it", "export const env = schema.partial().parse(process.env);"),
+        schema("something else", "export const env = schema.parse(process.argv);"),
+        schema("on some days", "if (process.env.CI) schema.parse(process.env);"),
+        schema("on some days in one line", "process.env.CI && schema.parse(process.env);"),
+        env("one inside a function", "export const load = () => z.object({ HOOK_SECRET: z.string().min(9) }).parse(process.env);\n"),
+        env("one that may lack all", "export const env = z.object({ HOOK_SECRET: z.string().min(9) }).partial().parse(process.env);\n"),
+        field("a text of any length", "z.string()"),
+        field("a text of no length", "z.string().min(0)"),
+        field("or nothing", "z.string().min(9).or(z.literal(''))"),
+        field("or nothing in a union", "z.union([z.string().min(9), z.literal('')])"),
+        field("it may lack", "z.string().min(9).optional()"),
+        env("one that doesn't look", "export const env = createEnv({\n  server: { HOOK_SECRET: z.string().min(9) },\n  skipValidation: true,\n});\n"),
+        env("one that doesn't look on some days", "export const env = createEnv({\n  server: { HOOK_SECRET: z.string().min(9) },\n  skipValidation: !!process.env.SKIP,\n});\n"),
+        env("one that is made later", "export const load = () => createEnv({ server: { HOOK_SECRET: z.string().min(9) } });\n"),
+        env("one that takes an empty one", "export const env = createEnv({ server: { HOOK_SECRET: z.string() } });\n"),
+        env("only a missing one", "if (process.env.HOOK_SECRET === undefined) throw new Error('not set');\n"),
+    ])
+    .await;
+}
