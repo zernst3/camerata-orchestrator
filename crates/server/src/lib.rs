@@ -53,6 +53,7 @@ pub mod auto_fire;
 pub mod body_limit;
 mod chat_finding;
 mod chat_review_context;
+mod chat_words;
 pub mod checkpoint;
 pub mod choice_rules;
 pub mod clarify;
