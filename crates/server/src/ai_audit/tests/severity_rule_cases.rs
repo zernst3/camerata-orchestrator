@@ -1714,7 +1714,7 @@ fn severity_floor_counts_a_full_compromise_only_where_it_is_claimed() {
 /// and bring it back.
 #[tokio::test]
 async fn a_rules_maximum_holds_for_what_the_wording_floor_made_critical() {
-    let text = "Whoever sends the request takes over any account.";
+    let text = "Whoever sends the request can take over any account.";
     for (rule, expect) in [
         ("SEC-NO-OPEN-REDIRECT-1", "high"),
         ("AI-RESET-5", "critical"),
