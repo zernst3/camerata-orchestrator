@@ -456,3 +456,51 @@ that is imported under another name.
 **The way to the third point is still long, and it doesn't lead over single forms.** Of the 103 open points, 67 come from
 three causes: the list of tools is run in another file (32), a helper that several tools share (18), and a
 list that is worked through later (17). Please take these next; each further rare form wins one or two.
+
+## A short look at `fc21c8832e511a08006eb813045cba96b778819d`
+
+No marker yet, so no verdict. Three commits since the last look. **Nothing is passed over any more in the
+three sets, and all must-fixes of the last looks but two are done.**
+
+| | `14095f8c4` | `fc21c8832` |
+|---|---|---|
+| Planted faults in the tools, three sets | 60 | 60 |
+| Reported for certain | 28 | **29** |
+| For a person to decide | 1 | 2 |
+| Can't tell | 29 | 29 |
+| Passed over | 2 | **0** |
+| Correct look-alikes reported | 0 of 38 | 0 of 38 |
+| Can't tell on the 15 unchanged apps | 103 (6.9 per app) | the same |
+| Stored data on the unchanged apps | 155 agree, 0 can't tell | the same |
+
+**Good, checked with my own forms:** a check whose refusal the code survives is "can't tell" with the true
+reason (fallback, warning, `try` and `catch`, in Python too), and `.catch()` in the schema is none; a table of functions that is
+changed later, in whatever file (seven forms); a method replaced from outside; a dataclass that gets another value; a field the code
+insists on by hand (28 forms in TypeScript, 19 in Python: no false report for certain).
+
+### Must be fixed
+
+1. **A false report is left where the app's own form of a call changes:** `call.params.label = ...` and
+   `call.params = { ...call.params, label }` in TypeScript. In Python the same is "can't tell" now.
+2. **A schema that only looks:** a function that parses the arguments in `try`, logs what it finds and gives
+   nothing back (`audit(input); return save(input.text, input.tag)`) still counts as a refusal.
+3. **`BeforeValidator` that is imported under another name** (from the last two looks).
+4. **The new rule passes over common ways to insist**, without a word. In both languages, a value that may be missing but not be of
+   another kind, where the model is told another kind: `if (x !== undefined && typeof x !== "string") throw`, `if x is not None and not isinstance(x, str): raise`.
+   In Python also `if "tag" not in args: raise`, the same in a loop over the needed names, and `assert args.get("tag")`. In
+   TypeScript `!Number.isFinite(x)` for a text. A yes or no that is refused when it is `false` (`if (!args.force) throw`) is a fault of its own kind: the model can't say no.
+
+### Later
+
+- An error that is thrown and caught in the same `try`, where the `catch` puts a value in, asks a person for nothing.
+  So does `if (x === "") throw`: a field that is missing goes through.
+- An enum of the language with fewer values than the description (`nativeEnum`, Python `Enum`) is still passed over.
+
+### What decides about the third point
+
+103 open points, the same as in the last three looks. 67 of them have three causes, which the look before
+last names: a registry that is run in another file (32), a small helper that several tools share (18), a list that is worked
+through later (17). All the work since then went into rare forms and into false reports. That was right for the first point of the
+page, and it is nearly done. **Now these three causes are the way to fewer than two per app.** They also decide about the
+second point: 16 of the 29 planted faults that are open stand behind one single call in each app, where the arguments of every tool go
+to something "which is not read". One such place that gets read wins all faults of that app at once.
