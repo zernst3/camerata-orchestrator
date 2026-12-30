@@ -538,9 +538,7 @@ impl<'s> Follow<'_, 's> {
             };
             let own = self.program.module(function.file)?;
             // A function that takes nothing adds nothing.
-            let Some(name) = parameter(own, function.node, index) else {
-                return None;
-            };
+            let name = parameter(own, function.node, index)?;
             let places = uses(own, name)?.into_iter();
             let there = places.map(|node| At { node, ..function });
             found.push((function, there.collect()));

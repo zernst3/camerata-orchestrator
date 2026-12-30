@@ -130,8 +130,6 @@ The bar is in `docs/plans/2026-12-29_comparisons-until-usable.md`. Practice apps
 | 9 | 31 of 33 | 2 | 0 | 0 | 0 | 19 |
 | 13, after the unseen apps below | 31 of 33 | 2 | 0 | 0 | 0 | 19, which is 1.7 for an app |
 
-**State:** ready for review 1. The switch is off.
-
 Rounds 10 to 12 gave the same results as round 9. From round 9 on 19 of the 20 look-alikes are fine. One is open, because it stands in the same query as a planted fault that is open.
 
 **Causes, most frequent first (round 0):**
@@ -182,6 +180,48 @@ Now that is 27 open points on 15 apps, 1.8 for an app, and 12 of them stand in t
 - A relation that is neither a table, a key nor a column is a missing table, unless something about keys was not read.
 - A table that only a function makes, as a test does, is no claim of the app when no SQL file names it. The coverage line says it.
 
+## Round 2, after review 1 and its short looks
+
+**How it was measured.** Three more sets of open source apps that nobody had looked at (16, 18 and 20 apps). A program plants one fault at a time at a random place: a wrong table, column, filter, written column, function or argument in the code, and a dropped or renamed column in a new migration. It runs the check, looks what is new, and takes the fault out again. It also plants look-alikes: a name of its own for a column, and a new column with its migration. The first look at each set is the honest number.
+
+| Set | Faults | For certain, first look | Without a word, first look | For certain now | Can't tell now | Without a word now | Look-alikes reported |
+|---|---|---|---|---|---|---|---|
+| 4 | 190 | 135 (71%) | 2 | 162 (85%) | 28 | 0 | 0 of 22 |
+| 5 | 169 | 105 (62%) | 14 | 111 (66%) | 58 | 0 | 0 of 22 |
+| 6 | 173 | 144 (83%) | 1 | 151 (87%) | 22 | 0 | 0 of 14 |
+
+In set 5 one app has 25 of the 58 open faults: its files make only 11 of the 23 tables that it uses. Without it 109 of 142 are certain (77%). The first eleven practice apps are at 31 of 33, as before.
+
+**Reports on unchanged apps.** Set 4 has 85, 72 of them in one app. That app keeps the generated types of its live database, and these say the same as every one of the 72. Of the 36 in set 5 at its first look about half were false or doubtful. Four causes made them, all repaired: a script that moves rows before a later migration, a database in memory in a test, `rank` read as a column that is always there, and files that stay behind the database. The 8 in set 6 were read one by one, and the files show each to be right.
+
+**"Can't tell" on unchanged apps, in both ways of counting** (in sets 4 to 6 only the apps with queries that can be compared):
+
+| Set | Apps | Points per app | Median | Points per 100 queries |
+|---|---|---|---|---|
+| The first eleven | 11 | 1.5 | 1 | under 1 |
+| 1 to 3 | 15 | 1.6 | 0 | under 1 |
+| 4 | 13 | 11.5 | 2 | 3.4 |
+| 5 | 13 | 13.4 | 3 | 4.3 |
+| 6 | 16 | 12.1 | 4 | 9.4 |
+
+So the third point of the bar holds on the first 26 apps and not on the new ones. A few apps have most of the points: their files don't make many of the tables they use, or the code puts names together while it runs. See "For the owner".
+
+**What was repaired, by cause:**
+
+1. **SQL in the code:** names in every scope, short names without `as`, constants, new rows, joined texts, and SQL that runs through a small function of the app. SQL whose client goes to another database, a file in memory or a file with a name of its own is open and no fault.
+2. **Tables whose files are behind the database.** With more than one sign for the same table (names that no file makes and that the code or other SQL uses) the table is open and named once. A sign is a name that stands in the place of a column, never any word of a statement.
+3. **Files that don't surely describe the database:** orders of `psql` (`\if`, `\i`, `\gexec`), a table made twice, a dump for another kind of database, a store on the device with files of its own.
+4. **Which project a client asks:** a second app of the repository with an address of its own, an address with the own one in reserve, and words like `INTERNAL`. The tables that such a client asks for say whose it is: with most of them in the files it is the own one, and with fewer nothing it asks for is compared.
+5. **Clients that a framework carries:** plugins, `c.set("db", client)` with `c.get`, `c.var.db` or `const { db } = c.var`.
+6. **Every form of a row.** What the code does between making a row and the query counts in its order: a new value, a name given later, in one branch, in a loop, under a second name or in a list. A needed column that one written form leaves out is a certain fault. Where only a condition gives it, it is "can't tell". A branch that ends in `return` or `throw` never reaches the query behind it.
+7. **A table or a column that varies:** a list that the code changes is no fixed list, and a condition on the name of the table limits what is asked.
+8. **Built files** (long lines, made by a tool) are not read, and the coverage line counts them.
+9. **Time:** the class behind a name is looked up once. The largest app went from 120 to 18 seconds.
+
+**Known and still open:** items that are copied out of a parameter (`lines.map((line) => ({ ...line, order_id }))`), a client of a hand-written type, a filter put together as text for `.or()`, MySQL's `delete i from items i`. Each of them is "can't tell" and says why.
+
+**State:** ready for review 2. The switch is off.
+
 ## For the owner
 
 1. **The rule text and hand-made tables.** It says that with several tables that no file makes "no single column is reported". The check now reports a column of a table that the files do make. Proposal: change the sentence.
@@ -189,4 +229,6 @@ Now that is 27 open points on 15 apps, 1.8 for an app, and 12 of them stand in t
 3. **Keys that a migration drops and the model keeps.** Option A, as now: one open point for all. Option B: a report for each, 28 in one unseen app, most of them wanted. My choice is A.
 4. **Packages stand in the coverage line and not under "can't tell".** Counted as open points they would be more than 900 on the eleven practice apps.
 5. **New sentences** for the rules that only a model claims, and for SQL that names what is not there, need the owner's look before the switch goes on.
-6. **Ideas, not built:** one parsed program for all comparisons, which would save most of the time, and reading what Prisma and Drizzle build.
+6. **Fewer than two "can't tell" for an app** can't be reached on apps whose files don't describe their database, and hiding the points would hide faults. Option A: count points per app, as the bar says, and the check misses it on new apps. Option B: count points per 100 queries, or only apps whose files make the tables they use. My choice is B, with every point still shown.
+7. **How many tables that no file makes silence the missing names.** Option A, as now: two. It is the largest reason for open faults on new apps (12 of 23 tables in one app, 8 of 40 in another). Option B: a share, for example one in five. That gives more certain reports, and some of them would be about tables that somebody made by hand. My choice is A until the owner has seen the numbers.
+8. **Ideas, not built:** one parsed program for all comparisons, which would save most of the time, and reading what Prisma and Drizzle build.

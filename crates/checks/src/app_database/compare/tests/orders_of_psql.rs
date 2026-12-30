@@ -55,3 +55,15 @@ fn what_an_order_brings_from_elsewhere_is_open() {
     let found = compared(&[ORDERS, role], bills);
     assert_eq!(differences(&found), ["table bills (never made)"]);
 }
+
+/// The words of the comments above it say nothing about what the answer makes.
+#[test]
+fn a_comment_above_a_query_whose_answer_is_run() {
+    let roles = "-- Roles, schemas and tables\n\nSELECT 'CREATE ROLE a' \\gexec\nselect 1;\n";
+    let found = compared_with(
+        &["create table orders (id int);"],
+        "supabase.from('orders').select('zz');",
+        &[("deploy/roles.sql", roles)],
+    );
+    assert_eq!(differences(&found), ["column orders.zz (never made)"]);
+}

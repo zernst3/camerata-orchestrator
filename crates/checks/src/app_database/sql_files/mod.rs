@@ -375,7 +375,7 @@ fn say_what_orders_run(state: &mut State, path: &str, orders: &psql::Plain) {
     // `create role`, `create database` and `grant` make nothing that a query asks for.
     let makes = ["table", "view", "function", "procedure", "column", "schema"];
     let built = orders.built.iter().filter(|(_, query)| {
-        let query = query.to_lowercase();
+        let query = dialect::without_comments(query).to_lowercase();
         makes.iter().any(|kind| query.contains(kind))
     });
     for (line, query) in built {
