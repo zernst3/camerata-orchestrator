@@ -10,6 +10,8 @@
 //! 3. Two questions asked about one row: both requests of the second start with the text the first
 //!    ones had, byte for byte, and neither answer carries the router's directory.
 //!
+//! 4. A look-up in the inspected code is listed below the answer and its place opens in the viewer.
+//!
 //! In 1 and 2 the chat backend is set to the API with no key saved, so the server refuses every chat call
 //! before any model is reached: the requests are read off the proxy's log, and no model is called. In 3 the server gives a recorded reply.
 
@@ -293,6 +295,93 @@ fn a_second_question_about_a_row_starts_with_the_text_of_the_first() {
         entries(directory)
     );
     assert_eq!(bodies[2]["once"], true, "the summary is not kept");
+}
+
+/// The reply asks for a piece of the row's own file and names two places. The app reads the piece
+/// from the seed's real clone, lists it, links the place that was sent, marks the other and opens
+/// the file at a press.
+#[test]
+fn a_look_up_is_listed_below_the_answer_and_its_place_opens_in_the_viewer() {
+    const LOOKED_AT: &str = "[data-test='chat-looked-at']";
+    const PLACE: &str = "[data-test='chat-looked-at-place']";
+    let stack = super::one_table::open();
+    super::one_table::reach(&stack);
+    pick_order(&stack, "flat");
+    wait_flat(&stack);
+    let mark = stack.mark();
+    stack.click(".btn-ask", "Ask");
+    stack.wait_for(
+        "the chat to open on the row",
+        &format!("!!document.querySelector({})", js_str(INPUT)),
+    );
+    let start = std::time::Instant::now();
+    let read = loop {
+        let asked = stack
+            .requests_since(mark)
+            .into_iter()
+            .find(|r| r.path().ends_with("/chat/finding"));
+        if let Some(r) = asked {
+            break r;
+        }
+        assert!(start.elapsed().as_secs() < 30, "the row was not read");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let project = read
+        .path()
+        .split('/')
+        .nth(3)
+        .unwrap_or_default()
+        .to_string();
+    // The look-up asks the rule for client material: this project may use the subscription.
+    for (what, body) in [
+        ("client-engagement", json!({ "client_engagement": false })),
+        ("backend", json!({ "backend": "cli" })),
+    ] {
+        let url = format!("{}/api/projects/{project}/{what}", stack.server);
+        assert_eq!(post_json(&url, &body).0, 200, "{what}");
+    }
+    let code = get_json(&format!("{}{}", stack.server, read.target))["code"].clone();
+    let path = code["shown"]["path"]
+        .as_str()
+        .expect("the row's file")
+        .to_string();
+    let answer = format!(
+        "[[open: {path} 1-3]]\nIt is read at {path}:2 and in src/nowhere.rs:7. \
+         See [this](https://example.com/x)."
+    );
+    stack.app_server().reply_to(
+        "/api/chat",
+        &json!({ "text": answer, "backend": "cli", "cost_usd": 0.02 }),
+    );
+    let asked = stack.mark();
+    ask(&stack, "Where is this read?");
+    stack.wait_for(
+        "what was looked at",
+        &format!("!!document.querySelector({})", js_str(LOOKED_AT)),
+    );
+    let list = stack.text(LOOKED_AT);
+    assert!(list.contains(&format!("Open {path}, lines 1 to")), "{list}");
+    assert!(
+        list.contains("src/nowhere.rs:7: not among the places it was shown"),
+        "{list}"
+    );
+    assert!(list.contains("This question cost $0."), "{list}");
+    let said = stack.text(".chat-ai-md");
+    assert!(!said.contains("[[") && said.contains("https://example.com/x"));
+    assert!(!stack.js_bool("!!document.querySelector('.chat-ai-md a')"));
+    // Nothing the model says writes: the only requests are the chat's own.
+    let wrote: Vec<String> = stack
+        .requests_since(asked)
+        .into_iter()
+        .filter(|r| r.method != "GET" && !r.path().contains("/chat"))
+        .map(|r| r.path().to_string())
+        .collect();
+    assert_eq!(wrote, Vec::<String>::new());
+
+    stack.click(PLACE, "");
+    stack.wait_for("the code viewer", "!!document.querySelector('.cv-panel')");
+    assert!(stack.text(".cv-panel").contains(&path));
+    stack.assert_no_model_calls();
 }
 
 /// Press the Ask button marked `mark` and wait for its row's conversation.

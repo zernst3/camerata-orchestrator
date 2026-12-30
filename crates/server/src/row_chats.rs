@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::onboard::redact::redact_visible;
 
+mod looked_at;
 pub(crate) mod places;
 pub(crate) mod routes;
 pub(crate) mod source;
@@ -207,6 +208,7 @@ impl RowChatStore {
             text: clean(&answer.text),
             summary: answer.summary.as_deref().map(clean),
             sent: answer.sent,
+            looked_at: answer.looked_at.map(looked_at::kept),
         };
         self.write(project_id, |p| {
             p.chat(chat)?

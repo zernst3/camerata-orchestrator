@@ -48,7 +48,7 @@
 
 use dioxus::prelude::*;
 
-use crate::md::md_to_html;
+use crate::md::{md_to_html, md_to_html_without_links};
 
 // The operator docs are baked in at compile time and registered in `registry_build::CHAT_DOCS`.
 
@@ -57,6 +57,7 @@ use crate::md::md_to_html;
 use camerata_ui_core::models::{chat_picker_groups, ModelOption, ModelsResp};
 
 mod context_layers;
+mod look_up;
 mod prompt;
 mod registry_build;
 mod routed_turn;
@@ -65,6 +66,7 @@ mod settings_fields;
 pub(crate) mod turn_summary;
 mod wire;
 pub use context_layers::*;
+pub(crate) use look_up::*;
 pub(crate) use prompt::*;
 pub(crate) use registry_build::*;
 pub(crate) use routed_turn::*;
@@ -72,6 +74,7 @@ pub(crate) use settings_fields::ChatRouterSettings;
 pub(crate) use turn_summary::*;
 pub(crate) use wire::*;
 
+pub(crate) use camerata_api_types::chat_look_up::LookedAt;
 use camerata_api_types::row_chat::{ChatRow, RowChatLine};
 pub(crate) use row_chats::marks::{
     provide_row_chats, use_chat_door, use_chat_door_view, use_row_chat_marks, use_row_chats_of,
@@ -94,6 +97,16 @@ pub(crate) const CHAT_INPUT_MARK: &str = "chat-input";
 pub(crate) const CHAT_SEND_MARK: &str = "chat-send";
 pub(crate) const CHAT_NEW_MARK: &str = "chat-new";
 pub(crate) const CHAT_OPEN_AGAIN_MARK: &str = "chat-open-again";
+
+/// An answer as HTML. One that used look-ups read more of the repository, so a web address in it
+/// can only be read and not pressed.
+fn answer_html(text: &str, looked_at: Option<&LookedAt>) -> String {
+    if looked_at.is_some_and(|l| !l.look_ups.is_empty()) {
+        md_to_html_without_links(text)
+    } else {
+        md_to_html(text)
+    }
+}
 
 /// Props for `ChatBubble`. The optional `finding` prop wires the
 /// "Ask about this finding" path: when present the assistant receives an
@@ -288,6 +301,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             }
         }
     });
+    // A place of an answer that the reviewer pressed. The viewer stands beside the panel and not
+    // in it, so the panel does not cut it.
+    let mut place_open = use_signal(|| Option::<PressedPlace>::None);
+    let on_place = use_callback(move |p| place_open.set(Some(p)));
     let marks = use_row_chat_marks();
     let row_door = try_use_context::<ChatDoor>();
     use_effect(move || {
@@ -613,6 +630,16 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
             onclick: move |_| open.toggle(),
             if open() { "✕" } else { "💬" }
         }
+        if let Some(p) = place_open() {
+            crate::cockpit::CodePlaceViewer {
+                repo: p.repo,
+                path: p.place.path,
+                line: p.place.from,
+                sha: p.commit,
+                project_id: p.project_id,
+                on_close: move |()| place_open.set(None),
+            }
+        }
 
         if open() {
             div {
@@ -781,12 +808,18 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                             talk,
                             blocked,
                             on_again: move |no| send.call(Some(no)),
+                            on_place,
                         }
                     }
                     if !on_row {
                         for (i, t) in general.turns.read().iter().enumerate() {
                             if t.role == "ai" {
-                                AiTurn { key: "{i}", text: t.text.clone() }
+                                AiTurn {
+                                    key: "{i}",
+                                    text: t.text.clone(),
+                                    looked_at: t.looked_at.clone(),
+                                    on_place,
+                                }
                             } else {
                                 div { key: "{i}", class: "chat-turn you",
                                     div { class: "chat-turn-text", "{t.text}" }
@@ -903,15 +936,22 @@ fn transcript_empty(talk: Option<&Talk>, on_row: bool, general: &[Turn]) -> bool
     }
 }
 
-/// An answer, with the way to keep it as a learning of the project.
+/// An answer, with what was looked at for it and the way to keep it as a learning of the project.
 #[component]
-pub(crate) fn AiTurn(text: String) -> Element {
+pub(crate) fn AiTurn(
+    text: String,
+    looked_at: Option<LookedAt>,
+    on_place: Callback<PressedPlace>,
+) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     rsx! {
         div { class: "chat-turn ai",
             div {
                 class: "chat-turn-text md chat-ai-md",
-                dangerous_inner_html: md_to_html(&text)
+                dangerous_inner_html: answer_html(&text, looked_at.as_ref())
+            }
+            if let Some(at) = &looked_at {
+                LookedAtList { at: at.clone(), on_open: on_place }
             }
             button {
                 class: "chat-add-learning",
@@ -954,6 +994,8 @@ mod tests_context;
 mod tests_history_budget;
 #[cfg(test)]
 mod tests_learnings;
+#[cfg(test)]
+mod tests_look_up;
 #[cfg(test)]
 mod tests_prompt;
 #[cfg(test)]

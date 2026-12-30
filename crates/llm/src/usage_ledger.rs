@@ -55,6 +55,9 @@ pub struct UsageSnapshot {
     pub cache_creation: u64,
     pub total_cost_usd: f64,
     pub calls: u64,
+    /// How often the chat looked something up in the inspected code. No model is called for it.
+    #[serde(default)]
+    pub code_look_ups: u64,
     pub by_model: Vec<ModelUsage>,
     /// True while the most recent signal was a rate-limit and no successful call has cleared it.
     pub rate_limited: bool,
@@ -121,6 +124,7 @@ pub struct UsageLedger {
     /// Cost held in micro-dollars to stay integer-atomic (same trick as `UsageMeter`).
     cost_micro_usd: AtomicU64,
     calls: AtomicU64,
+    code_look_ups: AtomicU64,
     rate_limited: AtomicBool,
     /// Per-model breakdown + the last rate-limit event. Behind one mutex; contention is
     /// negligible (one short critical section per completed call).
@@ -230,6 +234,10 @@ impl UsageLedger {
     /// A consistent snapshot of the whole ledger for the `/api/usage` endpoint. The
     /// `by_model` rows are sorted by descending cost (then tokens) so the heaviest model
     /// leads the breakdown.
+    pub fn record_code_look_ups(&self, n: u64) {
+        self.code_look_ups.fetch_add(n, Ordering::Relaxed);
+    }
+
     pub fn snapshot(&self) -> UsageSnapshot {
         let (by_model, last_rate_limit) = match self.inner.lock() {
             Ok(inner) => {
@@ -251,6 +259,7 @@ impl UsageLedger {
             cache_creation: self.cache_creation.load(Ordering::Relaxed),
             total_cost_usd: self.cost_micro_usd.load(Ordering::Relaxed) as f64 / 1_000_000.0,
             calls: self.calls.load(Ordering::Relaxed),
+            code_look_ups: self.code_look_ups.load(Ordering::Relaxed),
             by_model,
             rate_limited: self.rate_limited.load(Ordering::Relaxed),
             last_rate_limit,

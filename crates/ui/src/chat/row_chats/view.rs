@@ -5,7 +5,7 @@ use camerata_api_types::row_chat::{ChatId, ChatRow, RowChatLine};
 use camerata_ui_core::tree::export::Door;
 use dioxus::prelude::*;
 
-use super::super::AiTurn;
+use super::super::{AiTurn, PressedPlace};
 use super::marks::{when, words, ChatDoor, Marks};
 use super::{AskNo, Talk};
 
@@ -165,6 +165,8 @@ pub(in crate::chat) fn TalkTurns(
     /// Nothing can be sent now.
     blocked: bool,
     on_again: EventHandler<AskNo>,
+    /// A place below an answer was pressed.
+    on_place: Callback<PressedPlace>,
 ) -> Element {
     let earlier = talk.held_earlier();
     let started = talk.place.earlier.as_deref().and_then(when);
@@ -184,7 +186,11 @@ pub(in crate::chat) fn TalkTurns(
                     div { class: "chat-turn-text", "{a.question}" }
                 }
                 if let Some(answer) = &a.answer {
-                    AiTurn { text: answer.text.clone() }
+                    AiTurn {
+                        text: answer.text.clone(),
+                        looked_at: answer.looked_at.clone(),
+                        on_place,
+                    }
                 } else if a.waiting {
                     div { class: "chat-turn ai",
                         div { class: "chat-turn-text dim", "thinking…" }

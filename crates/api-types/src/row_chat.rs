@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::chat_look_up::LookedAt;
+
 /// Names one conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -99,6 +101,9 @@ pub struct RowAnswer {
     /// The pieces the answer was given with the row, which a further question can build on.
     #[serde(default)]
     pub sent: Vec<String>,
+    /// What the app says below the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked_at: Option<LookedAt>,
 }
 
 /// Where a conversation's row stands in the project's latest inspection.

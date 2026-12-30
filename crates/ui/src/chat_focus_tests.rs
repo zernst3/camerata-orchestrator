@@ -83,7 +83,10 @@ fn a_focused_read_for_another_row_or_another_ask_is_still_reading() {
     let ok = || Ok("FOCUSED-CONTEXT".to_string());
     assert_eq!(
         focus_read(Some(&asked), Some(&answer(&asked.site_key, 2, ok()))),
-        FocusRead::Ready("FOCUSED-CONTEXT".to_string()),
+        FocusRead::Ready(FocusedText {
+            text: "FOCUSED-CONTEXT".to_string(),
+            ..FocusedText::default()
+        }),
         "the answer for this ask is used"
     );
     assert_eq!(

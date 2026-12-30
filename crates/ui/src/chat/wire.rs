@@ -13,6 +13,12 @@ pub(super) struct ChatResp {
     /// ([`super::routed_turn::ChatAsk::continued`]).
     #[serde(default)]
     pub(super) continued: bool,
+    /// What this call cost, when the backend says so.
+    #[serde(default)]
+    pub(super) cost_usd: Option<f64>,
+    /// What the app says below the answer. Filled in by the turn, never by the server.
+    #[serde(skip)]
+    pub(super) looked_at: Option<LookedAt>,
     /// The pieces a further question about the same row can build on. Filled in by the turn,
     /// never by the server.
     #[serde(skip)]
@@ -63,6 +69,8 @@ pub(super) struct Turn {
     /// The pieces this answer was given together with the row it is about, so the next question
     /// about the row can build on them.
     pub(super) sent: SentPieces,
+    /// What the app says below this answer.
+    pub(super) looked_at: Option<LookedAt>,
 }
 
 // ── network helpers ───────────────────────────────────────────────────────────
@@ -255,6 +263,9 @@ pub(crate) struct FocusedText {
     pub text: String,
     #[serde(default)]
     pub inspection: String,
+    /// What may be looked up in the row's code.
+    #[serde(default)]
+    pub code: camerata_api_types::chat_look_up::CodeAccess,
 }
 
 /// Read the focused context of one row (#454): `GET /api/projects/:id/chat/finding?key=<site
@@ -414,6 +425,11 @@ impl TurnRun {
             .as_ref()
             .map(|r| r.sent.clone())
             .unwrap_or_default()
+    }
+
+    /// What the app says below the answer (nothing after a failure).
+    pub(super) fn looked_at(&self) -> Option<LookedAt> {
+        self.reply.as_ref().ok().and_then(|r| r.looked_at.clone())
     }
 
     /// The project this turn ran under (the one its request named), or `None`.

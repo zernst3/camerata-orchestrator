@@ -50,6 +50,10 @@ as long as the system prompt is the same byte for byte. It never was.
 What may be sent did not change: the client lock reads both forms of the request, material that is
 refused stays refused, and redaction happens where it did.
 
+Added later: what the assistant looks up in the code (`docs/TECHNICAL.md`, "Look-ups in the
+inspected code") stands in the third part, before the further pieces. How to ask for it stands with
+the finding, in the second. So the first two parts are the same with and without a look-up.
+
 ## The figures
 
 Ten questions in one chat about one finding, in the order a reviewer might ask them. Input only, at

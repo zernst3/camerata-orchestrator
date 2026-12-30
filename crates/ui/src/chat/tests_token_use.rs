@@ -6,7 +6,7 @@ use super::*;
 
 mod cost;
 mod guards;
-mod rig_tests;
+pub(super) mod rig_tests;
 use cost::*;
 use rig_tests::{self as rig, *};
 
@@ -77,7 +77,7 @@ fn assert_each_piece_once(sent: &Sent) {
     assert_eq!(all.len(), each.len(), "a piece is sent twice: {all:?}");
 }
 
-fn finding_text_of(ctx: &ChatContext) -> String {
+pub(super) fn finding_text_of(ctx: &ChatContext) -> String {
     ctx.registry()
         .fetch(&[FOCUSED_FINDING_PIECE.to_string()], true)
         .pieces()[0]

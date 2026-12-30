@@ -739,9 +739,20 @@ pub(crate) async fn source_of(
     repo: &str,
     path: &str,
 ) -> Vec<(String, String)> {
+    source_at(state, project, repo, path, None).await
+}
+
+/// [`source_of`] at the commit `sha` instead of the latest inspection's.
+pub(crate) async fn source_at(
+    state: &AppState,
+    project: &str,
+    repo: &str,
+    path: &str,
+    sha: Option<&str>,
+) -> Vec<(String, String)> {
     use crate::client_source::read::{source_for_read, SourceRead};
     use crate::onboard::source_file::{read_bytes, Origin};
-    let Ok(read) = source_for_read(state, Some(project), repo, None).await else {
+    let Ok(read) = source_for_read(state, Some(project), repo, sha).await else {
         return Vec::new();
     };
     // A file the project's exclusion list names is not read, not even to check a finding.

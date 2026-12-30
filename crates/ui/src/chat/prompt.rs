@@ -1,5 +1,5 @@
 use super::*;
-use camerata_ui_core::chat_router::{Assembled, PromptParts};
+use camerata_ui_core::chat_router::{Assembled, FetchedPiece, PromptParts};
 
 // ── system prompt assembly ────────────────────────────────────────────────────
 
@@ -43,6 +43,8 @@ pub(crate) struct ChatContext {
     pub learnings: Vec<Learning>,
     /// The finished turns of this chat, each with its summary (#1136); empty outside a send.
     pub turns: Vec<super::turn_summary::TurnRecord>,
+    /// What this question looked up in the code; empty outside a send.
+    pub look_ups: LookUps,
 }
 
 impl ChatContext {
@@ -81,6 +83,7 @@ impl ChatContext {
             ruleset: f.ruleset,
             learnings: f.learnings,
             turns: Vec::new(),
+            look_ups: LookUps::default(),
         }
     }
 
@@ -157,7 +160,8 @@ impl ChatContext {
         // The router was shown both parts.
         let directory = estimate_tokens(&registry.directory_for_budget(allowed, budget))
             + estimate_tokens(&registry.question_directory(allowed, budget));
-        let notes = self.earlier_turns_block(budget);
+        let mut notes = self.earlier_turns_block(budget);
+        notes.push_str(&self.look_ups.note());
         let mut ids: Vec<String> = Vec::new();
         if self.finding.is_some() {
             ids.push(FOCUSED_FINDING_PIECE.to_string());
@@ -171,14 +175,27 @@ impl ChatContext {
             .sum();
         ids.extend(shared.iter().cloned());
         let shared = registry.fetch(&ids, allowed);
-        let fresh = registry.fetch(fresh, allowed);
+        // What was looked up comes first, so the budget drops another piece before one of these.
+        let looked_up: Vec<FetchedPiece> = if allowed {
+            let done = self.look_ups.done.iter().enumerate();
+            done.map(|(at, l)| FetchedPiece::looked_up(at, l)).collect()
+        } else {
+            Vec::new()
+        };
+        let row = row
+            + looked_up
+                .iter()
+                .map(|p| estimate_tokens(p.text()))
+                .sum::<u64>();
+        let mut own = looked_up;
+        own.extend_from_slice(registry.fetch(fresh, allowed).pieces());
         let fixed = estimate_tokens(&stable) + estimate_tokens(&notes);
         camerata_ui_core::chat_router::assemble(
             PromptParts {
                 stable: &stable,
                 shared: shared.pieces(),
                 notes: &notes,
-                fresh: fresh.pieces(),
+                fresh: &own,
             },
             answer_budget(budget, directory, estimate_tokens(&names), fixed + row),
         )
@@ -296,7 +313,7 @@ pub(crate) enum FocusRead {
     /// The read has not answered yet.
     Reading,
     /// The server's focused context of the row.
-    Ready(String),
+    Ready(FocusedText),
     /// The read failed, with the reason.
     Failed(String),
 }
@@ -314,7 +331,7 @@ pub(crate) fn focus_read(
     };
     match fetched {
         Some(r) if r.site_key == f.site_key && r.serial == f.serial => match &r.result {
-            Ok(read) if !read.text.trim().is_empty() => FocusRead::Ready(read.text.clone()),
+            Ok(read) if !read.text.trim().is_empty() => FocusRead::Ready(read.clone()),
             Ok(_) => FocusRead::Failed("the server sent an empty context".to_string()),
             Err(e) => FocusRead::Failed(e.clone()),
         },
@@ -330,8 +347,10 @@ pub(crate) fn with_focus(
     read: &FocusRead,
 ) -> Option<FindingContext> {
     let mut f = asked?;
-    if let FocusRead::Ready(text) = read {
-        f.focused.clone_from(text);
+    if let FocusRead::Ready(focused) = read {
+        f.focused.clone_from(&focused.text);
+        f.code.clone_from(&focused.code);
+        f.inspection.clone_from(&focused.inspection);
     }
     Some(f)
 }

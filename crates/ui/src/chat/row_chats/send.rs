@@ -47,6 +47,7 @@ impl GeneralChat {
             summary: None,
             project: None,
             sent: SentPieces::default(),
+            looked_at: None,
         };
         let asked = question.text.clone();
         // The turns before this question: the server renders them and the question separately.
@@ -68,6 +69,7 @@ impl GeneralChat {
         self.turns.write().push(Turn {
             project: run.project(),
             sent: run.sent(),
+            looked_at: run.looked_at(),
             ..turn("ai", reply.clone())
         });
         // The finished turn is summarized once and the summary is stored with it (#1136).
@@ -194,6 +196,7 @@ impl RowQuestion {
             text: chat_reply_text(run.reply.clone()),
             summary: None,
             sent: run.sent().into_ids(),
+            looked_at: run.looked_at(),
         };
         if let Err(why) = self.keep(&folder, project, ask, kept, &answer).await {
             self.say(ask, why);
@@ -290,6 +293,8 @@ async fn refocus(
         Ok(read) => {
             *finding = FindingContext {
                 focused: read.text,
+                code: read.code,
+                inspection: read.inspection,
                 serial: finding.serial,
                 ..FindingContext::of_row(project, &kept.row)
             };

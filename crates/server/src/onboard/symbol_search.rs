@@ -66,12 +66,14 @@ pub(crate) enum NotSearched {
 }
 
 /// git grep's output for `symbol` at `scope` of the repository `dir` belongs to, up to
-/// `max_output` bytes: `(bytes, cut)`, where `cut` is true when there was more. Blocking.
+/// `max_output` bytes: `(bytes, cut)`, where `cut` is true when there was more. Blocking. A file
+/// `admit` refuses is not read, so its lines cannot take the room of the others.
 pub(crate) fn grep_output(
     dir: &Path,
     scope: &Scope,
     symbol: &str,
     max_output: usize,
+    admit: &dyn Fn(&str) -> bool,
     stop: &AtomicBool,
 ) -> Result<(Vec<u8>, bool), NotSearched> {
     let failed = NotSearched::Failed;
@@ -107,6 +109,10 @@ pub(crate) fn grep_output(
     for file in &files {
         if stop.load(Ordering::Relaxed) {
             return Err(NotSearched::Stopped);
+        }
+        // A name that is not UTF-8 is in no answer either (`parse_hits`).
+        if !std::str::from_utf8(&file.shown_path).is_ok_and(admit) {
+            continue;
         }
         diff_attribute.reset();
         let platform = attributes
@@ -472,16 +478,23 @@ mod tests {
         let running = AtomicBool::new(false);
         let expected = format!("{commit}:a.rs\x001\x00needle\n").into_bytes();
         assert_eq!(
-            grep_output(tmp.path(), &scope, "needle", 1024, &running),
+            grep_output(tmp.path(), &scope, "needle", 1024, &|_| true, &running),
             Ok((expected, false))
         );
         let stopped = AtomicBool::new(true);
         assert_eq!(
-            grep_output(tmp.path(), &scope, "needle", 1024, &stopped),
+            grep_output(tmp.path(), &scope, "needle", 1024, &|_| true, &stopped),
             Err(NotSearched::Stopped)
         );
         assert_eq!(
-            grep_output(tmp.path(), &Scope::WorkingTree, "needle", 1024, &stopped),
+            grep_output(
+                tmp.path(),
+                &Scope::WorkingTree,
+                "needle",
+                1024,
+                &|_| true,
+                &stopped
+            ),
             Err(NotSearched::Stopped)
         );
     }

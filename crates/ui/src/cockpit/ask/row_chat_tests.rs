@@ -385,3 +385,51 @@ async fn a_conversation_that_cannot_be_read_blocks_the_question_until_it_is() {
     page.settle(400).await;
     assert!(page.html().contains("EARLIER-ANSWER"), "{}", page.html());
 }
+
+/// What was looked up for an answer still stands below it when the conversation is opened again,
+/// and a web address in that answer still cannot be pressed.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_kept_answer_still_says_what_was_looked_at_and_has_no_link() {
+    use camerata_api_types::chat_look_up::{LookUp, LookedAt, LookedUp, Place};
+    let stub = AskStub::start().await;
+    let a = row(0);
+    let said = "See [this](https://example.com/x).";
+    keeps(&stub, &a, "insp-1", Some(said));
+    let found = LookedUp {
+        look_up: LookUp::Find {
+            name: "payload_of".into(),
+        },
+        refused: None,
+        places: vec![Place {
+            path: "src/job.rs".into(),
+            from: 7,
+            to: 7,
+        }],
+        more: false,
+        text: String::new(),
+    };
+    let answer = stub.chats.0.lock().unwrap().kept[0].exchanges[0]
+        .answer
+        .clone();
+    stub.chats.0.lock().unwrap().kept[0].exchanges[0].answer = Some(RowAnswer {
+        looked_at: Some(LookedAt {
+            commit: "abcdef0123456789".into(),
+            look_ups: vec![(found, true)],
+            ..LookedAt::default()
+        }),
+        ..answer.expect("an answer")
+    });
+    let _env = bff!(stub);
+    let mut page = AskPage::mount(StackRoot).await;
+    ask_on(&mut page, &a).await;
+    let html = page.html();
+    assert!(
+        html.contains("Find payload_of: 1 line") && html.contains("src/job.rs:7"),
+        "{html}"
+    );
+    assert!(
+        html.contains("https://example.com/x") && !html.contains("href=\"https://example.com/x"),
+        "{html}"
+    );
+}

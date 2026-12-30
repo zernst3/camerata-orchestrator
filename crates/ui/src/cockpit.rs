@@ -70,6 +70,7 @@ mod outside_runs;
 mod palette;
 mod pane_context;
 mod place_viewer;
+pub(crate) use place_viewer::CodePlaceViewer;
 pub(crate) mod queue;
 mod remediation;
 mod review;

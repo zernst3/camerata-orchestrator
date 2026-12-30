@@ -8,12 +8,12 @@ use camerata_test_env::EnvGuard;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-pub(super) const ANSWER_MODEL: &str = "claude-sonnet-5-5";
-pub(super) const ROUTER_MODEL: &str = "claude-haiku-5-5";
-pub(super) const BUDGET: u64 = camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET;
+pub(in crate::chat) const ANSWER_MODEL: &str = "claude-sonnet-5-5";
+pub(in crate::chat) const ROUTER_MODEL: &str = "claude-haiku-5-5";
+pub(in crate::chat) const BUDGET: u64 = camerata_ui_core::chat_router::DEFAULT_CHAT_CONTEXT_BUDGET;
 
 /// What a reviewer asks about a row and about the screen it is on.
-pub(super) const QUESTIONS: [&str; 10] = [
+pub(in crate::chat) const QUESTIONS: [&str; 10] = [
     "Why was this one escalated to a person?",
     "Is this a false alarm?",
     "What does this rule count as high?",
@@ -28,24 +28,24 @@ pub(super) const QUESTIONS: [&str; 10] = [
 
 /// One text block of a request: what it says and whether the cache is asked to keep it.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Block {
+pub(in crate::chat) struct Block {
     pub text: String,
     pub marked: bool,
 }
 
 /// One request as the model would get it: its text blocks in the order the cache reads them.
 #[derive(Clone, Debug)]
-pub(super) struct Sent {
+pub(in crate::chat) struct Sent {
     pub model: String,
     pub blocks: Vec<Block>,
 }
 
 impl Sent {
-    pub(super) fn text(&self) -> String {
+    pub(in crate::chat) fn text(&self) -> String {
         self.blocks.iter().map(|b| b.text.as_str()).collect()
     }
     /// Everything up to the end of the last marked block, or nothing when no block is marked.
-    pub(super) fn cached_prefix(&self) -> String {
+    pub(in crate::chat) fn cached_prefix(&self) -> String {
         match self.blocks.iter().rposition(|b| b.marked) {
             Some(last) => self.blocks[..=last]
                 .iter()
@@ -54,14 +54,14 @@ impl Sent {
             None => String::new(),
         }
     }
-    pub(super) fn is_router(&self) -> bool {
+    pub(in crate::chat) fn is_router(&self) -> bool {
         self.text().starts_with("You route questions")
     }
-    pub(super) fn is_summary(&self) -> bool {
+    pub(in crate::chat) fn is_summary(&self) -> bool {
         self.text()
             .contains(crate::chat::turn_summary::SUMMARY_SYSTEM)
     }
-    pub(super) fn is_answer(&self) -> bool {
+    pub(in crate::chat) fn is_answer(&self) -> bool {
         !self.is_router() && !self.is_summary()
     }
 }
@@ -92,7 +92,7 @@ const COMMON: [&str; 12] = [
 /// A router that reads the directory it was given, wherever in the request it stands, and picks
 /// the four lines that share the most words with the question. The same directory and question
 /// give the same pick, so a pick that differs means that the router was shown something else.
-pub(super) fn scripted_pick(text: &str) -> Vec<String> {
+pub(in crate::chat) fn scripted_pick(text: &str) -> Vec<String> {
     let question = text.rsplit("QUESTION:\n").next().unwrap_or_default();
     let words: Vec<String> = question
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -148,21 +148,21 @@ fn sse(text: &str) -> String {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Script {
+pub(in crate::chat) struct Script {
     sent: Arc<Mutex<Vec<Sent>>>,
     answers: Arc<Mutex<VecDeque<String>>>,
     picks: Arc<Mutex<Option<Vec<String>>>>,
 }
 
 impl Script {
-    pub(super) fn answers(&self, answers: &[&str]) {
+    pub(in crate::chat) fn answers(&self, answers: &[&str]) {
         *self.answers.lock().unwrap() = answers.iter().map(|a| a.to_string()).collect();
     }
     /// What the router names from now on, instead of what fits the question.
     pub(super) fn picks(&self, ids: &[&str]) {
         *self.picks.lock().unwrap() = Some(ids.iter().map(|id| id.to_string()).collect());
     }
-    pub(super) fn take(&self) -> Vec<Sent> {
+    pub(in crate::chat) fn take(&self) -> Vec<Sent> {
         std::mem::take(&mut *self.sent.lock().unwrap())
     }
     fn reply(&self, sent: Sent) -> String {
@@ -199,16 +199,17 @@ impl wiremock::Respond for Script {
 
 /// A `claude` program that keeps what it was given and answers at once: the router's question with
 /// the pieces the test names ([`CliRig::pick`]), anything else with one sentence.
-pub(super) struct CliRig {
+pub(in crate::chat) struct CliRig {
     dir: tempfile::TempDir,
     pub project_id: String,
+    pub state: camerata_server::AppState,
     catalog: String,
     _guards: (EnvGuard, EnvGuard),
 }
 
 /// One call of the program: the system prompt, the prompt and the cache settings it was given.
 #[derive(Clone, Debug)]
-pub(super) struct CliCall {
+pub(in crate::chat) struct CliCall {
     pub system: String,
     pub prompt: String,
     pub cache: String,
@@ -226,6 +227,12 @@ while [ $# -gt 0 ]; do
 done
 echo "off=$DISABLE_PROMPT_CACHING ttl=$CLAUDE_CODE_PROMPT_CACHE_TTL" > "$call/cache"
 reply='It is held for a person.'
+answers="$(dirname "$0")/answers"
+if ! head -c 13 "$call/system" | grep -Eq 'You (route|summarize)' && [ -s "$answers" ]; then
+  reply="$(head -n 1 "$answers")"
+  tail -n +2 "$answers" > "$answers.rest"
+  mv "$answers.rest" "$answers"
+fi
 if head -c 19 "$call/system" | grep -q 'You route questions'; then
   reply="$(cat "$(dirname "$0")/pick")"
 fi
@@ -234,14 +241,14 @@ printf '%s\n' "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\
 
 impl CliRig {
     #[cfg(unix)]
-    pub(super) async fn start() -> Self {
+    pub(in crate::chat) async fn start() -> Self {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("calls")).unwrap();
         let program = dir.path().join("claude");
         std::fs::write(&program, PROGRAM).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let base = serve().await;
+        let (base, state) = serve().await;
         let guards = (
             EnvGuard::set("CAMERATA_CLAUDE_PROGRAM", &program),
             EnvGuard::set("CAMERATA_BFF_URL", &base),
@@ -261,17 +268,24 @@ impl CliRig {
         Self {
             dir,
             project_id,
+            state,
             catalog,
             _guards: guards,
         }
     }
 
-    pub(super) fn context(&self) -> ChatContext {
+    pub(in crate::chat) fn context(&self) -> ChatContext {
         context(&self.catalog, &self.project_id, false, "cli")
     }
 
+    /// What the answering calls say from now on, one each, then the usual sentence.
+    pub(in crate::chat) fn answers(&self, answers: &[&str]) {
+        let lines: String = answers.iter().map(|a| format!("{a}\n")).collect();
+        std::fs::write(self.dir.path().join("answers"), lines).unwrap();
+    }
+
     /// The pieces the router names from now on.
-    pub(super) fn pick(&self, ids: &[String]) {
+    pub(in crate::chat) fn pick(&self, ids: &[String]) {
         let pick = serde_json::json!({ "pieces": ids }).to_string();
         // It stands inside a JSON string of the program's reply.
         let reply = pick.replace('"', "\\\"");
@@ -279,7 +293,7 @@ impl CliRig {
     }
 
     /// The calls so far, oldest first.
-    pub(super) fn calls(&self) -> Vec<CliCall> {
+    pub(in crate::chat) fn calls(&self) -> Vec<CliCall> {
         let mut dirs: Vec<_> = std::fs::read_dir(self.dir.path().join("calls"))
             .unwrap()
             .map(|e| e.unwrap().path())
@@ -308,15 +322,16 @@ async fn new_project(base: &str) -> String {
 }
 
 /// The server on a free port, a client project on the API backend and the stand-in model.
-pub(super) struct Rig {
+pub(in crate::chat) struct Rig {
     pub script: Script,
     pub project_id: String,
+    pub state: camerata_server::AppState,
     catalog: String,
     _guards: (EnvGuard, EnvGuard, StubApiGuard),
     _api: wiremock::MockServer,
 }
 
-pub(super) async fn post(url: &str, body: serde_json::Value) -> serde_json::Value {
+pub(in crate::chat) async fn post(url: &str, body: serde_json::Value) -> serde_json::Value {
     let r = reqwest::Client::new()
         .post(url)
         .json(&body)
@@ -328,14 +343,14 @@ pub(super) async fn post(url: &str, body: serde_json::Value) -> serde_json::Valu
 }
 
 impl Rig {
-    pub(super) async fn api() -> Self {
+    pub(in crate::chat) async fn api() -> Self {
         let api = wiremock::MockServer::start().await;
         let script = Script::default();
         wiremock::Mock::given(wiremock::matchers::path("/v1/messages"))
             .respond_with(script.clone())
             .mount(&api)
             .await;
-        let base = serve().await;
+        let (base, state) = serve().await;
         let guards = (
             EnvGuard::set("ANTHROPIC_API_KEY", "sk-test-not-real"),
             EnvGuard::set("CAMERATA_BFF_URL", &base),
@@ -351,6 +366,7 @@ impl Rig {
         Self {
             script,
             project_id,
+            state,
             catalog,
             _guards: guards,
             _api: api,
@@ -358,12 +374,12 @@ impl Rig {
     }
 
     /// The chat of a client project with an inspection of 200 rows open, about one of its rows.
-    pub(super) fn context(&self) -> ChatContext {
+    pub(in crate::chat) fn context(&self) -> ChatContext {
         context(&self.catalog, &self.project_id, true, "api")
     }
 
     /// The requests of one question: the router's, the answer's and the summary's.
-    pub(super) async fn ask(
+    pub(in crate::chat) async fn ask(
         &self,
         ctx: &ChatContext,
         question: &str,
@@ -374,17 +390,23 @@ impl Rig {
     }
 }
 
-async fn serve() -> String {
+async fn serve() -> (String, camerata_server::AppState) {
     let state =
         camerata_server::AppState::new(Arc::new(camerata_worktracker::InMemoryStoryStore::new()));
+    let kept = state.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let app = camerata_server::router(state);
     tokio::spawn(async move { axum07::serve(listener, app).await.unwrap() });
-    base
+    (base, kept)
 }
 
-pub(super) fn context(catalog: &str, project: &str, client: bool, backend: &str) -> ChatContext {
+pub(in crate::chat) fn context(
+    catalog: &str,
+    project: &str,
+    client: bool,
+    backend: &str,
+) -> ChatContext {
     let mut scan = String::from("Total findings: 200\n");
     for i in 0..200 {
         scan.push_str(&format!(
@@ -431,13 +453,15 @@ pub(super) fn context(catalog: &str, project: &str, client: bool, backend: &str)
             ),
             site_key: "row-a".into(),
             serial: 1,
+            code: Default::default(),
+            inspection: String::new(),
         }),
         ..ChatContext::default()
     }
 }
 
 /// Ask one question the way the panel does: the turn, then its summary, both added to `history`.
-pub(super) async fn ask_turn(
+pub(in crate::chat) async fn ask_turn(
     ctx: &ChatContext,
     question: &str,
     history: &mut Vec<ChatHistoryTurn>,

@@ -509,3 +509,46 @@ async fn a_project_being_deleted_takes_no_late_answer() {
     );
     assert!(!rig.file().exists(), "the answer brought the file back");
 }
+
+/// The list below an answer is kept without the code the look-ups brought back and without a
+/// known secret, and an answer saved before there was a list still reads.
+#[tokio::test]
+async fn the_list_below_an_answer_is_kept_without_the_code_and_without_a_known_secret() {
+    let rig = rig();
+    let keys = rig.inspect(2, &[A]);
+    let secret = planted(SecretShape::SupabaseSecretKey).value;
+    let asked = rig.ask(&keys[0], &Value::Null, "Who calls it?").await;
+    rig.answer(&asked, "Nothing does.").await;
+    let kept = rig.open(&keys[0]).await;
+    let answer = &kept["chat"]["exchanges"][0]["answer"];
+    assert!(answer.get("looked_at").is_none(), "{answer}");
+
+    let place = json!({ "path": format!("src/{secret}.rs"), "from": 4, "to": 4 });
+    let looked_at = json!({
+        "commit": "abc",
+        "look_ups": [[{
+            "look_up": { "kind": "find", "name": secret },
+            "places": [place],
+            "text": "CODE-OF-THE-FILE",
+        }, true]],
+        "named": [{ "place": place, "shown": true }],
+        "cost_micros": 31200,
+    });
+    let chat = asked["chat"].as_str().expect("a chat");
+    let body = json!({
+        "exchange": asked["exchange"],
+        "answer": { "text": "One place.", "looked_at": looked_at },
+    });
+    rig.ok("POST", &format!("/chats/{chat}/answer"), body).await;
+
+    assert!(holding(rig.dir.path(), &secret).is_empty());
+    assert!(holding(rig.dir.path(), "CODE-OF-THE-FILE").is_empty());
+    let kept = rig.open(&keys[0]).await;
+    let at = &kept["chat"]["exchanges"][0]["answer"]["looked_at"];
+    assert_eq!(
+        (&at["commit"], &at["cost_micros"]),
+        (&json!("abc"), &json!(31200))
+    );
+    assert_eq!(at["look_ups"][0][0]["places"][0]["from"], 4);
+    assert_eq!(at["named"][0]["shown"], true);
+}
