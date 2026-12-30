@@ -187,6 +187,22 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
             unless: open.map(|(_, reason)| Unless::Open(reason)),
         });
     }
+    let refused_text = about.values.as_ref().and_then(|values| {
+        uses.iter().filter(|one| one.always).find_map(|one| {
+            let How::Refuses(texts) = &one.how else {
+                return None;
+            };
+            Some((texts.of(values)?, &one.place))
+        })
+    });
+    if let Some(((value, allowed), place)) = refused_text {
+        let kind = Kind::ValueRefused {
+            field,
+            value,
+            allowed,
+        };
+        return certain(kind, place);
+    }
     let refused_by_hand = uses.iter().find_map(|one| {
         let How::Insists(Insists {
             kind: Some(kind), ..

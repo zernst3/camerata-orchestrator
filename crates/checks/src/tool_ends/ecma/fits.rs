@@ -3,6 +3,7 @@
 
 use super::insists::{insists, insists_on_key, is_filled, refuses};
 use super::objects::constant;
+use super::refusals::refusals;
 use super::roles::{Role, Roles};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
@@ -19,6 +20,9 @@ pub(super) struct Fits<'a, 'p, 's> {
     pub(super) program: &'a Program<'s>,
     pub(super) roles: &'a Roles<'p, 's>,
 }
+
+/// No field has this name.
+pub(super) const NO_FIELD: &str = "";
 
 /// Something is taken from the value by a pattern.
 const APART: How = How::Takes {
@@ -45,7 +49,14 @@ impl<'s> Fits<'_, '_, 's> {
                 how: How::Insists(insists),
             }
         });
-        uses.chain(insists).collect()
+        let refuses = refusals(self.program, module, at).map(|(texts, first)| FieldUse {
+            // It has to come by whatever any field holds, this one included.
+            always: self.always(module, first, NO_FIELD, owner)
+                && !self.is_at_times(module, first, owner),
+            place: place.clone(),
+            how: How::Refuses(texts),
+        });
+        uses.chain(insists).chain(refuses).collect()
     }
 
     /// `{ query: { sort } }` takes the field `key` apart at `at`.

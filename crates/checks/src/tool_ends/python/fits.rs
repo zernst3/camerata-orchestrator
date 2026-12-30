@@ -7,6 +7,7 @@ use super::about::texts;
 use super::dicts::bare;
 use super::flow::operator;
 use super::insists::{insists, insists_on_key, is_filled, refuses};
+use super::refusals::refusals;
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
@@ -17,6 +18,9 @@ use crate::tool_ends::form::{FieldUse, How};
 const MAX_UP: usize = 80;
 /// Names followed for what a condition asks.
 const MAX_NAMES: usize = 3;
+
+/// No field has this name.
+pub(super) const NO_FIELD: &str = "";
 
 pub(super) struct Fits<'a, 'p, 's> {
     pub(super) program: &'a PythonProgram<'s>,
@@ -61,7 +65,13 @@ impl<'s> Fits<'_, '_, 's> {
                 how: How::Insists(insists),
             }
         });
-        uses.chain(insists).collect()
+        let refuses = refusals(self.program, at).map(|(texts, first)| FieldUse {
+            // It has to come by whatever any field holds, this one included.
+            always: self.always(tree, first, NO_FIELD) && !self.is_at_times(tree, first),
+            place: place.clone(),
+            how: How::Refuses(texts),
+        });
+        uses.chain(insists).chain(refuses).collect()
     }
 
     /// Whether a parameter always gets something: `placed(args.get("place", "."))`.

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::answers::answers_all;
-use super::fits::Fits;
+use super::fits::{Fits, NO_FIELD};
 use super::flow::Flow;
 use super::insists::insists_on_key;
 use super::keys::{named_elsewhere, of_a_loop, Named};
@@ -28,7 +28,7 @@ use crate::tool_ends::arms::are_apart;
 use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
-use crate::tool_ends::reasons::{AT_TIMES, CHECKED, DAMAGED, GOES_ON, TOO_DEEP};
+use crate::tool_ends::reasons::{is_handed_out, AT_TIMES, CHECKED, DAMAGED, GOES_ON, TOO_DEEP};
 use crate::tool_ends::spoken::Spoken;
 
 /// Functions followed into one another from the code that runs a tool.
@@ -175,11 +175,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let read = || Read::new(Need::Copes, Place::of(self.program(), at));
             found.reads.entry(key).or_insert_with(read);
         }
+        let is_all = found.start.lost.is_none();
+        let handed = self.handed(&lost).filter(|_| is_all);
         let mut runs = found.below.iter();
         let answers_all =
             runs.any(|function| answers_all(self.program(), self.flow.roles, *function));
         let run = Run {
             answers_all,
+            handed,
             name: name.to_string(),
             reads: found.reads,
             uses: found.uses,
@@ -207,6 +210,37 @@ impl<'s> Runner<'_, '_, '_, 's> {
             With::Nothing
         };
         (run, with)
+    }
+
+    /// The lines of the function that hands the arguments out, up to the statement that does.
+    fn handed(&self, lost: &[&Use]) -> Option<Place> {
+        let first = *lost.iter().min_by_key(|one| one.at.node)?;
+        if !lost
+            .iter()
+            .all(|one| is_handed_out(&one.reason) && one.owner == first.owner)
+        {
+            return None;
+        }
+        let tree = &self.program().module(first.at.file)?.tree;
+        let mut node = first.at.node;
+        while !matches!(tree.kind(tree.parent(node)), "statement_block" | "program")
+            && node != first.owner.node
+            && tree.parent(node) != node
+        {
+            node = tree.parent(node);
+        }
+        // Lines are too rough to tell it from a statement that stands beside it.
+        let end_line = tree.end_line(node);
+        let mut others = tree
+            .children(tree.parent(node))
+            .filter(|other| *other > node);
+        if others.any(|other| tree.line(other) == end_line) {
+            return None;
+        }
+        Some(Place {
+            end_line,
+            ..Place::of(self.program(), first.owner)
+        })
     }
 
     fn lose(&self, found: &mut Found<'_>, at: At, reason: &str) {
@@ -594,6 +628,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
             }
             if !self.is_always_run(owner, &key, found, MAX_FUNCTIONS) {
                 uses.iter_mut().for_each(|one| one.always = false);
+            }
+            for one in &mut uses {
+                one.always = one.always
+                    && (!matches!(one.how, How::Refuses(_))
+                        || self.is_always_run(owner, NO_FIELD, found, MAX_FUNCTIONS));
             }
             found.uses.entry(key).or_default().extend(uses);
         }

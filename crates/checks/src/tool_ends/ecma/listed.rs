@@ -55,7 +55,7 @@ pub(super) fn names_of_entries(program: &Program<'_>, call: At) -> Option<Vec<St
     })?
 }
 
-fn keys(program: &Program<'_>, table: At) -> Option<Vec<String>> {
+pub(super) fn keys(program: &Program<'_>, table: At) -> Option<Vec<String>> {
     let all = members(program, object(program, table)?);
     let names = all.list.iter().map(|(key, _)| (*key).to_string());
     all.whole.then(|| names.collect())

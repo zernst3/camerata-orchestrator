@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod handed;
+
 use super::fits::{listed, misfits, Unless};
 use super::form::{
     Answer, Change, Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure,
@@ -573,7 +575,9 @@ impl<'a> Comparison<'a> {
             unread.any(|u| u.hides_code && u.place.file == file)
         };
         if let Some(lost) = runs.iter().find_map(|run| run.lost.as_ref()) {
-            self.open(tool, said(lost), lost.clone());
+            if !self.before_it_goes_out(tool, &same_name, runs) {
+                self.open(tool, said(lost), lost.clone());
+            }
             return;
         }
         if is_damaged(&tool.place.file) {

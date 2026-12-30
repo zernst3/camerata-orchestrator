@@ -386,6 +386,7 @@ fn run(name: String, called: &Line, converted: &[Conversion], reads: &[Field]) -
         reads: found,
         uses: BTreeMap::new(),
         lost: None,
+        handed: None,
         other_way: None,
         answers_all: false,
         place: place(called),

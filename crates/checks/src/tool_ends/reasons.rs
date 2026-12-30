@@ -37,6 +37,14 @@ impl What {
     }
 }
 
+/// Whether all arguments go to code that is not read, and nothing else is unclear.
+pub(super) fn is_handed_out(reason: &str) -> bool {
+    let to = What::Whole.goes_to("");
+    let (before, after) = to.split_once("``").unwrap_or_default();
+    (reason.starts_with(before) && reason.ends_with(after))
+        || reason == format!("{} to code that is not read", What::Whole.is())
+}
+
 fn goes_to(what: &str, callee: &str) -> String {
     let is_short = callee.len() <= 60 && !callee.contains('\n');
     if is_short {

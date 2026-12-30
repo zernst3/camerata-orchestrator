@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::names::Names;
+use super::refused_texts::RefusedTexts;
 use super::renames::rules::Renaming;
 use super::together::Together;
 use crate::client_server::Place;
@@ -99,6 +100,8 @@ pub enum How {
     AsksKind,
     /// It gives up at some values.
     Insists(Insists),
+    /// It gives up at some texts, whatever the other fields hold.
+    Refuses(RefusedTexts),
     /// A schema of the code checks it, and refuses what it does not allow.
     Checked {
         kind: Option<ValueKind>,
@@ -326,6 +329,9 @@ pub struct Run {
     /// The first use of the arguments that was not understood: the code may read other fields, or
     /// get them from elsewhere.
     pub lost: Option<Unsure>,
+    /// The lines of its code up to the first place that hands all arguments to code that is not
+    /// read, when nothing else is lost. There they are what the model gave.
+    pub(super) handed: Option<Place>,
     /// The same in an arm that never runs together with the code found here:
     /// `tool.uri ? remote(args) : local(args)`. It may read a field that is not read here.
     pub other_way: Option<Unsure>,

@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use super::acts::Acts;
 use super::answers::answers_all;
-use super::fits::Fits;
+use super::fits::{Fits, NO_FIELD};
 use super::flow::Flow;
 use super::insists::insists_on_key;
 use super::listed::listed;
@@ -37,7 +37,7 @@ use crate::tool_ends::form::{
 };
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{
-    AT_TIMES, CHECKED, DAMAGED, DECORATED, GOES_ON, KEYS_READ, TOO_DEEP,
+    is_handed_out, AT_TIMES, CHECKED, DAMAGED, DECORATED, GOES_ON, KEYS_READ, TOO_DEEP,
 };
 use crate::tool_ends::spoken::Spoken;
 
@@ -201,6 +201,12 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     uses.iter_mut()
                         .for_each(|one: &mut FieldUse| one.always = false);
                 }
+                for one in &mut uses {
+                    one.always = one.always
+                        && (!matches!(one.how, How::Refuses(_))
+                            || known.contains(&function)
+                            || self.is_always_run(function, NO_FIELD, &found, MAX_FUNCTIONS));
+                }
                 found.uses.entry(key).or_default().extend(uses);
             }
         }
@@ -234,11 +240,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
             place: self.program().place(one.at),
             reason: one.reason.clone(),
         };
+        let is_all = found.start.lost.is_none();
+        let handed = self.handed(&lost).filter(|_| is_all);
         let mut runs = found.below.iter();
         let answers_all =
             runs.any(|function| answers_all(self.program(), self.flow.roles, *function));
         let run = Run {
             answers_all,
+            handed,
             name: name.to_string(),
             reads: found.reads,
             uses: found.uses,
@@ -293,6 +302,37 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let tree = program.tree(call.file);
             tree.is_some_and(|tree| fits.always(tree, *call, key))
                 && self.is_always_run(around, key, found, left)
+        })
+    }
+
+    /// The lines of the function that hands the arguments out, up to the statement that does.
+    fn handed(&self, lost: &[&Use]) -> Option<Place> {
+        let first = *lost.iter().min_by_key(|one| one.at.node)?;
+        if !lost
+            .iter()
+            .all(|one| is_handed_out(&one.reason) && one.owner == first.owner)
+        {
+            return None;
+        }
+        let tree = self.program().tree(first.at.file)?;
+        let mut node = first.at.node;
+        while !matches!(tree.kind(tree.parent(node)), "block" | "module")
+            && node != first.owner.node
+            && tree.parent(node) != node
+        {
+            node = tree.parent(node);
+        }
+        // Lines are too rough to tell it from a statement that stands beside it.
+        let end_line = tree.end_line(node);
+        let mut others = tree
+            .children(tree.parent(node))
+            .filter(|other| *other > node);
+        if others.any(|other| tree.line(other) == end_line) {
+            return None;
+        }
+        Some(Place {
+            end_line,
+            ..self.program().place(first.owner)
         })
     }
 
@@ -739,6 +779,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             reads: BTreeMap::new(),
             uses: BTreeMap::new(),
             lost: None,
+            handed: None,
             other_way: None,
             answers_all: false,
             place: program.place(program.child(function, "name").unwrap_or(function)),
