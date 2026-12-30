@@ -22,20 +22,13 @@ const MAX_STEPS: usize = 12;
 pub(super) struct Typed {
     /// The names that the app writes down itself.
     pub(super) names: BTreeSet<String>,
-    /// The ones of these that only some of its forms have: `{ id } | { note }`.
+    /// The ones of these that a row may lack: `{ id } | { note }`, `{ author?: User }`.
     pub(super) sometimes: BTreeSet<String>,
     /// The tables and functions whose types from the live database it takes.
     pub(super) of: BTreeSet<String>,
 }
 
 impl Typed {
-    pub(super) fn of_app(names: BTreeSet<String>) -> Self {
-        Typed {
-            names,
-            ..Typed::default()
-        }
-    }
-
     /// One of several forms.
     pub(super) fn or(mut self, other: Typed) -> Self {
         let both = |name: &&String| self.always(name) && other.always(name);
@@ -43,6 +36,17 @@ impl Typed {
         self.names.extend(other.names);
         self.of.extend(other.of);
         self.sometimes = self.names.difference(&always).cloned().collect();
+        self
+    }
+
+    fn keep(&mut self, is_kept: impl Fn(&String) -> bool) {
+        self.names.retain(&is_kept);
+        self.sometimes.retain(&is_kept);
+    }
+
+    /// The same row with none of its names for certain: `Partial<Order>`.
+    fn in_part(mut self) -> Self {
+        self.sometimes = self.names.clone();
         self
     }
 
@@ -75,7 +79,12 @@ pub(super) fn of_value(program: &Clients<'_, '_>, at: At) -> Option<Typed> {
         node,
     };
     if tree.is(at.node, "as_expression") || tree.is(at.node, "satisfies_expression") {
-        let typed = tree.children(at.node).nth(1)?;
+        let mut sides = tree.children(at.node);
+        let (value, typed) = (sides.next()?, sides.next()?);
+        // `row as never` only quiets the compiler: what the row holds is what its own type says.
+        if matches!(tree.text(typed), "never" | "any" | "unknown") {
+            return of_value(program, here(value));
+        }
         return read(program, here(typed), &Vec::new(), MAX_STEPS);
     }
     let node = module.bare(at.node);
@@ -207,7 +216,14 @@ fn read<'s>(program: &Clients<'_, 's>, at: At, given: &Given<'s>, left: usize) -
         "type_annotation" | "parenthesized_type" | "readonly_type" | "array_type" => {
             go_on(only(program, at)?)
         }
-        "object_type" | "interface_body" => own_names(program, at),
+        "object_type" => own_names(program, at),
+        "interface_body" => {
+            let own = own_names(program, at)?;
+            let above = tree.child_of_kind(tree.parent(at.node), "extends_type_clause");
+            let above = above.into_iter().flat_map(|above| tree.children(above));
+            let above: Option<Vec<Typed>> = above.map(go_on).collect();
+            Some(above?.into_iter().fold(own, Typed::with))
+        }
         "intersection_type" => {
             let sides: Option<Vec<Typed>> = tree.children(at.node).map(go_on).collect();
             Some(sides?.into_iter().fold(Typed::default(), Typed::with))
@@ -227,14 +243,7 @@ fn read<'s>(program: &Clients<'_, 's>, at: At, given: &Given<'s>, left: usize) -
 /// The names that an object type writes down. `None` when it may have others.
 fn own_names(program: &Clients<'_, '_>, at: At) -> Option<Typed> {
     let tree = &program.module(at.file)?.tree;
-    let around = tree.parent(at.node);
-    if tree.is(around, "interface_declaration") {
-        let mut above = tree.children(around);
-        if above.any(|n| tree.kind(n).starts_with("extends")) {
-            return None;
-        }
-    }
-    let mut names = BTreeSet::new();
+    let mut found = Typed::default();
     for member in tree.children(at.node) {
         if !tree.is(member, "property_signature") {
             return None;
@@ -243,14 +252,19 @@ fn own_names(program: &Clients<'_, '_>, at: At) -> Option<Typed> {
         if tree.is(name, "computed_property_name") {
             return None;
         }
-        names.insert(plain_key(tree.text(name)).to_string());
+        let key = plain_key(tree.text(name)).to_string();
+        // `author?: User`: what a query with a join gives back, and a written row lacks.
+        let behind = tree.between(tree.span(name).1, tree.span(member).1);
+        if behind.trim_start().starts_with('?') {
+            found.sometimes.insert(key.clone());
+        }
+        found.names.insert(key);
     }
-    Some(Typed::of_app(names))
+    Some(found)
 }
 
-/// What the types of the language do that take a row and keep its names.
+/// The types of the language that take a row and keep its names.
 const KEEP: &[&str] = &[
-    "Partial",
     "Required",
     "Readonly",
     "NonNullable",
@@ -281,6 +295,12 @@ fn named<'s>(program: &Clients<'_, 's>, at: At, given: &Given<'s>, left: usize) 
     }
     if tree.is(at.node, "generic_type") && !is_declared(program, at.file, name) {
         let mut row = read(program, here(*arguments.first()?), given, left)?;
+        if name == "Partial" {
+            return Some(row.in_part());
+        }
+        if name == "Required" {
+            row.sometimes.clear();
+        }
         if KEEP.contains(&name) {
             return Some(row);
         }
@@ -289,12 +309,12 @@ fn named<'s>(program: &Clients<'_, 's>, at: At, given: &Given<'s>, left: usize) 
             "Omit" => {
                 // A key that the code does not show may be any of them.
                 let keys = keys()??;
-                row.names.retain(|n| !keys.contains(n));
+                row.keep(|n| !keys.contains(n));
                 return Some(row);
             }
             "Pick" => {
                 let keys = keys()??;
-                row.names.retain(|n| keys.contains(n));
+                row.keep(|n| keys.contains(n));
                 return Some(row);
             }
             _ => return None,

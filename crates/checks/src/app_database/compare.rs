@@ -75,6 +75,11 @@ pub(in crate::app_database) mod reasons {
     pub(super) const NOT_ALL_NAMES: &str = "the code does not show all of its names";
     pub(super) const MAY_HOLD_MORE: &str =
         "the type of the new row does not name it, and the row may hold more than its type says";
+    pub(super) const MAY_LACK: &str =
+        "the table needs it, and the type of the new row allows a row without it";
+    pub(super) const ALLOWED: &str =
+        "the type of the row allows a row with it and one without it, and the code does not show \
+         which one goes here";
     pub(super) const SOMETIMES: &str =
         "only some forms of the row have it, and the code does not show which form goes here";
     pub(super) const WITH_A_JOIN: &str =
@@ -230,6 +235,8 @@ struct Pass<'a> {
     rests_on_measure: bool,
     /// The names that only some forms of the row of the query have.
     sometimes: &'a [String],
+    /// Whether a type says what the row of the query holds.
+    by_type: bool,
     /// The names that some forms of the row of the query do not have.
     in_some: &'a [InSome],
     /// The other tables that the query may ask instead.
@@ -262,6 +269,7 @@ impl<'a> Pass<'a> {
             is_said: false,
             rests_on_measure: false,
             sometimes: &[],
+            by_type: false,
             in_some: &[],
             instead_of: &[],
             by_model: false,
@@ -364,6 +372,13 @@ impl<'a> Pass<'a> {
         self.sql = query.sql;
         self.sometimes = &query.sometimes;
         self.in_some = &query.in_some;
+        self.by_type = matches!(
+            query.asks,
+            Asks::Table {
+                rows_may_hold_more: true,
+                ..
+            }
+        );
         self.instead_of = &query.instead_of;
         let database = (self.look).database_of(self.repo, query.database.as_deref());
         self.database = database;
@@ -563,6 +578,7 @@ impl<'a> Pass<'a> {
             Found::Hidden(why) => self.leave_open(Some(format!("{table}.{name}")), &why),
             Found::Gone(_) if self.sometimes.iter().any(|one| one == name) => {
                 let why = match used {
+                    Used::Written if self.by_type => reasons::ALLOWED,
                     Used::Written => reasons::SOMETIMES,
                     _ if self.sql.is_some() => reasons::WITH_A_JOIN,
                     _ => reasons::UNDER_A_CONDITION,
@@ -617,9 +633,12 @@ impl<'a> Pass<'a> {
                 continue;
             }
             let is_open = in_some(needed.name).is_some_and(|one| !one.is_shown);
-            let more = may_hold_more.then(|| reasons::MAY_HOLD_MORE.to_string());
-            let more = more.or_else(|| is_open.then(|| reasons::SOMETIMES.to_string()));
-            if let Some(why) = needed.open.or(more) {
+            let more = match may_hold_more {
+                true if given.contains(needed.name) => Some(reasons::MAY_LACK),
+                true => Some(reasons::MAY_HOLD_MORE),
+                false => is_open.then_some(reasons::SOMETIMES),
+            };
+            if let Some(why) = needed.open.or(more.map(str::to_string)) {
                 self.leave_open(Some(format!("{table}.{}", needed.name)), &why);
                 continue;
             }

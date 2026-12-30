@@ -16,6 +16,7 @@ mod clients;
 mod column;
 mod context;
 mod filter;
+mod items;
 mod listed;
 mod listeners;
 mod made;

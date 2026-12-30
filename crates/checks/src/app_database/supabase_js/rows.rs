@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use super::changes;
 use super::clients::Clients;
+use super::items;
 use super::made;
 use super::rest;
 use super::schema;
@@ -118,6 +119,13 @@ impl Names {
             later: self.later,
             ..Names::default()
         }
+    }
+
+    /// What only some of the rows have may be what a condition keeps from the query.
+    fn only_perhaps(&mut self) {
+        let some = self.names.difference(&self.always);
+        self.sometimes = some.cloned().collect();
+        self.lost.clear();
     }
 
     /// Nothing yet, for what is copied into this row.
@@ -599,7 +607,7 @@ fn of_a_name(
     }
 }
 
-fn behind(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) -> Option<()> {
+fn behind(program: &Clients<'_, '_>, at: At, found: &mut Names, open: &mut Vec<At>) -> Option<()> {
     match program.value(at) {
         Value::Code(value) if value != at => {
             open.push(value);
@@ -633,7 +641,22 @@ fn behind(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) 
             open.extend(&given);
             (!given.is_empty()).then_some(())
         }
-        _ => None,
+        _ => {
+            let (list, each_comes) = items::of(program, at)?;
+            let mut item = Names {
+                is_a_part: false,
+                later: None,
+                ..found.form()
+            };
+            item.follow(program, vec![list]);
+            if !each_comes {
+                item.only_perhaps();
+            }
+            // An empty list has no item, and not one without names.
+            item.is_none = false;
+            found.take(item);
+            Some(())
+        }
     }
 }
 

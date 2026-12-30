@@ -233,7 +233,7 @@ pub(super) fn looped(program: &Clients<'_, '_>, at: At) -> Option<Vec<At>> {
 }
 
 /// `for (const table of TABLES)`, `for (const { table } of ORDERS)`, `one.table`
-fn in_a_loop<'s>(module: &Module<'s>, at: At) -> Option<(At, Vec<&'s str>)> {
+pub(super) fn in_a_loop<'s>(module: &Module<'s>, at: At) -> Option<(At, Vec<&'s str>)> {
     let tree = &module.tree;
     let mut path: Vec<&'s str> = Vec::new();
     let mut node = at.node;

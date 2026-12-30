@@ -85,10 +85,13 @@ fn a_name_beside_such_a_type_is_still_compared() {
 
 #[test]
 fn a_type_that_the_app_writes_shows_its_names() {
-    let wrong = "function add(row: { title: string; owner_id: string; colour?: string }) {
+    let wrong = "function add(row: { title: string; owner_id: string; colour: string }) {
           return supabase.from('projects').insert(row); }";
     let expected = ["column projects.colour (never made)"];
     assert_eq!(differences(&asked(wrong)), expected);
+    let above = "import { Named } from './own';
+        const add = (row: Named) => supabase.from('projects').insert(row);";
+    assert_eq!(differences(&asked(above)), expected);
     let own = "import { Draft } from './own';
         async function add(row: Draft) { await supabase.from('projects').insert(row); }";
     is_silent(
@@ -129,8 +132,6 @@ fn a_type_that_does_not_show_all_its_names_stays_open() {
         "const add = (row: { title: string; [k: string]: string }) =>
            supabase.from('projects').update(row);",
         "const add = <T>(row: T) => supabase.from('projects').insert(row);",
-        "import { Named } from './own';
-         const add = (row: Named) => supabase.from('projects').insert(row);",
         "import { Order } from 'some-package';
          const add = (row: Order) => supabase.from('projects').insert(row);",
         // The type of another table.
@@ -189,7 +190,7 @@ fn a_name_of_one_form_of_a_row_is_no_certain_fault() {
         .map(|n| n.reason.as_str())
         .collect();
     assert_eq!(open.len(), 1, "{open:?}");
-    assert!(open[0].contains("only some forms of the row"), "{open:?}");
+    assert_eq!(open, [reasons::ALLOWED]);
     // Every form has it, so the row that goes there has it too.
     let every = both.replace("note: string", "created_by: string");
     assert_eq!(asked(&every).differences.len(), 1);

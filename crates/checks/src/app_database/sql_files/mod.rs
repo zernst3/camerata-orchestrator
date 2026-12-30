@@ -17,6 +17,7 @@ mod extensions;
 mod fills;
 mod in_code;
 mod numbered;
+mod order;
 pub(super) mod other_dialects;
 mod psql;
 mod risk;
@@ -40,9 +41,7 @@ use self::triggers::Take;
 use super::{words, Reader};
 use crate::model_calls::skipped;
 use crate::supabase::do_block::{DoBlock, DoStatement};
-use crate::supabase::replay_files::{
-    describes_the_database, is_seed, number_order, run_order, series, stays,
-};
+use crate::supabase::replay_files::{describes_the_database, is_seed, run_order, series, stays};
 use crate::supabase::splitter::{split_statements, split_statements_strict, SqlStatement};
 use crate::system_map::{history, tools};
 
@@ -223,49 +222,28 @@ fn takes_back(path: &str, files: &[File], has_refinery: bool) -> bool {
 /// The database that the files of one folder make, with what `loose` files may add to it.
 fn schema(
     database: String,
-    mut own: Vec<&File>,
+    own: Vec<&File>,
     scripts: &[in_code::Script],
     loose: &[&File],
 ) -> Schema {
-    let is_end = |f: &File| f.0.contains("supabase/schemas/");
-    let as_text = |a: &&File, b: &&File| is_end(a).cmp(&is_end(b)).then_with(|| a.0.cmp(&b.0));
-    own.sort_by(as_text);
-    let by_text = own.clone();
-    own.sort_by(|a, b| {
-        is_end(a)
-            .cmp(&is_end(b))
-            .then_with(|| run_order(&a.0, &b.0))
-    });
-    // Two orders that differ leave open what ran last: a tool may sort `10_` before `2_`.
-    let mut by_number = own.clone();
-    by_number.sort_by(|a, b| {
-        is_end(a)
-            .cmp(&is_end(b))
-            .then_with(|| number_order(&a.0, &b.0))
-    });
-    // Prisma runs its folders in the order of their names.
-    let is_prisma = own.iter().all(|f| f.0.contains("/migration."));
-    if is_prisma {
-        own.clone_from(&by_text);
-    }
-    let is_clear = own == by_text && (is_prisma || own == by_number);
-    let sure = if is_clear { Sure::Yes } else { Sure::No };
+    let own = order::ordered(&own);
     let mut state = State::default();
-    state.order_is_clear = sure == Sure::Yes;
-    state.triggers.order_is_clear = state.order_is_clear;
-    let all = own.iter().chain(loose);
+    let all = own.iter().map(|(file, _)| file).chain(loose);
     let names = all.filter_map(|f| f.0.rsplit('/').next());
     state.files = names.map(str::to_string).collect();
-    if let Some(first) = own.first().filter(|f| f.0.contains("supabase/")) {
+    if let Some((first, _)) = own.first().filter(|(f, _)| f.0.contains("supabase/")) {
         for name in extensions::ALWAYS_THERE {
             extension(&mut state, name, None, top(&first.0));
         }
     }
-    for file in &own {
+    for (file, is_clear) in &own {
+        state.order_is_clear = *is_clear;
+        state.triggers.order_is_clear = *is_clear;
         let script = scripts.iter().find(|s| s.file.0 == file.0);
         let sure = match script {
             Some(script) if !script.is_sure => Sure::No,
-            _ => sure,
+            _ if *is_clear => Sure::Yes,
+            _ => Sure::No,
         };
         replay(&mut state, file, sure);
         if let Some(script) = script.filter(|s| !s.hidden.is_empty()) {

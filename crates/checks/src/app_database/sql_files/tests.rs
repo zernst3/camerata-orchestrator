@@ -3,6 +3,7 @@ use camerata_api_types::app_database::{Function, Table};
 use super::*;
 
 mod doubt;
+mod order;
 mod rules;
 mod statements;
 
