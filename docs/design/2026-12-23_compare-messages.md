@@ -302,6 +302,8 @@ Own numbers after it: first set 43 certain, 7 "can't tell", 1 without a word. Th
 
 The first set still says 43 of 51, and the reviewer's apps said 31 of 58. **The own sets are too kind,** because the check has been built with them. The bar of 8 in 10 is not known to be reached.
 
+Trying small correct apps against the new rules just before the marker showed two false reports of their own, a receiver that sorts out shifted values itself and a method that the constructor sets over the one on the prototype. Both are repaired and have tests.
+
 Not repaired in this round: `defaultdict` as a table of functions, `Envelope(message=raw).message`, and a line that names the one sender that hands on a whole object.
 
 ## For the owner
