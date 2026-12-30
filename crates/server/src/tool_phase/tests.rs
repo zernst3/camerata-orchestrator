@@ -585,11 +585,13 @@ async fn inspect_case(case: &Case) -> Outcome {
         !state.inspections.list(project).is_empty()
     })
     .await;
+    // The report is saved a moment before the job is over, and until then a second start is refused.
+    let end = finished(state, &id).await;
     let first = state.inspections.list(project)[0].report.clone();
     let run = first.run_id.clone().unwrap();
     reports.push(first);
     if case.ends == Ends::Whole {
-        assert_eq!(finished(state, &id).await.status, "done", "{}", case.what);
+        assert_eq!(end.status, "done", "{}", case.what);
     } else {
         assert!(
             !reports[0].incomplete_reasons().is_empty(),
@@ -823,6 +825,8 @@ fn a_stop_during_the_tools_ends_them_and_a_resume_has_every_row_once() {
         assert!(said, "{:?}", stopped.report.failed_passes);
 
         std::fs::remove_file(&stage.hold).unwrap();
+        // Until the job is over a second start is refused.
+        finished(state, &id).await;
         let run = stopped.report.run_id.clone().unwrap();
         let end = resume(&stage, &run).await;
         assert_eq!(end.status, "done", "{:?}", end.message);
