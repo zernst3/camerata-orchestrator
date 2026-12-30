@@ -482,6 +482,55 @@ because a name that only a tool uses has a line now.
 that a list, a helper or a second name in the code may still read stays open. On a page, a remark and a name in the
 middle of a sentence have no line.
 
+### Usable, round four: names without a word, and the wrong letter in the code
+
+No review of the third marker was there yet, so this round works on causes from the author's own changes and on 242 apps that
+nobody had looked at. Schedules did not change.
+
+**Repaired**
+
+- **Names that had no word at all.** Settings that services of a compose file share (`x-common: &common`, `<<: *common`), and a line that
+  hands a name on to itself (`A=${A}`), which had counted as a use. A program that may not be the app gets a name like one the code reads: both have
+  their line, and it says that.
+- **A wrong letter in one place only.** Another file has the right name, or the code itself sets the wrong one. When the wrong word stands
+  nowhere else, it is certain. Otherwise both names stand in one line.
+- **Two short words that are both meant.** `SHOP_ENV` in a compose file is no wrong `SHOP_VENV`. This was the one false row on the 242
+  new apps. A short word counts as meant when settings use it everywhere, or when another name in capitals has it.
+- **A wrong letter in the code beside a package.** The package reads the right name, and nobody means the wrong one. The same holds for a
+  short word: `HST` for `HOST`. The first word may be another product, so there the pair still goes to a person.
+- **A page that tells what to set.** "Put the key in `SHOP_API_KEY`" sent the pair to a person. It is on the side of the example, unless a
+  sentence names somebody else who reads the name, or a page has the name of the code too.
+- **`Field(env="..")` in a class of `pydantic_settings`** counts for nothing there, only in `pydantic` before version 2. The check took that name. One
+  wrong row and 11 lines of "can't tell" are gone, and 59 more names agree. The source of the library was read for this.
+
+| Changes, the same draws before and after | Changes | Round three | Round four |
+|---|---|---|---|
+| A name changed in the app's own code, two groups | 272 | 116 certain, 9 without a word | 132 certain (49 of 100), 8 without a word |
+| Of these, only a wrong letter | 86 | 68 certain | 74 certain (86 of 100) |
+| A name in a compose file, a Dockerfile or a README, two groups | 591 | 456 certain, 33 without a word | 466 certain (79 of 100), 14 without a word |
+
+Of the 33, nine had a line that the older count didn't see. The count is corrected in the last column.
+
+| The 242 new apps | Changes | First look, state of the third marker | After the repairs |
+|---|---|---|---|
+| A name changed in the app's own code | 177 | 73 certain, 18 without a word | 85 certain (48 of 100), 17 without a word |
+| A name in a compose file, a Dockerfile or a README | 409 | 327 certain, 21 without a word | 330 certain (81 of 100), 17 without a word |
+| Unchanged | | 17 certain rows, 1 of them false | 16 certain rows, none false as far as the author can judge |
+
+**All 1,744 unchanged apps** stand at 0.18 to 0.83 "can't tell" for each, by group, and half of the apps have none. The new group is the one with 0.83. Two more
+rows are certain, both of one app whose settings class never reads the names its pages tell to set.
+
+The own planted faults are where they were: 15 of 20 for settings and 12 of 12 for schedules, nothing on their correct twins and on 18
+small correct apps. Time over two groups: settings 40.4 seconds (39.5 before), schedules 7.2 (7.2).
+
+**Tests changed on purpose.** A class of `pydantic_settings` with `env=` (the old test said the opposite of the library). A pair with a wrong
+letter in a short word is no longer silent. A word more in the code is certain when a page tells to set the shorter name.
+
+**Still open.** Without a word are mostly these: a setting of a program that is not the app (a database image, a model server), and
+one place in the code that asks for a longer or another name with a default of its own, while another place still reads the old one. The second is
+only in the number of settings that the code can do without. A line for it would stand in many correct apps. So point 2 of the bar, "none
+passed over without a word", is not reached. The open points of round three stay, except the name in `env=`.
+
 ### For the owner
 
 1. Settings reach 75 to 85 of 100 on random changes, by group. What is left are mostly names where two real settings are
@@ -495,7 +544,8 @@ middle of a sentence have no line.
    them. The author chose A. Since round two an example name that the code only writes has a
    line, so A hides nothing that is known here. The review agrees with A, and says that renamed settings then won't reach 8 of 10. Round three moved part of the way: places that
    can't take the value keep nothing open, and nothing new was wrong for it. On the fairer measure A stands at 43 of 100. So
-   point 2 of the bar (8 of 10) is not reached for names changed only in the code, and A can't reach it.
+   point 2 of the bar (8 of 10) is not reached for names changed only in the code, and A can't reach it. Round four stands at 49 of 100, and
+   at 86 of 100 for a wrong letter.
 3. The apps are published packages. Practice on full checkouts needs access to a few public repositories
    for the session.
 
