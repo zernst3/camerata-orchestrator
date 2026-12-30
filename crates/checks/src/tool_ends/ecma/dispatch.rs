@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::beside;
+use super::by_names;
 use super::described::{Given, Own};
 use super::flow::Flow;
 use super::makers;
@@ -66,6 +67,8 @@ pub(super) fn read<'s>(
     damaged: &HashSet<FileId>,
     ends: &mut ToolEnds,
 ) {
+    let names: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
+    let by_names = by_names::hand(program, roles, &names);
     let flow = Flow::new(program, roles);
     let mut own_calls: HashMap<&str, Vec<At>> = HashMap::new();
     // Tools whose code gets the arguments first, with nothing in the code that hands them over.
@@ -116,6 +119,7 @@ pub(super) fn read<'s>(
         .filter(|one| handed.contains(&one.tool))
         .filter_map(|one| Some(code_beside(program, one.at)?.file))
         .chain(roles.handlers().files())
+        .chain(by_names)
         .collect();
     let mut files = uses::files(program, roles, &own_files);
     let mut picked = Picked::default();

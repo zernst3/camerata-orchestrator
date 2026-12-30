@@ -140,6 +140,15 @@ impl<'p, 's> Roles<'p, 's> {
         self.handed.borrow().keys().any(|(to, _)| *to == function)
     }
 
+    /// Say that parameter `index` of `function` holds the name of a tool.
+    pub(super) fn hand_name(&self, function: At, index: usize) {
+        let key = (function, index);
+        if self.handed.borrow().get(&key) != Some(&Role::Name) {
+            self.handed.borrow_mut().insert(key, Role::Name);
+            self.forget();
+        }
+    }
+
     /// Say that `call` runs `function`, which the code does not show in the usual way. True when
     /// that is new.
     pub(super) fn hand(&self, call: At, function: At) -> bool {
@@ -438,7 +447,7 @@ impl<'p, 's> Roles<'p, 's> {
             arguments.iter().find_map(|a| self.of(here(a.value)))?;
         }
         let returns = self.held.returns(self.program, function);
-        returns.iter().find_map(|r| self.of(*r))
+        returned(returns.iter().filter_map(|r| self.of(*r)))
     }
 
     fn method(&self, at: At, on: At, method: &str, first: Option<At>) -> Option<Role> {
@@ -946,6 +955,19 @@ pub(super) fn is_call_pattern(tree: &Syntax<'_>, class: NodeId) -> bool {
             .child_of_kind(class, "dotted_name")
             .and_then(|n| tree.text(n).rsplit('.').next())
             .is_some_and(is_call_class)
+}
+/// What a function gives back that gives back one of these. The text of the arguments beside them
+/// parsed is one that was parsed before.
+fn returned(roles: impl Iterator<Item = Role>) -> Option<Role> {
+    roles.reduce(|one, other| match (one, other) {
+        (Role::Raw, Role::Args(added)) | (Role::Args(added), Role::Raw) => Role::Args(added),
+        // What one way sets may be there.
+        (Role::Args(added), Role::Args(more)) => Role::Args(Added::of_values(&[
+            (Before::Maybe, added),
+            (Before::Maybe, more),
+        ])),
+        (one, _) => one,
+    })
 }
 
 /// The part `key` of a tool call or of its arguments.

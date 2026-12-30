@@ -788,6 +788,17 @@ impl<'a> Comparison<'a> {
                     .map(|step| &step.place));
             }
         }
+        // The other arm may read what this one does not.
+        let other_way = runs.iter().find_map(|run| run.other_way.as_ref());
+        if let Some(other_way) = other_way.filter(|_| !lost.is_empty()) {
+            let reason = format!(
+                "no code that was read takes {}, and {}",
+                lost.join(", "),
+                said(other_way)
+            );
+            self.open(tool, reason, other_way.clone());
+            return;
+        }
         if !lost.is_empty() {
             let run = spot(&runs[0].place);
             let them = if lost.len() == 1 { "it" } else { "them" };

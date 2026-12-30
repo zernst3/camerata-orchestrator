@@ -4,7 +4,7 @@
 use super::needs::need;
 use super::objects::constant;
 use super::roles::{Role, Roles};
-use crate::client_server::syntax::module::{Binding, Module};
+use crate::client_server::syntax::module::{Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::tool_ends::form::Need;
@@ -58,22 +58,8 @@ pub(super) fn named_elsewhere<'s>(
             if let Some(keys) = of_a_callback(program, module, function, param.index) {
                 keys.into_iter().map(|key| named(key, at)).collect()
             } else {
-                let default = param.default.and_then(|node| constant(program, here(node)));
-                let given = roles.callers_of(function).iter().map(|call| {
-                    let arguments = program.module(call.file)?.arguments(call.node);
-                    let key = match arguments.get(param.index) {
-                        Some(node) => constant(
-                            program,
-                            At {
-                                node: *node,
-                                ..*call
-                            },
-                        ),
-                        None => default.clone(),
-                    };
-                    Some(named(key?, *call))
-                });
-                given.collect::<Option<_>>()?
+                let given = given_by_callers(program, roles, function, param, MAX_CALLS)?;
+                given.into_iter().map(|(key, by)| named(key, by)).collect()
             }
         }
         Binding::Other => {
@@ -83,6 +69,57 @@ pub(super) fn named_elsewhere<'s>(
         _ => return None,
     };
     (!all.is_empty()).then_some(all)
+}
+
+/// Functions that hand the name on: `maybe(args, "page")` calls `text(args, key)`.
+const MAX_CALLS: usize = 3;
+
+/// The texts that callers give the parameter `param` of `function`, each with the call that writes
+/// it. `None`: one of them is not shown.
+fn given_by_callers<'s>(
+    program: &Program<'s>,
+    roles: &Roles<'_, 's>,
+    function: At,
+    param: &Param<'s>,
+    left: usize,
+) -> Option<Vec<(String, At)>> {
+    let left = left.checked_sub(1)?;
+    let mut found = Vec::new();
+    for call in roles.callers_of(function) {
+        let module = program.module(call.file)?;
+        let node = module.arguments(call.node).get(param.index).copied();
+        let node = node.map(|node| At { node, ..*call });
+        let default = param.default.map(|node| At { node, ..function });
+        let at = node.or(default)?;
+        if let Some(key) = constant(program, at) {
+            found.push((key, *call));
+            continue;
+        }
+        let at = At {
+            node: module.bare(at.node),
+            ..at
+        };
+        if let Some(keys) = of_a_loop(program, module, at) {
+            found.extend(keys.into_iter().map(|key| (key, *call)));
+            continue;
+        }
+        let Value::Param(file, outer) = program.value(at) else {
+            return None;
+        };
+        let around = At {
+            file,
+            node: outer.function,
+        };
+        // A function that calls itself says nothing new.
+        if around == function && outer.index == param.index {
+            continue;
+        }
+        if !outer.path.is_empty() {
+            return None;
+        }
+        found.extend(given_by_callers(program, roles, around, &outer, left)?);
+    }
+    Some(found)
 }
 
 /// The texts that a loop gives the name at `at` one by one: `for (const key of ["page", "size"])`,

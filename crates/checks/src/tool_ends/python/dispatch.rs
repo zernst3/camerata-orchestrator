@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::acts;
 use super::beside;
+use super::by_names;
 use super::described::{Given, Own, Tables};
 use super::dicts::{code_of, dict, function, made_texts, may_be_function, members};
 use super::flow::{operator, Flow};
@@ -66,6 +67,8 @@ pub(super) fn read<'s>(
     damaged: &HashSet<FileId>,
     ends: &mut ToolEnds,
 ) {
+    let names: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
+    by_names::hand(program, roles, &names);
     let flow = Flow::new(program, roles);
     let mut own_calls: HashMap<&str, Option<At>> = HashMap::new();
     for one in own {

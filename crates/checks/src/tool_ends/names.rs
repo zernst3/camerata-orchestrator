@@ -121,6 +121,19 @@ impl Decides {
     }
 }
 
+/// Names of tools that must be asked for before a text counts as the name of one.
+const ENOUGH: usize = 2;
+
+/// Whether a value that is held against these texts is the name of a described tool: at least half
+/// of them are such names.
+pub(super) fn are_tools(texts: &BTreeSet<String>, described: &BTreeSet<&str>) -> bool {
+    let known = texts
+        .iter()
+        .filter(|text| described.contains(text.as_str()));
+    let known = known.count();
+    known >= ENOUGH && known * 2 >= texts.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

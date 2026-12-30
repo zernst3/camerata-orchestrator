@@ -9,7 +9,7 @@ use super::fits::Fits;
 use super::flow::Flow;
 use super::insists::insists_on_key;
 use super::keys::{named_elsewhere, of_a_loop, Named};
-use super::missing::instead_of;
+use super::missing::{instead_of, leaves};
 use super::needs::need;
 use super::objects::{constant, members, object};
 use super::refused::Refused;
@@ -20,6 +20,7 @@ use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::{At, FileId, Program};
 use crate::client_server::Place;
 use crate::tool_ends::added::By;
+use crate::tool_ends::arms::are_apart;
 use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
@@ -77,6 +78,12 @@ struct Found<'n> {
     below: HashSet<At>,
     /// Whether code that runs for this tool and not for every one uses the arguments.
     uses_arguments: bool,
+    /// The calls that lead to the code of the tool, by the function they stand in.
+    ways: HashMap<At, Vec<At>>,
+    /// Functions that only run where none of these calls does, see [`are_apart`].
+    aside: HashSet<At>,
+    /// What was not understood there.
+    other_way: Option<Unsure>,
 }
 
 impl Found<'_> {
@@ -108,6 +115,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
             spoken: Spoken::default(),
             below: HashSet::new(),
             uses_arguments: false,
+            ways: HashMap::new(),
+            aside: HashSet::new(),
+            other_way: None,
             start,
         };
         for owner in found.start.runs.clone() {
@@ -133,7 +143,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 fields.all(|key| found.reads.contains_key(key) || one.takes.contains(key))
             })
         };
-        let lost = self.uses.iter().find(|one| {
+        let hiding = self.uses.iter().filter(|one| {
             one.hides_fields
                 && !is_explained(one)
                 && found.seen.has(one.owner)
@@ -141,6 +151,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 && !(is_own && one.spares_own)
                 && !(by_library && one.of_call)
         });
+        let hiding: Vec<&Use> = hiding.collect();
+        let (aside, lost): (Vec<&Use>, Vec<&Use>) = hiding
+            .into_iter()
+            .partition(|one| self.is_aside(one.owner, one.at, &found));
+        let unsure = |one: &Use| Unsure {
+            place: Place::of(self.program(), one.at),
+            reason: one.reason.clone(),
+        };
         // The columns of a table and the keys of a type are where these fields go.
         let of_tool = |one: &&Use| found.seen.has(one.owner) && one.names.has(name);
         let taken = self.uses.iter().filter(of_tool).flat_map(|one| {
@@ -157,12 +175,13 @@ impl<'s> Runner<'_, '_, '_, 's> {
             name: name.to_string(),
             reads: found.reads,
             uses: found.uses,
-            lost: found.start.lost.or_else(|| {
-                lost.map(|one| Unsure {
-                    place: Place::of(self.program(), one.at),
-                    reason: one.reason.clone(),
-                })
-            }),
+            other_way: found
+                .other_way
+                .or_else(|| aside.first().map(|one| unsure(one))),
+            lost: found
+                .start
+                .lost
+                .or_else(|| lost.first().map(|one| unsure(one))),
             place: found.start.place,
         };
         // It goes on into code that asks for other names and does nothing for this one.
@@ -183,10 +202,29 @@ impl<'s> Runner<'_, '_, '_, 's> {
     }
 
     fn lose(&self, found: &mut Found<'_>, at: At, reason: &str) {
-        found.start.lost.get_or_insert_with(|| Unsure {
+        let is_aside = self.is_aside(self.flow.owner(at), at, found) || found.aside.contains(&at);
+        let lost = match is_aside {
+            true => &mut found.other_way,
+            false => &mut found.start.lost,
+        };
+        lost.get_or_insert_with(|| Unsure {
             place: Place::of(self.program(), at),
             reason: reason.to_string(),
         });
+    }
+
+    /// Whether the code at `at` in the function `owner` only runs where the code of the tool does
+    /// not.
+    fn is_aside(&self, owner: At, at: At, found: &Found<'_>) -> bool {
+        let mut ways = found.ways.get(&owner).into_iter().flatten();
+        found.aside.contains(&owner) || ways.any(|way| self.are_apart(at, *way))
+    }
+
+    fn are_apart(&self, at: At, way: At) -> bool {
+        self.program().module(at.file).is_some_and(|module| {
+            let leaves = |then| leaves(module, then);
+            at.file == way.file && are_apart(&module.tree, at.node, way.node, leaves)
+        })
     }
 
     /// The code that picks the tool, and the code that calls it.
@@ -199,16 +237,17 @@ impl<'s> Runner<'_, '_, '_, 's> {
             self.lose(found, owner, TOO_DEEP);
             return;
         };
-        for call in self.flow.roles.callers_of(owner) {
-            let gives = self.gives(*call) || self.flow.is_inner(owner);
-            if gives && self.flow.names(*call).has(found.start.name) {
-                self.up(self.flow.owner(*call), left, found);
-            }
+        let callers = self.flow.roles.callers_of(owner).iter().copied();
+        let callers = callers.filter(|call| self.gives(*call) || self.flow.is_inner(owner));
+        let mut calls: Vec<At> = callers.collect();
+        calls.extend(self.flow.roles.goes_through(owner));
+        calls.retain(|call| self.flow.names(*call).has(found.start.name));
+        for call in &calls {
+            let ways = found.ways.entry(self.flow.owner(*call)).or_default();
+            ways.push(*call);
         }
-        for call in self.flow.roles.goes_through(owner) {
-            if self.flow.names(call).has(found.start.name) {
-                self.up(self.flow.owner(call), left, found);
-            }
+        for call in calls {
+            self.up(self.flow.owner(call), left, found);
         }
     }
 
@@ -229,6 +268,16 @@ impl<'s> Runner<'_, '_, '_, 's> {
         })
     }
 
+    /// Note whether `function` only runs aside. One that runs both ways does not.
+    fn goes_into(&self, function: At, is_aside: bool, found: &mut Found<'_>) {
+        if is_aside && !found.seen.has(function) {
+            found.aside.insert(function);
+        } else if !is_aside && found.aside.contains(&function) {
+            // What it runs in turn is not known any more.
+            found.aside.clear();
+        }
+    }
+
     /// What a function reads, and the functions it gives the tool call to.
     fn down(&self, owner: At, left: usize, found: &mut Found<'_>) {
         if !found.seen.enter(owner) {
@@ -247,7 +296,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
             if !names.has(found.start.name) {
                 continue;
             }
-            let is_for_it = names.listed().is_some();
+            let is_aside = self.is_aside(owner, *at, found);
+            let is_for_it = names.listed().is_some() && !is_aside;
             if !self.is_given(module, *at, found) {
                 continue;
             }
@@ -265,6 +315,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let function = function.or(each);
             if let Some(function) = function {
                 found.below.insert(function);
+                self.goes_into(function, is_aside, found);
                 match left.checked_sub(1) {
                     Some(left) => {
                         // One inside this function sees all that this one sees.

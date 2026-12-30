@@ -35,6 +35,7 @@ mod about;
 mod aside;
 mod asked;
 mod beside;
+mod by_names;
 mod changed;
 mod class_tool;
 mod described;

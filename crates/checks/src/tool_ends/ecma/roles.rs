@@ -449,7 +449,7 @@ impl<'p, 's> Roles<'p, 's> {
             first.and_then(|first| self.of(first))?;
         }
         let returns = self.program.returns(function);
-        returns.into_iter().find_map(|r| self.of(r))
+        returned(returns.into_iter().filter_map(|r| self.of(r)))
     }
 
     /// Whether the code in `node` compares the `type` of `name`, or of anything when no name is
@@ -942,6 +942,20 @@ impl<'p, 's> Roles<'p, 's> {
                 last.is_some_and(is_call_class)
             })
     }
+}
+
+/// What a function gives back that gives back one of these. The text of the arguments beside them
+/// parsed is one that was parsed before.
+fn returned<'s>(roles: impl Iterator<Item = Role<'s>>) -> Option<Role<'s>> {
+    roles.reduce(|one, other| match (one, other) {
+        (Role::Raw, Role::Args(added)) | (Role::Args(added), Role::Raw) => Role::Args(added),
+        // What one way sets may be there.
+        (Role::Args(added), Role::Args(more)) => Role::Args(Added::of_values(&[
+            (Before::Maybe, added),
+            (Before::Maybe, more),
+        ])),
+        (one, _) => one,
+    })
 }
 
 /// Whether the type of a parameter says it is an object and no text.

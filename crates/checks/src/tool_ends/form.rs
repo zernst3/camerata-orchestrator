@@ -316,6 +316,9 @@ pub struct Run {
     /// The first use of the arguments that was not understood: the code may read other fields, or
     /// get them from elsewhere.
     pub lost: Option<Unsure>,
+    /// The same in an arm that never runs together with the code found here:
+    /// `tool.uri ? remote(args) : local(args)`. It may read a field that is not read here.
+    pub other_way: Option<Unsure>,
     pub place: Place,
 }
 

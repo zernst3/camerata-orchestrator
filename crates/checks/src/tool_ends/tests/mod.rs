@@ -27,6 +27,7 @@ mod many;
 mod order;
 mod own_ecma;
 mod passed;
+mod picked_by_name;
 mod protocol;
 mod refused_by_hand;
 mod renamed;

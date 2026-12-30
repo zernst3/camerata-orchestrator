@@ -68,19 +68,51 @@ pub(super) fn named_by_callers(
     let Value::Param { function, index } = program.value(here(key)) else {
         return None;
     };
+    let all = given_by_callers(program, function, index, MAX_CALLS)?;
+    let all = all.into_iter().map(|(key, by)| (key, by, need)).collect();
+    Some(all).filter(|all: &Vec<_>| !all.is_empty())
+}
+
+/// Functions that hand the name on: `maybe(args, "page")` calls `text(args, key)`.
+const MAX_CALLS: usize = 3;
+
+/// The texts that callers give parameter `index` of `function`, each with the call that writes it.
+/// `None`: one of them is not shown.
+fn given_by_callers(
+    program: &PythonProgram<'_>,
+    function: At,
+    index: usize,
+    left: usize,
+) -> Option<Vec<(String, At)>> {
+    let left = left.checked_sub(1)?;
     let default = program.parameters(function).get(index)?.default;
-    let default = default.and_then(|node| program.text(At { node, ..function }));
-    let callers = program.callers(function).iter().map(|call| {
+    let default = default.map(|node| At { node, ..function });
+    let mut found = Vec::new();
+    for call in program.callers(function) {
         let given = given(program, *call, function).into_iter();
-        let key = match given.into_iter().find(|(i, _)| *i == index) {
-            Some((_, at)) => program.text(at),
-            None => default.clone(),
+        let mut given = given.filter(|(i, _)| *i == index);
+        let at = given.next().map(|(_, at)| at).or(default)?;
+        if let Some(key) = program.text(at) {
+            found.push((key, *call));
+            continue;
+        }
+        if let Some(keys) = of_a_loop(program, at) {
+            found.extend(keys.into_iter().map(|key| (key, *call)));
+            continue;
+        }
+        let Value::Param {
+            function: around,
+            index: outer,
+        } = program.value(at)
+        else {
+            return None;
         };
-        Some((key?, *call, need))
-    });
-    callers
-        .collect::<Option<Vec<_>>>()
-        .filter(|all| !all.is_empty())
+        // A function that calls itself says nothing new.
+        if (around, outer) != (function, index) {
+            found.extend(given_by_callers(program, around, outer, left)?);
+        }
+    }
+    Some(found)
 }
 
 /// The texts that a loop gives the name at `at` one by one: `for key in ("page", "size")`.
