@@ -128,21 +128,36 @@ fn judge(call: &Call, apps: &[App], files_whole: bool) -> Outcome {
             &address.segments[own.len()..]
         }
     };
-    judge_inner(call, app, address, inner, files_whole)
+    judge_inner(call, app, address, (inner, Cut::Whole), files_whole)
 }
 
 /// The app may be given any prefix, or none, so the route may have any end of the address. An address
 /// that is wrong for each of them is wrong whatever the prefix is.
 fn whatever_the_prefix(call: &Call, app: &App, address: &Address, files_whole: bool) -> Outcome {
     let mut found = Vec::new();
-    for left_out in 0..=address.segments.len() {
+    let mut open = None;
+    // Only an address of one word may be the prefix alone, and ask for the first page.
+    let is_one = address.segments.len() <= 1;
+    let last = address.segments.len() - usize::from(!is_one);
+    for left_out in 0..=last {
         let inner = &address.segments[left_out..];
-        match judge_inner(call, app, address, inner, files_whole) {
+        let at = match left_out {
+            0 => Cut::Whole,
+            _ => Cut::Short,
+        };
+        match judge_inner(call, app, address, (inner, at), files_whole) {
+            Outcome::Differ(Kind::Method { .. }, _) if inner.is_empty() => {}
             Outcome::Differ(kind @ (Kind::NoRoute | Kind::Method { .. } | Kind::OnlyPage), at) => {
                 found.push((kind, at));
             }
+            // Something else than the prefix hides the end of the call as well.
+            Outcome::Not(why, at) if left_out == 0 => open = Some(Outcome::Not(why, at)),
+            Outcome::Not(..) if open.is_some() => {}
             _ => return Outcome::Not(Why::PrefixNotShown, None),
         }
+    }
+    if let Some(open) = open {
+        return open;
     }
     // The route that has the address tells more than that one is missing.
     let is_method = |(kind, _): &(Kind, _)| matches!(kind, Kind::Method { .. });
@@ -151,12 +166,27 @@ fn whatever_the_prefix(call: &Call, app: &App, address: &Address, files_whole: b
     Outcome::Differ(kind, at)
 }
 
+/// Whether the start of an address was taken off for a prefix that is only thought of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    Whole,
+    Short,
+}
+
+/// Whether the route may be meant by what is left of an address. One that takes any word, as the
+/// page of an article does, fits the end of every address.
+fn is_meant(route: &Route, cut: Cut) -> bool {
+    let parts = &route.pattern.0;
+    let has_text = parts.iter().any(|part| matches!(part, Part::Text(_)));
+    cut == Cut::Whole || parts.is_empty() || has_text || route.pattern.is_catch_all()
+}
+
 /// Hold the call against the app. `inner` is the address without the prefix of the app.
 fn judge_inner(
     call: &Call,
     app: &App,
     address: &Address,
-    inner: &[String],
+    (inner, cut): (&[String], Cut),
     files_whole: bool,
 ) -> Outcome {
     let doubt = match rules(app, inner) {
@@ -177,7 +207,7 @@ fn judge_inner(
     let (whole, rest): (Vec<&Route>, Vec<&Route>) = app
         .routes
         .iter()
-        .filter(|r| fits(app, r, inner))
+        .filter(|r| fits(app, r, inner) && is_meant(r, cut))
         .partition(|r| !r.pattern.is_catch_all());
     if whole.is_empty() {
         return if let Some(route) = rest.first() {

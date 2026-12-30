@@ -11,7 +11,6 @@ fn a_part_that_is_not_read_hides_a_missing_route() {
     let unread = "a part of the server that may answer the address is not read";
     let rule = "a rule may send the address somewhere else";
     let server = "the app holds another server that is not read";
-    let prefix = "the code doesn't show what every address starts with";
     let page_extensions = "export default { pageExtensions: ['api.ts'] };";
     for (file, why) in [
         (
@@ -23,7 +22,7 @@ fn a_part_that_is_not_read_hides_a_missing_route() {
                 "next.config.mjs",
                 "import w from 'other-plugin'; export default w({});",
             ),
-            prefix,
+            rule,
         ),
         (("next.config.mjs", page_extensions), unread),
         (
