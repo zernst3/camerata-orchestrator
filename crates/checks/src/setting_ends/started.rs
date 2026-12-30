@@ -2,11 +2,12 @@
 //! or the manifest of a host. [`super::programs`] says whether a setting is there for every program.
 //! This only asks whether anybody reads the name, and for that one place is enough.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::deployment::{compose, docker, fly, Named, Service};
 use super::example_file::at;
 use super::form::{Ends, Kind, Near, Set, SettingName};
+use super::images::{lies_in, Images};
 use super::names::near;
 use super::parts::plain;
 use super::programs::{is_compose, is_dockerfile, is_host, is_published, joined, plain_image};
@@ -68,6 +69,8 @@ struct Block<'f> {
     folder: String,
     names: Vec<Named<'f>>,
     runs: Runs,
+    /// The files and folders whose code the program has.
+    has: Vec<String>,
 }
 
 /// What the files show about the program that gets some names.
@@ -96,16 +99,51 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
         .filter(|s| s.context.is_some())
         .filter_map(|s| s.image.map(plain_image))
         .collect();
+    let images = Images::read(repo.files, &composed);
+    // A program that has none of the code that reads settings is another one.
+    let reading: BTreeSet<&str> = ends.reads.iter().map(|r| r.place.file.as_str()).collect();
+    let reads_there = |has: &Vec<String>| {
+        let is_in = |file: &&str| has.iter().any(|part| lies_in(file, part));
+        reading.is_empty() || reading.iter().any(is_in)
+    };
+    // The code that a service surely has.
+    let has = |folder: &str, service: &Service<'_>| -> Option<Vec<String>> {
+        let has = match (service.context, service.image) {
+            (Some(_), _) => images.of_service(folder, service),
+            (None, Some(image))
+                if is_of(&projects, image) || built.contains(plain_image(image)) =>
+            {
+                Some(vec![String::new()])
+            }
+            _ => None,
+        };
+        has.filter(&reads_there)
+    };
     // `compose.gpu.yml` changes a service that stands in the file beside it.
-    let of_app: BTreeSet<(&str, &str)> = composed
+    let of_app: BTreeMap<(&str, &str), Vec<String>> = composed
         .iter()
         .flat_map(|(path, all)| all.iter().map(|s| (directory_of(path), s)))
-        .filter(|(_, s)| s.context.is_some() || s.image.is_some_and(|i| is_of(&projects, i)))
-        .map(|(folder, s)| (folder, s.name))
+        .filter_map(|(folder, s)| Some(((folder, s.name), has(folder, s)?)))
         .collect();
     for (path, services) in &composed {
-        let builds = services.iter().any(|s| s.context.is_some());
+        let of_path = |s: &Service<'_>| {
+            let folder = directory_of(path);
+            let beside = || of_app.get(&(folder, s.name)).filter(|_| s.image.is_none());
+            has(folder, s).or_else(|| beside().cloned())
+        };
+        // A part that several services share is for the app when all of them are.
+        let users: Vec<&Service<'_>> = services.iter().filter(|s| s.takes_shared).collect();
+        let is_app_alone = users.iter().all(|s| of_path(s).is_some());
+        let of_users: Vec<String> = match users.is_empty() {
+            true => services.iter().filter_map(of_path).flatten().collect(),
+            false => users.iter().filter_map(|s| of_path(s)).flatten().collect(),
+        };
         for service in services {
+            let of_app = match service.is_shared {
+                true => Some(of_users.clone()).filter(|all| !all.is_empty()),
+                false => of_path(service),
+            };
+            let of_app = of_app.filter(|_| is_app_alone || !(service.is_shared || service.lends));
             let image = service.image.map(plain_image);
             let is_of_others = service.context.is_none() && image.is_some_and(is_published);
             let folder = directory_of(path);
@@ -115,6 +153,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 folder: folder.to_string(),
                 names: service.args.clone(),
                 runs: Runs::Others,
+                has: Vec::new(),
             });
             blocks.push(Block {
                 path,
@@ -125,20 +164,19 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 names: service.given.clone(),
                 runs: if is_of_others {
                     Runs::Others
-                } else if service.context.is_some()
-                    || image.is_some_and(|i| built.contains(i) || is_of(&projects, i))
-                    || (image.is_none() && of_app.contains(&(folder, service.name)))
-                    || (service.is_shared && builds)
-                {
+                } else if of_app.is_some() {
                     Runs::TheApp
                 } else {
                     Runs::Something
                 },
+                has: of_app.unwrap_or_default(),
             });
         }
     }
     for (path, text) in own() {
         let file = path.rsplit('/').next().unwrap_or(path);
+        let folder = directory_of(path);
+        let mut parts = vec![folder.to_string()];
         let (names, is_own) = if is_dockerfile(path) {
             let docker = docker(text);
             blocks.push(Block {
@@ -146,8 +184,12 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 folder: directory_of(path).to_string(),
                 names: docker.of_others,
                 runs: Runs::Others,
+                has: Vec::new(),
             });
-            (docker.named, !is_published(docker.image))
+            let has = images.of_file(path).filter(&reads_there);
+            let is_own = has.is_some();
+            parts = has.unwrap_or_default();
+            (docker.named, is_own)
         } else if file == "fly.toml" {
             (fly(text).names, true)
         } else if matches!(file, "app.json" | "vercel.json") {
@@ -169,6 +211,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 true => Runs::TheApp,
                 false => Runs::Something,
             },
+            has: parts,
         });
     }
     let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
@@ -176,7 +219,13 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
     for block in blocks {
         let is_for_others = |name: &str| {
             // `NODE_NV` beside `NODE_ENV` in the code is a name of the app, or was meant to be.
-            is_of_the_system(name) && !read.iter().any(|r| near(r, name) == Some(Near::Slip))
+            let first = |name: &str| name.split('_').next().map(str::to_string);
+            let is_like = |r: &&&str| match near(r, name) {
+                Some(Near::Slip) => true,
+                Some(near) => near <= Near::Similar && first(r) == first(name),
+                None => false,
+            };
+            is_of_the_system(name) && !read.iter().any(|r| is_like(&r))
         };
         let given: BTreeSet<&str> = block.names.iter().map(|(name, _)| *name).collect();
         // A program that gets two settings of the app is the app.
@@ -204,7 +253,8 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             let place = at(block.path, line + 1);
             ends.handed.insert((place.file.clone(), place.line));
             if block.runs == Runs::TheApp {
-                ends.own_starts.insert((place.file.clone(), place.line));
+                let line = (place.file.clone(), place.line);
+                ends.own_starts.insert(line, block.has.clone());
             }
             let is_right = |other: &&&str| read.contains(**other) && near(other, name).is_some();
             let kind = match given.iter().find(is_right) {

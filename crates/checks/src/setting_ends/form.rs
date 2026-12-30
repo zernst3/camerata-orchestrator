@@ -137,8 +137,9 @@ pub struct Ends {
     pub handed: BTreeSet<(String, u32)>,
     /// Files that start a program, each with the top folders of the code that reads what they give.
     pub starts: BTreeSet<(String, String)>,
-    /// Lines that give a setting to a program that is surely built from the repository.
-    pub own_starts: BTreeSet<(String, u32)>,
+    /// Lines that give a setting to a program that is surely built from the repository, each with the
+    /// files and folders whose code the program has.
+    pub own_starts: BTreeMap<(String, u32), Vec<String>>,
     /// Names that stand as a word in any code or any other file that may use them.
     pub used: BTreeSet<SettingName>,
     /// Names that only test code uses.

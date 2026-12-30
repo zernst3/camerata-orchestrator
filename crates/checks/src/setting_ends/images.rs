@@ -1,0 +1,164 @@
+//! Which code of the repository an image has. `build: ./broker` with a `Dockerfile` that begins with
+//! `FROM rabbitmq` is built here, and still it is no program of the app.
+
+use std::collections::BTreeMap;
+
+use super::deployment::{docker, Service};
+use super::programs::{is_dockerfile, is_published, joined, plain_image};
+use crate::extract::resolver::directory_of;
+
+/// Who publishes images with a language, a system or a tool that builds, and no program.
+const MAKERS: [&str; 20] = [
+    "amazon/",
+    "bitnami/node",
+    "bitnami/python",
+    "cgr.dev/chainguard/",
+    "condaforge/",
+    "continuumio/",
+    "denoland/",
+    "gcr.io/distroless/",
+    "ghcr.io/astral-sh/",
+    "ghcr.io/prefix-dev/",
+    "mambaorg/",
+    "mcr.microsoft.com/",
+    "nikolaik/",
+    "nvidia/",
+    "oven/",
+    "public.ecr.aws/docker/library/",
+    "public.ecr.aws/lambda/",
+    "pytorch/",
+    "redhat/",
+    "registry.access.redhat.com/",
+];
+
+/// Images that only make sense with a program of one's own.
+const LANGUAGES: [&str; 14] = [
+    "bun",
+    "deno",
+    "dotnet",
+    "eclipse-temurin",
+    "elixir",
+    "erlang",
+    "golang",
+    "node",
+    "openjdk",
+    "php",
+    "pypy",
+    "python",
+    "ruby",
+    "rust",
+];
+
+/// What a `Dockerfile` says about its image.
+struct Image<'f> {
+    /// Something else than a language may be in it.
+    has_more: bool,
+    copies: Vec<&'f str>,
+    /// The folders that compose files build it from.
+    contexts: Vec<String>,
+}
+
+pub(super) struct Images<'f>(BTreeMap<&'f str, Image<'f>>);
+
+impl<'f> Images<'f> {
+    pub(super) fn read(
+        files: &'f [(String, String)],
+        composed: &[(&str, Vec<Service<'_>>)],
+    ) -> Self {
+        let all = files.iter().filter(|(path, _)| is_dockerfile(path));
+        let mut found: BTreeMap<&str, Image<'_>> = all
+            .map(|(path, text)| {
+                let docker = docker(text);
+                let mut copies = docker.copies;
+                // Nothing is copied, so the code comes in some other way.
+                let name = plain_image(docker.image).rsplit('/').next();
+                if copies.is_empty() && name.is_some_and(|name| LANGUAGES.contains(&name)) {
+                    copies.push(".");
+                }
+                let image = Image {
+                    has_more: !is_plain(docker.image),
+                    copies,
+                    contexts: Vec::new(),
+                };
+                (path.as_str(), image)
+            })
+            .collect();
+        for (path, services) in composed {
+            for service in services {
+                if let Some((context, file)) = build(directory_of(path), service) {
+                    if let Some(image) = found.get_mut(file.as_str()) {
+                        image.contexts.push(context);
+                    }
+                }
+            }
+        }
+        Images(found)
+    }
+
+    /// The files and folders that a service has the code of. `None` when that isn't sure.
+    pub(super) fn of_service(&self, folder: &str, service: &Service<'_>) -> Option<Vec<String>> {
+        let (context, file) = build(folder, service)?;
+        let Some(image) = self.0.get(file.as_str()) else {
+            // The file isn't here, and the folder says what may be in the image.
+            return Some(vec![context]);
+        };
+        if image.has_more {
+            return None;
+        }
+        let seen = service.mounts.iter().filter_map(|m| joined(folder, m));
+        Some(sources(&context, &image.copies).chain(seen).collect())
+    }
+
+    /// The same for the image of a `Dockerfile`.
+    pub(super) fn of_file(&self, path: &str) -> Option<Vec<String>> {
+        let image = self.0.get(path).filter(|image| !image.has_more)?;
+        let folder = directory_of(path);
+        if !image.contexts.is_empty() {
+            let all = image.contexts.iter();
+            return Some(all.flat_map(|c| sources(c, &image.copies)).collect());
+        }
+        // Nothing shows the folder that it is built from: its own, or the whole repository. A name
+        // that is copied says enough for both, and `.` only for its own.
+        let named = image.copies.iter().copied().filter(|c| !is_all(c));
+        let named: Vec<&str> = named.collect();
+        let own = sources(folder, &image.copies);
+        Some(own.chain(sources("", &named)).collect())
+    }
+}
+
+fn build(folder: &str, service: &Service<'_>) -> Option<(String, String)> {
+    let context = joined(folder, service.context?)?;
+    let file = joined(&context, service.dockerfile.unwrap_or("Dockerfile"))?;
+    Some((context, file))
+}
+
+fn is_all(copied: &str) -> bool {
+    matches!(copied, "." | "./" | "/" | "*") || copied.starts_with('$')
+}
+
+/// The sources of a copy as paths of the repository. `src/*.py` says its folder.
+fn sources<'a>(context: &'a str, copies: &'a [&str]) -> impl Iterator<Item = String> + 'a {
+    copies.iter().filter_map(move |copied| {
+        let plain = match copied.find(['*', '?', '$']) {
+            _ if is_all(copied) => "",
+            Some(at) => copied[..at]
+                .rsplit_once('/')
+                .map_or("", |(folder, _)| folder),
+            None => copied,
+        };
+        joined(context, plain.trim_start_matches('/'))
+    })
+}
+
+/// Whether an image has nothing but a language, a system or a tool that builds.
+fn is_plain(image: &str) -> bool {
+    let name = plain_image(image);
+    let is_known = !name.contains('/') || MAKERS.iter().any(|maker| name.starts_with(maker));
+    is_known && !name.contains('$') && !is_published(image)
+}
+
+/// Whether a file is `part`, or lies in it.
+pub(super) fn lies_in(file: &str, part: &str) -> bool {
+    let rest = file.strip_prefix(part);
+    part.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}

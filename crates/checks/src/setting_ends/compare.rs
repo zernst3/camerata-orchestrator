@@ -10,6 +10,7 @@ use super::form::{
     Comparison, Ends, Kind, MayRead, Missing, Near, Need, NotCompared, NotRead, OtherName, Read,
     Set, SettingName, Why,
 };
+use super::images::lies_in;
 use super::mentions::is_for_a_try;
 use super::names::{is_other_order, is_plural, near};
 use super::started::{is_of_a_tool, top};
@@ -467,6 +468,7 @@ impl<'e> Look<'e> {
         let is_doubtful = is_for_a_tool
             || is_of_another
             || is_far_on_a_page(near, name, set)
+            || (near >= Near::Similar && starts_the_app(set) && is_of_a_tool(set.name.as_str()))
             || self.has_foreign_start(name, set);
         let doubt = if !is_only || is_doubtful || is_section(name, set) {
             Some(Why::SimilarName)
@@ -566,11 +568,20 @@ impl<'e> Look<'e> {
             let at = (place.file.clone(), top(&r.place.file).to_string());
             self.ends.starts.contains(&at)
         };
-        let is_own = self
-            .ends
-            .own_starts
-            .contains(&(place.file.clone(), place.line));
-        (is_own && has_same_start(name, &set.name)) || reads.iter().any(is_started)
+        match self.is_own_start(place, reads) {
+            Some(false) => false,
+            Some(true) if has_same_start(name, &set.name) => true,
+            _ => reads.iter().any(is_started),
+        }
+    }
+
+    /// Whether the program that a line gives a setting to has the code that reads it. `None` when it
+    /// isn't sure that the program is built here.
+    fn is_own_start(&self, place: &Place, reads: &[&Read]) -> Option<bool> {
+        let place = (place.file.clone(), place.line);
+        let parts = self.ends.own_starts.get(&place)?;
+        let has = |r: &&Read| parts.iter().any(|part| lies_in(&r.place.file, part));
+        Some(reads.iter().any(has))
     }
 
     /// Whether the example has `name` right and `set`, on a page or where the app is started, is
@@ -579,10 +590,7 @@ impl<'e> Look<'e> {
     fn is_proof(&self, near: Near, name: &SettingName, set: &Set, reads: &[&Read]) -> bool {
         let (one, other) = (name.as_str(), set.name.as_str());
         let is_for_the_app = match set.kind {
-            Kind::Started | Kind::StartedToo => {
-                let place = (set.place.file.clone(), set.place.line);
-                self.ends.own_starts.contains(&place)
-            }
+            Kind::Started | Kind::StartedToo => self.is_own_start(&set.place, reads) == Some(true),
             Kind::Page => self.of_the_app.contains(set.place.file.as_str()),
             _ => false,
         };
@@ -593,7 +601,9 @@ impl<'e> Look<'e> {
                 && s.name != set.name
                 && has_same_start(&s.name, &set.name)
         });
-        let is_alike = is_alike && !is_far_on_a_page(near, name, set);
+        let is_alike = is_alike
+            && !is_far_on_a_page(near, name, set)
+            && !(starts_the_app(set) && is_of_a_tool(other));
         let is_one_more = is_alike && !is_plural(one, other) && family.next().is_none();
         let is_beside = reads.iter().all(|r| is_beside(&r.place));
         is_for_the_app

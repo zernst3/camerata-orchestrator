@@ -15,6 +15,7 @@ mod probes;
 mod python;
 mod review;
 mod second_review;
+mod seventh_look;
 mod silent;
 mod sixth_look;
 mod slips;

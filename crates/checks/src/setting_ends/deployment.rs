@@ -32,6 +32,10 @@ pub(super) struct Service<'t> {
     pub(super) args: Vec<Named<'t>>,
     /// No service: a part under `x-..` that services take over.
     pub(super) is_shared: bool,
+    /// It takes over a part of the file: `environment: *env`.
+    pub(super) takes_shared: bool,
+    /// It gives a part of itself to others: `environment: &env`.
+    pub(super) lends: bool,
     /// It gets a whole file of settings.
     pub(super) takes_file: bool,
 }
@@ -54,6 +58,14 @@ pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
         // A list may stand as deep as its key.
         around.retain(|(d, _)| *d < depth || (entry.is_some() && *d == depth));
         let keys: Vec<&str> = around.iter().map(|(_, key)| *key).collect();
+        if let (["services", _, ..], Some(service)) = (keys.as_slice(), services.last_mut()) {
+            let value = inner.trim_start_matches("- ");
+            let value = value
+                .split_once(": ")
+                .map_or(value, |(_, value)| value.trim());
+            service.takes_shared |= value.starts_with('*') || value.starts_with("[*");
+            service.lends |= value.starts_with('&');
+        }
         if let Some(entry) = entry {
             let entry = entry.split(" #").next().unwrap_or(entry).trim();
             let entry = entry.trim_matches(['"', '\'']);
@@ -166,8 +178,27 @@ pub(super) fn fly(text: &str) -> Fly<'_> {
 struct Stage<'t> {
     name: &'t str,
     from: &'t str,
+    /// What it copies from the folder that it is built from.
+    copies: Vec<&'t str>,
     /// What `ENV` names, and whether it has a value there.
     names: Vec<(Named<'t>, bool)>,
+}
+
+/// The sources of a `COPY`. What comes from another stage or from the web is none.
+fn copied(rest: &str) -> Vec<&str> {
+    let words = rest.split(|c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']'));
+    let words: Vec<&str> = words
+        .map(|word| word.trim_matches(['"', '\'']))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.iter().any(|w| w.starts_with("--from")) {
+        return Vec::new();
+    }
+    let mut words: Vec<&str> = words.into_iter().filter(|w| !w.starts_with("--")).collect();
+    // The last one is the place in the image. When the line goes on, it stands further down.
+    words.pop();
+    words.retain(|w| !w.contains("://") && !w.starts_with("<<"));
+    words
 }
 
 fn stages(text: &str) -> Vec<Stage<'_>> {
@@ -177,6 +208,10 @@ fn stages(text: &str) -> Vec<Stage<'_>> {
         let line = line.trim();
         let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let is_env = goes_on || first.eq_ignore_ascii_case("ENV");
+        let is_copy = first.eq_ignore_ascii_case("COPY") || first.eq_ignore_ascii_case("ADD");
+        if let (true, false, Some(stage)) = (is_copy, goes_on, stages.last_mut()) {
+            stage.copies.extend(copied(rest));
+        }
         if !goes_on && first.eq_ignore_ascii_case("FROM") {
             let words: Vec<&str> = rest
                 .split_whitespace()
@@ -186,6 +221,7 @@ fn stages(text: &str) -> Vec<Stage<'_>> {
                 name: words.get(2).copied().unwrap_or_default(),
                 from: words.first().copied().unwrap_or_default(),
                 names: Vec::new(),
+                copies: Vec::new(),
             });
         } else if let (true, Some(stage)) = (is_env, stages.last_mut()) {
             let pairs = if goes_on { line } else { rest.trim() };
@@ -218,6 +254,8 @@ pub(super) struct Docker<'t> {
     pub(super) of_others: Vec<Named<'t>>,
     /// The image under the last stage.
     pub(super) image: &'t str,
+    /// What any stage copies from the folder that the image is built from.
+    pub(super) copies: Vec<&'t str>,
 }
 
 pub(super) fn docker(text: &str) -> Docker<'_> {
@@ -241,5 +279,9 @@ pub(super) fn docker(text: &str) -> Docker<'_> {
         named: named.iter().map(|n| n.0).collect(),
         of_others: others.iter().flat_map(all).map(|n| n.0).collect(),
         image,
+        copies: stages
+            .iter()
+            .flat_map(|s| s.copies.iter().copied())
+            .collect(),
     }
 }
