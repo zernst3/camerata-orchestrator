@@ -259,6 +259,7 @@ async fn an_import_that_is_only_a_type_brings_nothing_in() {
         let lines = format!("import {{ {name} }} from './env';\n{uses}\n");
         elsewhere(what, &lines, "src/env.ts", ASKS)
     };
+    let types = ["() => Env.Own", "(a: string) => Env.Own"].map(|own| format!("let a: {own};"));
     let two_steps = elsewhere(
         "two steps away",
         "import { log } from './log';\nlog();\n",
@@ -318,6 +319,22 @@ async fn an_import_that_is_only_a_type_brings_nothing_in() {
             "env",
             "export function a() {\n  const env = { a: 1 };\n  return env.a;\n}",
         ),
+        env(
+            "a caught error",
+            "env",
+            "export function a() {\n  try {\n    b();\n  } catch (env) {\n    log(env.a);\n  }\n}",
+        ),
+        env("what a function gives back with a part", "Env", &types[0]),
+        env(
+            "what a function with a parameter gives back",
+            "Env",
+            &types[1],
+        ),
+        env(
+            "a function that has the name",
+            "env",
+            "export const a = (env) => env.a;\nexport const b = 1;",
+        ),
         env("its type", "env", "let a: typeof env.a;"),
         elsewhere(
             "handed on from there",
@@ -365,6 +382,11 @@ async fn a_schema_that_does_not_stop_the_app_asks_nothing() {
         field("a text of no length", "z.string().min(0)"),
         field("or nothing", "z.string().min(9).or(z.literal(''))"),
         field("or nothing in a union", "z.union([z.string().min(9), z.literal('')])"),
+        env("the length of its neighbour", "export const env = z.object({ HOOK_SECRET: z.string(), OTHER: z.string().min(1) }).parse(process.env);\n"),
+        env("the length of its neighbour in settings", "export const env = createEnv({ server: { HOOK_SECRET: z.string(), OTHER: z.string().min(1) } });\n"),
+        env("one that only writes it down", "export const env = createEnv({\n  server: { HOOK_SECRET: z.string().min(9) },\n  onValidationError: (e) => console.warn(e),\n});\n"),
+        env("one that throws when it is there", "if (!!process.env.HOOK_SECRET) throw new Error('set');\n"),
+        env("one that throws when it is there, with a gap", "if (! !process.env.HOOK_SECRET) throw new Error('set');\n"),
         field("it may lack", "z.string().min(9).optional()"),
         env("one that doesn't look", "export const env = createEnv({\n  server: { HOOK_SECRET: z.string().min(9) },\n  skipValidation: true,\n});\n"),
         env("one that doesn't look on some days", "export const env = createEnv({\n  server: { HOOK_SECRET: z.string().min(9) },\n  skipValidation: !!process.env.SKIP,\n});\n"),

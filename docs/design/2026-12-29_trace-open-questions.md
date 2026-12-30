@@ -46,7 +46,7 @@ It runs after the joints and the comparisons and before the group review, so the
 
 Types of TypeScript, the head of a function and statements that say something about a table are no suppliers. That is read from the code. The name of a file, or a line that says it is generated, decides nothing.
 
-**Good answers that stay open.** `tests/good.rs` and `tests/good/` hold 106 right answers in the forms everyday code has. 98 settle. The other eight are listed there with the reason:
+**Good answers that stay open.** `tests/good.rs` and `tests/good/` hold 108 right answers in the forms everyday code has. 100 settle. The other eight are listed there with the reason:
 
 - a value inside a text of Python, Ruby or another language that puts values into texts;
 - a value that a helper of the repositories makes, such as `folderOf(id)`: the code doesn't go into the helper;
@@ -58,7 +58,7 @@ Types of TypeScript, the head of a function and statements that say something ab
 
 These stay open too, because code can't see that the check is on the way: a login or a check in front of all routes (middleware, a gateway, a decorator), a check whose name says nothing of what it does, a schema or a constant list in a form that isn't read, a check in the `else` of an `if` or inside `a ? b : c`, a `size > 5` and a column in SQLite, which takes any text unless the table is strict. So do a helper of Go that gives back an error (`func removeFile(path string) error`), a call of PHP (`$files->removeFile($main)`), a list of the app that a request picks from (`PATHS[req.body.kind]`), a typed dictionary of Python, a constant whose definition is in no repository of the project, a secret of one customer that comes from the database, a check on a host that is cut out of an address (`new URL(link).hostname`), a pattern with dots in a class beside slashes, and a setting of an own `env` object that no code shows.
 
-**Answers that must never settle** are in `tests/hidden/`, more than 800, one line for each: the forms that seven reviews found or described, and more that were made up afterwards to find what they had missed. All of them are made up, so they say nothing about how often a real answer is wrong. Each review still found new forms that the code alone believed: 14 of 73 in the fourth, 6 of 33 in the fifth, 1 of 24 in the sixth and 21 of 27, with three causes, in the seventh. Their causes are closed, together with the other forms of the same kind that were tried, and a new look may find more. The sixth review says that the step can be measured now, and that more made up forms would tell less than a first measured run.
+**Answers that must never settle** are in `tests/hidden/`, more than 800, one line for each: the forms that eight reviews found or described, and more that were made up afterwards to find what they had missed. All of them are made up, so they say nothing about how often a real answer is wrong. Each review still found new forms that the code alone believed: 14 of 73 in the fourth, 6 of 33 in the fifth, 1 of 24 in the sixth, 21 of 27 with three causes in the seventh and 5 of 29 in the eighth. Their causes are closed, together with the other forms of the same kind that were tried, and a new look may find more. The sixth review says that the step can be measured now, and that more made up forms would tell less than a first measured run.
 
 **What still gets through.** No check of code closes these. The second reader is there for them, and it is a model too:
 

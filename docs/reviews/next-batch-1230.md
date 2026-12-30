@@ -36,6 +36,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | A finding can depend on a check: the question, its answers and what each one means | Depends on a check 2b | `a3a7668f7` | Fourteen, see below |
 | The open points of the row conversations are closed | Chat per row, open points 2 | `530915247` | One: the list of the files that go with a project. It has seven stores now |
 | An import has to run and a schema has to stop the app | Trace open questions 8, the next round, still switched off | `cfe705753` | none |
+| A field of a schema ends where its neighbour begins | Trace open questions 9, the next round, still switched off | `d81ee7788` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,

@@ -171,6 +171,24 @@ pub(super) fn signatures() -> Vec<Good> {
             "export const env = createEnv({\n  server: { HOOK_SECRET: z.string().min(1) },\n  runtimeEnv: process.env,\n});\n",
         ),
         with(
+            with(
+                signed("a shared key beside one that may lack", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
+                "src/sign.ts",
+                "import './env';\nexport function checkSignature(req) {\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+            ),
+            "src/env.ts",
+            "export const env = z.object({ HOOK_SECRET: z.string().min(1), OTHER: z.string().optional() }).parse(process.env);\n",
+        ),
+        with(
+            with(
+                signed("a shared key with a short function", &["if (!checkSignature(req)) return;"], (2, "checkSignature(req)")),
+                "src/sign.ts",
+                "import { env } from './env';\nexport const name = () => env.NAME;\nexport function checkSignature(req) {\n  return req.headers.key === process.env.HOOK_SECRET;\n}\n",
+            ),
+            "src/env.ts",
+            "if (!process.env.HOOK_SECRET) throw new Error('not set');\nexport const env = { NAME: 'a' };\n",
+        ),
+        with(
             signed(
                 "a shared key that the start of the app asks for",
                 &["if (req.headers.key !== process.env.HOOK_SECRET) return;"],

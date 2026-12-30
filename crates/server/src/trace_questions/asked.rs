@@ -14,9 +14,7 @@ impl Judge<'_> {
     /// Whether a file that runs before the code of `reads` fails when a setting isn't there.
     pub(super) fn is_asked_at_the_start(&self, name: &str, reads: &Source) -> bool {
         let own = regex::escape(name);
-        let typed = format!(
-            r#"\b{own}\b["']?\s*:\s*(?:str\b|SecretStr|(?:z|v|yup|Joi)\.)[^\n]*(?:\n\s*\.[^\n]*)*"#
-        );
+        let typed = format!(r#"\b{own}\b["']?\s*:\s*(?:str\b|SecretStr|(?:z|v|yup|Joi)\.)"#);
         let alias = format!(r"(\w+)\s*(?::[^=\n]*)?=\s*[\w.]*\b{own}\b\s*(?:;|\n|$)");
         let (Ok(typed), Ok(alias)) = (Regex::new(&typed), Regex::new(&alias)) else {
             return false;
@@ -24,7 +22,7 @@ impl Judge<'_> {
         let asks = |path: &str, text: &str| {
             let source = Source::of(path, text);
             let mut fields = typed.find_iter(&source.code);
-            if fields.any(|field| is_stopped_by_a_schema(&source, field.start(), field.as_str())) {
+            if fields.any(|field| is_stopped_by_a_schema(&source, field.start())) {
                 return true;
             }
             // `const key = process.env.HOOK_KEY; if (!key) throw ...`
@@ -60,6 +58,22 @@ fn throws_at_the_top(source: &Source, one: &Condition) -> bool {
     is_at_the_top(source, one.range.start) && leaves(source, &one.then) == Some(true)
 }
 
+/// The field of a schema that begins at `at`, without its neighbours in the same line.
+fn field_at(source: &Source, at: usize) -> Range<usize> {
+    let mut depth = 0usize;
+    let end = source.bare[at..].find(|sign| {
+        match sign {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return true,
+            ')' | ']' | '}' => depth -= 1,
+            '\n' => return depth == 0 && source.by_indent,
+            _ => return depth == 0 && matches!(sign, ',' | ';'),
+        }
+        false
+    });
+    at..end.map_or(source.bare.len(), |end| at + end)
+}
+
 /// Whether a field of a schema has to be there and not empty. Joi and yup take a missing one, unless it
 /// is said to be required, and then an empty one is none.
 fn has_to_be_filled(field: &str) -> bool {
@@ -84,8 +98,8 @@ fn has_to_be_filled(field: &str) -> bool {
 }
 
 /// Whether the app stops when it is loaded and the field at `at` of a schema isn't filled.
-fn is_stopped_by_a_schema(source: &Source, at: usize, field: &str) -> bool {
-    if !has_to_be_filled(field) {
+fn is_stopped_by_a_schema(source: &Source, at: usize) -> bool {
+    if !has_to_be_filled(&source.code[field_at(source, at)]) {
         return false;
     }
     if source.by_indent {
@@ -103,6 +117,7 @@ fn is_stopped_by_a_schema(source: &Source, at: usize, field: &str) -> bool {
         "union(",
         "optional(z",
         "skipValidation",
+        "onValidationError",
     ];
     if LOOSE.iter().any(|word| text.contains(word)) {
         return false;
@@ -202,7 +217,9 @@ fn asks_for(source: &Source, one: &Condition, name: &str) -> bool {
     let own = regex::escape(name);
     // One that is there and empty equals an empty one too.
     let is_empty = format!(r#"\b{own}\b["'\]]*\s*(?:===?|is)\s*(?:""|'')"#);
-    let negated = format!(r#"(?:!|\bnot\s+)\s*(?:[\w.]+(?:\.|\[["']))?{own}(?:[^.\w\[(]|$)"#);
+    // `!!key` holds when it is there.
+    let negated =
+        format!(r#"(?:(?:^|[^!\s])\s*!|\bnot\s+)\s*(?:[\w.]+(?:\.|\[["']))?{own}(?:[^.\w\[(]|$)"#);
     let is_missing = format!(r#"\b{own}\b["'\]]*\s*(?:===?|is)\s*(?:undefined|null|None)"#);
     let is = |look: &str| Regex::new(look).is_ok_and(|look| look.is_match(asked));
     !one.is_turned
