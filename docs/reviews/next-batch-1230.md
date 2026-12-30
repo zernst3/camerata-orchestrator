@@ -154,7 +154,8 @@ secrets search ran at `f798bbd33`. Nothing in those two crates changed since.
 container. One asks that the repository doesn't lie under `/tmp`. Two of the deletion tests fail here because of the container's rights. Four stumble over a git variable
 (`GIT_CONFIG_COUNT`) that the container sets, and pass without it.
 
-**Still running:** the tests of the last join, "Depends on a check, open points". Clippy is clean with it.
+With the last join, "Depends on a check, open points" (`34881fb6a`): clippy is clean, and 1,900 tests of `camerata-api-types` and
+`camerata-ui-core`, 1,467 server tests around it, 79 tests of six server programs, all 2,564 UI tests without a browser and 7 click-throughs pass. None fails.
 
 **The repair in the check of one row** (`refuse_raised`): without it the new test fails.
 
@@ -163,17 +164,18 @@ so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 06:35 UTC.
+Looked at on December 30, 07:15 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
 | Undo after a lost answer | 1 was CHANGES |
+| Missing tests Supabase | 1 was CHANGES |
 | Usable settings | 1 was CHANGES |
 | Messages | 2 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
-Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`), and so is the next round (`1cf166856`).
+Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`), and so is the next round (`59199c861`).
 
 ## For the owner
 
