@@ -126,7 +126,15 @@ pub(super) fn gets_arguments(
                     .iter()
                     .any(|key| BESIDE.contains(key) && !fields.needed.contains_key(*key))
         }
-        _ => WHOLE.contains(&tree.text(name).trim_start_matches('_')),
+        _ => {
+            let name = tree.text(name).trim_start_matches('_');
+            // `rawInput` and `raw_args`.
+            let bare = name
+                .strip_prefix("raw")
+                .map(|name| name.trim_start_matches('_'));
+            let bare = bare.map(str::to_lowercase).unwrap_or_default();
+            WHOLE.contains(&name) || WHOLE.contains(&bare.as_str())
+        }
     };
     // Code that takes nothing, or says that it does not look at it: `(_, context) => ..`.
     let is_left_out = names.first().is_none_or(|name| tree.text(*name) == "_");

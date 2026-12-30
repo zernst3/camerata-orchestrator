@@ -29,6 +29,8 @@ pub(super) struct Flow<'a, 'p, 's> {
     only: RefCell<HashMap<At, Names>>,
     /// The functions inside others that see a tool call there.
     inner: RefCell<HashMap<At, bool>>,
+    /// The functions written as an argument that get a tool call from the code they are given to.
+    given: RefCell<HashMap<At, bool>>,
     kept: Kept,
     calls: Cell<usize>,
     /// Whether the question at hand went through more functions than are followed.
@@ -52,6 +54,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             tables: RefCell::default(),
             only: RefCell::default(),
             inner: RefCell::default(),
+            given: RefCell::default(),
             kept: Kept::default(),
             calls: Cell::new(0),
             is_cut: Cell::new(false),
@@ -65,6 +68,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         self.tables.borrow_mut().insert(function, all);
         self.kept.clear();
         self.inner.borrow_mut().clear();
+        self.given.borrow_mut().clear();
     }
 
     /// Say that the code of `function` gives its model no tool but this one.
@@ -73,6 +77,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         self.only.borrow_mut().insert(function, names);
         self.kept.clear();
         self.inner.borrow_mut().clear();
+        self.given.borrow_mut().clear();
     }
 
     /// The function a place belongs to, or the root of its file.
@@ -96,10 +101,33 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         }
         self.program
             .tree(function.file)
-            .is_some_and(|tree| is_inline(tree, function.node))
+            .is_some_and(|tree| is_inline(tree, function.node) && !self.is_given_a_call(function))
             || (self.program.function_of(function).is_some()
                 && self.program.class_of_method(function).is_none()
                 && self.roles.callers(function).is_empty())
+    }
+
+    /// Whether a function that is written as an argument gets a tool call from the code it is given
+    /// to, and sees none where it stands: `make_tool(lambda given: ..)`.
+    fn is_given_a_call(&self, function: At) -> bool {
+        if let Some(known) = self.given.borrow().get(&function) {
+            return *known;
+        }
+        let mut callers = self.roles.callers(function).iter();
+        let is_given = callers.any(|call| {
+            let arguments = self.program.arguments(*call);
+            let mut arguments = arguments.iter();
+            arguments.any(|a| {
+                self.roles
+                    .of(At {
+                        node: a.value,
+                        ..*call
+                    })
+                    .is_some()
+            })
+        }) && !self.is_inner(function);
+        self.given.borrow_mut().insert(function, is_given);
+        is_given
     }
 
     /// Whether a function stands inside another one and uses the tool call that it sees there,

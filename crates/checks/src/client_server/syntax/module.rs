@@ -4,6 +4,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use super::imported_types::covered;
 use super::tree::{NodeId, Syntax};
 use crate::client_server::limits::MAX_SCOPES;
 use crate::extract::ecma_walk::{parse_path, unquote};
@@ -142,7 +143,7 @@ impl<'s> Module<'s> {
     /// Read the file at `path`. `None` when it is not JavaScript or TypeScript or is nested past
     /// the limit.
     pub(crate) fn read(path: &str, source: &'s str) -> Option<Self> {
-        let parsed = parse_path(path, source)?;
+        let parsed = parse_path(path, &covered(source))?;
         let tree = Syntax::new(&parsed, source, opens_scope);
         drop(parsed);
         let mut module = Module {

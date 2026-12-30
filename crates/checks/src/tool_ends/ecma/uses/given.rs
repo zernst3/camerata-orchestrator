@@ -47,6 +47,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
             {
                 Err(Understood)
             }
+            // `Object.fromEntries(Object.entries(args))`: a copy, which is followed.
+            ["Object", "entries"] if !held && self.is_copied(module, call, argument) => {
+                Err(Understood)
+            }
             // The same names with other values, or a text of all of them. Where that goes counts.
             ["Object", "entries"] if what == What::Whole && !held && is_made_anew(tree, call) => {
                 Ok((call, What::Said))
@@ -85,6 +89,20 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 })
             }
         }
+    }
+
+    /// Whether the entries that `call` gives are put together again at once.
+    fn is_copied(&self, module: &Module<'s>, call: NodeId, argument: At) -> bool {
+        let tree = &module.tree;
+        let list = tree.parent(call);
+        let copy = tree.parent(list);
+        let here = |node| At { node, ..argument };
+        tree.is(list, "arguments")
+            && tree.is(copy, "call_expression")
+            && matches!(
+                self.flow.roles.of(here(copy)),
+                Some(Role::Args(_) | Role::Checked(..))
+            )
     }
 
     /// A pattern that names no field is looked for in the arguments as the model wrote them.

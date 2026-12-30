@@ -245,6 +245,8 @@ impl<'a> Comparison<'a> {
                 let runs: Vec<&Run> = self.runs_by_name(tool).collect();
                 if let (true, Some(run)) = (runs.is_empty(), self.registered(tool)) {
                     self.fields(tool, &[run]);
+                } else if let (true, Some(run)) = (runs.is_empty(), self.namesake(tool)) {
+                    self.fields(tool, &[run]);
                 } else if runs.is_empty() {
                     self.nothing_runs(tool);
                 } else if tool.by == RunBy::CodeForProvider {
@@ -318,6 +320,20 @@ impl<'a> Comparison<'a> {
                 _ => None,
             });
         registered.next().filter(|_| registered.next().is_none())
+    }
+
+    /// The code of the one tool that is described with the same constant for its name. The app
+    /// tells the model of a tool in one place and makes it in another.
+    fn namesake(&self, tool: &Described) -> Option<&'a Run> {
+        let described = self.ends.described.iter();
+        let same = described.filter(|other| {
+            other.name == tool.name && tool.named_at.is_some() && other.named_at == tool.named_at
+        });
+        let mut runs = same.filter_map(|other| match &other.by {
+            RunBy::Itself(Some(run)) => Some(run),
+            _ => None,
+        });
+        runs.next().filter(|_| runs.next().is_none())
     }
 
     /// Where code that `tool` may meet writes `name` ([`super::written`]).

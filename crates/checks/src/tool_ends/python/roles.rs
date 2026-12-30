@@ -168,9 +168,9 @@ impl<'p, 's> Roles<'p, 's> {
     }
 
     /// Say that a library gives `function` the arguments as its parameter `index`.
-    pub(super) fn give(&self, function: At, index: usize) {
+    pub(super) fn give(&self, function: At, index: usize, role: Role) {
         let mut handed = self.handed.borrow_mut();
-        handed.insert((function, index), Role::args());
+        handed.insert((function, index), role);
         self.forget();
     }
 

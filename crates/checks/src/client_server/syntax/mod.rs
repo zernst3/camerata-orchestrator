@@ -1,6 +1,7 @@
 //! The JavaScript and TypeScript of a repository as names that can be followed: each file as a
 //! flat tree with its scopes ([`module`]) and the lookups that cross files ([`Program`]).
 
+mod imported_types;
 pub(crate) mod module;
 pub(crate) mod programs;
 pub(crate) mod readers;

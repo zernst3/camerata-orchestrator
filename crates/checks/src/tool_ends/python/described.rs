@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::about;
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
+use super::library_calls;
 use super::makers::{self, filled_by_the_model, Takes};
 use super::parts;
 use super::protocol::Handlers;
@@ -52,6 +53,8 @@ struct Reader<'a, 'p, 's> {
     program: &'a PythonProgram<'s>,
     ends: ToolEnds,
     own: Vec<Own>,
+    /// Where the names of tools stand that are written under a name of their own.
+    named_at: HashMap<At, Place>,
     /// The tool written at each place, so one in two lists is one tool. `None`: its name is not
     /// shown.
     known: HashMap<At, Option<usize>>,
@@ -88,6 +91,7 @@ pub(super) fn read<'s>(
         program,
         ends: ToolEnds::default(),
         own: Vec::new(),
+        named_at: HashMap::new(),
         known: HashMap::new(),
         run_by: RunAs::new(program, roles),
         registered: HashMap::new(),
@@ -224,6 +228,7 @@ impl Reader<'_, '_, '_> {
         match self.program.kind(code) {
             "call" => {
                 let tool = self.of_a_model(code).or_else(|| self.of_an_object(code));
+                let tool = tool.or_else(|| self.of_a_call(code));
                 tool.or_else(|| self.taken_in(code, registered::called(self.program, code)?))
             }
             "function_definition" => {
@@ -470,6 +475,23 @@ impl Reader<'_, '_, '_> {
         }
     }
 
+    /// `FunctionTool(name="..", params_json_schema={..}, on_invoke_tool=run)` of a library.
+    fn of_a_call(&mut self, code: At) -> Option<usize> {
+        let program = self.program;
+        let made = library_calls::called(program, code)?;
+        let runs = function(program, made.code);
+        let name = match made.name {
+            Some(name) => self.name(code, name)?,
+            None => program.source(program.child(runs?, "name")?).to_string(),
+        };
+        let fields = match (made.schema, runs) {
+            (Some(schema), _) => fields(program, schema),
+            (None, Some(runs)) if made.takes == Takes::Each => about::of_signature(program, runs),
+            _ => DescribedFields::not_shown(),
+        };
+        Some(self.add_own(code, code, name, fields, made.code, made.takes))
+    }
+
     /// `register("search", schema, search)` with a function of the repository, at `code`.
     fn taken_in(&mut self, code: At, found: Registered) -> Option<usize> {
         let program = self.program;
@@ -591,6 +613,12 @@ impl Reader<'_, '_, '_> {
 
     fn name(&mut self, code: At, name: At) -> Option<String> {
         let found = self.program.text(name);
+        if let Value::Code(text) = self.program.value(name) {
+            if found.is_some() && text != name {
+                let at = self.program.place(text);
+                self.named_at.insert(code, at);
+            }
+        }
         let found = found.or_else(|| makers::name_from_base(self.program, name));
         if found.is_none() && self.known.insert(code, None).is_none() {
             self.ends.unread.push(NotRead {
@@ -609,6 +637,7 @@ impl Reader<'_, '_, '_> {
             fields,
             by,
             place: self.program.place(code),
+            named_at: self.named_at.remove(&code),
             changed: None,
             added: Default::default(),
             changed_alone: false,

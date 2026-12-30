@@ -200,6 +200,9 @@ pub struct Described {
     pub fields: DescribedFields,
     pub by: RunBy,
     pub place: Place,
+    /// Where the text of its name stands, when that is a name of its own that more than one place
+    /// may use: `name: SEARCH`.
+    pub(super) named_at: Option<Place>,
     /// The first place that changes the description after it was written, or that does something
     /// with it that was not understood.
     pub changed: Option<Change>,

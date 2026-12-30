@@ -125,6 +125,11 @@ fn made_of(program: &Program<'_>, call: At, returned: At) -> Option<At> {
         let Value::Code(link) = program.value(at) else {
             return None;
         };
+        // `toParameters(schema)` turns it into another form.
+        if let Some(schema) = converted(program, link) {
+            at = schema;
+            continue;
+        }
         let (on, name) = method(program, link)?;
         at = match name {
             "object" | "strictObject" if is_zod_value(program, on) => {
@@ -443,6 +448,13 @@ fn zod_in(program: &Program<'_>, schema: At, left: usize) -> Option<DescribedFie
     let Value::Code(call) = program.value(schema) else {
         return None;
     };
+    // `(isAdmin ? adminSchema : schema).parse(args)`.
+    if program.kind(call) == "ternary_expression" {
+        let tree = &program.module(call.file)?.tree;
+        let sides = ["consequence", "alternative"].map(|field| tree.child(call.node, field));
+        let sides = sides.into_iter().flatten().map(|node| At { node, ..call });
+        return one_of(sides.map(|side| zod_in(program, side, left)));
+    }
     let (on, name) = method(program, call)?;
     let first = program.module(call.file).and_then(|m| {
         m.arguments(call.node).first().map(|node| At {
@@ -523,7 +535,34 @@ fn several(program: &Program<'_>, call: At, name: &str, left: usize) -> Option<D
     };
     let tree = &program.module(list.file)?.tree;
     let items = tree.children(list.node).map(|node| At { node, ..list });
+    // The arguments of a tool call are an object, so a text or a list beside one never fits.
+    let items = items.filter(|item| !is_no_object(program, *item));
     one_of(items.map(|item| zod_in(program, item, left)))
+}
+
+/// `z.string().min(1)` or `z.array(..)`.
+fn is_no_object(program: &Program<'_>, schema: At) -> bool {
+    let mut at = schema;
+    for _ in 0..MAX_CHAIN {
+        let Value::Code(call) = program.value(at) else {
+            return false;
+        };
+        let Some((on, name)) = method(program, call) else {
+            return false;
+        };
+        if matches!(program.value(on), Value::Outside(outside) if is_zod(outside.specifier)) {
+            return matches!(
+                name,
+                "string" | "number" | "boolean" | "array" | "enum" | "literal"
+            );
+        }
+        // It makes something else of the value or takes others as well.
+        if matches!(name, "or" | "transform" | "pipe") {
+            return false;
+        }
+        at = on;
+    }
+    false
 }
 
 /// Add the keys of a zod shape.

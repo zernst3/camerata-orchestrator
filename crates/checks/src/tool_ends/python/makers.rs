@@ -22,6 +22,8 @@ pub(super) enum Takes {
     Each,
     /// All of them as one dict, which is the parameter with this index.
     AsOne(usize),
+    /// All of them as the text the model wrote, which is the parameter with this index.
+    AsText(usize),
 }
 
 /// A tool that a library makes from a function.

@@ -55,6 +55,14 @@ pub(super) fn reads(specifier: &str) -> bool {
     ["@langchain/core/tools", "langchain", "@mastra/core"]
         .iter()
         .any(|known| *known == specifier || specifier == format!("{known}/tools"))
+        || hands_on_langchain(specifier)
+}
+
+/// Whether a package of somebody else gives out what `langchain` has: `@acme/agents/langchain/tools`.
+fn hands_on_langchain(specifier: &str) -> bool {
+    let is_file = specifier.starts_with(['.', '~', '#', '/']);
+    let mut parts = specifier.split('/').skip(1);
+    !is_file && parts.any(|part| part == "langchain")
 }
 
 /// Whether a package takes tools for a model that are made in a way read here.
@@ -206,7 +214,9 @@ fn program_maker(program: &Program<'_>, callee: At) -> Option<Takes> {
     let found = MAKERS
         .iter()
         .find(|(package, name, _)| name == last && is_from(package));
-    found.map(|(.., takes)| *takes)
+    let found = found.map(|(.., takes)| *takes);
+    let is_handed_on = *last == "tool" && hands_on_langchain(outside.specifier);
+    found.or(is_handed_on.then_some(Takes::CodeOptions))
 }
 
 /// `server.registerTool(...)` and `server.tool(...)`, in a file that knows the package.

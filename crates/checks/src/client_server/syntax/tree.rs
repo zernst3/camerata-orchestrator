@@ -60,7 +60,7 @@ impl<'s> Syntax<'s> {
             if keep {
                 let (parent, scope) = open.last().copied().unwrap_or((0, 0));
                 nodes.push(Raw {
-                    kind: node.kind_id(),
+                    kind: cast(node).unwrap_or(node).kind_id(),
                     field,
                     start: u32::try_from(node.start_byte()).unwrap_or(u32::MAX),
                     end: u32::try_from(node.end_byte()).unwrap_or(u32::MAX),
@@ -252,6 +252,14 @@ impl<'s> Syntax<'s> {
             })
         })
     }
+}
+
+/// `value as z.core.Schema`, which the grammar takes for a part `Schema` of `value as z.core`. No
+/// code can write that without brackets around the first part, so all of it is one cast.
+fn cast(node: Node<'_>) -> Option<Node<'_>> {
+    let is_member = node.kind() == "member_expression";
+    let object = node.child(0).filter(|_| is_member)?;
+    matches!(object.kind(), "as_expression" | "satisfies_expression").then_some(object)
 }
 
 /// What the grammar could not read, but for things that take nothing away: a sign such as `&` in the

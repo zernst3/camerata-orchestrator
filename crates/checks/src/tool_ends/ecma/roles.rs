@@ -10,8 +10,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod carriers;
+mod forms;
 
 use self::carriers::Carrier;
+use self::forms::{entries_of, is_a_list, returned};
 use super::aside::{keeps_calls, list_of, Lists};
 use super::held::Held;
 use super::mended::is_mended;
@@ -333,8 +335,11 @@ impl<'p, 's> Roles<'p, 's> {
         if let Some(role) = self.of(object) {
             return part(&role, key);
         }
-        // `call.function.name` beside `call.function.arguments`, wherever the call comes from.
         let tree = &module.tree;
+        if is_a_list(tree, object.node) {
+            return None;
+        }
+        // `call.function.name` beside `call.function.arguments`, wherever the call comes from.
         let inner = module.bare(object.node);
         if matches!(key, "name" | "arguments")
             && tree.is(inner, "member_expression")
@@ -400,6 +405,10 @@ impl<'p, 's> Roles<'p, 's> {
             }
             if method == "assign" && tree.text(on.node) == "Object" {
                 return self.assigned(module, at);
+            }
+            // `Object.fromEntries(Object.entries(args))` has the same keys.
+            if method == "fromEntries" && tree.text(on.node) == "Object" {
+                return self.of(entries_of(module, first?)?);
             }
             match method {
                 "parse" | "parseAsync" | "safeParse" | "safeParseAsync" => {
@@ -533,6 +542,10 @@ impl<'p, 's> Roles<'p, 's> {
         let is_declared = declared.is_some();
         let found =
             declared.or_else(|| given.iter().find_map(|(_, value)| self.of(here(*value))))?;
+        // The arguments of a call are an object, so nothing gets here with them.
+        if found.is_whole() && is_a_list(tree, at.node) {
+            return None;
+        }
         // `result = args.id` in one branch says nothing about `result` in the next.
         if matches!(found, Role::Field(..)) && given.len() + usize::from(is_declared) > 1 {
             return None;
@@ -942,20 +955,6 @@ impl<'p, 's> Roles<'p, 's> {
                 last.is_some_and(is_call_class)
             })
     }
-}
-
-/// What a function gives back that gives back one of these. The text of the arguments beside them
-/// parsed is one that was parsed before.
-fn returned<'s>(roles: impl Iterator<Item = Role<'s>>) -> Option<Role<'s>> {
-    roles.reduce(|one, other| match (one, other) {
-        (Role::Raw, Role::Args(added)) | (Role::Args(added), Role::Raw) => Role::Args(added),
-        // What one way sets may be there.
-        (Role::Args(added), Role::Args(more)) => Role::Args(Added::of_values(&[
-            (Before::Maybe, added),
-            (Before::Maybe, more),
-        ])),
-        (one, _) => one,
-    })
 }
 
 /// Whether the type of a parameter says it is an object and no text.

@@ -55,6 +55,8 @@ struct Reader<'p, 's> {
     own: Vec<Own<'s>>,
     /// The files a server of the protocol takes its tools from.
     of_servers: HashSet<FileId>,
+    /// Where the names of tools stand that are written under a name of their own.
+    named_at: HashMap<At, Place>,
     /// The tool written at each place, so one in two lists is one tool.
     known: HashMap<At, usize>,
     /// What is given to a model where.
@@ -87,6 +89,7 @@ pub(super) fn read<'s>(
         of_servers: roles.handlers().reach(program),
         ends: ToolEnds::default(),
         own: Vec::new(),
+        named_at: HashMap::new(),
         known: HashMap::new(),
         made: HashSet::new(),
         given: Vec::new(),
@@ -523,6 +526,12 @@ impl<'s> Reader<'_, 's> {
 
     fn name(&mut self, code: At, name: At) -> Option<String> {
         let found = constant(self.program, name);
+        if let Value::Code(text) = self.program.value(name) {
+            if found.is_some() && text != name {
+                let at = Place::of(self.program, text);
+                self.named_at.insert(code, at);
+            }
+        }
         if found.is_none() && self.not_shown.insert(code) {
             self.ends.unread.push(NotRead {
                 place: Place::of(self.program, code),
@@ -540,6 +549,7 @@ impl<'s> Reader<'_, 's> {
             fields,
             by,
             place: Place::of(self.program, code),
+            named_at: self.named_at.remove(&code),
             changed: None,
             added: Default::default(),
             changed_alone: false,

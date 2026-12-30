@@ -17,7 +17,8 @@ use super::roles::{Role, Roles};
 use super::schema::zod;
 use super::uses::Use;
 use crate::client_server::syntax::module::Module;
-use crate::client_server::syntax::{At, FileId, Program};
+use crate::client_server::syntax::tree::NodeId;
+use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::added::By;
 use crate::tool_ends::arms::are_apart;
@@ -425,6 +426,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 // A check that every tool goes through fails for this one as well.
                 let is_for_all = *self.flow.names(at) == Names::all();
                 let check = schema;
+                let schema = self.given_for(schema, found.start.name, MAX_FUNCTIONS);
                 let schema = self.of_name(schema, found.start.name);
                 let fields = zod(program, schema).filter(|fields| fields.whole);
                 let Some(fields) = fields else {
@@ -573,6 +575,37 @@ impl<'s> Runner<'_, '_, '_, 's> {
             module.is_some_and(|module| fits.always(module, *call, key, around))
                 && self.is_always_run(around, key, found, left)
         })
+    }
+
+    /// The schema that the code of one tool gives a function that checks for many:
+    /// `checked(shipSchema, args)`.
+    fn given_for(&self, schema: At, name: &str, left: usize) -> At {
+        let (Value::Param(file, param), Some(left)) =
+            (self.program().value(schema), left.checked_sub(1))
+        else {
+            return schema;
+        };
+        let function = At {
+            file,
+            node: param.function,
+        };
+        let calls = self.flow.roles.callers_of(function).iter();
+        let given = calls.filter(|call| self.flow.names(**call).has(name));
+        let given = given.filter_map(|call| {
+            let arguments = self.program().module(call.file)?.arguments(call.node);
+            let here = |node: NodeId| At { node, ..*call };
+            let of_the_tool = arguments
+                .iter()
+                .filter_map(|node| self.flow.roles.of(here(*node)));
+            let is_checked = of_the_tool.into_iter().any(|role| role.is_whole());
+            is_checked.then(|| arguments.get(param.index).copied().map(here))
+        });
+        let mut given: Vec<Option<At>> = given.collect();
+        given.dedup();
+        match given.as_slice() {
+            [Some(only)] if param.path.is_empty() => self.given_for(*only, name, left),
+            _ => schema,
+        }
     }
 
     /// `schemas[name]` for one name.

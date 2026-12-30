@@ -88,7 +88,11 @@ pub(super) fn read<'s>(
             }
             Takes::AsOne(index) => {
                 flow.hand(code, &name);
-                roles.give(code, *index);
+                roles.give(code, *index, Role::args());
+            }
+            Takes::AsText(index) => {
+                flow.hand(code, &name);
+                roles.give(code, *index, Role::Raw);
             }
             Takes::Each => {}
         }
