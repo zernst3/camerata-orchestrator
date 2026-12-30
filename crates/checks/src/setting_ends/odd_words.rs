@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use super::form::{Ends, Kind, Near, SettingName};
 use super::mentions::is_set_there;
 use super::names::{is_other_order, near};
+use crate::client_server::Place;
 
 /// Lines between two names that the code asks for one after the other, the old one and the new one.
 const BESIDE: usize = 2;
@@ -22,9 +23,15 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     let examples: BTreeSet<&SettingName> = examples.map(|s| &s.name).collect();
     // A name that nothing sets, the word in it that the right one doesn't have, and the right one.
     let mut open: Vec<(&SettingName, Option<String>, &SettingName)> = Vec::new();
-    for read in ends.reads.iter().filter(|r| !set.contains(&r.name)) {
-        let name = read.name.as_str();
-        let slips = examples.iter().filter(|n| {
+    let read: BTreeSet<&SettingName> = ends.reads.iter().map(|r| &r.name).collect();
+    // What other code sets, and nobody reads, beside a name that the code reads.
+    let only_set = super::set_by_code::names(ends);
+    let unset = ends.reads.iter().map(|r| &r.name);
+    let unset = unset.filter(|name| !set.contains(name));
+    let unset = unset.map(|name| (name, &examples));
+    for (wrong, rights) in unset.chain(only_set.into_iter().map(|name| (name, &read))) {
+        let name = wrong.as_str();
+        let slips = rights.iter().filter(|n| {
             crate::ends_stop::look();
             let n = n.as_str();
             near(name, n) == Some(Near::Slip) || is_other_order(name, n)
@@ -33,7 +40,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             let glued = |name: &str| name.replace('_', "");
             let right_name = right.as_str();
             if glued(name) == glued(right_name) || is_other_order(name, right_name) {
-                open.push((&read.name, None, right));
+                open.push((wrong, None, right));
                 continue;
             }
             let words: Vec<&str> = right_name.split('_').collect();
@@ -41,7 +48,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             let is_same_length = name.split('_').count() == words.len();
             let odd = (odd.next().filter(|word| word.len() >= MIN_WORD), odd.next());
             if let (true, (Some(odd), None)) = (is_same_length, odd) {
-                open.push((&read.name, Some(odd.to_ascii_lowercase()), right));
+                open.push((wrong, Some(odd.to_ascii_lowercase()), right));
             }
         }
     }
@@ -139,10 +146,23 @@ fn may_ask(line: &str, name: &str) -> bool {
 
 /// Whether the code asks for both names in one place, as it does for an old name that still counts.
 fn is_beside(ends: &Ends, path: &str, text: &str, name: &SettingName, right: &SettingName) -> bool {
+    // Code that sets both, or sets one to the value of the other, means two.
+    let set = ends.sets.iter().filter(|s| s.kind == Kind::Code);
+    let set: Vec<(&SettingName, &Place)> = set.map(|s| (&s.name, &s.place)).collect();
+    let set_here = |name: &SettingName| -> Vec<usize> {
+        let here = set.iter().filter(|(n, at)| *n == name && at.file == path);
+        here.map(|(_, at)| at.line as usize).collect()
+    };
+    let right_is_set = set_here(right);
+    let is_near = |line: &usize| right_is_set.iter().any(|at| line.abs_diff(*at) <= BESIDE);
+    let set_here = set_here(name);
+    if set_here.iter().any(is_near) {
+        return true;
+    }
     let here = ends.reads.iter().filter(|r| r.place.file == path);
-    let mut here = here.filter(|r| r.name == *name);
-    here.any(|read| {
-        let line = read.place.line as usize;
+    let here = here.filter(|r| r.name == *name);
+    let mut here = here.map(|r| r.place.line as usize).chain(set_here);
+    here.any(|line| {
         let mut others = ends.reads.iter().filter(|r| r.place.file == path);
         let is_asked =
             others.any(|r| r.name == *right && line.abs_diff(r.place.line as usize) <= BESIDE);

@@ -10,6 +10,7 @@
 //! | [`code`] | `process.env`, `import.meta.env`, `Bun.env` and `Deno.env` in JavaScript and TypeScript: what reads a setting |
 //! | [`python`] | `os.environ`, `os.getenv`, the packages that read settings, and classes of settings in Python |
 //! | [`writes`] | the same code where it sets one, for itself or for a program it starts |
+//! | [`set_by_code`] | a name with a mistake in it that the code itself sets |
 //! | [`schema`] | the fields of a zod schema that the whole environment is handed to |
 //! | [`unread_forms`] | which files read settings in a form no reader knows yet |
 //! | [`mentions`] | names that stand as a word in any other file |
@@ -66,6 +67,7 @@ mod programs;
 mod prose;
 mod python;
 mod schema;
+mod set_by_code;
 mod started;
 mod stops;
 mod taken_over;
@@ -148,8 +150,8 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     mentions::read(repo.files, &packages, &mut ends);
     whole_ends::read(repo.files, &mut ends);
     longer_names(&mut ends);
-    odd_words::read(repo.files, &mut ends);
     by_word::read(repo.files, &packages, &mut ends);
+    odd_words::read(repo.files, &mut ends);
     may_read::read(repo, &packages, &mut ends);
     ends
 }

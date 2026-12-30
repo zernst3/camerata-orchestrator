@@ -32,12 +32,23 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         .filter(|s| !ends.used.contains(&s.name) && !read.contains(s.name.as_str()))
         .map(|s| s.name.as_str())
         .collect();
-    if unused.is_empty() {
-        return;
-    }
     let examples = ends.sets.iter();
     let examples = examples.filter(|s| matches!(s.kind, Kind::Example | Kind::EnvFile));
     let in_examples: BTreeSet<&str> = examples.map(|s| s.name.as_str()).collect();
+    if unused.is_empty() && in_examples.is_empty() {
+        return;
+    }
+    let set_by_code = ends.sets.iter().filter(|s| s.kind == Kind::Code);
+    let set_by_code: BTreeSet<&str> = set_by_code.map(|s| s.name.as_str()).collect();
+    // One place has a wrong letter, and another has the name right.
+    let is_slip_of_an_example = |word: &str| {
+        if set_by_code.contains(word) {
+            return false;
+        }
+        let is_long = |n: &&&str| n.len().abs_diff(word.len()) <= 1;
+        let mut long = in_examples.iter().filter(is_long);
+        long.any(|n| near(word, n) == Some(Near::Slip))
+    };
     // The code may put something in front of the word or behind it: `ACME` and `API_KEY` make
     // `ACME_API_KEY`.
     let is_part = |word: &str| {
@@ -80,7 +91,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     };
                     near(word, name).is_some_and(|n| n <= most)
                 };
-                if !unused.iter().any(is_like) {
+                if !unused.iter().any(is_like) && !is_slip_of_an_example(word) {
                     let like = unused
                         .iter()
                         .filter(|n| near(word, n) == Some(Near::Similar));

@@ -123,6 +123,20 @@ fn an_image_that_hands_a_name_on_to_itself() {
 }
 
 #[test]
+fn a_longer_name_that_gets_the_value_of_a_shorter_one() {
+    let code = "import os\na = os.environ['SHOP_SECRET_KEY'], os.environ['SHOP_URL']\n";
+    let compose = "services:\n  web:\n    build: .\n    environment:\n      SHOP_URL: a\n      SHOP_SECRET_KEY: ${SECRET_KEY:-a}\n";
+    let files = [
+        ("app/a.py", code),
+        IMAGE,
+        ("compose.yml", compose),
+        (".env.example", "SECRET_KEY=a\n"),
+    ];
+    let found = compared(&files);
+    assert_eq!(found.set_and_not_used, []);
+}
+
+#[test]
 fn a_part_of_a_longer_setting_with_a_wrong_letter() {
     let code =
         "import os\na = os.environ['DB'], os.environ['SHOP_KEY']\nb = os.environ['DB__PASSWORD']\n";
@@ -162,4 +176,68 @@ fn a_program_that_nobody_knows_gets_a_name_like_one_of_the_app() {
     // A database has its own names.
     let store = "services:\n  db:\n    image: postgres:16\n    environment:\n      MAIL_KEY: a\n";
     assert_eq!(of(&[("compose.yml", store)], "compose.yml:5"), (0, 0));
+}
+
+/// The certain pairs and the open ones when a second file of the app has `line`.
+fn beside_the_app(path: &str, line: &str) -> (Vec<String>, usize) {
+    let text = format!("import os\n{line}\n");
+    let found = compared(&[CODE, EXAMPLE, (path, &text)]);
+    let certain = found.other_names.iter().filter(|o| !o.is_held());
+    let certain = certain.map(|o| format!("{} {}", o.set.as_str(), o.words()));
+    let open = found.not_compared.iter().filter(|n| n.similar.is_some());
+    (certain.collect(), open.count())
+}
+
+#[test]
+fn code_that_sets_a_name_with_a_wrong_letter() {
+    let said =
+        "MIAL_API_KEY other code sets another spelling of it, and no file we read uses that one";
+    let wrong = "os.environ['MIAL_API_KEY'] = 'a'";
+    assert_eq!(
+        beside_the_app("app/b.py", wrong),
+        (vec![said.to_string()], 0)
+    );
+    // `ap` may be a word, and the letters `mial` stand in the code.
+    let short = "os.environ['MAIL_AP_KEY'] = 'a'";
+    assert_eq!(beside_the_app("app/b.py", short), (vec![], 1));
+    let word = format!("{wrong}\nmial = 1");
+    assert_eq!(beside_the_app("app/b.py", &word), (vec![], 1));
+    // The code gives another program the same value under its own name.
+    let both = "os.environ['MIAL_API_KEY'] = os.environ['MAIL_API_KEY']";
+    assert_eq!(beside_the_app("app/b.py", both), (vec![], 1));
+    // Words in another order may be a setting of the program that the code starts.
+    let turned = "os.environ['MAIL_KEY_API'] = 'a'";
+    assert_eq!(beside_the_app("app/b.py", turned), (vec![], 1));
+    for line in [
+        "os.environ['MAIL_API_KEY'] = 'a'",
+        // Somebody reads it.
+        "os.environ['MIAL_API_KEY'] = 'a'\nrun('echo $MIAL_API_KEY')",
+        // Another setting, and a plural.
+        "os.environ['MAIL_KEY'] = 'a'",
+        "os.environ['MAIL_API_KEYS'] = 'a'",
+    ] {
+        assert_eq!(beside_the_app("app/b.py", line), (vec![], 0), "{line}");
+    }
+    // A test and a script by hand try out what they like.
+    for path in ["tests/test_b.py", "examples/b.py"] {
+        assert_eq!(beside_the_app(path, wrong), (vec![], 0), "{path}");
+    }
+}
+
+#[test]
+fn one_place_with_a_wrong_letter_while_another_has_the_name() {
+    // The code asks for both, so a person decides.
+    let text = "import os\na = values.get('MIAL_API_KEY') or 'a'\n";
+    let found = compared(&[CODE, EXAMPLE, ("app/b.py", text)]);
+    let held = found.other_names.iter().filter(|o| o.is_held());
+    let held: Vec<&str> = held.map(|o| o.read.as_str()).collect();
+    assert_eq!(held, ["MIAL_API_KEY"]);
+    for line in [
+        "a = values.get('MAIL_API_KEY')",
+        "a = values.get('MAIL_API_KEYS')",
+        "a = values.get('MAIL_KEY')",
+        "# a = values.get('MIAL_API_KEY')",
+    ] {
+        assert_eq!(beside_the_app("app/b.py", line), (vec![], 0), "{line}");
+    }
 }

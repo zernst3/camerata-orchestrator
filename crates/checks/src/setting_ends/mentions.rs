@@ -425,7 +425,11 @@ fn is_given_itself(before: &str, word: &str) -> bool {
     let key = before.strip_suffix("${").or(before.strip_suffix('$'));
     let key = key.map(|key| key.trim_end_matches(['"', '\'', ' ']));
     let key = key.and_then(|key| key.strip_suffix([':', '=']));
-    key.is_some_and(|key| key.trim_end_matches(['"', '\'', ' ']).ends_with(word))
+    let key = key.map(|key| key.trim_end_matches(['"', '\'', ' ']));
+    // `SHOP_KEY=${KEY}` gives the setting `KEY` to another one.
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    key.and_then(|key| key.strip_suffix(word))
+        .is_some_and(|before| !before.ends_with(is_part))
 }
 
 /// Whether the place that sets `word` in a file of settings has a value for it. `next` is the line

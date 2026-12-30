@@ -274,6 +274,10 @@ impl OtherName {
     }
 
     pub fn words(&self) -> String {
+        if self.kind == Kind::Code {
+            return "other code sets another spelling of it, and no file we read uses that one"
+                .to_string();
+        }
         let how = match self.near {
             Near::Slip | Near::Spelling => "another spelling",
             Near::Similar => "a similar setting",

@@ -557,6 +557,25 @@ impl<'e> Look<'e> {
     }
 
     fn judge(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
+        let found = self.judge_files(unit, name, reads);
+        let is_quiet = matches!(
+            found,
+            Outcome::Agree | Outcome::Given | Outcome::NotNeeded | Outcome::NotStated
+        );
+        if !is_quiet {
+            return found;
+        }
+        match super::set_by_code::another_spelling(self.ends, (unit, name)) {
+            Some((set, true)) if self.files_whole && !self.ends.any_name => {
+                Outcome::Other(Near::Slip, set)
+            }
+            Some((set, _)) => Outcome::Not(Why::SimilarName, Some(set)),
+            None => found,
+        }
+    }
+
+    /// What the files say that set settings.
+    fn judge_files(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
         if self.examples.contains(&(unit, name)) {
             return match self.beside(unit, name) {
                 Some((Near::Slip, set)) if !is_section(name, set) => {
