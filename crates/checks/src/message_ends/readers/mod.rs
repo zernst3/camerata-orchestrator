@@ -1,6 +1,7 @@
 //! One small reader for each library. It says what the library sends and receives, and what it
 //! could not read. It compares nothing.
 
+mod alias;
 pub(super) mod apart;
 mod bullmq;
 mod by_type;

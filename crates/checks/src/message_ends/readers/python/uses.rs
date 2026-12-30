@@ -35,7 +35,35 @@ const HARMLESS: &[&str] = &[
     "instrument",
     "test_client",
     "get_sid",
+];
+/// What a server or a client sends and receives with. Anything else that isn't called is a field
+/// that the app put there itself, or tells something of the library.
+const SENDS_OR_RECEIVES: &[&str] = &[
+    "emit",
+    "send",
+    "call",
+    "on",
+    "event",
+    "on_event",
+    "register_namespace",
+    "on_namespace",
     "server",
+    // Whoever changes these adds receivers.
+    "handlers",
+    "namespace_handlers",
+];
+/// Functions that only look at what they are given.
+const LOOKS: &[&str] = &[
+    "hasattr",
+    "isinstance",
+    "callable",
+    "print",
+    "len",
+    "bool",
+    "id",
+    "repr",
+    "str",
+    "type",
 ];
 /// The functions of Flask-SocketIO that work for the connection at hand.
 const OF_FLASK: &[&str] = &[
@@ -118,12 +146,20 @@ impl<'t> Walk<'t> {
                 self.hold(conn, By::Name(at, Some(function.start_byte()), name));
             }
         } else if self.files[at].above(node, &["type"]).is_none()
+            && !self.is_asked_for(at, node)
             // What stands between the library's own servers sends nothing by itself, unless it is
             // made for that.
             && (!name.ends_with("Manager") || self.sends_without_a_server())
         {
             self.lost(at, node, conn);
         }
+    }
+
+    /// `isinstance(server, SocketIO)`, also with a tuple of classes.
+    fn is_asked_for(&self, at: usize, class: Node<'t>) -> bool {
+        let call = self.files[at].above(class, &["call"]);
+        let called = call.and_then(|call| call.child_by_field_name("function"));
+        called.is_some_and(|f| matches!(self.files[at].text(f), "isinstance" | "issubclass"))
     }
 
     /// Whether the code makes a manager that only sends: `RedisManager(url, write_only=True)`.
@@ -250,6 +286,9 @@ impl<'t> Walk<'t> {
         let Some(function) = call.child_by_field_name("function") else {
             return self.lost(at, node, conn);
         };
+        if LOOKS.contains(&self.files[at].text(function)) {
+            return;
+        }
         // `ASGIApp(sio)`, `AsyncServer(client_manager=manager)`
         if self.files[at].is_of_library(function, |_| true) {
             return;
@@ -526,9 +565,20 @@ impl<'t> Walk<'t> {
             ("register_namespace" | "on_namespace", Some(call)) => {
                 self.class_for(at, call, conn);
             }
+            // `socketio.server.manager.rooms` counts who is there, `socketio.server.emit(...)` sends.
+            ("server", None) if self.only_looks_at(at, member) => {}
+            (key, None) if !SENDS_OR_RECEIVES.contains(&key) => {}
             (key, _) if HARMLESS.contains(&key) || !conn.proven => {}
             _ => self.lost(at, member, conn),
         }
+    }
+
+    /// Whether a use of the server inside takes something out of it that sends nothing.
+    fn only_looks_at(&self, at: usize, server: Node<'t>) -> bool {
+        let file = &self.files[at];
+        let up = file.up(server).filter(|up| up.kind() == "attribute");
+        let key = up.and_then(|up| up.child_by_field_name("attribute"));
+        key.is_some_and(|key| !SENDS_OR_RECEIVES.contains(&file.text(key)))
     }
 
     /// The namespace a call names, or `other`, or the main one.

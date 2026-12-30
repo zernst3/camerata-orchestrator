@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use super::{newer::readable, Source};
+use super::{alias::Aliases, newer::readable, Source};
 use crate::message_ends::fields::Body;
 use crate::message_ends::form::Lists;
 use crate::model_calls::skipped;
@@ -101,10 +101,15 @@ pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
             Part::Plain
         }
     };
+    let aliases = Aliases::of(source);
+    let newer = |path: &str, text: &str| {
+        let real = aliases.put_right(path, text);
+        readable(path, real.as_deref().unwrap_or(text)).or(real)
+    };
     let parts: Vec<Part> = source.files.iter().map(|(p, t)| of(p, t)).collect();
     let all = source.files.iter().zip(&parts);
     let is_as_it_is =
-        |(path, text): &(String, String)| skipped(path) || readable(path, text).is_none();
+        |(path, text): &(String, String)| skipped(path) || newer(path, text).is_none();
     if all
         .clone()
         .all(|(file, part)| *part == Part::Plain && is_as_it_is(file))
@@ -116,7 +121,7 @@ pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
     for ((path, text), part) in source.files.iter().zip(parts) {
         match part {
             Part::Plain => {
-                let newer = readable(path, text).filter(|_| !skipped(path));
+                let newer = newer(path, text).filter(|_| !skipped(path));
                 found.push((path.clone(), newer.unwrap_or_else(|| text.clone())));
             }
             Part::NotOfTheApp => found.push((path.clone(), String::new())),
@@ -133,7 +138,7 @@ pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
                 };
                 found.push((path.clone(), only(text, &parts.markup)));
                 let (path, code) = (format!("{path}{end}"), only(text, &parts.code));
-                let newer = readable(&path, &code);
+                let newer = newer(&path, &code);
                 found.push((path, newer.unwrap_or(code)));
             }
         }

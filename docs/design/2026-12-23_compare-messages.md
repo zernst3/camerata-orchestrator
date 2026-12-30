@@ -236,8 +236,10 @@ These times are of my own lister. It left one app out of this list: there the li
 | A login around a Python handler, `@needs_login(store)` | The fields are compared when the function around it hands `*args, **kwargs` on and leaves the message alone |
 | A message that `to_json` writes before it is sent | It has no more fields after that |
 | A task name whose last part only stands inside another name | Only a function, a class or a value of that name counts |
+| The library under a name of the app's own, `import { io } from "live"` | The alias is read in the settings of webpack, Vite, TypeScript and others and in `package.json`. Without settings, a package that nobody asks for, that gives `io`, which is called and then used with `.on` or `.emit`, counts as the library |
+| Uses of the Python server that send nothing: a field of the app's own on it, who is there, `hasattr`, `isinstance` | They no longer keep every message of the app open |
 
-After the first four: first set 43 certain, 7 "can't tell", 1 without a word; second set 6, 5 and 1. No number is better yet: these four remove false reports and silent ways, they don't make a fault certain. The one without a word in the second set is another one than before. After all eight: first set unchanged, second set 7 certain, 5 "can't tell", none without a word, no false report. The 63 practice apps have 47 lines "can't tell" (45 before).
+After the first four: first set 43 certain, 7 "can't tell", 1 without a word; second set 6, 5 and 1. No number is better yet: these four remove false reports and silent ways, they don't make a fault certain. The one without a word in the second set is another one than before. The last two rows change no number on the practice apps: none of them is written like that. After all of them: first set unchanged, second set 7 certain, 5 "can't tell", none without a word, no false report. The 63 practice apps have 47 lines "can't tell" (45 before).
 
 ## For the owner
 

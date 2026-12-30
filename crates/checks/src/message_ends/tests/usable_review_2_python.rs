@@ -135,3 +135,45 @@ fn a_task_name_that_only_looks_like_a_function() {
         quiet(&app("refund", more));
     }
 }
+
+/// What the app does with its server beside sending keeps no message open.
+#[test]
+fn uses_of_the_server_that_send_nothing() {
+    let wrong = |more: &str| paid(more, "", BODY, "{ order: 1 }");
+    let with = |more: &str| {
+        let server = "socketio = SocketIO(app)\n";
+        let listens =
+            format!("{more}\ndef tell():\n    socketio.emit(\"told\", {{\"text\": 1}})\n");
+        let page = "import { io } from \"socket.io-client\";\nconst socket = io();\nsocket.on(\"told\", (msg) => show(msg.words.trim()));\n";
+        let all = format!("from flask import Flask\nfrom flask_socketio import SocketIO\nfrom tool import watch\napp = Flask(__name__)\n{server}{listens}");
+        repo(&[("shop/live.py", &all), ("web/live.js", page)])
+    };
+    for more in [
+        "socketio.store = {}\nsocketio.store[\"a\"] = 1",
+        "socketio.store.clear()",
+        "count = len(socketio.server.manager.rooms)",
+        "count = len(socketio.server.eio.sockets)",
+        "if hasattr(socketio, \"shutdown\"):\n    pass",
+        "print(socketio)",
+        "known = isinstance(socketio, SocketIO)",
+    ] {
+        println!("{more}");
+        reported(&wrong(more));
+        let seen = with(more);
+        assert_eq!(seen.found.differences.len(), 1, "{:#?}", lines(&seen));
+        let said = lines(&seen).concat();
+        assert!(said.contains("no sender gives it"), "{said}");
+    }
+    // Here somebody else may send it.
+    for more in [
+        "watch(socketio)",
+        "socketio.server.emit(name(), load())",
+        "watch(socketio.server)",
+        "send = socketio.emit\nwatch(send)",
+        "socketio.tell_all(load())",
+    ] {
+        println!("{more}");
+        let said = lines(&with(more)).concat();
+        assert!(!said.contains("no sender gives it"), "{said}");
+    }
+}
