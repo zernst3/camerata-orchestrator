@@ -186,3 +186,39 @@ The three further apps are as before: 7 of 11 certain. The time is as before.
 26. **The rest of cause 22:** `kind === "aws" ? require("./aws") : require("./local")` is still certain. `isAws && require("./aws")` is handled now, the two arms of a `?:` are not.
 
 **Open for point 2:** on the real app the addresses of cause 15 have the right reason now ("a rule may send the address somewhere else"), but the line names only the file with the rule. The schedule that can't be judged isn't named, so nobody can look it up. Causes 16 (with a word that stands elsewhere), 17 and 18 still hold most of the rest.
+
+### A seventh look, `95e51a091`
+
+Still no verdict. More faults are certain, but **the rule that does it also reports correct apps, and the build before did not**.
+
+| | Start | `afa71ae8f` | `95e51a091` |
+|---|---|---|---|
+| Reported for certain, of 24 | 0 | 7 | 8 |
+| Can't tell, or left to a person | 11 | 13 | 12 |
+| Passed over without a word | 13 | 4 | 4 |
+| False reports on these apps | 0 | 0 | 0 |
+| Can't tell on the 5 unchanged apps, as the program counts | 34 | 10 | 10 |
+
+The three further apps: 8 of 11 certain (7 before), no false report. The time is as before.
+
+**Repaired:** 23 (two settings one letter apart are left to a person or stay open), 25 (`%NAME%` in a `.bat` file), 26 (both arms of a `?:`), and 17: a doubt now names the place that may set the name. The schedule of cause 15 is named beside the rule. A workflow that a scheduled one calls is read. Cause 18 is certain on the small apps, in a compose file, in a Dockerfile and in the list of a README.
+
+**27. Another word in a file that starts the app is no proof yet (new, `is_proof` in `compare.rs`; please repair before the marker).** 19 correct apps were written for it. None is reported at `afa71ae8f`, nine are at `95e51a091`:
+
+- **The name with `_FILE` behind it, and code that reads every such name (3 of the 9, and one older small app).** `MAIL_API_KEY_FILE` in the compose file, and
+
+  ```python
+  for name in list(os.environ):
+      if name.endswith("_FILE"):
+          os.environ[name[:-5]] = open(os.environ[name]).read()
+  ```
+
+  The same in Node with `Object.entries(process.env)`, and in a start script with `env | grep _FILE=`. This is the usual way to hand over secrets with Docker, so it stands in many real apps. With a helper `f"{name}_FILE"` it is quiet already. The note "the code sets settings without showing their names" stands right below the certain report. That note, or code that goes through all settings, has to keep the pair open. The control with nobody to read the file is certain, and rightly.
+- **One block for two services (2).** `x-env: &env` with `MYSQL_ROOT_PASSWORD` or `POSTGRES_HOST_AUTH_METHOD`, used by the app and by the database. The name is for the image of the database. When a block is used by a service with a foreign image too, it proves nothing.
+- **A service that is built from another folder (2).** `build: ./broker`, whose Dockerfile is `FROM rabbitmq:3` and copies no code of the app. It counts as the app because it is built here. What counts is whether its Dockerfile copies or starts the code that reads the name.
+- **A Dockerfile on top of an image of the own company (1).** What that image reads isn't known. "An installed package may read it" has the right place for this already: for a person to decide.
+- **Pydantic with `env_nested_delimiter` (1).** `MAIL_HOST_BACKUP` fills the field `backup` of `mail_host`.
+
+**24 is only half repaired, and the same fault is still passed over.** `HF_TOKN` beside `HF_TOKEN` is found. `is_for_others` asks for `Near::Slip` only, so a name with the word of a tool still disappears without a line when it ends in `URI` instead of `URL`, has a word less or more, or has its words in another order. The same three with `MAIL_` are certain. When the code reads a setting with the same first word, the name is one of the app's.
+
+**What still holds back point 2:** three of the four faults that are passed over are cause 16: renamed in the code, and the example keeps the old name. The other one is cause 24.

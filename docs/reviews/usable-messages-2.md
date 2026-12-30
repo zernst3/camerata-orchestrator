@@ -94,3 +94,38 @@ No verdict, because nothing is marked as ready. The commits after marker 2 were 
 `named_in_settings` in `alias.rs` takes the last key before the library. Here this is the package beside it, so `socket.io` counts as another name for the client. Every message then ends in "this use of the library is not followed", at `new Server(...)`. It is the same with `globals: { "socket.io": "io", "socket.io-client": "io" }` in the settings of a build tool. With one package on each line it is right. Two things would help: between the colon and the library there may be only a quote, a path or a call, no comma; and a package that the repository asks for by itself is never another name for this one.
 
 **A reason that isn't true:** a task name that nothing has is now said to be a name that "also stands here", at a place that puts together `f"package.{name}"` and only compares it with a list. Nothing is started there, and the place of the start itself isn't named any more. The `def` rule (cause 6) works; this text built for another purpose takes its place.
+
+## A second look between, `49b239044`
+
+No verdict, because nothing is marked as ready.
+
+| | `1d25794fa` | `49b239044` |
+|---|---|---|
+| Reported for certain, of 40 | 19 | 20 |
+| False reports on real apps | 0 | 1 app, 2 reports, both also on the unchanged app |
+| Time of the app that takes longest for its size | 3 s | 10 s |
+
+**Repaired:** the correct small apps of kinds 3 to 6 are quiet now: the same words in a menu or a reducer, another table with the same key, fields that are added on the way, and settings of a model that stand in another file. Cause 8 is repaired and brings two true reports back in a published package. A message that waits in a variable or a list is compared, and a function that gets a kept connection is followed. One more planted fault is certain through this.
+
+**Three things to repair before the marker.** The first is from the look before and is still there: with `socket.io` and `socket.io-client` on one line of `package.json`, nothing of the Socket.IO server is followed. The other two:
+
+1. **A field that is read before the kind of the message is looked at (point 1, a false report on a real unchanged app).**
+
+   ```js
+   const msg = JSON.parse(event.data);
+   const view = panels[msg.view];
+   switch (msg.type) {
+     case "PAGE": view.show(msg.rows); break;
+     case "USERS": list(msg.users); break;
+   }
+   ```
+
+   Only messages that belong to a panel send `view`. For `USERS` it is `undefined`, the look-up gives nothing, and that branch never uses the result. The report "`view` is read, and no sender gives it" is made for every kind without the field. It isn't new in this commit: small apps show it at `1d25794fa` too. It comes to light because more senders are followed now. Three ways of writing it were tried (a look-up, a function that gets the field, a destructured value), and all three are reported. A field that is read ahead of the branches is needed by a kind only when the branch of that kind uses what was made of it. Otherwise it is "can't tell" at most. When **no** kind sends the field, the certain report is right and should stay: the control for this is found.
+
+2. **Time (point 5).** Since `d72f02178` one app needs 10 seconds where it needed 3, and a component library 2.3 where it needed 1.1. Samples of the running program all stand in the same place: `asked` in `own_functions.rs` calls `has_words_of_its_own` for each `switch` and each comparison of the repository, that calls `runs_of`, and that searches all other files for a mention of the function (`reach.rs`, `mentions`). Two ways out: ask only for the places whose names are among the names that are sent on an open road, which is known after the ends are read, and keep the answer for each function.
+
+**Smaller:**
+
+- **Cause 4 is half repaired.** A text that is kept in a variable or in `this.waiting` is followed. Kept in a field of another object, `app.waiting = json`, it still counts as "put together at run time" and keeps every message to the server open. `Keeper::Field` takes only `this`. This way of writing holds the most messages in the real app that has it.
+- **A wrapper around the connection in Python that adds a field makes the whole message open.** After `data["at"] = now()` in a class of the app, a field that neither the sender nor the wrapper gives was certain before. Now it is "can't tell". What the wrapper adds is known here, so the rest could still be compared. That is the careful side, and no correct app is reported any more.
+- One more line on one real app: a message whose name also stands in another file is open now where it agreed before.
