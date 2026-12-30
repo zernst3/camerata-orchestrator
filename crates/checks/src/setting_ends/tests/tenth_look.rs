@@ -291,3 +291,34 @@ fn a_table_that_code_goes_through_holds_no_labels() {
     // Nobody goes through this one.
     assert_eq!(certain(&[("app/b.py", &there)]), 1);
 }
+
+/// What comes out when a class of settings has a field that the compose file has under another name.
+fn renamed_field(class: &str, old: &str) -> (usize, usize) {
+    let code = format!("from pydantic_settings import BaseSettings, SettingsConfigDict\nclass Settings(BaseSettings):\n    model_config = SettingsConfigDict(env_prefix='SHOP_'{class}\nsettings = Settings()\n");
+    let compose = format!("services:\n  web:\n    build: .\n    environment:\n      SHOP_MAIL_HOST: a\n      SHOP_MAIL_PORT: 5\n      {old}: a\n");
+    let files = [
+        ("app/a.py", code.as_str()),
+        (
+            "Dockerfile",
+            "FROM python:3.12\nCOPY . .\nCMD python app/a.py\n",
+        ),
+        ("compose.yml", &compose),
+    ];
+    let found = compared(&files);
+    let open = found.not_compared.iter().filter(|n| n.similar.is_some());
+    (found.other_names.len(), open.count())
+}
+
+#[test]
+fn a_renamed_field_of_a_class_of_settings() {
+    let needed =
+        ")\n    mail_host: str\n    mail_port: int = 25\n    mail_sender: str\n    url: str = 'x'";
+    assert_eq!(renamed_field(needed, "SHOP_MAIL_FROM"), (1, 0));
+    // The app goes on with the value in the code, and both names stand in one line.
+    let not_needed = needed.replace("mail_sender: str", "mail_sender: str = 'x'");
+    assert_eq!(renamed_field(&not_needed, "SHOP_MAIL_FROM"), (0, 1));
+    // Nothing is wrong.
+    assert_eq!(renamed_field(needed, "SHOP_MAIL_SENDER"), (0, 0));
+    // The old name is like one field, so it is no other half of `SHOP_URL`.
+    assert_eq!(renamed_field(&not_needed, "SHOP_SENDER"), (1, 0));
+}

@@ -27,6 +27,13 @@ impl<'t> Parts<'t> {
         // Spring puts the parts of a name together out of a class.
         self.of_words |=
             text.contains("@ConfigurationProperties") || text.contains("@ConfigMapping");
+        // A class of settings says all its names: `env_prefix="SHOP_"` stands before each field.
+        let has_class = text.contains("BaseSettings");
+        let is_of_class = |before: &str| {
+            let before = before.trim_end_matches(['"', '\'', ' ']);
+            let before = before.trim_end_matches(['=', ':', '"', '\'', ' ']);
+            has_class && before.ends_with("env_prefix")
+        };
         let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
         let mut from = 0;
         while let Some(start) = text[from..].find(is_part).map(|i| from + i) {
@@ -35,7 +42,7 @@ impl<'t> Parts<'t> {
             let word = &text[start..end];
             let (before, after) = (&text[..start], &text[end..]);
             if word.len() >= 4 {
-                if word.ends_with('_') && goes_on(before, after) {
+                if word.ends_with('_') && !is_of_class(before) && goes_on(before, after) {
                     self.starts.insert(word);
                 }
                 if word.starts_with('_') && before.ends_with('}') {

@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::form::{Ends, Kind, Set, SettingName};
+use super::names::near;
 
 /// All words but the last.
 fn family(name: &SettingName) -> Option<&str> {
@@ -60,5 +61,9 @@ pub(super) fn other_half<'e>(
     let is_used_there = own.contains('_') && beside.iter().any(|n| is_near_it(n));
     let is_used_there = is_used_there || of_the_app >= 2;
     let is_asked = ends.asked_by_tests.contains(&set.name) || ends.put_together.contains(&set.name);
-    (is_one && is_used_there && !is_asked && set.unit == unit).then_some(set)
+    // `SHOP_SENDER` is like `SHOP_MAIL_SENDER`, and so no other half of `SHOP_URL`.
+    let mut others = ends.reads.iter().map(|r| &r.name).filter(|n| *n != name);
+    let is_of_another = others.any(|n| near(n.as_str(), set.name.as_str()).is_some());
+    let is_free = !is_asked && !is_of_another;
+    (is_one && is_used_there && is_free && set.unit == unit).then_some(set)
 }
