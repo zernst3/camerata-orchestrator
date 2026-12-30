@@ -141,3 +141,29 @@ fn a_small_function_that_reads_the_setting() {
         assert!(is_another(&asked(&[("src/a.ts", &partner)]), "PARTNER_SUPABASE_URL"));
     }
 }
+
+/// What a helper does decides whether the text of the call is the setting. Anything but its own
+/// parameter, alone and unchanged, as the key of the environment leaves the project open.
+#[test]
+fn a_function_that_gives_something_else_than_the_setting_it_is_asked_for() {
+    let beside = "createClient(process.env.SUPABASE_URL, k).from('orders').select('id');";
+    for helper in [
+        "const all = { SUPABASE_URL: process.env.PARTNER_SUPABASE_URL }; const env = (name) => all[name];",
+        "const env = (name) => process.env.PARTNER_SUPABASE_URL ?? process.env[name];",
+        "function env(name) { if (name === 'SUPABASE_URL') return process.env.PARTNER_SUPABASE_URL; return process.env[name]; }",
+        "const env = (name) => 'https://abcdefghijklmnopqrst.supabase.co';",
+        "const env = (name) => process.env['PARTNER_' + name];",
+        "const env = (name) => process.env[tenant + '_' + name];",
+        "const env = (name) => process.env[`PARTNER_${name}`];",
+        "function env(name) { name = 'PARTNER_' + name; return process.env[name]; }",
+        "function env(name) { let v = process.env[name]; v = process.env.OTHER; return v; }",
+        "const env = (name) => partner() ?? process.env[name];",
+    ] {
+        let code = format!(
+            "{helper} const db = createClient(env('SUPABASE_URL'), k); db.from('orders').select('zz'); {beside}"
+        );
+        let found = asked(&[("src/a.ts", &code)]);
+        assert_eq!(found.differences, [], "{code}");
+        assert!(!found.not_compared.is_empty(), "{code}");
+    }
+}

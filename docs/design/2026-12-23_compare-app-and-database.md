@@ -229,7 +229,7 @@ So the third point of the bar holds on the first 26 apps and not on the new ones
 
 **Known and still open:** items that are copied out of a parameter (`lines.map((line) => ({ ...line, order_id }))`), a client of a hand-written type, a filter put together as text for `.or()`, MySQL's `delete i from items i`. Each of them is "can't tell" and says why.
 
-**State:** Usable app-database 2: ready for review. Points 1 and 4 of the bar hold on everything measured here. Point 2 holds on sets 4 and 6 and not on set 5, and point 3 doesn't hold on the new sets. The switch is off.
+**State:** review 2 says CHANGES (made on the commit before the marker). Its first cause, a false report through a helper for the settings, is repaired: the text of `env("SUPABASE_URL")` counts only when the function uses its parameter, alone and unchanged, as the key of the environment. The second one, numbered files in a folder that isn't called `migrations`, is next. The switch is off.
 
 ## For the owner
 
