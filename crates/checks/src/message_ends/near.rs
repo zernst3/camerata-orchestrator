@@ -9,7 +9,7 @@ const LONG: usize = 8;
 
 /// How many letters differ, or `None` when these are two names. Capitals and the signs between
 /// words (`orderPaid`, `order_paid`) don't count.
-pub(super) fn distance(one: &str, other: &str) -> Option<usize> {
+pub(crate) fn distance(one: &str, other: &str) -> Option<usize> {
     if one == other {
         return Some(0);
     }

@@ -14,6 +14,7 @@
 //! A wrong problem costs more than a missed one. A reader never leaves out in silence what it can't
 //! read, and a name that something unread may make is never called missing.
 
+mod behind;
 pub mod compare;
 mod coverage;
 mod generated_types;
@@ -57,6 +58,7 @@ pub fn read(files: &[(String, String)], readers: &[Box<dyn Reader>]) -> RepoData
     for reader in readers {
         found.add(reader.read(files));
     }
+    found.named_in_sql = behind::named_in_sql(files, &found);
     found
 }
 

@@ -23,7 +23,7 @@ mod constants;
 pub mod form;
 mod lines;
 mod mentions;
-mod near;
+pub(crate) mod near;
 mod notes;
 pub mod pattern;
 mod reach;

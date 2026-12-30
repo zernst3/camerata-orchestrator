@@ -7,6 +7,7 @@
 //! files describe the database at all ([`SEVERAL`]). A name that the files themselves take away or
 //! rename, and one on a table that they make, needs no such measure. Everything else is not compared, with its reason.
 
+mod behind;
 mod claims;
 mod look;
 
@@ -17,9 +18,9 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camerata_api_types::app_database::{
-    Argument, Asks, Comparison, Difference, Does, Fields, Function, InTypesOnly, Name, NotCompared,
-    NotCovered, OneOf, Place, Query, Related, RepoDatabase, SchemaPlace, SecondMeasure, Shown,
-    SqlGoes, TablesUsed, Used, What, Why, FORMAT,
+    Argument, Asks, Comparison, Difference, Does, Fields, Function, InTypesOnly, LiveName, Name,
+    NotCompared, NotCovered, OneOf, Place, Query, Related, RepoDatabase, SchemaPlace,
+    SecondMeasure, Shown, SqlGoes, TablesUsed, Used, What, Why, FORMAT,
 };
 
 use self::look::{Database, Found, Look, Seen};
@@ -88,7 +89,9 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
     let mut all_columns = 0;
     let mut rest_on_measure = 0;
     let mut outside = Vec::new();
+    let mut whole = Vec::new();
     for (repo, found) in repos {
+        done.in_sql.extend(&found.named_in_sql);
         queries += found.queries.len();
         all_columns += found.queries.iter().filter(|q| q.all_columns).count();
         for query in &found.queries {
@@ -114,9 +117,13 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
             }
             done.whole = true;
             done.rests_on_measure = false;
+            let before = done.differences.len();
             done.query(query);
             compared += usize::from(done.whole);
             rest_on_measure += usize::from(done.whole && done.rests_on_measure);
+            if done.whole && !done.rests_on_measure && done.differences.len() > before {
+                whole.push(before..done.differences.len());
+            }
         }
     }
     let counted = Counted {
@@ -124,6 +131,7 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
         compared,
         all_columns,
         rest_on_measure,
+        whole,
     };
     let elsewhere = std::mem::take(&mut done.elsewhere);
     let mut comparison = done.finish(counted, outside);
@@ -191,6 +199,8 @@ struct Counted {
     /// How many of the compared ones have a difference that counts only when the files describe the
     /// database.
     rest_on_measure: usize,
+    /// The differences of each of the others that has some.
+    whole: Vec<std::ops::Range<usize>>,
 }
 
 /// One pass over the queries.
@@ -213,6 +223,10 @@ struct Pass<'a> {
     by_model: bool,
     used: BTreeSet<Name>,
     made_by_none: BTreeSet<Name>,
+    /// The columns that queries ask for and that are there.
+    there: BTreeSet<(Name, String)>,
+    /// The columns that no file makes and that SQL in the files names.
+    in_sql: BTreeSet<&'a LiveName>,
     differences: Vec<Difference>,
     not_compared: BTreeSet<NotCompared>,
     in_types_only: BTreeSet<InTypesOnly>,
@@ -235,6 +249,8 @@ impl<'a> Pass<'a> {
             by_model: false,
             used: BTreeSet::new(),
             made_by_none: BTreeSet::new(),
+            there: BTreeSet::new(),
+            in_sql: BTreeSet::new(),
             differences: Vec::new(),
             not_compared: BTreeSet::new(),
             in_types_only: BTreeSet::new(),
@@ -247,11 +263,25 @@ impl<'a> Pass<'a> {
         let described = none < SEVERAL;
         let second = none < SEVERAL || none * ONE_IN < used;
         let mut not_compared: Vec<NotCompared> = self.not_compared.into_iter().collect();
+        let known = |is_described| behind::Known {
+            is_described,
+            in_sql: self.in_sql.clone(),
+            there: &self.there,
+        };
         let given = |described: bool| -> Vec<Difference> {
+            let behind = behind::tables(&self.differences, &known(described));
             let all = self.differences.iter();
             let stays = all.filter(|d| described || !rests_on_measure(d));
+            let stays = stays.filter(|d| !behind::explains(&behind, d));
             stays.cloned().collect()
         };
+        let behind = behind::tables(&self.differences, &known(described));
+        not_compared.extend(behind::said(&behind, &self.differences));
+        let is_open = |all: &&std::ops::Range<usize>| {
+            let mut all = self.differences[(*all).clone()].iter();
+            all.any(|d| behind::explains(&behind, d))
+        };
+        let open = counted.whole.iter().filter(is_open).count();
         if !described {
             let held_back = self.differences.iter().filter(|d| rests_on_measure(d));
             not_compared.extend(held_back.map(|d| NotCompared {
@@ -270,8 +300,8 @@ impl<'a> Pass<'a> {
             format: FORMAT,
             queries: counted.queries,
             compared: match described {
-                true => counted.compared,
-                false => counted.compared - counted.rest_on_measure,
+                true => counted.compared - open,
+                false => counted.compared - counted.rest_on_measure - open,
             },
             all_columns: counted.all_columns,
             models: 0,
@@ -490,6 +520,7 @@ impl<'a> Pass<'a> {
     ) {
         match self.look.column(database, seen, table, name) {
             Found::There => {
+                self.there.insert((table.clone(), name.to_string()));
                 if let Some(why) = self.look.may_be_gone(database, table, Some(name)) {
                     self.leave_open(Some(format!("{table}.{name}")), &why);
                 }

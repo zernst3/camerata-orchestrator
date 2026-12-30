@@ -53,6 +53,10 @@ pub struct RepoDatabase {
     /// What models say about columns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<Claim>,
+    /// Columns that queries ask for, that no file makes and that SQL in the files names: somebody
+    /// made them outside of the files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_in_sql: Vec<LiveName>,
     /// The code that may ask the database for something and was not read.
     #[serde(default)]
     pub queries_not_read: Vec<NotRead>,
@@ -79,6 +83,7 @@ impl Default for RepoDatabase {
             in_types: Vec::new(),
             may_be_left_out: Vec::new(),
             claims: Vec::new(),
+            named_in_sql: Vec::new(),
             queries_not_read: Vec::new(),
             not_covered: Vec::new(),
         }
@@ -93,6 +98,7 @@ impl RepoDatabase {
         self.in_types.extend(other.in_types);
         self.may_be_left_out.extend(other.may_be_left_out);
         self.claims.extend(other.claims);
+        self.named_in_sql.extend(other.named_in_sql);
         self.queries_not_read.extend(other.queries_not_read);
         for one in other.not_covered {
             self.add_not_covered(one);

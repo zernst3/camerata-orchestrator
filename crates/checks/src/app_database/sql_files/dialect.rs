@@ -72,7 +72,7 @@ pub(in crate::app_database) fn shown(text: &str) -> BTreeSet<Dialect> {
     found.map(|(dialect, _)| *dialect).collect()
 }
 
-fn without_comments(text: &str) -> String {
+pub(in crate::app_database) fn without_comments(text: &str) -> String {
     let lines = text.lines().map(|line| line.split("--").next());
     lines.flatten().collect::<Vec<_>>().join("\n")
 }

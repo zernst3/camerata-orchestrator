@@ -50,21 +50,25 @@ pub(super) struct SqlFiles;
 
 type File = (String, String);
 
+/// The files of SQL that say what the database holds.
+pub(super) fn counted(files: &[File]) -> Vec<&File> {
+    let has_refinery = tools::uses_crate(files, "refinery");
+    let counts = |path: &str| {
+        path.ends_with(".sql")
+            && !skipped(path)
+            // What the tool keeps for itself of a database on one computer.
+            && !path.contains("supabase/.")
+            && (is_seed(path)
+                || (describes_the_database(path) && !takes_back(path, files, has_refinery)))
+    };
+    let all = files.iter();
+    all.filter(|(path, text)| counts(path) && !is_of_another_store(path, text))
+        .collect()
+}
+
 impl Reader for SqlFiles {
     fn read(&self, files: &[File]) -> RepoDatabase {
-        let has_refinery = tools::uses_crate(files, "refinery");
-        let counts = |path: &str| {
-            path.ends_with(".sql")
-                && !skipped(path)
-                // What the tool keeps for itself of a database on one computer.
-                && !path.contains("supabase/.")
-                && (is_seed(path)
-                    || (describes_the_database(path) && !takes_back(path, files, has_refinery)))
-        };
-        let sql: Vec<&File> = files
-            .iter()
-            .filter(|(path, text)| counts(path) && !is_of_another_store(path, text))
-            .collect();
+        let sql = counted(files);
         let mut folders: Vec<String> = sql.iter().filter_map(|f| series(&f.0)).collect();
         folders.sort();
         folders.dedup();

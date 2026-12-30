@@ -65,9 +65,16 @@ fn a_block_that_fills_a_variable_makes_no_table() {
 fn a_function_that_runs_hides_what_it_makes_and_no_name_it_only_reads() {
     let make = "create function setup() returns void language plpgsql as $$ begin
         create table refunds (id int); perform colour from orders; end $$; select setup();";
-    let code = "supabase.from('refunds').select('id'); supabase.from('orders').select('colour');";
-    let found = compared(&[ORDERS, make], code);
-    assert_eq!(differences(&found), ["column orders.colour (never made)"]);
+    let code = "supabase.from('refunds').select('id'); supabase.from('orders').select('colour');
+      supabase.from('customers').select('colour');";
+    let customers = "create table customers (id int);";
+    let found = compared(&[ORDERS, customers, make], code);
+    assert_eq!(
+        differences(&found),
+        ["column customers.colour (never made)"]
+    );
+    // The function reads it, so the files are behind the database there.
+    assert!(reason(&found, "orders").contains("no file makes colour"));
     assert!(reason(&found, "refunds").contains("runs a function"));
 }
 
