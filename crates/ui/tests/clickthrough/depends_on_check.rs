@@ -357,6 +357,18 @@ fn the_next_rows_form_stays_when_a_save_ends_late() {
         "half a question is back",
         &format!("{question} === 'Half a question'"),
     );
+    // `E` takes the pane from the table: the question waits then too.
+    stack.click(".site-row .col-loc", &next);
+    stack.key("e");
+    stack.wait_for(
+        "the pane asks for a letter",
+        "!document.querySelector('#check-what')",
+    );
+    stack.click(OPEN_CHECK, "");
+    stack.wait_for(
+        "half a question is back after E",
+        &format!("{question} === 'Half a question'"),
+    );
     stack.click("[data-control='site-detail-cancel']", "Cancel");
     stack.wait_for(
         "the form is closed",

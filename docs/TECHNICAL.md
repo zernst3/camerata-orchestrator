@@ -10092,8 +10092,9 @@ finds its check by the False positive or by the Confirmed, `StaleCheckView::answ
 `Work::use_again` brings the undo to its end before it writes the check on the new row.
 
 **Half typed.** `depends_on_check/half_typed.rs` (`HalfTyped`, held by `DetailCtl`) keeps the form of a
-check for its row and the form of an answer for its check when another row or another form takes the
-pane. A form that nobody typed in is not kept. Cancel and a Save that worked end it.
+check for its row and the form of an answer for its check when another row, another form or the question
+for a letter (`E`) takes the pane. A form that nobody typed in is not kept. Cancel, Esc and a Save that
+worked end it. It lives as long as the screen: another screen of the app ends it too.
 
 **The routes** are in `checks/routes.rs`: save, answer, undo, finish and use again, all under
 `/api/projects/:id/checks`. They refuse an earlier inspection as the decision routes do.

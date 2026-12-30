@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use camerata_api_types::review_view::SiteRow;
 
-use crate::edits::DetailMode;
+use crate::edits::{DetailAction, DetailMode};
 
 /// Said when a form opens with what was typed before.
 pub const BACK_AGAIN: &str = "What you typed here before is back. Cancel throws it away.";
@@ -38,8 +38,34 @@ pub struct HalfTyped {
 }
 
 impl HalfTyped {
+    /// The pane goes from `now` to `next` by `action`. A check's form that has to give way, to another
+    /// form or to the question for a letter, is left. The answer is what the pane shows, and whether
+    /// that is what was typed there before.
+    pub fn turn(
+        &mut self,
+        now: &DetailMode,
+        next: DetailMode,
+        action: &DetailAction,
+        row: &SiteRow,
+    ) -> (DetailMode, bool) {
+        if *now == next {
+            return (next, false);
+        }
+        let of_a_check = matches!(next, DetailMode::Check(_) | DetailMode::Answer(_));
+        if action.opens_a_form() || !of_a_check {
+            self.leave(now);
+        }
+        if !action.opens_a_form() {
+            return (next, false);
+        }
+        match self.open(&next, row) {
+            Some(before) => (before, true),
+            None => (next, false),
+        }
+    }
+
     /// `fresh` opens on `row`. The answer is what was typed there before, to show in its place.
-    pub fn open(&mut self, fresh: &DetailMode, row: &SiteRow) -> Option<DetailMode> {
+    fn open(&mut self, fresh: &DetailMode, row: &SiteRow) -> Option<DetailMode> {
         let of = FormOf::of(fresh, row)?;
         let before = self.left.remove(&of);
         self.open = Some((of, fresh.clone()));
@@ -73,6 +99,11 @@ impl HalfTyped {
             self.left.remove(of);
         }
     }
+}
+
+/// The same form with the same texts, whatever error stands in it.
+pub fn same_texts(a: &DetailMode, b: &DetailMode) -> bool {
+    without_error(a) == without_error(b)
 }
 
 fn without_error(mode: &DetailMode) -> DetailMode {

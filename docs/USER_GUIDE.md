@@ -2330,8 +2330,9 @@ takes back the rest. If the code changes before you press it and you were taking
 stale line offers the check without that answer.
 
 **Half a question.** What you typed in the form of a check, or in **Record the answer**, waits on its row
-while you look at another one. The form opens with it again. **Cancel** throws it away and so does closing
-the app.
+while you look at another one, open another form or press `E`. The form opens with it again. **Cancel**
+or `Esc` in the form throws it away, and so does going to another screen or closing the app. Nothing on
+the row shows that something waits there.
 
 **What the client reads.** An open check never holds the export. Above **Export product** a line says
 how many findings go out with one, and **Show them in the table** lists them. The severity you chose
