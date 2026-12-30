@@ -23,12 +23,17 @@ fn words(one: &str, other: &str) -> Option<[String; 2]> {
     (a.len().min(b.len()) <= SHORT).then(|| [a, b].map(str::to_ascii_lowercase))
 }
 
+/// A name that the code reads and one that a file sets, with the words that no file had yet.
+struct Pair<'e> {
+    names: [&'e SettingName; 2],
+    missing: Vec<(usize, String)>,
+}
+
 pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     let read: BTreeSet<&SettingName> = ends.reads.iter().map(|r| &r.name).collect();
     let set = ends.sets.iter().filter(|s| s.kind != Kind::Code);
     let set: BTreeSet<&SettingName> = set.map(|s| &s.name).collect();
-    // Each pair with the words that no file had yet.
-    let mut open: Vec<([&SettingName; 2], Vec<(usize, String)>)> = Vec::new();
+    let mut open: Vec<Pair<'_>> = Vec::new();
     for one in &read {
         for other in set.iter().filter(|other| *other != one) {
             crate::ends_stop::look();
@@ -37,7 +42,10 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
                 continue;
             }
             if let Some(words) = words(a, b).filter(|_| near(a, b) == Some(Near::Slip)) {
-                open.push(([*one, *other], words.into_iter().enumerate().collect()));
+                open.push(Pair {
+                    names: [*one, *other],
+                    missing: words.into_iter().enumerate().collect(),
+                });
             }
         }
     }
@@ -47,7 +55,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     for (_, text) in files {
         crate::ends_stop::look_now();
         let small = text.to_ascii_lowercase();
-        for (names, missing) in &mut open {
+        for Pair { names, missing } in &mut open {
             missing.retain(|(i, word)| {
                 let whole = names[*i].as_str().to_ascii_lowercase();
                 let mut all = small.match_indices(word.as_str());
@@ -55,8 +63,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             });
         }
     }
-    let both = open.iter().filter(|(_, missing)| missing.is_empty());
-    ends.two_words = both
-        .map(|([a, b], _)| ((*a).clone(), (*b).clone()))
-        .collect();
+    let both = open.iter().filter(|pair| pair.missing.is_empty());
+    let both = both.map(|pair| (pair.names[0].clone(), pair.names[1].clone()));
+    ends.two_words = both.collect();
 }
