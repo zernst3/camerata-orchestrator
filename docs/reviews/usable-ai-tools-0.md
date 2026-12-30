@@ -252,3 +252,35 @@ No verdict, there is no marker yet. The counts for tools are the same as before,
 2. **An old form of the value that the code asks for first.** `if (p.v === 2) return p.name; return p.title;` and `if ('title' in p) return p.title; return p.label;`. Both read the old field only for a value that an older version stored. A read behind a condition on the same value should be a note, as with `p.label ?? p.title`.
 
 **For the owner:** a field that nothing writes, where the code goes on with a default, loses what the person had stored without any error. Today it is a note. (A) Leave it, and count such faults as "can't tell". (B) Make it a question for a person when a field of the same value is written and nothing reads it. In my sets B brings two more faults to a person, and also one look-alike.
+
+## A short look at `9db01b867b09ad49110e929862dc56844c834bc5` (AI tools: steps that rename every field)
+
+No verdict, no marker yet. One step, about a cause that I had published. **It is solved:** the correct apps where a loop puts the
+same beginning in front of every field, or a list in another code or JSON file gives the new names, are now "can't tell"
+with the line of the step. No fault became uncertain by it, and a plain sorting step doesn't open anything.
+
+| AI tools, all three sets | Before | Now |
+|---|---|---|
+| Planted faults | 60 | 60 |
+| Reported for certain | 14 | 14 |
+| Correct look-alikes reported | 0 of 38 | 0 of 38 |
+| False reports on 15 unchanged apps | 0 | 0 |
+| Can't tell on the 15 unchanged apps | 104 (6.9 per app) | 104 (6.9 per app) |
+
+**The distance to the page is in another place.** 14 of 60 is far from 8 of 10, and 6.9 "can't tell" is far from two. Seven of the 15 apps have
+all 104 points. The two causes that count most are the ones I have named before: the low-level server of the
+official MCP package isn't read, and a second description of the same tool makes the first one uncertain with a reason that isn't true.
+The next step should go there.
+
+**What is left of the renaming**, all made up, all reported for certain in the version before too. In each, one other
+field keeps its name, and that counts as the proof that no rule renames. For a rule with a condition or a list it is none:
+
+```python
+for old, new in load().items():           # the list is in a file that a setting names, or in a .txt or .csv file
+    if old in props: props[new] = props.pop(old)
+props[k.replace("our", "or")] = props.pop(k)      # changes `colour`, leaves `size`
+```
+
+When the list behind a step isn't found, or the new name is made by a function that may leave some names as they are,
+the step has not been understood, and the tool should stay "can't tell". When the list is found and doesn't have the name,
+a certain report is right, and it is given today.

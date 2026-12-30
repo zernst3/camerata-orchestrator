@@ -315,3 +315,90 @@ Four of the 16 apps have 60 of them. The first group is mostly a row that is bui
 `const row = {}; if (a) row.b = a;` or `toRow(input)`. The names that are shown there could be compared, and only the rest be open. The same goes for the conditions:
 each branch names its columns, so each can be compared by itself. Several points in one file with one cause could be
 one point with its places, as is done for the tables that are behind.
+
+## A third short look, at `fb777bb1c11ec543014b68b7d277ffdf8dd4b332`, before the second marker
+
+No verdict. Three more steps, the same three sets of apps. For the first time the planted faults are above 80 percent and
+none is passed over. But the new reading of rows and of several apps in one repository reports correct code, eleven times in
+my made-up apps. None of the eleven was reported by the version before. That has to be mended before the marker.
+
+| | At marker 1 | `efed68edb` | Now | What the page asks |
+|---|---|---|---|---|
+| Planted faults, all three sets | 81 | 81 | 81 | |
+| Reported for certain | 53 | 65 | 67 (83 percent; 18 of 24, 25 of 30, 24 of 27) | 80 percent |
+| Can't tell | 20 | 13 | 14 | |
+| Passed over | 8 | 3 | 0 | none |
+| Correct look-alikes reported | 0 of 52 | 0 of 52 | 0 of 52 | none |
+| False reports on the unchanged apps | 32 | 1 | 1 | none |
+| Can't tell for each unchanged app, on average | 18.2 | 4.1 | 3.3 | fewer than 2 |
+| Places not read whose client isn't traced, all 16 apps | 72 | 72 | 72 | said in the coverage line |
+
+**Two corrections of my own numbers.** The 19.9 "can't tell" per app at marker 1, in the table of the look before, had the
+places that aren't read in it, and the later numbers did not. The same way, marker 1 has 18.2. With every place that isn't read the row is
+27.5, 13.0 and 12.2. I count the 72 places by themselves from now on, because the page wants them in the coverage line. And one of my
+look-alikes was no look-alike: I had changed a name in one of two places, and the check has now found the other. It is
+out of the count, so 52 are left.
+
+**Solved:** a row from a function, from `result.row` or from `push` is read; a client from a context of React or from a
+handler; a conflict target without a unique rule, names that a `with` or a query in brackets doesn't give, `merge into`, and
+an insert with another number of values are all said now; `with rollup`, `lock in share mode` and an empty text in
+double quotes no longer give a false report. Of 26 correct queries that
+name their own rows, 25 got no word. The time is about 10 percent shorter than in the version before.
+
+### New false reports, to be mended before the marker
+
+1. **A second app of the repository with a project of its own.** Whether two clients may ask different projects is now asked
+   only within one program. So in a repository with two apps, each has one address, and both are held against the same files:
+
+   ```ts
+   // apps/web/src/a.ts                                  the files are its own: supabase/migrations
+   createClient(process.env.SUPABASE_URL!, key)
+   // apps/partner/src/a.ts
+   createClient(process.env.PARTNER_SUPABASE_URL!, key).from('orders').select('nr')     // reported for certain
+   ```
+
+   The same with `LEGACY_URL`, with the files in `apps/web/supabase` or at the root, with and without workspaces. Before,
+   it was "can't tell" with the true reason. Two apps may share a file of settings or not: what counts is whether their
+   addresses have the same name. When they differ, the files belong to one of them, and the check has to know which
+   (the folder they stand in, the address without a word of its own) or leave both open.
+2. **A row that is changed after a function gave it.** The names are looked for on the variable, but not on a field of it and not in a loop:
+
+   ```ts
+   const r = make(b); delete r.row.tmp; db.from('orders').insert(r.row);                  // `tmp` reported
+   const r = make(b); r.row.shop_id = s; db.from('orders').insert(r.row);                 // `shop_id` "left out"
+   for (const x of b) rows.push({ total: x.t }); for (const r of rows) r.shop_id = s;     // `shop_id` "left out"
+   rows.forEach(r => { r.shop_id = s; });                                                 // the same
+   rows.filter(r => { const k = r.keep; delete r.keep; return k; })                       // `keep` reported
+   ```
+
+   The rule that works for `row.note = note` is right: when something else may have changed the row, it is not shown. A loop over the
+   list, a callback that gets its rows, and a write to `result.row.x` are such things.
+3. **A function that gives several forms.** Every form is held against the table, also the one that never gets there:
+
+   ```ts
+   function toRow(b) { if (!b.t) return { error: 'x' }; return { total: b.t, shop_id: b.s }; }
+   const r = toRow(b); if (r.error) return r; db.from('orders').insert(r);                // column `error` reported
+   function toRow(kind, b) { if (kind === 'shop') return { title: b.t }; return { total: b.t }; }   // each table gets the other's names
+   ```
+
+   A name is certain when every form has it. Or when exactly one form fits the table but for this name. Otherwise the
+   form isn't known. The first of the two examples is the usual way to give back an error.
+
+### Still open from the look before
+
+- **Names that are words of SQL** (`key`, `date`, `text`, `check`, `owner` of the other table) are held back with an untrue reason. One of
+  my faults is lost by it.
+- **A small function `(client, text)`** isn't read, and nothing says so. It is still a fault passed over without a word.
+- **The false report on an unchanged app**: a needed value left out, though the app's own client adds it.
+- **`INTERNAL`, `MASTER` and the like** still make several clients of one app one address. The new words for regions (`EU`,
+  `US`) are the same case: regions mostly have the same tables, so leaving them is fine.
+- **A second SQLite file with a fixed name**, and `expo-sqlite`, which no line mentions.
+- New and small: `delete i from items i left join ...` and `insert ... as fresh on duplicate key update n = fresh.n` (MySQL), and
+  `from (table orders) t`, are correct and get "none of them is `i.id`", which isn't true.
+
+### What makes the 53 open points on the 16 unchanged apps
+
+18 times not all names are shown, 16 times the name is put together while the app runs, 13 times a condition decides what
+belongs to a query, 6 times the files are behind or don't make a table. Twelve of the 13 conditions are one helper in one app: three
+queries with four conditions each. Said once with its places, it would be one point. Counted that way, one for each cause and file,
+the 53 points are 34, which is 2.1 per app, and no fault is hidden by it.
