@@ -210,7 +210,11 @@ fn an_undo_down_to_an_earlier_decision_waits() {
         store.record("a", DecisionState::Confirmed, "");
         let second = store.record("a", DecisionState::Ignored, "accepted");
         read(&queue, &store);
-        assert_eq!(queue.keep_undo(&second, false), None, "not a plain one");
+        assert_eq!(
+            queue.keep_undo(&second, false, NOW),
+            None,
+            "not a plain one"
+        );
         if arrived {
             done(store.revoke(&second, false)).unwrap();
         }
@@ -237,7 +241,7 @@ fn a_whole_row_taken_back_waits() {
     store.record("a", DecisionState::Confirmed, "");
     let second = store.record("a", DecisionState::Ignored, "accepted");
     read(&queue, &store);
-    assert_eq!(queue.keep_undo(&second, true).as_deref(), Some("a"));
+    assert_eq!(queue.keep_undo(&second, true, NOW).as_deref(), Some("a"));
     assert_eq!(waits(&queue, "a"), Some(None));
     rounds(&queue, &store);
     assert_eq!(store.holds("a"), (None, 2));

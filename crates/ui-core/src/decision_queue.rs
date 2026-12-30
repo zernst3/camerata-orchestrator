@@ -724,7 +724,7 @@ impl DecisionQueue {
         if sent {
             bridge.decision_unanswered(req, &disposition);
         } else {
-            bridge.ask_again(&req.key);
+            bridge.ask_again(&req.key, &req.run_id, &req.decided_at);
         }
         wanted.insert(req.key.clone(), disposition);
         bridge.observe(&wanted, &req.run_id, &req.decided_at);
@@ -758,8 +758,8 @@ impl DecisionQueue {
             wanted.remove(key);
         }
         let mut bridge = self.bridge.borrow_mut();
-        bridge.ask_again(key);
         let run = bridge.run_id().to_string();
+        bridge.ask_again(key, &run, now);
         bridge.observe(&wanted, &run, now);
     }
 
@@ -807,10 +807,14 @@ impl DecisionQueue {
     /// row, or `None` when the undo cannot wait here: the record is not known as the only one on
     /// its row, so taking the row back would take back more than was asked.
     /// With `whole_row` everything on the row was to be taken back.
-    pub fn keep_undo(&self, decision_id: &str, whole_row: bool) -> Option<String> {
+    pub fn keep_undo(&self, decision_id: &str, whole_row: bool, now: &str) -> Option<String> {
         let mut bridge = self.bridge.borrow_mut();
         let key = bridge.undo_unanswered(decision_id, whole_row)?;
-        self.wanted.borrow_mut().remove(&key);
+        let mut wanted = self.wanted.borrow_mut();
+        wanted.remove(&key);
+        // It waits from now on, over the record it was made on.
+        let run = bridge.run_id().to_string();
+        bridge.observe(&wanted, &run, now);
         Some(key)
     }
 

@@ -4866,7 +4866,9 @@ the same two tiers:
   these rows (`load_decisions`, `DecisionBridge::open_the_stopped`), so the same decision made on such a
   row while the server is away is sent, and nothing is sent or taken back on its own. An undo of it takes
   back that decision only, also when it was stored and its answer was lost (`Stamp::leaves`). An undo never
-  spares a decision that the reviewer had taken back before (`DecisionBridge::left_under`). A correction of the
+  spares a decision that the reviewer had taken back before (`DecisionBridge::left_under`). A change of a
+  decision that waits names the record that the first one was made over (`DecisionBridge::observe`), because
+  the row does not show what another window stored meanwhile: that one stands and the page says so. A correction of the
   Engine Check never keeps a decision that stopped (`keep_ruling`). Tests:
   `crates/server/tests/group_decision_stopped_e2e.rs`, `package_same_as_table_e2e.rs`,
   `release_gate/needs_decision_tests.rs` and the click-through `group_decision_stopped.rs`.

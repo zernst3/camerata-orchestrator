@@ -193,7 +193,7 @@ fn an_undo_without_an_answer_waits() {
         if arrived {
             done(store.revoke(&id, false)).unwrap();
         }
-        assert_eq!(queue.keep_undo(&id, false), Some("a".to_string()));
+        assert_eq!(queue.keep_undo(&id, false, NOW), Some("a".to_string()));
         assert_eq!(shown(&queue), Some(TriageState::Unresolved));
         assert!(read(&queue, &store).gave_way.is_empty());
         let out = send(&queue, &store);
@@ -212,8 +212,8 @@ fn what_cannot_wait_is_refused() {
     store.record("a", DecisionState::Confirmed, "");
     let second = store.record("a", DecisionState::Ignored, "accepted");
     read(&queue, &store);
-    assert_eq!(queue.keep_undo(&second, false), None);
-    assert_eq!(queue.keep_undo("a record nobody knows", false), None);
+    assert_eq!(queue.keep_undo(&second, false, NOW), None);
+    assert_eq!(queue.keep_undo("a record nobody knows", false, NOW), None);
     let merge = DecisionState::MergedInto("b".into());
     assert!(!queue.keep(&request("a", merge, "same", ""), true));
     let mut answers = confirm("a");
@@ -470,7 +470,7 @@ fn a_row_decided_twice_goes_back_to_unresolved_without_a_word_of_another_window(
         store.record("a", DecisionState::FalsePositive, "fine");
         let last = store.record("a", DecisionState::Confirmed, "");
         read(&queue, &store);
-        assert!(queue.keep_undo(&last, true).is_some());
+        assert!(queue.keep_undo(&last, true, NOW).is_some());
         read(&queue, &store);
         if elsewhere {
             store.record("a", DecisionState::TechDebtNow, "");
@@ -510,19 +510,23 @@ fn a_second_undo_leaves_the_same_record_as_the_first() {
     }
 }
 
+/// Numbers for a random test, the same ones each time, so that a failure comes again.
+fn numbers() -> impl FnMut(u64) -> u64 {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    move |of| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 32) % of
+    }
+}
+
 /// One row, undecided, decided or with a decision that stopped counting, and then presses, Undo,
 /// Move to Unresolved, closing the app, lost answers and reads in any order: at the end the store
 /// says what the screen showed last.
 #[test]
 fn whatever_is_pressed_the_row_ends_as_it_was_shown() {
-    // A fixed row of numbers, so that a failure comes again.
-    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-    let mut pick = |of: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed >> 32) % of
-    };
+    let mut pick = numbers();
     let states = [
         (DecisionState::Confirmed, TriageState::Confirmed),
         (DecisionState::TechDebtNow, TriageState::TechDebt),
@@ -601,3 +605,153 @@ fn whatever_is_pressed_the_row_ends_as_it_was_shown() {
 }
 
 const RANDOM_RUNS: usize = 20_000;
+
+/// The server answers and fails at every write. Another window decides the row, and the reviewer,
+/// who still sees their own waiting decision, changes it, undoes it or moves it to Unresolved. The
+/// other decision stands and is told, also when the app was closed in between.
+#[test]
+fn a_change_of_a_waiting_decision_leaves_one_made_elsewhere_meanwhile() {
+    for closed in [false, true] {
+        for change in ["another", "undo", "unresolved"] {
+            let case = format!("{change}, closed: {closed}");
+            let (mut queue, store) = (DecisionQueue::default(), Store::default());
+            let first = store.record("a", DecisionState::Confirmed, "");
+            read(&queue, &store);
+            store.fails_at.set(Some("a"));
+            let req = request("a", DecisionState::TechDebtNow, "", &first);
+            assert!(queue.keep(&req, true));
+            store.record("a", DecisionState::FalsePositive, "theirs");
+            super::round(&queue, &store);
+            if closed {
+                queue = close_and_open(&queue, &store);
+            }
+            match change {
+                "another" => {
+                    let req = request("a", DecisionState::Confirmed, "mine", &first);
+                    assert!(queue.keep(&req, false));
+                }
+                "undo" => queue.undo_waiting("a", NOW),
+                _ => queue.unresolve_waiting("a", NOW),
+            }
+            store.fails_at.set(None);
+            assert_eq!(super::rounds(&queue, &store), ["a"], "{case}: it is told");
+            let theirs = (Some(DecisionState::FalsePositive), 2);
+            assert_eq!(store.holds("a"), theirs, "{case}");
+        }
+    }
+}
+
+/// The undo of a stored decision gets no answer and never arrived. Another window decides the row
+/// before the store is read again: that decision stands and is told.
+#[test]
+fn an_undo_without_an_answer_leaves_a_decision_made_elsewhere_meanwhile() {
+    for whole_row in [false, true] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        let mine = store.record("a", DecisionState::Confirmed, "");
+        read(&queue, &store);
+        assert!(queue.keep_undo(&mine, whole_row, NOW).is_some());
+        store.record("a", DecisionState::FalsePositive, "theirs");
+        assert_eq!(super::rounds(&queue, &store), ["a"], "it is told");
+        assert_eq!(store.holds("a").0, Some(DecisionState::FalsePositive));
+    }
+}
+
+/// The same row with another window that decides it at any moment, and a server that also fails at
+/// writes: a decision made elsewhere goes only when the screen has shown it.
+#[test]
+fn whatever_is_pressed_a_decision_made_elsewhere_goes_only_after_it_was_shown() {
+    let mut pick = numbers();
+    let states = [
+        DecisionState::Confirmed,
+        DecisionState::TechDebtNow,
+        DecisionState::FalsePositive,
+    ];
+    let mut theirs_met = 0;
+    for run in 0..RANDOM_RUNS {
+        let store = Store::default();
+        let mut steps = vec![["undecided", "decided"][pick(2) as usize].to_string()];
+        if steps[0] == "decided" {
+            store.record_at("a", DecisionState::FalsePositive, "", NOW);
+        }
+        let mut queue = DecisionQueue::default();
+        read(&queue, &store);
+        let hands_over = pick(2) == 0;
+        let (mut shown, mut told) = (std::collections::HashSet::new(), false);
+        for _ in 0..3 + pick(7) {
+            let waits = queue.waits_alone("a");
+            let on_row = queue.bridge.borrow().last_live("a");
+            if !waits {
+                shown.insert(on_row.clone());
+            }
+            let decided = queue.shows("a").is_some();
+            match pick(8) {
+                0 | 1 => {
+                    let state = states[pick(3) as usize].clone();
+                    let mut req = request("a", state.clone(), "", &on_row);
+                    req.decided_at = format!("2026-07-02T10:00:{:02}Z", steps.len());
+                    let arrives = !waits && pick(2) == 0;
+                    if arrives {
+                        let _ = store.take(&req);
+                    }
+                    steps.push(format!("{state:?}, no answer, arrives: {arrives}"));
+                    assert!(queue.keep(&req, !waits), "{steps:?}");
+                }
+                2 if waits && queue.before.borrow().contains_key("a") => {
+                    steps.push("Undo".into());
+                    queue.undo_waiting("a", NOW);
+                }
+                3 if waits => {
+                    steps.push("Move to Unresolved".into());
+                    queue.unresolve_waiting("a", NOW);
+                }
+                3 if decided => {
+                    steps.push("Move to Unresolved, no answer, never arrives".into());
+                    assert!(queue.keep_undo(&on_row, true, NOW).is_some(), "{steps:?}");
+                }
+                4 => {
+                    steps.push("closed and opened".into());
+                    queue = close_and_open(&queue, &store);
+                }
+                5 => {
+                    steps.push("one round, the write fails".into());
+                    store.fails_at.set(Some("a"));
+                    told |= !super::round(&queue, &store).is_empty();
+                    store.fails_at.set(None);
+                }
+                6 => {
+                    steps.push("one round".into());
+                    told |= !super::round(&queue, &store).is_empty();
+                }
+                7 => {
+                    let state = states[pick(3) as usize].clone();
+                    steps.push(format!("{state:?} elsewhere"));
+                    store.record("a", state, "theirs");
+                }
+                _ => {}
+            }
+            if hands_over {
+                let on_screen = queue.wanted.borrow().clone();
+                queue.want(&on_screen, NOW);
+            }
+        }
+        told |= !super::rounds(&queue, &store).is_empty();
+        let records = store.records.borrow();
+        let is_theirs = |d: &&Decision| d.reason == "theirs";
+        let case = format!("run {run}, screen hands over: {hands_over}: {steps:?}");
+        theirs_met += usize::from(records.iter().any(|d| is_theirs(&d)));
+        assert!(!told || records.iter().any(|d| is_theirs(&d)), "{case}");
+        for (at, d) in records.iter().enumerate().filter(|(_, d)| is_theirs(d)) {
+            let next = records.get(at + 1);
+            if next.is_some_and(|d| is_theirs(&d)) {
+                continue; // That window replaced its own.
+            }
+            let gone = !d.is_active() || next.is_some();
+            assert!(
+                !gone || shown.contains(&d.id),
+                "{} went unseen: {case}",
+                d.id
+            );
+        }
+    }
+    assert!(theirs_met > RANDOM_RUNS / 4, "{theirs_met}");
+}

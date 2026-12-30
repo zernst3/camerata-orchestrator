@@ -597,7 +597,10 @@ impl WaitingDecisions for TableDesk {
         let Some(desk) = self.desk() else {
             return;
         };
-        match desk.queue.keep_undo(decision_id, whole_row) {
+        match desk
+            .queue
+            .keep_undo(decision_id, whole_row, &camerata_ui::review_io::now())
+        {
             Some(key) => desk.follow(&key),
             None => {
                 desk.queue.keep_undo_ask(decision_id, whole_row);

@@ -489,9 +489,19 @@ impl DecisionBridge {
             )
             .chain(self.doubtful(desired))
             .collect();
-        self.stamps.retain(|k, (d, _)| pending.get(k) == Some(d));
+        // A row with a change that waits shows that change, and not what the store has got since: the
+        // next one was made over the same record.
+        let mut seen_before: HashMap<String, String> = HashMap::new();
+        self.stamps.retain(|k, (d, stamp)| {
+            let stays = pending.get(k) == Some(d);
+            if let Some(seen) = stamp.seen.take_if(|_| !stays) {
+                seen_before.insert(k.clone(), seen);
+            }
+            stays
+        });
         for (key, d) in pending {
-            let seen = self.live.is_some().then(|| self.last_live(&key));
+            let last_live = || self.live.is_some().then(|| self.last_live(&key));
+            let seen = seen_before.remove(&key).or_else(last_live);
             let replaces = self.stale.get(&key).cloned();
             self.stamps.entry(key).or_insert_with(|| {
                 (
@@ -677,10 +687,22 @@ impl DecisionBridge {
     }
 
     /// The reviewer asks again for what the store refused on the row: it is a change made now and
-    /// is sent once more.
-    pub(crate) fn ask_again(&mut self, key: &str) {
-        if self.refused.remove(key).is_some() {
-            self.stamps.remove(key);
+    /// is sent once more. What was seen on the row is what it was: the row shows the change that
+    /// waits, and not what the store has got since.
+    pub(crate) fn ask_again(&mut self, key: &str, run_id: &str, now: &str) {
+        if self.refused.remove(key).is_none() {
+            return;
+        }
+        let replaces = self.stale.get(key).cloned();
+        if let Some((_, stamp)) = self.stamps.get_mut(key) {
+            *stamp = Stamp {
+                run_id: run_id.to_string(),
+                at: now.to_string(),
+                seen: stamp.seen.take(),
+                replaces,
+                seen_severity: None,
+                leaves: None,
+            };
         }
     }
 

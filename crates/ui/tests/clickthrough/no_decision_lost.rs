@@ -11,7 +11,7 @@ use super::inspection_history::{open_project_start_over, open_row, SAVED_INSPECT
 use super::one_table::reach;
 use super::queue_replaced::latest_inspection;
 use super::queue_store::{screen_says, NOT_STORED};
-use super::support::{get_json, js_str, post_json, Seed, SeededProject, Stack};
+use super::support::{get_json, js_str, post_json, Req, Seed, SeededProject, Stack};
 use super::{finish_export, node_path_of, open_subgroup, start_export, token, LIVE_DOCK_UNDO};
 
 pub(super) const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
@@ -692,4 +692,67 @@ fn an_undo_after_move_to_unresolved_brings_back_no_decision_that_was_taken_back(
     let elsewhere = screen_says("taken back elsewhere");
     stack.wait_for("no other window is named", &format!("!{elsewhere}"));
     stack.assert_no_model_calls();
+}
+
+/// The server is read and takes no decision. The other window decides the row, and this one still
+/// shows its own decision, which waits: a change of that was not made over the other window's.
+fn a_change_of_a_waiting_decision_leaves_the_one_made_elsewhere(change: impl Fn(&Stack)) {
+    let stack = open(SAVED);
+    let row = row_in(&stack, FILE);
+    go_to_the_row(&stack);
+    stack.cut_writes(Some("/decisions"));
+    decide(&stack, "Confirmed");
+    stack.wait_for("it waits", &screen_says(NOT_STORED));
+    false_positive_elsewhere(&stack, &row);
+
+    // The app looks into the store before each try. At the second look it has the first one's answer.
+    let mark = stack.mark();
+    let looks = || {
+        let since = stack.requests_since(mark);
+        let look = |r: &&Req| r.method == "GET" && r.path().ends_with("/decisions");
+        since.iter().filter(look).count()
+    };
+    stack.wait_on_state(
+        "the app to look into the store twice",
+        || looks() >= 2,
+        || looks().to_string(),
+    );
+    stack.wait_for(
+        "its own one",
+        "T.has('.site-row .dec-decided', 'Confirmed')",
+    );
+    stack.click(".site-row .col-loc", &row.place);
+    stack.wait_text(".site-detail .site-detail-where", FILE);
+    change(&stack);
+    stack.cut_writes(None);
+    let said = format!(
+        "{} was decided again elsewhere and is False positive now",
+        row.place
+    );
+    stack.wait_for("which row, and what it is now", &screen_says(&said));
+    stack.wait_for(
+        "the row as it is now",
+        "T.has('.site-row .dec-decided', 'False positive')",
+    );
+    assert_eq!(state_on(&stack, &row), "false_positive");
+    assert_eq!(on(&stack.store("decisions"), &row).len(), 1, "nothing else");
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn another_decision_on_a_waiting_row_leaves_the_one_made_elsewhere_meanwhile() {
+    a_change_of_a_waiting_decision_leaves_the_one_made_elsewhere(|stack| {
+        decide(stack, "Tech debt");
+        stack.wait_for(
+            "the second one",
+            "T.has('.site-row .dec-decided', 'Tech debt')",
+        );
+    });
+}
+
+#[test]
+fn moving_a_waiting_row_to_unresolved_leaves_the_decision_made_elsewhere_meanwhile() {
+    a_change_of_a_waiting_decision_leaves_the_one_made_elsewhere(|stack| {
+        stack.click(".site-detail button", "Move to Unresolved");
+    });
 }
