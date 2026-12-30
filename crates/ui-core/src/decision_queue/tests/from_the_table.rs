@@ -535,8 +535,7 @@ fn whatever_is_pressed_the_row_ends_as_it_was_shown() {
             let id = store.record("a", DecisionState::FalsePositive, "");
             *store.stopped.borrow_mut() = (steps[0] == "stopped").then_some(id);
         }
-        // Move to Unresolved takes back the whole row. What a waiting decision was made over is not
-        // kept when the app is closed, so an Undo after that does the same.
+        // Move to Unresolved takes back the whole row.
         let mut whole_row = false;
         let mut queue = DecisionQueue::default();
         read(&queue, &store);
@@ -558,7 +557,8 @@ fn whatever_is_pressed_the_row_ends_as_it_was_shown() {
                     steps.push(format!("{state:?}, answer lost: {lost}"));
                     assert!(queue.keep(&req, lost), "{steps:?}");
                 }
-                2 if waits => {
+                // The screen has one Undo for each decision, until it is used or the app is closed.
+                2 if waits && queue.before.borrow().contains_key("a") => {
                     steps.push("Undo".into());
                     queue.undo_waiting("a", NOW);
                 }
@@ -568,7 +568,6 @@ fn whatever_is_pressed_the_row_ends_as_it_was_shown() {
                     whole_row = true;
                 }
                 4 => {
-                    whole_row |= waits && queue.shows("a").is_some();
                     steps.push("closed and opened".into());
                     queue = close_and_open(&queue, &store);
                 }
@@ -592,10 +591,12 @@ fn whatever_is_pressed_the_row_ends_as_it_was_shown() {
             None => store.holds("a").0,
         };
         let ends = counts.map(|held| states.iter().find(|s| s.0 == held).expect("one of them").1);
-        assert_eq!(
-            ends, shows,
-            "run {run}, screen hands over: {hands_over}: {steps:?}"
-        );
+        let case = format!("run {run}, screen hands over: {hands_over}: {steps:?}");
+        assert_eq!(ends, shows, "{case}");
+        assert!(gave_way.is_empty(), "nobody else touched it: {case}");
+        if steps[0] == "stopped" && shows.is_none() && !whole_row {
+            assert!(store.stopped_on_a().is_some(), "the group's record: {case}");
+        }
     }
 }
 
