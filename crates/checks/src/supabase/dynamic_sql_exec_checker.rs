@@ -125,6 +125,7 @@ use super::function_access::{
     functions_of, input_parameters, without_repeats, Parameter, Reach, UndoFiles,
     FUNCTION_RULE_GLOBS,
 };
+use super::last_values::{Held, LastValues};
 use super::query_text::{query_expression, Names, Origin, PutIn};
 use super::splitter::{parse_dollar_tag, SqlStatement};
 use super::sql_quotes::{closing_paren, quoted_end, strip_sql_comments};
@@ -452,14 +453,10 @@ fn find_statement_end(chars: &[char], from: usize) -> (usize, usize) {
     (chars.len(), chars.len())
 }
 
-/// The channel that each variable last got an unquoted value through (`None` once it was set to
-/// something safe).
-type VarState = std::collections::HashMap<String, Option<&'static str>>;
-
 /// Classify the query expression of an `EXECUTE`, or what a variable is set to: the unquoted
 /// channel it uses and whether a variable did so before, or `None` for every safe shape (see the
 /// module doc's safe twins).
-fn classify_expr(expr: &str, names: &Names, known: &VarState) -> Option<(&'static str, bool)> {
+fn classify_expr(expr: &str, names: &Names, known: &LastValues) -> Option<(&'static str, bool)> {
     let joined = names
         .concatenates_unquoted(expr)
         .then_some(("string concatenation (`||`)", false));
@@ -472,9 +469,9 @@ fn classify_expr(expr: &str, names: &Names, known: &VarState) -> Option<(&'stati
         // The row names what made the template, for there may be no `%s` to look for.
         Some(PutIn::Template(template)) => joined
             .or_else(|| classify_expr(template, names, known))
-            .or_else(|| {
-                let state = known.get(&template.to_lowercase()).copied().flatten()?;
-                Some((state, true))
+            .or_else(|| match known.get(template)? {
+                Held::Built(state) => Some((state, true)),
+                Held::Sent => None,
             })
             .or(Some(("a `format()` call", false))),
         None => joined,
@@ -521,7 +518,13 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
     let chars: Vec<char> = stripped.chars().collect();
     let lower: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
 
-    let mut var_state = VarState::new();
+    let sent = params.iter().filter_map(|param| param.name.clone());
+    let mut values = LastValues::of(sent.filter(|name| names.may_be_sent(name)));
+    // The gravest of what `expr` hands back as it is.
+    let held = |expr: &str, values: &LastValues| {
+        let names = names.handed_back(expr).into_iter();
+        names.filter_map(|name| values.get(&name)).max()
+    };
     let mut worst: Option<(String, Origin)> = None;
 
     let mut pos = 0usize;
@@ -542,7 +545,7 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
             let expr = query_expression(&statement);
             // SQL the caller sends is the graver of the two, so it is what the finding names
             // even when an unquoted value comes first in the body.
-            if names.is_caller_sql(expr) {
+            if names.is_caller_sql(expr) || held(expr, &values) == Some(Held::Sent) {
                 match names.origin(expr) {
                     Origin::Fixed(_) => {}
                     _ => return Some(Hit::CallerSql),
@@ -551,7 +554,7 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
             let before = |state: &str| {
                 format!("{state}, assigned to a local variable before being EXECUTEd")
             };
-            let inline = classify_expr(expr, &names, &var_state).map(|(state, by_variable)| {
+            let inline = classify_expr(expr, &names, &values).map(|(state, by_variable)| {
                 if by_variable {
                     before(state)
                 } else {
@@ -559,9 +562,9 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
                 }
             });
             let whole = names.is_caller_sql(expr).then(|| "a parameter".to_string());
-            let hit = inline.or(whole).or_else(|| {
-                let state = var_state.get(&expr.to_lowercase()).copied().flatten()?;
-                Some(before(state))
+            let hit = inline.or(whole).or_else(|| match held(expr, &values)? {
+                Held::Built(state) => Some(before(state)),
+                Held::Sent => None,
             });
             let origin = names.origin(expr);
             if let Some(mechanism) = hit {
@@ -574,14 +577,27 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
             continue;
         }
 
+        let statement = lower[after_ident..].iter().take_while(|c| **c != ';');
+        if matches!(&*ident, "if" | "exception" | "end") {
+            values.step(&ident, &statement.collect::<String>());
+        } else {
+            values.step(&ident, "");
+        }
+
         // Assignment? `ident := expr;` is the only form tracked here (see module doc).
         let after_ws = skip_ws(&lower, after_ident);
         if lower.get(after_ws) == Some(&':') && lower.get(after_ws + 1) == Some(&'=') {
             let expr_start = skip_ws(&chars, after_ws + 2);
             let (expr_end, next_from) = find_statement_end(&chars, expr_start);
             let expr: String = chars[expr_start..expr_end.max(expr_start)].iter().collect();
-            let state = classify_expr(&expr, &names, &var_state).map(|(state, _)| state);
-            var_state.insert(ident, state);
+            let built = || classify_expr(&expr, &names, &values).map(|(state, _)| state);
+            let passed = held(&expr, &values);
+            let value = if names.is_caller_sql(&expr) || passed == Some(Held::Sent) {
+                names.may_be_sent(&ident).then_some(Held::Sent)
+            } else {
+                built().map(Held::Built).or(passed)
+            };
+            values.set(ident, value);
             pos = next_from.max(after_ws + 2);
             continue;
         }

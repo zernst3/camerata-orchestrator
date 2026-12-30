@@ -56,6 +56,7 @@ pub mod dynamic_sql_exec_checker;
 mod fixed_values;
 mod function_access;
 mod harmless_types;
+mod last_values;
 pub(crate) mod parameter_types;
 pub mod privileged_no_authz_checker;
 mod query_text;

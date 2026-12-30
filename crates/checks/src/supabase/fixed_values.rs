@@ -50,6 +50,8 @@ const BLOCKS: &[&str] = &["begin", "if", "loop", "case"];
 
 /// Functions of a value that leave no other text than the list when their result is in it.
 const SAME_TEXT: &[&str] = &["lower", "upper"];
+/// The same with those that take blanks away, which make no statement out of another one.
+const SAME_STATEMENT: &[&str] = &["lower", "upper", "trim", "btrim", "ltrim", "rtrim"];
 
 /// All of them, as they are written in the body. `params` are the function's own, `declared` its
 /// local variables: a name with a meaning of its own is supplied by nobody. `unquoted` gives the
@@ -72,11 +74,31 @@ pub(super) fn fixed_names(
             names.extend(columns.map(|column| (format!("{name}.{column}"), SUPPLIED)));
         }
     }
-    let run = reaches_a_statement(body, all, unquoted);
-    let late = |name: &str, before: &str| is_handed_on(name, before, &run, unquoted);
-    let listed = listed_names(body, all, params, &late).into_iter();
+    let listed = listed(body, all, params, unquoted, SAME_TEXT).into_iter();
     names.extend(listed.map(|name| (name, LISTED)));
     names
+}
+
+/// The names that are a whole statement out of a fixed list when they are run as they are.
+pub(super) fn listed_statements(
+    body: &str,
+    all: &Assignments,
+    params: &[String],
+    unquoted: &dyn Fn(&str) -> Vec<String>,
+) -> BTreeSet<String> {
+    listed(body, all, params, unquoted, SAME_STATEMENT)
+}
+
+fn listed(
+    body: &str,
+    all: &Assignments,
+    params: &[String],
+    unquoted: &dyn Fn(&str) -> Vec<String>,
+    same: &[&str],
+) -> BTreeSet<String> {
+    let run = reaches_a_statement(body, all, unquoted);
+    let late = |name: &str, before: &str| is_handed_on(name, before, &run, unquoted);
+    listed_names(body, all, params, &late, same)
 }
 
 /// `select * from pg_event_trigger_ddl_commands()`, with plain column names at the most: an
@@ -108,6 +130,7 @@ fn listed_names(
     all: &Assignments,
     params: &[String],
     late: &dyn Fn(&str, &str) -> bool,
+    same: &[&str],
 ) -> BTreeSet<String> {
     let words = words(body);
     let handler = (1..words.len())
@@ -139,7 +162,7 @@ fn listed_names(
                     kept_by(statement, all, &|name| late(name, &body[..words[i].0]))
                         .into_iter()
                         .filter(|name| {
-                            set_once_before(name, all, params) && !set_after(name, after)
+                            set_once_before(name, all, params, same) && !set_after(name, after)
                         }),
                 );
             }
@@ -313,7 +336,7 @@ fn is_fixed_array(list: &str, all: &Assignments) -> bool {
 
 /// Whether `name` holds one value until the comparison: another variable may have been built from
 /// an earlier one. A parameter may be written in small letters first.
-fn set_once_before(name: &str, all: &Assignments, params: &[String]) -> bool {
+fn set_once_before(name: &str, all: &Assignments, params: &[String], same: &[&str]) -> bool {
     let set: Vec<&Value> = all
         .get(name)
         .into_iter()
@@ -325,7 +348,7 @@ fn set_once_before(name: &str, all: &Assignments, params: &[String]) -> bool {
     }
     set.iter().all(|v| {
         matches!(v, Value::Is(value) if whole_call(value).is_some_and(|(function, inner)| {
-            SAME_TEXT.contains(&function.to_lowercase().as_str())
+            same.contains(&function.to_lowercase().as_str())
                 && inner.trim().eq_ignore_ascii_case(name)
         }))
     })
