@@ -343,3 +343,59 @@ field, so they may be passed. The planted faults show the same picture: 30 of th
 
 **Rename steps:** four of my made-up correct apps are still reported for certain (a list in a file named by a setting, in `.txt` or
 in `.csv`, and a `replace` inside the name). Nothing has changed there since the last look.
+
+## A short look at `9c78209affc15a1beba8badaf03f0a853f0465d2` (forms of the app's own, kept functions, tables made from a list)
+
+No verdict, no marker yet. The same three sets and the same unchanged apps. The step in between, `6d51244a3`, changed none of the numbers.
+
+| | `4eff1831c` | `9c78209af` |
+|---|---|---|
+| **AI tools:** planted faults | 60 | 60 |
+| Reported for certain | 21 | **27** |
+| For a person to decide | 1 | 1 |
+| Can't tell | 37 | 29 |
+| Passed over without a word | 1 | **3** |
+| Correct look-alikes reported | 0 of 38 | 0 of 38 |
+| False reports on 15 unchanged apps | 0 | 0 |
+| Tools found to agree on these apps | 118 | **142** |
+| Can't tell on these apps | 127 (8.5 per app) | **103 (6.9 per app)** |
+| **Stored data** | | the same, and just as slow (2.5 to 47 seconds in the worst app) |
+
+**Good:** two whole apps that were open are now compared, 24 tools, with no false report. All six new certain reports are right. In my made-up
+apps a wrong field is found through a kept function, a setter, a `Map` and an `Object.fromEntries` made from a list, and a
+wrapper that is given in place of the function is followed.
+
+### Must be mended
+
+1. **A field that the code insists on is passed over when the model may leave it out.** The two new silent faults. They were hidden behind "can't
+   tell" before, now the tool counts as "agree":
+
+   ```ts
+   const text = (v: unknown, name: string): string => { if (typeof v !== "string") throw new Error(name); return v; };
+   run({ title, body }) { return save(title, text(body, "body")); }        // the description: body isn't required, or is an "object"
+   ```
+
+   It isn't the helper alone. `if (!input.body) throw ...`, `if (typeof input.body !== "string") throw ...` and `if (!input.body) return { error }` in the
+   tool itself are passed over in the same way, and were so before this step, for a field that isn't required and for one with a type that is always refused.
+   `input.body.trim()` is found. A type that is always refused is a certain fault. A field that the description calls optional and the code
+   refuses to do without is at least one for a person. Counting it as "agree" is the one answer that is wrong.
+2. **What is changed after it was made still counts as it was.** Correct made-up apps, "can't tell" before and now reported falsely for certain:
+   - one entry of a table made from a list is replaced: `BY_NAME.save = {...}`, `BY_NAME["save"] = {...}`, `Object.assign(BY_NAME, {...})`, `BY_NAME.set(...)` in
+     another file, or `LIST[0] = {...}` before the table is made;
+   - the arguments change inside the app's own form of a call: `call.params.label = call.params.tag`, or `call.params = { ...call.params, label }`;
+   - a kept function is replaced from outside: `agent.runTool = wrapped`, in Python also `setattr(agent, "run_tool", wrapped)`.
+
+   In Python the same change in a dataclass (`call.params["label"] = ...`, `.update(...)`) is reported falsely too, and already was before this step. For tables only
+   `set`, `add`, `push`, `unshift` and `splice` in the same file are looked for. An assignment to the thing, to a member of it or to an entry has to count too, in every file
+   that may get it. "Can't tell" is enough there.
+3. **The place in the report is one where the name doesn't stand.** `({ id_wrong }) => shop.pass(user, id_wrong)`: before, the report named this line. Now it
+   names a line inside `pass(user, itemId)` in another file, which has no `id_wrong` and is right. A person who opens it finds nothing. Two more
+   reports have moved into the inner function in the same way, but there the name does stand on the line. Name the line where the field is taken out of the arguments, and the other one at most beside it.
+
+**Small:** an app's own function that gives back its argument unchanged (`const same = (w) => w`, `case "find": return same(input.words)`) makes `words` count as read by
+every tool. So a fault in another tool with a field of that name is passed over, and a note says that another tool reads `words`, which isn't true. It
+was so from the start.
+
+**Still open from the look before:** the time of stored data, a type that differs between two schemas (the third silent fault), and the four
+rename steps that are reported for certain. In the unchanged apps, 32 points come from the registry that is run in another file, 18 from the small
+shared helper that is taken for code that runs for every name, and 14 and 3 from the list that is worked through later. These three make 67 of the 103.
