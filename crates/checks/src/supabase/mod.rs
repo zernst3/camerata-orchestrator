@@ -78,6 +78,7 @@ pub mod timeline;
 mod caller_check_tests;
 #[cfg(test)]
 mod dynamic_sql_text_tests;
+mod error_codes;
 #[cfg(test)]
 mod function_flow_tests;
 #[cfg(test)]

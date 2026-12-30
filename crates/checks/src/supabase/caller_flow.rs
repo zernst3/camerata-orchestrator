@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::do_block::has_word;
+use super::error_codes::catches;
 use super::function_access::split_at_commas;
 use super::last_values::{always_ends, MESSAGES, ROWS};
 use super::sql_quotes::closing_paren;
@@ -72,32 +73,10 @@ struct Caught {
     ends: bool,
 }
 
-impl Caught {
-    /// Whether it gets the error that `raise` makes.
-    fn fits(&self, raise: &str) -> bool {
-        let one_of = |names: &[&str]| names.iter().any(|name| self.errors.contains(name));
-        let its_state = || {
-            let states = self.errors.split('\'').skip(1).step_by(2);
-            states.into_iter().any(|state| raise.contains(state))
-        };
-        has_word(&self.errors, "others")
-            || if NO_RIGHT.iter().any(|name| raise.contains(name)) {
-                one_of(NO_RIGHT)
-            } else if raise.contains("errcode") || raise.contains("sqlstate") {
-                its_state()
-            } else {
-                one_of(CATCHES)
-            }
-    }
-}
-
 /// The words that open a condition, and those that open a value.
 const ASKS: &[&str] = &[
     "where", "if", "when", "elsif", "elseif", "and", "or", "on", "assert", "having",
 ];
-/// What a handler names that catches a plain `raise`, and one for a missing right.
-const CATCHES: &[&str] = &["raise_exception", "plpgsql_error", "'p0001'", "'p0000'"];
-const NO_RIGHT: &[&str] = &["insufficient_privilege", "'42501'"];
 const GIVES: &[&str] = &["set", "values", "insert"];
 const ACTS: &[&str] = &[
     "insert", "update", "delete", "truncate", "merge", "execute", "from",
@@ -166,7 +145,7 @@ impl<'a> Flow<'a> {
         let swallowed = self.handled.iter().any(|block| {
             let inside = block.body.contains(&from) && !block.body.contains(&act);
             let goes_on = |raise: &str| {
-                let caught = block.cases.iter().find(|one| one.fits(raise));
+                let caught = block.cases.iter().find(|one| catches(&one.errors, raise));
                 caught.is_some_and(|one| {
                     !one.raises
                         && (!one.ends || act < block.body.start || block.handler.contains(&act))

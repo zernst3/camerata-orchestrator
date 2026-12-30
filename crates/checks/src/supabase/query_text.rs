@@ -879,8 +879,30 @@ pub(super) fn declared_value(statement: &str) -> Option<(String, Option<&str>)> 
     Some((name?, start.map(|at| statement[at..].trim())))
 }
 
-/// The list that `foreach v in array list loop` goes through.
-pub(super) fn array_of_loop(statement: &str) -> Option<&str> {
+/// What `foreach v in array list loop` puts into `v`: a text that is cut into pieces stands for
+/// each of them.
+pub(super) fn values_of_loop(statement: &str) -> Vec<&str> {
+    let Some(list) = array_of_loop(statement) else {
+        return Vec::new();
+    };
+    let list = unwrap(list);
+    let start = list.get(..5).filter(|w| w.eq_ignore_ascii_case("array"));
+    let own = start.and_then(|w| list[w.len()..].trim().strip_prefix('['));
+    if let Some(items) = own.and_then(|items| items.strip_suffix(']')) {
+        return split_top_level(items, ",");
+    }
+    match whole_call(list) {
+        Some((function, args)) if CUTS.contains(&function.to_lowercase().as_str()) => {
+            split_top_level(args, ",").into_iter().take(1).collect()
+        }
+        _ => vec![list],
+    }
+}
+
+/// Functions that make a list of the pieces of a text.
+const CUTS: &[&str] = &["string_to_array", "regexp_split_to_array"];
+
+fn array_of_loop(statement: &str) -> Option<&str> {
     let mut start = None;
     let mut end = None;
     walk(statement, |at, depth, word| {

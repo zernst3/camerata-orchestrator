@@ -572,6 +572,8 @@ fn a_check_on_one_way_of_several_is_a_question() {
         (caught("if auth.uid() is null then raise exception 'no' using errcode = '42501'; end if; if p_name = 'x' then raise exception 'no'; end if;", "raise_exception then null;"), "quiet"),
         (caught("if auth.uid() is null then raise exception 'no' using errcode = 'P0403'; end if;", "sqlstate 'P0403' then null;"), "caller named"),
         (caught("if auth.uid() is null then raise exception 'no' using errcode = 'P0403'; end if;", "raise_exception then null;"), "quiet"),
+        // Any error may be raised again.
+        (caught("begin perform 1; exception when others then raise; end; if auth.uid() is null then raise insufficient_privilege; end if;", "raise_exception then null;"), "caller named"),
         // A handler that raises or returns on a condition, or for another error.
         (caught(REFUSE, "others then if p_name = 'x' then raise; end if;"), "caller named"),
         (caught(REFUSE, "others then if p_name = 'x' then return; end if;"), "caller named"),
@@ -608,6 +610,134 @@ fn a_check_on_one_way_of_several_is_a_question() {
         (caught(REFUSE, "sqlstate '22012' then null;"), "quiet"),
         (caught(REFUSE, "others then return;"), "quiet"),
     ];
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(b, says)| (b.as_str(), *says)).collect();
+    all(write, &cases);
+}
+
+/// Which handler gets an error, by its code or its name. PostgreSQL goes by the code: a name is one
+/// code, and one that ends with three zeros stands for its class.
+#[test]
+fn a_handler_gets_the_errors_of_its_code() {
+    let cases = [
+        (
+            "exception 'no' using errcode = 'P0001'",
+            "raise_exception",
+            "caller named",
+        ),
+        (
+            "exception 'no' using errcode = 'raise_exception'",
+            "raise_exception",
+            "caller named",
+        ),
+        (
+            "exception 'no' using errcode = 'raise_exception'",
+            "sqlstate 'P0001'",
+            "caller named",
+        ),
+        ("sqlstate 'P0001'", "raise_exception", "caller named"),
+        (
+            "exception 'no' using errcode = 'P0403'",
+            "plpgsql_error",
+            "caller named",
+        ),
+        (
+            "exception 'no' using errcode = 'P0403'",
+            "sqlstate 'P0000'",
+            "caller named",
+        ),
+        (
+            "exception 'no' using errcode = 'P0403'",
+            "sqlstate 'P0403'",
+            "caller named",
+        ),
+        (
+            "exception 'no' using errcode = 'P0002'",
+            "no_data_found",
+            "caller named",
+        ),
+        ("no_data_found", "no_data_found", "caller named"),
+        ("exception no_data_found", "no_data_found", "caller named"),
+        (
+            "exception 'no' using hint = 'x', errcode := '42501'",
+            "insufficient_privilege",
+            "caller named",
+        ),
+        (
+            "insufficient_privilege",
+            "syntax_error_or_access_rule_violation",
+            "caller named",
+        ),
+        (
+            "insufficient_privilege",
+            "no_data_found or sqlstate '42501'",
+            "caller named",
+        ),
+        // A name that the list of codes does not have, and a code from a variable.
+        ("deadlock_detected", "deadlock_detected", "caller named"),
+        (
+            "exception 'no' using errcode = '40P01'",
+            "deadlock_detected",
+            "caller named",
+        ),
+        ("deadlock_detected", "sqlstate '40P01'", "caller named"),
+        ("deadlock_detected", "transaction_rollback", "caller named"),
+        (
+            "exception 'no' using errcode = p_name",
+            "no_data_found",
+            "caller named",
+        ),
+        // The message names no code.
+        (
+            "exception 'errcode = ''42501'''",
+            "raise_exception",
+            "caller named",
+        ),
+        (
+            "exception 'errcode = ''42501'''",
+            "insufficient_privilege",
+            "quiet",
+        ),
+        (
+            "exception 'no' using errcode = '42501'",
+            "raise_exception",
+            "quiet",
+        ),
+        (
+            "exception 'no' using errcode = '42501'",
+            "plpgsql_error",
+            "quiet",
+        ),
+        (
+            "exception 'no' using errcode = 'P0403'",
+            "raise_exception",
+            "quiet",
+        ),
+        (
+            "exception 'no' using errcode = 'P0403'",
+            "deadlock_detected",
+            "quiet",
+        ),
+        (
+            "exception 'no' using errcode = 'P0001'",
+            "no_data_found",
+            "quiet",
+        ),
+        ("exception 'no'", "deadlock_detected", "quiet"),
+        (
+            "exception 'no'",
+            "syntax_error_or_access_rule_violation",
+            "quiet",
+        ),
+        ("deadlock_detected", "unique_violation", "quiet"),
+        ("no_data_found", "raise_exception", "quiet"),
+    ];
+    let cases: Vec<(String, &str)> = cases
+        .iter()
+        .map(|(raise, when, says)| {
+            let check = format!("if auth.uid() is null then raise {raise}; end if;");
+            (format!("begin begin {check} exception when {when} then null; end; delete from invoices where id = p_id; end;"), *says)
+        })
+        .collect();
     let cases: Vec<(&str, &str)> = cases.iter().map(|(b, says)| (b.as_str(), *says)).collect();
     all(write, &cases);
 }

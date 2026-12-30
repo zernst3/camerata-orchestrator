@@ -126,7 +126,7 @@ use super::function_access::{
 };
 use super::last_values::{starts_statement, Held, LastValues};
 use super::query_text::{
-    array_of_loop, declared_value, filled_by, filled_names, given_back, query_expression, Names,
+    declared_value, filled_by, filled_names, given_back, query_expression, values_of_loop, Names,
     Origin, PutIn,
 };
 use super::splitter::{parse_dollar_tag, SqlStatement};
@@ -642,9 +642,10 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
         }
         if starts && matches!(&*ident, "for" | "foreach") {
             let statement = rest();
-            let list = array_of_loop(&statement);
+            let items = values_of_loop(&statement);
             for name in filled_names(&statement).0 {
-                let value = list.and_then(|list| value_of(&name, list, &values));
+                let of = |item: &&str| value_of(&name, item, &values);
+                let value = items.iter().filter_map(of).max();
                 values.set(name, value);
             }
         }

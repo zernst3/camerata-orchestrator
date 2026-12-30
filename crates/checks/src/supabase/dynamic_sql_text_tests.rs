@@ -524,6 +524,11 @@ fn a_query_sets_a_variable_like_an_assignment() {
         ("begin v := 'select 1'; <<each>> foreach v in array p loop execute v; end loop; end;", "caller"),
         ("begin v := 'select 1'; loop select p into v; exit; end loop; execute v; end;", "caller"),
         ("begin v := p; fetch k into v; execute v; end;", "nothing"),
+        ("begin foreach v in array string_to_array(p, ';') loop execute v; end loop; end;", "caller"),
+        ("begin foreach v in array regexp_split_to_array(trim(p), ';') loop execute v; end loop; end;", "caller"),
+        ("begin foreach v in array array['select 1', p] loop execute v; end loop; end;", "caller"),
+        ("begin foreach v in array array['select 1', 'select ' || p]::text[] loop execute v; end loop; end;", JOINED),
+        ("begin foreach v in array string_to_array('select 1;select 2', ';') loop execute v; end loop; end;", "nothing"),
         // A value out of a fixed list, and one that comes to the list too late.
         ("begin if p not in ('a', 'b') then raise exception 'no'; end if; v := p; execute v; end;", "a parameter"),
         ("begin if p not in ('a', 'b') then raise exception 'no'; end if; select p into v; execute v; end;", "a parameter"),
@@ -595,6 +600,7 @@ fn a_branch_that_ends_the_function_leaves_nothing() {
         "begin begin v := p; select 1 into n; v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
         "begin begin v := p; execute 'select 1'; v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
         "begin v := 'select 1'; v := p; n := 1 / 0; exception when others then execute v; end;".to_string(),
+        "begin v := p; if c = 'x' then v := 'select 1'; elsif c = 'y' then v := 'select 2'; end if; execute v; end;".to_string(),
         // The handler gets what was there at the error.
         "begin begin if c = 'x' then v := p; raise exception 'no'; end if; v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
         "begin begin begin v := p; raise exception 'no'; end; exception when others then null; end; execute v; end;".to_string(),
@@ -742,6 +748,10 @@ fn statements_from_the_caller_that_no_row_shows() {
         ("begin select q into v from (select p as q) as x; execute v; end;", "nothing"),
         ("begin select x into v from unnest(array[p]) as x; execute v; end;", "nothing"),
         ("begin for r in select p as q loop execute r.q; end loop; end;", "nothing"),
+        ("begin for r in select 'drop table ' || tablename as q from pg_tables loop execute r.q; end loop; end;", "nothing"),
+        ("begin for v in select regexp_split_to_table(p, ';') loop execute v; end loop; end;", "nothing"),
         ("begin execute (select p); end;", "nothing"),
+        // The first call makes the template of the second one.
+        ("begin select format('select %%s', p) into v; execute format(v, p); end;", "nothing"),
     ]);
 }
