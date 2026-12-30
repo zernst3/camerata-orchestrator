@@ -73,7 +73,13 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                             || !(is_slip_behind(near, name, &set.name)
                                 || (is_as_long(name, &set.name) && look.is_own_word(&set.name)))
                     })
-                    .map(|may| may.by),
+                    // A sentence is for a person, who takes the name from it.
+                    .filter(|may| {
+                        let is_turned = is_other_order(name.as_str(), set.name.as_str());
+                        may.by != MayRead::Page || !(near == Near::Slip || is_turned)
+                    })
+                    .map(|may| may.by)
+                    .or_else(|| look.reads_both(name, set, reads).then_some(MayRead::Code)),
             }),
             Outcome::Missing(to_start) => found.missing.push(Missing {
                 name: (*name).clone(),
@@ -287,6 +293,14 @@ impl<'e> Look<'e> {
             found.extend(sure.cloned());
         }
         found
+    }
+
+    /// Whether the code reads the name in the example as well, and can do without `name`. Then a word
+    /// that stands only once may still be meant.
+    fn reads_both(&self, name: &SettingName, set: &Set, reads: &[&Read]) -> bool {
+        self.ends.odd.contains(name)
+            && self.ends.reads.iter().any(|r| r.name == set.name)
+            && reads.iter().all(|r| r.need < Need::Needed)
     }
 
     /// Whether the code reads the name, or has it as a word.

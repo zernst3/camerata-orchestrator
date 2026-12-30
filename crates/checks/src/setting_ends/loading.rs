@@ -161,7 +161,12 @@ impl<'w> Named<'w> {
                         continue;
                     };
                     let is_quoted = before.ends_with(['"', '\'', '`']);
-                    if name.is_empty() || (is_code && !is_quoted) {
+                    // The import itself says when it is done.
+                    let call = before.trim_end_matches(['"', '\'', '`']);
+                    let is_import = ["require(", "import(", "from ", "import "]
+                        .iter()
+                        .any(|word| call.ends_with(word));
+                    if name.is_empty() || (is_code && (!is_quoted || is_import)) {
                         continue;
                     }
                     let is_choice = is_code

@@ -16,6 +16,7 @@ mod python;
 mod review;
 mod second_review;
 mod silent;
+mod sixth_look;
 mod slips;
 mod started;
 mod third_look;

@@ -4,7 +4,7 @@ use crate::client_server::address::decoded;
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::server::{BasePath, Methods};
 use crate::client_server::Place;
-use crate::ends_notes::{grouped, Note};
+use crate::ends_notes::{pairs, Note};
 
 use super::starts::{Start, Starts, Time};
 
@@ -366,17 +366,14 @@ impl Comparison {
     pub fn notes(&self) -> Vec<Note> {
         let calls = self.not_compared.iter().chain(&self.beside);
         let calls = calls.chain(&self.starts.not_compared);
+        // The schedule itself, and what it can't be judged for.
         let calls = calls.map(|n| {
-            (
-                n.why.words(),
-                n.because_of.as_ref().unwrap_or(&n.at).clone(),
-            )
+            let others = n.because_of.iter().cloned().collect();
+            (n.why.words(), n.at.clone(), others)
         });
-        let files = self
-            .not_read
-            .iter()
-            .map(|n| (n.why.words(), n.place.clone()));
-        grouped(calls.chain(files))
+        let files = self.not_read.iter();
+        let files = files.map(|n| (n.why.words(), n.place.clone(), Vec::new()));
+        pairs(calls.chain(files))
     }
 }
 

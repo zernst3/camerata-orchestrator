@@ -334,5 +334,6 @@ fn notes_are_one_line_for_each_cause() {
         panic!("{notes:#?}");
     };
     assert_eq!((note.cause, note.count), (FRAMEWORK, 3));
-    assert_eq!(note.places[0].file, "svelte.config.js");
+    let files: Vec<&str> = note.places.iter().map(|p| p.file.as_str()).collect();
+    assert_eq!(files[..2], ["vercel.json", "svelte.config.js"]);
 }

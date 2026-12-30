@@ -150,6 +150,7 @@ fn in_data(before: &str, after: &str) -> Does {
         || before.ends_with("${")
         || before.ends_with("env.")
         || before.ends_with("env:")
+        || (before.ends_with('%') && after.starts_with('%'))
     {
         return Does::Uses;
     }
@@ -258,7 +259,13 @@ fn is_set_there(before: &str, after: &str) -> bool {
     let sets = sets.iter().any(|start| name.starts_with(start)) && !name.starts_with("setting");
     // `a = env.pop("A")` asks for it as well.
     let is_dropped = name == "pop" && !owner.contains('=') && !owner.contains("return ");
-    !arguments.contains(')') && (sets || is_dropped)
+    // `missing.append("A")` is for the message.
+    let owner = owner.to_ascii_lowercase();
+    let is_told = matches!(name.as_str(), "add" | "append" | "push")
+        && ["error", "issue", "missing", "problem", "warning"]
+            .iter()
+            .any(|word| owner.trim_end_matches('.').contains(word));
+    !arguments.contains(')') && (sets || is_dropped || is_told)
 }
 
 /// Whether a name is a field of something that the code made itself: `config.A`, `config["A"]`,
@@ -302,6 +309,28 @@ fn is_remark(line: &str) -> bool {
 /// Whether the file names other files and nothing else: `.gitignore`.
 fn is_list_of_files(path: &str) -> bool {
     path.ends_with("ignore") || path.ends_with(".lock")
+}
+
+/// Whether the file is a page or a report with marks: `<td>A</td>`.
+fn is_markup(path: &str) -> bool {
+    let ends = [".htm", ".html", ".xml", ".svg"];
+    ends.iter().any(|end| path.ends_with(end))
+}
+
+/// Whether a text in a file of data has more words around the name, and is no command.
+fn is_in_sentence(before: &str, after: &str) -> bool {
+    let start = before.rsplit('"').next().unwrap_or(before);
+    let end = after.split('"').next().unwrap_or(after);
+    let is_word = |c: char| c.is_alphabetic() || c == ' ';
+    let is_text = start.ends_with(' ') || end.starts_with([' ', '.', ',']);
+    is_text
+        && !start.ends_with("-e ")
+        && (start
+            .chars()
+            .chain(end.chars())
+            .filter(|c| is_word(*c))
+            .count()
+            >= 12)
 }
 
 /// Whether `line` gives the setting `word` its own value from outside.
@@ -455,8 +484,12 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     }
                     // The host of an AI tool starts this program so, and hands the name on.
                     (_, true) if is_of_a_host && is_given_itself(before, word) => Does::Nothing,
+                    (_, true) if path.ends_with(".json") && is_in_sentence(before, after) => {
+                        Does::Nothing
+                    }
                     (_, true) => in_data(before, after),
                     _ if is_remark(line) || is_list_of_files(path) => Does::Nothing,
+                    _ if is_markup(path) && !before.ends_with(['$', '{']) => Does::Nothing,
                     _ => Does::Uses,
                 };
                 if sets && !is_workflow && matches!(does, Does::Sets | Does::Both) {

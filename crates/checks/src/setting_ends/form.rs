@@ -269,6 +269,8 @@ pub enum MayRead {
     Image,
     /// A page has a sentence about the setting.
     Page,
+    /// The code itself, beside the name that is like it.
+    Code,
 }
 
 /// See [`Ends::may_read`].
@@ -286,6 +288,7 @@ impl MayRead {
             MayRead::Package => "; an installed package may read it by itself",
             MayRead::Image => "; an image that gets the whole file may read it by itself",
             MayRead::Page => "; a page of the repo has a sentence about it",
+            MayRead::Code => "; the code reads both names, and they may be two settings",
         }
     }
 }

@@ -17,16 +17,8 @@ pub struct Note {
     pub places: Vec<Place>,
 }
 
-/// The causes, the most common one first.
-pub(crate) fn grouped(items: impl IntoIterator<Item = (&'static str, Place)>) -> Vec<Note> {
-    pairs(
-        items
-            .into_iter()
-            .map(|(cause, place)| (cause, place, Vec::new())),
-    )
-}
-
-/// The same for doubts about more than one place: all are named, and the group counts once.
+/// The causes, the most common one first. A doubt may be about more than one place: all are named,
+/// and it counts once.
 pub(crate) fn pairs(
     items: impl IntoIterator<Item = (&'static str, Place, Vec<Place>)>,
 ) -> Vec<Note> {
@@ -103,11 +95,11 @@ mod tests {
             line,
             end_line: line,
         };
-        let all = (1..=14).map(|line| ("nobody can say", place(line)));
-        let line = grouped(all)[0].line();
+        let all = (1..=14).map(|line| ("nobody can say", place(line), Vec::new()));
+        let line = pairs(all)[0].line();
         assert!(line.starts_with("Worth knowing (14): nobody can say, in src/a.ts:1, "));
         assert!(line.ends_with("src/a.ts:12 and 2 more."), "{line}");
-        let one = grouped([("nobody can say", place(7))])[0].line();
+        let one = pairs([("nobody can say", place(7), Vec::new())])[0].line();
         assert_eq!(one, "Worth knowing (1): nobody can say, in src/a.ts:7.");
     }
 

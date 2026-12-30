@@ -10,6 +10,9 @@ use super::names::near;
 /// Lines between two names that the code asks for one after the other, the old one and the new one.
 const BESIDE: usize = 2;
 
+/// Letters of a word that may have a mistake. `CC` and `BCC`, `S` and `MS` are words.
+const MIN_WORD: usize = 4;
+
 pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     let set: BTreeSet<&SettingName> = ends.sets.iter().map(|s| &s.name).collect();
     let examples = ends.sets.iter();
@@ -27,7 +30,8 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             let words: Vec<&str> = right.as_str().split('_').collect();
             let mut odd = name.split('_').filter(|word| !words.contains(word));
             let is_same_length = name.split('_').count() == words.len();
-            if let (true, Some(odd), None) = (is_same_length, odd.next(), odd.next()) {
+            let odd = (odd.next().filter(|word| word.len() >= MIN_WORD), odd.next());
+            if let (true, (Some(odd), None)) = (is_same_length, odd) {
                 open.push((&read.name, odd.to_ascii_lowercase(), right));
             }
         }

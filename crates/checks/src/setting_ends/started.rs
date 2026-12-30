@@ -174,6 +174,10 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
     let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
     let mut found = Vec::new();
     for block in blocks {
+        let is_for_others = |name: &str| {
+            // `NODE_NV` beside `NODE_ENV` in the code is a name of the app, or was meant to be.
+            is_of_the_system(name) && !read.iter().any(|r| near(r, name) == Some(Near::Slip))
+        };
         let given: BTreeSet<&str> = block.names.iter().map(|(name, _)| *name).collect();
         // A program that gets two settings of the app is the app.
         let is_own = match block.runs {
@@ -207,7 +211,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 Some(_) => Kind::StartedToo,
                 None => Kind::Started,
             };
-            if let Some(name) = SettingName::read(name).filter(|_| !is_of_the_system(name)) {
+            if let Some(name) = SettingName::read(name).filter(|_| !is_for_others(name)) {
                 let unit = unit.clone();
                 found.push(Set {
                     name,
