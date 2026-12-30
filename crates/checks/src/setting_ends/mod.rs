@@ -110,6 +110,12 @@ pub fn in_repo(repo: &RepoView<'_>, files_whole: bool, on: bool) -> Option<Compa
 
 /// Read both ends of a repository.
 pub fn read(repo: &RepoView<'_>) -> Ends {
+    let files = crate::ends_files::without_marks(repo.files);
+    let repo = &RepoView {
+        spec: repo.spec,
+        files: &files,
+        highlight_budget: repo.highlight_budget,
+    };
     let packages = Packages::read(repo.files);
     let mut ends = Ends::default();
     let programs = programs::Programs::read(repo.files, &packages);

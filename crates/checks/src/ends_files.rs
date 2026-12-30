@@ -1,6 +1,8 @@
 //! Which files matter to the comparisons of two ends (#1808) when they could not be read. An end may
 //! stand in such a file, so nothing that is missing beside it is called a fault.
 
+use std::borrow::Cow;
+
 use crate::model_calls::skipped;
 
 /// Why a file was not read: it is larger than a file of code is.
@@ -85,6 +87,20 @@ pub fn may_hold_code(path: &str) -> bool {
     may_name_something(path)
         && !is_env_file(path)
         && !NO_CODE.iter().any(|end| lower.ends_with(end))
+}
+
+/// The files without the mark that some editors put at the start of each. Nobody sees it, and with it
+/// the first word of a file is another word.
+pub(crate) fn without_marks(files: &[(String, String)]) -> Cow<'_, [(String, String)]> {
+    const MARK: char = '\u{feff}';
+    if !files.iter().any(|(_, text)| text.starts_with(MARK)) {
+        return Cow::Borrowed(files);
+    }
+    let plain = files.iter().map(|(path, text)| {
+        let text = text.strip_prefix(MARK).unwrap_or(text);
+        (path.clone(), text.to_string())
+    });
+    Cow::Owned(plain.collect())
 }
 
 #[cfg(test)]

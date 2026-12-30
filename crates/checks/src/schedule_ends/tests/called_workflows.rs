@@ -61,3 +61,23 @@ fn workflows_that_call_each_other_and_one_of_another_repository() {
         (0, 0)
     );
 }
+
+#[test]
+fn a_mark_at_the_start_of_a_file() {
+    let vercel = r#"{"crons":[{"path":"/api/a","schedule":"0 25 * * *"}]}"#;
+    let flow = "on:\n  schedule:\n    - cron: '0 25 * * *'\njobs:\n  a:\n    steps:\n      - run: echo a\n";
+    for (path, text) in [
+        ("vercel.json", vercel),
+        (".github/workflows/a.yml", flow),
+        ("crontab", "0 25 * * * python a.py\n"),
+    ] {
+        let of = |text: &str| {
+            compared(&[(path, text), ("a.py", "")])
+                .starts
+                .wrong_times
+                .len()
+        };
+        assert_eq!(of(text), 1, "{path}");
+        assert_eq!(of(&format!("\u{feff}{text}")), 1, "{path}");
+    }
+}

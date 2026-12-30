@@ -232,3 +232,38 @@ fn a_name_in_an_image_that_is_no_proof_still_has_its_line() {
         );
     }
 }
+
+#[test]
+fn a_mark_at_the_start_of_a_file() {
+    // Some editors begin every file with it, and nobody sees it.
+    let mark = '\u{feff}';
+    let right = compose("MAIL_API_KEY");
+    let wrong = compose("MAIL_API_KYE");
+    let docker = "ENV MAIL_API_KYE=a\n";
+    let docker = format!("FROM python:3\nCOPY . .\n{docker}");
+    let example = "MAIL_API_KYE=a\nSHOP_URL=a\nSHOP_KEY=a\n";
+    for (path, text) in [
+        ("compose.yml", wrong.as_str()),
+        ("Dockerfile", &docker),
+        (".env.example", example),
+        ("fly.toml", "[env]\nMAIL_API_KYE = \"a\"\n"),
+    ] {
+        let of = |text: &str| {
+            let mut files = vec![("app/a.py", CODE), (path, text)];
+            if path != ".env.example" {
+                files.push(EXAMPLE);
+            }
+            lines(&compared(&files))
+        };
+        let plain = of(text);
+        assert!(plain[0].starts_with("other name: "), "{path}: {plain:#?}");
+        assert_eq!(of(&format!("{mark}{text}")), plain, "{path}");
+    }
+    let code = format!("{mark}{CODE}");
+    let files = [
+        ("app/a.py", code.as_str()),
+        EXAMPLE,
+        ("compose.yml", &right),
+    ];
+    assert_eq!(lines(&compared(&files)).len(), 0);
+}
