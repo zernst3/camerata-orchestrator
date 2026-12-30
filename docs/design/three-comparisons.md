@@ -427,7 +427,7 @@ The first review planted six faults in stored data and none was reported: four w
 
 | What | A certain report | No report |
 |---|---|---|
-| **The key** | A key is read, nothing writes it, and a written key is like it: the same key in the other store, another spelling, the parts in another order, a word more or less, one other word. Two keys that are only alike in their place (both the only ones of their file with one end) are for a person, or certain where the same fields or texts are in both | A key with one end and nothing like it: a flag for finding faults, a key another program sets. It is a note. A key whose other end is only a key with a part that isn't shown (`cart:1` and `cart:{}`) is named in the first line |
+| **The key** | A key is read, nothing writes it, and a written key is like it: the same key in the other store, another spelling, the parts in another order, one other word, a version more (`cart:v2`), or a word more or less where the same is stored under both. Two keys that are only alike in their place (both the only ones of their file with one end) are for a person, or certain where the same fields or texts are in both | A key with one end and nothing like it: a flag for finding faults, a key another program sets. It is a note. A key whose other end is only a key with a part that isn't shown (`cart:1` and `cart:{}`) is named in the first line |
 | **An old name** | none | The reader looks under the new name first, moves the value, or removes the old key |
 | **A key that is removed** | Nothing writes it, a written key is like it, and nobody removes that one | Both names are removed in one function. Where the right one is removed elsewhere, it is a question for a person |
 | **A field inside the value** | The code reads it, nothing writes it, and the code needs it, or a written field nobody reads is left over | The code does without it, or reads it beside the new name. It is "Worth knowing", also when a field that nobody reads (`version`, `savedAt`) stands beside it |
@@ -444,8 +444,8 @@ Fields are compared at any depth and in the items of a list (`items[].quantity`)
 | 0, the count (eight apps) | 397 | 314 | 0 | a list of 487 pairs | 0 | 0 | not planted | not planted | not planted |
 | 1, the comparison | 567 | 473 | 0 | 0 | 14 | 0 | 6 | 2 | 0 |
 | 2, its own first misses | 567 | 473 | 0 | 0 | 19 | 1 | 2 | 0 | 0 |
-
 | 3, the causes of the second look (all seventeen again) | 574 | 477 | 0 | 0 | 18 | 1 | 3 | 0 | 0 |
+| 4, the look at round 3 | 574 | 478 | 0 | 0 | 18 | 1 | 3 | 0 | 0 |
 
 **Round 3** repairs the seven causes and the two small ones that the reviewer named on 2026-12-29, and the typed templates of the third set:
 
@@ -464,6 +464,14 @@ The two notes of round 2: a wrong name that is read in one function with the rig
 
 The third note of round 3 is a renamed field that the code can do without: it looks like an old field beside a new one that nobody reads.
 
+**Round 4** repairs what the reviewer named after round 3:
+
+- A word more (`session`, `session_hint`), or many instead of one (`app.lang`, `app.langs`), may as well be another key. It is certain only when the same is stored under both: the same fields, the same texts, or one state of the page that is filled from the one key and put under the other. Otherwise it is for a person.
+- A function that reads one key and writes the other one looks for no old name. It has to read both, or remove the old one.
+- A field that is read behind a condition on the same value (`if (saved.v === 2) .. else ..`) belongs to an older version. It is no fault when the condition asks for a version or for a field, and "Worth knowing" otherwise.
+- A file that can't be read hides nothing when its first 8 KiB say that it is no text: more than one byte in twenty is a control sign. Its name no longer matters.
+- `visit.{}`, only read, and `session.{}`, only written, are one question for a person when no third key has that form.
+
 **Time.** The check of stored data got faster, because the callers of a function are looked up once for the repository and no longer once for each file: 52 to 17 seconds for the largest app (3.4 million lines), 2.2 to 1.6 for a middle one.
 
 ## 15. For the owner
@@ -473,3 +481,4 @@ The third note of round 3 is a renamed field that the code can do without: it lo
 3. **Two choices that can be taken back.** A folder whose name starts with a dot (`.agents`) hides no code of the product. An old name that is read in the same function as the new one is never a certain report: reporting it would find one more of the 22 planted faults, and accuse every app that still looks under an old name.
    Also from round 3: "Their other end is only a key with a part that the code does not show: ...".
 4. **AI tools are compared with their descriptions as written** where the code that changes them later is not followed. New sentences for the operator: "45 tools were compared with their descriptions as written, because what the code does with their descriptions later is not followed, first in ...", and "Worth knowing about ...: ... never reads it, unless ... takes it out of the description." Where a step renames every field, a tool is "can't tell" (round 6). What it could still get wrong: a package that renames fields. That was not met in the practice apps.
+5. **A renamed field that the code can do without** (`saved.size ?? 12`) loses what the person had stored, without any error. (A) It stays "Worth knowing", as now. (B) It becomes a question for a person when a field of the same value is written and nothing reads it. By the reviewer's count B shows a person two more of 21 faults and one correct app. I kept A, because it accuses nobody and still says it.

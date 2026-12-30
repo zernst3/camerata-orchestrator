@@ -223,6 +223,7 @@ impl Finder<'_, '_, '_> {
             named: vec![place.clone()],
             place,
             within: None,
+            held: Default::default(),
             inside: Inside::unknown(),
             moves: false,
         });

@@ -95,6 +95,32 @@ pub fn text_of_code(path: &str, bytes: Vec<u8>) -> Option<String> {
     }
 }
 
+/// Whether the start of a file says that it holds data and no code, whatever its name is: many zero
+/// signs, or signs that no text has. Weights of a model and an index of a search are such files.
+pub fn is_data(start: &[u8]) -> bool {
+    let start = &start[..start.len().min(START)];
+    // Text in two bytes for each sign says so in its first two.
+    if start.starts_with(&[0xff, 0xfe]) || start.starts_with(&[0xfe, 0xff]) {
+        return false;
+    }
+    let of_no_text = |byte: &&u8| matches!(byte, 0..=8 | 14..=26 | 28..=31);
+    start.iter().filter(of_no_text).count() * 20 > start.len()
+}
+
+/// How much of a file `is_data` looks at.
+pub const START: usize = 8 * 1024;
+
+/// `is_data` for a file on this machine. One that cannot be opened may hold anything.
+pub fn is_data_file(file: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut start = Vec::new();
+    let read = std::fs::File::open(file).and_then(|file| {
+        let mut file = file.take(START as u64);
+        file.read_to_end(&mut start)
+    });
+    read.is_ok() && is_data(&start)
+}
+
 fn has_a_code_ending(path: &str) -> bool {
     crate::client_server::syntax::is_ecma(path) || path.to_ascii_lowercase().ends_with(".py")
 }
@@ -113,6 +139,21 @@ mod tests {
         assert_eq!(read("src/a.ts", &"a\0".repeat(100)), None);
         assert_eq!(text_of_code("src/a.ts", vec![0xff, 0xfe]), None);
         assert!(read("notes", "text").is_some());
+    }
+
+    #[test]
+    fn the_start_of_a_file_says_whether_it_is_data() {
+        let mut weights: Vec<u8> = (0..=255).cycle().take(9000).collect();
+        assert!(is_data(&weights));
+        weights.splice(0..0, *b"\x08\x07onnx");
+        assert!(is_data(&weights));
+        assert!(!is_data(
+            "export const SEPARATOR = '\0';\n".repeat(20).as_bytes()
+        ));
+        assert!(!is_data("größe = 'größer'\r\n\tx = 1".as_bytes()));
+        assert!(!is_data(b""));
+        // Another encoding, with the mark that names it: code may stand there.
+        assert!(!is_data(&[0xff, 0xfe, b'a', 0, b'=', 0, b'1', 0]));
     }
 
     #[test]

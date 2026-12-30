@@ -113,6 +113,29 @@ pub(super) fn are_variants(one: &str, other: &str) -> bool {
     short.len() == long.len() && start.chars().count() > 2 && whole.starts_with(start.as_str())
 }
 
+/// Whether two names that are alike may as well be two things: one has a word more (`session`,
+/// `session_hint`) or is the plural of the other. A version (`cart:v2`) and a short form (`lang`,
+/// `language`) are the same thing.
+pub(super) fn may_be_two(one: &str, other: &str) -> bool {
+    let (short, long) = (words(one), words(other));
+    let (short, long) = match short.len() <= long.len() {
+        true => (short, long),
+        false => (long, short),
+    };
+    if short.len() == long.len() {
+        let is_plural =
+            |one: &String, other: &String| [format!("{one}s"), format!("{one}es")].contains(other);
+        let mut both = short.iter().zip(&long);
+        return both.any(|(one, other)| is_plural(one, other) || is_plural(other, one));
+    }
+    let is_version = |word: &String| {
+        let number = word.strip_prefix('v').unwrap_or(word);
+        !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+    };
+    let mut more = long.iter().filter(|word| !short.contains(word));
+    !more.any(is_version)
+}
+
 /// The words of a key in small letters: `cartItems:v2` is `cart`, `items`, `v2`.
 fn words(key: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();

@@ -52,7 +52,7 @@ pub(super) fn of_folders(files: &[(String, String)]) -> Vec<(String, String)> {
         return Vec::new();
     }
     let mut below: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let paths: HashSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+    let paths: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
     for path in &paths {
         // The folder that a name may stand for has the first part of the import in it.
         let mut from = 0;
@@ -119,7 +119,7 @@ fn folder_of<'a>(
     package: &str,
     rests: &BTreeSet<&str>,
     below: &BTreeMap<&str, Vec<&'a str>>,
-    paths: &HashSet<&str>,
+    paths: &BTreeSet<&str>,
 ) -> Option<&'a str> {
     let mut fits: BTreeMap<&str, usize> = BTreeMap::new();
     for rest in rests {

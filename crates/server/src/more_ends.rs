@@ -19,7 +19,7 @@ use camerata_api_types::features::Feature;
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
 use camerata_checks::ends_files::{
-    is_env_file, may_hold_code, may_name_something, text_of_code, MAX_LOOKED_THROUGH,
+    is_data_file, is_env_file, may_hold_code, may_name_something, text_of_code, MAX_LOOKED_THROUGH,
 };
 use camerata_checks::ends_stop::Stop;
 use camerata_checks::extract::highlight_budget::HighlightBudget;
@@ -188,6 +188,16 @@ impl Repo {
         for (why, paths) in left_out {
             let paths = paths.iter().filter(|path| may_name_something(path));
             missing.extend(paths.map(|path| (path.clone(), why.to_string())));
+        }
+        // Weights of a model or an index of a search, whatever their name is. Only a file that the
+        // inspection opened itself is looked at.
+        for paths in [&found.skipped_oversize, &found.skipped_unreadable] {
+            let data = paths.iter().filter(|path| {
+                let full = root.join(path);
+                is_regular_file_inside(root, &full) && is_data_file(&full)
+            });
+            let data: Vec<&String> = data.collect();
+            missing.retain(|(known, _)| !data.contains(&known));
         }
         let folder = |path: &String| (path.clone(), "a submodule that was not fetched".to_string());
         missing.extend(found.submodules.iter().map(folder));

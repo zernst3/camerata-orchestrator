@@ -84,11 +84,13 @@ impl<'s> Finder<'_, '_, 's> {
         let nothing = Got {
             inside: Inside::unknown(),
             moves: false,
+            at: self.here(done.at),
         };
         match (done.act, done.value) {
             (Act::Write, Some(value)) => Got {
                 inside: values.written(self.here(value), calls),
                 moves: false,
+                at: values.given_as(self.here(value), calls),
             },
             (Act::Read, None) => values.read(self.here(done.at), calls),
             _ => nothing,
@@ -119,6 +121,7 @@ impl<'s> Finder<'_, '_, 's> {
             place: Place::of(program, last),
             named,
             within,
+            held: self.held(done.act, got.at),
             inside: got.inside,
             moves: got.moves,
         });

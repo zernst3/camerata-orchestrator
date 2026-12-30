@@ -70,7 +70,6 @@ fn a_key_that_was_renamed_at_one_end_is_a_fault() {
     };
     for (written, read) in [
         ("draft:v2", "draft"),
-        ("draft", "app.draft"),
         ("user_theme", "user_mode"),
         ("draft-{}", "draft_{}"),
     ] {
@@ -294,14 +293,17 @@ fn two_names_of_which_only_the_ending_differs_belong_together() {
         let read = format!("export const load = () => localStorage.getItem('{read}');");
         compared(&[("a.ts", &write), ("b.ts", &read), ("c.ts", more)])
     };
-    for (written, read) in [
-        ("app.language", "app.lang"),
-        ("app.sort", "app.sort.order"),
-        ("app.filters", "app.filter"),
+    // A word more, and one thing or many of it, may as well be two things.
+    for (written, read, is_sure) in [
+        ("app.language", "app.lang", true),
+        ("app.sort", "app.sort.order", false),
+        ("app.filters", "app.filter", false),
     ] {
         assert!(app(written, written).differences.is_empty());
         let found = app(written, read);
-        assert_eq!(found.differences.len(), 1, "{written} {:#?}", found.lines());
+        let said = (found.differences.len(), found.held.len());
+        let right = if is_sure { (1, 0) } else { (0, 1) };
+        assert_eq!(said, right, "{written} {:#?}", found.lines());
     }
     for (written, read) in [("app.visit", "app.debug"), ("app.id", "app.identity")] {
         let found = app(written, read);
@@ -347,11 +349,111 @@ fn a_key_that_is_kept_beside_each_key_makes_no_word_common() {
     let used = "import { put, get } from './helper';\nput('dismissedPlatformBanners', 1); put('dismissedUpdates', 1); get('dismissedUpdates');";
     let read =
         "import { get } from './helper';\nexport const seen = () => get('dismissedBanners');";
-    is_fault(
-        &[("helper.ts", helper), ("a.ts", used), ("b.ts", read)],
-        [
-            "`dismissedBanners` is read",
-            "`dismissedPlatformBanners` is written",
-        ],
-    );
+    // A word more is for a person.
+    let found = compared(&[("helper.ts", helper), ("a.ts", used), ("b.ts", read)]);
+    assert_eq!((found.differences.len(), found.held.len()), (0, 1));
+    assert!(found.lines()[1].contains("`dismissedPlatformBanners` is written"));
+}
+
+/// The other end of each stands in another program. A word more proves nothing.
+#[test]
+fn a_key_with_a_word_more_is_for_a_person_unless_what_is_stored_is_the_same() {
+    let app = |read: &str, write: &str| {
+        let load = format!("export const load = () => {read};");
+        let save = format!("export const save = (v) => {{ {write}; }};");
+        let found = compared(&[("load.js", &load), ("save.js", &save)]);
+        (found.differences.len(), found.held.len())
+    };
+    let get = |key: &str| format!("localStorage.getItem('{key}')");
+    let set = |key: &str, value: &str| format!("localStorage.setItem('{key}', {value})");
+    assert_eq!(app(&get("session"), &set("session_hint", "v")), (0, 1));
+    assert_eq!(app(&get("app.lang"), &set("app.langs", "v")), (0, 1));
+    // A flag that a person sets, and a text that is no flag.
+    let flag = format!("{} === '1'", get("debug"));
+    assert_eq!(app(&flag, &set("debug-log", "'seen'")), (0, 0));
+    assert_eq!(app(&flag, &set("debug-mode", "v ? '1' : '0'")), (1, 0));
+    let parsed = |key: &str| format!("JSON.parse({}).items.length", get(key));
+    let kept = set("cart_items", "JSON.stringify({ items: v })");
+    assert_eq!(app(&parsed("cart"), &kept), (1, 0));
+    // The same words are the same key.
+    assert_eq!(app(&get("cart-items"), &set("cartItems", "v")), (1, 0));
+}
+
+/// The usual form of a hook. It reads one key and writes the other one, so it knows no old name.
+#[test]
+fn a_function_that_reads_one_key_and_writes_the_other_is_at_fault() {
+    let hook = |rest: &str| {
+        format!("import {{ useState, useEffect }} from 'react';\nexport function List() {{\n  const [s, set] = useState(() => localStorage.getItem('list_sort-method') ?? 'x');\n  useEffect(() => {{ localStorage.setItem('listSortMethod', s); }}, [s]);\n  {rest}\n  return s;\n}}")
+    };
+    let found = compared(&[("list.jsx", &hook(""))]);
+    assert_eq!((found.differences.len(), found.held.len()), (1, 0));
+    // It does look under both.
+    let both = "const old = localStorage.getItem('listSortMethod') ?? localStorage.getItem('list_sort-method');";
+    let found = compared(&[("list.jsx", &hook(both))]);
+    assert_eq!((found.differences.len(), found.held.len()), (0, 0));
+}
+
+/// One state of the page is filled from the one key and put under the other one.
+#[test]
+fn a_key_with_a_word_more_that_holds_the_same_state_is_a_fault() {
+    let app = |code: &str| {
+        let found = compared(&[("panel.tsx", code)]);
+        (found.differences.len(), found.held.len())
+    };
+    let react = |write: &str| {
+        format!("import {{ useState }} from 'react';\nexport function Panel() {{\n  const [width, setWidth] = useState(300);\n  const load = () => {{\n    const saved = localStorage.getItem('panelWidth');\n    const parsed = parseInt(saved, 10);\n    setWidth(Math.min(parsed, 900));\n  }};\n  const move = (to: number) => {{\n    const next = Math.max(to, 100);\n    {write}\n  }};\n  return <div onLoad={{load}} onDrag={{move}} />;\n}}")
+    };
+    let set = |value: &str| format!("localStorage.setItem('panelSideWidth', {value});");
+    let known = format!("setWidth(next); {}", set("next.toString()"));
+    assert_eq!(app(&react(&known)), (1, 0));
+    assert_eq!(app(&react(&set("String(width)"))), (1, 0));
+    // Something else that is made of it.
+    assert_eq!(app(&react(&set("width > 10 ? 'wide' : 'small'"))), (0, 1));
+    assert_eq!(app(&react(&set("next.toString()"))), (0, 1));
+    let vue = "import { ref } from 'vue';\nconst ids = ref(JSON.parse(localStorage.getItem('closedNotes')) || []);\nexport const close = (id) => { ids.value.push(id); localStorage.setItem('closedTeamNotes', JSON.stringify(ids.value)); };";
+    assert_eq!(app(vue), (1, 0));
+    // Through a helper of the app.
+    let helper = "export const Local = {\n  get(key) { const v = localStorage.getItem(key); try { return JSON.parse(v); } catch { return v; } },\n  put(key, value) { localStorage.setItem(key, JSON.stringify(value)); },\n};";
+    let page = |write: &str| {
+        let page = format!("import {{ ref }} from 'vue';\nimport {{ Local }} from './helper';\nconst ids = ref(Local.get('closedNotes') || []);\nexport const close = (id) => {{ ids.value.push(id); {write} }};");
+        let found = compared(&[("helper.ts", helper), ("page.ts", &page)]);
+        (found.differences.len(), found.held.len())
+    };
+    assert_eq!(page("Local.put('closedTeamNotes', ids.value);"), (1, 0));
+    assert_eq!(page("Local.put('closedTeamNotes', id);"), (0, 1));
+    let of_class = "export class Panel {\n  open = false;\n  load() { this.open = localStorage.getItem('panel') === null; this.width = localStorage.getItem('width'); }\n  save() { localStorage.setItem('panel-hint', this.hint); localStorage.setItem('width-side', this.width); }\n}";
+    assert_eq!(app(of_class), (1, 1));
+}
+
+/// What `toString` makes of a flag shows itself.
+#[test]
+fn a_flag_is_written_as_true_or_false() {
+    let app = |typed: &str| {
+        let save = format!("export const save = (isOpen{typed}) => localStorage.setItem('menu-side', isOpen.toString());");
+        let load = "export const load = () => localStorage.getItem('menu') === 'true';";
+        let found = compared(&[("save.ts", &save), ("load.ts", load)]);
+        (found.differences.len(), found.held.len())
+    };
+    assert_eq!(app(": boolean"), (1, 0));
+    assert_eq!(app(""), (0, 1));
+}
+
+/// Nothing but the part that changes holds the two together.
+#[test]
+fn two_keys_with_a_part_that_changes_are_one_question() {
+    let app = |read: &str, more: &str| {
+        let load = format!("export const load = (id) => localStorage.getItem(`{read}`);");
+        let save = format!(
+            "export const save = (id, v) => localStorage.setItem(`session.${{id}}`, v); {more}"
+        );
+        let found = compared(&[("load.js", &load), ("save.js", &save)]);
+        let said = (found.differences.len(), found.held.len(), found.loose.len());
+        said
+    };
+    assert_eq!(app("session.${id}", ""), (0, 0, 0));
+    assert_eq!(app("visit.${id}", ""), (0, 1, 0));
+    // Another form, and a third key of the same form.
+    assert_eq!(app("visit:${id}", ""), (0, 0, 2));
+    let third = "export const keep = (id) => localStorage.setItem(`note.${id}`, 1);";
+    assert_eq!(app("visit.${id}", third), (0, 0, 3));
 }

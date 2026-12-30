@@ -47,6 +47,8 @@ const SAME_ITEMS: &[&str] = &[
 pub(super) struct Got {
     pub(super) inside: Inside,
     pub(super) moves: bool,
+    /// Where the code of this key gets the value, or where it gives what is written.
+    pub(super) at: At,
 }
 
 /// How the value is held where it is looked at.
@@ -66,6 +68,7 @@ impl<'s> Values<'_, '_, 's> {
         let mut got = Got {
             inside: Inside::default(),
             moves: false,
+            at: get,
         };
         let mut at = get;
         let mut form = Form::Text;
@@ -77,6 +80,7 @@ impl<'s> Values<'_, '_, 's> {
             }
             at = *call;
         }
+        got.at = at;
         self.look(Start::Made(at), at, form, "", MAX_DEPTH, &mut got);
         got
     }
@@ -355,6 +359,7 @@ impl<'s> Values<'_, '_, 's> {
         let mut more = Got {
             inside: Inside::default(),
             moves: false,
+            at: call,
         };
         self.look(Start::Made(call), call, Form::Parsed, way, left, &mut more);
         got.moves |= more.moves;
@@ -430,6 +435,7 @@ impl<'s> Values<'_, '_, 's> {
             return found;
         };
         let tree = &module.tree;
+        super::versions::find(tree, place.node, &mut found);
         let mut node = place.node;
         // Whether what is looked at now says only if the field is there.
         let mut is_asked = false;

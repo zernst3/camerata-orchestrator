@@ -5,6 +5,7 @@
 //! <https://developer.mozilla.org/en-US/docs/Web/API/Document/cookie>.
 
 mod aliases;
+mod held;
 mod inside;
 mod keys;
 mod looked_at;
@@ -12,6 +13,7 @@ mod names;
 mod packages;
 mod page;
 mod scripts;
+mod versions;
 mod written;
 
 use self::keys::Done;

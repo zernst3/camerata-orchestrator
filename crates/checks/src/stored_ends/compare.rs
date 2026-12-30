@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::count::{keys, Ends, LooseEnd, Side};
 use super::form::{last_of, way_to, ITEM};
 use super::form::{Act, Field, Hides, Inside, NotCounted, Store, StoredEnds, StoredUse};
-use super::near::{are_variants, meets, Near, Words};
+use super::near::{are_variants, may_be_two, meets, Near, Words};
 use crate::client_server::Place;
 use crate::ends_shared::spot;
 
@@ -249,12 +249,21 @@ impl Comparison<'_> {
         let missing = self.nearest(other, missing);
         if let Some((near, written)) = missing.filter(|(near, _)| is_nearest(*near)) {
             let is_other = near > Near::Order;
+            // One word more, or another ending, makes another key as easily as a wrong one: only what
+            // is stored tells them apart.
+            let may_be_two =
+                matches!(near, Near::Part | Near::OneWord) && may_be_two(&other.key, &written.key);
+            let is_sure = match may_be_two && !is_removal {
+                true => self.holds_the_same(other, &written)?,
+                false => true,
+            };
             let is_old = match is_removal {
                 true => is_other || self.is_beside(other, &written),
                 // Nothing reads the key it is put into: a copy that is kept for a bad day.
-                false => moves && is_other,
+                // A state of the page that both have in common is none.
+                false => moves && is_other && self.is_in_one_function(other, &written),
             };
-            return (!is_old).then_some((written, true, true));
+            return (!is_old).then_some((written, is_sure, true));
         }
         if moves {
             return None;
@@ -273,7 +282,11 @@ impl Comparison<'_> {
             return None;
         }
         if let Some(written) = self.only_pair(other, loose) {
-            return Some((written, true, true));
+            let is_sure = match may_be_two(&other.key, &written.key) {
+                true => self.holds_the_same(other, &written)?,
+                false => true,
+            };
+            return Some((written, is_sure, true));
         }
         // Nothing but the place: the one key of a file that is only read, and the one that is only
         // written. The place alone proves nothing.
@@ -287,10 +300,42 @@ impl Comparison<'_> {
         match (reads.as_slice(), writes.as_slice()) {
             ([_], [written]) if !self.ends.mentions.contains_key(&written.key) => {
                 let is_sure = self.holds_the_same(other, written)?;
+                let mut reads = self.uses(other.store, &other.key);
+                if !is_sure && reads.any(|one| !one.inside.texts.is_empty()) {
+                    return None;
+                }
                 Some(((*written).clone(), is_sure, true))
             }
-            _ => None,
+            _ => self.by_shape(other, loose),
         }
+    }
+
+    /// `visit.{}` is the only key with a gap that is read and not written, and `session.{}` the
+    /// only one that is written and not read. A person sees whether the same thing is meant.
+    fn by_shape(&self, other: &LooseEnd, loose: &[LooseEnd]) -> Option<(LooseEnd, bool, bool)> {
+        let shape = |key: &str| -> String {
+            let key = key.replace("{}", "\0");
+            key.split(|c: char| c.is_alphanumeric())
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("a")
+        };
+        if !other.key.contains("{}") || self.uses(other.store, &other.key).any(|one| one.moves) {
+            return None;
+        }
+        let mut alike = loose.iter().filter(|end| {
+            end.side != Side::Removed
+                && is_cookie(end.store) == is_cookie(other.store)
+                && shape(&end.key) == shape(&other.key)
+        });
+        let (Some(one), Some(two), None) = (alike.next(), alike.next(), alike.next()) else {
+            return None;
+        };
+        let written = [one, two].into_iter().find(|e| e.side == Side::Written)?;
+        let is_pair = [one, two].iter().any(|end| end.key == other.key)
+            && !self.is_beside(other, written)
+            && !self.ends.mentions.contains_key(&written.key);
+        is_pair.then(|| (written.clone(), false, true))
     }
 
     /// The key that is only written and that differs from `other` in the ending of a word or in a
@@ -325,9 +370,18 @@ impl Comparison<'_> {
         if read.fields.keys().any(|way| put.fields.contains_key(way)) {
             return Some(true);
         }
+        // One state of the page is filled from the one key and put under the other one.
+        let held = |end: &LooseEnd, act: Act| -> BTreeSet<String> {
+            let uses = self.uses(end.store, &end.key).filter(|one| one.act == act);
+            uses.flat_map(|one| one.held.clone()).collect()
+        };
+        if !held(other, Act::Read).is_disjoint(&held(written, Act::Write)) {
+            return Some(true);
+        }
         if !read.texts.is_empty() {
             // `=== "1"` of a flag that a person sets, beside the time of the last visit.
-            return (!read.texts.is_disjoint(&put.texts)).then_some(true);
+            let is_same = !read.texts.is_disjoint(&put.texts);
+            return (is_same || !put.shows("")).then_some(is_same);
         }
         let is_other = !read.fields.is_empty() && !put.fields.is_empty() && put.shows("");
         (!is_other).then_some(false)
@@ -363,13 +417,29 @@ impl Comparison<'_> {
         (found.len() == 1).then(|| found.remove(0))
     }
 
-    /// Whether one function uses both keys: it looks under the old name after the new one.
+    /// Whether one function uses both keys: it looks under the old name after the new one, or
+    /// removes the old one where it writes the new one. A function that reads the one key and
+    /// writes the other one does neither.
     fn is_beside(&self, other: &LooseEnd, written: &LooseEnd) -> bool {
-        let of = |end: &LooseEnd| -> BTreeSet<_> {
-            let uses = self.uses(end.store, &end.key);
-            uses.filter_map(|one| one.within.clone()).collect()
-        };
-        !of(other).is_disjoint(&of(written))
+        let is_removal = other.side == Side::Removed;
+        let within = self.within(written, |act| is_removal || act != Act::Write);
+        !self.within(other, |_| true).is_disjoint(&within)
+    }
+
+    fn is_in_one_function(&self, other: &LooseEnd, written: &LooseEnd) -> bool {
+        let any = |_| true;
+        !self
+            .within(other, any)
+            .is_disjoint(&self.within(written, any))
+    }
+
+    /// The functions that do something with a key.
+    fn within(&self, end: &LooseEnd, is_meant: impl Fn(Act) -> bool) -> BTreeSet<&(String, u32)> {
+        let uses = self.ends.uses.iter();
+        let mine = uses.filter(|one| one.store == end.store && one.key == end.key);
+        mine.filter(|one| is_meant(one.act))
+            .filter_map(|one| one.within.as_ref())
+            .collect()
     }
 
     // --- What stands inside.

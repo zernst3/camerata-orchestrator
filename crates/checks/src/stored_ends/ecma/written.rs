@@ -41,6 +41,12 @@ impl<'s> Values<'_, '_, 's> {
                 ..Inside::default()
             };
         }
+        if self.is_a_flag(value) {
+            return Inside {
+                texts: ["true", "false"].map(str::to_string).into(),
+                ..Inside::default()
+            };
+        }
         match self.program.value(value) {
             Value::Code(code) if self.called(code) == "JSON.stringify" => {
                 match self.arguments(code).first() {
@@ -54,6 +60,49 @@ impl<'s> Values<'_, '_, 's> {
             }
             _ => Inside::unknown(),
         }
+    }
+
+    /// What the code of this key gives for `value`: a helper of its own takes it as a parameter.
+    pub(super) fn given_as(&self, value: At, calls: &[At]) -> At {
+        let mut at = value;
+        for call in calls {
+            // `JSON.stringify(value)` is the same value.
+            let whole = match self.called(at) {
+                "JSON.stringify" | "String" => self.arguments(at).first().copied(),
+                _ => Some(at),
+            };
+            let Some(Value::Param(file, param)) = whole.map(|at| self.program.value(at)) else {
+                break;
+            };
+            let param = ParamRef::new(file, &param);
+            if self.program.callee(*call) != Some(param.function) {
+                continue;
+            }
+            match given(self.program, &param, &self.arguments(*call)) {
+                Given::Code(given) => at = given,
+                _ => break,
+            }
+        }
+        at
+    }
+
+    /// `isOpen.toString()` or `String(isOpen)`, where the code says that it is true or false.
+    fn is_a_flag(&self, value: At) -> bool {
+        let Value::Code(call) = self.program.value(value) else {
+            return false;
+        };
+        let flag = match self.called(call) {
+            "String" => self.arguments(call).first().copied(),
+            called if called.ends_with(".toString") => self.module(call).and_then(|module| {
+                let callee = module.tree.child(call.node, "function")?;
+                let node = module.tree.child(module.bare(callee), "object")?;
+                Some(At { node, ..call })
+            }),
+            _ => None,
+        };
+        let typed = flag.and_then(|flag| self.type_of(flag));
+        let text = typed.and_then(|at| Some(self.module(at)?.tree.text(at.node)));
+        text.is_some_and(|text| text.trim_start_matches(':').trim() == "boolean")
     }
 
     /// What the callers give for a parameter, read with `read`. Without a caller nothing is
@@ -258,16 +307,7 @@ impl<'s> Values<'_, '_, 's> {
         let name = module.key_of(tree.text(node), node)?;
         // The type stands beside the place where the name is declared.
         let written = match module.binding_at(name)? {
-            Binding::Param(param) => {
-                let parameters = tree.child(param.function, "parameters")?;
-                let parameter = tree.children(parameters).nth(param.index)?;
-                let written = here(tree.child(parameter, "type")?);
-                // `({ items }: Props)` takes a field of it.
-                param.path.iter().try_fold(written, |at, key| {
-                    fields_of_type(self.program, at)?.remove(*key).flatten()
-                })?
-            }
-            Binding::Value(value) => here(tree.child(tree.parent(*value), "type")?),
+            Binding::Param(_) | Binding::Value(_) => self.type_of(at)?,
             // `const [items, setItems] = useState<Item[]>([])`.
             Binding::Other => {
                 let state = state_of(module, name)?;
@@ -286,6 +326,27 @@ impl<'s> Values<'_, '_, 's> {
             _ => return None,
         };
         Some(self.of_type(written, left)).filter(|found| found.shows(""))
+    }
+
+    /// The type that is written where the name at `at` is declared.
+    fn type_of(&self, at: At) -> Option<At> {
+        let module = self.module(at)?;
+        let tree = &module.tree;
+        let node = module.bare(at.node);
+        let here = |node| At { node, ..at };
+        match module.binding_at(module.key_of(tree.text(node), node)?)? {
+            Binding::Param(param) => {
+                let parameters = tree.child(param.function, "parameters")?;
+                let parameter = tree.children(parameters).nth(param.index)?;
+                let written = here(tree.child(parameter, "type")?);
+                // `({ items }: Props)` takes a field of it.
+                param.path.iter().try_fold(written, |at, key| {
+                    fields_of_type(self.program, at)?.remove(*key).flatten()
+                })
+            }
+            Binding::Value(value) => tree.child(tree.parent(*value), "type").map(here),
+            _ => None,
+        }
     }
 
     fn of_type(&self, written: At, left: usize) -> Inside {

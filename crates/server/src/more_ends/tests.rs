@@ -330,6 +330,10 @@ async fn a_link_inside_the_repository_and_an_example_of_settings_hide_nothing() 
     assert!(before.iter().any(|l| l.contains("`send-reciept`")));
     std::os::unix::fs::symlink("package.json", dir.path().join(".cursorrules")).unwrap();
     std::fs::write(dir.path().join(".env.sample"), b"SHOP_NAME=Caf\xe9\n").unwrap();
+    // The weights of a model, once with a name that says nothing.
+    let weights: Vec<u8> = (0..=255).cycle().take(1_200_000).collect();
+    std::fs::write(dir.path().join("voice.onnx"), &weights).unwrap();
+    std::fs::write(dir.path().join("weights"), &weights[..9000]).unwrap();
     let (_, after) = inspected(on, &[("acme/shop", dir.path())]).await;
     assert_eq!(after, before);
 }

@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 
 use camerata_checks::ends_files::{
-    may_hold_code, may_name_something, text_of_code, MAX_LOOKED_THROUGH,
+    is_data_file, may_hold_code, may_name_something, text_of_code, MAX_LOOKED_THROUGH,
 };
 
 #[derive(Default)]
@@ -143,7 +143,9 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
         }
     };
     if inspection {
-        missing(folder, path, why);
+        if !is_data_file(&entry.path()) {
+            missing(folder, path, why);
+        }
     } else if [
         ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte",
     ]

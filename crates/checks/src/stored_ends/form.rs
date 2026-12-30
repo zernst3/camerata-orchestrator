@@ -34,6 +34,8 @@ pub struct StoredUse {
     pub(crate) named: Vec<Place>,
     /// The function that uses the key, or the one that hands it over: its file and first line.
     pub(crate) within: Option<(String, u32)>,
+    /// The names of the code that hold the value.
+    pub(crate) held: BTreeSet<String>,
     pub(crate) inside: Inside,
     /// The value goes on into another key of the store: an old key that is moved.
     pub(crate) moves: bool,

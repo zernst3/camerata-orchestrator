@@ -370,3 +370,33 @@ fn a_method_that_uses_another_one_of_its_object_is_followed() {
     );
     assert!(wrong[0].contains("in src/a.js:3"), "{wrong:?}");
 }
+
+/// An older version of the app stored the field under another name, and the value says which it is.
+#[test]
+fn a_field_of_an_older_version_is_no_fault() {
+    let app = |read: &str| {
+        let save = "export const save = (name, open) => localStorage.setItem('profile', JSON.stringify({ v: 2, name, open }));";
+        let load = format!("export function load() {{\n  const p = JSON.parse(localStorage.getItem('profile'));\n  {read}\n}}");
+        compared(&[("save.js", save), ("load.js", &load)])
+    };
+    for read in [
+        "if (p.v === 2) return p.name; return p.title.trim();",
+        "if (p.v === 2) { return p.name; } else { return p.title.trim(); }",
+        "if ('title' in p) return p.title.trim(); return p.name;",
+        "if (p.v !== 2) { return p.title.trim(); } show(p.name);",
+        "switch (p.v) { case 2: return p.name; default: return p.title.trim(); }",
+    ] {
+        assert_eq!(differences(&app(read)), [""; 0], "{read}");
+    }
+    // Another field picks the way: it is worth knowing.
+    let found = app("if (p.open) return p.name; return p.title.trim();");
+    assert_eq!((found.differences.len(), found.without.len()), (0, 1));
+    for read in [
+        "if (!p) return null; return p.title.trim();",
+        "if (p.v !== 2) return null; return p.title.trim();",
+        "if (p.open) show(1); return p.title.trim();",
+        "return p.title.trim();",
+    ] {
+        assert_eq!(differences(&app(read)).len(), 1, "{read}");
+    }
+}
