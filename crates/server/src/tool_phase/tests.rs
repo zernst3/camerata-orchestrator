@@ -528,12 +528,14 @@ struct StoppedAtTheJoints(Looking);
 #[async_trait::async_trait]
 impl PieceAgent for StoppedAtTheJoints {
     async fn run(&self, room: &Room, brief: &str, l: &PieceLimits) -> anyhow::Result<AgentRun> {
+        let control = crate::operator_stop::current_run_control().expect("the run has a control");
         if !room.extra_files().is_empty() {
             if let Some(id) = self.0.state.jobs.running_job_of(&self.0.project) {
                 self.0.state.jobs.cancel(&id);
+                // The run looks for a press every 200 ms, and until then it still sends.
+                until("the run knows of the stop", || control.refuses_sends()).await;
             }
         }
-        let control = crate::operator_stop::current_run_control().expect("the run has a control");
         if control.refuses_sends() {
             return Err(control.refusal());
         }
