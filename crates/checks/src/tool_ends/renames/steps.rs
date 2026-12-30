@@ -45,6 +45,7 @@ pub(super) fn steps(path: &str, source: &str) -> Vec<Step> {
         } else {
             reader.renames((node, &around))
         };
+        let of_name = of_name || step.is_some() && reader.moves_a_tool((node, &around));
         if let Some((from, rule)) = step {
             let line = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
             let function = reader.function_of(&around);
@@ -171,6 +172,24 @@ impl<'s> Reader<'s> {
         ["map", "entries", "from", "pairs", "reduce", "transform"]
             .iter()
             .any(|word| name.contains(word))
+    }
+
+    /// Whether the values that get another name are whole tools and no fields: the code around
+    /// reads `entry.inputSchema`.
+    fn moves_a_tool(&self, at: At<'_, '_>) -> bool {
+        let Some(whole) = at.1.get(1).or(at.1.first()) else {
+            return false;
+        };
+        let around = self.text(*whole);
+        self.entries(at).iter().any(|entry| {
+            let parts = ["inputSchema", "input_schema", "execute", "handler"];
+            let is_read = |part: &&str| {
+                let value = entry.value;
+                around.contains(&format!("{value}.{part}"))
+                    || around.contains(&format!("{value}[\"{part}\"]"))
+            };
+            !entry.value.is_empty() && parts.iter().any(is_read)
+        })
     }
 
     fn moved(

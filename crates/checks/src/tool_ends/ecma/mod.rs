@@ -50,6 +50,7 @@ mod libraries;
 mod makers;
 mod mended;
 mod missing;
+mod named;
 mod needs;
 mod objects;
 mod own;

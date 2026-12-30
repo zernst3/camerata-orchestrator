@@ -8,7 +8,8 @@ use crate::tool_ends::words::gives_by_name;
 
 use super::about;
 use super::makers::{self, Schema};
-use super::objects::{constant, members, object, pattern_of_rest, Members};
+use super::named::named;
+use super::objects::{constant, either, members, object, pattern_of_rest, Members};
 use super::shapes;
 use crate::tool_ends::parts::SCHEMAS;
 
@@ -312,9 +313,12 @@ fn json(program: &Program<'_>, schema: At) -> DescribedFields {
         None => parts.whole.then(BTreeSet::new),
     };
     if let Some(properties) = parts.get("properties") {
-        match object(program, properties) {
-            Some(properties) => {
-                let named = members(program, properties);
+        match named(program, properties) {
+            Some(named) => {
+                let at_times = named.at_times.into_iter();
+                fields
+                    .needed
+                    .extend(at_times.map(|key| (key.to_string(), false)));
                 fields.whole &= named.whole;
                 for (key, at) in named.list {
                     fields.needed.insert(key.to_string(), false);
@@ -579,6 +583,14 @@ fn shape_in(program: &Program<'_>, at: At, left: usize) -> Option<DescribedField
     let left = left.checked_sub(1)?;
     let mut fields = DescribedFields::none();
     let Some(shape) = object(program, at) else {
+        // `isOpen ? { note: z.string() } : {}`, `isOpen && { .. }`: at times it has them.
+        if let Some(keys) = either(program, at) {
+            fields.needed = keys
+                .iter()
+                .map(|(key, _)| (key.to_string(), false))
+                .collect();
+            return Some(fields);
+        }
         if let Some(schema) = shape_of(program, at) {
             return zod_in(program, schema, left);
         }

@@ -33,6 +33,7 @@ mod only_looks_like_it;
 mod order;
 mod own_ecma;
 mod own_python;
+mod parts_at_times;
 mod passed;
 mod patterns;
 mod picked_by_name;

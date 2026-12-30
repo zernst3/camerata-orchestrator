@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use super::about;
 use super::dicts::{dict, first_argument, members};
+use super::named::named;
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{PythonProgram, Value};
 use crate::tool_ends::form::DescribedFields;
@@ -69,9 +70,10 @@ fn json(program: &PythonProgram<'_>, schema: At) -> DescribedFields {
         None => parts.whole.then(BTreeSet::new),
     };
     if let Some(properties) = parts.get("properties") {
-        match dict(program, properties) {
-            Some(properties) => {
-                let named = members(program, properties);
+        match named(program, properties) {
+            Some(named) => {
+                let at_times = named.at_times.into_iter();
+                fields.needed.extend(at_times.map(|key| (key, false)));
                 fields.whole &= named.whole;
                 for (key, at) in named.list {
                     // A list of the needed ones that is not shown in full may name any.

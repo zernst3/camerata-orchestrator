@@ -634,7 +634,9 @@ impl<'a> Comparison<'a> {
                 may_rename(self.ends, &tool.name, field, instead)
             })
         };
-        let more_at = renamed.as_ref().or(change.map(|change| &change.unsure));
+        // A field that the description may have anyway says nothing about new names.
+        let more_at = renamed.as_ref().filter(|_| same_name.iter().all(is_whole));
+        let more_at = more_at.or(change.map(|change| &change.unsure));
         let more = more_at.map_or_else(|| MAY_HAVE_MORE.to_string(), said);
         let more_at = more_at.map_or_else(|| stuck(tool, MAY_HAVE_MORE), Clone::clone);
         let mut is_silent = true;

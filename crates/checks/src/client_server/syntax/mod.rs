@@ -262,7 +262,9 @@ impl<'s> Program<'s> {
         found.into_iter().flatten().collect()
     }
 
-    fn is_rewritten(&self, at: At, key: &'s str) -> bool {
+    /// Whether code puts another value under `key` of the object at `at`, or under a key it does
+    /// not show.
+    pub(crate) fn is_rewritten(&self, at: At, key: &'s str) -> bool {
         self.rewritten.contains(&(at, Some(key))) || self.rewritten.contains(&(at, None))
     }
 

@@ -187,7 +187,7 @@ fn used_for_tools(code: &[(&str, &str)], helpers: BTreeSet<Helper>) -> BTreeSet<
                     let known = helpers.iter().filter(|one| one.is_known_to(path, source));
                     known.map(|one| (*one).clone()).collect()
                 });
-                if known.is_empty() || !is_a_use(source, at) {
+                if known.is_empty() || !is_a_use(source, at) || is_run_as_a_tool(source, at, name) {
                     continue;
                 }
                 let given = given_at(source, at, name);
@@ -257,6 +257,40 @@ fn is_a_use(source: &str, at: usize) -> bool {
     let is_made = before.ends_with("def ") || before.ends_with("function ");
     let is_imported = line.trim_start().starts_with("import ") || line.contains(" import ");
     !is_made && !is_imported
+}
+
+/// Whether a function is handed on as the code of a tool: `mcp.tool(tags)(berths)`,
+/// `Tool(name="berths", handler=berths)`. What it does with data of its own renames no field.
+fn is_run_as_a_tool(source: &str, at: usize, name: &str) -> bool {
+    if source[at + name.len()..].starts_with('(') {
+        return false;
+    }
+    let line = line_at(source, at);
+    let before = line[..at - offset(source, line)].trim_end();
+    let word = before.trim_end_matches([':', '=', ' ', '"', '\'']);
+    let is_under_a_key = word.len() < before.len()
+        && [
+            "handler",
+            "execute",
+            "invoke",
+            "run",
+            "func",
+            "fn",
+            "callback",
+            "coroutine",
+        ]
+        .iter()
+        .any(|key| word.ends_with(key));
+    let is_registered = [
+        ".tool(",
+        "add_tool(",
+        "registerTool(",
+        "register_tool(",
+        "function_tool(",
+    ]
+    .iter()
+    .any(|call| before.contains(call));
+    is_under_a_key || is_registered
 }
 
 /// What a function gets at a place: `node, names` for `moved(node, names)`, and the whole line when

@@ -41,6 +41,7 @@ mod library_calls;
 mod makers;
 mod mended;
 mod missing;
+mod named;
 mod needs;
 mod own;
 mod parts;

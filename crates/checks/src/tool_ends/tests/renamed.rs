@@ -381,3 +381,39 @@ fn a_pair_that_is_no_entry_renames_nothing() {
     assert_eq!(entries.0, 0);
     assert_eq!(columns, (1, 0));
 }
+
+/// The code of a tool that puts data of its own under other keys renames no field of a tool.
+#[test]
+fn what_a_tool_does_with_its_own_data_renames_nothing() {
+    let send = in_python("tool.update(kept=True)");
+    let step = "def berths(topics, tool):\n    KNOWN = {key: value for key, value in tool.items()}\n    return {topic: KNOWN[NAMES.get(topic, topic)] for topic in topics}\n";
+    for run in [
+        "mcp.tool(tags={\"a\"})(berths)",
+        "server.add_tool(berths)",
+        "KNOWN_TOOLS = [Tool(name=\"berths\", handler=berths)]",
+    ] {
+        let list = format!("from .berths import berths\n{run}\n");
+        let more = [("app/berths.py", step), ("app/tool_list.py", list.as_str())];
+        assert_eq!(python("harbour", &send, &more), (1, 0), "{run}");
+        assert_eq!(python("port", &send, &more), (0, 0), "{run}");
+    }
+    // The same step on descriptions leaves them open.
+    let list = "from .berths import berths\nready_tools = [berths(tool, tool) for tool in TOOLS]\n";
+    let more = [("app/berths.py", step), ("app/tool_list.py", list)];
+    assert_eq!(python("harbour", &send, &more), (0, 1));
+}
+
+/// Tools that get other names keep their fields.
+#[test]
+fn a_tool_under_another_name_keeps_its_fields() {
+    let step = |part: &str| {
+        format!("const known = Object.entries(tool.all).map(([key, value]) => [`p_${{key}}`, value]);\n  const all = Object.values(tool.all).map((value) => value.{part});\n  return {{ ...tool, known, all }};")
+    };
+    assert_eq!(
+        script("harbour", &in_script(&step("description")), &[]),
+        (0, 1)
+    );
+    let whole = script("harbour", &in_script(&step("inputSchema")), &[]);
+    println!("{whole:?}");
+    assert_eq!(whole, (1, 0));
+}
