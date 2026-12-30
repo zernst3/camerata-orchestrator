@@ -1851,6 +1851,7 @@ Unresolved**, **Apply to them too** and a choice in Rule options. The message na
 what they are now, and the table shows them. If you do not agree, decide again. A decision on a row, a
 group or a Fix, a merge and **Apply to them too** are also refused when a row became high or critical
 after you looked: the message names the row and how severe it was, and the table shows it as it is now.
+The same goes for a decision that waited for the server, also when you changed it while it waited.
 
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
