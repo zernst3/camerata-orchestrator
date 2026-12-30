@@ -618,3 +618,49 @@ Four apps that nobody had looked at, all cases written before the first run.
 - Differences on the unchanged apps: 1 false (cause 5) and 4 that are right.
 - One of the apps builds its queries with `knex`. The coverage line says so, but with "2 places"
   where there are dozens of queries. A reader takes that for a small gap.
+
+## A seventh short look, at `f2e00942f1116f0d59e666f4a788895a5dba0112`
+
+No marker yet, so no verdict. This step was probably written before the sixth look could be read:
+its causes are all still there, and so are the two crashes (`row = rest`, and `tag_types.rs` line 32).
+**Please begin with the four at the top of the sixth look and the crashes: they give false reports or
+no report at all.**
+
+| | `af63c0e7a` | `f2e00942f` |
+|---|---|---|
+| Planted faults, four sets | 106 | 106 |
+| Reported for certain | 88 | 88 (one won, one lost) |
+| Can't tell | 18 | 18 |
+| Passed over | 0 | 0 |
+| Correct look-alikes reported | 0 of 63 | 0 of 63 |
+| Can't tell on the 16 unchanged apps | 34 (2.1 per app) | the same |
+| Clients not traced on the time and coverage apps too | 59 | **42** |
+| Places not read, all apps | 62 | **45** |
+
+**Good:** a parameter that is called `supabase` is read (17 places won, no false report on the unchanged
+apps); a column `count` that a migration took away is found; a table made twice no longer gives a
+needed column that isn't; `rank` is a column like any other.
+
+### New in this step
+
+1. **"The files are behind" now takes a needed column along.** What a new row leaves out goes into the
+   same open point. Together with cause 4 of the sixth look (any word of a statement counts as a
+   sign) this costs one more planted fault: the code writes a wrong column whose name is a common
+   word, so the needed column that it leaves out is no longer reported. Mend cause 4 first, then this
+   rule is right.
+2. **A script that moves rows loses all its faults with the one that is excused.** The script asks for
+   `note`, which a later migration takes away, and in the same query for `nope`, which no file ever
+   made. `nope` was reported for certain before, now nothing says it. Take away only the differences
+   that a later migration explains.
+3. **A client is believed by its name alone.** `async function save(supabase)` that nobody calls counts
+   as the app's own client also where nothing else says so. With two addresses in the app, "can't
+   tell" is given, which is right. Without calls I have no wrong case from a real app, so this is only
+   a note: a value of another library with this name would be reported falsely.
+
+### There before, found now
+
+4. **A table that is dropped and made anew hides its old columns.** `drop table items; create table
+   items (id, body)`, and the code still asks for `note` of the first one. The answer is "no file makes
+   `note`, and more than one sign says that the database has it". Both halves are wrong: a file made it,
+   and a later one took it away. That is a certain fault (cause 4 again: the first
+   `create table` is read as a sign).
