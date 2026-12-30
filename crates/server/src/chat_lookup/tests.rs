@@ -356,7 +356,7 @@ async fn a_search_that_was_cut_off_is_never_nothing_found() {
     assert_eq!(found.places[0].path, "src/job.ts");
 
     let cut = one(&fx, &key, find("only_here")).await;
-    assert!(cut.refused.unwrap().contains("too long to be read"));
+    assert!(cut.refused.unwrap().contains("too long to be shown"));
     assert!(cut.text.contains("nothing was found out"), "{}", cut.text);
     assert!(!cut.text.contains("does not stand"), "{}", cut.text);
 }
@@ -398,6 +398,45 @@ async fn an_inspection_that_is_named_is_the_one_that_is_read() {
         text.contains("old_line") && !text.contains("new_line"),
         "{text}"
     );
+}
+
+/// An inspection that recorded no commit gets no code of another one beside its row.
+#[tokio::test]
+async fn a_row_without_a_commit_has_no_code_of_another_inspection_beside_it() {
+    let fx = fixture();
+    write_file(&fx.checkout, "src/job.rs", "log(other_line());\n");
+    let sha = commit_all(&fx.checkout, "other");
+    let key = inspect(&fx, REPO, None, "src/job.rs");
+    let first = fx.state.inspections.latest(&fx.project_id).unwrap().id;
+    let beside = |body: &serde_json::Value| {
+        let text = body["text"].as_str().unwrap();
+        (body["code_read"] == true, text.contains("other_line"))
+    };
+    inspect(&fx, REPO, Some(&sha), "src/job.rs");
+    let (_, body) = focus_in(&fx, &key, &format!("&inspection={first}")).await;
+    assert_eq!(beside(&body), (false, false), "{body}");
+    let (_, body) = focus(&fx, &key).await;
+    assert_eq!(beside(&body), (true, true), "{body}");
+}
+
+/// A file whose name is not UTF-8 cannot be named in an answer. What stands in it is not "nothing
+/// found" either.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_hit_in_a_file_that_cannot_be_named_is_not_nothing_found() {
+    use std::os::unix::ffi::OsStrExt;
+    let fx = fixture();
+    let odd = std::ffi::OsStr::from_bytes(b"src/odd-\xff.rs");
+    std::fs::write(fx.checkout.join(odd), "only_there();\nin_both();\n").unwrap();
+    write_file(&fx.checkout, "src/job.rs", "in_both();\n");
+    let sha = commit_all(&fx.checkout, "odd");
+    let key = inspect(&fx, REPO, Some(&sha), "src/job.rs");
+    let got = one(&fx, &key, find("only_there")).await;
+    assert!(got.refused.unwrap().contains("The name is there"));
+    assert!(!got.text.contains("does not stand"), "{}", got.text);
+    let got = one(&fx, &key, find("in_both")).await;
+    assert_eq!((got.places.len(), got.more), (1, true));
+    assert!(got.text.contains("The first line; there are more."));
 }
 
 /// A secret in the name of a file is masked on a found line, as it is everywhere else.

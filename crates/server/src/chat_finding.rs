@@ -328,6 +328,14 @@ pub(crate) struct FocusedFinding {
     pub inspection: String,
 }
 
+/// Whether the code of `repo` is read at a commit that some inspection recorded, and not from its
+/// folder.
+async fn read_at_a_commit(state: &crate::AppState, project: &str, repo: &str) -> bool {
+    use crate::client_source::read::{source_for_read, SourceRead};
+    let read = source_for_read(state, Some(project), repo, None).await;
+    matches!(read, Ok(SourceRead::Git { .. }))
+}
+
 /// `GET /api/projects/:id/chat/finding?key=<site key>[&inspection=<id>]`: the focused context of
 /// one row of the project's latest inspection, or of the inspection named. Reads only the
 /// project's own clone, redacted.
@@ -378,13 +386,16 @@ pub(crate) async fn finding_route(
         );
     };
     // The clone only, read only, through the model-input checkpoint (`source_of` redacts).
+    // At the commit of the inspection the row is read from, as the look-ups read it. When it recorded
+    // none, a commit would be another inspection's, and nothing would say so.
+    let sha = latest
+        .sha_for(&f.repo)
+        .filter(|s| crate::client_source::git::is_full_sha(s));
+    let of_another = sha.is_none() && read_at_a_commit(&state, &id, &f.repo).await;
     let window = match read_refusal(&project.repos, &f.repo, &f.path) {
         Some(_) => None,
+        None if of_another => None,
         None => {
-            // The commit of the inspection the row is read from, as the look-ups read it.
-            let sha = latest
-                .sha_for(&f.repo)
-                .filter(|s| crate::client_source::git::is_full_sha(s));
             crate::edits::routes::source_at(&state, &id, &f.repo, &f.path, sha)
                 .await
                 .into_iter()

@@ -200,6 +200,7 @@ pub(crate) fn looked_up_line(l: &LookedUp, whole: bool) -> String {
             (0, false) => ": no line in the files the inspection covers".to_string(),
             (1, false) => ": 1 line".to_string(),
             (n, false) => format!(": {n} lines"),
+            (1, true) => ": the first line, there are more".to_string(),
             (n, true) => format!(": the first {n} lines, there are more"),
         },
     };

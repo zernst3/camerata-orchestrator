@@ -17504,10 +17504,12 @@ that every chat call passes. It reads through the code viewer's own functions:
 working tree), `symbol_refs::find_at_commit`, `source_file::read_bytes` and `redacted_lines` over the
 whole file before the piece is cut, `scope_for_read` and `is_noise_path`. A file that is left out is
 not searched at all (`symbol_search::grep_output`, `admit`), so its lines take no room. A search that was
-cut off with no line to show is a failure too. Each failure has its own reason in
+cut off with no line to show is a failure too, and so is one whose only hits are in a file that has no
+name in UTF-8. Each failure has its own reason in
 `LookedUp::refused`. The app names the inspection that the finding was read from
 (`FindingContext::inspection`), so a newer one changes neither the lines nor the commit below the
-answer. `finding_route` reads the code beside the row at the same commit. Nothing is stored and no model is called.
+answer. `finding_route` reads the code beside the row at the same commit. When its inspection recorded none and
+another one did, it reads none. Nothing is stored and no model is called.
 `UsageLedger::record_code_look_ups` counts them (`code_look_ups` in the usage snapshot).
 
 *Where the results stand.* They are held on `ChatContext::look_ups` for the one question and go into the
