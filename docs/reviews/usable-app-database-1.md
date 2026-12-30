@@ -722,3 +722,74 @@ after the query, in the other branch, in a loop, on `result.row`, in a list that
   `update(body)`. The schema is written there and gives the names.
 - **A filter put together as text for `.or()`**, and a query that goes on in `if` steps.
 - A client under a type of the app's own that is only an interface with `from`.
+
+## A ninth short look, at `cd2fb048e3fe0f5aec1a0bde7164b0d370242fde`
+
+The design page says "ready for review 2", but the marker is not there yet, so no verdict. **Please read the first
+two points before you set it: one large app takes ten times as long, and correct code of a very common
+kind is now reported.**
+
+| | `9ffd4e18d` | `cd2fb048e` |
+|---|---|---|
+| Planted faults, four sets | 106 | 106 |
+| Reported for certain | 92 | **93** |
+| Can't tell | 14 | 13 |
+| Passed over | 0 | 0 |
+| Correct look-alikes reported | 0 of 63 | 0 of 63 |
+| Can't tell on the 16 unchanged apps | 25 (1.6 per app) | 32 (2.0 per app) |
+| Reports on them, one wrong and one doubtful | 2 | **0** |
+| Places not read in the largest app | 272 | **6** |
+
+### Must be fixed: the time
+
+The largest app takes **201 seconds instead of 21**. The step that tells a dump for another kind of
+database asks for each SQL file beside the migrations what kind *every* migration has. With many
+loose files and thousands of migration lines that is files times files. Work the kinds of the
+migrations out once, before the loop. All other apps take as long as before, or less.
+
+### Must be fixed: "a needed column that one written form leaves out"
+
+The rule from my last look is right only where that form surely gets to the insert. It counts every
+form that is written out, also where the same condition that chose the form chooses the query. All of
+these are correct and are now reported for certain (they were quiet before):
+
+- `const row = isNew ? { kind, note } : { note }; if (isNew) insert(row); else update(row).eq(...)`, also with
+  `let` and two `if`, with a ternary around the two queries, and with a `return` after the update.
+  This is how very many forms save a new or an old entry.
+- `let row = { note }; if (!row.kind) row = { ...row, kind }`: the first form only stays when it has it.
+- `switch` with a `default` where each case gives the row a value: the value before it never gets there.
+- `let row = { note }; try { row = { kind } } catch { return }`: neither does it here.
+- `for (const x of list) { const next = { ...row, kind }; row = next; }`: the old value stays only for an empty list.
+
+What is safe: for certain only when no other query in the function gets the same row and nothing but
+`if` with both sides, a ternary in the insert itself, or two rows of one list makes the forms. In
+every other case "can't tell".
+
+### Also must be fixed
+
+- **Two tables by the same condition:** `const row = isUser ? { name } : { kind, note }; if (isUser)
+  users.insert(row); else items.insert(row)` reports four false columns (was so before).
+- **`{ const { tmp, ...rest } = row; row = rest; }`** in a block of its own reports `tmp`. It was "can't tell"
+  before this step.
+
+### Good, checked with my own forms
+
+All seven points of the last look; a branch that leaves; second names; the framework's context (266 more
+places of the largest app are read); another project with the own one in reserve; a store on the
+device; a dump for another kind of database (the false report on an unchanged app is gone); a list of columns that is
+changed later; built files, which the coverage line names. None of the four sets lost a fault.
+
+### Can't tell
+
+Seven of the 32 points are one place: a condition on the name of the table (`table === "a" || table ===
+"b"`) stands right around the query. It names the two tables, so the others need not be asked.
+On the nine newer apps the number is higher again (the table below), because more is read now.
+
+| Nine newer apps | `9ffd4e18d` | `cd2fb048e` |
+|---|---|---|
+| Queries compared, of all | 3,778 of 3,975 | 4,014 of 4,243 |
+| Can't tell | 119 | 140 |
+| Not read | 300 | **18** |
+
+One of these apps has 100 of the 140, 2.8 for 100 queries. The other eight have 40, or 5 per app; half
+of that is one app whose only other source is an old dump of MySQL.
