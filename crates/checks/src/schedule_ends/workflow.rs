@@ -97,6 +97,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             && (path.ends_with(".yml") || path.ends_with(".yaml"))
     };
     let tree = Tree::of(files);
+    let mut run: Vec<(&str, &str)> = Vec::new();
     for (path, text) in files.iter().filter(|(path, _)| is_workflow(path)) {
         let times = clock(text);
         if times.is_empty() {
@@ -113,6 +114,17 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
         let judged = times.iter();
         let judged = judged.filter_map(|(line, time)| times::time(time, Form::Five, path, *line));
         ends.times.extend(judged);
+        run.push((path, text));
+    }
+    // The last one is taken first.
+    run.reverse();
+    // A workflow that a scheduled one calls runs with the clock as well.
+    let mut done: BTreeSet<&str> = BTreeSet::new();
+    while let Some((path, text)) = run.pop() {
+        crate::ends_stop::look();
+        if !done.insert(path) {
+            continue;
+        }
         for job in jobs(text) {
             let mut reader = Reader {
                 tree: &tree,
@@ -122,6 +134,10 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
                 is_on_server: false,
                 ends,
             };
+            if let Some((line, called)) = job.calls {
+                let called = called.strip_prefix("./").filter(|c| is_workflow(c));
+                run.extend(called.and_then(|called| reader.calls(called, line)));
+            }
             for step in &job.steps {
                 reader.step(step);
             }
@@ -139,7 +155,20 @@ pub(super) struct Reader<'a, 'f> {
     pub(super) ends: &'a mut Ends,
 }
 
-impl Reader<'_, '_> {
+impl<'f> Reader<'_, 'f> {
+    /// The workflow of this repository that a job is. It comes from the same state as the one that
+    /// calls it, so it has to be there.
+    fn calls(&mut self, called: &str, line: usize) -> Option<(&'f str, &'f str)> {
+        let mut files = self.tree.files.iter();
+        let found = files.find(|(path, _)| path == called);
+        let end = match found {
+            Some(_) => End::Found,
+            None => self.missing_file(called),
+        };
+        self.start(Thing::File, &format!("./{called}"), line, end);
+        found.map(|(path, text)| (path.as_str(), text.as_str()))
+    }
+
     pub(super) fn step(&mut self, step: &Step<'_>) {
         if let Some((line, used)) = step.uses {
             if let Some(folder) = used.strip_prefix("./") {

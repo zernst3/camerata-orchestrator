@@ -1,6 +1,7 @@
 //! Each planted fault has a correct twin, and each doubt ends as "not compared" with its reason.
 
 mod base_path;
+mod called_workflows;
 mod checkouts;
 mod crontab;
 mod differences;

@@ -41,6 +41,8 @@ fn value(text: &str) -> &str {
 pub(super) struct Job<'t> {
     /// The folder that every step starts in, when the job says one.
     pub(super) folder: Option<&'t str>,
+    /// The workflow that the job is, when it has no steps of its own.
+    pub(super) calls: Option<(usize, &'t str)>,
     pub(super) steps: Vec<Step<'t>>,
 }
 
@@ -194,6 +196,11 @@ pub(super) fn jobs(text: &str) -> Vec<Job<'_>> {
                 None => for_all = Some(written),
             },
             ("uses", Some(step)) => step.uses = Some((i, written)),
+            ("uses", None) => {
+                if let Some(job) = jobs.last_mut() {
+                    job.calls = Some((i, written));
+                }
+            }
             ("repository", Some(step)) => step.is_other = true,
             ("ref", Some(step)) => step.is_other |= !is_of_the_clock(written),
             ("path", Some(step)) => step.into = Some(written),

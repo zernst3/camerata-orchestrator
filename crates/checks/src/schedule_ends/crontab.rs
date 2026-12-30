@@ -64,6 +64,7 @@ impl Server<'_, '_> {
         let command = self.tree.on_server(command, folder.is_some());
         let job = Job {
             folder,
+            calls: None,
             steps: vec![Step {
                 uses: Some((line, "actions/checkout")),
                 ..Step::default()
