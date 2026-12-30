@@ -41,6 +41,7 @@ fn a_repository_comes_back_as_it_was_saved() {
                 may_be_gone: false,
             }],
             keys_removed: Vec::new(),
+            unique: Vec::new(),
             not_whole: None,
         }],
         views: vec![View {
@@ -95,6 +96,7 @@ fn a_repository_comes_back_as_it_was_saved() {
             all_columns: false,
             open: Vec::new(),
             sql: None,
+            conflict: Vec::new(),
             asks: Asks::Table {
                 table: Shown::Shown(Name::public("orders")),
                 reads: nothing(),
@@ -117,6 +119,7 @@ fn a_repository_comes_back_as_it_was_saved() {
             all_columns: false,
             open: Vec::new(),
             sql: None,
+            conflict: Vec::new(),
             asks: Asks::Function {
                 function: Shown::NotShown {
                     not_shown: "built".to_string(),

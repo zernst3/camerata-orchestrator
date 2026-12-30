@@ -163,7 +163,7 @@ impl Reader for SqlInCode {
 /// Whether a text of the file begins like a statement, or the file gives something to a call that
 /// takes only SQL.
 fn may_hold(text: &str) -> bool {
-    const STATEMENTS: [&str; 5] = ["select", "insert", "update", "delete", "with"];
+    const STATEMENTS: [&str; 6] = ["select", "insert", "update", "delete", "with", "merge"];
     let begins = |(at, _): (usize, char)| {
         let start = text[at + 1..].trim_start_matches(|c: char| c.is_whitespace() || c == '(');
         STATEMENTS.iter().any(|word| {
@@ -449,6 +449,7 @@ impl<'s> Pass<'_, 's> {
                     .then(|| OTHER_LETTERS.to_string())
                     .into_iter()
                     .collect(),
+                conflict: asked.conflict.into_iter().collect(),
                 sql: Some(goes),
             });
         }
@@ -468,6 +469,10 @@ impl<'s> Pass<'_, 's> {
                     may_be_another: ask.is_open,
                 });
             }
+        }
+        // The statement around a piece may give the rows that it names.
+        if let Some(first) = queries.first_mut().filter(|_| !is_a_piece) {
+            first.open.extend(read.open);
         }
         (queries, read.has_open_parts)
     }

@@ -9,6 +9,7 @@
 
 mod behind;
 mod claims;
+mod conflict;
 mod look;
 
 #[cfg(test)]
@@ -369,6 +370,9 @@ impl<'a> Pass<'a> {
             } => {
                 let seen = self.table(database, table, None);
                 self.columns(database, &seen, table, [reads, writes]);
+                if !query.conflict.is_empty() {
+                    self.conflict(&seen, table, &query.conflict);
+                }
                 if *adds_rows && writes.all {
                     self.new_rows(database, table, &writes.names, *rows_may_hold_more);
                 }

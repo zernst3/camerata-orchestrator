@@ -365,7 +365,10 @@ fn called(program: &Program<'_>, at: At) -> String {
     let last = program.text(at).rsplit('.').next().unwrap_or_default();
     let last = last.trim_end_matches(['!', '(', ')']);
     let is_a_name = last.chars().all(|c| c.is_alphanumeric() || c == '_');
-    is_a_name.then(|| last.to_string()).unwrap_or_default()
+    match is_a_name {
+        true => last.to_string(),
+        false => String::new(),
+    }
 }
 
 /// Every address the expression at `at` may be.

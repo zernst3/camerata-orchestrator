@@ -13,6 +13,7 @@ impl Reader for Lines {
                 let (table, columns) = line[4..].split_once(": ").expect("a table and its columns");
                 found.queries.push(Query {
                     sql: None,
+                    conflict: Vec::new(),
                     database: None,
                     place: Place {
                         path: path.clone(),

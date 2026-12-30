@@ -155,6 +155,7 @@ impl State {
             columns: Vec::new(),
             foreign_keys: Vec::new(),
             keys_removed: Vec::new(),
+            unique: Vec::new(),
             not_whole: Some("no file makes it, the files only change it".to_string()),
         })
     }
@@ -512,6 +513,7 @@ impl State {
             columns: columns.into_iter().map(column).collect(),
             foreign_keys: Vec::new(),
             keys_removed: Vec::new(),
+            unique: Vec::new(),
             not_whole: None,
         });
         // Nothing shows which of the two is there, so a column of either one may be.

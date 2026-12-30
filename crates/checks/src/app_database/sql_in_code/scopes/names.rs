@@ -123,8 +123,28 @@ impl<'t> Reader<'t> {
             return i + 1;
         }
         // `user` alone is the one who asks, in PostgreSQL.
-        self.ask(scope, name, is_text || is_given || self.is(i, &["user"]));
+        let is_open = is_text || is_given || self.is(i, &["user"]) || self.is_no_place(i, end);
+        self.ask(scope, name, is_open);
         i + 1
+    }
+
+    /// Whether no column can stand here, so that the name is a word of a database that this reader
+    /// does not know: `total rollup`, `a b c`.
+    fn is_no_place(&self, i: usize, end: usize) -> bool {
+        let is_unknown = |i: usize| {
+            self.word(i)
+                .is_some_and(|word| !WORDS.contains(&word) && !self.is_a_word(i))
+        };
+        let is_quoted = |i: usize| matches!(self.at(i).map(|s| &s.token), Some(Token::Quoted(_)));
+        let ends = |i: usize| {
+            is_unknown(i)
+                || is_quoted(i)
+                || matches!(self.at(i).map(|s| &s.token), Some(Token::Text))
+                || self.is_sign(i, ')')
+                || self.is_sign(i, ']')
+        };
+        let follows = i > 0 && !self.is_hole(i - 1) && ends(i - 1);
+        follows || i + 1 < end && is_unknown(i + 1) && !self.is_hole(i + 1)
     }
 
     /// Whether a word that may be the name of a column has a meaning of its own here.
@@ -150,7 +170,16 @@ impl<'t> Reader<'t> {
             Some("no") => next(&["others"]),
             Some("ties" | "others") => before(&["exclude", "no"]),
             Some("boolean") => next(&["mode"]),
-            Some("mode") => before(&["boolean", "language"]),
+            Some("mode") => before(&["boolean", "language", "share"]),
+            Some("share") => before(&["in", "for", "key"]),
+            Some("lock") => next(&["in"]) && self.is(i + 2, &["share"]),
+            Some("grouping") => next(&["sets"]),
+            Some("sets") => before(&["grouping"]),
+            Some("rollup" | "cube") => before(&["with"]),
+            Some("separator") => matches!(self.at(i + 1).map(|s| &s.token), Some(Token::Text)),
+            Some("skip" | "locked" | "nowait") => {
+                before(&["skip", "update", "share"]) || next(&["locked"])
+            }
             Some("language") => next(&["mode"]),
             Some("ordinality") => before(&["with"]),
             Some("sounds") => next(&["like"]),
@@ -223,7 +252,7 @@ impl<'t> Reader<'t> {
             return;
         }
         let mut of: Vec<Name> = Vec::new();
-        let mut is_open = is_open;
+        let (mut is_open, mut has_rows) = (is_open, false);
         let mut at = Some(scope);
         while let Some(scope) = at {
             for source in scope.sources.iter().filter(|s| s.by != "excluded") {
@@ -234,7 +263,11 @@ impl<'t> Reader<'t> {
                 of.extend(source.columns.of.iter().cloned());
             }
             is_open |= scope.is_open;
+            has_rows |= !scope.sources.is_empty();
             at = scope.up;
+        }
+        if of.is_empty() && has_rows && !is_open && self.may_be_missing(name) {
+            self.found.not_given.insert(name.to_string());
         }
         self.push(name, of, is_open);
     }
@@ -242,6 +275,7 @@ impl<'t> Reader<'t> {
     /// `o.total`
     pub(super) fn ask_of(&mut self, scope: &Scope<'_>, by: &str, name: &str) {
         let mut at = Some(scope);
+        let mut is_open = false;
         while let Some(scope) = at {
             // A name that two sources have says nothing.
             let mut own = scope.sources.iter().filter(|s| s.by == by);
@@ -249,11 +283,21 @@ impl<'t> Reader<'t> {
                 let is_one = own.all(|other| other.columns.of == source.columns.of);
                 if is_one && !source.columns.names.contains(name) {
                     let of = source.columns.of.clone();
-                    self.push(name, of, source.columns.is_open);
+                    let is_open = source.columns.is_open;
+                    if of.is_empty() && !is_open && self.may_be_missing(name) {
+                        self.found.not_given.insert(format!("{by}.{name}"));
+                    }
+                    self.push(name, of, is_open);
                 }
                 return;
             }
+            // `orders.total` of `shop.orders`, and a function or a column with parts.
+            is_open |= scope.is_open || scope.sources.iter().any(|s| s.columns.is_open);
             at = scope.up;
+        }
+        let is_ours = !["excluded", "new", "old", "inserted", "deleted"].contains(&by);
+        if is_ours && !is_open && !self.rows.contains(by) && self.may_be_missing(name) {
+            self.found.not_given.insert(format!("{by}.{name}"));
         }
     }
 
@@ -269,8 +313,12 @@ impl<'t> Reader<'t> {
         }
     }
 
+    fn may_be_missing(&self, name: &str) -> bool {
+        !name.contains(HOLE) && !name.is_empty() && !ALWAYS_THERE.contains(&name)
+    }
+
     pub(super) fn push(&mut self, name: &str, of: Vec<Name>, is_open: bool) {
-        if name.contains(HOLE) || ALWAYS_THERE.contains(&name) || of.is_empty() {
+        if of.is_empty() || !self.may_be_missing(name) {
             return;
         }
         let mut known = BTreeSet::new();

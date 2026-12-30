@@ -176,6 +176,7 @@ fn queries(heard: Heard, place: &Place) -> Vec<Query> {
     };
     let query = |table: Option<String>| Query {
         sql: None,
+        conflict: Vec::new(),
         database: None,
         place: place.clone(),
         does: vec![Does::Read],

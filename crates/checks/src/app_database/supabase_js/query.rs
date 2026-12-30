@@ -117,9 +117,25 @@ pub(super) struct Reading {
     writes_more: bool,
     adds_rows: bool,
     may_hold_more: bool,
+    /// The columns of each `onConflict`.
+    conflicts: BTreeSet<Vec<String>>,
 }
 
 impl Reading {
+    /// `onConflict: 'shop_id, sku'`
+    pub(super) fn conflict(&mut self, columns: &str) {
+        let columns = columns.split(',').map(|c| c.trim().to_string());
+        self.conflicts.insert(columns.collect());
+    }
+
+    /// Empty when a condition decides between several.
+    pub(super) fn conflict_columns(&self) -> Vec<String> {
+        match self.conflicts.len() {
+            1 => self.conflicts.first().cloned().unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The texts that `select()` may get, `None` for one that the code does not show.
     pub(super) fn select(&mut self, texts: Vec<Option<String>>) {
         for text in texts {

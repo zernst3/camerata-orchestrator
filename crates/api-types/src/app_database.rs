@@ -179,6 +179,10 @@ pub struct Query {
     /// Empty when the lists that say so ([`Fields::all`]) say it well enough.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open: Vec<String>,
+    /// The columns by which it tells that a new row is there already. The database needs a unique
+    /// rule on exactly these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflict: Vec<String>,
     /// Set when the code writes the query as SQL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<SqlGoes>,
@@ -300,6 +304,10 @@ pub struct Table {
     /// The keys that a statement takes away on its own, and nothing makes again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys_removed: Vec<ForeignKey>,
+    /// The columns of each rule that lets no two rows have the same values in all of them. A part
+    /// that is no plain column has an empty name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unique: Vec<Vec<String>>,
     /// Why it may have columns that are not listed. `None`: these are all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_whole: Option<String>,

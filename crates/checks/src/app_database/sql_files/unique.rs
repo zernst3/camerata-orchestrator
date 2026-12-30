@@ -103,9 +103,13 @@ impl Unique {
         own.for_each(|r| r.table = to.clone());
     }
 
-    /// Mark each column that has a rule of its own.
+    /// Give each table its rules, and mark each column that has one of its own.
     pub(super) fn mark(&self, tables: &mut BTreeMap<Name, Table>) {
         for rule in &self.rules {
+            let table = tables.get_mut(&rule.table);
+            if let Some(table) = table.filter(|_| !rule.may_be_gone) {
+                table.unique.push(rule.columns.clone());
+            }
             let [only] = rule.columns.as_slice() else {
                 continue;
             };

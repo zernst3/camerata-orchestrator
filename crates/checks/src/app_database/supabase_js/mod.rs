@@ -260,6 +260,7 @@ impl<'s> Asking<'_, 's> {
             };
             found.queries.push(Query {
                 sql: None,
+                conflict: Vec::new(),
                 database: None,
                 place,
                 does: chain.does(method),
@@ -291,6 +292,7 @@ impl<'s> Asking<'_, 's> {
             open.extend(read.open.map(str::to_string));
             found.queries.push(Query {
                 sql: None,
+                conflict: read.conflict,
                 database: database.clone(),
                 place: place.clone(),
                 does: chain.does(method),
@@ -440,6 +442,7 @@ impl<'s> Asking<'_, 's> {
         let all_columns = reading.asks_for_every();
         let adds_rows = reading.makes_rows();
         let rows_may_hold_more = reading.holds_more();
+        let conflict = reading.conflict_columns();
         let (reads, writes, related) = reading.into_parts();
         Read {
             asks: Asks::Table {
@@ -451,6 +454,7 @@ impl<'s> Asking<'_, 's> {
                 related,
             },
             all_columns,
+            conflict,
             open: (is_mixed || (varies && !is_one)).then_some(reasons::MIXED),
         }
     }
@@ -492,6 +496,7 @@ impl<'s> Asking<'_, 's> {
                 match options.map(|at| self.option(at, "onConflict")) {
                     None | Some(Found::No) => {}
                     Some(Found::Text(columns)) => {
+                        reading.conflict(&columns);
                         let columns = columns.split(',').map(|c| Some(c.trim().to_string()));
                         columns.for_each(|c| reading.filter(c, None));
                     }
@@ -587,6 +592,7 @@ impl<'s> Asking<'_, 's> {
                 arguments,
             },
             all_columns: false,
+            conflict: Vec::new(),
             open,
         }
     }
@@ -596,6 +602,8 @@ impl<'s> Asking<'_, 's> {
 struct Read {
     asks: Asks,
     all_columns: bool,
+    /// The columns of `onConflict`.
+    conflict: Vec<String>,
     /// Why more names may be asked for.
     open: Option<&'static str>,
 }

@@ -96,7 +96,11 @@ impl<'t> Reader<'t> {
             next = after;
             if self.is_sign(after, '(') && after < end {
                 let close = self.close(after, end);
-                self.expression(after + 1..close, scope, named, Given::No);
+                // `json_table(extra, '$[*]' columns (a int path '$.a'))` has words of its own.
+                let is_with_columns = matches!(first, "json_table" | "xmltable" | "openjson");
+                let value = self.next(after + 1..close, |i| self.is_sign(i, ','));
+                let value = value.filter(|_| is_with_columns).unwrap_or(close);
+                self.expression(after + 1..value, scope, named, Given::No);
                 next = close + 1;
                 if self.is(next, &["with"]) && self.is(next + 1, &["ordinality"]) {
                     next += 2;

@@ -28,6 +28,8 @@ pub(super) struct Asked {
     pub(super) writes: BTreeSet<String>,
     /// It makes new rows, and `writes` are all that they get.
     pub(super) adds_rows: bool,
+    /// The columns of `on conflict (...)`.
+    pub(super) conflict: BTreeSet<String>,
 }
 
 /// The names that `with latest as (...)` gives its rows, anywhere in the text.
@@ -97,7 +99,7 @@ pub(super) fn read(text: &str, how: &How<'_>) -> Read {
         let first = one.iter().find(|s| s.token != Token::Sign('('));
         if !matches!(
             word(first),
-            Some("select" | "insert" | "update" | "delete" | "with" | "replace")
+            Some("select" | "insert" | "update" | "delete" | "with" | "replace" | "merge")
         ) {
             continue;
         }
@@ -121,11 +123,19 @@ pub(super) struct Read {
     pub(super) one_of: Vec<Ask>,
     /// Whether names in it are put in while the code runs.
     pub(super) has_open_parts: bool,
+    /// Why something in it is not compared.
+    pub(super) open: Vec<String>,
 }
 
 impl Read {
     fn add(&mut self, one: Asks) {
         self.has_open_parts |= one.has_open_parts;
+        let not_given = one.not_given.iter();
+        self.open.extend(not_given.map(|name| {
+            format!("the query gives its rows their names itself, and none of them is `{name}`")
+        }));
+        self.open
+            .extend(one.not_compared.iter().map(ToString::to_string));
         let mut by_table: BTreeMap<Name, Asked> = BTreeMap::new();
         for table in one.tables {
             let asked = Asked {
@@ -134,6 +144,7 @@ impl Read {
                 reads: BTreeSet::new(),
                 writes: BTreeSet::new(),
                 adds_rows: false,
+                conflict: BTreeSet::new(),
             };
             by_table.insert(table, asked);
         }
@@ -149,6 +160,7 @@ impl Read {
                 asked.does = one.does;
                 asked.writes = writes.collect();
                 asked.adds_rows = one.adds_rows;
+                asked.conflict = one.conflict;
             } else {
                 more.push(Asked {
                     table: one.table,
@@ -156,6 +168,7 @@ impl Read {
                     reads: BTreeSet::new(),
                     writes: writes.collect(),
                     adds_rows: one.adds_rows,
+                    conflict: one.conflict,
                 });
             }
         }
@@ -207,7 +220,7 @@ pub(super) fn is_statement(text: &str) -> bool {
     is_one_case
         && match first.to_ascii_lowercase().as_str() {
             "select" => has("from"),
-            "insert" | "replace" => has("into"),
+            "insert" | "replace" | "merge" => has("into"),
             "update" => has("set"),
             "delete" => has("from"),
             "with" => has("as") && has("select"),

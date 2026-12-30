@@ -4,7 +4,23 @@ use std::ops::Range;
 
 use super::*;
 
+/// Why an `insert` is not whole, and what of a `merge` is not read.
+const OTHER_NUMBER: &str = "a new row has another number of values than of columns";
+const OF_A_MERGE: &str = "the names of a `merge` are not read";
+
 impl<'t> Reader<'t> {
+    /// `merge into orders o using lines l on ...`: only its tables are read.
+    pub(super) fn merge(&mut self, range: Range<usize>) -> Columns {
+        self.found.not_compared.insert(OF_A_MERGE);
+        let end = range.end;
+        for i in range {
+            if self.is(i, &["into", "using"]) && !self.is_sign(i + 1, '(') {
+                self.target(i + 1, end);
+            }
+        }
+        Columns::open()
+    }
+
     pub(super) fn insert(
         &mut self,
         range: Range<usize>,
@@ -52,6 +68,9 @@ impl<'t> Reader<'t> {
             // `insert into orders set id = 1` in MySQL
             is_whole = self.set(at + 1..tail, &table, &scope, named, &mut columns);
         } else if self.is(at, &["values"]) {
+            if is_whole && self.has_another_number(at + 1..tail, columns.len()) {
+                self.found.not_compared.insert(OTHER_NUMBER);
+            }
             self.expression(at + 1..tail, &scope, named, Given::No);
         } else if at < tail && !self.is(at, &["default"]) {
             let query = self.next(at..tail, |i| self.is_query(i));
@@ -68,11 +87,16 @@ impl<'t> Reader<'t> {
         scope.sources.push(source);
         let returning = self.next(tail..end, |i| self.is(i, &["returning"]));
         let returning = returning.unwrap_or(end);
+        let mut conflict = BTreeSet::new();
         if tail < returning {
             let mut on = tail + 2;
             if self.is_sign(on, '(') {
                 let close = self.close(on, end);
                 self.expression(on + 1..close, &scope, named, Given::No);
+                // A rule on a part of the rows says which: `on conflict (id) where is_open`.
+                if !self.is(close + 1, &["where"]) {
+                    conflict = self.plain_names(on + 1..close).unwrap_or_default();
+                }
                 on = close + 1;
             }
             let mut all = scope_in(up);
@@ -98,6 +122,7 @@ impl<'t> Reader<'t> {
                 does: Does::Insert,
                 columns,
                 adds_rows: is_whole,
+                conflict,
             });
         }
         if is_known && !changed.is_empty() {
@@ -106,9 +131,33 @@ impl<'t> Reader<'t> {
                 does: Does::Update,
                 columns: changed,
                 adds_rows: false,
+                conflict: BTreeSet::new(),
             });
         }
         self.returned(returning..end, &mut scope, named)
+    }
+
+    /// Whether a row of `values (1, 2), (3, 4)` has more or fewer values than the list has names.
+    fn has_another_number(&self, rows: Range<usize>, wanted: usize) -> bool {
+        self.listed(rows).into_iter().any(|row| {
+            let is_a_row =
+                self.is_sign(row.start, '(') && self.close(row.start, row.end) + 1 == row.end;
+            let mut inside = row.start + 1..row.end.saturating_sub(1);
+            // What is put in may be more than one value.
+            is_a_row
+                && !inside.clone().any(|i| self.is_hole(i))
+                && !inside.any(|i| self.is_sign(i, '?'))
+                && self.listed(row.start + 1..row.end - 1).len() != wanted
+        })
+    }
+
+    /// The names of a list that holds nothing else.
+    fn plain_names(&self, range: Range<usize>) -> Option<BTreeSet<String>> {
+        let one = |part: Range<usize>| {
+            let name = self.any_name(part.start).filter(|_| part.len() == 1);
+            name.filter(|name| !name.contains(HOLE)).map(str::to_string)
+        };
+        self.listed(range).into_iter().map(one).collect()
     }
 
     pub(super) fn update(
@@ -158,6 +207,7 @@ impl<'t> Reader<'t> {
                 does: Does::Update,
                 columns,
                 adds_rows: false,
+                conflict: BTreeSet::new(),
             });
         }
         self.returned(returning..end, &mut scope, named)
@@ -198,6 +248,7 @@ impl<'t> Reader<'t> {
                 does: Does::Delete,
                 columns: BTreeSet::new(),
                 adds_rows: false,
+                conflict: BTreeSet::new(),
             });
         }
         self.returned(returning..end, &mut scope, named)

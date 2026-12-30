@@ -36,6 +36,8 @@ pub(super) struct Written {
     pub(super) columns: BTreeSet<String>,
     /// It makes new rows, and `columns` are all that they get.
     pub(super) adds_rows: bool,
+    /// The columns of `on conflict (...)`.
+    pub(super) conflict: BTreeSet<String>,
 }
 
 /// What stands in a statement.
@@ -46,6 +48,10 @@ pub(super) struct Asks {
     pub(super) written: Vec<Written>,
     /// Whether names in it are put in while the code runs, so that nobody sees them here.
     pub(super) has_open_parts: bool,
+    /// Names of rows that the statement itself gives, and that those rows don't have.
+    pub(super) not_given: BTreeSet<String>,
+    /// What else of it nobody compared, in words.
+    pub(super) not_compared: BTreeSet<&'static str>,
 }
 
 /// The columns that some rows have.
@@ -126,6 +132,10 @@ pub(super) struct Reader<'t> {
 impl<'t> Reader<'t> {
     pub(super) fn read(mut self) -> Asks {
         self.query(0..self.all.len(), &Named::new(), None);
+        if self.found.has_open_parts || self.is_part {
+            // The part that is put in may give them.
+            self.found.not_given.clear();
+        }
         self.found
     }
 
@@ -159,6 +169,7 @@ impl<'t> Reader<'t> {
             Some("insert" | "replace") => self.insert(start + 1..end, named, up),
             Some("update") => self.update(start + 1..end, named, up),
             Some("delete") => self.delete(start + 1..end, named, up),
+            Some("merge") => self.merge(start + 1..end),
             _ => Columns::open(),
         }
     }

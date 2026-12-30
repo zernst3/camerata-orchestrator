@@ -151,6 +151,7 @@ impl Model {
             Table {
                 foreign_keys: keys.collect(),
                 keys_removed: Vec::new(),
+                unique: Vec::new(),
                 columns: t
                     .columns
                     .iter()
