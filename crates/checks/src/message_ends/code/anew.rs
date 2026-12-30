@@ -39,6 +39,27 @@ impl Code<'_, '_> {
         })
     }
 
+    /// Whether `Array.prototype.last = ...` stands somewhere, and `last` is not one of `known`.
+    pub(in crate::message_ends) fn lists_have_more(&self, known: &[&str]) -> bool {
+        const LISTS: &str = "Array.prototype";
+        let is_new = |rest: &str| {
+            let rest = rest.trim_start_matches([',', ' ', '.', '"', '\'']);
+            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
+            let (name, after) = rest.split_at(end.unwrap_or(rest.len()));
+            let after = after.trim_start_matches(['"', '\'', ' ']);
+            let is_set =
+                after.starts_with(',') || after.starts_with('=') && !after.starts_with("==");
+            is_set && !name.is_empty() && !known.contains(&name)
+        };
+        *self.lists_have_more.get_or_init(|| {
+            self.program.files().any(|(_, module)| {
+                let (from, to) = module.tree.span(module.tree.root());
+                let text = module.tree.between(from, to);
+                text.split(LISTS).skip(1).any(is_new)
+            })
+        })
+    }
+
     fn all_set_anew(&self) -> Anew {
         let mut found = Anew::new();
         for (file, module) in self.program.files() {

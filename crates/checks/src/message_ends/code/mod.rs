@@ -213,6 +213,8 @@ pub(super) struct Code<'p, 's> {
     methods: OnceCell<prototypes::Methods>,
     /// The methods that something sets anew.
     anew: OnceCell<anew::Anew>,
+    /// Whether the app gives every list something of its own.
+    lists_have_more: OnceCell<bool>,
 }
 
 /// Every place of a name. `None` when the code doesn't show them all.
@@ -257,6 +259,7 @@ impl<'p, 's> Code<'p, 's> {
             tables: RefCell::default(),
             methods: OnceCell::new(),
             anew: OnceCell::new(),
+            lists_have_more: OnceCell::new(),
         }
     }
 

@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use super::compare::OF_LISTS;
 use super::sorted_out::is_looked_at;
 use super::{Body, Fields, Given, Shape, What};
 use crate::client_server::app::flow::{uses, Act, Reach, Start};
@@ -268,7 +269,7 @@ impl Look<'_, '_, '_> {
             "true" => Shape::Is(true),
             "false" => Shape::Is(false),
             "null" | "undefined" => Shape::Nothing,
-            "array" => Shape::One(What::List),
+            "array" => self.list(),
             kind if is_function(kind) => Shape::One(What::Function),
             "ternary_expression" => {
                 let of = |field| tree.child(made.node, field).map(here);
@@ -302,6 +303,14 @@ impl Look<'_, '_, '_> {
         self.code.is_called_by(function, by)
     }
 
+    /// A list. When the app gives its lists more than the language does, it may have any field.
+    fn list(&self) -> Shape {
+        match self.code.lists_have_more(OF_LISTS) {
+            true => Shape::Unknown,
+            false => Shape::One(What::List),
+        }
+    }
+
     /// What a call gives: a known one, or a function of the repository with one `return`.
     fn called(&self, call: At, left: usize) -> Shape {
         let program = self.code.program;
@@ -317,6 +326,9 @@ impl Look<'_, '_, '_> {
                 _ => None,
             }
         });
+        if known == Some(What::List) {
+            return self.list();
+        }
         if let Some(what) = known {
             return Shape::One(what);
         }

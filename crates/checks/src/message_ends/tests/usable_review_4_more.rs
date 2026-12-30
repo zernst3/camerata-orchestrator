@@ -184,3 +184,21 @@ fn an_object_where_a_text_or_a_list_is_read() {
         0
     );
 }
+
+/// `Array.prototype.last = ...`: a list of this app has more than others.
+#[test]
+fn a_list_that_the_app_gives_more() {
+    let run = |more: &str| {
+        let page = format!("import {{ io }} from \"socket.io-client\";\n{more}\nconst socket = io();\nsocket.on(\"note\", (d) => show(d.last()));\n");
+        let server = "const { Server } = require(\"socket.io\");\nconst io = new Server(1);\nio.emit(\"note\", [1, 2]);\n";
+        let seen = repo(&[("server.js", server), ("web.js", &page)]);
+        seen.found.differences.len()
+    };
+    let last = "function () { return this[this.length - 1]; }";
+    assert_eq!(run(""), 1);
+    assert_eq!(run(&format!("Array.prototype.at = {last};")), 1);
+    assert_eq!(run("const all = Array.prototype.slice.call(rows);"), 1);
+    assert_eq!(run(&format!("Array.prototype.last = {last};")), 0);
+    let defined = "Object.defineProperty(Array.prototype, \"last\", { value: last });";
+    assert_eq!(run(defined), 0);
+}
