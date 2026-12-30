@@ -10,6 +10,7 @@
 //! Each has a switch of its own, off by default ([`MoreEnds::from_env`]). With all of them off
 //! nothing here runs. The table of what was decided is `docs/design/three-comparisons.md`.
 
+use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,7 +19,7 @@ use camerata_api_types::features::Feature;
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
 use camerata_checks::ends_files::{
-    holds_data, may_hold_code, may_name_something, LONG_LINE, TOO_LARGE,
+    holds_data, may_hold_code, may_name_something, LONG_LINE, START, TOO_LARGE,
 };
 use camerata_checks::ends_stop::Stop;
 use camerata_checks::extract::highlight_budget::HighlightBudget;
@@ -169,11 +170,16 @@ impl Repo {
         let mut files = [found.files.as_slice(), &found.reference_files].concat();
         let mut missing: Vec<(String, String)> = Vec::new();
         // A picture of a kind that nobody knows here hides no end.
-        let is_text = |path: &&String| !is_data(&root.join(path), root);
-        let unreadable = found.skipped_unreadable.iter().filter(is_text);
-        let unreadable: Vec<String> = unreadable.cloned().collect();
+        let texts = |paths: &[String]| -> Vec<String> {
+            let texts = paths.iter().filter(|path| !is_data(path, root));
+            texts.cloned().collect()
+        };
+        let (unreadable, large) = (
+            texts(&found.skipped_unreadable),
+            texts(&found.skipped_oversize),
+        );
         let left_out: [(&str, &[String]); 9] = [
-            (TOO_LARGE, &found.skipped_oversize),
+            (TOO_LARGE, &large),
             (
                 "over the limit on the number of files",
                 &found.skipped_beyond_cap,
@@ -201,19 +207,15 @@ impl Repo {
             missing.push(("(files that git ignores)".to_string(), why));
         }
         let mut left = MAX_MORE_BYTES;
-        for (paths, is_text) in [
-            (&found.generated, true),
-            (&found.not_inspected, true),
-            (&found.unrecognized, false),
-        ] {
+        for paths in [&found.generated, &found.not_inspected, &found.unrecognized] {
             for path in paths.iter().filter(|path| may_name_something(path)) {
                 match read_text(&root.join(path), root, left) {
                     Ok(text) => {
                         left -= text.len();
                         files.push((path.clone(), text));
                     }
-                    // A file of an unknown type that is no text holds data.
-                    Err(NOT_TEXT) if !is_text || is_data(&root.join(path), root) => {}
+                    // A picture of a kind that nobody knows, or a store of any size.
+                    Err(NOT_TEXT | TOO_LARGE) if is_data(path, root) => {}
                     Err(why) => missing.push((path.clone(), why.to_string())),
                 }
             }
@@ -264,12 +266,16 @@ fn links_out(root: &Path, found: &ExtractedRepo) -> Vec<String> {
 
 const NOT_TEXT: &str = "it could not be read as text";
 
-fn is_data(full: &Path, root: &Path) -> bool {
-    let is_small =
-        |full: &Path| std::fs::metadata(full).is_ok_and(|m| m.len() <= MAX_FILE_BYTES as u64);
-    is_regular_file_inside(root, full)
-        && is_small(full)
-        && std::fs::read(full).is_ok_and(|bytes| holds_data(&bytes))
+/// The start of a file is enough to know, however large it is.
+fn is_data(path: &str, root: &Path) -> bool {
+    let full = root.join(path);
+    let start = || {
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(&full)?;
+        file.take(START).read_to_end(&mut bytes)?;
+        Ok::<_, std::io::Error>(bytes)
+    };
+    is_regular_file_inside(root, &full) && start().is_ok_and(|bytes| holds_data(path, &bytes))
 }
 
 fn read_text(full: &Path, root: &Path, left: usize) -> Result<String, &'static str> {
@@ -375,8 +381,8 @@ fn settings(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
 }
 
 fn schedules(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
-    let mut missing = repo.missing.iter().map(|(path, _)| path);
-    let all_read = !missing.any(|path| schedule_ends::may_hold_an_end(path));
+    let mut missing = repo.missing.iter();
+    let all_read = !missing.any(|(path, why)| schedule_ends::may_hold_an_end(path, why));
     let found = schedule_ends::in_repo(view, all_read, true);
     found.map_or_else(Vec::new, |found| found.lines())
 }

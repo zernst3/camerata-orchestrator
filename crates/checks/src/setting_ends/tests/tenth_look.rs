@@ -154,3 +154,122 @@ fn a_name_of_the_system_in_the_example_has_its_line() {
     let docker = "FROM python\nCOPY . .\nENV LANGUAGE=a\n";
     assert!(!of("Dockerfile", docker).contains("Dockerfile:3"));
 }
+
+#[test]
+fn the_first_places_have_something_like_them_on_the_other_side() {
+    let words = [
+        "RED", "BLUE", "PINK", "GREY", "GOLD", "LIME", "TEAL", "NAVY", "PLUM", "SAND",
+    ];
+    let mut code = "import os\n".to_string();
+    let mut example = String::new();
+    for word in words {
+        for end in ["PIXEL", "CORNER"] {
+            code.push_str(&format!("x = os.getenv('{word}_{end}')\n"));
+            example.push_str(&format!("{word}_OF_THE_{end}_WALL_SIDE=a\n"));
+        }
+    }
+    code.push_str("y = os.getenv('SHOP_CARTS_FOLDER'), os.getenv('SHOP_CARTS_PATH')\n");
+    example.push_str("SHOP_CARTS_NAME=a\nSHOP_CARTS_PLACE=a\n");
+    let files = [("app/a.py", code.as_str()), (".env.example", &example)];
+    let notes = compared(&files).notes().into_iter().map(|n| n.line());
+    let notes: Vec<String> = notes.collect();
+    let of = |sign: &str| {
+        notes
+            .iter()
+            .find(|n| n.contains(sign))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let unused = of("no file we read uses it");
+    assert!(
+        unused.contains("in .env.example:21, .env.example:22,"),
+        "{unused}"
+    );
+    let unset = of("nothing in the files sets it");
+    assert!(unset.contains("in app/a.py:22,"), "{unset}");
+}
+
+/// The words of the pairs with a name that is left over.
+fn left_over(code: &str, example: &str) -> Vec<String> {
+    let found = compared(&[("app/a.py", code), (".env.example", example)]);
+    found.other_names.iter().map(|o| o.words()).collect()
+}
+
+#[test]
+fn a_name_left_over_is_said_to_be_no_more_than_that() {
+    let code = "import os\na = os.environ['SHOP_MAIL_HOST'], os.environ['SHOP_MAIL_USER']\nb = os.environ['SHOP_MAIL_PASSWORD']\n";
+    for old in ["SHOP_MAIL_FOOTER", "SHOP_MAIL_DOMAIN", "SHOP_MAIL_RETRIES"] {
+        let words = left_over(
+            code,
+            &format!("SHOP_MAIL_HOST=a\nSHOP_MAIL_USER=a\n{old}=a\n"),
+        );
+        let said =
+            "the code stops without the first, and no file sets it; no file we read uses the \
+                    second, so it may be another name for the first";
+        assert_eq!(words, [said], "{old}");
+    }
+    let code = "import os\na = os.environ['SHOP_IMAGE_MAX_SIDE'], os.environ['SHOP_URL']\nb = os.getenv('SHOP_IMAGE_MAX_BYTES', 1)\n";
+    let words = left_over(
+        code,
+        "SHOP_URL=a\nSHOP_IMAGE_MAX_SIDE=a\nSHOP_IMAGE_MAX_MB=a\n",
+    );
+    assert!(
+        words[0].starts_with("no file sets the first; "),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn an_old_name_that_something_else_mentions_has_its_line() {
+    let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.getenv('SHOP_IDLE_MINUTES', 1)\n";
+    let example = "SHOP_URL=a\nSHOP_KEY=a\nSHOP_TIMEOUT=a\n";
+    for (path, text) in [
+        (
+            "app/b.py",
+            "SHOP_TIMEOUT = 5\n\ndef wait():\n    return SHOP_TIMEOUT\n",
+        ),
+        (
+            "app/b.ts",
+            "export const SHOP_TIMEOUT = 5;\nexport const wait = () => SHOP_TIMEOUT;\n",
+        ),
+        ("app/b.py", "# SHOP_TIMEOUT is gone\nx = 1\n"),
+        ("README.md", "The old SHOP_TIMEOUT was dropped.\n"),
+        (
+            "tests/test_a.py",
+            "def test_a(monkeypatch):\n    monkeypatch.setenv('SHOP_TIMEOUT', '1')\n",
+        ),
+        (
+            "tests/test_a.py",
+            "import os\ndef test_a():\n    assert os.environ['SHOP_TIMEOUT']\n",
+        ),
+    ] {
+        let found = compared(&[("app/a.py", code), (".env.example", example), (path, text)]);
+        let notes: Vec<String> = found.notes().into_iter().map(|n| n.line()).collect();
+        assert!(
+            notes.iter().any(|n| n.contains(".env.example:3")),
+            "{text}: {notes:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_setting_of_a_package_with_a_wrong_letter_has_its_line() {
+    let code = "import os, psycopg\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = psycopg.connect()\n";
+    let of = |name: &str| {
+        let compose = format!("services:\n  web:\n    build: .\n    environment:\n      SHOP_URL: a\n      SHOP_KEY: a\n      PGHOST: db\n      {name}: a\n");
+        let files = [
+            ("app/a.py", code),
+            ("requirements.txt", "psycopg\n"),
+            (
+                "Dockerfile",
+                "FROM python:3.12\nCOPY . .\nCMD python app/a.py\n",
+            ),
+            ("compose.yml", &compose),
+        ];
+        let notes = compared(&files).notes().into_iter().map(|n| n.line());
+        notes.filter(|n| n.contains("compose.yml:8")).count()
+    };
+    assert_eq!(of("PGPASWORD"), 1);
+    assert_eq!(of("PGPASSWORD"), 0);
+    assert_eq!(of("PGTZ"), 0);
+}

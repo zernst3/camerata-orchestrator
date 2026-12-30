@@ -75,6 +75,12 @@ pub fn may_name_something(path: &str) -> bool {
         && !NAMES_NOTHING_BY_NAME.contains(&name)
 }
 
+/// Whether a file that was not read, for the reason `why`, holds data: nobody writes a line as long as
+/// that, or so much. `ends` are the endings of such files.
+pub(crate) fn is_large_data(path: &str, why: &str, ends: &[&str]) -> bool {
+    ends.iter().any(|end| path.ends_with(end)) && [TOO_LARGE, LONG_LINE].contains(&why)
+}
+
 /// Whether a file only gives settings a value: `.env`, `.env.example`, `.env.local`.
 pub fn is_env_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
@@ -89,10 +95,41 @@ pub fn may_hold_code(path: &str) -> bool {
         && !NO_CODE.iter().any(|end| lower.ends_with(end))
 }
 
-/// Whether what stands in a file is data and no text: a picture, a store, a built program. No source
-/// file of any language has an empty byte in it, but for one whose letters take two bytes each. A
-/// file with a letter of an old code is a text that can't be read.
-pub fn holds_data(bytes: &[u8]) -> bool {
+/// Endings of files that people write code in. An empty byte in one is a slip, and what else stands in
+/// it may be an end.
+const CODE: &[&str] = &[
+    "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte", "astro", "py", "pyi",
+    "go", "rb", "erb", "rake", "java", "kt", "kts", "scala", "groovy", "gradle", "cs", "fs", "vb",
+    "php", "rs", "ex", "exs", "erl", "hs", "clj", "swift", "dart", "lua", "pl", "pm", "r", "jl",
+    "nim", "zig", "c", "cc", "cpp", "h", "hpp", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd",
+    "mk", "tf", "hcl", "nix", "html", "htm", "ejs", "hbs", "txt",
+];
+
+/// The same for files without an ending.
+const CODE_BY_NAME: &[&str] = &["makefile", "dockerfile", "procfile", "justfile", "rakefile"];
+
+/// Whether people write what stands in a file of this name: code or settings.
+fn is_written_by_hand(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    let (start, ending) = name.rsplit_once('.').unwrap_or((name, ""));
+    is_env_file(path)
+        || CODE.contains(&ending)
+        || CODE_BY_NAME.contains(&start)
+        || CODE_BY_NAME.contains(&ending)
+        || NO_CODE.iter().any(|end| name.ends_with(end))
+}
+
+/// How much of a file is enough for [`holds_data`].
+pub const START: u64 = 64 * 1024;
+
+/// Whether what stands in a file is data and no text: a picture, a store, a built program. No text has
+/// an empty byte in it, but for one whose letters take two bytes each. A file with a letter of an old
+/// code is a text that can't be read, and so is a file of code with an empty byte.
+pub fn holds_data(path: &str, bytes: &[u8]) -> bool {
+    if is_written_by_hand(path) {
+        return false;
+    }
     let start = &bytes[..bytes.len().min(4096)];
     let empty = |odd: usize| {
         let all = start.iter().skip(odd).step_by(2);
@@ -128,13 +165,38 @@ mod tests {
         let wide =
             |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
         assert!(holds_data(
+            "a.odd",
             b"\x89PIC\r\n\0\0\0\rIHDR\0\x01\xff\x12\0abcdefgh"
         ));
-        assert!(!holds_data(b"const a = 'x';\n"));
+        assert!(!holds_data("a.odd", b"const a = 'x';\n"));
         // One letter in an old code, and text with two bytes for each letter.
-        assert!(!holds_data(b"const a = '\xe9';\n"));
-        assert!(!holds_data(&wide("const a = process.env.SHOP_URL;\n")));
-        assert!(!holds_data(&[&[0xff, 0xfe][..], &wide("a")].concat()));
+        assert!(!holds_data("a.odd", b"const a = '\xe9';\n"));
+        assert!(!holds_data(
+            "a.odd",
+            &wide("const a = process.env.SHOP_URL;\n")
+        ));
+        assert!(!holds_data(
+            "a.odd",
+            &[&[0xff, 0xfe][..], &wide("a")].concat()
+        ));
+    }
+
+    #[test]
+    fn a_file_of_code_or_settings_with_an_empty_byte_is_no_data() {
+        let bytes = b"const sep = '\0', a = process.env.SHOP_URL;\n";
+        for path in [
+            "src/a.js",
+            "app/a.PY",
+            "deploy/a.yaml",
+            ".env",
+            "Dockerfile.web",
+            "web.dockerfile",
+        ] {
+            assert!(!holds_data(path, bytes), "{path}");
+        }
+        for path in ["art/logo.odd", "bin/agent", "lib/libshop.so.1"] {
+            assert!(holds_data(path, bytes), "{path}");
+        }
     }
 
     #[test]

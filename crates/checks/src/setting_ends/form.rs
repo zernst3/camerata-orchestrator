@@ -77,6 +77,8 @@ pub enum Near {
     Similar,
     /// The first and the last word are the same: `SHOP_API_KEY` and `SHOP_SECRET_KEY`.
     SameEnds,
+    /// Only their first words are the same, and on each side this is the one name left over.
+    LeftOver,
 }
 
 /// One place where the code reads a setting.
@@ -251,6 +253,8 @@ pub struct OtherName {
     pub set_at: Place,
     pub kind: Kind,
     pub near: Near,
+    /// The code stops somewhere without the setting.
+    pub stops: bool,
     /// The code has the name in the example too.
     pub is_written: bool,
     /// Only a tool beside the app uses the name in the example.
@@ -270,6 +274,7 @@ impl OtherName {
             Near::Slip | Near::Spelling => "another spelling",
             Near::Similar => "a similar setting",
             Near::SameEnds => "a setting that begins and ends the same",
+            Near::LeftOver => return self.words_of_two(),
         };
         let what = match self.kind {
             Kind::Page => "the list on the page",
@@ -286,6 +291,17 @@ impl OtherName {
             _ => "no file we read uses it",
         };
         format!("{what} names {how}, and {who}{may}")
+    }
+
+    /// That one name is left over on each side doesn't show that both are one, so each half is said by
+    /// itself. The words are true in both cases.
+    fn words_of_two(&self) -> String {
+        let first = match self.stops {
+            true => "the code stops without the first, and no file sets it",
+            false => "no file sets the first",
+        };
+        let may = self.may_read.map_or("", MayRead::words);
+        format!("{first}; no file we read uses the second, so it may be another name for the first{may}")
     }
 }
 

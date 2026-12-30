@@ -62,13 +62,17 @@ pub(crate) mod tests;
 
 use self::form::{Comparison, Ends, Target};
 use crate::arch_checker::RepoView;
-use crate::ends_files::{is_env_file, may_name_something};
+use crate::ends_files::{is_env_file, is_large_data, may_name_something};
 use crate::model_calls::skipped;
 
 /// Whether a schedule or its other end may stand in a file that could not be read. None stands in a
-/// file of settings, a translation or a picture.
-pub fn may_hold_an_end(path: &str) -> bool {
-    may_name_something(path) && !is_env_file(path)
+/// file of settings, a translation or a picture, and none in data: nobody writes one in a line of a
+/// hundred thousand letters. A copy of a database is no such data, for its jobs stand there.
+pub fn may_hold_an_end(path: &str, why: &str) -> bool {
+    const DATA: [&str; 9] = [
+        ".json", ".jsonl", ".ndjson", ".geojson", ".html", ".htm", ".log", ".ipynb", ".dat",
+    ];
+    may_name_something(path) && !is_env_file(path) && !is_large_data(path, why, &DATA)
 }
 
 /// Compare the schedules of a repository with its routes, or do nothing while the switch is off.

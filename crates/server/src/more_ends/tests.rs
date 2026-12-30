@@ -451,3 +451,26 @@ fn each_comparison_has_its_own_switch() {
         assert!(RunControls::from_env().more_ends.is_off(), "{name}");
     }
 }
+
+#[test]
+fn a_file_of_code_with_an_empty_byte_is_named_and_a_large_store_is_not() {
+    let store = format!("\0\u{1}index{}", "\u{2}\0x".repeat(MAX_FILE_BYTES));
+    let text = "a,b\n".repeat(MAX_FILE_BYTES);
+    let dir = folder(&[
+        ("src/a.ts", "export const a = 1;\n"),
+        (
+            "src/keys.js",
+            "const sep = '\0', a = process.env.SHOP_URL;\n",
+        ),
+        ("lib/router.ex", "sep = \"\0\"\n"),
+        ("data/words.store", &store),
+        ("data/words.list", &text),
+    ]);
+    let found = read_local_repo_files(dir.path(), &Default::default()).unwrap();
+    let repo = Repo::read(dir.path(), &found);
+    let mut missing: Vec<&str> = repo.missing.iter().map(|(path, _)| path.as_str()).collect();
+    missing.sort_unstable();
+    assert_eq!(missing, ["data/words.list", "lib/router.ex"]);
+    // The walk takes this one for a text.
+    assert!(repo.files.iter().any(|(path, _)| path == "src/keys.js"));
+}

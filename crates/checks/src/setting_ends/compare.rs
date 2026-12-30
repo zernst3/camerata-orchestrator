@@ -69,6 +69,9 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                 set_at: set.place.clone(),
                 kind: set.kind,
                 near,
+                stops: reads
+                    .iter()
+                    .any(|r| r.need >= Need::Must && !is_beside(&r.place)),
                 is_written: look.is_in_code(&set.name),
                 is_of_a_tool: look.is_of_a_tool(&set.name),
                 may_read: ends
@@ -82,8 +85,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                     // A sentence is for a person, who takes the name from it.
                     .filter(|may| {
                         let is_turned = is_other_order(name.as_str(), set.name.as_str());
-                        // Two names with nothing alike were found by what is left over.
-                        let is_half = self::near(name.as_str(), set.name.as_str()).is_none();
+                        let is_half = near == Near::LeftOver;
                         may.by != MayRead::Page || !(near == Near::Slip || is_turned || is_half)
                     })
                     .map(|may| may.by)
@@ -110,6 +112,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
             }),
         }
     }
+    super::first_places::sort(&mut found);
     found
 }
 
@@ -844,7 +847,7 @@ impl<'e> Look<'e> {
                 .any(|r| (is_long || r.need >= Need::Must) && !is_beside(&r.place));
             let is_sure = stops && self.files_whole && !self.ends.any_name;
             return match is_sure {
-                true => Outcome::Other(Near::Similar, set),
+                true => Outcome::Other(Near::LeftOver, set),
                 false => Outcome::Not(Why::SimilarName, Some(set)),
             };
         }

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::deployment::compose;
 use super::form::{Ends, Kind, MayRead, Reader, SettingName};
 use super::installed;
+use super::names::is_slip;
 use super::programs::is_compose;
 use super::started::{is_of, projects};
 use crate::arch_checker::RepoView;
@@ -32,6 +33,27 @@ fn is_it(row: &str, name: &str) -> bool {
         Some(start) => name.starts_with(start),
         None => row == name,
     }
+}
+
+/// The names that every program for PostgreSQL reads. The table has them as `PG*`, for there are more.
+const OF_POSTGRES: [&str; 10] = [
+    "PGHOST",
+    "PGPORT",
+    "PGUSER",
+    "PGPASSWORD",
+    "PGDATABASE",
+    "PGSSLMODE",
+    "PGPASSFILE",
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+    "POSTGRES_DB",
+];
+
+/// Whether `name` is one of a known family with a wrong letter in it: `PGPASWORD`.
+fn is_misspelled(name: &str) -> bool {
+    let is_known = OF_POSTGRES.contains(&name);
+    let is_wrong = |known: &&str| known.len() > 7 && is_slip(known, name);
+    !is_known && OF_POSTGRES.iter().any(|known| is_wrong(&known))
 }
 
 /// Words in the names of packages that settings of any app begin with too.
@@ -116,6 +138,10 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
     let names: BTreeSet<&SettingName> = names.map(|s| &s.name).collect();
     let mut found = BTreeMap::new();
     for name in names {
+        // No package reads a name of its own with a mistake in it.
+        if is_misspelled(name.as_str()) {
+            continue;
+        }
         let (by, is_known) = match name.as_str() {
             name if is_known(name) => (MayRead::Package, true),
             name if of_a_package(name) => (MayRead::Package, told(name)),

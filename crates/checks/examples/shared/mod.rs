@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 
-use camerata_checks::ends_files::{holds_data, may_name_something, LONG_LINE, TOO_LARGE};
+use camerata_checks::ends_files::{holds_data, may_name_something, LONG_LINE, START, TOO_LARGE};
 use camerata_checks::extract::paths::is_test_path;
 
 #[derive(Default)]
@@ -102,7 +102,9 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
     let limit = if inspection { 1024 * 1024 } else { 1_000_000 };
     let too_large = entry.metadata().is_ok_and(|m| m.len() > limit);
     let why = if too_large {
-        if inspection {
+        if inspection && starts_like_data(&entry, &path) {
+            return;
+        } else if inspection {
             TOO_LARGE
         } else {
             "the file is too large"
@@ -111,14 +113,14 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
         "over the limit on the number of files"
     } else {
         match fs::read_to_string(entry.path()) {
-            Ok(text) if inspection && holds_data(text.as_bytes()) => return,
+            Ok(text) if inspection && holds_data(&path, text.as_bytes()) => return,
             Ok(text) if inspection && text.contains('\0') => "it could not be read as text",
             Ok(text) if inspection && text.lines().any(|line| line.len() > 99_984) => LONG_LINE,
             Ok(text) => {
                 folder.files.push((path, text));
                 return;
             }
-            Err(_) if inspection && fs::read(entry.path()).is_ok_and(|b| holds_data(&b)) => return,
+            Err(_) if inspection && starts_like_data(&entry, &path) => return,
             Err(_) if inspection => "it could not be read as text",
             Err(_) => "the file can't be read",
         }
@@ -133,6 +135,12 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
     {
         folder.not_given.push((path, why.to_string()));
     }
+}
+
+fn starts_like_data(entry: &fs::DirEntry, path: &str) -> bool {
+    let mut start = Vec::new();
+    let read = fs::File::open(entry.path()).and_then(|f| f.take(START).read_to_end(&mut start));
+    read.is_ok() && holds_data(path, &start)
 }
 
 fn missing(folder: &mut Folder, path: String, why: &str) {

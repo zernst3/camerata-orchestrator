@@ -182,14 +182,14 @@ fn settings(view: &RepoView<'_>, folder: &Folder) -> Counts {
     }
     let rows = found.other_names.len() + found.missing.len();
     counts.lines(found.lines().into_iter().skip(1), rows);
-    add_missing(&mut counts, folder, may_name_something);
+    add_missing(&mut counts, folder, |path, _| may_name_something(path));
     counts
 }
 
 fn schedules(view: &RepoView<'_>, folder: &Folder) -> Counts {
     let ends = schedule_ends::read(view);
-    let mut missing = folder.not_given.iter().map(|(path, _)| path);
-    let whole = !missing.any(|path| schedule_ends::may_hold_an_end(path));
+    let mut missing = folder.not_given.iter();
+    let whole = !missing.any(|(path, why)| schedule_ends::may_hold_an_end(path, why));
     let found = schedule_ends::compare::compare(&ends, whole);
     let routes = ends.apps.iter().map(|app| app.routes.len()).sum();
     let mut counts = Counts {
@@ -224,9 +224,9 @@ fn schedules(view: &RepoView<'_>, folder: &Folder) -> Counts {
 }
 
 // Settings and schedules only take a completeness flag. Keep the paths that explain it.
-fn add_missing(counts: &mut Counts, folder: &Folder, matters: impl Fn(&str) -> bool) {
+fn add_missing(counts: &mut Counts, folder: &Folder, matters: impl Fn(&str, &str) -> bool) {
     for (path, why) in &folder.not_given {
-        if matters(path) {
+        if matters(path, why) {
             counts.notes.push(format!("Not read: {why}, in {path}."));
         }
     }

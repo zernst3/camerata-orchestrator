@@ -48,6 +48,7 @@ pub mod compare;
 mod deployment;
 mod example_file;
 mod file_names;
+mod first_places;
 pub mod form;
 mod images;
 pub(crate) mod installed;
@@ -81,7 +82,7 @@ use std::collections::BTreeSet;
 use self::form::{Comparison, Ends, Need};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
-use crate::ends_files::{may_name_something, LONG_LINE, TOO_LARGE};
+use crate::ends_files::{is_large_data, may_name_something, LONG_LINE, TOO_LARGE};
 
 /// Endings of files that hold data when they are too large, or when a line in them is too long.
 const DATA: [&str; 11] = [
@@ -98,7 +99,8 @@ pub fn may_hold_a_setting(path: &str, why: &str) -> bool {
     let ends = |all: &[&str]| all.iter().any(|end| file.ends_with(end));
     // A program in `bin` may be all there is of its code.
     let is_script = ends(&[".js", ".mjs", ".cjs"]) && !format!("/{folder}/").contains("/bin/");
-    let is_large_data = (ends(&DATA) || is_script) && [TOO_LARGE, LONG_LINE].contains(&why);
+    let is_large_data =
+        is_large_data(path, why, &DATA) || (is_script && [TOO_LARGE, LONG_LINE].contains(&why));
     let is_built = why == TOO_LARGE && (!file.contains('.') || ends(&[".yaml", ".yml"]));
     let is_note = format!("/{folder}/").contains("/.claude/skills/");
     may_name_something(path) && !is_large_data && !is_built && !is_note
