@@ -613,6 +613,16 @@ impl<'a> Look<'a> {
         };
         Some(types.contains(&name))
     }
+
+    /// Whether the types were written after the last table that the files make in the schema: they
+    /// have every one of them.
+    pub(super) fn types_are_current(&self, repo: &str, schema: &str) -> bool {
+        let own = self.schemas.iter().filter(|(of, _)| *of == repo);
+        let tables = own.flat_map(|(_, s)| &s.tables);
+        let mut made = tables.filter(|t| t.made && t.name.schema == schema);
+        let is_there = |t: &Table| self.in_types(repo, &t.name, None) == Some(true);
+        made.clone().next().is_some() && made.all(is_there)
+    }
 }
 
 /// Whether the schema holds anything that a query may ask for.

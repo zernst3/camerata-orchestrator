@@ -243,7 +243,12 @@ fn type_at<'s>(program: &Clients<'_, 's>, at: At, path: &[&'s str], left: usize)
         }
         if kind == "lookup_type" {
             looked_up_in.push(node);
-            return looked_up(program, here(node), path, left);
+            // `Database["public"]["Tables"]["orders"]["Row"]` leads through the generated types,
+            // and a row is no client.
+            let of = tree.child(tree.parent(tree.parent(node)), "name");
+            let of = of.map_or("", |name| tree.text(name));
+            let is_kept = matches!(of, "Awaited" | "NonNullable" | "Promise" | "ReturnType");
+            return is_kept.then(|| looked_up(program, here(node), path, left))?;
         }
         // `typeof getClient`, also as `typeof getClient<Schema>`
         let up = tree.parent(node);

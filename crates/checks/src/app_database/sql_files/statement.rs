@@ -192,6 +192,7 @@ pub(super) enum NewRows {
 /// Read one statement without comments. A name without a schema stands in `schema`. `in_block`: it
 /// is a statement of a `DO` block.
 pub(super) fn read(text: &str, schema: &str, in_block: bool) -> Change {
+    let text = without_orders_of_psql(text);
     let all = tokens(text);
     let mut at = Cursor::new(&all);
     if at.is_done() || at.take_one_of(HARMLESS) {
@@ -216,10 +217,45 @@ pub(super) fn read(text: &str, schema: &str, in_block: bool) -> Change {
         Some(Change::Block)
     } else if at.take(&["import", "foreign", "schema"]) {
         Some(Change::ManyTables)
-    } else {
+    } else if (0..all.len()).any(|from| makes_a_name(&all[from..])) {
         None
+    } else {
+        // Notes below a dump, or the output of a program: nothing that the database could run.
+        Some(Change::Nothing)
     };
     change.unwrap_or(Change::Unread(None))
+}
+
+/// `create or replace view`, `drop table`: words that make, change or take away what a query asks.
+fn makes_a_name(all: &[Spanned]) -> bool {
+    let mut at = Cursor::new(all);
+    if !at.take_one_of(&["alter", "create", "drop"]) {
+        return false;
+    }
+    while at.take_one_of(&[
+        "foreign",
+        "materialized",
+        "or",
+        "recursive",
+        "replace",
+        "unlogged",
+    ]) {}
+    at.take_one_of(&[
+        "extension",
+        "function",
+        "procedure",
+        "schema",
+        "table",
+        "view",
+    ])
+}
+
+/// A line of `psql` itself in front of a statement, as `\echo 'step 2'`, ends with the line.
+fn without_orders_of_psql(mut text: &str) -> &str {
+    while let Some(order) = text.trim_start().strip_prefix('\\') {
+        text = order.split_once('\n').map_or("", |(_, rest)| rest);
+    }
+    text
 }
 
 /// The first schema that a `SET search_path` or a `set_config` names. An empty path means that

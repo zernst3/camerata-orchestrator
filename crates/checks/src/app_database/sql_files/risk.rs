@@ -56,6 +56,8 @@ pub(super) fn hides(code: &str) -> Vec<Hides> {
     let mut found = Vec::new();
     for (kind, made) in made(&code) {
         match (made, kind) {
+            // A new schema is empty. What is made in it says so itself.
+            (_, "schema") => {}
             (Made::Named(name), "function" | "procedure") => functions.push(name),
             (Made::Named(name), _) => names.push(name),
             // Only a name that is put together may be any name. One that is written out is that
@@ -284,6 +286,15 @@ mod tests {
             execute format('create function one() returns int as $f$ select %s $f$', n);";
         let one = Hides::Functions(vec!["one".to_string()]);
         assert_eq!(hides(in_one), [one, Hides::InSchema("jobs".to_string())]);
+    }
+
+    #[test]
+    fn a_new_schema_is_empty() {
+        let copy = "execute format('create schema %I', target);
+            execute format('create table backup.%I as table %s', name, source);";
+        assert_eq!(hides(copy), [Hides::InSchema("backup".to_string())]);
+        let inside = "execute format('create schema %I create table orders (id int)', target)";
+        assert_eq!(hides(inside), [Hides::Names(vec!["orders".to_string()])]);
     }
 
     #[test]

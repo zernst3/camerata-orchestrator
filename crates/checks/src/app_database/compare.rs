@@ -802,6 +802,9 @@ impl<'a> Pass<'a> {
             });
             return;
         }
+        // What older types lack says nothing of a table that somebody made by hand since.
+        let is_whole = matches!(what, What::Table | What::Function);
+        let is_of_old_types = is_whole && !self.look.types_are_current(self.repo, &of.schema);
         let spelled = gone.other_spelling.as_deref();
         let databases = spelled.map(|name| self.look.holders(self.database, (what, of), name));
         let difference = Difference {
@@ -819,7 +822,7 @@ impl<'a> Pass<'a> {
                 place: place.clone(),
             }),
             other_spelling: gone.other_spelling,
-            not_in_types: in_types == Some(false),
+            not_in_types: in_types == Some(false) && !is_of_old_types,
             by_model: self.by_model,
             in_sql: self.sql.is_some(),
         };
@@ -836,9 +839,10 @@ impl<'a> Pass<'a> {
 
 /// Whether the difference counts only while the files describe the database: a whole table or a
 /// function that they never had. Somebody may have made it by hand, as other tables of the app. What
-/// is wrong with a table that the files do make says so whatever else is missing.
+/// is wrong with a table that the files do make says so whatever else is missing. Types written from
+/// the live database would list one that was made by hand.
 fn rests_on_measure(one: &Difference) -> bool {
-    !one.why.is_proven() && matches!(one.what, What::Table | What::Function)
+    !one.why.is_proven() && !one.not_in_types && matches!(one.what, What::Table | What::Function)
 }
 
 /// The given names that the function doesn't have, and the ones it needs and doesn't get.

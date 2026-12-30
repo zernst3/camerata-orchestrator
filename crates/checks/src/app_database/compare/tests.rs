@@ -21,6 +21,7 @@ mod may_be_gone;
 mod models;
 mod models_in_part;
 mod new_rows;
+mod no_statement;
 mod nothing_silent;
 mod old_migrations;
 mod one_address;
