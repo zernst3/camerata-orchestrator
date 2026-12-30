@@ -95,7 +95,8 @@ pub(super) fn of_code<'t>(code: &Code<'_, 't>, repo: &'t str, found: &mut Vec<Ot
     for (file, module) in code.program.files() {
         let tree = &module.tree;
         let path = code.program.path(file);
-        for (line, text) in comments(module) {
+        let comments = comments(module).into_iter();
+        for (line, text) in comments.filter(|(_, text)| !files::is_for_a_tool(text)) {
             found.push(Other {
                 kind: Kind::Prose,
                 repo,
@@ -513,7 +514,10 @@ impl<'w> Search<'w> {
                 }
                 let is_told = other.kind == Kind::File && is_in_comment(text, start);
                 let kind = if is_told { Kind::Prose } else { other.kind };
-                let is_there = !is_told || self.stands(one_of, other, kind, start);
+                let line = text[..start].rfind('\n').map_or(0, |n| n + 1);
+                let is_there = !is_told
+                    || self.stands(one_of, other, kind, start)
+                        && !files::is_for_a_tool(text[line..].trim_start());
                 if is_there && !is_table_in_sql(other, start) {
                     found(*one, kind, start);
                 }

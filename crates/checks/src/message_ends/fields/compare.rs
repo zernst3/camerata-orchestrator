@@ -165,9 +165,24 @@ pub fn hold(taken: &Taken, senders: &[&Body], all_known: bool) -> Found {
     found
 }
 
+/// Whether nobody can tell from a message whether it has what is read.
+pub(in crate::message_ends) fn is_open_at(body: &Body, taken: &Taken, path: &Path) -> bool {
+    match body {
+        Body::Given(given) => at(&without_answer(given, taken), taken, path) == There::Unknown,
+        _ => true,
+    }
+}
+
 /// Whether a message may be for this receiver, when one of them doesn't show its name. Not when
-/// the receiver fails on every message without something that this one doesn't give.
+/// the receiver fails on every message without something that this one doesn't give, and not when
+/// this one has nothing of all that the receiver reads of every message.
 pub(in crate::message_ends) fn may_be_for(taken: &Taken, given: &Given) -> bool {
+    if !given.either.is_empty() {
+        return given.either.iter().any(|one| match one {
+            Body::Given(given) => may_be_for(taken, given),
+            _ => true,
+        });
+    }
     let is_sure = |read: &&Read| {
         read.need == Need::Needed
             && read.when == When::Always
@@ -175,7 +190,42 @@ pub(in crate::message_ends) fn may_be_for(taken: &Taken, given: &Given) -> bool 
             && !read.path.fields.is_empty()
     };
     let mut needed = taken.reads.iter().filter(is_sure);
-    !needed.any(|read| at(given, taken, &read.path) == There::Missing)
+    if needed.any(|read| at(given, taken, &read.path) == There::Missing) {
+        return false;
+    }
+    // Of all that is read of every message and that it gives, more has to fit than not.
+    let mut fields: BTreeSet<&Path> = BTreeSet::new();
+    for read in &taken.reads {
+        let is_used = matches!(read.need, Need::Needed | Need::Used) && read.when == When::Always;
+        if read.path.fields.is_empty() {
+            // `show(d)`. With `d.total` it is needed only for its field.
+            if read.need == Need::Used && read.what.is_none() {
+                return true;
+            }
+        } else if is_used && read.under.is_empty() {
+            fields.insert(&read.path);
+        }
+    }
+    let there = fields.iter().map(|path| at(given, taken, path));
+    let there: Vec<There> = there.collect();
+    if there.contains(&There::Unknown) {
+        return true;
+    }
+    let missing = there.iter().filter(|there| **there == There::Missing);
+    let missing = missing.count();
+    let is_read = |value: usize, field: &String| {
+        let mut reads = taken.reads.iter().filter(|read| read.path.value == value);
+        reads.any(|read| read.path.fields.first() == Some(field))
+    };
+    let mut others = 0;
+    for (value, shape) in given.values.iter().enumerate() {
+        if let Shape::Fields(fields) = shape {
+            let of_it = fields.all.keys();
+            others += of_it.filter(|field| !is_read(value, field)).count();
+        }
+    }
+    // With no other field it may be one that this message leaves out.
+    missing == 0 || others == 0 || missing + others <= there.len() - missing
 }
 
 /// The function that waits for an answer is no value for a receiver that answers by returning.

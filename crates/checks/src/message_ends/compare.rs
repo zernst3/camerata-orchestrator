@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
-use super::fields::compare::{hold, may_be_for, value_at, Part, Unclear, Wrong};
+use super::fields::compare::{hold, is_open_at, may_be_for, value_at, Part, Unclear, Wrong};
 use super::fields::{Body, Need, Path, Taken};
 use super::form::{End, Gap, Lists, OtherEnd, Side};
 use super::near;
@@ -152,6 +152,8 @@ pub struct Doubt {
     /// The receiver.
     pub end: usize,
     pub place: Place,
+    /// The only sender that hands on something of which the code doesn't show what is in it.
+    pub by: Option<usize>,
 }
 
 impl Difference {
@@ -371,6 +373,7 @@ fn parts(
                     path: part.path,
                     end: at,
                     place: part.read,
+                    by: None,
                 });
                 continue;
             }
@@ -380,6 +383,7 @@ fn parts(
                     path: part.path,
                     end: at,
                     place: part.read,
+                    by: None,
                 });
                 continue;
             }
@@ -389,6 +393,7 @@ fn parts(
                     path: part.path,
                     end: at,
                     place: part.read,
+                    by: None,
                 });
                 continue;
             }
@@ -410,7 +415,15 @@ fn parts(
             of_types.extend(reads.map(|r| (end.repo.as_str(), r.path.clone(), r.place.clone())));
         }
         let doubts = held.unclear.into_iter();
+        let hands_on = |path: &Path| {
+            let all = senders.iter().zip(&bodies);
+            let open = all.filter(|(_, body)| is_open_at(body, taken, path));
+            let mut open: Vec<usize> = open.map(|(sender, _)| *sender).collect();
+            open.dedup();
+            (open.len() == 1 && is_whole).then(|| open[0])
+        };
         found.doubts.extend(doubts.map(|(why, path, place)| Doubt {
+            by: hands_on(&path).filter(|_| why == Unclear::MayBeGiven),
             why,
             path,
             end: at,
@@ -463,6 +476,7 @@ fn may_not_fit(lists: &Lists, index: &Index<'_>, (at, end): (usize, &End)) -> Op
         path: part.path,
         end: at,
         place: part.read,
+        by: None,
     });
     Some(doubt.collect())
 }

@@ -69,7 +69,12 @@ pub fn notes(lists: &Lists, found: &Comparison) -> Vec<Note> {
         let what = words::path(&doubt.path);
         let message = format!("{} {} {} {what}", end.road.name, end.channel, end.name);
         let why = doubt.why.words().to_string();
-        add(why, (&end.repo, &doubt.place), Some(message));
+        // The one sender that hands on a whole object, for all that is read of it.
+        let place = match doubt.by.map(|by| &lists.ends[by]) {
+            Some(by) => (by.repo.as_str(), &by.place),
+            None => (end.repo.as_str(), &doubt.place),
+        };
+        add(why, place, Some(message));
     }
     let mut kinds: BTreeSet<&str> = BTreeSet::new();
     for (at, why) in &found.by_name_only {

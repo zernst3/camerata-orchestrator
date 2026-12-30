@@ -86,6 +86,42 @@ fn scripts(text: &str) -> Vec<(usize, &str)> {
     found
 }
 
+/// Whether a comment is a setting for a tool that reads the code: `/* eslint-env worker */`. It
+/// speaks of no message.
+pub(super) fn is_for_a_tool(comment: &str) -> bool {
+    // `/* global page */` names what the page has. In a sentence it may be anything.
+    const IN_BLOCKS: &[&str] = &["global ", "globals ", "exported ", "jslint ", "jshint "];
+    const ANYWHERE: &[&str] = &[
+        "@ts-",
+        "biome-ignore",
+        "c8 ignore",
+        "eslint",
+        "flake8:",
+        "istanbul ",
+        "isort:",
+        "jscs:",
+        "jshint ",
+        "jslint ",
+        "mypy:",
+        "noqa",
+        "nosec",
+        "oxlint",
+        "prettier-",
+        "pylint:",
+        "pyright:",
+        "ruff:",
+        "stylelint",
+        "tslint:",
+        "type: ignore",
+        "v8 ignore",
+    ];
+    let is_block = comment.starts_with("/*");
+    let text = comment.trim_start_matches(['/', '*', '#', '-', '<', '!']);
+    let text = text.trim_start();
+    let begins = |all: &[&str]| all.iter().any(|sign| text.starts_with(sign));
+    begins(ANYWHERE) || is_block && begins(IN_BLOCKS)
+}
+
 /// Whether the place stands in a comment that begins on its line or before it. Only the signs
 /// that begin a whole line count, so that no code is taken for a comment.
 pub(super) fn is_in_comment(text: &str, at: usize) -> bool {

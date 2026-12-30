@@ -1,6 +1,7 @@
 //! More ways to the causes that the fourth review of the check named.
 
 use super::repo;
+use crate::message_ends::notes::notes;
 
 /// `line` stands in the file that makes the object, after the object's file and `watch` are read.
 fn wrapped(makes: &str, watch: &str, line: &str) -> (usize, bool) {
@@ -76,4 +77,76 @@ fn a_name_that_the_page_uses_for_itself_too() {
             assert!(differences > 0 || doubt, "{keeps} {sent} {listens}");
         }
     }
+}
+
+/// `/* eslint no-use: ... */` speaks of no message, and a sentence may.
+#[test]
+fn a_comment_that_is_a_setting_for_a_tool() {
+    let run = |comment: &str| {
+        let page = format!("{comment}\nimport {{ io }} from \"socket.io-client\";\nconst socket = io();\nsocket.on(\"note\", (d) => show(d));\nsocket.on(\"exit\", (d) => show(d));\n");
+        let seen = repo(&[
+            ("server.js", "const { Server } = require(\"socket.io\");\nconst io = new Server(1);\nio.emit(\"note\", 1);\n"),
+            ("web.js", &page),
+        ]);
+        let all = seen.found.differences.iter();
+        all.map(|difference| difference.is_held())
+            .collect::<Vec<_>>()
+    };
+    for comment in [
+        "",
+        "/* eslint \"exit\": 2 */",
+        "// eslint-disable-next-line \"exit\"",
+        "/* global \"exit\" */",
+    ] {
+        assert_eq!(run(comment), [false], "{comment}");
+    }
+    for comment in [
+        "// The older server sends \"exit\" too.",
+        "// global \"exit\" is sent by the older server",
+    ] {
+        assert_eq!(run(comment), [true], "{comment}");
+    }
+}
+
+/// The name of a sender can't be read. What it gives says which messages it can't be.
+#[test]
+fn a_place_without_a_name_that_gives_other_fields() {
+    let run = |sends: &str, takes: &str| {
+        let server = format!("const {{ Server }} = require(\"socket.io\");\nconst io = new Server(1);\nexports.tell = (kind) => io.emit(names[kind]{sends});\nio.emit(\"SENT\", {{ id: 1, day: 2 }});\n");
+        let page = format!("import {{ io }} from \"socket.io-client\";\nconst socket = io();\nsocket.on(\"SENT\", (d) => show(d.id, d.day));\nsocket.on(\"PAID\", (d) => {{ {takes} }});\n");
+        let seen = repo(&[("server.js", &server), ("web.js", &page)]);
+        seen.found.differences.len()
+    };
+    let nick = ", { id: 1, nick: 2 }";
+    assert_eq!(run(nick, "show(d.total);"), 1);
+    assert_eq!(run(nick, "show(d.id, d.total);"), 1);
+    for (sends, takes) in [
+        (nick, "show(d.id, d.nick);"),
+        (nick, "show(d.id);"),
+        (nick, "show(d);"),
+        (nick, "if (d.total) show(d.total);"),
+        (", { id: 1 }", "show(d.id, d.note);"),
+        (", { id: 1, ...more }", "show(d.id, d.note);"),
+        (", make(kind)", "show(d.total);"),
+        ("", "show(d.total);"),
+    ] {
+        assert_eq!(run(sends, takes), 0, "{sends} {takes}");
+    }
+}
+
+/// One sender hands on a whole object: the line names it, and not each place that reads.
+#[test]
+fn the_line_names_the_one_sender() {
+    let run = |more: &str| {
+        let server = format!("const {{ Server }} = require(\"socket.io\");\nconst io = new Server(1);\n\nexports.tell = (row) => io.emit(\"note\", row.data);\n{more}");
+        let page = "import { io } from \"socket.io-client\";\nconst socket = io();\nsocket.on(\"note\", (d) => {\n  show(d.text);\n  show(d.nick);\n});\n";
+        let seen = repo(&[("server.js", &server), ("web.js", page)]);
+        let notes = notes(&seen.lists, &seen.found);
+        let places = notes.into_iter().flat_map(|note| note.places);
+        let places = places.map(|(_, place)| format!("{}:{}", place.file, place.line));
+        places.collect::<Vec<_>>()
+    };
+    assert_eq!(run(""), ["server.js:4"]);
+    let two = "exports.more = (row) => io.emit(\"note\", row.more);\n";
+    assert_eq!(run(two), ["web.js:4", "web.js:5"]);
 }
