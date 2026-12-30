@@ -380,6 +380,52 @@ Time for apps of about 110,000 lines: settings 0.3 to 0.5 seconds (0.2 at the st
 app were not read), schedules up to 0.1. The largest practice app, with 4.3 million lines: 2.0 and 0.6 seconds. The
 slowest, with 1.4 million: 7.4 and 1.0.
 
+### Usable, round two: what the review of the first marker showed
+
+The review of the first marker planted 47 faults in eleven real apps: 24 were certain, 17 open or for a person, 6 had no word. None
+of 39 look-alikes was reported. But one of four correct copies of real apps and nine of 19 small correct apps were, all by
+cause 27. Every cause it named has been worked on, most important first.
+
+- **A file that starts the app is a proof only for a program that has the code (27).** Compose files, Dockerfiles and the
+  folders they copy say which code a program has. Another word there is certain only when that program has the code
+  that reads the name. It stays open when something takes `_FILE` off the end of names, when a block is shared with
+  somebody else's program, when the image is of the own company, and when names are split at a sign.
+- **What another program gets sets nothing for the app (29).** The password in the service of a database, or in its image,
+  held a wrong name in the example open. It doesn't any more, and neither does a value for a part of the app that has none of the code
+  that reads it. A web server may hand out the app, so it still does, as does an image that nobody knows.
+- **Names that nobody asks for have their line (16, 24, 28).** These were passed over: a name in the example that the code only
+  writes, as a key, a text or a word of its own; one name alone on a page of the app; names on a page
+  that lists mostly other things; the word of a tool with another word behind it; a name that the code may put
+  together out of parts; one wrong letter in what a program gets that nobody can place. The first round said "these places still have a line"
+  about changes in the code. That was not true then.
+- **A rule that can't take the address (15).** `${base}/ingest/:path*` took every address. What stands behind the setting
+  now says which ones it can't take. A rule with a known target in the app is followed: when nothing answers there, the
+  schedule is wrong.
+- **Own findings.** A byte order mark at the start of a file hid its first name. `.env.prod.example`, `shop.env.example` and
+  `env.example.txt` were not read as examples. `RESULTS_SERVER_PATH` beside `RESULTS_PATH` in the code was a false
+  row, when the example has a user and a port for the same server: such a family stays open.
+
+| Changes now, one draw for each | Changes | Certain | For a person | Can't tell or a note | No word |
+|---|---|---|---|---|---|
+| A name in an example file, four groups | 1,022 | 838 (82 of 100) | 26 | 153 | 5 |
+| A name in a compose file, a Dockerfile or a README, three groups | 919 | 700 (76 of 100) | 21 | 150 | 48 |
+| A name changed only in the code, two groups | 296 | 115 (39 of 100) | 30 | 129 | 22 |
+
+The first two rows are over other groups than in round one, so only the third can be held against it: 105 certain and 27 without a word
+there. The own planted faults are where they were: 15 of 20 for settings and 12 of 12 for schedules, and nothing on
+their correct twins.
+
+What still has no word, as far as looked at: a name that some other place still reads, a name in the service of a finished image that nobody here
+knows, a line of a page that is a remark, and words on a page that are no settings (codes of errors, constants). A name in the middle of a
+sentence on a page has no line either.
+
+**The 1,502 unchanged apps** stand at 0.18 to 0.51 "can't tell" for each, by group, before 0.25 to 0.58. One certain row is new
+since round one, and it is right as far as the author can judge. **They can't show whether the rules for
+compose files and Dockerfiles are right**, because published packages seldom hold these files. For those rules
+the tests hold the correct look-alikes, written by hand. Eighteen more small correct apps about this round's rules had no certain row.
+
+Time is as before. Two groups together, 445 apps: settings 69.5 seconds (73.5 before), schedules 10.4 (10.4).
+
 ### For the owner
 
 1. Settings reach 75 to 85 of 100 on random changes, by group. What is left are mostly names where two real settings are
@@ -387,10 +433,11 @@ slowest, with 1.4 million: 7.4 and 1.0.
    missing word for certain also when another file gives the right name a value: about 3 more
    of 100, but then a correct app that sets the right name itself and still has an old
    name in its example gets a false row. The first review had such an app. The author chose A.
-2. A name changed only in the code reaches 35 of 100. **A:** as now, "can't tell" while the old name stands in the code in a way
+2. A name changed only in the code reaches 39 of 100. **A:** as now, "can't tell" while the old name stands in the code in a way
    that may use it. **B:** certain whenever no line that we know reads the old name. Tried on the same draws: 48 of 100, and 29 new certain rows on
    the 1,502 unchanged apps. Most are false, such as settings of one family where the example names only some of
-   them. The author chose A, because it hides nothing: these places still have a line.
+   them. The author chose A. Since round two an example name that the code only writes has a
+   line, so A hides nothing that is known here. The review agrees with A, and says that renamed settings then won't reach 8 of 10.
 3. The apps are published packages. Practice on full checkouts needs access to a few public repositories
    for the session.
 
