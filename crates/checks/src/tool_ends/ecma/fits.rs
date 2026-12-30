@@ -177,6 +177,62 @@ impl<'s> Fits<'_, '_, 's> {
         false
     }
 
+    /// Whether the place is only reached for one value of the field that the code writes out:
+    /// `if (args.kind === "ship") ..`.
+    pub(super) fn is_for_one_value(&self, module: &Module<'s>, at: At, key: &str) -> bool {
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let is_field = |node| match self.roles.of(here(module.bare(node))) {
+            Some(Role::Field(other, _)) => other == key,
+            _ => false,
+        };
+        let is_value = |node| constant(self.program, here(node)).is_some();
+        let asks = |condition: NodeId| {
+            // `a && args.kind === "ship"`.
+            let mut open = vec![module.bare(condition)];
+            while let Some(node) = open.pop() {
+                let operator = tree.child(node, "operator").map_or("", |o| tree.text(o));
+                let (left, right) = (tree.child(node, "left"), tree.child(node, "right"));
+                let (Some(left), Some(right)) = (left, right) else {
+                    continue;
+                };
+                match operator {
+                    "&&" => open.extend([module.bare(left), module.bare(right)]),
+                    "===" | "==" if is_field(left) && is_value(right) => return true,
+                    "===" | "==" if is_field(right) && is_value(left) => return true,
+                    _ => {}
+                }
+            }
+            false
+        };
+        let mut node = at.node;
+        for _ in 0..MAX_UP {
+            let up = tree.parent(node);
+            if up == node {
+                return false;
+            }
+            let condition = match tree.kind(up) {
+                "if_statement" | "ternary_expression" if tree.field(node) == "consequence" => {
+                    tree.child(up, "condition")
+                }
+                "binary_expression" if tree.field(node) == "right" => tree.child(up, "left"),
+                "switch_case" => {
+                    let switch = tree.parent(tree.parent(up));
+                    if tree.child(switch, "value").is_some_and(is_field) {
+                        return true;
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if condition.is_some_and(asks) {
+                return true;
+            }
+            node = up;
+        }
+        false
+    }
+
     /// `if (!args.other) throw ..`: whatever comes after it has nothing to do with the other field.
     fn refuses_another(&self, module: &Module<'s>, at: At, branch: NodeId, key: &str) -> bool {
         let tree = &module.tree;

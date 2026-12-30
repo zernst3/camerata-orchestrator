@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::form::{NotRead, RunBy, ToolEnds};
 use super::words::may_handle_calls;
 use crate::client_server::Place;
-use crate::model_calls::skipped;
+use crate::tool_ends::is_left_out;
 
 /// Files that hold no code and no settings.
 const NO_CODE: &[&str] = &[
@@ -37,7 +37,7 @@ pub(super) fn find(
     let mut unread = Vec::new();
     for (path, source) in files {
         let ending = path.rsplit('.').next().unwrap_or_default();
-        if skipped(path) || NO_CODE.contains(&ending) {
+        if is_left_out(path) || NO_CODE.contains(&ending) {
             continue;
         }
         if !is_read(path) && ending != "json" && may_handle_calls(source) {

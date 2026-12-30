@@ -25,6 +25,7 @@
 
 mod about;
 mod acts;
+mod beside;
 mod described;
 mod dicts;
 mod dispatch;
@@ -55,7 +56,7 @@ use self::roles::Roles;
 use super::form::{NotRead, ToolEnds};
 use crate::client_server::Place;
 use crate::extract::python_program::PythonProgram;
-use crate::model_calls::skipped;
+use crate::tool_ends::is_left_out;
 
 /// Whether this reader takes the file at `path`.
 pub(super) fn reads(path: &str) -> bool {
@@ -63,7 +64,7 @@ pub(super) fn reads(path: &str) -> bool {
 }
 
 pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
-    let (program, unread) = PythonProgram::read(files, |path| !skipped(path));
+    let (program, unread) = PythonProgram::read(files, |path| !is_left_out(path));
     let handlers = Handlers::new(&program);
     let roles = Roles::new(&program, &handlers);
     let (mut ends, own, given, tables) = described::read(&program, &roles, &handlers);

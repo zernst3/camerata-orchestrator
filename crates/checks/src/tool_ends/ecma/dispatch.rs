@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use super::beside;
 use super::described::{Given, Own};
 use super::flow::Flow;
 use super::makers;
@@ -240,7 +241,8 @@ pub(super) fn read<'s>(
             holds_its_code: true,
             by_library,
         };
-        let (run, _) = runner.run(start);
+        let (mut run, _) = runner.run(start);
+        beside::settle(program, one.at, &tool.fields.needed, &mut run);
         tool.by = RunBy::Itself(Some(run));
     }
 }

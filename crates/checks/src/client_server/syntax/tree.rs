@@ -103,7 +103,7 @@ impl<'s> Syntax<'s> {
             nodes,
             line_starts,
             damaged: tree.root_node().has_error(),
-            breaks: breaks(tree),
+            breaks: breaks(tree, source),
         }
     }
 
@@ -256,22 +256,28 @@ impl<'s> Syntax<'s> {
 
 /// What the grammar could not read, but for things that take nothing away: a sign such as `&` in the
 /// text of a page, the tag of a template that names its types (``sql<Row[]>`..` ``, or the `!` it
-/// wants after them), and a type such as `import('./x').T['id']` with the `;` it wants after a part
-/// of it.
-fn breaks(tree: &Tree) -> Vec<(u32, u32)> {
+/// wants after them), a type such as `import('./x').T['id']` with the `;` it wants after a part of
+/// it, and other places that only hold types or a text.
+fn breaks(tree: &Tree, source: &str) -> Vec<(u32, u32)> {
     let mut found = Vec::new();
     let mut open = vec![tree.root_node()];
     while let Some(node) = open.pop() {
         if !node.has_error() && !node.is_missing() {
             continue;
         }
-        let is_no_code = node.is_error()
-            && node.parent().is_some_and(|up| {
-                matches!(
-                    up.kind(),
-                    "jsx_element" | "jsx_fragment" | "type_annotation"
-                )
-            });
+        let is_no_code = node.is_error() && {
+            let up = node.parent().map_or("", |up| up.kind());
+            let text = source.get(node.byte_range()).unwrap_or_default().trim();
+            match up {
+                "jsx_element" | "jsx_fragment" | "type_annotation" | "string" => true,
+                // `<in out T extends Tag>` and the like.
+                "type_parameters" | "type_parameter" | "type_arguments" | "interface_body" => true,
+                // `export type * from "./types"`.
+                "export_statement" => text == "type",
+                // `load<typeof import("./x")>()`, and `i < unique.length`, which begins like a type.
+                _ => matches!(text, ">()" | "unique."),
+            }
+        };
         if node.is_error() || node.is_missing() {
             if !is_no_code && !is_tag(node) && !matches!(node.kind(), "!" | ";") {
                 let place = |byte| u32::try_from(byte).unwrap_or(u32::MAX);

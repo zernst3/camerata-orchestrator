@@ -22,7 +22,7 @@ use crate::tool_ends::added::By;
 use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
-use crate::tool_ends::reasons::{CHECKED, DAMAGED, TOO_DEEP};
+use crate::tool_ends::reasons::{AT_TIMES, CHECKED, DAMAGED, GOES_ON, TOO_DEEP};
 use crate::tool_ends::spoken::Spoken;
 
 /// Functions followed into one another from the code that runs a tool.
@@ -341,6 +341,10 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     read(key, if is_open { Need::SetAtTimes } else { need }, at);
                 }
             }
+            // `const ship = shipSchema.parse(args)`: the check is where the schema is called.
+            Role::Checked(..) | Role::Result(..)
+                if matches!(module.tree.field(at.node), "name" | "left")
+                    && module.tree.is(at.node, "identifier") => {}
             Role::Checked(schema, added) | Role::Result(schema, added)
                 if found.checked.insert(schema) =>
             {
@@ -361,20 +365,33 @@ impl<'s> Runner<'_, '_, '_, 's> {
                         Refused { flow, tool }.goes_on(check)
                     })
                 };
+                let owner = self.flow.owner(at);
+                let fits = Fits {
+                    program,
+                    roles: self.flow.roles,
+                };
                 for (key, needed) in fields.needed {
                     let Some(by) = added.by(&key) else {
                         continue;
                     };
+                    let is_at_times = || {
+                        !fits.always(module, at, &key, owner)
+                            || !self.is_always_run(owner, &key, found, MAX_FUNCTIONS)
+                    };
+                    // `args.kind === "ship" ? shipSchema.parse(args) : ..`
+                    let is_only_its_own = fits.is_for_one_value(module, at, &key);
+                    let open = goes_on().then_some(GOES_ON);
+                    let open = open.or_else(|| is_at_times().then_some(AT_TIMES));
                     let place = Place::of(program, at);
                     let about = fields
                         .about
                         .get(&key)
-                        .filter(|_| is_for_it && by == By::Model);
+                        .filter(|_| is_for_it && by == By::Model && !is_only_its_own);
                     if let Some(about) = about {
                         let checks = Checks {
                             needed,
                             converts: false,
-                            goes_on: goes_on(),
+                            goes_on: open,
                         };
                         let uses = found.uses.entry(key.clone()).or_default();
                         uses.push(FieldUse::checked(about, checks, place.clone()));
@@ -382,7 +399,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     let need = match (needed, by) {
                         (false, _) => Need::Copes,
                         (true, By::Either) => Need::SetAtTimes,
-                        (true, By::Model) if goes_on() => Need::HandedOn,
+                        (true, By::Model) if open.is_some() => Need::HandedOn,
                         (true, By::Model) => Need::Needed,
                     };
                     let need = if is_for_it { need } else { Need::Copes };

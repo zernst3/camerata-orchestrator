@@ -8,7 +8,7 @@ use super::renames::rules::DATA;
 use super::written::{in_question, is_code, known_places, places_of, Lines};
 use crate::client_server::syntax::in_parallel;
 use crate::client_server::Place;
-use crate::model_calls::skipped;
+use crate::tool_ends::is_left_out;
 
 /// Signs between two names of one entry, `{"from": "port", "to": "harbour"}` at most.
 const MAX_BETWEEN: usize = 24;
@@ -25,7 +25,7 @@ pub(super) type Together = BTreeMap<(String, String), Place>;
 pub(super) fn find(files: &[(String, String)], steps: &[&str], ends: &ToolEnds) -> Together {
     let names = in_question(ends);
     let is_read = |path: &str| {
-        !skipped(path) && (is_code(path) || DATA.iter().any(|end| path.ends_with(end)))
+        !is_left_out(path) && (is_code(path) || DATA.iter().any(|end| path.ends_with(end)))
     };
     let read: Vec<_> = files.iter().filter(|(path, _)| is_read(path)).collect();
     let read = known_to(steps, &read);

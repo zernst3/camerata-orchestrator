@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::acts;
+use super::beside;
 use super::described::{Given, Own, Tables};
 use super::dicts::{code_of, dict, function, made_texts, may_be_function, members};
 use super::flow::{operator, Flow};
@@ -241,7 +242,8 @@ pub(super) fn read<'s>(
             lost: hidden.map(|hidden| unsure(program, hidden)),
             holds_its_code: true,
         };
-        let (run, _) = runner.run(start);
+        let (mut run, _) = runner.run(start);
+        beside::settle(program, one.at, &tool.fields.needed, &mut run);
         tool.by = RunBy::Itself(Some(run));
     }
 }

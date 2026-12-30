@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use super::compare::Kind;
 use super::form::{About, Described, FieldUse, How, Need, Run, ValueKind};
-use super::reasons::GOES_ON;
 use crate::client_server::Place;
 
 const TEXT: &[&str] = &[
@@ -155,13 +154,16 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
             }
         }
     }
-    let goes_on = |one: &FieldUse| matches!(one.how, How::Checked { goes_on: true, .. });
-    let open = uses.iter().find(|one| goes_on(one));
+    let goes_on = |one: &FieldUse| match one.how {
+        How::Checked { goes_on, .. } => goes_on,
+        _ => None,
+    };
+    let open = uses.iter().find_map(|one| Some((one, goes_on(one)?)));
     if let Some((kind, place)) = refused(&field, about, uses) {
         return Some(Misfit {
             kind,
-            place: open.map_or(place, |one| &one.place).clone(),
-            unless: open.map(|_| Unless::Open(GOES_ON)),
+            place: open.map_or(place, |(one, _)| &one.place).clone(),
+            unless: open.map(|(_, reason)| Unless::Open(reason)),
         });
     }
     let refused_by_hand = uses.iter().find_map(|one| {
@@ -201,8 +203,13 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
         return None;
     }
     let first = fails.clone().next()?;
-    let always = fails.clone().find(|one| one.always && !goes_on(one));
-    let open = fails.all(goes_on).then_some(Unless::Open(GOES_ON));
+    let always = fails
+        .clone()
+        .find(|one| one.always && goes_on(one).is_none());
+    let reason = goes_on(first);
+    let open = reason
+        .filter(|_| fails.all(|one| goes_on(one).is_some()))
+        .map(Unless::Open);
     let unless = always.is_none().then(|| match open {
         Some(open) => open,
         None => Unless::Known(behind_another(&field)),

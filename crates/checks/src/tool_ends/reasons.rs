@@ -79,6 +79,7 @@ pub(super) const NO_CALL: &str = "no call shows which parameter gets the argumen
 pub(super) const CHECKED: &str = "what checks the arguments is not shown in full";
 pub(super) const GOES_ON: &str =
     "the check there may refuse what the description allows, and the code may go on without it,";
+pub(super) const AT_TIMES: &str = "the code checks the arguments only where a field has some value";
 pub(super) const TOO_DEEP: &str = "the arguments go through more functions than are followed";
 pub(super) const DAMAGED: &str = "a part of the file could not be read";
 pub(super) const PICKED: &str = "the call is picked out of a list by this name";

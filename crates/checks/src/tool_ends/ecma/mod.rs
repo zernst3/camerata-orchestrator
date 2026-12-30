@@ -33,6 +33,7 @@
 
 mod about;
 mod asked;
+mod beside;
 mod changed;
 mod described;
 mod dispatch;
@@ -67,7 +68,7 @@ use self::sets::Sets;
 use super::form::{DescribedFields, NotRead, ToolEnds};
 use crate::client_server::syntax::{is_ecma, At, Program};
 use crate::client_server::Place;
-use crate::model_calls::skipped;
+use crate::tool_ends::is_left_out;
 
 /// The fields of a value of the type at `at`, each with the place of its own type. `None`: not all
 /// of the type is shown.
@@ -89,7 +90,7 @@ pub(super) fn reads(path: &str) -> bool {
 }
 
 pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
-    let (program, unread) = Program::read(files, |path| !skipped(path));
+    let (program, unread) = Program::read(files, |path| !is_left_out(path));
     let roles = Roles::new(&program);
     let sets = Sets::new(&program);
     let (mut ends, own, pages, given) = described::read(&program, &sets, &roles);

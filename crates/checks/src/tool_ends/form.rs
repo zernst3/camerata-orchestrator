@@ -105,7 +105,7 @@ pub enum How {
         /// Whether it turns a text into a number and the like where it can.
         converts: bool,
         /// Whether the code may go on with the arguments once they are refused.
-        goes_on: bool,
+        goes_on: Option<&'static str>,
     },
 }
 
@@ -114,7 +114,7 @@ pub enum How {
 pub(super) struct Checks {
     pub(super) needed: bool,
     pub(super) converts: bool,
-    pub(super) goes_on: bool,
+    pub(super) goes_on: Option<&'static str>,
 }
 
 impl FieldUse {

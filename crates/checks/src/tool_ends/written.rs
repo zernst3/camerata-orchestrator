@@ -15,7 +15,7 @@ use std::sync::{Mutex, PoisonError};
 use super::form::{Need, Run, RunBy, ToolEnds, Written};
 use crate::client_server::syntax::in_parallel;
 use crate::client_server::Place;
-use crate::model_calls::skipped;
+use crate::tool_ends::is_left_out;
 
 /// A file that changes a description, or has it changed, says one of these.
 const ABOUT_TOOLS: &[&str] = &["tool", "Tool", "propert", "chema", "arameters", "required"];
@@ -31,7 +31,7 @@ pub(super) fn find(files: &[(String, String)], ends: &mut ToolEnds) {
         .iter()
         .filter(|(path, source)| {
             let is_about = || ABOUT_TOOLS.iter().any(|word| source.contains(word));
-            !skipped(path) && is_code(path) && is_about()
+            !is_left_out(path) && is_code(path) && is_about()
         })
         .map(|(path, source)| (path.as_str(), source.as_str()))
         .collect();

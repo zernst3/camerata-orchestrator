@@ -229,15 +229,20 @@ impl<'a> Comparison<'a> {
         });
     }
 
+    /// The code that runs the tool because it asks for its name.
+    fn runs_by_name<'t>(
+        &self,
+        tool: &'t Described,
+    ) -> impl Iterator<Item = &'a Run> + use<'a, 't, '_> {
+        let dispatches = self.dispatches(tool).into_iter();
+        let runs = dispatches.flat_map(|dispatch| &dispatch.runs);
+        runs.filter(move |run| run.name == tool.name)
+    }
+
     fn tool(&mut self, tool: &'a Described) {
         match &tool.by {
             RunBy::Code | RunBy::CodeForProvider => {
-                let runs: Vec<&Run> = self
-                    .dispatches(tool)
-                    .into_iter()
-                    .flat_map(|d| &d.runs)
-                    .filter(|r| r.name == tool.name)
-                    .collect();
+                let runs: Vec<&Run> = self.runs_by_name(tool).collect();
                 if let (true, Some(run)) = (runs.is_empty(), self.registered(tool)) {
                     self.fields(tool, &[run]);
                 } else if runs.is_empty() {
@@ -250,6 +255,19 @@ impl<'a> Comparison<'a> {
             }
             RunBy::Itself(Some(run)) => self.fields(tool, &[run]),
             RunBy::CodeBeside => self.found.agree += 1,
+            RunBy::NotShown if self.runs_by_name(tool).next().is_some() => {
+                // Code elsewhere asks for the name. A function of the object may still have made
+                // other arguments of them, so only what is the same is certain.
+                let runs: Vec<&Run> = self.runs_by_name(tool).collect();
+                let (sure, asked) = (self.found.differences.len(), self.found.held.len());
+                self.fields(tool, &runs);
+                let is_more = self.found.differences.len() > sure || self.found.held.len() > asked;
+                if is_more {
+                    self.found.differences.truncate(sure);
+                    self.found.held.truncate(asked);
+                    self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
+                }
+            }
             RunBy::NotShown => {
                 self.open(tool, MAY_HOLD_CODE.to_string(), stuck(tool, MAY_HOLD_CODE));
             }
@@ -608,6 +626,7 @@ impl<'a> Comparison<'a> {
         let mut told = BTreeSet::new();
         let mut taken = BTreeSet::new();
         let swapped = swapped(&same_name, runs);
+        let before = self.found.not_compared.len();
         for run in runs {
             for (field, read) in &run.reads {
                 let has = |d: &&&Described| d.fields.needed.contains_key(field);
@@ -658,7 +677,17 @@ impl<'a> Comparison<'a> {
                     None
                 };
                 if let Some((reason, stuck)) = reason {
-                    self.open(tool, reason, stuck);
+                    // One tool is one question, however many of its fields are in it.
+                    let mut known = self.found.not_compared[before..].iter_mut();
+                    let is_same = |one: &Option<Unsure>| {
+                        one.as_ref().is_some_and(|one| one.reason == stuck.reason)
+                    };
+                    match known.find(|one| is_same(&one.stuck)) {
+                        Some(one) => {
+                            one.reason += &format!(", and the same goes for `{field}` in {place}");
+                        }
+                        None => self.open(tool, reason, stuck),
+                    }
                     continue;
                 }
                 taken.extend(described_instead);

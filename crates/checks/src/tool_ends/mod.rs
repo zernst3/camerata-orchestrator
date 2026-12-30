@@ -45,6 +45,13 @@ mod tests;
 
 use self::form::ToolEnds;
 use crate::arch_checker::RepoView;
+use crate::model_calls::skipped;
+
+/// Whether a file is no part of the product: a test, a copy, or what was built.
+fn is_left_out(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    skipped(path) || name.contains(".vitest.")
+}
 
 pub(crate) use self::ecma::{fields_of_schema, fields_of_type};
 

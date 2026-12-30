@@ -242,6 +242,68 @@ impl<'s> Fits<'_, '_, 's> {
         false
     }
 
+    /// Whether the place is only reached for one value of the field that the code writes out:
+    /// `if args["kind"] == "ship": ..`.
+    pub(super) fn is_for_one_value(&self, tree: &Syntax<'s>, at: At, key: &str) -> bool {
+        let here = |node| At { node, ..at };
+        let is_field = |node| self.field(here(node)).as_deref() == Some(key);
+        let is_value = |node| self.program.text(here(node)).is_some();
+        let asks = |condition: NodeId| {
+            // `known and args["kind"] == "ship"`.
+            let mut open = vec![condition];
+            while let Some(node) = open.pop() {
+                match tree.kind(node) {
+                    "parenthesized_expression" => open.extend(tree.children(node)),
+                    "boolean_operator" if operator(tree, node) == "and" => {
+                        open.extend(operands(tree, node));
+                    }
+                    "comparison_operator" if operator(tree, node) == "==" => {
+                        if let [one, other] = operands(tree, node)[..] {
+                            if is_field(one) && is_value(other) || is_field(other) && is_value(one)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            false
+        };
+        let mut node = at.node;
+        for _ in 0..MAX_UP {
+            let up = tree.parent(node);
+            if up == node {
+                return false;
+            }
+            let condition = match tree.kind(up) {
+                "if_statement" | "elif_clause" if tree.field(node) == "consequence" => {
+                    tree.child(up, "condition")
+                }
+                "conditional_expression" => {
+                    let parts: Vec<NodeId> = tree.children(up).collect();
+                    parts
+                        .get(1)
+                        .copied()
+                        .filter(|_| parts.first() == Some(&node))
+                }
+                "case_clause" => {
+                    let subject = tree.child(tree.parent(tree.parent(up)), "subject");
+                    if subject.is_some_and(is_field) {
+                        return true;
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if condition.is_some_and(asks) {
+                return true;
+            }
+            node = up;
+        }
+        false
+    }
+
     /// `if not args.get("other"): raise ..`: whatever comes after it has nothing to do with the
     /// other field.
     fn refuses_another(&self, tree: &Syntax<'s>, at: At, branch: NodeId, key: &str) -> bool {

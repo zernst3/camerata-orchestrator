@@ -30,7 +30,9 @@ use crate::tool_ends::form::{
     About, Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With,
 };
 use crate::tool_ends::names::Names;
-use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_READ, TOO_DEEP};
+use crate::tool_ends::reasons::{
+    AT_TIMES, CHECKED, DAMAGED, DECORATED, GOES_ON, KEYS_READ, TOO_DEEP,
+};
 use crate::tool_ends::spoken::Spoken;
 
 /// Functions followed into one another from the code that runs a tool.
@@ -474,13 +476,33 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let is_model = refuses(program, class);
                 let (flow, tool) = (self.flow, found.start.name);
                 let goes_on = Refused { flow, tool }.goes_on(at);
+                let owner = self.flow.owner(at);
+                let fits = Fits {
+                    program,
+                    roles: self.flow.roles,
+                    function: owner,
+                    fields: BTreeSet::new(),
+                };
+                let Some(tree) = program.tree(at.file) else {
+                    return;
+                };
                 for (key, needed) in fields.needed {
                     let by = added.by(&key);
+                    let is_at_times = || {
+                        !fits.always(tree, at, &key)
+                            || !self.is_always_run(owner, &key, found, MAX_FUNCTIONS)
+                    };
+                    // `Ship(**args) if args["kind"] == "ship" else ..`
+                    let is_only_its_own = fits.is_for_one_value(tree, at, &key);
+                    let goes_on = goes_on.then_some(GOES_ON);
+                    let goes_on = goes_on.or_else(|| is_at_times().then_some(AT_TIMES));
                     let about = fields.about.get(&key).map(|about| match is_model {
                         true => about.clone(),
                         false => About::default(),
                     });
-                    if let Some(about) = about.filter(|_| is_for_it && by == Some(By::Model)) {
+                    if let Some(about) =
+                        about.filter(|_| is_for_it && by == Some(By::Model) && !is_only_its_own)
+                    {
                         let checks = Checks {
                             needed,
                             converts: true,
@@ -492,7 +514,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     if by.is_some() {
                         let need = match (needed, goes_on) {
                             (false, _) => Need::Copes,
-                            (_, true) => Need::HandedOn,
+                            (_, Some(_)) => Need::HandedOn,
                             _ => Need::Needed,
                         };
                         let need = given_by(by, need);

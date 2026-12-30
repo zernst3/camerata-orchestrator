@@ -22,7 +22,7 @@ use super::together;
 use super::written::{is_about_a_schema, is_code, near};
 use crate::client_server::syntax::in_parallel;
 use crate::client_server::Place;
-use crate::model_calls::skipped;
+use crate::tool_ends::is_left_out;
 
 /// Calls between the code about tools and a helper that renames.
 const MAX_HOPS: usize = 3;
@@ -78,7 +78,7 @@ pub(super) fn find(files: &[(String, String)], ends: &mut ToolEnds) {
     }
     let code: Vec<(&str, &str)> = files
         .iter()
-        .filter(|(path, _)| !skipped(path) && is_code(path))
+        .filter(|(path, _)| !is_left_out(path) && is_code(path))
         .map(|(path, source)| (path.as_str(), source.as_str()))
         .collect();
     let may_be: Vec<_> = code.iter().filter(|(_, s)| may_have_steps(s)).collect();
