@@ -580,7 +580,11 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     }
                     // `A: ${A:?set A}` in what starts the app hands the name on, and nothing reads
                     // it there.
-                    (_, true) if before.contains('$') && is_handed(at) && hands_on(line, word) => {
+                    (_, true)
+                        if before.contains('$')
+                            && is_handed(at)
+                            && (hands_on(line, word) || is_given_itself(before, word)) =>
+                    {
                         Does::Nothing
                     }
                     // The host of an AI tool starts this program so, and hands the name on.

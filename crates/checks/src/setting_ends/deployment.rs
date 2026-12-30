@@ -85,6 +85,12 @@ pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
                 (["services", _, "volumes"], Some(service)) if entry.starts_with('.') => {
                     service.mounts.extend(entry.split(':').next());
                 }
+                ([part, ..], _) if part.starts_with("x-") => {
+                    let pair = entry.split_once('=');
+                    if let (Some(part), Some((name, _))) = (shared.last_mut(), pair) {
+                        part.given.push((name, i));
+                    }
+                }
                 _ => {}
             }
             continue;
@@ -138,6 +144,7 @@ pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
         }
         around.push((depth, key));
     }
+    super::taken_over::fill(text, &mut services);
     services.extend(shared);
     (services, all_read)
 }

@@ -22,6 +22,10 @@ const MAYBE_MADE: &str =
 /// The same for a name that a program of the app is given.
 const UNUSED_AT_START: &str = "a file that starts the app names it, and no file we read uses it";
 
+/// The same for a name that a program gets which nothing shows to be the app.
+const LIKE_ONE_OF_THE_APP: &str = "a program that may not be the app gets it, and the code reads \
+    a name that is like it";
+
 /// The same for a name in the list of a page.
 const UNUSED_ON_PAGE: &str = "a page lists it, and no file we read uses it";
 
@@ -397,6 +401,8 @@ pub struct Comparison {
     pub maybe_made: Vec<Set>,
     /// What an example names and only a tool beside the app uses.
     pub only_beside: Vec<Set>,
+    /// What a program gets that may not be the app, like a name that the code reads.
+    pub like_one_of_the_app: Vec<Set>,
     pub not_read: Vec<NotRead>,
 }
 
@@ -445,12 +451,16 @@ impl Comparison {
         let beside = self.only_beside.iter();
         let beside = beside.filter(|s| !is_in_pair(s) && !is_similar(s));
         let beside = beside.map(|s| (ONLY_BESIDE, s.place.clone(), Vec::new()));
+        let like = self.like_one_of_the_app.iter();
+        let like = like.filter(|s| !is_in_pair(s) && !is_said(s));
+        let like = like.map(|s| (LIKE_ONE_OF_THE_APP, s.place.clone(), Vec::new()));
         pairs(
             open.chain(not_read)
                 .chain(unused)
                 .chain(written)
                 .chain(made)
-                .chain(beside),
+                .chain(beside)
+                .chain(like),
         )
     }
 }

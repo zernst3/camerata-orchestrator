@@ -22,6 +22,7 @@
 //! | [`parts`] | names that the code puts together while it runs |
 //! | [`stops`] | whether a program stops without a setting as soon as a file is loaded |
 //! | [`names`] | when two names are nearly one |
+//! | [`taken_over`] | what a service of a compose file takes over from another part |
 //!
 //! # Never a value
 //!
@@ -67,6 +68,7 @@ mod python;
 mod schema;
 mod started;
 mod stops;
+mod taken_over;
 mod tools;
 mod unread_forms;
 mod whole_ends;

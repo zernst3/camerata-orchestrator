@@ -53,6 +53,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         only_written: look.only_written(),
         maybe_made: look.maybe_made(),
         only_beside: look.only_beside(),
+        like_one_of_the_app: look.like_one_of_the_app(),
         ..Comparison::default()
     };
     for ((unit, name), reads) in &by_name {
@@ -353,14 +354,36 @@ impl<'e> Look<'e> {
     /// What a program gets that nobody can place, when the code uses a name with one other letter. In
     /// another order the words may well be a name of that program.
     fn given_and_like_used(&self) -> impl Iterator<Item = &'e Set> + '_ {
+        let given = self.given_and_unknown();
+        given.filter(|s| self.is_slip_of_used(&s.name))
+    }
+
+    fn given_and_unknown(&self) -> impl Iterator<Item = &'e Set> + '_ {
         let ends = self.ends;
         let is_known = |name: &SettingName| {
             ends.may_read.contains_key(name)
                 || ends.used.contains(name)
                 || ends.reads.iter().any(|r| r.name == *name)
         };
-        let given = ends.given.iter();
-        given.filter(move |s| !is_known(&s.name) && self.is_slip_of_used(&s.name))
+        ends.given.iter().filter(move |s| !is_known(&s.name))
+    }
+
+    /// The same for a name with a word more, less or in another place. It may be a name of that
+    /// program. When its file has the name of the app too, they are two.
+    fn like_one_of_the_app(&self) -> Vec<Set> {
+        let is_there = |file: &str, name: &SettingName| {
+            let all = self.ends.given.iter().chain(&self.ends.sets);
+            all.into_iter()
+                .any(|s| s.place.file == file && s.name == *name)
+        };
+        let is_like = |s: &&Set| {
+            let mut read = self.ends.reads.iter().map(|r| &r.name);
+            read.any(|read| {
+                let near = near(read.as_str(), s.name.as_str());
+                near.is_some_and(|n| n <= Near::Similar) && !is_there(&s.place.file, read)
+            })
+        };
+        self.given_and_unknown().filter(is_like).cloned().collect()
     }
 
     /// What an example names and the code only writes.
@@ -474,6 +497,11 @@ impl<'e> Look<'e> {
             ends_of.any(|(i, _)| {
                 SettingName::read(&name.as_str()[..i]).is_some_and(|n| read.contains(&n))
             })
+        };
+        // `DB__PASSORD` is no part of `DB` when the code reads `DB__PASSWORD`.
+        let is_part = |name: &SettingName| {
+            let is_slip = |r: &&SettingName| near(r.as_str(), name.as_str()) == Some(Near::Slip);
+            is_part(name) && !read.iter().any(is_slip)
         };
         let is_used =
             |s: &&Set| by_app.contains(&s.name) || ends.used.contains(&s.name) || is_part(&s.name);
