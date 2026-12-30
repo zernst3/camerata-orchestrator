@@ -32,6 +32,11 @@ pub(super) fn texts(program: &Clients<'_, '_>, at: At) -> Option<Vec<String>> {
     all(program, items(program, list)?, &path)
 }
 
+/// The texts of a list that stands in the code.
+pub(super) fn of_list(program: &Clients<'_, '_>, list: At) -> Option<Vec<String>> {
+    all(program, items(program, list)?, &[])
+}
+
 /// `COLUMNS.join(", ")` with a list that stands in the code.
 pub(super) fn joined(program: &Clients<'_, '_>, at: At) -> Option<String> {
     let Value::Code(call) = program.value(at) else {

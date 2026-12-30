@@ -24,7 +24,7 @@ fn a_condition_on_the_name_of_the_table() {
     ] {
         let found = compared(&[FILES], &remove(condition));
         assert_eq!(differences(&found), Vec::<String>::new(), "{condition}");
-        assert_eq!(found.not_compared.len(), 1);
+        assert_eq!(found.not_compared.len(), 0);
         // It is no sign that the files are behind the database either.
         let code = format!(
             "{} supabase.from('orders').select('title');",
@@ -73,4 +73,27 @@ fn a_field_that_no_row_ever_has() {
         differences(&compared(&[FILES], &wrong)),
         ["column orders.odd (never made)"]
     );
+}
+
+/// The condition right around the query names its tables.
+#[test]
+fn a_condition_that_names_the_tables() {
+    let ask = |condition: &str| {
+        format!(
+            "async function ask(table: string) {{
+               if ({condition}) {{ await supabase.from(table).select('title'); }}
+             }}
+             ask('shops'); ask('orders');"
+        )
+    };
+    for condition in ["table === 'shops'", "ok && ['shops'].includes(table)"] {
+        let found = compared(&[FILES], &ask(condition));
+        assert_eq!(
+            (found.differences.len(), found.not_compared.len()),
+            (0, 0),
+            "{condition}"
+        );
+        let found = compared(&[FILES], &ask(&condition.replace("shops", "orders")));
+        assert_eq!(differences(&found), ["column orders.title (never made)"]);
+    }
 }

@@ -91,7 +91,14 @@ fn has_run(module: &Module<'_>, one: NodeId, at: NodeId, made: Option<NodeId>) -
 
 /// Whether nothing in these nodes decides whether the first one runs.
 fn is_plain(module: &Module<'_>, nodes: &[NodeId]) -> bool {
+    let tree = &module.tree;
     nodes.iter().all(|node| {
+        // `{ const { note, ...rest } = row; row = rest; }`
+        let is_a_block = tree.is(*node, "statement_block")
+            && matches!(tree.kind(tree.parent(*node)), "statement_block" | "program");
+        if is_a_block {
+            return true;
+        }
         matches!(
             module.tree.kind(*node),
             "expression_statement"
@@ -169,6 +176,34 @@ fn gives(module: &Module<'_>, statement: NodeId, given: &[NodeId], deep: usize) 
             sides.all(|side| side.is_some_and(|side| gives(module, side, given, deep)))
         }
         "return_statement" | "throw_statement" => true,
+        // `try { row = { id }; } catch { return; }`
+        "try_statement" => {
+            let gives_it = |part: &str| {
+                let part = tree.child(statement, part);
+                part.is_some_and(|part| gives(module, part, given, deep))
+            };
+            let after = tree
+                .child(statement, "handler")
+                .and_then(|h| tree.child(h, "body"));
+            let caught = after.is_none_or(|body| gives(module, body, given, deep));
+            gives_it("finalizer") || (gives_it("body") && caught)
+        }
+        // Each case gives it, and one of them always runs.
+        "switch_statement" => {
+            let Some(body) = tree.child(statement, "body") else {
+                return false;
+            };
+            let has_default = tree
+                .children(body)
+                .any(|one| tree.is(one, "switch_default"));
+            let gives_it = |case: NodeId| {
+                let mut all = tree.children(case);
+                // `case "a":` alone runs on into the next one.
+                tree.children(case).count() < 2 && !tree.is(case, "switch_default")
+                    || all.any(|one| gives(module, one, given, deep))
+            };
+            has_default && tree.children(body).all(gives_it)
+        }
         _ => false,
     }
 }
@@ -210,12 +245,14 @@ pub(super) fn values(module: &Module<'_>, name: NodeId) -> Option<Values> {
     let choice = given.iter().filter_map(|one| {
         let mut at = *one;
         let mut last = None;
+        let is_choice =
+            |kind: &str| matches!(kind, "if_statement" | "switch_statement" | "try_statement");
         while tree.parent(at) != at {
             at = tree.parent(at);
             if is_function(tree.kind(at)) || tree.holds(at, name) {
                 break;
             }
-            if tree.is(at, "if_statement") && gives(module, at, &given, DEEPEST) {
+            if is_choice(tree.kind(at)) && gives(module, at, &given, DEEPEST) {
                 last = Some(at);
             }
         }
@@ -227,7 +264,11 @@ pub(super) fn values(module: &Module<'_>, name: NodeId) -> Option<Values> {
         found.since = Some(choice);
         last = tree.span(choice).0;
     }
-    found.is_each = !may_leave(module, declared, name);
+    // Each side of an `if` gives a form of its own, and the query stands behind it unconditionally.
+    let is_an_if = choice.is_some_and(|choice| tree.is(choice, "if_statement"));
+    found.is_each = is_an_if
+        && !may_leave(module, declared, name)
+        && !stands_in_a_condition(module, name, declared);
     for place in places {
         // `({ note, ...row } = row)`
         if is_in_a_pattern(module, *place) {
@@ -271,6 +312,56 @@ pub(super) fn values(module: &Module<'_>, name: NodeId) -> Option<Values> {
 /// How deep one `else if` stands in another.
 const DEEPEST: usize = 50;
 
+/// Whether other queries of the file get the same row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Shared {
+    #[default]
+    No,
+    /// `isNew ? shops.insert(row) : shops.update(row)`
+    WithTheSameTable,
+    WithAnotherTable,
+}
+
+/// Which other queries get the row that a query gets by the name at `name`.
+pub(super) fn shared(module: &Module<'_>, name: NodeId) -> Shared {
+    let tree = &module.tree;
+    // `from("shops")` of the query whose row the name is.
+    let table_of = |place: NodeId| {
+        let mut at = place;
+        for _ in 0..DEEPEST {
+            let up = tree.parent(at);
+            let is_inside = matches!(
+                tree.kind(up),
+                "array"
+                    | "object"
+                    | "spread_element"
+                    | "parenthesized_expression"
+                    | "as_expression"
+            );
+            if tree.is(up, "arguments") {
+                let function = tree.child(tree.parent(up), "function")?;
+                let method = tree.text(tree.child(function, "property")?);
+                let text = tree.text(function);
+                let from = text.find("from(").map(|at| &text[at..]);
+                let table = from.and_then(|text| text.split(')').next());
+                return matches!(method, "insert" | "update" | "upsert").then_some(table);
+            }
+            if !is_inside {
+                return None;
+            }
+            at = up;
+        }
+        None
+    };
+    let (uses, _) = module.uses_of(tree.text(name), name, MAX_USES);
+    let others: Vec<Option<&str>> = uses.into_iter().filter_map(table_of).collect();
+    match table_of(name) {
+        _ if others.is_empty() => Shared::No,
+        Some(own) if others.iter().all(|other| *other == own) => Shared::WithTheSameTable,
+        _ => Shared::WithAnotherTable,
+    }
+}
+
 /// Whether the name gets its value out of an object or a list: `({ note, ...row } = row)`.
 fn is_in_a_pattern(module: &Module<'_>, place: NodeId) -> bool {
     let tree = &module.tree;
@@ -286,6 +377,31 @@ fn is_in_a_pattern(module: &Module<'_>, place: NodeId) -> bool {
         }
         at = up;
     }
+}
+
+/// Whether a condition decides that `one` runs after `first`.
+fn stands_in_a_condition(module: &Module<'_>, one: NodeId, first: NodeId) -> bool {
+    let tree = &module.tree;
+    let mut at = one;
+    while tree.parent(at) != at && !tree.holds(tree.parent(at), first) {
+        at = tree.parent(at);
+        let kind = tree.kind(at);
+        let decides = matches!(
+            kind,
+            "if_statement"
+                | "ternary_expression"
+                | "binary_expression"
+                | "switch_statement"
+                | "catch_clause"
+                | "while_statement"
+                | "for_statement"
+                | "for_in_statement"
+        );
+        if decides || is_function(kind) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether the code may leave between two places of one block: `if (!row) return;`.

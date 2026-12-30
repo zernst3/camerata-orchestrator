@@ -95,8 +95,10 @@ impl Reader for SqlFiles {
                 .as_ref()
                 .map_or(own, |files| files.iter().collect());
             let beside = loose.iter().filter(|f| is_beside(&f.0, folder, &folders));
-            let (beside, other): (Vec<&File>, Vec<&File>) =
-                beside.copied().partition(|f| !is_of_another_kind(f, &own));
+            let kinds: BTreeSet<_> = own.iter().flat_map(|f| dialect::shown(&f.1)).collect();
+            let (beside, other): (Vec<&File>, Vec<&File>) = beside
+                .copied()
+                .partition(|f| !is_of_another_kind(f, &kinds));
             let mut made = schema(folder.clone(), own, &scripts, &beside);
             for file in other {
                 made.not_read.push(NotRead {
@@ -144,21 +146,15 @@ fn without_a_table(folders: &[String], sql: &[&File]) -> BTreeSet<String> {
 
 /// Whether a file beside the migrations is written for another kind of database, as an old dump.
 /// Its tables have the columns of that one.
-fn is_of_another_kind(file: &File, own: &[&File]) -> bool {
-    let shown = |text: &str| {
-        let mut kinds = dialect::shown(text);
-        if kinds.is_empty() && other_dialects::is_other(text) {
-            kinds.insert(dialect::Dialect::MySql);
-        }
-        kinds
-    };
-    let kinds = shown(&file.1);
-    if kinds.is_empty() {
+fn is_of_another_kind(file: &File, own: &BTreeSet<dialect::Dialect>) -> bool {
+    if own.is_empty() {
         return false;
     }
-    let all = own.iter().map(|f| dialect::shown(&f.1));
-    let all: BTreeSet<_> = all.flatten().collect();
-    !all.is_empty() && all.is_disjoint(&kinds)
+    let mut kinds = dialect::shown(&file.1);
+    if kinds.is_empty() && other_dialects::is_other(&file.1) {
+        kinds.insert(dialect::Dialect::MySql);
+    }
+    !kinds.is_empty() && own.is_disjoint(&kinds)
 }
 
 /// The names behind `create table`.

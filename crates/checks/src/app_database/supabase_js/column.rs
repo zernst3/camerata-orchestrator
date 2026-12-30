@@ -4,14 +4,15 @@
 use std::collections::BTreeSet;
 
 use super::callers::Callers;
+use super::changes;
 use super::client::text;
 use super::clients::Clients;
 use super::listed;
 use super::typed;
 use crate::client_server::limits::MAX_USES;
-use crate::client_server::syntax::module::{is_function, Param};
+use crate::client_server::syntax::module::{is_function, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, FileId, Program, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{plain, Piece, Reader};
 
 /// How often a function that hands its own parameter on is asked for its callers.
@@ -175,6 +176,115 @@ pub(super) fn is_looked_at(program: &Clients<'_, '_>, at: At) -> bool {
         inside = up;
     }
     false
+}
+
+/// The texts that the conditions around `at` leave for the name there:
+/// `if (table === "shops" || table === "orders")`.
+pub(super) fn limited_to(program: &Clients<'_, '_>, at: At) -> Option<BTreeSet<String>> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let node = module.bare(at.node);
+    if !tree.is(node, "identifier") || changes::is_given_anew(module, node) {
+        return None;
+    }
+    let mut found: Option<BTreeSet<String>> = None;
+    let mut inside = node;
+    while tree.parent(inside) != inside {
+        let up = tree.parent(inside);
+        let kind = tree.kind(up);
+        if is_function(kind) {
+            break;
+        }
+        let condition = match (kind, tree.field(inside)) {
+            ("if_statement" | "ternary_expression", "consequence") => tree.child(up, "condition"),
+            ("binary_expression", "right")
+                if tree.child(up, "operator").map(|o| tree.text(o)) == Some("&&") =>
+            {
+                tree.child(up, "left")
+            }
+            _ => None,
+        };
+        for one in condition
+            .into_iter()
+            .flat_map(|c| parts_of(module, c, "&&"))
+        {
+            let texts = parts_of(module, one, "||")
+                .into_iter()
+                .map(|one| allowed(program, at, one));
+            let Some(texts) = texts.collect::<Option<Vec<_>>>() else {
+                continue;
+            };
+            let texts: BTreeSet<String> = texts.into_iter().flatten().collect();
+            found = Some(match found {
+                Some(known) => known.intersection(&texts).cloned().collect(),
+                None => texts,
+            });
+        }
+        inside = up;
+    }
+    found.filter(|found| !found.is_empty())
+}
+
+/// `a` and `b` of `a && b`.
+fn parts_of(module: &Module<'_>, condition: NodeId, operator: &str) -> Vec<NodeId> {
+    let tree = &module.tree;
+    let mut found = Vec::new();
+    let mut left = vec![condition];
+    while let Some(node) = left.pop() {
+        let node = module.bare(node);
+        let is_both = tree.is(node, "binary_expression")
+            && tree.child(node, "operator").map(|o| tree.text(o)) == Some(operator);
+        match is_both {
+            true => left.extend(
+                ["left", "right"]
+                    .iter()
+                    .filter_map(|side| tree.child(node, side)),
+            ),
+            false => found.push(node),
+        }
+    }
+    found
+}
+
+/// The texts for which `table === "shops"` or `["shops"].includes(table)` holds.
+fn allowed(program: &Clients<'_, '_>, name: At, one: NodeId) -> Option<BTreeSet<String>> {
+    let module = program.module(name.file)?;
+    let tree = &module.tree;
+    let is_it = |node: NodeId| {
+        let node = module.bare(node);
+        tree.is(node, "identifier")
+            && tree.text(node) == tree.text(module.bare(name.node))
+            && module.key_of(tree.text(node), node) == module.key_of(tree.text(node), name.node)
+    };
+    let text_of = |node: NodeId| {
+        let node = module.bare(node);
+        tree.is(node, "string")
+            .then(|| plain_key(tree.text(node)).to_string())
+    };
+    if tree.is(one, "binary_expression") {
+        let operator = tree.text(tree.child(one, "operator")?);
+        let (left, right) = (tree.child(one, "left")?, tree.child(one, "right")?);
+        let text = match (is_it(left), is_it(right)) {
+            (true, false) => text_of(right)?,
+            (false, true) => text_of(left)?,
+            _ => return None,
+        };
+        return matches!(operator, "===" | "==").then(|| BTreeSet::from([text]));
+    }
+    let function = tree.child(one, "function")?;
+    let is_includes = tree.text(tree.child(function, "property")?) == "includes";
+    let [given] = module.arguments(one)[..] else {
+        return None;
+    };
+    let node = tree
+        .child(function, "object")
+        .filter(|_| is_includes && is_it(given))?;
+    let node = module.bare(node);
+    if tree.is(node, "array") {
+        return tree.children(node).map(text_of).collect();
+    }
+    let list = listed::of_list(program, At { node, ..name })?;
+    Some(list.into_iter().collect())
 }
 
 /// Whether a type or a map says which texts the expression at `at` may be. The code around it may

@@ -36,6 +36,10 @@ pub(super) struct Names {
     is_none: bool,
     /// Whether this is a part of a row: `...more`.
     is_a_part: bool,
+    /// Whether the query gets it by a name, so that what chose its form may choose the query too.
+    by_name: bool,
+    /// The other queries that get the same row.
+    shared: changes::Shared,
     /// The functions of the app that made a part of it, each with its call.
     made_by: Vec<(At, At)>,
     /// How many functions with several rows stand around it.
@@ -104,6 +108,8 @@ impl Names {
         Names {
             all: true,
             is_a_part: self.is_a_part,
+            by_name: self.by_name,
+            shared: self.shared,
             made_by: self.made_by.clone(),
             deep: self.deep,
             types: self.types,
@@ -211,6 +217,7 @@ impl Names {
             self.all = false;
             return;
         }
+        self.by_name = true;
         self.choose(program, rows, OF_A_FUNCTION);
         self.deep -= 1;
     }
@@ -229,6 +236,11 @@ impl Names {
 
     /// One of these forms.
     fn take_one(&mut self, mut forms: Vec<Names>, choice: Choice) {
+        // `if (isNew) insert(row); else update(row)`: each query gets the form that is made for it.
+        let choice = Choice {
+            is_shown: choice.is_shown && self.shared != changes::Shared::WithAnotherTable,
+            lacks: choice.lacks && self.shared == changes::Shared::No,
+        };
         let mut one = self.form();
         let is_none = |form: &Names| form.is_none && form.names.is_empty() && form.all;
         one.is_none = forms.iter().all(is_none);
@@ -303,9 +315,17 @@ impl Names {
                 self.own(name);
                 continue;
             }
-            self.sometimes.remove(&name);
             self.lost.remove(&name);
-            self.names.insert(name);
+            let is_new = self.names.insert(name.clone());
+            match self.shared {
+                changes::Shared::WithAnotherTable if is_new => {
+                    self.sometimes.insert(name);
+                }
+                changes::Shared::WithAnotherTable => {}
+                _ => {
+                    self.sometimes.remove(&name);
+                }
+            }
         }
     }
 }
@@ -359,7 +379,8 @@ fn read(program: &Clients<'_, '_>, at: At, found: &mut Names, open: &mut Vec<At>
         }
         "ternary_expression" | "binary_expression" => {
             found.varies = true;
-            let (forms, choice) = forms_of(module, node)?;
+            let (forms, mut choice) = forms_of(module, node)?;
+            choice.lacks &= !found.by_name;
             let forms: Vec<At> = forms.into_iter().map(here).collect();
             if let ([only], false) = (forms.as_slice(), found.is_a_part) {
                 open.push(*only);
@@ -439,6 +460,8 @@ fn read(program: &Clients<'_, '_>, at: At, found: &mut Names, open: &mut Vec<At>
             let until = later.map(|at| at.node).filter(|_| values.is_none());
             let later = changes::of_name(module, node, values.as_ref(), until)?;
             let place = found.later.unwrap_or(here(node));
+            found.by_name = true;
+            found.shared = found.shared.max(changes::shared(module, node));
             found.later = Some(place);
             let mut own = found.form();
             let mut inside = Vec::new();

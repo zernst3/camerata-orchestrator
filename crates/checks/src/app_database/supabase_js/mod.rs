@@ -399,8 +399,30 @@ impl<'s> Asking<'_, 's> {
                 None
             }
         };
-        let is_one = names.len() == 1;
         let first_at = self.here(*first);
+        let mut names = names;
+        if let Some(only) = column::limited_to(self.traced, first_at).filter(|_| method == "from") {
+            // `if (table === "shops") await db.from(table)`
+            let is_open = names.iter().any(|name| name.get().is_none());
+            let schema = client.schema.as_deref();
+            match (is_open, schema) {
+                (true, Some(schema)) => {
+                    let all = only
+                        .into_iter()
+                        .map(|name| Shown::Shown(Name::new(schema, name)));
+                    names = all.collect();
+                }
+                _ => {
+                    let is_kept = |name: &Shown<Name>| {
+                        name.get().is_none_or(|name| only.contains(&name.name))
+                    };
+                    if names.iter().any(is_kept) {
+                        names.retain(is_kept);
+                    }
+                }
+            }
+        }
+        let is_one = names.len() == 1;
         let is_chosen = !is_one
             && (column::is_chosen(self.traced, first_at)
                 || column::is_looked_at(self.traced, first_at));

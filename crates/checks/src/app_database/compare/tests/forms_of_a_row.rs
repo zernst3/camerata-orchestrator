@@ -24,10 +24,6 @@ fn one_form_leaves_out_what_the_table_needs() {
             "row",
         ),
         (
-            "let row = { note }; if (x) { row = { kind, note }; }",
-            "row",
-        ),
-        (
             "const rows = []; rows.push({ kind }); if (x) rows.push({ note });",
             "rows",
         ),
@@ -52,6 +48,18 @@ fn a_name_that_only_a_condition_gives() {
         ),
         (
             "let row = { note }; if (x) row = { kind }; if (!x) return;",
+            "row",
+        ),
+        (
+            "let row = { note }; if (x) { row = { kind, note }; }",
+            "row",
+        ),
+        (
+            "let row = { note }; if (!row.kind) row = { ...row, kind };",
+            "row",
+        ),
+        (
+            "let row = { note }; for (const a of b) { const next = { ...row, kind }; row = next; }",
             "row",
         ),
     ] {
@@ -142,4 +150,50 @@ fn many_forms_come_to_an_end() {
     let many = "x ? { kind } : ".repeat(3_000);
     let (found, _) = asked("", &format!("{many} {{ kind }}"));
     assert_eq!(found, Vec::<String>::new());
+}
+
+/// `if (isNew) insert(row); else update(row)`: what chose the form chooses the query too.
+#[test]
+fn a_row_that_an_insert_and_an_update_share() {
+    let made = "const row = isNew ? { kind, note } : { note };";
+    let both = "let row; if (isNew) row = { kind, note }; else row = { note };";
+    let (insert, update) = (
+        "supabase.from('things').insert(row)",
+        "supabase.from('things').update(row).eq('id', 1)",
+    );
+    let sides = |made: &str| {
+        [
+            format!("{made} if (isNew) await {insert}; else await {update};"),
+            format!("{made} isNew ? await {insert} : await {update};"),
+            format!("{made} if (!isNew) {{ await {update}; return; }} await {insert};"),
+        ]
+    };
+    for code in sides(made).into_iter().chain(sides(both)) {
+        let found = compared(&[FILES], &code);
+        assert_eq!(differences(&found), Vec::<String>::new(), "{code}");
+        assert_eq!(found.not_compared.len(), 1, "{code}");
+        // A wrong name is wrong in both of them.
+        let wrong = code.replacen("{ kind, note }", "{ kind, nope }", 1);
+        let found = compared(&[FILES], &wrong);
+        assert!(!found.differences.is_empty(), "{wrong}");
+    }
+    // Two tables: each form is for one of them, and nothing shows which.
+    let shops = "create table shops (id int, title text);";
+    let code = "const row = isUser ? { title } : { kind, note };
+        if (isUser) supabase.from('shops').insert(row); else supabase.from('things').insert(row);";
+    let found = compared(&[FILES, shops], code);
+    assert_eq!(differences(&found), Vec::<String>::new());
+    assert!(!found.not_compared.is_empty());
+}
+
+/// The value before it never gets to the query.
+#[test]
+fn a_value_that_every_way_replaces() {
+    for before in [
+        "let row = { nope }; switch (x) { case 'a': row = { kind }; break; default: row = { kind, note }; }",
+        "let row = { nope }; try { row = { kind }; } catch { return; }",
+        "let row = { kind, nope }; { const { nope, ...rest } = row; row = rest; }",
+    ] {
+        assert_eq!(asked(before, "row"), (vec![], 0), "{before}");
+    }
 }

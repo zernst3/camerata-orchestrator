@@ -57,7 +57,7 @@ fn the_renamed_column_of_the_shop_is_the_one_difference() {
     assert!(at.place.path.ends_with("_profile_display_name.sql"));
     assert_eq!(
         (found.queries, found.compared, found.not_compared.len()),
-        (71, 67, 4)
+        (71, 70, 1)
     );
     assert!(found.described);
 }
@@ -68,7 +68,7 @@ fn the_twin_is_silent() {
     assert_eq!(found.differences, []);
     assert_eq!(
         (found.queries, found.compared, found.not_compared.len()),
-        (70, 67, 3)
+        (70, 70, 0)
     );
     // The sales report sends SQL through a pool of its own, and that is read too.
     let not_read = repo.queries_not_read.iter();

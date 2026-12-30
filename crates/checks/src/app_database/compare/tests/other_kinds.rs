@@ -71,3 +71,24 @@ CREATE TABLE `n` (`id` integer PRIMARY KEY AUTOINCREMENT);";
     let found = compared_with(&[], code, &store);
     assert_eq!(differences(&found), ["left out tags.key (needed)"]);
 }
+
+/// What the migrations are written for is worked out once, and not for each file beside them.
+#[test]
+fn many_files_beside_many_migrations() {
+    let made: Vec<String> = (0..300)
+        .map(|n| {
+            format!(
+                "create table t{n} (id uuid default gen_random_uuid());\n{}",
+                "-- a\n".repeat(400)
+            )
+        })
+        .collect();
+    let made: Vec<&str> = made.iter().map(String::as_str).collect();
+    let names: Vec<String> = (0..400).map(|n| format!("docs/{n}.sql")).collect();
+    let old = "CREATE TABLE `a` (`id` int AUTO_INCREMENT);";
+    let beside: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), old)).collect();
+    let begin = std::time::Instant::now();
+    let found = compared_with(&made, "supabase.from('t1').select('id');", &beside);
+    assert_eq!(found.compared, 1);
+    assert!(begin.elapsed().as_secs() < 20, "{:?}", begin.elapsed());
+}
