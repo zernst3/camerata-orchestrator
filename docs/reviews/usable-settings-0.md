@@ -110,3 +110,33 @@ On three further apps, with 11 other faults: 5 certain (3 before), 5 can't tell,
 14. **A setting that is renamed in the code**, with the example still on the old name, is passed over when the old name also stands in the code as a field or a constant. This hides 3 of the 9.
 
 Schedules are as they were: cron files are not read, and no line says so.
+
+### A fourth look, `47a894028`
+
+Still no verdict.
+
+| | Start | `3520d7bd3` | `47a894028` |
+|---|---|---|---|
+| Reported for certain, of 24 | 0 | 6 | 7 |
+| Can't tell, or left to a person | 11 | 9 | 13 |
+| Passed over without a word | 13 | 9 | 4 |
+| False reports | 0 | 0 | 0 |
+| Can't tell on the 5 unchanged apps, as the program counts | 34 | 9 | 9 |
+
+On the three further apps, with 11 other faults: 7 certain (5 before), 3 can't tell, 1 passed over, no false report. The time is as before.
+
+**The best state so far: no false report anywhere.** Point 1 holds on everything that was tried. Both false reports from the earlier looks (`createEnv` with a value from another name, and two underscores of a .NET service) are gone. 29 new correct cases were written for what is new, and all stay quiet: cron files of another project on the same server, a script that a Dockerfile copies under another name, a script that is written in the Dockerfile, a compiled file, seconds in a cron line, jobs of Kubernetes, Render and Railway, a base path together with rewrites or a second program, schemas that get their value from another name, and large files that do hold a setting. The four new controls with a mistake are found.
+
+**Repaired:** 4 (a large file of data), 10 for an app without a home page, cron files, and most of 12.
+
+**What still holds it back is point 2.** 7 of 24 and 7 of 11 are certain, and at least 8 of 10 are needed. The causes, by how many faults they hold:
+
+15. **An address in a schedule, on a real app (3 faults).** Both causes were tried on small apps.
+    - **The home page counts as a match.** For "wrong under every base path" the check tries every cut of the address, also the one where the whole address is the base path. What is left then is `/`, and nearly every app has a page there that takes GET. So no GET address can ever be certain once the app has a home page. The small app of the test has none. A cut that leaves nothing should not count.
+    - **With POST the same cut gives a certain report with a wrong explanation:** "the route doesn't take the method of the schedule", and it points to the home page. The address is wrong, but the home page isn't the reason. The right answer is "no route has the address", with the nearest route.
+    - **A rewrite whose address comes from a setting** keeps the address open too. That is right for a missing route, but the line then says "the code doesn't show what every address starts with", which isn't the reason.
+16. **Renamed in the code, with the example still on the old name (3 faults, and 1 in the further apps, all passed over).** Cause 14 from above. The old name still stands in the code as a constant or as text elsewhere, or is gone from a settings class. An example name that no code *reads* deserves a line, also when the word stands somewhere else.
+17. **"The code or another file may set it" (2 faults).** One is a letter that is wrong in the example of a settings class, the other a similar name in Django settings. What may set it isn't named, so nobody can check it.
+18. **A name in a file that starts the app, with another word (5 faults)** gets "names it, and no file we read uses it" and stays "can't tell". When the code reads exactly one similar name that nothing sets, both together are as good a proof as the example file, where the same case is certain.
+19. **The first word is the name of the app itself (1 fault, passed over).** The rest of cause 12: the setting is read by a helper of the app with `required=True`, and the compose file has a shorter name. The word is the name of the project and of a package of its family. No line.
+20. **A README with one or two names** (cause 13) still gets no line for another word on the small app.

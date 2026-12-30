@@ -104,3 +104,29 @@ The cause: four names in common are taken as proof that the two places belong to
 **New: a real report that is lost without a word.** Two listeners for events that a component never sends were reported in a published package at the marked head, and both were real. They are gone, and no line speaks of them. The cause: a value `onClose` **in any file of the repository** counts as if the component took it. It should only count in the component itself, or in what is spread into it.
 
 **Tried and quiet** (correct code behind the app's own functions): a name asked for by its start, by a pattern, split into two parts, written in small letters, taken from a table or from the methods of a class, loaded as a file of that name, in a `default`, sent from Python, from a button in the page or from a configuration file.
+
+## A second look ahead, `598e232c4`
+
+Still no review and no verdict.
+
+| | Marked head | `ce0bbef11` | `598e232c4` |
+|---|---|---|---|
+| Reported for certain, of 27 | 10 | 11 | 11 |
+| False reports on the six real apps and their look-alikes | 0 | 0 | 0 |
+| Certain on the three further apps, of 13 | 5 | 5 | 5 |
+
+One planted fault is new among the certain ones (a call that leaves a value out, so that the callback stands in the wrong place) and one is lost, see below. The time is as before.
+
+**Much better on fields.** On the small apps for lost faults, nearly everything that was silent or had an untrue reason is certain now: handlers behind functions, schemas, the fields of an answer, pydantic models, dataclasses, tasks in a chain. On one unchanged real app the check finds three real mistakes that nobody planted: a message sent without the callback that the server always calls. Of 41 new correct cases for these parts, 37 stay quiet.
+
+**Correct code that is reported for certain:**
+
+1. **A promise around `emit`. This is the most important one, because many apps are written this way.** `const ask = (name, data) => new Promise((resolve) => socket.emit(name, data, resolve))`, then `ask("join", id)`. The report: "value 2 (`cb`) is a text, and the server takes a function". `resolve` is the first value of the inner function, and the check fills in the first value of the call of the *outer* function. When `data` comes first, it says "is an object". It isn't new, the marked head has it too. With a fixed name in place of `name`, or with `(res) => resolve(res)`, it is quiet.
+2. **An object with the same key as a kept connection.** `people.get(id).socket` holds a web socket, and `printers.get(id).socket` in the same file holds something else that also has `send`. What goes to the printer is "sent, and nothing receives it". Two tables are two things: the name of the table has to count, not only the key.
+3. **Settings of a pydantic model that stand elsewhere.** `model_config = CAMEL`, with `CAMEL = ConfigDict(alias_generator=to_camel, ...)` in another file. Only the text of the line is searched for `alias`. When the value isn't written out there, the fields are not known.
+4. **`computed_field` imported under another name.** Rare, and the same cause: the text is searched, not the import.
+5. Still open from above: the four apps with a menu or reducer that shares four names with messages to somebody else's server, and the object of the app around the connection.
+
+**Lost: two real reports and a planted fault, in one app.** In the app that hides its connection behind its own functions, the connection itself is read now, which is better. But three certain reports became "a name that is put together at run time could fit". The reason isn't true: the browser keeps a message that it can't send yet (`waiting = json`) and sends it later (`socket.send(waiting)`). That is the same text as in the line below it, and all its names are known. With this one line taken out, both real reports come back. Queues like this stand in most apps that connect again after a break, so it is worth following a variable that is only ever set to a message that is already known.
+
+**Without a line that helps:** an answer with one value (`cb(room)`), read as `(err, room) => ...`. The second value is given by nobody. The page only gets "not read: hands on whole".
