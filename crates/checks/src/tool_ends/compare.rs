@@ -14,6 +14,7 @@ use super::reasons::{
     NAME_LOOKED_UP, NOTHING_SEEN, NO_ANSWER, RENAMED, REQUIRED_SET, SET_AT_TIMES, TOOLS_NOT_SHOWN,
     TWO_DESCRIPTIONS,
 };
+use super::renames::rules::{Renaming, Rule};
 use super::services::Services;
 use super::written::{may_rename, read_by, runs};
 use crate::client_server::Place;
@@ -304,13 +305,27 @@ impl<'a> Comparison<'a> {
         places.find(|at| self.services.may_serve(&at.file, &tool.place.file))
     }
 
-    /// The first of `steps` that `tool` may go through.
-    fn step(&self, tool: &Described, steps: &[Place], reason: &str) -> Option<Unsure> {
-        let place = steps
-            .iter()
-            .find(|at| self.services.may_serve(&at.file, &tool.place.file))?;
+    /// Those of `steps` that `tool` may go through.
+    fn steps(&self, tool: &Described, steps: &'a [Renaming]) -> Vec<&'a Renaming> {
+        let may_go = |step: &&Renaming| {
+            let file = &step.place.file;
+            self.services.may_serve(file, &tool.place.file)
+        };
+        steps.iter().filter(may_go).collect()
+    }
+
+    /// The first of them that `fits`.
+    fn step(
+        &self,
+        tool: &Described,
+        steps: &'a [Renaming],
+        reason: &str,
+        fits: impl Fn(&Rule) -> bool,
+    ) -> Option<Unsure> {
+        let mut steps = self.steps(tool, steps).into_iter();
+        let step = steps.find(|step| fits(&step.rule))?;
         Some(Unsure {
-            place: place.clone(),
+            place: step.place.clone(),
             reason: reason.to_string(),
         })
     }
@@ -401,9 +416,12 @@ impl<'a> Comparison<'a> {
         }
         // Another name is looked up for each tool, and a list has this one beside one that is run.
         let is_renamed = tool.changed.as_ref().is_some_and(|change| change.renames);
-        let looked_up = self.step(tool, &self.ends.names_looked_up, NAME_LOOKED_UP);
-        let is_in_a_list = || leftovers().any(|name| self.ends.stand_together(&tool.name, name));
-        if let Some(step) = looked_up.filter(|_| is_renamed && is_in_a_list()) {
+        let looked_up = self.step(tool, &self.ends.names_looked_up, NAME_LOOKED_UP, |rule| {
+            leftovers().any(|name| {
+                self.ends.stand_together(&tool.name, name) || rule.may_make(&tool.name, name)
+            })
+        });
+        if let Some(step) = looked_up.filter(|_| is_renamed) {
             self.open(tool, said(&step), step);
             return;
         }
@@ -538,17 +556,25 @@ impl<'a> Comparison<'a> {
         // writes both names, or the name of the tool.
         let is_alone = same_name.iter().any(|d| d.changed_alone);
         let of_tools = self.ends.described.len();
-        let renamed = change.and_then(|_| self.step(tool, &self.ends.renamed, RENAMED));
-        let keeps_names = renamed.is_some() && self.keeps_names(tool);
         let ends = self.ends;
+        let steps = match change {
+            Some(_) => self.steps(tool, &ends.renamed),
+            None => Vec::new(),
+        };
+        let renamed = change.and_then(|_| self.step(tool, &ends.renamed, RENAMED, |_| true));
+        let keeps_names = renamed.is_some() && self.keeps_names(tool);
         let is_renamed = |field: &str| {
             let mut unread = tool.fields.needed.keys().filter(|name| {
                 let mut runs = runs.iter();
                 !runs.any(|run| run.reads.contains_key(*name))
             });
-            // A rule changes every name. A list has both, and may leave the others.
-            renamed.is_some()
-                && (!keeps_names || unread.any(|name| ends.stand_together(name, field)))
+            // A rule for every name does not leave another one as it is. A list has both, and a
+            // rule that is not understood may leave some.
+            let may_be = |name: &String| {
+                ends.stand_together(name, field)
+                    || steps.iter().any(|step| step.rule.may_make(name, field))
+            };
+            renamed.is_some() && (!keeps_names || unread.any(may_be))
         };
         let may_be_added = |field: &str, instead: Option<&str>| {
             if is_renamed(field) {

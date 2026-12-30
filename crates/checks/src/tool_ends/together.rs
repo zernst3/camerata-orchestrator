@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::form::ToolEnds;
+use super::renames::rules::DATA;
 use super::written::{in_question, is_code, known_places, places_of, Lines};
 use crate::client_server::syntax::in_parallel;
 use crate::client_server::Place;
@@ -24,8 +25,7 @@ pub(super) type Together = BTreeMap<(String, String), Place>;
 pub(super) fn find(files: &[(String, String)], steps: &[&str], ends: &ToolEnds) -> Together {
     let names = in_question(ends);
     let is_read = |path: &str| {
-        let is_data = [".json", ".yaml", ".yml", ".toml"];
-        !skipped(path) && (is_code(path) || is_data.iter().any(|end| path.ends_with(end)))
+        !skipped(path) && (is_code(path) || DATA.iter().any(|end| path.ends_with(end)))
     };
     let read: Vec<_> = files.iter().filter(|(path, _)| is_read(path)).collect();
     let read = known_to(steps, &read);
@@ -44,8 +44,15 @@ pub(super) fn find(files: &[(String, String)], steps: &[&str], ends: &ToolEnds) 
                 let mut known = known_places(ends, path, name).into_iter();
                 known.any(|place| (place.line..=place.end_line).contains(&line))
             };
+            // `port,harbour` in a file of such lines.
+            let is_row = || {
+                let is_table = [".csv", ".tsv", ".txt"]
+                    .iter()
+                    .any(|end| path.ends_with(end));
+                is_table && !source[end..second].contains('\n')
+            };
             let is_entry = is_entry(source, (first, one), (second, other), is_code(path));
-            if is_near && is_entry && !is_known(one) && !is_known(other) {
+            if is_near && (is_entry || is_row()) && !is_known(one) && !is_known(other) {
                 let place = Place {
                     file: path.clone(),
                     line,
@@ -76,7 +83,7 @@ pub(super) fn find(files: &[(String, String)], steps: &[&str], ends: &ToolEnds) 
             };
             if steps.iter().any(is_said) {
                 let place = ends.renamed.first().or(ends.names_looked_up.first());
-                let place = place.cloned().unwrap_or_else(|| Place::top(""));
+                let place = place.map_or_else(|| Place::top(""), |step| step.place.clone());
                 together.insert((one.clone(), other.clone()), place);
             }
         }

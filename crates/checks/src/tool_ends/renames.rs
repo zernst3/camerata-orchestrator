@@ -12,8 +12,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+pub(super) mod rules;
 mod steps;
 
+use self::rules::{Files, Renaming, Rule};
 use self::steps::{may_have_steps, steps};
 use super::form::ToolEnds;
 use super::together;
@@ -34,6 +36,8 @@ struct Step {
     from: String,
     /// It gives the tool itself another name.
     of_name: bool,
+    /// What it does to a name.
+    rule: Rule,
     /// The function it stands in.
     function: Option<String>,
 }
@@ -99,11 +103,16 @@ pub(super) fn find(files: &[(String, String)], ends: &mut ToolEnds) {
         .collect();
     all.sort_by(|a, b| a.place.cmp(&b.place));
     let (names, fields): (Vec<Step>, Vec<Step>) = all.into_iter().partition(|step| step.of_name);
-    ends.renamed = fields.into_iter().map(|step| step.place).collect();
-    ends.names_looked_up = names.into_iter().map(|step| step.place).collect();
+    let shown = Files::new(files);
+    let renaming = |step: Step| Renaming {
+        rule: step.rule.looked_for(&step.place.file, &shown),
+        place: step.place,
+    };
+    ends.renamed = fields.into_iter().map(renaming).collect();
+    ends.names_looked_up = names.into_iter().map(renaming).collect();
     if !(ends.renamed.is_empty() && ends.names_looked_up.is_empty()) {
         let at = ends.renamed.iter().chain(&ends.names_looked_up);
-        let at: BTreeSet<&str> = at.map(|place| place.file.as_str()).collect();
+        let at: BTreeSet<&str> = at.map(|step| step.place.file.as_str()).collect();
         let at: Vec<&str> = code
             .iter()
             .filter(|(path, _)| at.contains(path))

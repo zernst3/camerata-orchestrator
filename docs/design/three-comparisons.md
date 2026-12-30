@@ -461,6 +461,8 @@ An app of 100,000 lines takes about one second more than before round 1. The lar
 - **A field the code sets before the check** (`Schema.parse({ ...args, user: session.user })`) was reported as missing in the description although the app is right. None of the practice apps has it. It is no report now, in both languages.
 - **Time of the stored data.** Which state of a page holds which key was read anew for every use. It is read once for each file now. On a made-up page with 1,500 keys: 27 seconds before, 4 now. The answers on the 17 practice apps are the same to the letter.
 
+- **Steps that rename some fields.** That another field keeps its name counted as proof that no step renames. For a list or a function it is none. Now each step says what it does to a name: puts something in front, swaps one part for another, goes by a list, or is not understood. The list is looked for: written out in the code, given back by a function, or in a data file that is there (`.csv`, `.tsv` and `.txt` too). A list that is shown and does not have the name leaves the report certain. One that is not shown, and a function that is not read, leave the tool "can't tell". The same for the names of tools. No result on the practice apps changed.
+
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)
 
 The first review planted six faults in stored data and none was reported: four were a note among many, two were passed over without a word (`usable-ai-tools-0.md`, causes 6 and 7). So the count became a comparison of cookies, `localStorage` and `sessionStorage`. The switch keeps its name and stays off.

@@ -2,10 +2,13 @@
 
 use tree_sitter::Node;
 
+use super::rules::Rule;
 use super::Step;
 use crate::client_server::Place;
 use crate::extract::{ecma_walk, python};
 
+/// Names followed for how a new name is made.
+const MAX_NAMES: usize = 6;
 /// Functions of packages and apps that rename every key.
 const RENAMERS: &[&str] = &["mapKeys", "renameKeys", "rename_keys"];
 
@@ -35,13 +38,14 @@ pub(super) fn steps(path: &str, source: &str) -> Vec<Step> {
     let mut open = vec![(0, tree.root_node())];
     while let Some((depth, node)) = open.pop() {
         around.truncate(depth);
-        let of_name = reader.looks_up_a_name(node);
-        let from = if of_name {
-            Some(reader.text(node))
+        let list = reader.looks_up_a_name(node);
+        let of_name = list.is_some();
+        let step = if let Some(list) = list {
+            Some((reader.text(node), Rule::By(list.to_string())))
         } else {
             reader.renames((node, &around))
         };
-        if let Some(from) = from {
+        if let Some((from, rule)) = step {
             let line = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
             found.push(Step {
                 place: Place {
@@ -52,6 +56,7 @@ pub(super) fn steps(path: &str, source: &str) -> Vec<Step> {
                 at: node.start_byte(),
                 from: from.to_string(),
                 of_name,
+                rule,
                 function: reader.function_of(&around).map(str::to_string),
             });
         }
@@ -85,7 +90,7 @@ impl<'s> Reader<'s> {
     }
 
     /// Whether a value is put under a key that is not the one it had, and what it is taken from.
-    fn renames(&self, at: At<'_, '_>) -> Option<&'s str> {
+    fn renames(&self, at: At<'_, '_>) -> Option<(&'s str, Rule)> {
         let (node, around) = at;
         match node.kind() {
             // `props[new] = props.pop(old)`
@@ -138,7 +143,7 @@ impl<'s> Reader<'s> {
                 let given = given.map(|given| self.text(given)).unwrap_or_default();
                 RENAMERS
                     .contains(&callee.rsplit('.').next().unwrap_or(callee))
-                    .then_some(given)
+                    .then_some((given, Rule::Hidden))
             }
             _ => None,
         }
@@ -149,7 +154,7 @@ impl<'s> Reader<'s> {
         at: At<'_, '_>,
         key: Option<Node<'_>>,
         value: Option<Node<'_>>,
-    ) -> Option<&'s str> {
+    ) -> Option<(&'s str, Rule)> {
         let (key, value) = (key?, value?);
         if self.is_written_out(key) {
             return None;
@@ -185,8 +190,9 @@ impl<'s> Reader<'s> {
                 _ => (None, None),
             };
             let old = old.filter(|old| popped.is_some() || !self.is_written_out(*old));
-            if old.is_some_and(|old| self.plain(old) != new) {
-                return from.map(|from| self.text(from));
+            if let Some(old) = old.filter(|old| self.plain(*old) != new) {
+                let from = self.text(from?);
+                return Some((from, self.rule(at, key, &self.plain(old), from)));
             }
             if part.kind() == "identifier" {
                 let name = self.text(part);
@@ -194,13 +200,141 @@ impl<'s> Reader<'s> {
                 // `by_name[value["name"]] = value` finds things by a name of their own.
                 let of_entry = of_entry.filter(|entry| entry.key != new);
                 if let Some(entry) = of_entry.filter(|_| !self.mentions(key, name)) {
-                    return Some(entry.of);
+                    return Some((entry.of, self.rule(at, key, entry.key, entry.of)));
                 }
             }
             let mut cursor = part.walk();
             parts.extend(part.named_children(&mut cursor));
         }
         None
+    }
+
+    /// How the new name `key` comes from the `old` one. `from`: the object with the values.
+    fn rule(&self, at: At<'_, '_>, key: Node<'_>, old: &str, from: &str) -> Rule {
+        let mut key = key;
+        for _ in 0..MAX_NAMES {
+            let is_old = |node: Node<'_>| self.plain(node) == old;
+            let part = |name| key.child_by_field_name(name);
+            let mut cursor = key.walk();
+            let parts: Vec<Node<'_>> = key.named_children(&mut cursor).collect();
+            let next = match key.kind() {
+                "parenthesized_expression" => parts.first().copied(),
+                "identifier" => {
+                    let name = self.text(key);
+                    // `for old, new in NAMES.items()`: the list gives both.
+                    let entries = self.entries(at);
+                    let of_list = entries.iter().find(|entry| {
+                        entry.of != from && (entry.key == name || entry.value == name)
+                    });
+                    if let Some(entry) = of_list {
+                        return Rule::By(entry.of.to_string());
+                    }
+                    self.given_to(at.1, name)
+                }
+                // `"p_" + key`, and `NAMES[key] ?? key`.
+                "binary_operator" | "binary_expression" | "boolean_operator" => {
+                    let sign = part("operator").map_or("", |sign| self.text(sign));
+                    match (sign, part("left"), part("right")) {
+                        ("+", ..) if parts.iter().any(|one| is_old(*one)) => return Rule::Holds,
+                        ("??" | "||" | "or", Some(left), Some(right)) if is_old(right) => {
+                            Some(left)
+                        }
+                        _ => None,
+                    }
+                }
+                "string" | "template_string" => {
+                    let holds = parts.iter().any(|part| {
+                        let mut cursor = part.walk();
+                        let mut inner = part.named_children(&mut cursor);
+                        inner.any(is_old)
+                    });
+                    if holds {
+                        return Rule::Holds;
+                    }
+                    None
+                }
+                // `NAMES[key] if key in NAMES else key`
+                "conditional_expression" | "ternary_expression" => {
+                    let ways = match key.kind() {
+                        "ternary_expression" => [part("consequence"), part("alternative")],
+                        _ => [parts.first().copied(), parts.get(2).copied()],
+                    };
+                    let mut other = ways.into_iter().flatten().filter(|way| !is_old(*way));
+                    other.next().filter(|_| other.next().is_none())
+                }
+                "subscript" if part("subscript").is_some_and(is_old) => {
+                    return self.by(part("value"));
+                }
+                "subscript_expression" if part("index").is_some_and(is_old) => {
+                    return self.by(part("object"));
+                }
+                "call" | "call_expression" => return self.called(key, old),
+                _ => None,
+            };
+            match next {
+                Some(next) => key = next,
+                None => break,
+            }
+        }
+        Rule::Hidden
+    }
+
+    fn by(&self, list: Option<Node<'_>>) -> Rule {
+        list.map_or(Rule::Hidden, |list| Rule::By(self.text(list).to_string()))
+    }
+
+    /// `NAMES.get(key, key)`, `key.replace("our", "or")`, `key.removesuffix("_id")`
+    fn called(&self, call: Node<'_>, old: &str) -> Rule {
+        let part = |node: Node<'_>, names: [&str; 2]| -> Option<&'s str> {
+            let found = names.iter().find_map(|name| node.child_by_field_name(name));
+            found.map(|found| self.text(found))
+        };
+        let Some(callee) = call.child_by_field_name("function") else {
+            return Rule::Hidden;
+        };
+        let method = part(callee, ["attribute", "property"]).unwrap_or_default();
+        let on = part(callee, ["object", "object"]).unwrap_or_default();
+        let given = call.child_by_field_name("arguments");
+        let mut cursor = call.walk();
+        let given: Vec<Node<'_>> = given
+            .map(|all| all.named_children(&mut cursor).collect())
+            .unwrap_or_default();
+        let text = |node: &Node<'_>| {
+            let is_text = node.kind() == "string" && self.is_written_out(*node);
+            is_text.then(|| self.text(*node).trim_matches(['"', '\'']).to_string())
+        };
+        match (method, given.as_slice()) {
+            ("get", [key, ..]) if self.plain(*key) == old => Rule::By(on.to_string()),
+            ("replace" | "replaceAll", [from, to]) if on == old => match (text(from), text(to)) {
+                (Some(from), Some(to)) => Rule::Swaps(from, to),
+                _ => Rule::Hidden,
+            },
+            ("removesuffix" | "removeprefix", [cut]) if on == old && text(cut).is_some() => {
+                Rule::Shown
+            }
+            _ => Rule::Hidden,
+        }
+    }
+
+    /// What a name is given in the innermost of `around` that says it.
+    fn given_to<'t>(&self, around: &[Node<'t>], name: &str) -> Option<Node<'t>> {
+        around.iter().rev().find_map(|up| {
+            let mut cursor = up.walk();
+            let lines: Vec<Node<'t>> = up.named_children(&mut cursor).collect();
+            lines.into_iter().rev().find_map(|line| {
+                let made = match line.kind() {
+                    "expression_statement" | "lexical_declaration" => line.named_child(0)?,
+                    _ => return None,
+                };
+                let part = |field| made.child_by_field_name(field);
+                let (to, given) = match made.kind() {
+                    "assignment" | "assignment_expression" => (part("left")?, part("right")?),
+                    "variable_declarator" => (part("name")?, part("value")?),
+                    _ => return None,
+                };
+                (self.text(to) == name).then_some(given)
+            })
+        })
     }
 
     /// The entries of objects that the loops around a node go through.
@@ -286,8 +420,8 @@ impl<'s> Reader<'s> {
         self.text(node).split_whitespace().collect()
     }
 
-    /// `tool["name"] = NAMES[tool["name"]]`: the name of a tool is looked up in a list.
-    fn looks_up_a_name(&self, node: Node<'_>) -> bool {
+    /// `tool["name"] = NAMES[tool["name"]]`: the list that the name of a tool is looked up in.
+    fn looks_up_a_name(&self, node: Node<'_>) -> Option<&'s str> {
         let is_name = |node: Node<'_>| self.text(node).trim_matches(['"', '\'']) == "name";
         let value = match node.kind() {
             "assignment" | "assignment_expression" => {
@@ -310,13 +444,13 @@ impl<'s> Reader<'s> {
             _ => None,
         };
         let mut open: Vec<Node<'_>> = value.into_iter().collect();
-        while let Some(part) = open.pop() {
-            let callee = part.child_by_field_name("function");
+        while let Some(one) = open.pop() {
+            let callee = one.child_by_field_name("function");
             let is_get = callee.is_some_and(|callee| self.text(callee).ends_with(".get"));
-            let by = match part.kind() {
-                "subscript" => part.child_by_field_name("subscript"),
-                "subscript_expression" => part.child_by_field_name("index"),
-                "call" | "call_expression" if is_get => part
+            let by = match one.kind() {
+                "subscript" => one.child_by_field_name("subscript"),
+                "subscript_expression" => one.child_by_field_name("index"),
+                "call" | "call_expression" if is_get => one
                     .child_by_field_name("arguments")
                     .and_then(|all| all.named_child(0)),
                 _ => None,
@@ -324,12 +458,19 @@ impl<'s> Reader<'s> {
             let is_by_name =
                 |by: Node<'_>| !self.is_written_out(by) && self.text(by).contains("name");
             if by.is_some_and(is_by_name) {
-                return true;
+                let part = |node: Node<'_>, names: [&str; 2]| {
+                    let part = names.iter().find_map(|name| node.child_by_field_name(name));
+                    part.map(|part| self.text(part)).unwrap_or_default()
+                };
+                return Some(match callee {
+                    Some(callee) => part(callee, ["object", "object"]),
+                    None => part(one, ["value", "object"]),
+                });
             }
-            let mut cursor = part.walk();
-            open.extend(part.named_children(&mut cursor));
+            let mut cursor = one.walk();
+            open.extend(one.named_children(&mut cursor));
         }
-        false
+        None
     }
 
     /// The name of the function that a node stands in.

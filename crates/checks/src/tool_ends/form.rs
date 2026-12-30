@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::names::Names;
+use super::renames::rules::Renaming;
 use super::together::Together;
 use crate::client_server::Place;
 
@@ -342,9 +343,9 @@ pub struct ToolEnds {
     /// description or take them out ([`super::written`]).
     pub(super) written: BTreeMap<String, Vec<Written>>,
     /// Steps that give every field another name, whatever it is called ([`super::renames`]).
-    pub(super) renamed: Vec<Place>,
+    pub(super) renamed: Vec<Renaming>,
     /// Steps that look the name of a tool up in a list and give it the one found there.
-    pub(super) names_looked_up: Vec<Place>,
+    pub(super) names_looked_up: Vec<Renaming>,
     /// Names in question that stand side by side somewhere. Looked for where there is such a step.
     pub(super) together: Together,
     /// The first place where the code says anew which fields a model must give.

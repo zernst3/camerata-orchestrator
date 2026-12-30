@@ -79,7 +79,7 @@ impl<'s> Roles<'_, 's> {
             matches!(role, Role::Args(_) | Role::Raw).then_some((*key, role))
         })?;
         Some(Carrier {
-            name: name,
+            name,
             arguments,
             role,
             made: vec![object],

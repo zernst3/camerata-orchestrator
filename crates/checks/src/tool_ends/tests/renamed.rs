@@ -137,6 +137,7 @@ fn a_step_is_no_excuse_where_other_fields_keep_their_names() {
         let files = [
             ("app/main.py", main.as_str()),
             ("app/send.py", send.as_str()),
+            ("app/names.py", "NAMES = load(\"names.json\")\n"),
             ("app/names.json", names),
         ];
         counted(&files)
@@ -198,13 +199,14 @@ fn a_step_that_looks_up_the_name_of_a_tool_leaves_it_open() {
             .replace("== \"tides\"", "== \"currents\"")
             .replace("NAME", "winds")
     };
-    let app = |step: &str, list: &str| {
+    let from = |step: &str, names: &str, list: &str| {
         let main = two(PYTHON);
         let send = in_python(step);
-        let names = ("app/names.py", "NAMES = load(\"names.json\")\n");
+        let names = ("app/names.py", names);
         let list = ("app/names.json", list);
         counted(&[("app/main.py", &main), ("app/send.py", &send), names, list])
     };
+    let app = |step: &str, list: &str| from(step, "NAMES = load(\"names.json\")\n", list);
     let right = "{\"tides\": \"currents\"}";
     let of = "tool[\"function\"]";
     for step in [
@@ -214,6 +216,127 @@ fn a_step_that_looks_up_the_name_of_a_tool_leaves_it_open() {
     ] {
         assert_eq!(app(&step, right), (0, 1), "{step}");
         assert_eq!(app(&step, "{\"winds\": \"gusts\"}").0, 1, "{step}");
+        // A list that is not shown may have it.
+        let hidden = "NAMES = load(settings.names_file)\n";
+        assert_eq!(from(&step, hidden, "{}"), (0, 1), "{step}");
     }
     assert_eq!(app(&format!("log({of}[\"name\"])"), "{}").0, 1);
+}
+
+/// One field keeps its name, the other may have got a new one. `more`: the files beside it.
+fn one_kept(read: &str, step: &str, more: &[(&str, &str)]) -> (usize, usize) {
+    let main = PYTHON
+        .replace(
+            "\"port\": {\"type\": \"string\"}",
+            "\"port\": {\"type\": \"string\"}, \"days\": {\"type\": \"integer\"}",
+        )
+        .replace(
+            "args[\"READ\"].strip()",
+            &format!("args[\"{read}\"].strip(), args.get(\"days\")"),
+        );
+    let send = in_python(step);
+    let mut files = vec![("app/main.py", main.as_str()), ("app/send.py", &send)];
+    files.extend(more);
+    counted(&files)
+}
+
+/// The list is not shown, so it may have the one name and not the other.
+#[test]
+fn a_list_that_is_not_shown_leaves_the_tool_open() {
+    let step =
+        "for old, new in NAMES.items():\n    if old in props:\n        props[new] = props.pop(old)";
+    let call = step.replace("NAMES", "names()");
+    let names = |source| [("app/names.py", source)];
+    for hidden in [
+        "import json, os\nNAMES = json.load(open(os.environ[\"NAMES_FILE\"]))\n",
+        "import json, os\ndef load():\n    return json.load(open(settings.names_file))\nNAMES = load()\n",
+        "NAMES = fetch_names()\n",
+        // The file is not there.
+        "NAMES = read(\"names.json\")\n",
+    ] {
+        assert_eq!(one_kept("harbour", step, &names(hidden)), (0, 1), "{hidden}");
+    }
+    assert_eq!(one_kept("harbour", &call, &[]), (0, 1));
+    for shown in [
+        "NAMES = {\"ship\": \"boat\"}\n",
+        "def load():\n    return {\"ship\": \"boat\"}\nNAMES = load()\n",
+        "NAMES: dict[str, str] = {\n    \"ship\": \"boat\",\n}\n",
+    ] {
+        assert_eq!(one_kept("harbour", step, &names(shown)), (1, 0), "{shown}");
+    }
+}
+
+/// A list as lines of a file.
+#[test]
+fn a_list_in_a_file_of_lines_is_read() {
+    let step =
+        "for old, new in NAMES.items():\n    if old in props:\n        props[new] = props.pop(old)";
+    for (file, right, other) in [
+        (
+            "app/names.csv",
+            "old,new\nport,harbour\n",
+            "old,new\nship,boat\n",
+        ),
+        ("app/names.txt", "port harbour\n", "ship boat\n"),
+        (
+            "app/names.tsv",
+            "tides\tport\tharbour\n",
+            "tides\tship\tboat\n",
+        ),
+    ] {
+        let load = format!("NAMES = lines(\"{file}\")\n");
+        let app = |list| one_kept("harbour", step, &[("app/names.py", &load), (file, list)]);
+        assert_eq!(app(right), (0, 1), "{file}");
+        assert_eq!(app(other), (1, 0), "{file}");
+    }
+}
+
+/// A function may change one name and leave the other as it is.
+#[test]
+fn a_function_that_changes_some_names_leaves_the_tool_open() {
+    let step = |new: &str| format!("for key in list(props):\n    props[{new}] = props.pop(key)");
+    let swaps = step("key.replace(\"port\", \"harbour\")");
+    assert_eq!(one_kept("harbour", &swaps, &[]), (0, 1));
+    assert_eq!(one_kept("quay", &swaps, &[]), (1, 0));
+    assert_eq!(one_kept("harbour", &step("spelled(key)"), &[]), (0, 1));
+    // It puts something in front of some of them.
+    let some = "for key in list(props):\n    if key in SOME:\n        props[\"p_\" + key] = props.pop(key)";
+    assert_eq!(one_kept("p_port", some, &[]), (0, 1));
+    assert_eq!(one_kept("harbour", some, &[]), (1, 0));
+    // Nothing is left of the description that the code does not read.
+    assert_eq!(one_kept("port", &step("spelled(key)"), &[]), (0, 0));
+}
+
+#[test]
+fn the_same_in_typescript() {
+    let app = |read: &str, step: &str, names: &str| {
+        let main = SCRIPT
+            .replace(
+                "port: { type: \"string\" }",
+                "port: { type: \"string\" }, days: { type: \"number\" }",
+            )
+            .replace(
+                "block.input.READ.trim()",
+                &format!("block.input.{read}.trim(), block.input.days ?? 1"),
+            );
+        let send = in_script(step);
+        counted(&[
+            ("src/main.js", &main),
+            ("src/send.js", &send),
+            ("src/names.js", names),
+        ])
+    };
+    let by_list = "for (const [from, to] of Object.entries(NAMES)) { if (from in props) { props[to] = props[from]; delete props[from]; } }";
+    let by_name = "for (const key of Object.keys(props)) { const name = NAMES[key] ?? key; props[name] = props[key]; }";
+    for step in [by_list, by_name] {
+        let hidden = "export const NAMES = JSON.parse(readFileSync(config.names, 'utf8'));\n";
+        assert_eq!(app("harbour", step, hidden), (0, 1), "{step}");
+        let other = "export const NAMES = { ship: 'boat' };\n";
+        assert_eq!(app("harbour", step, other), (1, 0), "{step}");
+        let right = "export const NAMES = { port: 'harbour' };\n";
+        assert_eq!(app("harbour", step, right), (0, 1), "{step}");
+    }
+    let swap = "for (const key of Object.keys(props)) { props[key.replace('port', 'harbour')] = props[key]; }";
+    assert_eq!(app("harbour", swap, ""), (0, 1));
+    assert_eq!(app("quay", swap, ""), (1, 0));
 }
