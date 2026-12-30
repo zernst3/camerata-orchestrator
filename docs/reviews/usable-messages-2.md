@@ -147,17 +147,17 @@ No verdict, because nothing is marked as ready.
 
 **Both points of the last look are repaired:** the field that is read before the kind is looked at (all three ways of writing it, and the controls are still found), and the time. A receiver that hands the message on is followed now, and on small apps this works very well: a table of handlers, a reducer, a state, a hook, a function that a component gets. All seven faults of this kind are certain, where none was before. On the real apps here it changes nothing yet.
 
-**But it brings a new and frequent false report, please repair it before the marker.** Of 32 correct small apps for receivers, 7 are reported, and none of them before this commit. Each has **a way for all other messages**:
+**But it brings a new and frequent false report, please repair it before the marker.** Of 32 correct small apps for receivers, 6 are reported, and none of them before this commit. Each has **a way for all other messages**, and it does real work there:
 
 ```js
 (handlers[msg.type] ?? other)(msg);                         // "sent, and nothing receives it"
+(handlers.get(msg.type) ?? handlers.get(ANY))?.(msg);       // the same
 (handlers[msg.type] || handlers.default)(msg);              // "`default` is received, and nothing sends it"
-const f = handlers.get(msg.type); if (f) f(msg); else log(msg);
 handlers.get(msg.type)?.(msg); handlers.get("*")?.(msg);    // "`*` is received, and nothing sends it"
-this.emit(m.type, m); this.emit("*", m);
+this.emit(m.type, m); this.emit("*", m);                    // the same
 ```
 
-`or_nothing` in `behind.rs` keeps the left side of `||` and `??` and forgets the right one, and it is used for the function that is called as well as for lists. When the right side is a function, or the table under a fixed name, every message reaches it. Then nothing is "sent, and nothing receives it" any more, and a fixed name that the table is asked with is no name of a message. The same goes for a second call beside the first, and for `else`. The road "a function that sees every message may handle it" exists already.
+`or_nothing` in `behind.rs` keeps the left side of `||` and `??` and forgets the right one, and it is used for the function that is called as well as for lists. When the right side is a function, or the table under a fixed name, every message reaches it. Then nothing is "sent, and nothing receives it" any more, and a fixed name that the table is asked with is no name of a message. The same goes for a second call beside the first. An `if (f) f(msg); else rest(msg);` is read rightly already: quiet when the rest does something, certain when it only logs. The ways above should work like it. *(Corrected at 06:50 UTC: my first list had the `else` in it, with a rest that only logs. That report is right.)*
 
 **Faults without a line:** in a class whose table is also changed in a way that isn't read (`off` with `filter`), a message that nobody handles counts as "agrees". The table isn't complete, so "can't tell" with that reason belongs there. A wrong name in the same table is certain, and rightly.
 
@@ -169,3 +169,16 @@ this.emit(m.type, m); this.emit("*", m);
 **Can't tell, with a reason that isn't true:** `data["type"] = type; send_json(data)` with `**data`, and `send_json(await q.get())` without a name between. Both say "a name that is put together at run time". With a name between, the queue is followed.
 
 **Small:** in one report the same place is named twice (`x.js:389, x.js:389`), and the pair is counted twice. A message that the page itself hands to its reducer (`dispatch({ type: "RESET" })`) is "can't tell", though its sender stands there.
+
+### `4d15907b9`, one commit later
+
+21 of 40 certain and no false report on the real apps, as before, and the same times. Receivers in Python are followed much further now: tables, a register with a decorator, `getattr`, `match`, and the fields of a model made from the message. Six of seven new faults are certain, where two were. Again the small apps show false reports that came with it, **9 of 29 correct ones**:
+
+1. **The way for all others, in Python:** `ON.get(kind, other)`, `getattr(self, f"on_{kind}", self.on_unknown)`, `ON.get(kind) or ON["*"]`. It is the same cause as in JavaScript. With `getattr(self, "on_" + kind)`, also every other method that begins with `on_` counts as a kind, so `on_unknown` is "received, and nothing sends it". A method that is named elsewhere, or is the second value of `getattr`, is none. A "received, nothing sends it" for a name that only a common start of methods gives is no proof anyway.
+2. **What the model asks for is given beside the message:** `Pay(**msg, at=now())` reports `at`. The values that stand in the call are known.
+3. **A model that fills in fields first:** `@model_validator(mode="before")`. An own `__init__` is quiet already, and this belongs to the same group, also `field_validator(..., mode="before")` and the `root_validator(pre=True)` of the older version.
+4. **`Optional[str]` without a value** is needed only since version 2 of Pydantic. With `pydantic<2` in the requirements it isn't.
+5. **`field(init=False)`** of a dataclass is never given.
+6. **Two shapes of one kind in `match`:** `case {"type": "pay", "code": c}` and below it `case {"type": "pay"}`. The first one just doesn't fit. A field in a `case` is asked for, and it is needed only when no later `case` takes the message. In the same app a field of the `case` for another kind is reported for this one as well.
+
+**What would help most on real apps:** a table that stands in a file of its own, with the receivers in others (`from app.table import on`, and the same with an exported `Map`). It is the usual reason to have such a table. All of its messages are "can't tell" now, right and wrong ones.
