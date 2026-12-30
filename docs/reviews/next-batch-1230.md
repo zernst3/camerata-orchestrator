@@ -149,23 +149,29 @@ At `3990e79cc`, with every commit of the table: clippy is clean. All 2,560 UI te
 637 tests, and of the server's own tests the 2,421 around the last join. None fails. The 5,399 tests of the checks and the
 secrets search ran at `f798bbd33`. Nothing in those two crates changed since.
 
-**Still running:** the complete server suite.
+**The complete server suite** at `72fdcea60`: 11,772 tests pass, 7 are switched off in the repository and 7 fail, all because of this
+container. One asks that the repository doesn't lie under `/tmp`. Two of the deletion tests fail here because of the container's rights. Four stumble over a git variable
+(`GIT_CONFIG_COUNT`) that the container sets, and pass without it.
 
-**Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
+**The repair in the check of one row** (`refuse_raised`): without it the new test fails.
+
+**Not run:** macOS, a release build, the reference pictures and the other click-throughs. The commits on this branch carry `[skip ci]` at their head,
 so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 05:05 UTC.
+Looked at on December 30, 06:20 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
+| Undo after a lost answer | 1 was CHANGES |
+| Usable settings | 1 was CHANGES |
 | Depends on a check, open points | 1 was CHANGES (`depends-on-a-check-6.md`). The approved 2b is in this batch |
 | Messages | 2 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
-Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`), and so is the next round (`17bfd5ad5`).
+Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`), and so is the next round (`1cf166856`).
 
 ## For the owner
 
