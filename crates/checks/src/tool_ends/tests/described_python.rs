@@ -205,8 +205,12 @@ fn a_dict_with_its_code_keeps_the_name_in_step_and_not_the_fields() {
 def load(args): return args["order_id"]
 TOOLS = [{"name": "get_order", "input_schema": {"type": "object", "properties": {"id": {}}}, "handler": load}]
 "#;
-    // Which way the arguments go in, only the call shows.
-    assert_eq!(described_in_python(tools), ["get_order(id?) by itself()"]);
+    // Without a call the name of the parameter says that it gets the arguments.
+    let read = ["get_order(id?) by itself(order_id!)"];
+    assert_eq!(described_in_python(tools), read);
+    // Which way they go in here, only the call shows.
+    let other = tools.replace("args", "row");
+    assert_eq!(described_in_python(&other), ["get_order(id?) by itself()"]);
     let run = r#"
 def run(block):
     if block.type == "tool_use":

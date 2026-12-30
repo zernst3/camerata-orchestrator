@@ -5,9 +5,10 @@
 //! 0.2.205 and `langchain-core` 1.9.8. In `mcp` before version 2 the server is called `FastMCP`,
 //! and `fastmcp` has one of the same name.
 
-use super::dicts::{function, outside, Members};
+use super::dicts::{outside, Members};
 use super::reads::RunAs;
 use super::schema::is_schema;
+use super::wrappers::code_beside;
 
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{Parameter, PythonProgram, Star, Value};
@@ -226,7 +227,7 @@ const METHODS: &[&str] = &[
 ];
 
 /// Names of the one parameter that gets all fields.
-const WHOLE: &[&str] = &[
+pub(super) const WHOLE: &[&str] = &[
     "args",
     "arguments",
     "input",
@@ -538,7 +539,7 @@ pub(super) fn run_of<'a>(
     program: &PythonProgram<'_>,
     all: impl Iterator<Item = &'a (String, At)>,
 ) -> Option<(String, At)> {
-    let functions = all.filter_map(|(key, at)| Some((key, function(program, *at)?)));
+    let functions = all.filter_map(|(key, at)| Some((key, code_beside(program, *at)?)));
     let functions: Vec<(&String, At)> = functions.collect();
     let runs = |(key, _): &&(&String, At)| {
         let words = crate::tool_ends::compare::words(key);

@@ -47,6 +47,7 @@ pub(super) fn steps(path: &str, source: &str) -> Vec<Step> {
         };
         if let Some((from, rule)) = step {
             let line = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
+            let function = reader.function_of(&around);
             found.push(Step {
                 place: Place {
                     file: path.to_string(),
@@ -57,7 +58,8 @@ pub(super) fn steps(path: &str, source: &str) -> Vec<Step> {
                 from: from.to_string(),
                 of_name,
                 rule,
-                function: reader.function_of(&around).map(str::to_string),
+                function: function.map(|(name, _)| name.to_string()),
+                is_inner: function.is_some_and(|(_, is_inner)| is_inner),
             });
         }
         around.push(node);
@@ -473,8 +475,18 @@ impl<'s> Reader<'s> {
         None
     }
 
-    /// The name of the function that a node stands in.
-    fn function_of(&self, around: &[Node<'_>]) -> Option<&'s str> {
+    /// The name of the function that a node stands in, and whether another one is around that.
+    fn function_of(&self, around: &[Node<'_>]) -> Option<(&'s str, bool)> {
+        let is_function = |up: &Node<'_>| {
+            matches!(
+                up.kind(),
+                "function_definition"
+                    | "function_declaration"
+                    | "method_definition"
+                    | "arrow_function"
+                    | "function_expression"
+            )
+        };
         let mut ups = around.iter().rev().peekable();
         while let Some(up) = ups.next() {
             let holds_name = match up.kind() {
@@ -486,7 +498,7 @@ impl<'s> Reader<'s> {
                 _ => None,
             };
             if let Some(name) = holds_name.and_then(|up| up.child_by_field_name("name")) {
-                return Some(self.text(name));
+                return Some((self.text(name), ups.any(is_function)));
             }
         }
         None

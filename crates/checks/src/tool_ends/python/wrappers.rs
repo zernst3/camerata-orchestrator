@@ -23,6 +23,36 @@ pub(super) fn only_passes_on(program: &PythonProgram<'_>, decorator: At) -> bool
     })
 }
 
+/// The code a tool holds itself: `handler=save`, and `handler=logged(save)` or `handler=made()`
+/// with a function of the repository that gives back another one.
+pub(super) fn code_beside(program: &PythonProgram<'_>, at: At) -> Option<At> {
+    if let Some(function) = function(program, at) {
+        return Some(function);
+    }
+    let Value::Code(call) = program.value(at) else {
+        return None;
+    };
+    let maker = program
+        .callee(call)
+        .filter(|_| program.kind(call) == "call")?;
+    let made = only_function(program, maker)?;
+    let first = program.arguments(call).into_iter().next();
+    let given = first.and_then(|first| {
+        function(
+            program,
+            At {
+                node: first.value,
+                ..call
+            },
+        )
+    });
+    Some(
+        given
+            .filter(|_| passes_on(program, maker, made))
+            .unwrap_or(made),
+    )
+}
+
 /// The function that `maker` gives back at each of its ends, when it is the same one.
 fn only_function(program: &PythonProgram<'_>, maker: At) -> Option<At> {
     let mut returns = program.returns(maker).into_iter();

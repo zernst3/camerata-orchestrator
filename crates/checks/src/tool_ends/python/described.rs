@@ -547,7 +547,10 @@ impl Reader<'_, '_, '_> {
         if key.is_some() {
             return by_call();
         }
-        makers::takes_alone(self.program, found.code, found.schema).unwrap_or_else(by_call)
+        // The calls under that key say whether it gets them as they are.
+        let alone = makers::takes_alone(self.program, found.code, found.schema);
+        let alone = alone.filter(|takes| *takes == Takes::Each || found.keys.is_empty());
+        alone.unwrap_or_else(by_call)
     }
 
     /// The tables that are read in full, and the names in them that no description has.

@@ -340,3 +340,17 @@ fn the_same_in_typescript() {
     assert_eq!(app("harbour", swap, ""), (0, 1));
     assert_eq!(app("quay", swap, ""), (1, 0));
 }
+
+/// A function inside another one is not the one of the same name that another file calls.
+#[test]
+fn an_inner_function_is_not_called_from_another_file() {
+    let send = "from .names import kept\ndef ready(tools):\n    for tool in tools:\n        tool[\"function\"][\"parameters\"].update(kept(tool[\"function\"][\"parameters\"]))\n    return tools\n";
+    let step =
+        "def kept(some):\n    return {name.lower(): value for name, value in some.items()}\n";
+    let inner = format!(
+        "def send(page):\n    {}\n    return page.on(kept)\n",
+        step.trim_end().replace('\n', "\n    ")
+    );
+    assert_eq!(python("berth", send, &[("app/names.py", step)]), (0, 1));
+    assert_eq!(python("berth", send, &[("app/names.py", &inner)]), (1, 0));
+}

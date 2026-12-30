@@ -13,11 +13,13 @@ use super::dicts::{code_of, dict, function, made_texts, may_be_function, members
 use super::flow::{operator, Flow};
 use super::held::given_to_class;
 use super::makers::Takes;
+use super::own;
 use super::passed::function_in;
 use super::passed_on::is_passed_on;
-use super::reads::{call_of_own, Runner, Start};
+use super::reads::{Runner, Start};
 use super::roles::{operands, Role, Roles};
 use super::uses::{self, Known, Use, Uses};
+use super::wrappers::code_beside;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
@@ -70,20 +72,30 @@ pub(super) fn read<'s>(
     let names: BTreeSet<&str> = ends.described.iter().map(|d| d.name.as_str()).collect();
     by_names::hand(program, roles, &names);
     let flow = Flow::new(program, roles);
-    let mut own_calls: HashMap<&str, Option<At>> = HashMap::new();
+    let mut own_calls: HashMap<&str, own::Held> = HashMap::new();
+    // Tools whose code gets the arguments, with nothing in the code that hands them over.
+    let mut handed: HashSet<usize> = HashSet::new();
     for one in own {
-        let Some(code) = function(program, one.at) else {
+        let Some(code) = code_beside(program, one.at) else {
             continue;
         };
         let name = Names::only([ends.described[one.tool].name.clone()]);
         match &one.takes {
             Takes::ByCall(key) => {
-                let call = *own_calls
+                let held = own_calls
                     .entry(key.as_str())
-                    .or_insert_with(|| call_of_own(program, roles, key));
+                    .or_insert_with(|| own::held(program, roles, key));
                 flow.hand(code, &name);
-                if let Some(call) = call {
-                    roles.hand(call, code);
+                let fields = &ends.described[one.tool].fields;
+                match (held.call, own::gets_arguments(program, code, fields, held)) {
+                    (Some(call), _) => {
+                        roles.hand(call, code);
+                    }
+                    (None, Some(index)) => {
+                        handed.insert(one.tool);
+                        roles.give(code, index, Role::Args(held.added.clone()));
+                    }
+                    (None, None) => {}
                 }
             }
             Takes::AsOne(index) => {
@@ -222,21 +234,25 @@ pub(super) fn read<'s>(
     });
     ends.dispatches.extend(taken_in);
     for one in own {
-        let code = function(program, one.at);
+        let code = code_beside(program, one.at);
         if let (Takes::Each, Some(code)) = (&one.takes, code) {
             let tool = &mut ends.described[one.tool];
             tool.by = RunBy::Itself(Some(runner.of_parameters(code, &tool.name)));
             continue;
         }
         let call = match &one.takes {
-            Takes::ByCall(key) => own_calls.get(key.as_str()).copied().flatten(),
+            Takes::ByCall(key) => own_calls.get(key.as_str()).and_then(|held| held.call),
             _ => None,
         };
         let is_by_call = matches!(one.takes, Takes::ByCall(_));
         let hidden = match (code, call) {
             (None, _) => Some((one.at, CODE_NOT_SHOWN)),
             // One that takes nothing reads nothing.
-            (Some(code), None) if is_by_call && !program.parameters(code).is_empty() => {
+            (Some(code), None)
+                if is_by_call
+                    && !handed.contains(&one.tool)
+                    && !program.parameters(code).is_empty() =>
+            {
                 Some((one.at, NO_CALL))
             }
             _ => None,

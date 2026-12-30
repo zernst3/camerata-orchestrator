@@ -40,6 +40,8 @@ struct Step {
     rule: Rule,
     /// The function it stands in.
     function: Option<String>,
+    /// That one stands inside another function.
+    is_inner: bool,
 }
 
 /// A function that holds a step, or uses one that does.
@@ -47,6 +49,8 @@ struct Step {
 struct Helper {
     file: String,
     name: String,
+    /// It stands inside another function, so no other file can call it.
+    is_inner: bool,
 }
 
 impl Helper {
@@ -57,8 +61,8 @@ impl Helper {
         let stem = file.split('.').next().unwrap_or(file);
         let folder = parts.next();
         path == self.file
-            || source.contains(stem)
-            || folder.is_some_and(|folder| source.contains(folder))
+            || (!self.is_inner
+                && (source.contains(stem) || folder.is_some_and(|folder| source.contains(folder))))
     }
 }
 
@@ -67,6 +71,7 @@ impl Step {
         self.function.as_ref().map(|name| Helper {
             file: self.place.file.clone(),
             name: name.clone(),
+            is_inner: self.is_inner,
         })
     }
 }
@@ -200,6 +205,7 @@ fn used_for_tools(code: &[(&str, &str)], helpers: BTreeSet<Helper>) -> BTreeSet<
                     Some(Helper {
                         file: (*path).to_string(),
                         name: user.name.to_string(),
+                        is_inner: false,
                     })
                 };
                 found.push((known.clone(), user));

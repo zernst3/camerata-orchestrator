@@ -322,7 +322,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     Some(left) => {
                         // One inside this function sees all that this one sees.
                         let is_inner = each.is_some() || self.flow.is_inner(function);
-                        let only = (!is_inner).then(|| self.only(module, *at)).flatten();
+                        let only = (!is_inner).then(|| self.only(module, *at, found)).flatten();
                         let before = std::mem::replace(&mut found.seen.only, only);
                         self.down(function, left, found);
                         found.seen.only = before;
@@ -334,8 +334,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
         }
     }
 
-    /// The fields a call gives one by one, when it gives nothing else of the tool call.
-    fn only(&self, module: &Module<'s>, call: At) -> Only {
+    /// The fields a call gives one by one, when it gives nothing else of the tool call. A name that
+    /// only holds a field when another tool runs gives none.
+    fn only(&self, module: &Module<'s>, call: At, found: &Found<'_>) -> Only {
         let program = self.program();
         let mut keys = BTreeSet::new();
         for node in module.arguments(call.node) {
@@ -345,7 +346,10 @@ impl<'s> Runner<'_, '_, '_, 's> {
             for at in std::iter::once(at).chain(parts) {
                 match self.flow.roles.of(at) {
                     Some(Role::Field(key, _)) => {
-                        keys.insert(key.to_string());
+                        let mut inside = module.tree.subtree(at.node);
+                        if inside.all(|node| self.is_given(module, At { node, ..call }, found)) {
+                            keys.insert(key.to_string());
+                        }
                     }
                     Some(Role::Name) | None => {}
                     Some(_) => return None,

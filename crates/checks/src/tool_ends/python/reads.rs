@@ -433,7 +433,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                         found.seen.only = before;
                     }
                     Some(left) => {
-                        let only = self.only(*at);
+                        let only = self.only(tree, *at, found);
                         let before = std::mem::replace(&mut found.seen.only, only);
                         self.down(function, left, found);
                         found.seen.only = before;
@@ -446,17 +446,17 @@ impl<'s> Runner<'_, '_, '_, 's> {
         }
     }
 
-    /// The fields a call gives one by one.
-    fn only(&self, call: At) -> Only {
+    /// The fields a call gives one by one. A name that only holds a field when another tool runs
+    /// gives none.
+    fn only(&self, tree: &Syntax<'s>, call: At, found: &Found<'_>) -> Only {
+        let here = |node| At { node, ..call };
         let arguments = self.program().arguments(call).into_iter();
-        let roles = arguments.map(|a| {
-            self.flow.roles.of(At {
-                node: a.value,
-                ..call
-            })
-        });
-        let keys = roles.filter_map(|role| match role? {
-            Role::Field(key, _) => Some(key),
+        let keys = arguments.filter_map(|a| match self.flow.roles.of(here(a.value))? {
+            Role::Field(key, _) => {
+                let mut inside = tree.subtree(a.value);
+                let is_given = inside.all(|node| self.is_given(tree, here(node), found));
+                is_given.then_some(key)
+            }
             _ => None,
         });
         Some(keys.collect())
@@ -903,7 +903,11 @@ fn called_by(program: &PythonProgram<'_>, call: At) -> Option<String> {
     held_as(program, program.child(call, "function")?)
 }
 
-fn gives_arguments(program: &PythonProgram<'_>, roles: &Roles<'_, '_>, call: At) -> bool {
+pub(super) fn gives_arguments(
+    program: &PythonProgram<'_>,
+    roles: &Roles<'_, '_>,
+    call: At,
+) -> bool {
     let is_whole = |node| {
         let role = roles.of(At { node, ..call });
         role.is_some_and(|role| role.is_whole() && !role.is_a_call())
@@ -911,16 +915,12 @@ fn gives_arguments(program: &PythonProgram<'_>, roles: &Roles<'_, '_>, call: At)
     program.arguments(call).iter().any(|a| is_whole(a.value))
 }
 
-/// A call that gives the arguments to what tools hold under `key`: `tool["run"](block.input)`.
-pub(super) fn call_of_own(
-    program: &PythonProgram<'_>,
-    roles: &Roles<'_, '_>,
-    key: &str,
-) -> Option<At> {
-    let mut calls = program.all("call");
-    calls.find(|call| {
-        called_by(program, *call).as_deref() == Some(key) && gives_arguments(program, roles, *call)
-    })
+/// The calls of what tools hold under `key`: `tool["run"](block.input)`.
+pub(super) fn calls_of_own(program: &PythonProgram<'_>, key: &str) -> Vec<At> {
+    let calls = program.all("call");
+    calls
+        .filter(|call| called_by(program, *call).as_deref() == Some(key))
+        .collect()
 }
 
 /// One read more of a field. Code that checks it once can do without it.
