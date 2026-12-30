@@ -3,8 +3,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
-use super::fields::compare::{hold, Part, Unclear, Wrong};
-use super::fields::{Body, Path};
+use super::fields::compare::{hold, value_at, Part, Unclear, Wrong};
+use super::fields::{Body, Need, Path, Taken};
 use super::form::{End, Gap, Lists, OtherEnd, Side};
 use super::near;
 use super::pattern::{Fit, Pattern};
@@ -361,6 +361,15 @@ fn parts(
                 });
                 continue;
             }
+            if is_for_another_kind(lists, end, taken, &part.path) {
+                found.doubts.push(Doubt {
+                    why: Unclear::SomeLeaveOut,
+                    path: part.path,
+                    end: at,
+                    place: part.read,
+                });
+                continue;
+            }
             if fits_another(lists, index, (at, end), &part, &senders) {
                 found.doubts.push(Doubt {
                     why: Unclear::OneOfSeveral,
@@ -400,6 +409,24 @@ fn parts(
         let of = (end.repo.as_str(), doubt.path.clone(), doubt.place.clone());
         end.road.is_type_of_an_event() || !of_types.contains(&of)
     });
+}
+
+/// Whether a field that is only looked up before the code knows which message it is belongs to
+/// another kind of message: `const view = panels[msg.view]; switch (msg.type) { ... }`.
+fn is_for_another_kind(lists: &Lists, end: &End, taken: &Taken, path: &Path) -> bool {
+    let mut reads = taken.reads.iter().filter(|read| read.path == *path);
+    if path.fields.is_empty() || !reads.all(|read| read.is_ahead && read.need == Need::Used) {
+        return false;
+    }
+    lists.ends.iter().any(|other| {
+        let is_beside = other.side == Side::Sends
+            && other.road == end.road
+            && other.channel.fits(&end.channel) != Fit::No;
+        match &other.body {
+            Body::Given(given) if is_beside => value_at(given, path).is_some(),
+            _ => false,
+        }
+    })
 }
 
 /// Whether another task of the same name takes what is wrong for this one: one stands in `try` and

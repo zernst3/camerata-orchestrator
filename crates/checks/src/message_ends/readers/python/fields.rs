@@ -581,6 +581,7 @@ impl<'w, 't> Look<'w, 't> {
     ) {
         let read = Reads {
             under: Vec::new(),
+            is_ahead: false,
             path: from.path.clone(),
             need,
             what,

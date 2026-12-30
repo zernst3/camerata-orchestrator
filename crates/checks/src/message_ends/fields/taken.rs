@@ -328,6 +328,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             what,
             when: When::Always,
             under: Vec::new(),
+            is_ahead: false,
             place: self.code.place(at),
         };
         let depends_on = [from.depends_on.as_slice(), around].concat();

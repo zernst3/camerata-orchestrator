@@ -100,6 +100,8 @@ pub struct Read {
     /// The fields of the message that have to be there and true, or not, for the code to get to it:
     /// `if (answer.ok)`. Only what is plain.
     pub under: Vec<(Path, bool)>,
+    /// Whether it is read before the code looks which message it is.
+    pub is_ahead: bool,
     pub place: Place,
 }
 

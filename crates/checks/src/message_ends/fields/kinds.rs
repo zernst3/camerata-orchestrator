@@ -374,6 +374,7 @@ impl Look<'_, '_, '_> {
             };
             let read = Read {
                 under: Vec::new(),
+                is_ahead: !depends_on.iter().any(|c| self.asks_for(c, key)),
                 when,
                 ..read.clone()
             };

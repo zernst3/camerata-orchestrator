@@ -192,7 +192,7 @@ fn is_never_read(given: &Given, taken: &Taken, read: &Read) -> bool {
     })
 }
 
-fn value_at<'g>(given: &'g Given, path: &Path) -> Option<&'g Shape> {
+pub(in crate::message_ends) fn value_at<'g>(given: &'g Given, path: &Path) -> Option<&'g Shape> {
     let mut shape = given.values.get(path.value)?;
     for field in &path.fields {
         let Shape::Fields(fields) = shape else {
