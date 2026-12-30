@@ -1983,8 +1983,9 @@ setting, a button beside the reason, for example **Change the spend limit**, lea
 A formula, a list or a limit that was typed and not applied is there again the next time. A client name
 is saved when you leave its field, so also by Esc. When the server refuses it, a message says so, the
 name stays in the field and "Not saved yet." stands beside it. You can close the settings right after a
-change: it is stored all the same, a message says when the server refuses it, and an inspection that you
-ask for meanwhile waits until it is stored. When that takes more than 5 seconds, a message says that
+change: it is stored all the same and a message says when the server refuses it. The inspect button waits until
+it is stored. **Start inspection** waits too. Most changes are for the run that is about to start. Then
+nothing starts, a message says so and you work out the pre-flight again. When the wait takes more than 5 seconds, a message says that
 nothing was started, and the panel offers **Work out the pre-flight again**. When you open the settings again before that, they say "A
 change is still being saved" and show the new value once it is stored. A changed setting makes an open pre-flight an old
 one: the panel says so and offers to work it out again.

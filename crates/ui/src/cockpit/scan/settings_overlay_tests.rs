@@ -153,10 +153,18 @@ async fn the_page_says_that_the_settings_hold_something_that_is_not_saved() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(rules_and_writes);
     screen.pump(900).await;
-    for (typed, is_said) in [("", false), ("api/seeds/**", true), ("", false)] {
+    // An empty line is no pattern, so it is no change either: both places say the same.
+    for (typed, is_said) in [
+        ("", false),
+        ("\n", false),
+        ("  \n  ", false),
+        ("api/seeds/**\n", true),
+        ("", false),
+    ] {
         open_settings(&mut screen).await;
         screen.type_into("scan-exclusions-text", typed);
         screen.pump(50).await;
+        assert_eq!(screen.html().contains(NOT_SAVED), is_said, "{typed:?}");
         close_settings(&mut screen).await;
         screen.pump(50).await;
         let text = visible_text(&screen.html());
@@ -419,6 +427,30 @@ async fn a_stored_client_name_ends_the_refusal_that_asked_for_it() {
     }
 }
 
+/// An answer that nobody can read is an answer: the name may well be stored.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_client_name_with_an_answer_nobody_can_read_does_not_say_there_was_none() {
+    let change = every_change()
+        .into_iter()
+        .find(|change| change.route == "client-name")
+        .expect("the client name");
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p-1/client-name"))
+        .respond_with(ResponseTemplate::new(502).set_body_string("<html>"))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(settings_and_page);
+    screen.click_control(GEAR);
+    screen.pump(300).await;
+    (change.make)(&screen);
+    wait_for(&mut screen, "the toast", "could not be read").await;
+    assert!(!visible_text(&screen.html()).contains("did not answer"));
+}
+
 /// Review 5: the message ended with the raw error and the address of the app's own server.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
@@ -671,12 +703,17 @@ async fn inspect_and_start_wait_for_a_change_that_is_on_its_way() {
             wait_for(
                 &mut screen,
                 "why it waits",
-                "The inspection starts once it is saved.",
+                "A change is still being saved, so nothing has started yet.",
             )
             .await;
+            // Most changes are for the run, as this one is: no start is promised.
+            let text = visible_text(&screen.html());
+            assert!(!text.contains("inspection starts"), "{text}");
             screen.pump(2000).await;
             assert_eq!(sent(&server, "/audit/start").await, 0);
             let text = visible_text(&screen.html());
+            // Said once more for a person who looked away.
+            assert!(text.contains("so nothing was started."), "{text}");
             assert!(text.contains("The choices for this run changed."), "{text}");
         } else {
             change_and_back(&mut screen).await;

@@ -120,9 +120,29 @@ impl SettingsDraft {
 
     /// Whether the formula is another one than the saved one. The sample size has a line of its own.
     pub fn formula_is_unsaved(&self, view: &ReviewSettingsView) -> bool {
-        let saved = Self::from_view(view);
-        (&self.rate, &self.floor) != (&saved.rate, &saved.floor)
-            || with_locked(&self.reasons) != saved.reasons
+        !self.has_the_formula_of(&Self::from_view(view))
+    }
+
+    /// Whether both say the same settings. `7.50` is `7.5`, as it is for **Apply**: a change that
+    /// can't be applied, because there is none, is not called one.
+    pub fn says_the_same(&self, other: &Self) -> bool {
+        self.has_the_formula_of(other) && same_number::<usize>(&self.sample, &other.sample)
+    }
+
+    fn has_the_formula_of(&self, other: &Self) -> bool {
+        same_number::<f32>(&self.rate, &other.rate)
+            && same_number::<usize>(&self.floor, &other.floor)
+            && with_locked(&self.reasons) == with_locked(&other.reasons)
+    }
+
+    /// This draft with the sample size `stored`, unless another one than `sent` was typed since. The
+    /// formula stays: it has an **Apply** of its own.
+    pub fn with_stored_sample(&self, sent: &str, stored: &Self) -> Self {
+        let mut next = self.clone();
+        if next.sample == sent {
+            next.sample.clone_from(&stored.sample);
+        }
+        next
     }
 
     /// The saved fields with the formula replaced by `req` (a draft the reviewer has typed).
@@ -162,6 +182,12 @@ fn parse_rate(text: &str, limits: &SettingsLimits) -> Result<f32, String> {
         Ok(v) if v.is_finite() && (0.0..=limits.rate_max).contains(&v) => Ok(v),
         _ => Err(rate_hint(limits)),
     }
+}
+
+/// Whether two fields hold the same number. What is not a number is the same only as itself.
+fn same_number<N: std::str::FromStr + PartialEq>(one: &str, other: &str) -> bool {
+    let (one, other) = (one.trim(), other.trim());
+    one == other || matches!((one.parse::<N>(), other.parse::<N>()), (Ok(a), Ok(b)) if a == b)
 }
 
 fn parse_whole(text: &str, max: usize, hint: String) -> Result<usize, String> {

@@ -310,6 +310,9 @@ pub(super) async fn set_client_name(
     client_name: &str,
 ) -> Result<(), String> {
     const NO_ANSWER: &str = "The server did not answer. Leave the field once more to try again.";
+    const NOT_READ: &str =
+        "The answer of the server could not be read, so it is not known whether the \
+         name was saved. Leave the field once more to try again.";
     let resp = sent(
         folder,
         reqwest::Client::new()
@@ -322,7 +325,7 @@ pub(super) async fn set_client_name(
     )
     .await
     .map_err(|_| NO_ANSWER.to_string())?;
-    let body: serde_json::Value = resp.json().await.map_err(|_| NO_ANSWER.to_string())?;
+    let body: serde_json::Value = resp.json().await.map_err(|_| NOT_READ.to_string())?;
     if body.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         Ok(())
     } else {

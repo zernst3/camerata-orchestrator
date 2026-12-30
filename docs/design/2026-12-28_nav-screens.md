@@ -38,6 +38,7 @@
 - **Pictures.** See "Pictures" below: the new ones have to be approved on a Mac.
 - **Points of review 3 for later.** In Limits the line "Not saved yet." is far below the first fields. The gallery has no state of the projects list with and without a match.
 - **Points of review 4 for later.** The two gears have the same name and open different places, until D2.
+- **A point of the review of "Nothing hidden, lost or false" for later.** When a very slow change is stored while the settings are open again, their controls are drawn anew: the keyboard loses its place and an open list closes. What was typed stays.
 - **#1180** (repositories and rules leave the Inspection), so no entry of the menu is ever closed yet.
 
 ## Nothing hidden, lost or false
@@ -53,9 +54,10 @@ The later points of the reviews that hid, lost or falsified something. All of th
 | Settings that opened again during a very slow change showed the old value as the one in use | "A change is still being saved" stands above them, and they show the new value once it is stored |
 | A long text ended after "Prof." or "No.", and "It is safe. Only if the table is public…" showed its first half | The sentence is shown to its end |
 | When a changed setting was not stored in time, **Start inspection** was on, promised to say why it does not start, and did nothing | The pre-flight is an old one: Start is off, a message says why, and **Work out the pre-flight again** is there |
-| **Start inspection** waited for a change without a word | A message says so |
-| The page did not say that the settings hold something that is not saved | The line "This run" says "The settings hold a change that is not saved. It is not in use." |
-| The message for a client name that did not reach the server ended with the raw error and the address of the app's own server | "The server did not answer. Leave the field once more to try again." |
+| **Start inspection** waited for a change without a word | A message says so. It promises no start, because most changes are for the run. When one is, a second message says that nothing was started and stays until it is closed |
+| The page did not say that the settings hold something that is not saved | The line "This run" says "The settings hold a change that is not saved. It is not in use." It means what the form means: an empty line in the list or `7.50` for `7.5` is no change, neither there nor in the form |
+| Saving the sample size put the saved escalation formula back over one that was typed and not applied | The formula stays, with "Not saved yet." |
+| The message for a client name that did not reach the server ended with the raw error and the address of the app's own server | "The server did not answer. Leave the field once more to try again." When there was an answer that could not be read, it says that instead |
 
 An inspection and an export wait now for every form of the settings and the rules that is on its way, for example a rule of your own. Before, they waited for the settings of the inspection only.
 
@@ -107,7 +109,7 @@ Made without asking, each the careful way.
 - Until the strip is built (D2) there are two gears: one at the top of the page, and the one in the progress line that opens the settings of the review.
 - The choices of a run show in the settings once there are rules to run with, as before.
 - Changing a choice of the run makes the pre-flight an old one, as the start panel has it since December 29. So does a changed setting of the project now, for example another finder: the figures were for the old one.
-- **Inspect** and **Start** wait for a setting that is still on its way to the server. Without an answer they start nothing and say why.
+- **Inspect** and **Start** wait for a setting that is still on its way to the server. Without an answer they start nothing and say why. After a change for the run itself **Start** starts nothing either: the figures that were read are not those of the run any more.
 - Esc in a field of the settings closes them. In the escalation formula and the sample size Esc used to put the saved number back; now what was typed stays, with "Not saved yet." beside it, because closing must not lose it.
 - A client name that the server refused stays in its field. It is sent again when the field is left the next time.
 - The way to the setting stands above the pre-flight and not in it, because that file belongs to another branch. "Add the Anthropic API key" keeps its own button.

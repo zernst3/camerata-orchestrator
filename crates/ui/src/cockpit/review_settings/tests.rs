@@ -623,3 +623,84 @@ async fn a_preview_reply_is_dropped_when_the_draft_is_back_to_what_is_saved() {
     .await;
     assert_eq!(kept, None, "reverting the field cancels the pending answer");
 }
+
+thread_local! {
+    static HOST_API: RefCell<Option<ReviewApi>> = const { RefCell::new(None) };
+}
+
+const CLOSE: &str = "close";
+
+fn the_host() -> Element {
+    let api = HOST_API.with(|a| a.borrow().clone()).expect("an api");
+    use_context_provider(crate::cockpit::kept_forms::FormSessions::default);
+    let unsaved = crate::cockpit::kept_forms::use_unsaved(
+        "p1",
+        &[crate::cockpit::settings_overlay::REVIEW_FORM],
+    );
+    let mut closed = use_signal(|| false);
+    rsx! {
+        button { "data-control": CLOSE, onclick: move |_| closed.toggle() }
+        if closed() {
+            p { if unsaved { "The page: a change" } else { "The page: no change" } }
+        } else {
+            ReviewSettingsHost { api, project_id: "p1", on_applied: move |_| {} }
+        }
+    }
+}
+
+async fn an_open_host() -> (Rc<FixtureReviewSource>, crate::click_harness::Mounted) {
+    let source = Rc::new(FixtureReviewSource::base());
+    let api = ReviewApi {
+        reads: source.clone(),
+        writes: source.clone(),
+    };
+    HOST_API.with(|a| *a.borrow_mut() = Some(api));
+    let mut page = crate::click_harness::Mounted::mount_app(the_host);
+    page.until("the settings", |html| html.contains(SAMPLE_ID))
+        .await;
+    (source, page)
+}
+
+/// Saving the sample size put the saved formula back over one that was typed and not applied.
+#[tokio::test(flavor = "current_thread")]
+async fn saving_the_sample_size_keeps_a_formula_that_was_typed() {
+    let (source, mut page) = an_open_host().await;
+    page.type_text(RATE_ID, "7.5");
+    page.pump(20).await;
+    page.type_text(SAMPLE_ID, "3");
+    page.pump(20).await;
+    page.press_in(SAMPLE_ID, Key::Enter);
+    page.pump(100).await;
+    let calls = source.calls();
+    assert!(calls.contains(&"set_sample_size".to_string()), "{calls:?}");
+    let html = page.html();
+    assert!(html.contains("value=\"7.5\""), "{html}");
+    assert!(html.contains("value=\"3\""), "{html}");
+    assert!(html.contains(super::super::kept_forms::NOT_SAVED), "{html}");
+}
+
+/// `1.00` is `1.0`: there is nothing to apply, so neither the form nor the page speaks of a change.
+#[tokio::test(flavor = "current_thread")]
+async fn a_number_written_in_another_way_is_no_change() {
+    let (_, mut page) = an_open_host().await;
+    let saved = SettingsDraft::from_view(&dataset_base().settings);
+    for (field, typed, is_change) in [
+        (RATE_ID, format!("{}0 ", saved.rate), false),
+        (SAMPLE_ID, format!("0{}", saved.sample), false),
+        (RATE_ID, "7.5".to_string(), true),
+        (RATE_ID, saved.rate.clone(), false),
+        (SAMPLE_ID, "3".to_string(), true),
+    ] {
+        page.type_text(field, &typed);
+        page.pump(20).await;
+        let says = page.html().contains("Not saved yet.");
+        assert_eq!(says, is_change, "the form, {typed:?}");
+        page.click(CLOSE);
+        page.pump(20).await;
+        let says = page.html().contains("The page: a change");
+        assert_eq!(says, is_change, "the page, {typed:?}");
+        page.click(CLOSE);
+        page.until("the settings", |html| html.contains(SAMPLE_ID))
+            .await;
+    }
+}

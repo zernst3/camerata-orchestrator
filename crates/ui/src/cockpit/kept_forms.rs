@@ -55,10 +55,17 @@ impl KeptAbove for ProjectForms {
 }
 
 /// One field: what it holds, and what was saved when it was last filled from there.
-#[derive(PartialEq)]
 pub(crate) struct Field<V: 'static> {
     pub text: Signal<V>,
     pub saved: Signal<V>,
+    /// Whether two texts say the same to the form. An empty line in a list is no change.
+    same: fn(&V, &V) -> bool,
+}
+
+impl<V: 'static> PartialEq for Field<V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.saved == other.saved
+    }
 }
 
 impl<V: 'static> Clone for Field<V> {
@@ -72,11 +79,13 @@ impl<V: 'static> Copy for Field<V> {}
 impl<V: Clone + PartialEq + 'static> Field<V> {
     /// The store took `value`: the field is as saved, unless something else was typed meanwhile.
     pub(crate) fn stored(self, value: V) {
+        let as_saved = self.is_as_saved();
         let Self {
             mut text,
             mut saved,
+            ..
         } = self;
-        if *text.peek() == *saved.peek() {
+        if as_saved {
             text.set(value.clone());
         }
         saved.set(value);
@@ -88,6 +97,7 @@ impl<V: Clone + PartialEq + 'static> Field<V> {
         let Self {
             mut text,
             mut saved,
+            ..
         } = self;
         if *text.peek() == *sent {
             text.set(value.clone());
@@ -97,18 +107,27 @@ impl<V: Clone + PartialEq + 'static> Field<V> {
 
     /// Whether it holds something that is not saved. The component that asks follows both.
     pub(crate) fn is_unsaved(self) -> bool {
-        *self.text.read() != *self.saved.read()
+        !(self.same)(&self.text.read(), &self.saved.read())
+    }
+
+    /// The same question for code that is no component, which follows nothing.
+    pub(crate) fn is_as_saved(self) -> bool {
+        (self.same)(&self.text.peek(), &self.saved.peek())
     }
 }
 
 impl ProjectForms {
     /// The field `name`. What was typed there and not saved stays, and so does what it was typed
     /// over. A field that is as it was saved takes what is `saved` now.
-    fn field<V: Clone + PartialEq + 'static>(&self, name: &'static str, saved: V) -> Field<V> {
+    fn field<V: Clone + PartialEq + 'static>(
+        &self,
+        name: &'static str,
+        saved: V,
+        same: fn(&V, &V) -> bool,
+    ) -> Field<V> {
         let kept = self.fields.borrow().get(name).cloned();
         if let Some(field) = kept.and_then(|k| k.field.downcast_ref::<Field<V>>().copied()) {
-            let clean = *field.text.peek() == *field.saved.peek();
-            if clean && *field.saved.peek() != saved {
+            if field.is_as_saved() && *field.saved.peek() != saved {
                 field.stored(saved);
             }
             return field;
@@ -116,6 +135,7 @@ impl ProjectForms {
         let field = Field {
             text: Signal::new_in_scope(saved.clone(), self.scope),
             saved: Signal::new_in_scope(saved, self.scope),
+            same,
         };
         let kept = Kept {
             field: Rc::new(field),
@@ -149,8 +169,20 @@ pub(crate) fn use_field<V: Clone + PartialEq + 'static>(
     name: &'static str,
     saved: impl FnOnce() -> V,
 ) -> Field<V> {
+    use_field_that_says(project, name, saved, V::eq)
+}
+
+/// [`use_field`] for a form where two different texts can say the same. `same` is what the form
+/// itself asks, so a page that does not show the form never calls something a change that the form
+/// does not.
+pub(crate) fn use_field_that_says<V: Clone + PartialEq + 'static>(
+    project: &str,
+    name: &'static str,
+    saved: impl FnOnce() -> V,
+    same: fn(&V, &V) -> bool,
+) -> Field<V> {
     let forms: ProjectForms = use_kept(Some(project));
-    use_hook(|| forms.field(name, saved()))
+    use_hook(|| forms.field(name, saved(), same))
 }
 
 /// Send a form of `project`. It can be left before the answer comes. Its fields lie above the page, so

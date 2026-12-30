@@ -33,6 +33,16 @@ const SETTING_ON_ITS_WAY: &str =
     "A change that was just made is still being saved, so nothing was \
      started. Look in the settings that it is there, then work out the pre-flight again.";
 
+/// Said when **Start** is pressed while a change is on its way. Most of them change the run, so it
+/// promises no start.
+const START_WAITS: &str =
+    "A change is still being saved, so nothing has started yet. Stay on this \
+     page: if the change is for this run, the pre-flight has to be worked out again first.";
+
+/// Said when the wait ended with an old plan, for a person who looked away meanwhile.
+const RUN_CHANGED_MEANWHILE: &str = "What this run is made with changed, so nothing was started. \
+     Work out the pre-flight again.";
+
 /// The html id of the button that shows the one table: Queue, or the old screens' Review button.
 const REVIEW_OPEN_ID: &str = "review-open";
 
@@ -471,16 +481,20 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Tech debt. The architect moves findings between them until nothing is Unresolved, then
     // Processes the ignored + tech-debt buckets. State is LOCAL until Process.
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    // An inspection that was asked for did not start: it stays there until it was read.
+    let say_not_started = move |why: &str| {
+        crate::toast::push_toast_with(
+            toasts,
+            crate::toast::ToastKind::Warning,
+            why,
+            crate::toast::ToastLife::UntilDismissed,
+        );
+    };
     // The setting that was just changed got no answer in time. Whether the plan has it is not known,
     // so it is an old one: Start is off, and the plan can be worked out again.
     let mut setting_not_stored = move || {
         plan_is_old(ChangedChoice::Other);
-        crate::toast::push_toast_with(
-            toasts,
-            crate::toast::ToastKind::Warning,
-            SETTING_ON_ITS_WAY,
-            crate::toast::ToastLife::UntilDismissed,
-        );
+        say_not_started(SETTING_ON_ITS_WAY);
     };
     // The shared scan state (reset to None for a new inspection) + the cockpit view (so
     // "Complete onboarding" can switch the tab to Governed Development).
@@ -2398,16 +2412,24 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             crate::toast::push_toast(
                                 toasts,
                                 crate::toast::ToastKind::Info,
-                                "A change is still being saved. The inspection starts once it is saved.",
+                                START_WAITS,
                             );
                             spawn(async move {
                                 let stored = writes.over(&project, WRITES_WAIT).await;
                                 let live = live_project.and_then(|l| l.0.peek().clone());
                                 let same = live.is_none() || live == *planned_project.peek();
-                                if stored && same && *pending_start.peek() == planned {
-                                    start_now.call(());
-                                } else if !stored && *pending_start.peek() == planned {
-                                    setting_not_stored();
+                                let still_asked = *pending_start.peek() == planned;
+                                let old_now = matches!(*preflight.peek(), Some(PreflightState::Changed { .. }));
+                                match (stored, still_asked) {
+                                    (true, true) if same => start_now.call(()),
+                                    (true, true) => {
+                                        plan_is_old(ChangedChoice::Other);
+                                        say_not_started(RUN_CHANGED_MEANWHILE);
+                                    }
+                                    (true, false) if old_now => say_not_started(RUN_CHANGED_MEANWHILE),
+                                    (false, true) => setting_not_stored(),
+                                    // It was put away with Back, or another one was asked for.
+                                    (_, false) => {}
                                 }
                             });
                         },

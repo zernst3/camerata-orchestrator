@@ -27,7 +27,7 @@ use camerata_ui_core::review_settings::{
 };
 use dioxus::prelude::*;
 
-use super::kept_forms::{use_field, Field as KeptField, NotSavedLine};
+use super::kept_forms::{use_field_that_says, Field as KeptField, NotSavedLine};
 use super::settings_overlay::SettingsDoor;
 use super::tree::{run_to_the_end, LeftBehind};
 
@@ -36,6 +36,7 @@ use camerata_ui::review_source::ReviewSource;
 
 /// The html id of the rate of the escalation formula.
 pub(crate) const RATE_ID: &str = "rs-rate";
+const SAMPLE_ID: &str = "rs-sample";
 
 /// The line beside Apply: what applying does.
 pub(crate) const APPLY_NOTE: &str =
@@ -183,10 +184,10 @@ pub fn ReviewSettingsView(props: ReviewSettingsViewProps) -> Element {
             // ── Engine Check ──
             h3 { class: "scan-section-h", "Engine Check" }
             div { class: "audit-model-row",
-                label { class: "audit-model-label", r#for: "rs-sample", "Sample size per run" }
+                label { class: "audit-model-label", r#for: SAMPLE_ID, "Sample size per run" }
                 div { class: "review-settings-inline",
                     input {
-                        id: "rs-sample",
+                        id: SAMPLE_ID,
                         class: "review-settings-num",
                         r#type: "text",
                         inputmode: "numeric",
@@ -289,10 +290,14 @@ pub(crate) struct ReviewSettingsHostProps {
 pub(crate) fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
     let mut view = use_signal(|| None::<SettingsData>);
     let mut load_error = use_signal(|| None::<String>);
-    let kept = use_field(
+    let kept = use_field_that_says(
         &props.project_id,
         super::settings_overlay::REVIEW_FORM,
         || None::<SettingsDraft>,
+        |one, other| match (one, other) {
+            (Some(one), Some(other)) => one.says_the_same(other),
+            _ => one == other,
+        },
     );
     let mut draft = kept.text;
     let preview = use_signal(|| None::<EscalationBudgetOutcome>);
@@ -308,7 +313,7 @@ pub(crate) fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                     let saved = SettingsDraft::from_view(&v);
                     view.set(Some(v.clone()));
                     // A formula that was typed and not applied is there again, with what it does.
-                    if *draft.peek() == *kept.saved.peek() {
+                    if kept.is_as_saved() {
                         draft.set(Some(saved.clone()));
                     } else if let Some(typed) = draft.peek().clone() {
                         request_preview(&api, &v, &typed, view, draft, preview);
@@ -356,6 +361,7 @@ pub(crate) fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                         saving.set(true);
                         save_error.set(None);
                         let left = LeftBehind::here();
+                        let sent = current.sample.clone();
                         run_to_the_end(
                             async move {
                                 save_sample(
@@ -370,8 +376,14 @@ pub(crate) fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
                             move |saved| {
                                 match saved {
                                     Ok(reloaded) => {
-                                        draft.set(Some(SettingsDraft::from_view(&reloaded)));
-                                        kept.stored(Some(SettingsDraft::from_view(&reloaded)));
+                                        // A formula that was typed and not applied stays.
+                                        let stored = SettingsDraft::from_view(&reloaded);
+                                        let next = draft
+                                            .peek()
+                                            .as_ref()
+                                            .map(|d| d.with_stored_sample(&sent, &stored));
+                                        draft.set(next);
+                                        kept.stored(Some(stored));
                                         view.set(Some(reloaded));
                                     }
                                     Err(message) => save_error.set(Some(message)),

@@ -8,7 +8,7 @@ use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
 use super::inspection_settings::InspectionEvent;
-use super::kept_forms::{use_field, NotSavedLine};
+use super::kept_forms::{use_field_that_says, NotSavedLine};
 use super::settings_overlay::HeardLater;
 use super::tree::{run_to_the_end_of, LeftBehind};
 use crate::server_line::sent;
@@ -145,10 +145,11 @@ pub(super) fn ScanExclusionsEditor(
 ) -> Element {
     let app_folder = use_app_folder_copy();
     // The typing and the list it was made over are there again after another screen.
-    let field = use_field(
+    let field = use_field_that_says(
         &project_id,
         super::settings_overlay::EXCLUSIONS_FORM,
         || initial.join("\n"),
+        |one, other| patterns_of(one) == patterns_of(other),
     );
     let mut text = field.text;
     // The list the editor last loaded or saved: a save names it, and the server refuses the save

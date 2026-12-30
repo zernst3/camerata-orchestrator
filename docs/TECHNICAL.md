@@ -14462,7 +14462,10 @@ same way (`cockpit/kept_forms.rs`, `FormSessions`, `use_field(project, name, sav
 the text and the saved value it was typed over. A field nobody typed in follows the saved value; a
 save calls `stored`, and the text stays only when it was typed on meanwhile. A save that stores another
 value than the text (the model bands without their blanks, a rule form that is empty again) calls
-`stored_as` with what was sent. `NotSavedLine` beside each **Save** says "Not saved yet." while
+`stored_as` with what was sent. Where two texts can say the same (an empty line in the list of excluded
+files, `7.50` and `7.5` in the review settings) the form makes its field with `use_field_that_says` and
+its own comparison, so the form and a page that does not show it always give the same answer.
+`NotSavedLine` beside each **Save** says "Not saved yet." while
 `Field::is_unsaved`: without it a kept limit looks like the one in use. Send such a form with
 `save_form`, never with `spawn`: a task ends with its component, so the answer would never reach the
 field when the form was left meanwhile. `save_form` counts the write for its project, so an inspection

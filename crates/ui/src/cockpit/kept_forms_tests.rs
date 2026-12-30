@@ -182,6 +182,60 @@ fn inspection_with_excluded_files() -> Element {
     }
 }
 
+fn a_page_that_does_not_show_the_list() -> Element {
+    use_context_provider(FormSessions::default);
+    let mut away = use_signal(|| false);
+    let unsaved = use_unsaved("p1", &[crate::cockpit::settings_overlay::EXCLUSIONS_FORM]);
+    rsx! {
+        button { "data-control": AWAY, onclick: move |_| away.toggle() }
+        if away() {
+            p { if unsaved { "The page: a change" } else { "The page: no change" } }
+        } else {
+            ScanExclusionsEditor {
+                project_id: "p1",
+                initial: SAVED.with(|s| s.borrow().lines().map(str::to_string).collect::<Vec<_>>()),
+            }
+        }
+    }
+}
+
+/// Review of "nothing false": a line break after the last pattern made the page speak of a change
+/// that the form did not know. The page asks what the form asks.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_page_calls_only_that_a_change_which_the_form_calls_one() {
+    save("app/a\napp/b");
+    let mut page = Mounted::mount_app(a_page_that_does_not_show_the_list);
+    for (typed, is_change) in [
+        ("app/a\napp/b\n", false),
+        ("\n  app/a  \n\napp/b", false),
+        ("app/a", true),
+        ("", true),
+        ("app/a\napp/b", false),
+    ] {
+        page.type_text(EXCLUSIONS_TEXT_ID, typed);
+        page.pump(20).await;
+        assert_eq!(page.html().contains(NOT_SAVED), is_change, "{typed:?}");
+        page.click(AWAY);
+        page.pump(20).await;
+        let says = page.html().contains("The page: a change");
+        assert_eq!(says, is_change, "{typed:?}");
+        page.click(AWAY);
+        page.pump(20).await;
+    }
+    // Only an empty line was typed: the list that changed meanwhile is the one that shows.
+    page.type_text(EXCLUSIONS_TEXT_ID, "app/a\napp/b\n");
+    page.pump(20).await;
+    page.click(AWAY);
+    page.pump(20).await;
+    save("app/a\napp/agreed");
+    page.click(AWAY);
+    page.pump(20).await;
+    let html = page.html();
+    assert!(html.contains("app/agreed"), "{html}");
+    assert!(!html.contains(NOT_SAVED), "{html}");
+}
+
 /// The list grew on another screen while a pattern was half typed here. The typing is still there,
 /// the editor says that the list changed, and a save names the old list, so the server refuses it
 /// and the agreed file is not dropped.

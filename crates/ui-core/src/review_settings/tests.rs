@@ -625,3 +625,75 @@ fn a_formula_that_is_not_applied_is_unsaved_and_the_sample_does_not_count() {
     };
     assert!(!other_sample.formula_is_unsaved(&v));
 }
+
+#[test]
+fn a_number_written_in_another_way_says_the_same_and_no_number_only_itself() {
+    let v = view();
+    let saved = SettingsDraft {
+        rate: "7.5".into(),
+        floor: "25".into(),
+        sample: "10".into(),
+        ..draft(&v)
+    };
+    for (rate, floor, sample, same) in [
+        ("7.50", " 25", "010 ", true),
+        ("7.4", "25", "10", false),
+        ("7.5", "26", "10", false),
+        ("7.5", "25", "11", false),
+        ("", "25", "10", false),
+        ("7.5", "25", "ten", false),
+    ] {
+        let typed = SettingsDraft {
+            rate: rate.into(),
+            floor: floor.into(),
+            sample: sample.into(),
+            ..saved.clone()
+        };
+        assert_eq!(typed.says_the_same(&saved), same, "{rate} {floor} {sample}");
+        assert_eq!(saved.says_the_same(&typed), same, "{rate} {floor} {sample}");
+        assert!(typed.says_the_same(&typed));
+    }
+    let unticked = toggle_reason(&saved, EscalationReason::SecretExposure);
+    assert!(!unticked.says_the_same(&saved));
+}
+
+/// The two places that decide about a change agree: a valid formula is "not saved" exactly when it
+/// can be applied.
+#[test]
+fn a_valid_formula_is_unsaved_exactly_when_it_can_be_applied() {
+    let v = view();
+    let saved = draft(&v);
+    for rate in [
+        saved.rate.clone(),
+        format!(" {}0", saved.rate),
+        "7.5".into(),
+    ] {
+        let typed = SettingsDraft {
+            rate,
+            ..saved.clone()
+        };
+        let can_apply = formula_apply_state(&v, &typed, false, false).enabled();
+        assert_eq!(typed.formula_is_unsaved(&v), can_apply, "{}", typed.rate);
+    }
+}
+
+#[test]
+fn a_stored_sample_leaves_the_formula_and_what_was_typed_since() {
+    let v = view();
+    let typed = SettingsDraft {
+        rate: "7.5".into(),
+        sample: " 3".into(),
+        ..draft(&v)
+    };
+    let stored = SettingsDraft {
+        sample: "3".into(),
+        ..draft(&v)
+    };
+    let next = typed.with_stored_sample(" 3", &stored);
+    assert_eq!((next.rate.as_str(), next.sample.as_str()), ("7.5", "3"));
+    let later = SettingsDraft {
+        sample: "4".into(),
+        ..typed
+    };
+    assert_eq!(later.with_stored_sample(" 3", &stored), later);
+}
