@@ -264,6 +264,7 @@ fn a_question_about_a_called_function_says_what_that_one_does() {
     for (body, expected) in [
         (format!("begin {REFUSE} end;"), "helper asks"),
         (format!("begin perform verify_more(); {REFUSE} end;"), "helper asks"),
+        (format!("begin drop table if exists t; {REFUSE} end;"), "helper asks"),
         // An error that it swallows, one on a condition, and one about something else.
         (format!("begin {REFUSE} exception when others then null; end;"), "helper is hollow"),
         ("begin perform log(auth.uid()); if now() is null then raise exception 'no'; end if; end;".to_string(), "helper is hollow"),
@@ -561,6 +562,13 @@ fn a_check_on_one_way_of_several_is_a_question() {
         (format!("begin begin {WIPE} exception when no_data_found then {REFUSE} end; end;"), "caller named"),
         (caught("perform 1;", &format!("others then {REFUSE}")), "caller named"),
         // Every way goes past the check.
+        (format!("begin {WIPE} return query select 1; {REFUSE} end;"), "quiet"),
+        (format!("begin if p_name = 'x' then {WIPE} {REFUSE} end if; end;"), "quiet"),
+        (format!("begin if p_name = 'y' then null; else if p_name = 'x' then {WIPE} {REFUSE} end if; end if; end;"), "quiet"),
+        (format!("begin for i in 1..2 loop if p_name = 'x' then {WIPE} {REFUSE} end if; end loop; end;"), "quiet"),
+        (format!("begin case when p_name = 'x' then {REFUSE} for i in 1..2 loop exit when i = 1; end loop; {WIPE} else null; end case; end;"), "quiet"),
+        (format!("declare v text; begin v := (select role from members where id = p_id); if v = 'admin' then null; elsif auth.uid() is null then raise exception 'no'; end if; {WIPE} end;"), "quiet"),
+        (format!("begin perform 1; exception when others then {REFUSE} {WIPE} end;"), "quiet"),
         (after(&format!("case when p_name = 'x' then null; else null; end case; {REFUSE}")), "quiet"),
         (format!("begin case when p_name = 'x' then {REFUSE} {WIPE} else null; end case; end;"), "quiet"),
         (format!("begin case when p_name = 'x' then null; else {REFUSE} {WIPE} end case; end;"), "quiet"),

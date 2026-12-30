@@ -264,7 +264,7 @@ impl<'a> Flow<'a> {
         marks: &[String],
         derived: &BTreeSet<String>,
     ) -> bool {
-        let sent = self.sent_by_the_caller(marks);
+        let sent = self.sent_by_the_caller();
         let goes_on = one.conditions.windows(2).any(|pair| {
             let branch = pair[0].end..pair[1].start;
             let code = &self.code[pair[0].clone()];
@@ -290,16 +290,15 @@ impl<'a> Flow<'a> {
 
     /// The parameters, and the variables that are set to one of them, not to what a query found by
     /// it.
-    fn sent_by_the_caller(&self, marks: &[String]) -> BTreeSet<String> {
+    fn sent_by_the_caller(&self) -> BTreeSet<String> {
         let mut found: BTreeSet<String> = self.params.iter().cloned().collect();
         loop {
             let known = found.len();
             for piece in &self.pieces {
                 for (names, value) in self.assignments(piece) {
-                    let code = &self.code[value.clone()];
+                    let code = &self.code[value];
                     let is_query = ["select", "into", "for"].iter().any(|w| has_word(code, w));
-                    let caller = !self.places(value, marks, &BTreeSet::new()).is_empty();
-                    if !is_query && !caller && found.iter().any(|name| has_word(code, name)) {
+                    if !is_query && found.iter().any(|name| has_word(code, name)) {
                         found.extend(names);
                     }
                 }

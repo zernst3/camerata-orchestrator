@@ -403,7 +403,13 @@ fn a_statement_from_the_caller_stays_one_through_a_function() {
         ("begin v := p; begin v := 'select 1'; exception when others then null; end; execute v; end;", "caller"),
         ("begin begin v := p; perform 1 / 0; exception when others then v := 'select 1'; end; execute v; end;", "caller"),
         ("begin if c = 'x' then if c = 'z' then null; end if; v := p; else begin v := 'select 1'; end; end if; execute v; end;", "caller"),
+        ("begin if c = 'x' then v := p; else v := 'select ' || p; end if; execute v; end;", "caller"),
+        ("begin if c = 'x' then v := 'select ' || p; else v := p; end if; execute v; end;", "caller"),
+        ("begin v := p; begin drop table if exists t; v := 'select 1'; exception when others then null; end; execute v; end;", "caller"),
+        ("begin v := p; begin null; end; if c = 'x' then v := 'select 1'; end if; execute v; end;", "caller"),
         // Every way sets something else.
+        ("begin v := p; case c when 'x' then v := 'select 1'; when 'y' then v := 'select 2'; end case; execute v; end;", "nothing"),
+        ("begin v := p; loop case c when 'x' then v := 'select 1'; exit when c is null; else v := 'select 2'; end case; execute v; end loop; end;", "nothing"),
         ("begin if p = 'a' then p := 'select 1'; else p := 'select 2'; end if; execute p; end;", "nothing"),
         ("begin v := p; case c when 'x' then v := 'select 1'; else v := 'select 2'; end case; execute v; end;", "nothing"),
         ("begin v := p; begin v := 'select 1'; end; execute v; end;", "nothing"),
