@@ -199,7 +199,7 @@ fn told_apart(look: &Look<'_, '_, '_>, inner: bool) -> Option<Kinds> {
                 at: test.at,
                 handler: look.start_of(test.leads_to),
                 taken: look.taken_of(&key, &text),
-                needs_a_sender: !test.is_fixed,
+                needs_a_sender: !test.is_fixed && !look.is_given_here(&key, &text),
             });
         }
     }
@@ -328,6 +328,46 @@ impl Look<'_, '_, '_> {
             }
         }
         found
+    }
+
+    /// Whether the code gives such a message itself to what gets those of the connection:
+    /// `dispatch({ type: "reset" })` beside `dispatch(JSON.parse(e.data))`.
+    fn is_given_here(&self, key: &str, name: &str) -> bool {
+        let Some(key) = KEYS.iter().find(|known| **known == key) else {
+            return false;
+        };
+        self.handed.iter().any(|(call, index)| {
+            let Some(module) = self.code.program.module(call.file) else {
+                return false;
+            };
+            let tree = &module.tree;
+            let called = tree.child(call.node, "function");
+            let by_name = called
+                .filter(|called| tree.is(*called, "identifier"))
+                .and_then(|called| module.key_of(tree.text(called), called))
+                .map(|name| module.places_of(name))
+                .unwrap_or_default();
+            let by_name = by_name.iter().filter_map(|place| {
+                let up = tree.parent(*place);
+                (tree.child(up, "function") == Some(*place)).then_some(At {
+                    file: call.file,
+                    node: up,
+                })
+            });
+            let function = self.code.program.callee(*call);
+            let more = function.and_then(|function| self.code.callers_of(function));
+            let more = more.into_iter().flat_map(|(calls, _)| calls);
+            let mut others = by_name.chain(more).filter(|other| other != call);
+            others.any(|other| {
+                let given = self.code.argument(other, *index);
+                let is_object = |at: &At| self.code.program.kind(*at) == "object";
+                given.filter(is_object).is_some_and(|given| {
+                    let names = self.code.names_of_member(given, key);
+                    let mut names = names.into_iter().flatten();
+                    names.any(|n| n.pattern.plain() == Some(name))
+                })
+            })
+        })
     }
 
     /// The names that this table is asked for by themselves.

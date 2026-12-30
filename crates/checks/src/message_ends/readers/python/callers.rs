@@ -281,6 +281,16 @@ impl<'t> Walk<'t> {
         let [value] = self.local_values(at, name)?[..] else {
             return None;
         };
+        self.put_in_queue(at, value)
+    }
+
+    /// The same for the call that takes it out: `await self.messages.get()`.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn put_in_queue(
+        &self,
+        at: usize,
+        value: Node<'t>,
+    ) -> Option<(Vec<(usize, Node<'t>, Node<'t>)>, bool)> {
         let queue = self.queue_of(at, value)?;
         let mut found = Vec::new();
         let mut complete = true;

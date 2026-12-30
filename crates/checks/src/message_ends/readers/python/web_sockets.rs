@@ -783,6 +783,15 @@ impl<'t> Walk<'t> {
                         on_the_way: Vec::new(),
                     });
                 }
+                if let Some((all, complete)) = self.put_in_queue(at, node) {
+                    if !complete {
+                        found.push(not_shown);
+                    }
+                    for (at, put, item) in all {
+                        self.messages((at, item), Some((at, put)), left, found);
+                    }
+                    return;
+                }
                 let first = Arguments::of(file, node).plain.first().copied();
                 match (name, first) {
                     ("dict", None) => found.push(Message {
@@ -856,6 +865,24 @@ impl<'t> Walk<'t> {
                         for message in found[from..].iter_mut().filter(|_| is_it) {
                             message.whole = (at, node);
                         }
+                    }
+                    return;
+                }
+                // `**data`: what each caller names.
+                if let Some(calls) = self
+                    .takes_all_names((at, node))
+                    .and_then(|(function, _)| self.calls_of(at, function))
+                {
+                    if !calls.complete || calls.all.is_empty() {
+                        found.push(not_shown);
+                    }
+                    for call in calls.all {
+                        found.push(Message {
+                            object: Some((at, node)),
+                            whole: (at, node),
+                            by: Some(self.through(call, by)),
+                            on_the_way: Vec::new(),
+                        });
                     }
                     return;
                 }
@@ -938,6 +965,10 @@ impl<'t> Walk<'t> {
     ) -> Vec<(Option<&'static str>, Pattern, Option<In<'t>>)> {
         let mut found = Vec::new();
         for key in KEYS {
+            found.extend(self.names_put_under(message, key));
+            if object.kind() == "identifier" {
+                continue;
+            }
             if let Some(value) = self.value_in_model((at, object), key) {
                 let names = match value {
                     Some((at, value)) => self.names_of(at, value),
@@ -974,6 +1005,52 @@ impl<'t> Walk<'t> {
             };
             if is_open {
                 found.push((None, Pattern::open(), None));
+            }
+        }
+        found
+    }
+
+    /// The names that a message gets after it was made, `data["type"] = type`, or from the caller of
+    /// `def tell(ws, **data)`.
+    #[allow(clippy::type_complexity)]
+    fn names_put_under(
+        &mut self,
+        message: &Message<'t>,
+        key: &'static str,
+    ) -> Vec<(Option<&'static str>, Pattern, Option<In<'t>>)> {
+        let mut places = vec![message.whole];
+        places.extend(message.on_the_way.iter().copied());
+        places.dedup();
+        let mut values = Vec::new();
+        for place in places {
+            values.extend(self.put_under(place, key));
+        }
+        let is_all_names = message
+            .object
+            .is_some_and(|(_, object)| object.kind() == "identifier");
+        if let Some((at, call)) = message.by.filter(|_| is_all_names) {
+            let named = Arguments::of(&self.files[at], call).named;
+            let is_taken = |name: &str| {
+                let function = self.takes_all_names(message.whole);
+                let mut all = function.into_iter().flat_map(|(_, all)| all);
+                all.any(|p| self.files[message.whole.0].name_of_parameter(p) == Some(name))
+            };
+            let given = named.into_iter();
+            let given = given.filter(|(name, _)| *name == key && !is_taken(name));
+            values.extend(given.map(|(_, value)| (at, value)));
+        }
+        let mut found = Vec::new();
+        for (at, value) in values {
+            for (name, by) in self.names_of(at, value) {
+                let is_it = match (by, message.by) {
+                    (Some(by), Some(of)) => {
+                        self.is_on_the_way(by, of) || self.is_on_the_way(of, by)
+                    }
+                    _ => true,
+                };
+                if is_it {
+                    found.push((Some(key), name, by));
+                }
             }
         }
         found

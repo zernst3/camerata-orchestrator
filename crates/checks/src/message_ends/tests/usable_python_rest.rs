@@ -199,3 +199,53 @@ fn an_inner_part_that_changes_on_the_way() {
     let own = format!("{models}    @field_serializer(\"order\")\n    def write(self, order):\n        return look(order)\n");
     count(&of(&own, &sends), PAGE, 0);
 }
+
+/// The name is put in after the message was made, or the caller names all parts of it.
+#[test]
+fn a_name_that_is_put_in_later() {
+    let server = |pay: &str, helper: &str| {
+        format!("{HEAD}{helper}\n@app.websocket(\"/live\")\nasync def live(ws: WebSocket):\n    await ws.accept()\n    {}\n", pay.replace('\n', "\n    "))
+    };
+    let web = "const ws = new WebSocket(\"/live\");\nws.onmessage = (e) => {\n  const m = JSON.parse(e.data);\n  if (m.type === \"paid\") pay(m.id.trim());\n  if (m.type === \"left\") leave(m.id.trim());\n};\n";
+    let set = "async def tell(ws, kind, **data):\n    data[\"type\"] = kind\n    await ws.send_json(data)\n";
+    let named = "async def tell(ws, **data):\n    await ws.send_json(data)\n";
+    let queue = "import asyncio\nq = asyncio.Queue()\nasync def paid():\n    await q.put({\"type\": \"paid\", \"id\": \"a\"})\nasync def left():\n    await q.put({\"type\": \"left\", \"id\": \"a\"})\n";
+    for (body, helper) in [
+        (
+            "await tell(ws, \"paid\", id=\"a\")\nawait tell(ws, \"left\", id=\"a\")",
+            set,
+        ),
+        (
+            "await tell(ws, type=\"paid\", id=\"a\")\nawait tell(ws, type=\"left\", id=\"a\")",
+            named,
+        ),
+        (
+            "m = {\"id\": \"a\"}\nm[\"type\"] = \"paid\"\nawait ws.send_json(m)\nn = {\"id\": \"a\"}\nn[\"type\"] = \"left\"\nawait ws.send_json(n)",
+            "",
+        ),
+        (
+            "while True:\n    await ws.send_json(await q.get())",
+            queue,
+        ),
+    ] {
+        let right = server(body, helper);
+        count(&right, web, 0);
+        let seen = repo(&[("server/live.py", &right), ("web/live.js", web)]);
+        assert_eq!(lines(&seen).len(), 1, "{right} {:#?}", lines(&seen));
+        let name = right.replace("\"left\"", "\"leftt\"");
+        count(&name, web, 2);
+        let field = right
+            .replacen("id=\"a\"", "key=\"a\"", 1)
+            .replacen("\"id\": \"a\"", "\"key\": \"a\"", 1);
+        count(&field, web, 1);
+    }
+    // What the caller hands on isn't shown.
+    let open = server("await tell(ws, **load())", named);
+    let seen = repo(&[("server/live.py", &open), ("web/live.js", web)]);
+    assert!(
+        lines(&seen).concat().contains("Can't tell"),
+        "{:#?}",
+        lines(&seen)
+    );
+    assert!(seen.found.differences.is_empty(), "{:#?}", lines(&seen));
+}

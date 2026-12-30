@@ -156,23 +156,8 @@ impl<'t> Walk<'t> {
         by: Option<In<'t>>,
         left: usize,
     ) -> Option<Shape> {
+        let (function, all) = self.takes_all_names((at, node))?;
         let file = &self.files[at];
-        let name = file.text(node);
-        let function = file.scopes.around(node, name)?;
-        let all = named_children(function.child_by_field_name("parameters")?);
-        let is_it = |parameter: &Node<'t>| {
-            let kind = parameter.kind();
-            // `**data: Any`
-            let inner = match kind {
-                "typed_parameter" => named_children(*parameter).first().copied(),
-                _ => Some(*parameter),
-            };
-            inner.is_some_and(|inner| {
-                inner.kind() == "dictionary_splat_pattern"
-                    && file.text(inner).trim_start_matches('*').trim() == name
-            })
-        };
-        all.iter().any(is_it).then_some(())?;
         let calls = self.calls_of(at, function)?.all.into_iter();
         let by = by?;
         let mut calls = calls.filter(|call| self.is_on_the_way(*call, by));
@@ -196,6 +181,49 @@ impl<'t> Walk<'t> {
             }
         }
         Some(Shape::Fields(fields))
+    }
+
+    /// The function whose `**data` this name is, and its parameters.
+    pub(super) fn takes_all_names(&self, (at, node): In<'t>) -> Option<(Node<'t>, Vec<Node<'t>>)> {
+        let file = &self.files[at];
+        let name = file.text(node);
+        let function = file.scopes.around(node, name)?;
+        let all = named_children(function.child_by_field_name("parameters")?);
+        let is_it = |parameter: &Node<'t>| {
+            let kind = parameter.kind();
+            // `**data: Any`
+            let inner = match kind {
+                "typed_parameter" => named_children(*parameter).first().copied(),
+                _ => Some(*parameter),
+            };
+            inner.is_some_and(|inner| {
+                inner.kind() == "dictionary_splat_pattern"
+                    && file.text(inner).trim_start_matches('*').trim() == name
+            })
+        };
+        let is_it = all.iter().any(is_it);
+        is_it.then_some((function, all))
+    }
+
+    /// What is put under `key` after the message was made: `type` of `data["type"] = type`.
+    pub(super) fn put_under(&self, (at, name): In<'t>, key: &str) -> Vec<In<'t>> {
+        let file = &self.files[at];
+        if name.kind() != "identifier" {
+            return Vec::new();
+        }
+        let of = file.text(name);
+        let scope = file.scopes.around(name, of);
+        let places = file.names.get(of).into_iter().flatten();
+        let found = places.filter_map(|place| {
+            let up = file.up(*place).filter(|up| up.kind() == "subscript")?;
+            let set = file.up(up).filter(|set| set.kind() == "assignment")?;
+            let is_it = up.child_by_field_name("value") == Some(*place)
+                && set.child_by_field_name("left") == Some(up)
+                && file.scopes.around(*place, of) == scope
+                && file.plain_text(up.child_by_field_name("subscript")?)? == key;
+            is_it.then_some((at, set.child_by_field_name("right")?))
+        });
+        found.collect()
     }
 
     /// `data["total"] = 5`, `data.update(...)` after the dictionary was made.

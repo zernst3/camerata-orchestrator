@@ -205,6 +205,8 @@ pub(super) struct Look<'c, 'p, 's> {
     pub(super) asked: HashMap<At, Asked>,
     /// Names that a table is asked for beside those of the messages: `*` of `emit("*", message)`.
     pub(super) fixed: Vec<(At, String)>,
+    /// The calls that hand the message on, and which value of them it is.
+    pub(super) handed: Vec<(At, usize)>,
     /// Whose functions count, when a caller gives one.
     pub(super) callers: Callers,
     wire: Option<Wire>,
@@ -223,6 +225,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             parts: HashMap::new(),
             asked: HashMap::new(),
             fixed: Vec::new(),
+            handed: Vec::new(),
             callers: Callers::default(),
             wire: None,
             names: HashSet::new(),
@@ -832,6 +835,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         let index = tree.children(arguments.node).position(|a| a == at.node);
         let before = tree.children(arguments.node).take(index.unwrap_or(0));
         let is_shifted = before.into_iter().any(|a| tree.is(a, "spread_element"));
+        self.handed.extend(index.map(|index| (call, index)));
         let function = self.code.program.callee(call).filter(|_| !is_shifted);
         if let (None, Some(index), Some(called), false) = (function, index, called, is_shifted) {
             let called = At {

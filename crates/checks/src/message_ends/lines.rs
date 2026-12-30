@@ -1,6 +1,8 @@
 //! The result as lines for the operator. Each row of [`Comparison::rows`] is one line, and each
 //! [`Note`](super::Note) one more.
 
+use std::collections::BTreeSet;
+
 use super::compare::{Comparison, Difference, Kind, Like};
 use super::fields::words;
 use super::form::{End, Lists, Side};
@@ -20,7 +22,15 @@ impl Comparison {
         // An answer is part of the message it answers.
         let ends = lists.ends.iter().filter(|e| !e.road.is_of_answers());
         let (sent, received): (Vec<&End>, Vec<&End>) = ends.partition(|e| e.side == Side::Sends);
-        let (sent, received) = (sent.len(), received.len());
+        // `send("move", a); send("move", b);` on one line is one place.
+        let count = |ends: Vec<&End>| {
+            let places = ends.into_iter().map(|e| {
+                let at = (&e.repo, &e.place.file, e.place.line);
+                (at, e.road.name, &e.channel, &e.name)
+            });
+            places.collect::<BTreeSet<_>>().len()
+        };
+        let (sent, received) = (count(sent), count(received));
         let mut lines = vec![format!(
             "Sent in {sent}, received in {received}, to look at: {}.",
             self.rows()
@@ -74,7 +84,13 @@ fn in_repo(repo: &str, place: &Place) -> String {
 
 fn sentence(difference: &Difference, ends: &[End]) -> String {
     let place = |at: &usize| in_repo(&ends[*at].repo, &ends[*at].place);
-    let places = listed(difference.ends.iter().map(place));
+    let mut places: Vec<String> = Vec::new();
+    for place in difference.ends.iter().map(place) {
+        if !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    let places = listed(places);
     let what = difference.ends.first().map_or_else(String::new, |at| {
         let end = &ends[*at];
         match end.channel.to_string().as_str() {

@@ -157,3 +157,36 @@ fn a_table_that_changes_in_another_way() {
     let said = lines(&seen).concat();
     assert!(said.contains("Can't tell"), "{said}");
 }
+
+/// `dispatch({ type: "RESET" })` beside the messages of the connection.
+#[test]
+fn a_message_that_the_page_gives_itself() {
+    let two = SERVER.replace(
+        "  ws.send(JSON.stringify({ type: \"seen\", id: \"a\" }));\n",
+        "",
+    );
+    let page = |own: &str| {
+        format!("import {{ useReducer, useEffect }} from \"react\";\nfunction reducer(state, action) {{\n  switch (action.type) {{\n    case \"paid\": return pay(action.id.trim());\n    case \"left\": return leave(action.id.trim());\n    case \"RESET\": return {{}};\n    default: return state;\n  }}\n}}\nexport function Page() {{\n  const [state, dispatch] = useReducer(reducer, {{}});\n  useEffect(() => {{\n    const ws = new WebSocket(`ws://${{location.host}}/live`);\n    ws.onmessage = (e) => dispatch(JSON.parse(e.data));\n  }}, []);\n  return <button onClick={{() => dispatch({own})}}>{{state.id}}</button>;\n}}\n")
+    };
+    let of = |own: &str| {
+        repo(&[
+            ("server/live.ts", two.as_str()),
+            ("web/live.tsx", &page(own)),
+        ])
+    };
+    let right = of("{ type: \"RESET\" }");
+    assert_eq!(lines(&right).len(), 1, "{:#?}", lines(&right));
+    let wrong = of("{ type: \"RESTE\" }");
+    assert_eq!(wrong.found.differences.len(), 1, "{:#?}", lines(&wrong));
+}
+
+/// Two messages on one line are one place.
+#[test]
+fn a_place_is_named_once() {
+    let web = "const ws = new WebSocket(`ws://${location.host}/live`);\nconst send = (type, data) => ws.send(JSON.stringify({ type, ...data }));\nexport const a = () => { send(\"moved\", { x: 1 }); send(\"moved\", { y: 1 }); };\nexport const b = () => send(\"stopped\", { x: 1 });\n";
+    let server = "import { WebSocketServer } from \"ws\";\nconst wss = new WebSocketServer({ port: 1 });\nwss.on(\"connection\", (ws) => {\n  ws.on(\"message\", (raw) => { const m = JSON.parse(raw); if (m.type === \"stopped\") stop(m.x); });\n});\n";
+    let seen = repo(&[("server/live.ts", server), ("web/live.ts", web)]);
+    let all = lines(&seen);
+    assert_eq!(all[0], "Sent in 2, received in 1, to look at: 1.");
+    assert_eq!(all[1].matches("live.ts:3").count(), 1, "{all:#?}");
+}
