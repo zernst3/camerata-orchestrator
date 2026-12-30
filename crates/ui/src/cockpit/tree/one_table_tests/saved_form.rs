@@ -11,6 +11,7 @@ use crate::cockpit::viewer::FOCUS_LOG;
 use crate::toast::{ToastKind, ToastLife};
 use camerata_ui_core::depends_on_check::half_typed::BACK_AGAIN;
 
+const CHECK_FORM: &str = "site-detail-check-form";
 const TYPED: &str = "Can the second row be reached?";
 
 /// Open rows a check can be written on.
@@ -218,6 +219,20 @@ async fn what_is_half_typed_in_a_check_is_there_again_on_its_row() {
         on.page.click(button);
         on.page.pump(100).await;
         assert!(on.html().contains(typed), "{field}: back again");
+        // Nor does `E`, straight away or with the form of the field that its letter opens.
+        on.key("e").await;
+        assert!(!on.html().contains(CHECK_FORM), "{field}: E asks");
+        on.page.click(button);
+        on.page.pump(100).await;
+        assert!(on.html().contains(typed), "{field}: back after E");
+        on.key("e").await;
+        on.key("d").await;
+        assert!(on.html().contains(EDIT_REASON), "{field}: the detail opens");
+        on.page.click(FORM_CANCEL);
+        on.page.pump(100).await;
+        on.page.click(button);
+        on.page.pump(100).await;
+        assert!(on.html().contains(typed), "{field}: back after E and D");
         on.page.click(FORM_CANCEL);
         on.page.pump(100).await;
         on.page.click(button);
@@ -258,8 +273,33 @@ async fn a_form_opened_again_during_its_save_closes_with_it() {
     assert!(on.html().contains(TYPED));
     on.writes.held_back.set(false);
     on.page.pump(400).await;
-    assert!(!on.html().contains("site-detail-check-form"));
+    assert!(!on.html().contains(CHECK_FORM));
     assert_eq!(on.written().len(), 1);
+}
+
+/// Refused once, sent again, and the form opened again meanwhile: it closes when that Save works,
+/// though the one that was sent had the refusal in it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_form_sent_again_after_a_refusal_closes_too() {
+    let [first, second] = two_rows(&dataset_base());
+    let mut on = Page::on(Some(door_to(&first))).await;
+    on.type_a_check(TYPED).await;
+    *on.writes.refuse.borrow_mut() = Some("The project is locked.".to_string());
+    on.page.click(EDIT_COMMIT);
+    on.page.pump(400).await;
+    assert!(on.html().contains("The project is locked."));
+    *on.writes.refuse.borrow_mut() = None;
+    on.writes.held_back.set(true);
+    on.page.click(EDIT_COMMIT);
+    on.page.pump(50).await;
+    on.go_to(&second).await;
+    on.go_to(&first).await;
+    on.page.click(CHECK_BUTTON);
+    on.page.pump(100).await;
+    assert!(on.html().contains(TYPED));
+    on.writes.held_back.set(false);
+    on.page.pump(400).await;
+    assert!(!on.html().contains(CHECK_FORM));
 }
 
 impl Page {

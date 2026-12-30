@@ -21,7 +21,7 @@ impl Page {
     }
 
     /// Press `key` with the table in focus.
-    async fn key(&mut self, key: &str) {
+    pub(super) async fn key(&mut self, key: &str) {
         let table = *self.page.keyed_regions().first().expect("the table");
         self.page.press_key(table, Key::Character(key.to_string()));
         self.page.pump(200).await;

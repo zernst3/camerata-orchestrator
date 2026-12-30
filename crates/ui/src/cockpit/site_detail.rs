@@ -25,7 +25,7 @@ use camerata_api_types::edits::{Edit, EditField, FindingAdded};
 use camerata_api_types::review::{FpReason, PossibleFalsePositive};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui_core::depends_on_check::answer::CheckStep;
-use camerata_ui_core::depends_on_check::half_typed::{FormOf, HalfTyped, BACK_AGAIN};
+use camerata_ui_core::depends_on_check::half_typed::{same_texts, FormOf, HalfTyped, BACK_AGAIN};
 use camerata_ui_core::edits::anchor::{Leaving, PaneMemory};
 use camerata_ui_core::edits::{
     ack_detail, ack_line, ack_state, added_message, added_outcome, chord_hint, chord_letter,
@@ -1647,17 +1647,9 @@ impl DetailCtl {
                 return;
             }
         }
-        let mut next = reduce(mode.peek().clone(), &action, row, ctx);
-        let mut back_again = false;
-        if action.opens_a_form() {
-            let mut half_typed = self.half_typed;
-            let mut half_typed = half_typed.write();
-            half_typed.leave(&mode.peek());
-            if let Some(before) = half_typed.open(&next, row) {
-                next = before;
-                back_again = true;
-            }
-        }
+        let next = reduce(mode.peek().clone(), &action, row, ctx);
+        let mut half_typed = self.half_typed;
+        let (next, back_again) = half_typed.write().turn(&mode.peek(), next, &action, row);
         let opened_snippet = matches!(&next, DetailMode::Add(_));
         mode.set(next);
         let mut notice = self.notice;
@@ -1803,7 +1795,8 @@ impl DetailCtl {
     /// was left and opened again is the same one too.
     fn still_open(&self, saved: &SavedForm) -> bool {
         let again = || saved.of.is_some() && self.half_typed.peek().open_one() == saved.of.as_ref();
-        *self.mode.peek() == saved.mode && (*self.site_no.peek() == saved.site_no || again())
+        same_texts(&self.mode.peek(), &saved.mode)
+            && (*self.site_no.peek() == saved.site_no || again())
     }
 
     /// `false` while the last form or stale line of the row is still being saved.

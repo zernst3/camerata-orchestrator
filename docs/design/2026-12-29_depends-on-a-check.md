@@ -409,7 +409,8 @@ From the second review of the first step. None of them holds it back.
 
 From the review of the second step. Its three faults are repaired: two different checks of one Fix, a question with code marks and an undo that stops half way. So are the keyboard after **Undo the check**, the reason of a severity whose check was answered with "no problem" and most of the time an Undo of a very large group took.
 
-- Half an answer (who said it and the note) was gone when another row was picked, and so was half a question. Repaired: both wait on their row until **Save** or **Cancel**. The other forms of the pane still lose what is typed. The list of kept texts that is being built for the navigation should take the whole pane in, and these two with it.
+- Half an answer (who said it and the note) was gone when another row was picked, and so was half a question. Repaired: both wait on their row until **Save** or **Cancel**, as long as the reviewer stays on the screen. Another screen still ends them, and nothing on a row shows that half a text waits there. The other forms of the pane still lose what is typed. The list of kept texts that is being built for the navigation should take the whole pane in, and these two with it.
+- While the pane asks for the letter of a field it says "Esc cancels". The review saw that Esc didn't end it while the table had the keyboard. It is older than this step and nothing is lost by it.
 - An answer whose undo stopped half way was still offered by the stale line after the code changed. Repaired: the undo comes to its end first and only the check comes over. A check whose own undo stopped half way isn't offered any more in that case, but its stale Confirmed is, without the question. A person has to press it.
 - The time to answer or to undo grows faster than the number of rows. The review measured 0.8 and 0.9 seconds for 1,000 rows and 10 and 13 for 4,000 in a debug build. One question for that many rows is unlikely.
 
