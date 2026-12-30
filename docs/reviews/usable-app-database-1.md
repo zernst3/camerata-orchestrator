@@ -904,3 +904,42 @@ is missing are two things that stand *before* it: whose client it is, and which 
 
 **"One cause is one point"** does what it should: 23 points on the first 16 apps (1.4 per app), 24 on the eight newer ones (3.0 per app).
 All tables are named in the one point. Nothing was lost in the four older sets (93 of 106, 0 passed over, 0 of 63 look-alikes).
+
+## A twelfth look, at `fc617931582a9e58ba488778b374e497e11f6c85`
+
+Causes 1, 2 and 3 of the eleventh look are repaired, and the numbers on the new apps follow. No verdict, there is no marker.
+
+| | Older apps, four sets | Four newest apps | Together |
+|---|---|---|---|
+| Planted faults | 106 | 33 | 139 |
+| Reported for certain | 93 (88%) | **26 (79%)**, was 14 | 119 (86%) |
+| Can't tell | 13 | 7 | 20 |
+| Passed over | 0 | 0 | 0 |
+| Correct look-alikes reported | 0 of 63 | 0 of 16 | 0 of 79 |
+| Can't tell on the unchanged apps | 23 on the first 16 (1.4 per app), 24 on eight newer ones (3.0), 100 on the large one | **1 (0.25 per app)**, was 34 | |
+
+The largest app takes 20 seconds, as before. No made-up form of the older lists changed its answer.
+
+### Must be fixed
+
+1. **New: the text of the call is taken without a look at what the helper does with it.** The rule holds for
+   `env(name) => process.env[name]`. These helpers reach another project, and what their client asks for is now reported for certain:
+   - a list of the app's own: `const all = { SUPABASE_URL: process.env.PARTNER_SUPABASE_URL }`, `env = (name) => all[name]`
+   - another setting first: `process.env.PARTNER_SUPABASE_URL ?? process.env[name]`
+   - one name is switched: `if (name === "SUPABASE_URL") return process.env.PARTNER_SUPABASE_URL`
+   - a fixed address in the helper.
+   All four were "can't tell" one step before. And these two were wrong already: `process.env["PARTNER_" + name]` and
+   `process.env[tenant + "_" + name]`. The text of the call is the setting only when the helper uses its parameter, alone and unchanged, as
+   the key of the environment, and reads no other setting on the way to its answer. In every other case the old answer was the right one.
+   The forms are rare, but it is the first point of the page, and it is new.
+2. **Cause 4 of the eleventh look** (a folder of numbered files that is not called `migrations`) is the largest thing left: 3 of the 7 open faults and
+   the only open point of the four new apps.
+
+### Later
+
+- `flag ? env("A_URL") : env("B_URL")` is rightly "can't tell", but its reason still names the parameter: "the address `name`".
+- Of the 20 open faults, 6 are upserts on columns without a unique rule.
+- In `look.rs` the sentence that describes `in_another_spelling` now stands above `may_be_the_same`.
+
+**Where it stands against the page:** with 1 repaired, points 1, 2, 4 and 5 hold on what I measured. Point 3 holds on the first 16 and on the four newest
+apps, and not on the eight in between (3.0) and the large one.
