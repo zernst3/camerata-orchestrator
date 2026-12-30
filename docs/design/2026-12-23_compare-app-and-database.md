@@ -229,7 +229,19 @@ So the third point of the bar holds on the first 26 apps and not on the new ones
 
 **Known and still open:** items that are copied out of a parameter (`lines.map((line) => ({ ...line, order_id }))`), a client of a hand-written type, a filter put together as text for `.or()`, MySQL's `delete i from items i`. Each of them is "can't tell" and says why.
 
-**State:** review 2 says CHANGES (made on the commit before the marker). Its first cause, a false report through a helper for the settings, is repaired: the text of `env("SUPABASE_URL")` counts only when the function uses its parameter, alone and unchanged, as the key of the environment. The second one, numbered files in a folder that isn't called `migrations`, is next. The switch is off.
+## Round 3, after review 2
+
+Review 2 counted 119 of 139 planted faults as certain (86 of 100) on its own apps, 26 of 33 (79 of 100) on four apps that nobody had looked at, none passed over and no look-alike reported. It asked for two repairs. Both are done, with a third one that the measuring brought up:
+
+1. **A helper for the settings is looked at before its text counts.** `env("SUPABASE_URL")` is the setting only when the function uses its parameter, alone and unchanged, as the key of the environment and gives back nothing else. A line of the app's own `.env` file, found by the name, counts too. Every other helper leaves the project of its client open, and the reason names the call. The words that the function may hold are a closed list, so a form that nobody thought of is open and no false report.
+2. **A folder of numbered files under any name** (`sql/001-init.sql`) is a series when no folder of migrations stands beside it, every file has a number of its own, one of them makes a table, and code outside the tests lists the folder and takes its files of SQL. Without one of these signs a later file is one that may not have run, as before.
+3. **A join that the code puts in only sometimes.** `select country from events ${joined ? "join sessions ..." : ""}` was a certain fault for the text without the join. **This gave a false report on one of the first eleven apps.** It was there all along: until number 11 of round 2 an unrelated model with the same name hid it. A name that a second table may have is open now, with a reason of its own. A name that no table has is certain, with and without the join.
+
+**A correction.** The commit "Usable app-database 2: ready" says that everything the eleven looks named as must be fixed was repaired. That was wrong: the numbered folder of the eleventh look was missing. It is number 2 above.
+
+**Measured again after the three repairs:** sets 4, 5 and 6 are at 162 of 190, 111 of 169 and 151 of 173, none passed over and no look-alike reported. The first eleven apps are at 31 of 33. The reports and the open points on the unchanged apps are the same as in round 2. The numbered folder changes nothing in these sets, because none of their apps has one. Its effect can only be seen on the reviewer's apps.
+
+**State:** Usable app-database 3: ready for review. What stands against the bar is point 2 on set 5 and point 3 on the new sets (see "For the owner", numbers 6 and 7). The largest gain that is left is an upsert on columns without a unique rule, where the files show every rule of the table. The switch is off.
 
 ## For the owner
 
