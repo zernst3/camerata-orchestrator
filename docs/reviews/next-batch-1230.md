@@ -45,6 +45,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | A group decision that stopped counting, and how severe a row was shown | Group decision stopped 2 and Row severity seen 2 | `679a30ebf`, `2f6bb5369` | Three, see below |
 | The recorded form of the review names the mark and the hold of a check | Written for this batch: "Depends on a check" brought two new words into closed lists that the train records | not reviewed by another session yet | none |
 | Half a question of a check stays on its row, and an undo that stopped is ended | Depends on a check, open points 1b | `16a4aefe4` | One: the line of a decision that waits. It says both that the answer was taken back and that the code moved |
+| An undo after a lost answer takes back the right decision | Undo after a lost answer 2 | `6ee722888` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -157,6 +158,8 @@ container. One asks that the repository doesn't lie under `/tmp`. Two of the del
 With the last join, "Depends on a check, open points" (`34881fb6a`): clippy is clean, and 1,900 tests of `camerata-api-types` and
 `camerata-ui-core`, 1,467 server tests around it, 79 tests of six server programs, all 2,564 UI tests without a browser and 7 click-throughs pass. None fails.
 
+**Still running:** the tests of "Undo after a lost answer". Clippy is clean with it.
+
 **The repair in the check of one row** (`refuse_raised`): without it the new test fails.
 
 **Not run:** macOS, a release build, the reference pictures and the other click-throughs. The commits on this branch carry `[skip ci]` at their head,
@@ -164,18 +167,17 @@ so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 07:15 UTC.
+Looked at on December 30, 09:10 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
-| Undo after a lost answer | 1 was CHANGES |
 | Missing tests Supabase | 1 was CHANGES |
-| Usable settings | 1 was CHANGES |
-| Messages | 2 was CHANGES |
+| Usable settings | 2 was CHANGES |
+| Messages | 3 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
-Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`), and so is the next round (`59199c861`).
+Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`), and so is the next round (`2715b5e09`).
 
 ## For the owner
 
