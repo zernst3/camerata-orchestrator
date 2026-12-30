@@ -82,3 +82,23 @@ fn a_repository_that_asks_nothing_has_no_line() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn a_file_that_only_describes_tables_builds_no_query() {
+    let schema = "import { relations, sql, type InferSelectModel } from 'drizzle-orm';";
+    assert!(said(&[("src/schema.ts", schema)]).is_empty());
+    let asks = "import { sql, eq } from 'drizzle-orm';";
+    assert_eq!(said(&[("src/a.ts", asks)]).len(), 1);
+}
+
+#[test]
+fn a_database_on_the_device_is_said() {
+    let found = said(&[(
+        "src/a.ts",
+        "import * as SQLite from 'expo-sqlite';\nimport type { X } from 'expo-sqlite';",
+    )]);
+    assert_eq!(
+        found,
+        ["queries of `expo-sqlite` on the device (1) src/a.ts:1"]
+    );
+}

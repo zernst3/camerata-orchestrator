@@ -321,6 +321,7 @@ impl<'s> Asking<'_, 's> {
             };
             let mut open = open.clone();
             open.extend(read.open.map(str::to_string));
+            open.extend(read.under);
             found.queries.push(Query {
                 sql: None,
                 conflict: read.conflict,
@@ -465,7 +466,12 @@ impl<'s> Asking<'_, 's> {
         let links: Vec<&Link<'s>> = chain.links.iter().filter(is_known).collect();
         let is_mixed = links.len() < chain.links.len();
         // What the query selects first: a filter may name a table by the alias it gets there.
-        for link in links.iter().filter(|l| l.method == "select") {
+        let is_sure = |link: &&&Link<'s>| link.under.is_none();
+        for link in links
+            .iter()
+            .filter(is_sure)
+            .filter(|l| l.method == "select")
+        {
             let texts = link.arguments.first().map(|at| {
                 let texts = Texts::new(self.program).read(*at);
                 let texts: Vec<Option<String>> = texts.iter().map(|t| plain(t)).collect();
@@ -475,8 +481,18 @@ impl<'s> Asking<'_, 's> {
             varies |= texts.len() > 1;
             reading.select(texts);
         }
-        for link in &links {
+        for link in links.iter().filter(is_sure) {
             varies |= self.link(link, (&table, chain), &mut reading);
+        }
+        let mut under = Vec::new();
+        for link in &links {
+            let Some(why) = &link.under else { continue };
+            let mut own = Reading::default();
+            self.link(link, (&table, chain), &mut own);
+            // `if (state) query = query.eq("state", state)`: a name that this table may not have.
+            if link.method == "select" || !reading.takes(own) {
+                under.push(why.clone());
+            }
         }
         if varies && !is_one {
             reading = Reading::default();
@@ -499,6 +515,7 @@ impl<'s> Asking<'_, 's> {
             all_columns,
             conflict,
             sometimes,
+            under,
             open: (is_mixed || (varies && !is_one)).then_some(reasons::MIXED),
         }
     }
@@ -631,6 +648,7 @@ impl<'s> Asking<'_, 's> {
                 all: row.all && !row.varies && !row.by_type,
             },
         };
+        let under = chain.links.iter().filter_map(|link| link.under.clone());
         if chain.links.iter().any(Link::names_columns) {
             open = open.or(Some(reasons::OF_A_FUNCTION));
         }
@@ -642,6 +660,7 @@ impl<'s> Asking<'_, 's> {
             all_columns: false,
             conflict: Vec::new(),
             sometimes: Vec::new(),
+            under: under.collect(),
             open,
         }
     }
@@ -654,6 +673,8 @@ struct Read {
     /// The columns of `onConflict`.
     conflict: Vec<String>,
     sometimes: Vec<String>,
+    /// Calls that a condition in a helper decides on and whose names are not all shown.
+    under: Vec<String>,
     /// Why more names may be asked for.
     open: Option<&'static str>,
 }

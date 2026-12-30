@@ -196,6 +196,22 @@ fn a_name_of_one_form_of_a_row_is_no_certain_fault() {
 }
 
 #[test]
+fn a_name_that_old_types_keep_is_said() {
+    let gone = [TABLE, "alter table projects rename column note to remark;"];
+    let code = "supabase.from('projects').select('id, note');";
+    let found = compared_with(&gone, code, &[("src/live.ts", LIVE)]);
+    assert!(found.differences.is_empty() && found.in_types_only.is_empty());
+    let open: Vec<&str> = found
+        .not_compared
+        .iter()
+        .map(|n| n.reason.as_str())
+        .collect();
+    assert_eq!(open.len(), 1);
+    assert!(open[0].contains("the types are old"), "{open:?}");
+    assert_eq!(compared_with(&gone, code, &[]).differences.len(), 1);
+}
+
+#[test]
 fn a_column_of_another_table_that_may_be_asked_is_no_certain_fault() {
     let tables = "create table bills (id uuid primary key, paid boolean);
                   create table visits (id uuid primary key, day date);";

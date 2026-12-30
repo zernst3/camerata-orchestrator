@@ -28,6 +28,25 @@ const BUILDERS: &[&str] = &[
     "typeorm",
 ];
 
+/// Packages for a database on the phone itself. No file of the repository has to describe it.
+const ON_THE_DEVICE: &[&str] = &[
+    "@capacitor-community/sqlite",
+    "@op-engineering/op-sqlite",
+    "expo-sqlite",
+    "react-native-quick-sqlite",
+    "react-native-sqlite-storage",
+];
+
+/// What `drizzle-orm` gives to a file that describes tables and asks for nothing.
+const DESCRIBES: &[&str] = &[
+    "InferInsertModel",
+    "InferModel",
+    "InferSelectModel",
+    "defineRelations",
+    "relations",
+    "sql",
+];
+
 /// Calls of a Prisma client.
 const PRISMA: &[&str] = &[
     ".aggregate(",
@@ -169,8 +188,11 @@ impl Reader for Coverage {
                 }
             };
             if holds_script(path) {
-                for (line, name) in builders(text) {
+                for (line, name) in packages(text, BUILDERS) {
                     say(format!("queries that `{name}` builds"), line);
+                }
+                for (line, name) in packages(text, ON_THE_DEVICE) {
+                    say(format!("queries of `{name}` on the device"), line);
                 }
                 for line in requests(text) {
                     say("requests to the address of the database".to_string(), line);
@@ -207,11 +229,11 @@ fn holds_script(path: &str) -> bool {
 
 /// The packages that a file loads and that build queries, each with its line. A part of one that
 /// only describes tables asks nothing.
-fn builders(text: &str) -> impl Iterator<Item = (usize, &str)> {
+fn packages<'a>(text: &'a str, of: &'a [&str]) -> impl Iterator<Item = (usize, &'a str)> {
     let lines = text.lines().enumerate().map(|(at, line)| (at + 1, line));
     lines.filter_map(|(at, line)| {
         let line = line.trim();
-        if !BUILDERS.iter().any(|one| line.contains(one)) || line.starts_with("import type") {
+        if !of.iter().any(|one| line.contains(one)) || line.starts_with("import type") {
             return None;
         }
         let before = ["from ", "require(", "import(", "import "];
@@ -222,7 +244,16 @@ fn builders(text: &str) -> impl Iterator<Item = (usize, &str)> {
         })?;
         let name = bare(start);
         let describes = start.ends_with("-core") || start.contains("-core/");
-        (BUILDERS.contains(&name) && !describes).then_some((at, name))
+        let taken = line.split_once('{').and_then(|(_, l)| l.split_once('}'));
+        let mut taken = taken.into_iter().flat_map(|(names, _)| names.split(','));
+        let only_describes = name == "drizzle-orm"
+            && line.contains('{')
+            && line.contains('}')
+            && taken.all(|one| {
+                let one = one.trim();
+                one.is_empty() || one.starts_with("type ") || DESCRIBES.contains(&one)
+            });
+        (of.contains(&name) && !describes && !only_describes).then_some((at, name))
     })
 }
 

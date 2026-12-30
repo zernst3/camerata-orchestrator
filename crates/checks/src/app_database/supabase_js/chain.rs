@@ -23,6 +23,9 @@ pub(super) struct Link<'s> {
     pub(super) arguments: Vec<At>,
     /// It stands apart from the start of the query, so a condition may decide whether it runs.
     pub(super) is_later: bool,
+    /// Set when a condition in a helper that serves several queries decides whether it runs, with
+    /// the words that say so.
+    pub(super) under: Option<String>,
 }
 
 impl Chain<'_> {
@@ -206,7 +209,7 @@ impl<'s> Follow<'_, 's> {
                         return;
                     };
                     let arguments = module.arguments(call).into_iter();
-                    let link = Link {
+                    let mut link = Link {
                         method: tree.text(method),
                         arguments: arguments
                             .map(|node| At {
@@ -215,20 +218,22 @@ impl<'s> Follow<'_, 's> {
                             })
                             .collect(),
                         is_later: !is_start,
+                        under: None,
                     };
                     // A helper may do it for the queries of other tables only.
                     let depends = helper.is_some_and(|one| {
-                        is_after_a_branch(module, self.helpers[one].function.node, call)
+                        let function = self.helpers[one].function;
+                        is_after_a_branch(module, function.node, call)
+                            && !has_one_caller(self.program, function)
                     });
                     if depends && link.may_name_a_column() {
                         let path = self.program.path(from.file);
                         let line = tree.line(method);
-                        self.found.open.insert(format!(
+                        link.under = Some(format!(
                             "a condition in {path} decides whether line {line} adds to it"
                         ));
-                    } else {
-                        self.found.links.push(link);
                     }
+                    self.found.links.push(link);
                     if is_start {
                         self.found.last = tree.end_line(call);
                     }
@@ -446,6 +451,12 @@ impl<'s> Follow<'_, 's> {
         }
         self.go_on(helper, callers.known);
     }
+}
+
+/// Whether one call alone runs the function, so that what it does is meant for this query.
+fn has_one_caller(program: &Program<'_>, function: At) -> bool {
+    let callers = Callers::of(program, function);
+    callers.known.len() == 1 && callers.not_followed.is_empty()
 }
 
 /// Whether a condition in the function may keep the call from running: one around it, or one before

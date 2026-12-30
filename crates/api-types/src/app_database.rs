@@ -188,7 +188,8 @@ pub struct Query {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instead_of: Vec<Name>,
     /// Names it writes that only some forms of the row have, when the code does not show which form
-    /// goes there.
+    /// goes there, and names it asks for only under a condition of a function that serves other
+    /// queries too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sometimes: Vec<String>,
     /// Set when the code writes the query as SQL.

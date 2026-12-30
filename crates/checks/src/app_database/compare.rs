@@ -72,6 +72,12 @@ pub(in crate::app_database) mod reasons {
         "the type of the new row does not name it, and the row may hold more than its type says";
     pub(super) const SOMETIMES: &str =
         "only some forms of the row have it, and the code does not show which form goes here";
+    pub(super) const UNDER_A_CONDITION: &str =
+        "a condition in a function that serves several queries decides whether this one asks for \
+         it";
+    pub(super) const TYPES_KEEP_IT: &str =
+        "a file takes it away and the types of the live database still have it, so either the \
+         types are old or somebody put it back by hand";
     pub(super) const OF_ANOTHER: &str =
         "the code may ask several tables here, one of the others has the column, and nothing \
          shows which one it is";
@@ -543,10 +549,12 @@ impl<'a> Pass<'a> {
                 }
             }
             Found::Hidden(why) => self.leave_open(Some(format!("{table}.{name}")), &why),
-            Found::Gone(_)
-                if used == Used::Written && self.sometimes.iter().any(|one| one == name) =>
-            {
-                self.leave_open(Some(format!("{table}.{name}")), reasons::SOMETIMES);
+            Found::Gone(_) if self.sometimes.iter().any(|one| one == name) => {
+                let why = match used {
+                    Used::Written => reasons::SOMETIMES,
+                    _ => reasons::UNDER_A_CONDITION,
+                };
+                self.leave_open(Some(format!("{table}.{name}")), why);
             }
             Found::Gone(_) if self.is_of_another(database, name) => {
                 self.leave_open(Some(format!("{table}.{name}")), reasons::OF_ANOTHER);
@@ -742,6 +750,11 @@ impl<'a> Pass<'a> {
             _ => self.look.in_types(self.repo, of, name),
         };
         if in_types == Some(true) && !matches!(what, What::ArgumentLeftOut | What::ColumnLeftOut) {
+            // The types may be older than the file that takes the name away, or somebody put it back.
+            if gone.why.is_proven() {
+                let name = name.map(|name| format!(".{name}")).unwrap_or_default();
+                return self.leave_open(Some(format!("{of}{name}")), reasons::TYPES_KEEP_IT);
+            }
             self.whole = false;
             self.in_types_only.insert(InTypesOnly {
                 repo: self.repo.to_string(),

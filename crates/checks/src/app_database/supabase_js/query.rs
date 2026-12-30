@@ -157,6 +157,20 @@ impl Reading {
         self.sometimes.extend(names);
     }
 
+    /// Take the columns that a call under a condition names. `false` when it names more than that.
+    pub(super) fn takes(&mut self, own: Reading) -> bool {
+        let only_columns = own.writes.is_empty() && !own.writes_more && own.table.tables.is_empty();
+        if !only_columns || own.table.open {
+            return false;
+        }
+        for column in own.table.columns {
+            if self.table.columns.insert(column.clone()) {
+                self.sometimes.insert(column);
+            }
+        }
+        true
+    }
+
     pub(super) fn only_sometimes(&self) -> Vec<String> {
         self.sometimes.iter().cloned().collect()
     }

@@ -269,8 +269,8 @@ fn a_query_is_followed_into_a_helper_and_to_the_callers_of_its_function() {
         let found = told(&format!("{import}{code}"), &[("src/lib.ts", lib)]);
         assert_eq!(found, ["a reads[id, late]"], "{code}");
     }
-    // The same helper may serve another table, so what it does on a condition is no question to
-    // this one.
+    // The same helper serves another query too, so what it does on a condition may be meant for
+    // that one alone.
     let lib = "export function only(q, state) { if (state) { q = q.eq('state', state); }
           return q.order('id'); }
         export function mine(q, all) { if (all) return q; return q.eq('owner', 1); }";
@@ -278,17 +278,21 @@ fn a_query_is_followed_into_a_helper_and_to_the_callers_of_its_function() {
         let code = format!(
             "import {{ {helper} }} from './lib'; {helper}(supabase.from('a').select('b'), c);"
         );
-        let found = told(&code, &[("src/lib.ts", lib)]);
-        let why = format!("a condition in src/lib.ts decides whether line {line} adds to it");
-        assert!(
-            found[0].starts_with("a reads[b") && found[0].ends_with(&why),
-            "{found:?}"
-        );
-        assert!(
-            !found[0].contains("state") && !found[0].contains("owner"),
-            "{found:?}"
-        );
+        let text = format!("{CLIENT}{code}");
+        let both = format!("{text} {helper}(supabase.from('z').select('b'), c);");
+        let one = |code: &str| read(&[("src/a.ts", code), ("src/lib.ts", lib)]).queries[0].clone();
+        let name = if line == 1 { "state" } else { "owner" };
+        assert_eq!(one(&both).sometimes, [name]);
+        assert!(one(&both).open.is_empty());
+        // One call alone: it is meant for this query.
+        assert_eq!(one(&text).sometimes, Vec::<String>::new());
+        assert!(said(&one(&text)).contains(name));
     }
+    let lib = "export function only(q, by) { if (by) { q = q.eq(by, 1); } return q; }";
+    let code = "import { only } from './lib'; only(supabase.from('a').select('b'), c);
+        only(supabase.from('z').select('b'), c);";
+    let why = "a condition in src/lib.ts decides whether line 1 adds to it";
+    assert!(told(code, &[("src/lib.ts", lib)])[0].ends_with(why));
     let lib = "export function build(ask) { return ask().eq('mine', 1); }";
     let import = "import { build } from './lib';";
     let code = format!("{import}build(() => supabase.from('a').select('id'));");
