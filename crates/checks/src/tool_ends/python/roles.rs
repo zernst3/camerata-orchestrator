@@ -642,7 +642,9 @@ impl<'p, 's> Roles<'p, 's> {
         }
         let first = given_roles.first().map(|(_, _, role)| role.clone())?;
         // `result = args["id"]` in one branch says nothing about `result` in the next.
-        if matches!(first, Role::Field(..)) && bounds.len() > 1 {
+        // What it gets later says nothing about this place.
+        let is_one = before.len() == 1 || bounds.len() == 1;
+        if matches!(first, Role::Field(..)) && !is_one {
             return None;
         }
         if !matches!(first, Role::Args(_)) {

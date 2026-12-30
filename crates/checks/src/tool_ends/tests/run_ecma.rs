@@ -409,5 +409,6 @@ if (block.name === "a") result = block.input.b;
 else if (block.name === "c") { result = block.input.d; audit(result.e); }
 "#,
     ));
-    assert_eq!(found, ["a(b~)", "c(d~)"]);
+    // The one of its own branch is.
+    assert_eq!(found, ["a(b~)", "c(d!)"]);
 }

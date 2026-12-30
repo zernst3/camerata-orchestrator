@@ -2,6 +2,7 @@
 
 use super::reads::MAX_FUNCTIONS;
 use super::roles::parameter_name;
+use super::too_late::{is_one_or_other, is_too_late};
 use super::types;
 use crate::client_server::syntax::module::{is_function, Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
@@ -26,7 +27,12 @@ pub(super) fn need(program: &Program<'_>, at: At, key: &str) -> Option<Need> {
     if may_be_missing(program, at, key, MAX_FUNCTIONS) {
         return Some(Need::Copes);
     }
-    by_use(program, at, None, MAX_FUNCTIONS)
+    let found = by_use(program, at, None, MAX_FUNCTIONS)?;
+    let is_late = || program.module(at.file).is_some_and(|m| is_too_late(m, at));
+    Some(match found {
+        Need::Copes if is_late() => Need::HandedOn,
+        found => found,
+    })
 }
 
 /// Whether a default or a type at the place the value comes in says that it may be missing.
@@ -223,8 +229,10 @@ fn goes_on(
                     return Some(by_name(program, here(name), None, converted, left));
                 }
                 // `let id = args.id; if (!id) id = args.code`: no use says which one it is.
-                let is_set_again = field == "value" && is_set_again(module, name);
-                return is_set_again.then_some(Need::Copes);
+                let key = module.key_of(tree.text(name), name);
+                let is_open =
+                    field == "value" && key.is_some_and(|key| is_one_or_other(module, key));
+                return is_open.then_some(Need::Copes);
             }
             "arguments" => {
                 let index = tree.children(up).position(|a| a == node)?;
@@ -357,17 +365,6 @@ fn compares(module: &Module<'_>, condition: NodeId, value: &str, left: usize) ->
         }),
         _ => false,
     }
-}
-
-/// Whether a name gets another value after its declaration.
-fn is_set_again(module: &Module<'_>, name: NodeId) -> bool {
-    let tree = &module.tree;
-    let places = module
-        .key_of(tree.text(name), name)
-        .map_or(&[][..], |key| module.places_of(key));
-    places.iter().any(|place| {
-        tree.field(*place) == "left" && tree.is(tree.parent(*place), "assignment_expression")
-    })
 }
 
 fn always_throws(program: &Program<'_>, file: FileId, then: NodeId) -> bool {

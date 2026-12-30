@@ -98,6 +98,18 @@ impl<'t, 's> Reached<'t, 's> {
         })
     }
 
+    /// Whether both stand in one statement and in none of the blocks it holds, where the order in
+    /// the text says little: `berth.split() if berth else []`.
+    pub(super) fn is_in_one_statement(&self, other: NodeId) -> bool {
+        let tree = self.tree;
+        let mut node = other;
+        while !tree.holds(node, self.place) {
+            node = tree.parent(node);
+        }
+        let kind = tree.kind(node);
+        !is_block(kind) && !is_function(kind) && !kind.ends_with("_statement")
+    }
+
     /// The same as `after` without a second round of any loop.
     fn in_order(&self, write: NodeId) -> Before {
         let tree = self.tree;

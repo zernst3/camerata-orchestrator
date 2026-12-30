@@ -108,6 +108,8 @@ pub(super) const ANSWERS_ALL: &str =
 pub(super) const NO_ANSWER: &str = "it holds no code, and no code is seen that answers its call";
 
 pub(super) const NAME_IS_MADE: &str = "the name of a tool is made while the app runs";
+/// `toolName || "web_fetch"`.
+pub(super) const NAME_MAY_CHANGE: &str = "another name that a tool may get while the app runs";
 pub(super) const TOOLS_NOT_SHOWN: &str = "a list of tools that the code does not show";
 pub(super) const RUNS_NOT_SHOWN: &str = "the code a server runs its tools with";
 pub(super) const TOOL_NOT_SHOWN: &str = "a tool that the code does not show";

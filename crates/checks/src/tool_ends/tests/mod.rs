@@ -30,6 +30,7 @@ mod keys;
 mod library_ecma;
 mod makers_python;
 mod many;
+mod named_again;
 mod names_in_a_list;
 mod only_looks_like_it;
 mod order;

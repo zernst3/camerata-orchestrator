@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::about;
 use super::dicts::{code_of, dict, first_argument, function, is_dict, members, outside, Members};
+use super::documented::another_name;
 use super::library_calls;
 use super::makers::{self, filled_by_the_model, Takes};
 use super::parts;
@@ -15,8 +16,10 @@ use super::schema::{fields, is_schema};
 use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
 use crate::extract::python_program::{PythonProgram, Star, Value};
-use crate::tool_ends::form::{Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList};
-use crate::tool_ends::reasons::NAME_IS_MADE;
+use crate::tool_ends::form::{
+    Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList, Unsure,
+};
+use crate::tool_ends::reasons::{NAME_IS_MADE, NAME_MAY_CHANGE};
 use crate::tool_ends::words::{of_provider, OfProvider};
 
 /// Lists put into one another.
@@ -440,7 +443,7 @@ impl Reader<'_, '_, '_> {
         let made = makers::decorated(program, code)?;
         let own = program.child(code, "name").map(|n| program.source(n));
         let name = match made.name {
-            Some(name) => self.name(code, name)?,
+            Some(name) => self.name_or(code, name, otherwise(program, name))?,
             None => own?.to_string(),
         };
         let fields = match made.schema {
@@ -449,6 +452,23 @@ impl Reader<'_, '_, '_> {
             None => DescribedFields::not_shown(),
         };
         let at = program.child(code, "name")?;
+        let is_own_text = made.schema.is_none()
+            && made.takes == Takes::Each
+            && !program.decorators(code).into_iter().any(|by| {
+                let arguments = program.arguments(by);
+                arguments.iter().any(|a| a.name == Some("description"))
+            });
+        if let Some(text) = another_name(program, code).filter(|_| is_own_text) {
+            let unsure = Unsure {
+                place: program.place(at),
+                reason: format!(
+                    "its text lists `{}` as a parameter, which it does not take, and leaves out {}",
+                    text.named,
+                    text.left_out.join(", ")
+                ),
+            };
+            self.ends.notes.push((name.clone(), unsure));
+        }
         Some(self.add_own(code, at, name, fields, code, made.takes))
     }
 
@@ -615,6 +635,11 @@ impl Reader<'_, '_, '_> {
     }
 
     fn name(&mut self, code: At, name: At) -> Option<String> {
+        self.name_or(code, name, None)
+    }
+
+    /// `instead`: the name it has unless somebody gives another.
+    fn name_or(&mut self, code: At, name: At, instead: Option<String>) -> Option<String> {
         let found = self.program.text(name);
         if let Value::Code(text) = self.program.value(name) {
             if found.is_some() && text != name {
@@ -624,13 +649,17 @@ impl Reader<'_, '_, '_> {
         }
         let found = found.or_else(|| makers::name_from_base(self.program, name));
         if found.is_none() && self.known.insert(code, None).is_none() {
+            let reason = match instead {
+                Some(_) => NAME_MAY_CHANGE,
+                None => NAME_IS_MADE,
+            };
             self.ends.unread.push(NotRead {
                 place: self.program.place(code),
-                reason: NAME_IS_MADE.to_string(),
+                reason: reason.to_string(),
                 hides_code: false,
             });
         }
-        found
+        found.or(instead)
     }
 
     fn add(&mut self, code: At, name: String, fields: DescribedFields, by: RunBy) -> usize {
@@ -702,4 +731,16 @@ fn is_given_to_a_package(program: &PythonProgram<'_>, code: At) -> bool {
         ..code
     };
     tree.is(up, "argument_list") && outside(program, call).is_some() && !is_dict(program, call)
+}
+
+/// The name it has unless somebody gives another: `tool_name or "web_fetch"`.
+fn otherwise(program: &PythonProgram<'_>, name: At) -> Option<String> {
+    let name = match program.value(name) {
+        Value::Code(code) => code,
+        _ => name,
+    };
+    let tree = program.tree(name.file)?;
+    let is_or = tree.child(name.node, "operator").map(|o| tree.text(o)) == Some("or");
+    let node = tree.child(name.node, "right").filter(|_| is_or)?;
+    program.text(At { node, ..name })
 }

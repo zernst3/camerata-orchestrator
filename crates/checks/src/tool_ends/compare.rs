@@ -177,6 +177,15 @@ pub fn compare(ends: &ToolEnds) -> Compared {
     }
     found.not_read.clone_from(&ends.unread);
     found
+        .notes
+        .extend(ends.notes.iter().map(|(tool, unsure)| NotCompared {
+            tool: tool.clone(),
+            place: unsure.place.clone(),
+            reason: unsure.reason.clone(),
+            is_likely: false,
+            stuck: None,
+        }));
+    found
 }
 
 impl<'a> Comparison<'a> {

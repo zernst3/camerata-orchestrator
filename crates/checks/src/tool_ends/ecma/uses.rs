@@ -789,6 +789,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
             })
     }
 
+    /// Whether what a function gives back is the answer to a tool call.
+    fn answers_the_model(&self, function: At) -> bool {
+        let roles = self.flow.roles;
+        roles.is_handed(function) || roles.handlers().takes_a_call(function)
+    }
+
     /// A function gives the value back.
     fn returned(&self, module: &Module<'s>, at: At, what: What, held: bool, left: usize) -> Fate {
         let function = module.function_of(at.node).map(|node| At { node, ..at });
@@ -799,7 +805,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             What::Name | What::OfName | What::Said if held => Understood,
             What::Whole | What::Calls if !held && !callers.is_empty() => Understood,
             // The answer of the code that runs a tool.
-            What::Whole if function.is_some_and(|f| self.flow.roles.is_handed(f)) => Understood,
+            What::Whole if function.is_some_and(|f| self.answers_the_model(f)) => Understood,
             What::Whole if held && callers.is_empty() => Loose(what.is_used()),
             What::OfName | What::Said | What::Whole => Fate::of_all(callers.iter().map(|call| {
                 // What a function gives back to itself goes on where it goes on.

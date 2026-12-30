@@ -18,7 +18,7 @@ use crate::client_server::Place;
 use crate::tool_ends::form::{
     Answer, Described, DescribedFields, NotRead, RunBy, ToolEnds, ToolList,
 };
-use crate::tool_ends::reasons::NAME_IS_MADE;
+use crate::tool_ends::reasons::{NAME_IS_MADE, NAME_MAY_CHANGE};
 use crate::tool_ends::words::{of_provider, OfProvider};
 
 /// Lists followed into one another.
@@ -488,7 +488,11 @@ impl<'s> Reader<'_, 's> {
 
     /// A tool a library makes from its two ends.
     fn made(&mut self, code: At, made: Made<'s>) {
-        let own = made.name.map(|name| self.name(code, name));
+        // Another name says nothing about the code beside it.
+        let has_code = matches!(made.code, Code::At(..));
+        let otherwise = |name| otherwise(self.program, name).filter(|_| has_code);
+        let instead = made.name.and_then(otherwise);
+        let own = made.name.map(|name| self.name_or(code, name, instead));
         let name = match own {
             Some(Some(name)) => name,
             // A name made while the app runs is named as such already.
@@ -525,6 +529,11 @@ impl<'s> Reader<'_, 's> {
     }
 
     fn name(&mut self, code: At, name: At) -> Option<String> {
+        self.name_or(code, name, None)
+    }
+
+    /// `instead`: the name it has unless somebody gives another.
+    fn name_or(&mut self, code: At, name: At, instead: Option<String>) -> Option<String> {
         let found = constant(self.program, name);
         if let Value::Code(text) = self.program.value(name) {
             if found.is_some() && text != name {
@@ -533,13 +542,17 @@ impl<'s> Reader<'_, 's> {
             }
         }
         if found.is_none() && self.not_shown.insert(code) {
+            let reason = match instead {
+                Some(_) => NAME_MAY_CHANGE,
+                None => NAME_IS_MADE,
+            };
             self.ends.unread.push(NotRead {
                 place: Place::of(self.program, code),
-                reason: NAME_IS_MADE.to_string(),
+                reason: reason.to_string(),
                 hides_code: false,
             });
         }
-        found
+        found.or(instead)
     }
 
     fn add(&mut self, code: At, name: String, fields: DescribedFields, by: RunBy) -> Element {
@@ -659,4 +672,17 @@ fn helper(program: &Program<'_>, call: At) -> Option<(At, &'static Helper)> {
         },
         found,
     ))
+}
+
+/// The name it has unless somebody gives another: `toolName || "web_fetch"`.
+fn otherwise(program: &Program<'_>, name: At) -> Option<String> {
+    let name = match program.value(name) {
+        Value::Code(code) => code,
+        _ => name,
+    };
+    let tree = &program.module(name.file)?.tree;
+    let operator = tree.child(name.node, "operator").map(|o| tree.text(o))?;
+    let node = tree.child(name.node, "right")?;
+    matches!(operator, "||" | "??").then_some(())?;
+    constant(program, At { node, ..name })
 }

@@ -25,7 +25,7 @@ use super::schema::{checked_by, refuses};
 use super::uses::Use;
 use super::whose::whose;
 use super::wrappers::only_passes_on;
-use crate::client_server::syntax::tree::Syntax;
+use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
 use crate::extract::python_program::{Bound, Parameter, PythonProgram, Star};
@@ -36,6 +36,7 @@ use crate::tool_ends::form::{
     About, Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With,
 };
 use crate::tool_ends::names::Names;
+use crate::tool_ends::order::{Before, Reached};
 use crate::tool_ends::reasons::{
     is_handed_out, What, AT_TIMES, CHECKED, DAMAGED, DECORATED, GOES_ON, KEYS_READ, TOO_DEEP,
 };
@@ -793,13 +794,26 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 uses.entry(key).or_default().extend(found);
             }
         }
-        let asked: HashSet<String> = places
-            .iter()
-            .filter(|(_, at)| fits.is_asked(tree, *at))
-            .map(|(key, _)| key.clone())
-            .collect();
+        let mut asked: HashMap<String, Vec<NodeId>> = HashMap::new();
+        for (key, at) in &places {
+            if fits.is_asked(tree, *at) {
+                asked.entry(key.clone()).or_default().push(at.node);
+            }
+        }
         for (key, at) in places {
-            let found = fits.uses(tree, at, &key, asked.contains(&key));
+            // What is asked only after it is used comes too late.
+            let reached = Reached::new(tree, at.node, function.node);
+            let in_time = |ask: &NodeId| {
+                // `berth = berth.strip()` gives it the new value last.
+                let up = tree.parent(*ask);
+                let gives = tree.is(up, "assignment") && tree.field(*ask) == "left";
+                let ask = if gives { up } else { *ask };
+                ask == at.node
+                    || (!gives && reached.is_in_one_statement(ask))
+                    || reached.after(ask, &[]) != Before::Never
+            };
+            let is_asked = asked.get(&key).is_some_and(|all| all.iter().any(in_time));
+            let found = fits.uses(tree, at, &key, is_asked);
             if !found.is_empty() {
                 uses.entry(key).or_default().extend(found);
             }

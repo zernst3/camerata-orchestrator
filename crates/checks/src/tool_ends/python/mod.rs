@@ -32,6 +32,7 @@ mod by_names;
 mod described;
 mod dicts;
 mod dispatch;
+mod documented;
 mod fits;
 mod flow;
 mod held;

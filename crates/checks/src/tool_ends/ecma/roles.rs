@@ -563,14 +563,22 @@ impl<'p, 's> Roles<'p, 's> {
         };
         let declared = declared.filter(|role| *role != Role::Raw || !given.iter().any(is_parsed));
         let is_declared = declared.is_some();
-        let found =
-            declared.or_else(|| given.iter().find_map(|(_, value)| self.of(here(*value))))?;
+        let is_by_now = |(assignment, _): &&(NodeId, NodeId)| {
+            reached.after(*assignment, &renews) != Before::Never
+        };
+        let role = |(_, value): &(NodeId, NodeId)| self.of(here(*value));
+        // A value it gets only later says nothing, unless no other does.
+        let found = declared
+            .or_else(|| given.iter().filter(is_by_now).find_map(role))
+            .or_else(|| given.iter().find_map(role))?;
         // The arguments of a call are an object, so nothing gets here with them.
         if found.is_whole() && is_a_list(tree, at.node) {
             return None;
         }
         // `result = args.id` in one branch says nothing about `result` in the next.
-        if matches!(found, Role::Field(..)) && given.len() + usize::from(is_declared) > 1 {
+        let by_now = given.iter().filter(is_by_now).count();
+        let is_one = by_now + usize::from(is_declared) == 1;
+        if matches!(found, Role::Field(..)) && !is_one {
             return None;
         }
         let Role::Args(first) = found else {

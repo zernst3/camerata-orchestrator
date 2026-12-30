@@ -398,6 +398,8 @@ pub struct ToolEnds {
     pub(super) together: Together,
     /// The first place where the code says anew which fields a model must give.
     pub(super) required_set: Option<Place>,
+    /// What is worth a word about a tool and no difference, by its name.
+    pub(super) notes: Vec<(String, Unsure)>,
 }
 
 impl ToolEnds {
@@ -424,6 +426,7 @@ impl ToolEnds {
         self.names_looked_up.extend(other.names_looked_up);
         self.together.extend(other.together);
         self.required_set = self.required_set.take().or(other.required_set);
+        self.notes.extend(other.notes);
     }
 
     /// Whether some list has both names side by side ([`super::together`]).
