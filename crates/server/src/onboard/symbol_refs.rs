@@ -199,7 +199,17 @@ fn parse_hits(
         else {
             continue;
         };
-        let (Ok(name), Ok(line)) = (std::str::from_utf8(name), std::str::from_utf8(line)) else {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let Ok(name) = std::str::from_utf8(name) else {
+            // No answer can name this file, but the line is there: the list is not complete.
+            let name = String::from_utf8_lossy(name);
+            let path = match &prefix {
+                Some(p) => name.strip_prefix(p.as_str()).unwrap_or(&name),
+                None => &name,
+            };
+            more |= !is_noise_path(path, extra_dirs) && admit(path);
             continue;
         };
         let Ok(line) = line.parse::<usize>() else {

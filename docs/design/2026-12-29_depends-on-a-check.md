@@ -417,6 +417,7 @@ From the review of the look-up. Its three faults are repaired: a search that was
 
 - **Places the answer names** also lists an address with a port, such as `example.com:443`, as a place that was not shown. A place written without its folder (`job.rs:1`) and a place that stands only in the text about the finding are marked as not shown too. The mark is too careful there and hides nothing.
 - The inspection results that the chat sends beside a finding hold paths and the start of each detail without marks. That was so before the look-up. They hold no code, but a file's name can carry an order there too. It belongs to all of the chat and not to this step.
+- The second review found three smaller points. All are repaired: code of another inspection beside a finding whose own inspection recorded no commit, a hit in a file whose name cannot be read that counted as "nothing found" and the sentence "The first 1 lines".
 
 ## For the owner
 

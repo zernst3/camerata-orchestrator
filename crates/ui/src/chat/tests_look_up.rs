@@ -458,6 +458,10 @@ fn the_list_is_written_by_the_app_and_marks_what_was_not_shown() {
         "Find send: did not run to its end, so nothing was found out"
     );
     assert_eq!(
+        looked_up_line(&find(1, true), true),
+        "Find send: the first line, there are more"
+    );
+    assert_eq!(
         looked_up_line(&find(50, true), true),
         "Find send: the first 50 lines, there are more"
     );

@@ -110,8 +110,7 @@ pub(crate) fn grep_output(
         if stop.load(Ordering::Relaxed) {
             return Err(NotSearched::Stopped);
         }
-        // A name that is not UTF-8 is in no answer either (`parse_hits`).
-        if !std::str::from_utf8(&file.shown_path).is_ok_and(admit) {
+        if !admit(&file.shown_path.to_str_lossy()) {
             continue;
         }
         diff_attribute.reset();
