@@ -61,14 +61,18 @@ impl<'s> Roles<'_, 's> {
         }
         let found = Rc::new(found);
         if !found.is_empty() {
-            self.known.borrow_mut().clear();
-            self.writes.borrow_mut().clear();
+            self.forget();
         }
         *self.carriers.borrow_mut() = Some(Rc::clone(&found));
         found
     }
 
     fn carrier(&self, call: At) -> Option<Carrier<'s>> {
+        // Most calls of a repository do not name two of their arguments.
+        let arguments = self.program.arguments(call);
+        if arguments.iter().filter(|a| a.name.is_some()).count() < 2 {
+            return None;
+        }
         let callee = self.program.child(call, "function")?;
         let Value::Code(class) = self.program.value(callee) else {
             return None;
@@ -76,7 +80,6 @@ impl<'s> Roles<'_, 's> {
         if self.program.kind(class) != "class_definition" {
             return None;
         }
-        let arguments = self.program.arguments(call);
         let role = |node| self.of(At { node, ..call });
         let name = arguments
             .iter()

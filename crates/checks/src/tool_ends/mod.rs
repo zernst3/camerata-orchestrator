@@ -30,6 +30,7 @@ mod names;
 mod order;
 mod parts;
 mod python;
+mod quick;
 mod reasons;
 mod renames;
 mod services;

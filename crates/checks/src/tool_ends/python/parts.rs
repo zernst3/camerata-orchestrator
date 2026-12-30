@@ -6,7 +6,7 @@ mod used;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-use super::dicts::{bare, dict, first_argument, is_dict, members, outside};
+use super::dicts::{bare, dict, first_argument, holds_a_value, is_dict, members, outside};
 use super::held::Held;
 use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -14,6 +14,7 @@ use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{is_function, Bound, Name, PythonProgram, Value};
 use crate::tool_ends::form::{Described, Unsure};
 use crate::tool_ends::parts::{open, Level, Named, Part, SCHEMAS, TOOLS};
+use crate::tool_ends::quick::ByPlace;
 
 /// Expressions followed into one another.
 const MAX_DEPTH: usize = 40;
@@ -34,8 +35,13 @@ struct Parts<'p, 's> {
     /// Functions that a server answers with.
     answers: &'p HashSet<At>,
     /// The descriptions, and the dicts they are made of.
-    written: HashMap<At, Part>,
-    known: RefCell<HashMap<At, Option<Part>>>,
+    written: ByPlace<Part>,
+    known: RefCell<ByPlace<Option<Part>>>,
+    /// What each name holds, and each field. Only what was asked for by itself: in the middle of a
+    /// question some answers are missing.
+    names: RefCell<HashMap<(FileId, Name<'s>), Option<Part>>>,
+    held_as: RefCell<HashMap<&'s str, Option<Part>>>,
+    given_back: RefCell<ByPlace<Option<Part>>>,
     /// Functions that get the items of a list one by one: `map(convert, TOOLS)`.
     callbacks: HashMap<At, Part>,
     /// The methods that give a description back, by their names: `tool.to_params()`.
@@ -68,8 +74,11 @@ pub(super) fn read(
         program,
         answers: &handlers.lists,
         held,
-        written: HashMap::new(),
+        written: ByPlace::default(),
         known: RefCell::default(),
+        names: RefCell::default(),
+        held_as: RefCell::default(),
+        given_back: RefCell::default(),
         callbacks: HashMap::new(),
         methods: methods(program, written),
         called: called(program),
@@ -165,7 +174,15 @@ impl<'s> Parts<'_, 's> {
             }
         }
         self.callbacks = found;
+        self.forget();
+    }
+
+    /// What was worked out without something may be wrong with it.
+    fn forget(&self) {
         self.known.borrow_mut().clear();
+        self.names.borrow_mut().clear();
+        self.held_as.borrow_mut().clear();
+        self.given_back.borrow_mut().clear();
     }
 
     /// The part of a description that the expression at `at` is.
@@ -177,7 +194,7 @@ impl<'s> Parts<'_, 's> {
         if let Some(known) = self.known.borrow().get(&at) {
             return known.clone();
         }
-        if self.depth.get() >= MAX_DEPTH {
+        if !holds_a_value(self.program.kind(at)) || self.depth.get() >= MAX_DEPTH {
             return None;
         }
         // A value made from itself is nothing more by going round once more.
@@ -360,6 +377,9 @@ impl<'s> Parts<'_, 's> {
     fn name(&self, tree: &Syntax<'s>, at: At) -> Option<Part> {
         let here = |node| At { node, ..at };
         let name = self.program.name_at(at)?;
+        if let Some(known) = self.names.borrow().get(&(at.file, name)) {
+            return known.clone();
+        }
         let mut found = None;
         for bound in self.program.bound(at.file, name) {
             let part = match bound {
@@ -374,6 +394,10 @@ impl<'s> Parts<'_, 's> {
             let part = self.of(here(*more));
             let part = part.filter(|part| part.level <= Level::Tool);
             found = Part::join(found, part.map(|part| part.at(Level::List)));
+        }
+        if self.depth.get() == 1 {
+            let mut names = self.names.borrow_mut();
+            names.insert((at.file, name), found.clone());
         }
         found
     }
@@ -481,9 +505,16 @@ impl<'s> Parts<'_, 's> {
     }
 
     fn given_back(&self, function: At) -> Option<Part> {
-        let returns = self.program.returns(function);
-        let parts = returns.into_iter().map(|at| self.of(at));
-        parts.fold(None, Part::join)
+        if let Some(known) = self.given_back.borrow().get(&function) {
+            return known.clone();
+        }
+        let returns = self.held.returns(self.program, function);
+        let found = returns.iter().map(|at| self.of(*at)).fold(None, Part::join);
+        if self.depth.get() <= 1 {
+            let mut given_back = self.given_back.borrow_mut();
+            given_back.insert(function, found.clone());
+        }
+        found
     }
 
     /// Whether an argument is a request that gives a model its tools.

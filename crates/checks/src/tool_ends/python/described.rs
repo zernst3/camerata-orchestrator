@@ -7,7 +7,7 @@ use super::dicts::{code_of, dict, first_argument, function, is_dict, members, ou
 use super::makers::{self, filled_by_the_model, Takes};
 use super::parts;
 use super::protocol::Handlers;
-use super::reads;
+use super::reads::RunAs;
 use super::registered::{self, Registered};
 use super::roles::Roles;
 use super::schema::{fields, is_schema};
@@ -48,15 +48,15 @@ struct TakenIn {
     is_other: bool,
 }
 
-struct Reader<'p, 's> {
-    program: &'p PythonProgram<'s>,
+struct Reader<'a, 'p, 's> {
+    program: &'a PythonProgram<'s>,
     ends: ToolEnds,
     own: Vec<Own>,
     /// The tool written at each place, so one in two lists is one tool. `None`: its name is not
     /// shown.
     known: HashMap<At, Option<usize>>,
     /// The names of what gets the arguments of a tool call: `tool.execute(**call.input)`.
-    run_by: HashSet<String>,
+    run_by: RunAs<'a, 'p, 's>,
     /// The functions of the repository that take in tools, each with the calls that are read.
     registered: HashMap<At, Vec<TakenIn>>,
     /// The files a server of the protocol takes its tools from.
@@ -79,9 +79,9 @@ type Read = (ToolEnds, Vec<Own>, Vec<Given>, Tables);
 
 /// The tools and the lists, and what is given to a model where. What the code beside a
 /// description reads is filled in later.
-pub(super) fn read(
-    program: &PythonProgram<'_>,
-    roles: &Roles<'_, '_>,
+pub(super) fn read<'s>(
+    program: &PythonProgram<'s>,
+    roles: &Roles<'_, 's>,
     handlers: &Handlers,
 ) -> Read {
     let mut reader = Reader {
@@ -89,7 +89,7 @@ pub(super) fn read(
         ends: ToolEnds::default(),
         own: Vec::new(),
         known: HashMap::new(),
-        run_by: reads::run_by(program, roles),
+        run_by: RunAs::new(program, roles),
         registered: HashMap::new(),
         of_servers: handlers.reach(program),
     };
@@ -124,7 +124,7 @@ pub(super) fn read(
     (reader.ends, reader.own, given, tables)
 }
 
-impl Reader<'_, '_> {
+impl Reader<'_, '_, '_> {
     fn list(&mut self, list: At) {
         let mut tools = Vec::new();
         self.items(list, MAX_LISTS, &mut tools);
@@ -514,7 +514,7 @@ impl Reader<'_, '_> {
 
     /// How the code of a tool that a function takes in gets the arguments.
     fn takes(&self, found: &Registered) -> Takes {
-        let key = found.keys.iter().find(|key| self.run_by.contains(*key));
+        let key = found.keys.iter().find(|key| self.run_by.contains(key));
         let first = || found.keys.first().cloned().unwrap_or_default();
         let by_call = || Takes::ByCall(key.cloned().unwrap_or_else(first));
         if key.is_some() {

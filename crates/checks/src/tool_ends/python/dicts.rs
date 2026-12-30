@@ -44,6 +44,29 @@ impl Members {
     }
 }
 
+/// Whether an expression of this kind may stand for a description, a tool call, or a part of one.
+/// Most nodes of a file do not, and need not be remembered.
+pub(super) fn holds_a_value(kind: &str) -> bool {
+    matches!(
+        kind,
+        "identifier"
+            | "attribute"
+            | "subscript"
+            | "call"
+            | "dictionary"
+            | "list"
+            | "tuple"
+            | "set"
+            | "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression"
+            | "conditional_expression"
+            | "boolean_operator"
+            | "binary_operator"
+    )
+}
+
 /// The expression inside parentheses, `await` and `name := ..`.
 pub(super) fn bare(program: &PythonProgram<'_>, at: At) -> At {
     let Some(tree) = program.tree(at.file) else {

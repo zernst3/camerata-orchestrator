@@ -638,15 +638,41 @@ fn leaves_nothing(program: &PythonProgram<'_>, at: At) -> bool {
         && arguments.get(1).is_none_or(|a| is_none(a.value))
 }
 
-/// The names of the methods and keys that some call gives the arguments of a tool call to.
-pub(super) fn run_by(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> HashSet<String> {
-    let calls = program.all("call");
-    calls
-        .filter_map(|call| {
-            let name = called_by(program, call)?;
-            gives_arguments(program, roles, call).then_some(name)
-        })
-        .collect()
+/// The names of the methods and keys that some call gives the arguments of a tool call to. Each is
+/// worked out when it is asked for: a repository has many calls, and few of these names are keys of
+/// a tool.
+pub(super) struct RunAs<'a, 'p, 's> {
+    program: &'a PythonProgram<'s>,
+    roles: &'a Roles<'p, 's>,
+    calls: HashMap<String, Vec<At>>,
+    known: RefCell<HashMap<String, bool>>,
+}
+
+impl<'a, 'p, 's> RunAs<'a, 'p, 's> {
+    pub(super) fn new(program: &'a PythonProgram<'s>, roles: &'a Roles<'p, 's>) -> Self {
+        let mut calls: HashMap<String, Vec<At>> = HashMap::new();
+        for call in program.all("call") {
+            if let Some(name) = called_by(program, call) {
+                calls.entry(name).or_default().push(call);
+            }
+        }
+        RunAs {
+            program,
+            roles,
+            calls,
+            known: RefCell::default(),
+        }
+    }
+
+    pub(super) fn contains(&self, name: &str) -> bool {
+        if let Some(known) = self.known.borrow().get(name) {
+            return *known;
+        }
+        let mut calls = self.calls.get(name).into_iter().flatten();
+        let is_it = calls.any(|call| gives_arguments(self.program, self.roles, *call));
+        self.known.borrow_mut().insert(name.to_string(), is_it);
+        is_it
+    }
 }
 
 /// The last word of what is called: `run` in `tool["run"](..)` and in `tool.run(..)`.

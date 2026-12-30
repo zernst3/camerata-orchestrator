@@ -8,11 +8,11 @@
 mod carriers;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use self::carriers::Carrier;
-use super::dicts::{bare, dict, first_argument, members, outside};
+use super::dicts::{bare, dict, first_argument, holds_a_value, members, outside};
 use super::held::Held;
 use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -20,6 +20,7 @@ use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{Bound, Name, PythonProgram, Star, Value};
 use crate::tool_ends::added::{Added, By, Writes, ANY};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
+use crate::tool_ends::quick::ByPlace;
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Expressions followed into one another for one question.
@@ -69,7 +70,13 @@ impl Role {
 
 pub(super) struct Roles<'p, 's> {
     program: &'p PythonProgram<'s>,
-    known: RefCell<HashMap<At, Option<Role>>>,
+    known: RefCell<ByPlace<Option<Role>>>,
+    /// Names that are no part of a tool call wherever they stand, and what each parameter gets.
+    /// Only what was asked for by itself: in the middle of a question some answers are missing.
+    nothing: RefCell<HashSet<(FileId, Name<'s>)>>,
+    params: RefCell<HashMap<(At, usize), Option<Role>>>,
+    /// Whether the code in a region tests the type of a name.
+    compared: RefCell<HashMap<(At, Option<String>), bool>>,
     /// What a parameter gets from code that calls the function through a table.
     handed: RefCell<HashMap<(At, usize), Role>>,
     /// Where code writes to the dict a name holds.
@@ -94,6 +101,9 @@ impl<'p, 's> Roles<'p, 's> {
         Roles {
             program,
             known: RefCell::default(),
+            nothing: RefCell::default(),
+            params: RefCell::default(),
+            compared: RefCell::default(),
             handed: RefCell::new(handed.collect()),
             writes: RefCell::default(),
             carriers: RefCell::default(),
@@ -140,8 +150,7 @@ impl<'p, 's> Roles<'p, 's> {
         }
         if is_new {
             // What was worked out without it may be wrong now.
-            self.known.borrow_mut().clear();
-            self.writes.borrow_mut().clear();
+            self.forget();
         }
         is_new
     }
@@ -150,7 +159,14 @@ impl<'p, 's> Roles<'p, 's> {
     pub(super) fn give(&self, function: At, index: usize) {
         let mut handed = self.handed.borrow_mut();
         handed.insert((function, index), Role::args());
+        self.forget();
+    }
+
+    /// What was worked out without something may be wrong with it.
+    fn forget(&self) {
         self.known.borrow_mut().clear();
+        self.nothing.borrow_mut().clear();
+        self.params.borrow_mut().clear();
         self.writes.borrow_mut().clear();
     }
 
@@ -206,7 +222,7 @@ impl<'p, 's> Roles<'p, 's> {
         if let Some(known) = self.known.borrow().get(&at) {
             return known.clone();
         }
-        if self.depth.get() >= MAX_DEPTH {
+        if !holds_a_value(self.program.kind(at)) || self.depth.get() >= MAX_DEPTH {
             return None;
         }
         // A value made from itself has no role by going round once more.
@@ -413,8 +429,8 @@ impl<'p, 's> Roles<'p, 's> {
         }
         // `parse_arguments(call)`.
         let function = self.callee(at)?;
-        let returns = self.program.returns(function);
-        returns.into_iter().find_map(|r| self.of(r))
+        let returns = self.held.returns(self.program, function);
+        returns.iter().find_map(|r| self.of(*r))
     }
 
     fn method(&self, at: At, on: At, method: &str, first: Option<At>) -> Option<Role> {
@@ -447,6 +463,16 @@ impl<'p, 's> Roles<'p, 's> {
     /// Whether the code in `region` asks whether `name`, or anything when no name is given, is a
     /// tool call.
     fn compares_type(&self, region: At, name: Option<&str>) -> bool {
+        let key = (region, name.map(str::to_string));
+        if let Some(known) = self.compared.borrow().get(&key) {
+            return *known;
+        }
+        let found = self.has_a_type_test(region, name);
+        self.compared.borrow_mut().insert(key, found);
+        found
+    }
+
+    fn has_a_type_test(&self, region: At, name: Option<&str>) -> bool {
         let Some(tree) = self.program.tree(region.file) else {
             return false;
         };
@@ -512,6 +538,9 @@ impl<'p, 's> Roles<'p, 's> {
 
     fn name(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
         let name = self.program.name_at(at)?;
+        if self.nothing.borrow().contains(&(at.file, name)) {
+            return None;
+        }
         let here = |node| At { node, ..at };
         let bounds = self.program.bound(at.file, name);
         let renews: Vec<NodeId> = bounds.iter().filter_map(|b| renewed_at(tree, b)).collect();
@@ -545,6 +574,9 @@ impl<'p, 's> Roles<'p, 's> {
         let mut given_roles = given(&before);
         if given_roles.is_empty() {
             given_roles = given(&later);
+        }
+        if given_roles.is_empty() && self.depth.get() == 1 {
+            self.nothing.borrow_mut().insert((at.file, name));
         }
         // `if isinstance(args, str): args = json.loads(args)`: from there on they are parsed.
         if (given_roles.iter()).any(|(_, _, role)| matches!(role, Role::Args(_))) {
@@ -815,6 +847,18 @@ impl<'p, 's> Roles<'p, 's> {
     }
 
     fn param(&self, function: At, index: usize, name: &str) -> Option<Role> {
+        if let Some(known) = self.params.borrow().get(&(function, index)) {
+            return known.clone();
+        }
+        let found = self.param_of(function, index, name);
+        if self.depth.get() == 1 {
+            let mut params = self.params.borrow_mut();
+            params.insert((function, index), found.clone());
+        }
+        found
+    }
+
+    fn param_of(&self, function: At, index: usize, name: &str) -> Option<Role> {
         if let Some(role) = self.handed.borrow().get(&(function, index)).cloned() {
             return Some(role);
         }

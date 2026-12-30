@@ -1,13 +1,15 @@
 //! Functions that are called through something that holds them: a parameter, an attribute of an
 //! object, a dataclass that is handed on. `Agent(run_tool)`, and `context.run_tool(..)` later.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::dicts::members;
 use super::makers::fields_in_order;
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{is_function, PythonProgram, Star, Value};
+use crate::tool_ends::quick::ByPlace;
 
 /// Names, attributes and parameters followed into one another for one call.
 const MAX_STEPS: usize = 24;
@@ -16,7 +18,10 @@ const MAX_PLACES: usize = 40;
 
 /// Which function of the repository a call runs, and which calls run a function.
 #[derive(Default)]
-pub(super) struct Held(OnceCell<Known>);
+pub(super) struct Held {
+    known: OnceCell<Known>,
+    returns: RefCell<ByPlace<Rc<[At]>>>,
+}
 
 #[derive(Default)]
 struct Known {
@@ -47,7 +52,18 @@ impl Held {
     }
 
     fn known(&self, program: &PythonProgram<'_>) -> &Known {
-        self.0.get_or_init(|| Known::read(program))
+        self.known.get_or_init(|| Known::read(program))
+    }
+
+    /// The expressions a function can give back. Many places ask it of the same function.
+    pub(super) fn returns(&self, program: &PythonProgram<'_>, function: At) -> Rc<[At]> {
+        if let Some(known) = self.returns.borrow().get(&function) {
+            return Rc::clone(known);
+        }
+        let found: Rc<[At]> = program.returns(function).into();
+        let mut returns = self.returns.borrow_mut();
+        returns.insert(function, Rc::clone(&found));
+        found
     }
 }
 

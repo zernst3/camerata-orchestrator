@@ -14,6 +14,7 @@ use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::Place;
 use crate::tool_ends::form::{Described, Unsure};
 use crate::tool_ends::parts::{open, Level, Named, Part, SCHEMAS, TOOLS};
+use crate::tool_ends::quick::ByPlace;
 
 /// Expressions followed into one another.
 const MAX_DEPTH: usize = 40;
@@ -53,8 +54,8 @@ struct Parts<'p, 's> {
     /// Functions that a server answers with.
     answers: &'p HashSet<At>,
     /// The descriptions, and the objects they are made of.
-    written: HashMap<At, Part>,
-    known: RefCell<HashMap<At, Option<Part>>>,
+    written: ByPlace<Part>,
+    known: RefCell<ByPlace<Option<Part>>>,
     /// Functions that a list is handed to: `tools.map(convert)`.
     callbacks: HashMap<At, Part>,
     held: &'p Held,
@@ -78,7 +79,7 @@ pub(super) fn read(
     let mut parts = Parts {
         program,
         answers: &handlers.answers,
-        written: HashMap::new(),
+        written: ByPlace::default(),
         known: RefCell::default(),
         callbacks: HashMap::new(),
         held,

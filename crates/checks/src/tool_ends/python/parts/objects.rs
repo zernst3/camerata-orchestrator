@@ -28,14 +28,23 @@ impl<'s> Parts<'_, 's> {
             }
         }
         self.fields = fields;
-        self.known.borrow_mut().clear();
+        self.forget();
     }
 
     /// What the field at `at` of an object holds, when nothing shows which object it is.
     pub(super) fn field(&self, at: At) -> Option<Part> {
         let field = self.program.child(at, "attribute")?;
-        let held = self.fields.get(self.program.source(field))?.iter();
-        held.map(|at| self.of(*at)).fold(None, Part::join)
+        let field = self.program.source(field);
+        let held = self.fields.get(field)?.iter();
+        if let Some(known) = self.held_as.borrow().get(field) {
+            return known.clone();
+        }
+        let found = held.map(|at| self.of(*at)).fold(None, Part::join);
+        if self.depth.get() <= 1 {
+            let mut held_as = self.held_as.borrow_mut();
+            held_as.insert(field, found.clone());
+        }
+        found
     }
 
     /// The tool whose name `entry.name` is.

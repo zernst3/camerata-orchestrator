@@ -6,8 +6,8 @@
 //! and `fastmcp` has one of the same name.
 
 use super::dicts::{function, outside, Members};
+use super::reads::RunAs;
 use super::schema::is_schema;
-use std::collections::HashSet;
 
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{Parameter, PythonProgram, Star, Value};
@@ -251,7 +251,7 @@ pub(super) struct Class {
 /// the class it is made from, and has a method that runs it.
 pub(super) fn class(
     program: &PythonProgram<'_>,
-    run_by: &HashSet<String>,
+    run_by: &RunAs<'_, '_, '_>,
     class: At,
 ) -> Option<Class> {
     let (name, schema) = said_to_base(program, class).or_else(|| said_itself(program, class))?;
@@ -288,7 +288,7 @@ const DESCRIBES: &[&str] = &[
 /// `def schema(self): return {"name": ".."}` beside `def run(self, city)`.
 pub(super) fn beside(
     program: &PythonProgram<'_>,
-    run_by: &HashSet<String>,
+    run_by: &RunAs<'_, '_, '_>,
     code: At,
 ) -> Option<(At, Takes)> {
     let tree = program.tree(code.file)?;
@@ -305,7 +305,7 @@ pub(super) fn beside(
 }
 
 /// The method that runs the tool which a class is.
-fn runs(program: &PythonProgram<'_>, run_by: &HashSet<String>, class: At) -> Option<(At, Takes)> {
+fn runs(program: &PythonProgram<'_>, run_by: &RunAs<'_, '_, '_>, class: At) -> Option<(At, Takes)> {
     let method = |name: &str| match program.attribute(class, name) {
         Value::Code(code) if program.kind(code) == "function_definition" => Some(code),
         _ => None,
@@ -322,7 +322,7 @@ fn runs(program: &PythonProgram<'_>, run_by: &HashSet<String>, class: At) -> Opt
             .filter(|_| tree.is(line, "function_definition"))?;
         Some(tree.text(name))
     });
-    let is_run = |name: &&str| !name.starts_with("__init") && run_by.contains(*name);
+    let is_run = |name: &&str| !name.starts_with("__init") && run_by.contains(name);
     if let Some((name_of, code)) = own.filter(is_run).find_map(|n| Some((n, method(n)?))) {
         return Some((code, Takes::ByCall(name_of.to_string())));
     }

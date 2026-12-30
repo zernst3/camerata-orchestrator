@@ -21,6 +21,7 @@ use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
 use crate::tool_ends::added::{Added, By, Writes, ANY};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
+use crate::tool_ends::quick::ByPlace;
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
 /// Expressions followed into one another for one question.
@@ -87,7 +88,7 @@ impl Role<'_> {
 
 pub(super) struct Roles<'p, 's> {
     program: &'p Program<'s>,
-    known: RefCell<HashMap<At, Option<Role<'s>>>>,
+    known: RefCell<ByPlace<Option<Role<'s>>>>,
     /// What a parameter gets from code that calls the function through a table.
     handed: RefCell<HashMap<(At, usize), Role<'s>>>,
     /// Where code writes to the object a name holds.

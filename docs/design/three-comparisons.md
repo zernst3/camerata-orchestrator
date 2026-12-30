@@ -452,7 +452,7 @@ Passed over: a field that the description lets the model leave out, handed as it
 | 24 planted faults | 22 certain, 2 "can't tell", 0 passed over |
 | 8 rebuilt forms with one fault each | 8 certain (before: 1), and 0 reports on the correct ones |
 
-An app of 100,000 lines takes about one second more than before round 1. The largest practice app (5.6 million lines) takes 96 seconds where it took 37, and the limit is 120.
+An app of 85,000 lines takes 1.2 seconds, and took 0.9 before round 1. The largest practice app (5.6 million lines) took 37 seconds then, 103 at the worst, and 68 to 77 now, with the same answers to the letter. The limit is 120.
 
 
 **What the review of round 7 named, and one more found on the way.**
