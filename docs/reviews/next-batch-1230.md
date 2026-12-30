@@ -38,6 +38,8 @@ only to this branch and to its review branch. The commits can be taken over as t
 | An import has to run and a schema has to stop the app | Trace open questions 8, the next round, still switched off | `cfe705753` | none |
 | A field of a schema ends where its neighbour begins | Trace open questions 9, the next round, still switched off | `d81ee7788` | none |
 | The assistant can look something up in the inspected code | Look up in the code 1b | `b30db7399` | none |
+| Missing tests of the recent parts, and a getter named by a text | Missing tests recent 2 | `329c6da6e` | One: two test modules at the end of `decide_guard.rs`. They are one now, with the tests of both |
+| The test of a deleted project's questions always ends | Cost words 3 | `31113185c` | none. Its ledger row stands here already, with the same text |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -121,18 +123,21 @@ At `406465090`, with "Depends on a check", the open points of the row conversati
 tests around these pieces 1,386 pass and three fail: two of this container's, and my own new test, which I repaired afterwards. Before that, the join of "Depends on a
 check" alone had 2,877 server tests that pass and the same two that fail.
 
-**Still running:** the tests with tracing 9 and the look-up in the code. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
+With tracing 9 and the look-up in the code (`70699b972`): 1,891 tests of `camerata-api-types` and `camerata-ui-core`, 49 guard tests, 1,330 server
+tests, all 2,528 UI tests without a browser and 11 click-throughs pass. None fails. The new test of the interrupted group check passes, and
+fails when I take the repair out: the rows whose severity was set on the group then have no check.
+
+**Still running:** the tests with the missing tests of the recent parts. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
 so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 01:15 UTC.
+Looked at on December 30, 02:30 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
 | Row severity seen | 1 was CHANGES |
-| Missing tests recent | 1 was CHANGES |
 | Group decision stopped | 2 is approved (`679a30ebf`), but its branch holds "Row severity seen", and the review says it may not land without that repair |
 | Messages | 2 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
