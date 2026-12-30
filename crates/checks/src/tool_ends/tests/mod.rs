@@ -14,6 +14,7 @@ mod checked_for_many;
 mod compare_ecma;
 mod compare_python;
 mod converted;
+mod copied;
 mod described_ecma;
 mod described_python;
 mod described_twice;
@@ -72,6 +73,7 @@ fn reads(run: &Run) -> String {
             let mark = match read.need {
                 Need::Needed => '!',
                 Need::HandedOn => '~',
+                Need::OfOthers => '|',
                 Need::SetAtTimes => '=',
                 Need::Compared => '<',
                 Need::Copes => '?',

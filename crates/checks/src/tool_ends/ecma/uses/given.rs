@@ -4,9 +4,9 @@ use super::super::dispatch::called;
 use super::super::libraries::{callee_of, library_of, MAX_INNER};
 use super::super::mended::asks_for_none;
 use super::super::needs::is_log;
-use super::super::roles::{parameter_name, Role};
+use super::super::roles::{copies, parameter_name, Role};
 use super::quiet::is_thrown;
-use super::{Fate, Uses};
+use super::{Fate, Uses, MAX_STEPS};
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, Value};
@@ -48,7 +48,16 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 Err(Understood)
             }
             // `Object.fromEntries(Object.entries(args))`: a copy, which is followed.
-            ["Object", "entries"] if !held && self.is_copied(module, call, argument) => {
+            ["Object", "entries" | "keys"]
+                if !held
+                    && self.is_copied(
+                        module,
+                        At {
+                            node: call,
+                            ..argument
+                        },
+                    ) =>
+            {
                 Err(Understood)
             }
             // The same names with other values, or a text of all of them. Where that goes counts.
@@ -91,18 +100,63 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }
     }
 
-    /// Whether the entries that `call` gives are put together again at once.
-    fn is_copied(&self, module: &Module<'s>, call: NodeId, argument: At) -> bool {
+    /// Whether the entries or keys that `call` gives only make a copy, which is followed.
+    pub(super) fn is_copied(&self, module: &Module<'s>, call: At) -> bool {
         let tree = &module.tree;
-        let list = tree.parent(call);
-        let copy = tree.parent(list);
-        let here = |node| At { node, ..argument };
-        tree.is(list, "arguments")
-            && tree.is(copy, "call_expression")
-            && matches!(
-                self.flow.roles.of(here(copy)),
-                Some(Role::Args(_) | Role::Checked(..))
+        let is_followed = |node| {
+            let role = self.flow.roles.of(At { node, ..call });
+            matches!(role, Some(Role::Args(_) | Role::Checked(..)))
+        };
+        if copies::end_of_chain(module, call.node).is_some_and(is_followed) {
+            return true;
+        }
+        let Some(key) = copies::key_of_pass(module, call.node) else {
+            return false;
+        };
+        let mut uses = module.places_of(key).iter().filter(|place| {
+            let up = tree.parent(**place);
+            let is_declared = matches!(
+                tree.kind(up),
+                "array_pattern" | "for_in_statement" | "formal_parameters" | "required_parameter"
+            );
+            !is_declared
+        });
+        uses.all(|place| {
+            self.is_only_copied(
+                module,
+                At {
+                    node: *place,
+                    ..call
+                },
+                is_followed,
             )
+        })
+    }
+
+    /// Whether the key of a field at `key` only names the same field in a copy, takes its value,
+    /// or is told to somebody.
+    fn is_only_copied(
+        &self,
+        module: &Module<'s>,
+        key: At,
+        is_followed: impl Fn(NodeId) -> bool,
+    ) -> bool {
+        let tree = &module.tree;
+        let up = tree.parent(key.node);
+        match tree.kind(up) {
+            "subscript_expression" => {
+                let on = tree.child(up, "object");
+                on.is_some_and(is_followed)
+            }
+            // `key === "id"` names a field.
+            "template_substitution" => {
+                matches!(
+                    self.fate(module, key, What::Said, false, MAX_STEPS),
+                    Understood
+                )
+            }
+            _ => false,
+        }
     }
 
     /// A pattern that names no field is looked for in the arguments as the model wrote them.

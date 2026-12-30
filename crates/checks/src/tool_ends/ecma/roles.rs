@@ -10,10 +10,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod carriers;
+pub(super) mod copies;
 mod forms;
+mod helpers;
+pub(super) use self::helpers::MAX_HELPER_STEPS;
 
 use self::carriers::Carrier;
-use self::forms::{entries_of, is_a_list, returned};
+use self::copies::{put_together, Copy};
+use self::forms::{is_a_list, returned};
 use super::aside::{keeps_calls, list_of, Lists};
 use super::held::Held;
 use super::mended::is_mended;
@@ -23,11 +27,13 @@ use crate::client_server::syntax::module::{is_function, Binding, Module, Param, 
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
-use crate::tool_ends::added::{Added, By, Writes, ANY};
+use crate::tool_ends::added::{Added, By, Writes, ANY, OTHERS};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
 use crate::tool_ends::quick::ByPlace;
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
 
+/// Stands for fields of several names.
+const NO_NAME: &str = "";
 /// Expressions followed into one another for one question.
 const MAX_DEPTH: usize = 40;
 
@@ -97,6 +103,8 @@ pub(super) struct Roles<'p, 's> {
     handed: RefCell<HashMap<(At, usize), Role<'s>>>,
     /// Where code writes to the object a name holds.
     writes: Writes<Scoped<'s>, Write<'s>>,
+    /// The functions that give back what they get.
+    helpers: RefCell<HashMap<At, helpers::Given<'s>>>,
     /// The forms of an object that keeps a tool call.
     carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
     held: Held<'s>,
@@ -119,6 +127,7 @@ impl<'p, 's> Roles<'p, 's> {
             known: RefCell::default(),
             handed: RefCell::default(),
             writes: RefCell::default(),
+            helpers: RefCell::default(),
             carriers: RefCell::default(),
             held: Held::default(),
             lists: OnceCell::default(),
@@ -408,7 +417,7 @@ impl<'p, 's> Roles<'p, 's> {
             }
             // `Object.fromEntries(Object.entries(args))` has the same keys.
             if method == "fromEntries" && tree.text(on.node) == "Object" {
-                return self.of(entries_of(module, first?)?);
+                return self.copied(&put_together(module, first?)?, None);
             }
             match method {
                 "parse" | "parseAsync" | "safeParse" | "safeParseAsync" => {
@@ -456,6 +465,9 @@ impl<'p, 's> Roles<'p, 's> {
         };
         if is_within {
             first.and_then(|first| self.of(first))?;
+        }
+        if let Some(role) = self.handed_on(module, at, function) {
+            return role;
         }
         let returns = self.program.returns(function);
         returned(returns.into_iter().filter_map(|r| self.of(r)))
@@ -506,7 +518,8 @@ impl<'p, 's> Roles<'p, 's> {
         let declared = match binding {
             Binding::Value(node) => self
                 .of(here(*node))
-                .or_else(|| keeps_calls(self, module, key, here(*node)).then_some(Role::Calls)),
+                .or_else(|| keeps_calls(self, module, key, here(*node)).then_some(Role::Calls))
+                .or_else(|| self.filled(module, key, here(*node))),
             Binding::Taken { from, path } => match path.last() {
                 Some(key) if is_list(key) => Some(Role::Calls),
                 _ => self
@@ -579,6 +592,28 @@ impl<'p, 's> Roles<'p, 's> {
         }
         let writes: Vec<_> = writes.iter().map(|w| (w.node, &w.keys)).collect();
         added.settle(&reached, &renewed, &writes);
+        Some(Role::Args(added))
+    }
+
+    /// `const copy = {}; for (const [key, value] of Object.entries(args)) copy[key] = value`.
+    fn filled(&self, module: &Module<'s>, name: Scoped<'s>, made: At) -> Option<Role<'s>> {
+        let copy = copies::filled(module, name, made)?;
+        self.copied(&copy, object(self.program, made))
+    }
+
+    /// A copy of the arguments has their fields, and those of `own`, which was there before.
+    fn copied(&self, copy: &Copy, own: Option<At>) -> Option<Role<'s>> {
+        let mut added = match self.of(copy.from)? {
+            Role::Args(added) => added,
+            role if role.is_sifted() => return Some(role),
+            _ => return None,
+        };
+        if let Some(own) = own {
+            self.keys(own).for_each(|key| added.set(key, false));
+        }
+        if !copy.is_same {
+            added.set(ANY, false);
+        }
         Some(Role::Args(added))
     }
 
@@ -679,6 +714,8 @@ impl<'p, 's> Roles<'p, 's> {
                 let is_new = tree.is(around, "assignment_expression");
                 match key {
                     Some(key) => keys.set(plain_key(tree.text(key)), is_new),
+                    // What the model gave, under its own name.
+                    None if copies::is_filled_at(module, here(place)) => {}
                     None => keys.set(ANY, false),
                 }
             }
@@ -833,7 +870,8 @@ impl<'p, 's> Roles<'p, 's> {
 
     /// What the code that calls the function gives this parameter. Keys that any of the callers
     /// adds to the arguments count as added. When one gives a field and another gives something
-    /// else, what the function reads belongs to neither of them.
+    /// else, what the function reads belongs to neither of them, unless the other gives all of the
+    /// arguments: then it may be a field of them.
     fn given_by_callers(&self, function: At, param: &Param<'s>) -> Option<Role<'s>> {
         let mut found: Option<Role<'s>> = None;
         for call in self.callers_of(function) {
@@ -883,16 +921,29 @@ impl<'p, 's> Roles<'p, 's> {
                 }
                 // One that is not checked may bring any field.
                 (Some(one), Some(Role::Args(all))) if one.is_sifted() => Some(Role::Args(all)),
+                (Some(Role::Args(mut all)), Some(Role::Field(..)))
+                | (Some(Role::Field(..)), Some(Role::Args(mut all))) => {
+                    all.set(OTHERS, false);
+                    Some(Role::Args(all))
+                }
+                (Some(one), Some(Role::Field(..))) | (Some(Role::Field(..)), Some(one))
+                    if one.is_sifted() =>
+                {
+                    let mut all = Added::default();
+                    all.set(OTHERS, false);
+                    Some(Role::Args(all))
+                }
                 (Some(one), Some(other))
                     if one != other
                         && [&one, &other].iter().any(|r| matches!(r, Role::Field(..))) =>
                 {
-                    return None;
+                    // One further on may give all of the arguments.
+                    Some(Role::Field(NO_NAME, By::Others))
                 }
                 (found, _) => found,
             };
         }
-        found
+        found.filter(|role| !matches!(role, Role::Field(NO_NAME, _)))
     }
 
     /// Whether code changes the list, the table or the object made at `made`.

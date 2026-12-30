@@ -11,8 +11,8 @@ use super::form::{
 };
 use super::reasons::{
     ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_BE_ONE, MAY_HAVE_MORE, MAY_HOLD_CODE,
-    NAME_LOOKED_UP, NOTHING_SEEN, NO_ANSWER, RENAMED, REQUIRED_SET, SET_AT_TIMES, TOOLS_NOT_SHOWN,
-    TWO_DESCRIPTIONS,
+    NAME_LOOKED_UP, NOTHING_SEEN, NO_ANSWER, OF_OTHERS, RENAMED, REQUIRED_SET, SET_AT_TIMES,
+    TOOLS_NOT_SHOWN, TWO_DESCRIPTIONS,
 };
 use super::renames::rules::{Renaming, Rule};
 use super::services::Services;
@@ -699,6 +699,9 @@ impl<'a> Comparison<'a> {
                 } else if read.need == Need::HandedOn && described_instead.is_none() {
                     let reason = format!("the code hands `{field}` on, which the description does not have, and may do without it, in {place}");
                     Some((reason, here(HANDED_ON)))
+                } else if read.need == Need::OfOthers {
+                    let reason = format!("the code that reads `{field}` in {place} also gets other objects than the arguments, and the description does not have it");
+                    Some((reason, here(OF_OTHERS)))
                 } else if read.need == Need::SetAtTimes && !is_spelling {
                     let reason = format!("the code may set `{field}` itself, and the description does not have it, in {place}");
                     Some((reason, here(SET_AT_TIMES)))

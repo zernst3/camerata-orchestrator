@@ -17,7 +17,7 @@ use super::flow::{is_inline, Flow};
 use super::keys::named_elsewhere;
 use super::mended::asks_for_none;
 use super::objects::{constant, members, says_nothing};
-use super::roles::{Role, Roles};
+use super::roles::{copies, Role, Roles};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::plain_key;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -425,7 +425,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 "yield_expression" if held => return Fate::Told(what.is_used()),
                 "for_in_statement" => {
                     return match what {
-                        What::Whole if field == "right" => Loose(KEYS_READ.to_string()),
+                        What::Whole if field == "right" && !self.is_copied(module, here(node)) => {
+                            Loose(KEYS_READ.to_string())
+                        }
                         What::Field if field == "right" => Loose(what.is_used()),
                         _ => Understood,
                     };
@@ -625,6 +627,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let subscript = subscript.node;
         let tree = &module.tree;
         let index = tree.child(subscript, "index");
+        // `args[key]` for each key of `args`: what is done with the key says what this reads.
+        let own = tree.child(subscript, "object").map(|on| tree.text(on));
+        let through = index.and_then(|key| copies::goes_through(module, key));
+        if through.is_some_and(|from| Some(tree.text(from)) == own) {
+            return Understood;
+        }
         let is_constant = |node| {
             let at = At { node, ..place };
             matches!(tree.kind(node), "string" | "number") || constant(self.program(), at).is_some()

@@ -1,9 +1,8 @@
 //! The arguments of a tool call in another form: checked for a list, copied, or given back.
 
 use super::Role;
-use crate::client_server::syntax::module::{is_function, Module};
+use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
-use crate::client_server::syntax::At;
 use crate::tool_ends::added::Added;
 use crate::tool_ends::order::Before;
 
@@ -32,15 +31,6 @@ pub(super) fn is_a_list(tree: &Syntax<'_>, node: NodeId) -> bool {
         node = up;
     }
     false
-}
-
-/// `value` in `Object.entries(value)`.
-pub(super) fn entries_of(module: &Module<'_>, at: At) -> Option<At> {
-    let tree = &module.tree;
-    let call = module.bare(at.node);
-    let callee = tree.child(call, "function")?;
-    let node = *module.arguments(call).first()?;
-    (tree.text(callee) == "Object.entries").then_some(At { node, ..at })
 }
 
 /// What a function gives back that gives back one of these. The text of the arguments beside them

@@ -248,6 +248,8 @@ pub enum Need {
     /// It only asks whether the field is larger or smaller than something, which a missing one is
     /// not.
     Compared,
+    /// The code that reads it gets other objects as well, and it may be a field of one of those.
+    OfOthers,
     /// It sets the field itself before it reads it, but only on some ways.
     SetAtTimes,
     /// It gives the field to code that is not read, which may do without it.

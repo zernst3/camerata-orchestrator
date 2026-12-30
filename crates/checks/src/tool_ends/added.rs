@@ -11,6 +11,8 @@ use crate::client_server::syntax::FileId;
 
 /// The key of [`Added`] that stands for keys the code does not show.
 pub(super) const ANY: &str = "*";
+/// The key that stands for all fields of other objects: some of what gets here is no tool call.
+pub(super) const OTHERS: &str = "?";
 
 /// Where code writes to what a name of a file holds.
 pub(super) type Writes<Name, Write> = RefCell<HashMap<(FileId, Name), Rc<Vec<Write>>>>;
@@ -21,6 +23,8 @@ pub(super) enum By {
     Model,
     /// The model, unless the code has set it itself, which it does only on some ways.
     Either,
+    /// The model, unless it belongs to one of the other objects that come the same way.
+    Others,
 }
 
 /// The keys, each with whether the code sets it on every way that leads here.
@@ -49,6 +53,23 @@ impl<K: Ord + Clone> Added<K> {
     pub(super) fn join(&mut self, other: Added<K>) {
         for (key, always) in other.0 {
             self.set(key, always);
+        }
+    }
+
+    /// What is done to it next.
+    pub(super) fn put(&mut self, next: &Added<K>) {
+        for (key, always) in &next.0 {
+            self.set(key.clone(), *always);
+        }
+    }
+
+    /// What two ways to the same place set: a key is there on every way when both set it.
+    pub(super) fn meet(&mut self, other: Added<K>) {
+        for (key, always) in &mut self.0 {
+            *always &= other.0.get(key) == Some(&true);
+        }
+        for key in other.0.into_keys() {
+            self.0.entry(key).or_insert(false);
         }
     }
 
@@ -126,6 +147,7 @@ impl<K: Ord + Clone> Added<K> {
     {
         match self.0.get(key) {
             None if self.0.contains_key(ANY) => Some(By::Either),
+            None if self.0.contains_key(OTHERS) => Some(By::Others),
             None => Some(By::Model),
             Some(false) => Some(By::Either),
             Some(true) => None,

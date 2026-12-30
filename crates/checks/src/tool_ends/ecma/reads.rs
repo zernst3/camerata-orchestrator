@@ -16,6 +16,7 @@ use super::refused::Refused;
 use super::roles::{Role, Roles};
 use super::schema::zod;
 use super::uses::Use;
+use super::whose::whose;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
@@ -404,6 +405,13 @@ impl<'s> Runner<'_, '_, '_, 's> {
         };
         match role {
             Role::Field(key, by) => {
+                let by = match by {
+                    By::Others => whose(self.flow, at, key, found.start.name),
+                    by => Some(by),
+                };
+                let Some(by) = by else {
+                    return;
+                };
                 let tree = &module.tree;
                 let place = Place::of(program, at);
                 found.spoken.stands(key, tree.text(at.node), &place);
@@ -412,8 +420,12 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let is_asked =
                     is_method && asked_for(self.flow, module, At { node: up, ..at }).is_some();
                 if let Some(need) = need(program, at, key).filter(|_| !is_asked) {
-                    let is_open = by == By::Either && need != Need::Copes;
-                    read(key, if is_open { Need::SetAtTimes } else { need }, at);
+                    let need = match by {
+                        By::Either if need != Need::Copes => Need::SetAtTimes,
+                        By::Others if need != Need::Copes => Need::OfOthers,
+                        _ => need,
+                    };
+                    read(key, need, at);
                 }
             }
             // `const ship = shipSchema.parse(args)`: the check is where the schema is called.
@@ -426,6 +438,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 // A check that every tool goes through fails for this one as well.
                 let is_for_all = *self.flow.names(at) == Names::all();
                 let check = schema;
+                // It may be seen first where another function has the checked value.
+                let at = self.checking(check, found.start.name).unwrap_or(at);
+                let module = program.module(at.file).unwrap_or(module);
                 let schema = self.given_for(schema, found.start.name, MAX_FUNCTIONS);
                 let schema = self.of_name(schema, found.start.name);
                 let fields = zod(program, schema).filter(|fields| fields.whole);
@@ -475,6 +490,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     let need = match (needed, by) {
                         (false, _) => Need::Copes,
                         (true, By::Either) => Need::SetAtTimes,
+                        (true, By::Others) => Need::OfOthers,
                         (true, By::Model) if open.is_some() => Need::HandedOn,
                         (true, By::Model) => Need::Needed,
                     };
@@ -486,6 +502,21 @@ impl<'s> Runner<'_, '_, '_, 's> {
             _ => {}
         }
         found.uses_arguments |= is_for_it;
+    }
+
+    /// The call `schema.parse(args)` of the schema that stands at `check`, when the code of the
+    /// tool gets there.
+    fn checking(&self, check: At, name: &str) -> Option<At> {
+        let tree = &self.program().module(check.file)?.tree;
+        let method = tree.parent(check.node);
+        let call = At {
+            node: tree.parent(method),
+            ..check
+        };
+        let is_it = tree.is(method, "member_expression")
+            && matches!(self.flow.roles.of(call),
+                Some(Role::Checked(by, _) | Role::Result(by, _)) if by == check);
+        (is_it && self.flow.names(call).has(name)).then_some(call)
     }
 
     /// What the tool's own code does with a field. A function it shares may expect others.
