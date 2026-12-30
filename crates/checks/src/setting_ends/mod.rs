@@ -54,9 +54,11 @@ mod loading;
 mod may_read;
 mod mentions;
 pub(crate) mod names;
+mod odd_words;
 mod pages;
 mod parts;
 mod programs;
+mod prose;
 mod python;
 mod schema;
 mod started;
@@ -124,6 +126,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     workflows::read(repo.files, &packages, &mut ends);
     mentions::read(repo.files, &packages, &mut ends);
     longer_names(&mut ends);
+    odd_words::read(repo.files, &mut ends);
     by_word::read(repo.files, &packages, &mut ends);
     may_read::read(repo, &packages, &mut ends);
     ends

@@ -147,6 +147,11 @@ pub struct Ends {
     pub on_pages: BTreeSet<SettingName>,
     /// Names of an example file that something else than the code may read.
     pub may_read: BTreeMap<SettingName, Reader>,
+    /// The names of the project, in small letters and without signs.
+    pub projects: BTreeSet<String>,
+    /// Names that the code reads and nothing sets, each with a word that stands nowhere else, one
+    /// letter off a name in the example.
+    pub odd: BTreeSet<SettingName>,
     /// Names that nothing uses and that are like one the code writes as a word.
     pub like_a_word: BTreeSet<SettingName>,
     /// Longer names that a file with settings may use for a setting, each with the setting.
@@ -171,6 +176,7 @@ pub enum Why {
     OnlyElsewhere,
     SetElsewhere,
     SimilarName,
+    BothWritten,
     NamesHidden,
     ListCutOff,
 }
@@ -194,6 +200,9 @@ impl Why {
             Why::SimilarName => {
                 "another place names a similar setting, and no file we read uses it"
             }
+            Why::BothWritten => {
+                "another place names a similar setting, and the code writes both names"
+            }
             Why::NamesHidden => "a part that is not read may use or set the name",
             Why::ListCutOff => "not every file of the repo was looked at",
         }
@@ -210,6 +219,8 @@ pub struct OtherName {
     pub set_at: Place,
     pub kind: Kind,
     pub near: Near,
+    /// The code has the name in the example too.
+    pub is_written: bool,
     /// What else may read the name in the example file.
     pub may_read: Option<MayRead>,
 }
@@ -235,7 +246,11 @@ impl OtherName {
             Kind::Example | Kind::ExampleComment | Kind::Code => "the example file",
         };
         let may = self.may_read.map_or("", MayRead::words);
-        format!("{what} names {how}, and no file we read uses it{may}")
+        let who = match self.is_written {
+            true => "nothing we read sets this one",
+            false => "no file we read uses it",
+        };
+        format!("{what} names {how}, and {who}{may}")
     }
 }
 

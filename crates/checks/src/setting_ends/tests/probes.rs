@@ -150,15 +150,15 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
         // Here only the sentence of a row is in question.
         (
             include_str!("probes/third-sentences.txt"),
-            expected([5, 1, 0, 0, 1, 1, 0, 2], [0; 4], [1, 0, 0], [6, 3, 1, 1]),
+            expected([5, 1, 0, 0, 1, 2, 0, 1], [0; 4], [1, 0, 0], [6, 3, 1, 1]),
         ),
         (
             include_str!("probes/last-apps.txt"),
             expected(
-                [17, 9, 2, 5, 1, 0, 0, 0],
+                [17, 9, 2, 4, 1, 1, 0, 0],
                 [13, 12, 0, 1],
                 [6, 7, 0],
-                [5, 2, 14, 2],
+                [6, 2, 14, 2],
             ),
         ),
         (

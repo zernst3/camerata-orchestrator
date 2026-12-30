@@ -266,7 +266,7 @@ fn a_name_that_another_language_reads_in_small_letters_is_read() {
         let found = compared(&[example, app, user]);
         assert_eq!(
             lines(&found),
-            [format!("left out: REDIS_URL: {NOTHING}")],
+            ["not compared: REDIS_URL: another place names a similar setting, and the code writes both names"],
             "{user:?}"
         );
         assert!(found.set_and_not_used.is_empty(), "{user:?}");

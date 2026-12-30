@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::example_file::{is_env_file, is_example};
 use super::form::{Ends, Kind, SettingName};
 use super::parts::{plain, Parts};
+use super::prose::Prose;
 use crate::client_server::server::packages::Packages;
 use crate::extract::resolver::directory_of;
 use crate::model_calls::skipped;
@@ -34,13 +35,31 @@ fn deploys(path: &str) -> bool {
 /// script of the shell, or `.env` itself.
 fn may_set(path: &str) -> bool {
     let file = path.rsplit('/').next().unwrap_or(path);
+    // `servers.json.example` is a file of the same kind.
+    let patterns = [".example", ".sample", ".template", ".dist"];
+    let file = patterns
+        .iter()
+        .find_map(|end| file.strip_suffix(end))
+        .unwrap_or(file);
     let ending = file.rsplit_once('.').map_or("", |(_, ending)| ending);
     deploys(path)
         || file.starts_with(".env")
         || matches!(file, "Procfile" | "Makefile")
         || matches!(
             ending,
-            "bicep" | "env" | "hcl" | "json" | "jsonc" | "sh" | "tf" | "toml" | "yaml" | "yml"
+            "bat"
+                | "bicep"
+                | "cmd"
+                | "env"
+                | "hcl"
+                | "json"
+                | "jsonc"
+                | "ps1"
+                | "sh"
+                | "tf"
+                | "toml"
+                | "yaml"
+                | "yml"
         )
 }
 
@@ -82,16 +101,26 @@ fn has_reader(path: &str) -> bool {
 fn own_variables(files: &[(String, String)]) -> BTreeSet<&str> {
     let code = files.iter().filter(|(path, _)| has_reader(path));
     let mut found = BTreeSet::new();
-    for line in code.flat_map(|(_, text)| text.lines()) {
-        let mut line = line.trim_start();
-        for word in ["export ", "const ", "let ", "var "] {
-            line = line.strip_prefix(word).unwrap_or(line);
-        }
-        let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
-        let end = line.find(|c| !is_part(c)).unwrap_or(line.len());
-        let after = line[end..].trim_start();
-        if end >= 3 && after.starts_with(['=', ':']) && !after.starts_with("==") {
-            found.insert(&line[..end]);
+    for (path, text) in code {
+        let mut prose = None;
+        for line in text.lines() {
+            let mut line = line.trim_start();
+            for word in ["export ", "const ", "let ", "var "] {
+                line = line.strip_prefix(word).unwrap_or(line);
+            }
+            let is_part = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+            let end = line.find(|c| !is_part(c)).unwrap_or(line.len());
+            let after = line[end..].trim_start();
+            if end < 3 || !after.starts_with(['=', ':']) || after.starts_with("==") {
+                continue;
+            }
+            // A line of a file that the code writes is none of the code.
+            let start = line.as_ptr() as usize - text.as_ptr() as usize;
+            let is_python = path.ends_with(".py");
+            let prose = prose.get_or_insert_with(|| Prose::of(text, is_python));
+            if !prose.holds(start) {
+                found.insert(&line[..end]);
+            }
         }
     }
     found
@@ -117,7 +146,11 @@ fn in_data(before: &str, after: &str) -> Does {
     if before.ends_with("secrets.") || before.ends_with("vars.") {
         return Does::Nothing;
     }
-    if before.ends_with('$') || before.ends_with("${") || before.ends_with("env.") {
+    if before.ends_with('$')
+        || before.ends_with("${")
+        || before.ends_with("env.")
+        || before.ends_with("env:")
+    {
         return Does::Uses;
     }
     let after = after.trim_start_matches(['"', '\'']).trim_start();
@@ -126,7 +159,7 @@ fn in_data(before: &str, after: &str) -> Does {
     }
     let before = before.trim_end_matches(['"', '\'', ' ']);
     let is_listed = matches!(before.trim_start(), "-" | "ARG");
-    let is_named = ["key:", "name:", "name ="]
+    let is_named = ["key:", "key\":", "name:", "name\":", "name ="]
         .iter()
         .any(|key| before.ends_with(key));
     match (is_listed && after.is_empty()) || is_named {
@@ -164,10 +197,59 @@ fn fields<'f>(
     found
 }
 
+/// Whether a text asks for the setting, or sets it, with a command: `echo $QUEUE_HOST`,
+/// `docker run -e QUEUE_HOST` and `QUEUE_HOST=a` at the start of a line.
+fn is_in_command(before: &str, after: &str, is_python: bool) -> bool {
+    let is_asked = ["$", "${", "%", "-e ", "--env ", "export ", "unset ", "env."]
+        .iter()
+        .any(|sign| before.ends_with(sign));
+    let quoted = before;
+    // In a text of Python the sign is for the eyes only.
+    let is_quote = |c: char| matches!(c, '"' | '\'' | '\\') || (c == '`' && !is_python);
+    let before = before.trim_end_matches(is_quote);
+    let is_read = ["environ[", "environ.get(", "getenv(", "env["];
+    let is_read = is_read.iter().any(|sign| before.ends_with(sign));
+    let is_start = before.trim().is_empty() || before.len() < quoted.len();
+    is_asked || is_read || (is_start && after.starts_with('='))
+}
+
 /// Whether what stands behind a name gives it a value: `=`, `:`, `": ` and `"] = `.
 fn gets_a_value(after: &str) -> bool {
     let after = after.trim_start_matches(['"', '\'', '`', ']']).trim_start();
     after.starts_with([':', '=']) && !after.starts_with("==")
+}
+
+/// Whether the code only gives the name a value there, or takes it away: `env["A"] = b`,
+/// `monkeypatch.setenv("A", b)`, `setVar("A", b)`, `delete process.env.A`.
+fn is_set_there(before: &str, after: &str) -> bool {
+    let behind = after.trim_start_matches(['"', '\'', '`']);
+    let is_quoted = behind.len() < after.len();
+    let is_given = |text: &str| {
+        let text = text.trim_start();
+        text.starts_with('=') && !text.starts_with("==") && !text.starts_with("=>")
+    };
+    if before.ends_with("env.") {
+        return is_given(after) || before.trim_end_matches(|c| c != ' ').ends_with("delete ");
+    }
+    if !is_quoted {
+        return false;
+    }
+    if behind.strip_prefix(']').is_some_and(is_given) {
+        return true;
+    }
+    // The function whose arguments these are.
+    let Some((callee, arguments)) = before.rsplit_once('(') else {
+        return false;
+    };
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let name = callee.rsplit(|c| !is_part(c)).next().unwrap_or(callee);
+    let owner = callee.strip_suffix(name).unwrap_or(callee);
+    let name = name.to_ascii_lowercase();
+    let sets = ["del", "put", "remove", "save", "set", "unset"];
+    let sets = sets.iter().any(|start| name.starts_with(start)) && !name.starts_with("setting");
+    // `a = env.pop("A")` asks for it as well.
+    let is_dropped = name == "pop" && !owner.contains('=') && !owner.contains("return ");
+    !arguments.contains(')') && (sets || is_dropped)
 }
 
 /// Whether a name is a field of something that the code made itself: `config.A`, `config["A"]`,
@@ -190,7 +272,7 @@ fn is_of_a_field(before: &str, after: &str) -> bool {
 /// What code does with the name between `before` and `after`. A variable of the code itself says
 /// nothing about a setting with the same name.
 fn in_code(before: &str, after: &str, is_own: bool, is_field: bool) -> Does {
-    if is_field && is_of_a_field(before, after) {
+    if (is_field && is_of_a_field(before, after)) || is_set_there(before, after) {
         return Does::Nothing;
     }
     let is_quoted = before.ends_with(['"', '\'', '`']) && after.starts_with(['"', '\'', '`']);
@@ -200,11 +282,32 @@ fn in_code(before: &str, after: &str, is_own: bool, is_field: bool) -> Does {
     }
 }
 
+/// Whether a line of a language that nobody reads here is only for a person.
+fn is_remark(line: &str) -> bool {
+    let line = line.trim_start();
+    ["#", "//", "--", "<!--"]
+        .iter()
+        .any(|sign| line.starts_with(sign))
+}
+
+/// Whether the file names other files and nothing else: `.gitignore`.
+fn is_list_of_files(path: &str) -> bool {
+    path.ends_with("ignore") || path.ends_with(".lock")
+}
+
 /// Whether `line` gives the setting `word` its own value from outside.
 fn hands_on(line: &str, word: &str) -> bool {
     let line = line.trim_start().trim_start_matches(['-', ' ', '"', '\'']);
     let rest = line.strip_prefix(word);
     rest.is_some_and(|rest| rest.starts_with([':', '=', '"', '\'']))
+}
+
+/// Whether what stands before `word` gives it to the setting of the same name: `"A": "${`.
+fn is_given_itself(before: &str, word: &str) -> bool {
+    let key = before.strip_suffix("${").or(before.strip_suffix('$'));
+    let key = key.map(|key| key.trim_end_matches(['"', '\'', ' ']));
+    let key = key.and_then(|key| key.strip_suffix([':', '=']));
+    key.is_some_and(|key| key.trim_end_matches(['"', '\'', ' ']).ends_with(word))
 }
 
 /// Whether the place that sets `word` in a file of settings has a value for it. `next` is the line
@@ -303,17 +406,41 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         let handed: BTreeSet<usize> = given_in.get(path.as_str()).cloned().unwrap_or_default();
         let is_handed = |line: u32| handed.contains(&(line as usize));
         let next = text.lines().skip(1).chain(std::iter::once(""));
+        let mut prose = None;
+        let is_test = skipped(path);
+        let is_of_a_host = text.contains("mcpServers");
         for ((line, at), next) in text.lines().zip(1..).zip(next) {
             for (word, before, after) in words(line).filter(|(w, _, _)| wanted.contains(w)) {
                 let does = match (is_code, sets || path.ends_with(".ini")) {
                     (true, _) if written.contains(&(path.as_str(), at, word)) => Does::Nothing,
-                    (true, _) => in_code(before, after, own.contains(word), fields.contains(word)),
+                    // A test gives the app `{"A": "a"}`.
+                    (true, _) if is_test && line.contains("environ") && gets_a_value(after) => {
+                        Does::Nothing
+                    }
+                    (true, _) => {
+                        let does =
+                            in_code(before, after, own.contains(word), fields.contains(word));
+                        let start = word.as_ptr() as usize - text.as_ptr() as usize;
+                        let is_python = path.ends_with(".py");
+                        let is_told = does == Does::Uses
+                            && !is_in_command(before, after, is_python)
+                            && prose
+                                .get_or_insert_with(|| Prose::of(text, is_python))
+                                .holds(start);
+                        match is_told {
+                            true => Does::Nothing,
+                            false => does,
+                        }
+                    }
                     // `A: ${A:?set A}` in what starts the app hands the name on, and nothing reads
                     // it there.
                     (_, true) if before.contains('$') && is_handed(at) && hands_on(line, word) => {
                         Does::Nothing
                     }
+                    // The host of an AI tool starts this program so, and hands the name on.
+                    (_, true) if is_of_a_host && is_given_itself(before, word) => Does::Nothing,
                     (_, true) => in_data(before, after),
+                    _ if is_remark(line) || is_list_of_files(path) => Does::Nothing,
                     _ => Does::Uses,
                 };
                 if sets && !is_workflow && matches!(does, Does::Sets | Does::Both) {

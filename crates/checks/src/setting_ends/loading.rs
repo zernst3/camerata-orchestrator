@@ -53,34 +53,78 @@ impl Loads {
         }
         let named = Named::read(files, wanted);
         let roots = files.iter().map(|(path, _)| path.as_str());
-        // What no file loads is where a program starts, or a way of loading that is not followed.
+        // What no file loads is where a program starts, or a part that somebody chooses in a way
+        // that is not followed.
         let mut roots: Vec<&str> = roots.filter(|p| !self.loaded.contains(*p)).collect();
         roots.retain(|p| !named.when_wanted.contains(p) || named.at_start.contains(p));
+        let starts: BTreeSet<&str> = files
+            .iter()
+            .filter(|(path, text)| looks_like_a_start(path, text))
+            .map(|(path, _)| path.as_str())
+            .collect();
+        // In an app that shows no start at all, each of these files may be the one.
+        if !starts.is_empty() || !named.at_start.is_empty() {
+            roots.retain(|p| starts.contains(p));
+        }
         roots.extend(named.at_start.iter().copied());
-        let at_start = self.reached(roots.clone(), false);
-        let wanted_only = |path: &&&str| {
-            let is_loaded = self.loaded.contains(**path) || named.when_wanted.contains(**path);
-            is_loaded && !at_start.contains(**path)
-        };
-        let any = self.reached(roots, true);
-        let is_reached = |p: &&&str| any.contains(**p) || named.when_wanted.contains(**p);
-        let found = wanted.iter().filter(wanted_only).filter(is_reached);
+        let at_start = self.reached(roots);
+        let found = wanted.iter().filter(|path| !at_start.contains(**path));
         found.map(|path| (*path).to_string()).collect()
     }
 
-    /// The files that are loaded from `roots`, in `any` way or only by what runs in any case.
-    fn reached<'a>(&'a self, roots: Vec<&'a str>, any: bool) -> BTreeSet<&'a str> {
+    /// The files that are loaded from `roots` by what runs in any case.
+    fn reached<'a>(&'a self, roots: Vec<&'a str>) -> BTreeSet<&'a str> {
         let mut found: BTreeSet<&str> = BTreeSet::new();
         let mut open = roots;
         while let Some(path) = open.pop() {
             if found.insert(path) {
                 let next = self.of.get(path).into_iter().flatten();
-                let next = next.filter(|(_, in_any_case)| any || *in_any_case);
+                let next = next.filter(|(_, in_any_case)| *in_any_case);
                 open.extend(next.map(|(to, _)| to.as_str()));
             }
         }
         found
     }
+}
+
+/// Names of files that a program starts with, by custom or because a framework looks for them.
+const FIRST_FILES: [&str; 22] = [
+    "__main__",
+    "app",
+    "asgi",
+    "bot",
+    "cli",
+    "error",
+    "index",
+    "instrumentation",
+    "layout",
+    "main",
+    "manage",
+    "middleware",
+    "next",
+    "page",
+    "proxy",
+    "route",
+    "run",
+    "server",
+    "start",
+    "vite",
+    "worker",
+    "wsgi",
+];
+
+/// Whether the file at `path` is one that a program starts with.
+fn looks_like_a_start(path: &str, text: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let is_code = [".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"]
+        .iter()
+        .any(|end| file.ends_with(end));
+    let stem = file.split('.').next().unwrap_or(file);
+    let is_page = path.starts_with("pages/") || path.contains("/pages/");
+    is_code
+        && !skipped(path)
+        && !is_folder_beside(directory_of(path))
+        && (FIRST_FILES.contains(&stem) || is_page || text.contains("if __name__ =="))
 }
 
 /// The files whose names stand in a text: `gunicorn app.main:app`, `"app.settings"`.

@@ -16,13 +16,14 @@ use crate::extract::resolver::directory_of;
 use crate::model_calls::skipped;
 
 /// What the base of an image, the shell or the language reads by itself.
-const OF_THE_SYSTEM: [&str; 24] = [
+const OF_THE_SYSTEM: [&str; 27] = [
     "CI",
     "DEBIAN_",
     "DISPLAY",
     "DOCKER_",
     "GIT_",
     "GUNICORN_",
+    "HF_",
     "HOME",
     "HOST",
     "JAVA_",
@@ -33,7 +34,9 @@ const OF_THE_SYSTEM: [&str; 24] = [
     "NPM_",
     "PATH",
     "PIP_",
+    "PLAYWRIGHT_",
     "PNPM_",
+    "POETRY_",
     "PORT",
     "PYTHON",
     "SHELL",
@@ -81,6 +84,7 @@ enum Runs {
 pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
     let files = repo.files;
     let projects = projects(repo, packages);
+    ends.projects.clone_from(&projects);
     let own = || files.iter().filter(|(path, _)| !skipped(path));
     let mut blocks: Vec<Block<'_>> = Vec::new();
     let composed: Vec<(&str, Vec<Service<'_>>)> = own()
@@ -261,6 +265,12 @@ pub(super) fn is_of(projects: &BTreeSet<String>, image: &str) -> bool {
 /// The folder at the top of the repository that a file lies in.
 pub(super) fn top(path: &str) -> &str {
     path.split_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// Whether a name begins with the word of a tool that many projects use.
+pub(super) fn is_of_a_tool(name: &str) -> bool {
+    let mut tools = OF_THE_SYSTEM.iter().filter(|word| word.ends_with('_'));
+    tools.any(|word| name.starts_with(word))
 }
 
 fn is_of_the_system(name: &str) -> bool {

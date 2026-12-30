@@ -12,7 +12,7 @@ use super::form::{
 };
 use super::mentions::is_for_a_try;
 use super::names::{is_plural, near};
-use super::started::top;
+use super::started::{is_of_a_tool, top};
 use crate::client_server::server::packages::within;
 use crate::client_server::Place;
 use crate::extract::resolver::directory_of;
@@ -64,6 +64,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                 set_at: set.place.clone(),
                 kind: set.kind,
                 near,
+                is_written: look.is_in_code(&set.name),
                 may_read: ends
                     .may_read
                     .get(&set.name)
@@ -205,6 +206,28 @@ pub(super) fn is_folder_beside(folder: &str) -> bool {
         .any(|f| BESIDE_THE_APP.contains(&f) || is_named_so(f))
 }
 
+/// Whether the name stands where a program is started or an image is built, among names for others.
+fn starts_the_app(set: &Set) -> bool {
+    matches!(
+        set.kind,
+        Kind::Started | Kind::StartedToo | Kind::Deployment
+    )
+}
+
+/// Whether `longer` begins with a word that `name` doesn't have.
+fn has_more_in_front(name: &SettingName, longer: &SettingName) -> bool {
+    let (name, longer) = (name.as_str(), longer.as_str());
+    let first = longer.split('_').next();
+    longer.len() > name.len()
+        && near(name, longer) == Some(Near::Similar)
+        && !name.split('_').any(|word| Some(word) == first)
+}
+
+/// `PIP_NO_CACHE_DIR` beside a setting `NO_CACHE_DIR` of the app.
+fn is_for_a_tool(name: &SettingName, set: &Set) -> bool {
+    starts_the_app(set) && has_more_in_front(name, &set.name) && is_of_a_tool(set.name.as_str())
+}
+
 impl<'e> Look<'e> {
     /// What an example names and nothing uses, not even code that puts the name together of parts
     /// that stand in the files.
@@ -250,6 +273,11 @@ impl<'e> Look<'e> {
             found.extend(sure.cloned());
         }
         found
+    }
+
+    /// Whether the code reads the name, or has it as a word.
+    fn is_in_code(&self, name: &SettingName) -> bool {
+        self.ends.used.contains(name) || self.ends.reads.iter().any(|r| r.name == *name)
     }
 
     /// Whether the code uses another name that differs in one letter.
@@ -384,14 +412,20 @@ impl<'e> Look<'e> {
             partner => partner,
         };
         let Some((near, set, is_only)) = partner else {
-            return if by_code || is_deployed {
-                Outcome::Agree
-            } else {
-                self.without_partner(unit, name, reads)
-            };
+            if by_code || is_deployed {
+                return Outcome::Agree;
+            }
+            if let Some(set) = self.like_a_written_one(unit, name) {
+                let is_slip = near(name.as_str(), set.name.as_str()) == Some(Near::Slip);
+                if is_slip && self.files_whole && self.ends.odd.contains(name) {
+                    return Outcome::Other(Near::Slip, set);
+                }
+                return Outcome::Not(Why::BothWritten, Some(set));
+            }
+            return self.without_partner(unit, name, reads);
         };
         // `MAIL_HOST` of the app is another one than `TRIAL_MAIL_HOST` of a tool beside it.
-        let is_of_a_tool = near == Near::Similar && reads.iter().all(|r| is_beside(&r.place));
+        let is_for_a_tool = near == Near::Similar && reads.iter().all(|r| is_beside(&r.place));
         // A program that is given nothing else of this code may be another one.
         let is_started = |r: &&Read| {
             let at = (set.place.file.clone(), top(&r.place.file).to_string());
@@ -400,7 +434,8 @@ impl<'e> Look<'e> {
         let is_of_another = matches!(set.kind, Kind::Started | Kind::Deployment)
             && near > Near::Spelling
             && !reads.iter().any(is_started);
-        let doubt = if !is_only || is_of_a_tool || is_of_another || is_section(name, set) {
+        let is_doubtful = is_for_a_tool || is_of_another || self.has_foreign_start(name, set);
+        let doubt = if !is_only || is_doubtful || is_section(name, set) {
             Some(Why::SimilarName)
         } else if near == Near::Slip {
             // Whatever else sets the right name, the example has a mistake in it, and no part that is
@@ -436,6 +471,7 @@ impl<'e> Look<'e> {
             );
             let counts = near == Near::Slip || (is_example && near < Near::SameEnds);
             let is_beside = set.unit == unit
+                && !is_for_a_tool(name, set)
                 && counts
                 && !self.ends.used_by_tests.contains(&set.name)
                 && set.kind != Kind::StartedToo
@@ -453,6 +489,51 @@ impl<'e> Look<'e> {
         let is_only = fits.all(|(_, other)| other.name == set.name)
             && !self.ends.reads.iter().any(|r| is_other(&r.name));
         is_only.then_some((first, set))
+    }
+
+    /// The name in the example that is like `name` and that the code has too: it reads both, or it
+    /// writes the other one in a list, a command or a test. Two settings that the code reads are
+    /// one only when they differ in a letter.
+    fn like_a_written_one(&self, unit: &str, name: &SettingName) -> Option<&'e Set> {
+        let ends = self.ends;
+        if ends.elsewhere.contains(name) || ends.on_pages.contains(name) {
+            return None;
+        }
+        let is_like = |set: &&Set| {
+            let most = match ends.reads.iter().any(|r| r.name == set.name) {
+                true => Near::Slip,
+                false => Near::Similar,
+            };
+            matches!(set.kind, Kind::Example | Kind::EnvFile)
+                && set.unit == unit
+                && ends.also.get(&set.name) != Some(name)
+                && near(name.as_str(), set.name.as_str()).is_some_and(|n| n <= most)
+        };
+        ends.sets.iter().find(is_like)
+    }
+
+    /// Whether what starts the app gives it `name` with a word in front that nothing shows to be one
+    /// of the app: neither the project nor another setting has it.
+    fn has_foreign_start(&self, name: &SettingName, set: &Set) -> bool {
+        if !starts_the_app(set) || !has_more_in_front(name, &set.name) {
+            return false;
+        }
+        let first = set.name.as_str().split('_').next().unwrap_or_default();
+        let reads = self.ends.reads.iter().map(|r| &r.name);
+        let examples = self.examples.iter().map(|(_, name)| *name);
+        let mut own = reads.chain(examples).filter(|n| **n != set.name);
+        let is_own = own.any(|n| n.as_str().split('_').next() == Some(first));
+        let words: Vec<&str> = set.name.as_str().split('_').collect();
+        let mut starts = (1..words.len()).map(|i| words[..i].concat().to_ascii_lowercase());
+        !is_own
+            && !starts.any(|start| {
+                self.ends.projects.contains(&start)
+                    || self
+                        .ends
+                        .projects
+                        .iter()
+                        .any(|p| start.len() >= 3 && p.starts_with(&start))
+            })
     }
 
     /// Whether the example names parts of the setting: `DB__HOST` for `DB`.
@@ -552,6 +633,8 @@ impl<'e> Look<'e> {
                 kind => kind != Kind::StartedToo,
             })
             .filter(|s| !self.ends.used_by_tests.contains(&s.name))
+            // `PIP_NO_CACHE_DIR` is for `pip`, whatever the code calls its own setting.
+            .filter(|s| !is_for_a_tool(name, s))
         {
             if let Some(near) = is_near(name, &set.name) {
                 fits.entry(&set.name).or_insert((near, set));

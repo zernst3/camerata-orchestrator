@@ -12,7 +12,9 @@ fn found(files: &[(&str, &str)]) -> Vec<String> {
     let mut found = lines(&all);
     found.retain(|line| !line.starts_with("left out"));
     let notes = all.notes().into_iter().map(|n| n.line());
-    found.extend(notes.filter(|line| line.contains("no file we read uses it")));
+    found.extend(
+        notes.filter(|line| line.contains("no file we read uses it") || line.contains(BOTH)),
+    );
     found
 }
 
@@ -306,4 +308,217 @@ fn an_image_of_the_app_itself_reads_nothing_else() {
         found(&files).len()
     };
     assert_eq!(of("acme/acme-shop:3"), 1);
+}
+
+/// Code that reads `NEW` and still says the old name to a person.
+const TOLD: [(&str, &str); 6] = [
+    ("app/a.py", "import os\n# QUEUE_HOST says where\na = os.environ['NEW']\n"),
+    ("app/a.py", "\"\"\"The queue.\n\nQUEUE_HOST: where it is\n\"\"\"\nimport os\na = os.environ['NEW']\n"),
+    ("app/a.py", "import os\na = os.environ['NEW']\nif not a:\n    raise ValueError(f\"Set QUEUE_HOST, not {a}\")\n"),
+    ("app/a.py", "from pydantic_settings import BaseSettings\nfrom pydantic import Field\nclass Settings(BaseSettings):\n    host: str = Field(alias='NEW', description='The QUEUE_HOST of it')\n"),
+    ("src/a.ts", "// QUEUE_HOST says where\nconst a = process.env.NEW!;\ngo(a);"),
+    ("src/a.ts", "const a = process.env.NEW;\nif (!a) throw new Error(`QUEUE_HOST is ${a} missing`);"),
+];
+
+#[test]
+fn a_sentence_about_the_old_name_uses_nothing() {
+    for (path, code) in TOLD {
+        let of = |name: &str| {
+            let code = code.replace("NEW", name);
+            found(&[(path, &code), (".env.example", "QUEUE_HOST=a\n")])
+        };
+        assert_eq!(of("QUEUE_HOST"), SILENT, "{code}");
+        for wrong in ["QUEUE_HSOT", "QUEUE_MAIN_HOST"] {
+            let said = of(wrong);
+            assert!(
+                said.first().is_some_and(|l| l.starts_with("other name: ")),
+                "{code} {wrong}: {said:#?}"
+            );
+        }
+        let said = of("BROKER");
+        assert!(
+            said.iter().any(|l| l.contains(".env.example:1")),
+            "{code}: {said:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_command_in_a_text_uses_the_name() {
+    for (path, more) in [
+        ("app/a.py", "run('docker run -e QUEUE_HOST acme/queue')"),
+        ("app/a.py", "run('echo $QUEUE_HOST and more')"),
+        ("app/a.py", "run(\"\"\"\necho ${QUEUE_HOST}\n\"\"\")"),
+        ("app/a.py", "write('''\nQUEUE_HOST=a\n''')"),
+        ("app/a.py", "run('QUEUE_HOST=a python b.py')"),
+        ("src/b.ts", "run(`echo \\${QUEUE_HOST} now`);"),
+        ("src/b.ts", "run('echo $QUEUE_HOST now');"),
+    ] {
+        let read = "import os\na = os.environ['QUEUE_MAIN_HOST']\n";
+        let files = [
+            ("app/r.py", read),
+            (path, more),
+            (".env.example", "QUEUE_HOST=a\n"),
+        ];
+        let said = found(&files);
+        assert!(
+            said.iter().all(|l| !l.starts_with("other name")),
+            "{more}: {said:#?}"
+        );
+    }
+}
+
+/// The line about two names that are both in the code.
+const BOTH: &str = "another place names a similar setting, and the code writes both names";
+
+#[test]
+fn a_name_like_one_that_the_code_only_writes_is_left_to_a_person() {
+    let example = (".env.example", "QUEUE_HOST=a\nQUEUE_KEY=a\n");
+    for more in [
+        ("app/b.py", "KEPT = ['QUEUE_HOST', 'QUEUE_KEY']\n"),
+        ("app/b.py", "import os\nos.system('echo $QUEUE_HOST')\n"),
+    ] {
+        for wrong in ["HOST_QUEUE", "QUEUE_MAIN_HOST"] {
+            let code = format!(
+                "import os\na = os.environ.get('{wrong}', 'a')\nb = os.environ.get('QUEUE_KEY')\n"
+            );
+            let said = found(&[("app/a.py", &code), more, example]);
+            assert!(
+                said.iter().any(|l| l.contains(BOTH)),
+                "{more:?} {wrong}: {said:#?}"
+            );
+            assert!(
+                said.iter()
+                    .any(|l| l.contains("app/a.py:2") && l.contains(".env.example:1")),
+                "{said:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn two_settings_that_the_code_reads() {
+    let of = |name: &str, example: &str| {
+        let code = format!(
+            "import os\na = os.environ.get('{name}', 'a')\nb = os.environ.get('QUEUE_HOST', 'a')\n"
+        );
+        let said = found(&[("app/a.py", &code), (".env.example", example)]);
+        said.iter().filter(|l| l.contains(BOTH)).count()
+    };
+    // Nobody has two settings that differ in one letter.
+    assert_ne!(of("QUEUE_HSOT", "QUEUE_HOST=a\n"), 0);
+    assert_eq!(of("QUEUE_MAIN_HOST", "QUEUE_HOST=a\n"), 0);
+    assert_eq!(of("QUEUE_HSOT", "QUEUE_HOST=a\nQUEUE_HSOT=a\n"), 0);
+    assert_eq!(of("QUEUE_HOST", "QUEUE_HOST=a\n"), 0);
+}
+
+/// Places that name `QUEUE_HOST` and use nothing.
+const NO_USE: [(&str, &str); 12] = [
+    ("tests/test_a.py", "def test_a(monkeypatch):\n    monkeypatch.setenv('QUEUE_HOST', 'a')\n    monkeypatch.delenv('QUEUE_HOST', raising=False)\n"),
+    ("tests/test_a.py", "@patch.dict(os.environ, {'QUEUE_HOST': 'a'})\ndef test_a():\n    os.environ['QUEUE_HOST'] = 'a'\n"),
+    ("src/a.test.ts", "it('a', () => { process.env.QUEUE_HOST = 'a'; delete process.env.QUEUE_HOST; });"),
+    ("app/start.py", "def go(env):\n    env['QUEUE_HOST'] = ask()\n    env.pop('QUEUE_HOST', None)\n"),
+    ("app/start.py", "def go():\n    set_secret(\"QUEUE_HOST\", ask())\n"),
+    ("setup.mjs", "setVar(\"QUEUE_HOST\", a);\ntext = setEnv(text, 'QUEUE_HOST', b);"),
+    ("app/b.py", "def go():\n    \"\"\"Text.\n\n    ``QUEUE_HOST=a`` says where.\n    \"\"\"\n"),
+    (".gitignore", "# no real QUEUE_HOST here\n.env\n"),
+    ("server.json", "{\"env\": [{\"name\": \"QUEUE_HOST\", \"isRequired\": true}]}"),
+    ("mcp.json.example", "{\"mcpServers\": {\"a\": {\"env\": {\"QUEUE_HOST\": \"a\"}}}}"),
+    (".app-config.example.json", "{\"mcpServers\": {\"a\": {\"env\": {\"QUEUE_HOST\": \"${QUEUE_HOST}\"}}}}"),
+    ("run.ps1", "@\"\nQUEUE_HOST=a\n\"@ | Set-Content .env\n"),
+];
+
+#[test]
+fn a_place_that_only_sets_a_name_doesnt_use_it() {
+    for (path, text) in NO_USE {
+        let of = |name: &str| {
+            let code = format!("import os\na = os.environ.get('{name}', 'a')\n");
+            found(&[
+                ("app/a.py", &code),
+                (path, text),
+                (".env.example", "QUEUE_HOST=a\n"),
+            ])
+        };
+        assert_eq!(of("QUEUE_HOST"), SILENT, "{path}");
+        let said = of("QUEUE_MAIN_HOST");
+        assert!(
+            said[0].starts_with("other name: "),
+            "{path} {text}: {said:#?}"
+        );
+    }
+}
+
+#[test]
+fn one_wrong_letter_in_the_code_beside_the_right_name() {
+    let example = (
+        ".env.example",
+        "QUEUE_TOKEN=a\nQUEUE_KEY=a\nQUEUE_MODEL=a\nQUEUE_USER_NAME=a\n",
+    );
+    let right = [
+        ("app/b.py", "KEPT = ['QUEUE_TOKEN', 'QUEUE_MODEL', 'QUEUE_USER_NAME']\n"),
+        ("app/b.py", "import os\nb = os.environ['QUEUE_TOKEN'], os.environ['QUEUE_MODEL'], os.environ['QUEUE_USER_NAME']\n"),
+    ];
+    for other in right {
+        let of = |code: &str| {
+            let said = found(&[("app/a.py", code), other, example]);
+            said.into_iter().find(|l| l.starts_with("other name: "))
+        };
+        let read = |name: &str| format!("import os\na = os.environ.get('{name}', 'a')\n");
+        assert_eq!(
+            of(&read("QUEUE_TOKN")).as_deref(),
+            Some("other name: QUEUE_TOKN @ app/a.py:2 and QUEUE_TOKEN @ .env.example:1")
+        );
+        // `mode` is a word of its own, and here the code has it.
+        assert_eq!(of(&format!("{}mode = a\n", read("QUEUE_MODE"))), None);
+        assert_eq!(of(&read("QUEUE_USERNAME")), None);
+        assert_eq!(of(&read("QUEUE_MAIN_TOKEN")), None);
+        // The old name is asked for on purpose.
+        let both = "import os\na = os.environ.get('QUEUE_TOKEN') or os.environ.get('QUEUE_TOKN')\n";
+        assert_eq!(of(both), None);
+    }
+}
+
+#[test]
+fn the_words_about_a_slip_beside_the_right_name() {
+    let code = "import os\na = os.environ.get('QUEUE_TOKN', 'a')\n";
+    let of = |more: &str| {
+        let all = compared(&[
+            ("app/a.py", code),
+            ("app/b.py", more),
+            (".env.example", "QUEUE_TOKEN=a\n"),
+        ]);
+        all.other_names[0].words()
+    };
+    assert_eq!(
+        of("KEPT = ['QUEUE_TOKEN']\n"),
+        "the example file names another spelling, and nothing we read sets this one"
+    );
+    assert_eq!(
+        of(""),
+        "the example file names another spelling, and no file we read uses it"
+    );
+}
+
+#[test]
+fn letters_of_other_languages_beside_a_name() {
+    let example = (".env.example", "QUEUE_HOST=a\n");
+    for text in [
+        "# 한글(QUEUE_HOST)·QUEUE_HOST\n",
+        "a = '한글(QUEUE_HOST)'\n",
+        "a = 'é\"QUEUE_HOST\"é', é(\"QUEUE_HOST\")\n",
+        "é.éset(\"QUEUE_HOST\")\n",
+    ] {
+        let code = format!("import os\na = os.environ.get('QUEUE_HOTS', 'a')\n{text}");
+        for path in [
+            "app/a.py",
+            "app/b.rb",
+            "app/c.md",
+            "app/d.yml",
+            "app/e.json",
+            "app/f.sh",
+        ] {
+            let read = "import os\na = os.environ.get('QUEUE_HOTS', 'a')\n";
+            compared(&[("app/r.py", read), (path, &code), example]);
+        }
+    }
 }

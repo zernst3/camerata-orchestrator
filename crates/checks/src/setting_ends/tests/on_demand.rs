@@ -44,7 +44,6 @@ fn a_file_that_every_start_loads_needs_its_setting() {
         "from .stores.remote import BUCKET\n",
         "from app.stores import remote\n",
         "import app.stores.remote\n",
-        "if __name__ == '__main__':\n    pass\n",
     ] {
         assert_eq!(python(main, &[]), sure, "{main}");
     }
@@ -53,7 +52,6 @@ fn a_file_that_every_start_loads_needs_its_setting() {
         "import { b } from './remote';",
         "const { b } = require('./remote');",
         "const { b } = await import('./remote');",
-        "export {};",
     ] {
         assert_eq!(script(main), sure, "{main}");
     }
@@ -63,6 +61,7 @@ fn a_file_that_every_start_loads_needs_its_setting() {
 fn a_file_that_is_loaded_when_it_is_wanted_leaves_it_open() {
     for main in [
         "def store(kind):\n    if kind == 'remote':\n        from .stores.remote import BUCKET\n        return BUCKET\n",
+        "if __name__ == '__main__':\n    pass\n",
         "import sys\nif 'remote' in sys.argv:\n    import app.stores.remote\n",
         "try:\n    from app.stores import remote\nexcept Exception:\n    remote = None\n",
         "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from .stores.remote import BUCKET\n",
@@ -73,6 +72,8 @@ fn a_file_that_is_loaded_when_it_is_wanted_leaves_it_open() {
         "export async function store(kind: string) { return kind === 'a' ? null : import('./remote'); }",
         "if (process.argv[2]) { await import('./remote.js'); }",
         "export const store = () => require('./remote');",
+        // Nothing loads it that we know of.
+        "export {};",
         "const kinds = { remote: () => import('./remote') };",
     ] {
         assert_eq!(script(main), [OPEN], "{main}");

@@ -29,6 +29,15 @@ pub(super) fn runs_at_start(module: &Module<'_>, node: NodeId) -> bool {
 /// Whether the `require` at `node` runs each time the program starts. `main` is the start.
 pub(super) fn is_loaded_at_start(module: &Module<'_>, node: NodeId) -> bool {
     let tree = &module.tree;
+    // `isAws && require("./aws")`.
+    let mut inner = node;
+    let mut up = tree.parent(inner);
+    while up != inner && !is_function(tree.kind(up)) {
+        if tree.is(up, "binary_expression") && tree.child(up, "right") == Some(inner) {
+            return false;
+        }
+        (inner, up) = (up, tree.parent(up));
+    }
     is_reached(module, node, &|function| {
         let name = tree.child(function, "name").map_or("", |n| tree.text(n));
         is_start(name)
