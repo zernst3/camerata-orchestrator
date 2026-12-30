@@ -848,8 +848,8 @@ app. Please take it before anything else.**
 |---|---|---|---|
 | Planted faults | 17 | 17 | 17 |
 | Reported for certain | 0 | 4 | **14** |
-| Can't tell | 17 | 13 | 3 |
-| Passed over | 0 | 0 | 0 |
+| Can't tell | 11 | 13 | 3 |
+| Passed over | 6 | 0 | 0 |
 | Correct look-alikes reported | 0 of 8 | 0 of 8 | 0 of 8 |
 | Can't tell on the unchanged apps, in queries | 33 | 33 of 40 | **0** |
 
@@ -885,8 +885,8 @@ One more small app with a hosted database, and one that writes its SQL as text. 
 |---|---|---|---|
 | Planted faults | 33 | 33 | 33 |
 | Reported for certain | 6 | 14 | **27** (82%) |
-| Can't tell | 17 | 19 | 6 |
-| Passed over | 10 | **0** | 0 |
+| Can't tell | 11 | 19 | 6 |
+| Passed over | 16 | **0** | 0 |
 | Correct look-alikes reported | 0 of 16 | 0 of 16 | 0 of 16 |
 | Can't tell on the unchanged apps | 33 | 34 | **0** |
 
