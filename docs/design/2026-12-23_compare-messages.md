@@ -216,6 +216,14 @@ The 63 practice apps now give 13 reports, each checked by hand. 35 of them have 
 
 **Time.** The largest practice app has 510,000 lines and takes 5.5 seconds, before all repairs 4.8. That is 1.1 seconds for each 100,000 lines instead of 0.9. The next largest take 5.0 (4.5 before) and 4.5 (4.8 before), and one that took 5.3 takes 2.4.
 
+These times are of my own lister. It left one app out of this list: there the lister takes 25 seconds, before and after round 9 alike, because it also reads built bundles of up to 7.6 MB. The inspection leaves files over 1 MiB out, and with that limit the comparison of messages takes 2.3 seconds on the same app.
+
+**Corrections after marker 2.** The text of that marker left these out:
+
+- *Made-up apps.* 12 of the 14 made-up BullMQ apps that were labelled correct in the third review are reported since the data of jobs is compared. Each sends `{}` and reads `id` (one also `to`) from it, so the reports are right and the label only held for names. "No false report" in the marker is about the practice apps.
+- *Two older tests were changed.* In `nest.rs` a worker read `id` where the sender gives `to`; it reads `to` now. In `last_look.rs` app G11 has one more line "can't tell", in place of the line that the fields of BullMQ jobs aren't read.
+- *A lost fault that round 8 had brought in.* What a listener of the page reads only when another field of the message is true was passed over without a word. The change for BullMQ repaired it by the way. It has a test now (`usable_page_events.rs`), which fails on the state before. One practice app names 7 more places in a line "can't tell" because of it.
+
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.

@@ -25,6 +25,7 @@ mod usable_lost;
 mod usable_models;
 mod usable_newer;
 mod usable_page;
+mod usable_page_events;
 mod usable_review_1;
 mod usable_sockets;
 mod usable_tasks;
