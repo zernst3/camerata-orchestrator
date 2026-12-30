@@ -75,3 +75,16 @@ Read since `4d15907b9`: the tables of functions and the way for all others, in b
 The author's page says honestly that no number of the own planted faults moved in this round. On my apps it did, by six from marker 2 to here.
 
 **What I would do first:** causes 1, 4 and 6, which are worth 8 of the 27 faults that aren't certain, and then cause 2, because it hides faults.
+
+## A look ahead: `dee112105` and `16892e8b9`
+
+Built and run on all my apps, the tests not repeated here. **The real apps give the same result as at the marker, but for one fault**, which was certain and is now left to a person: 30 of 58 certain, and still no false report. That is no wonder: these two commits repair things my small apps showed (overwritten kinds, deleted fields, unions). What keeps the faults of the real apps open are causes 1 to 6 of this page, and none of them is touched yet.
+
+On the small apps the gain is real. The false report about an overwritten kind is gone. Of the faults, deleted and popped fields, `emit("*")` with no listener, a union with a wrong field, and `**data` with a missing field are certain now. Correct apps with unions, `|=`, and tables made of others are quiet.
+
+**To repair before the next marker**
+
+1. **New false reports with `**data`.** A method `send(self, kind, **data)` that adds a field before sending is reported for "no sender gives it". All five ways to add it that I tried are wrong: `data.setdefault("nick", "-")`, `data["nick"] = "-"`, `data.update(nick="-")`, `data |= {...}` and `data = {"nick": "-", **data}`. The first four are right when `data` is an ordinary dictionary or an ordinary parameter, so the same reading of changes only has to run for `**data` as well. At the marker the methods were "can't tell"; in a plain function this was false before too.
+2. **`delete data.nick; data.nick ??= "b"`** is a new false report. `??=`, `||=` and `&&=` set a field too.
+3. **A read of every message now takes a certain fault away.** `const view = getView(msg.vId)` in front of the `switch` is no handler of an unknown kind. The reason for the change is right: such a read must not hide a wrong name. But the certain report is now "for a person", with the line "a function that sees every message may handle it". A read of one field that isn't the kind, whose result is only used inside the branches, handles nothing. If the function gets only that one field and not the message, that is shown.
+4. **`handlers.get("*")?.(msg)`** right after `handlers.get(msg.type)?.(msg)`, with a listener for `*` that does real work, is "can't tell" now and agreed before. Through `emit("*", msg)` it is right.

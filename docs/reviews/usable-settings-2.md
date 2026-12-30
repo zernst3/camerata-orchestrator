@@ -77,3 +77,23 @@ What is left of it, all small:
 2. **`COPY` over more than one line** isn't read (`COPY \`, then the folders, each on its own line). The image then seems to have no code, and a fault that was certain before is open now. A line that ends with `\` goes on, here as in `RUN` and `ENV`.
 3. **Names of the system vanish without a line (`OF_THE_SYSTEM`).** That `HTTP_PROXY` is no other spelling is right. But an example with `LANGUAGE=` for a code that reads `LANGUAGES`, or `USER=` for `APP_USER`, says nothing at all now, and `HOSTNAME` for `HOST_NAME` isn't certain any more. A name in the **example file of the app** that nobody reads needs its line, whoever else may know it. In a compose file or an image I would leave it out, as now.
 4. **An image of a language with the code mounted** (`image: python`, `volumes: .:/app`, a wrong name in `environment`) gives no line for the wrong name. With `build:` instead of `image:` the same mistake is certain. The mounted folder shows whose program it is.
+
+## A second look ahead: `0e9fc5fc6`
+
+Built and run on all my apps, the tests not repeated here. Still no false report on the 16 unchanged apps, on the 57 look-alikes and on the 99 further packages. The time is unchanged.
+
+| | `226812d4e` (the marker) | `0e9fc5fc6` |
+|---|---|---|
+| planted | 74 | 74 |
+| reported for certain | 36 | 38 |
+| without any line | 4 | 3 |
+
+The two new ones come from two different repairs: one name left over on each side, and the file of data that keeps nothing open. A commented line in an example has its line now. The rule for calls whose rewrite has a known target is right in all my small apps: 7 "can't tell" are gone, and no fault with them.
+
+**Three things to repair before the next marker**
+
+1. **The word left over names a wrong cause (`left_over.rs`).** The code needs `SHOP_MAIL_PASSWORD`, which the example leaves out. The example also has an old line that belongs to nothing: `SHOP_MAIL_FOOTER`, `SHOP_MAIL_DOMAIN` or `SHOP_MAIL_RETRIES`. In three of three such apps the report now says that `..._FOOTER` stands there as "a similar setting". Before, it said what is true: "the program stops without it, and no file sets it". The reader now renames a line that has nothing to do with it. That one name is left on each side doesn't show that both are one. **Give the true sentence for certain, and the name left over as a hint beside it.** Where nothing was certain before (a compose file that sets one word for another), the same sentence fits too: the app gets no value for a setting that it stops without. This way the fault stays found, and the words are true in both cases.
+2. **A source file with an empty byte in it vanishes without a word (`holds_data`).** `const sep = "<empty byte>"` typed into a `.js` file is allowed, and such files exist. If this file reads the setting, there is now a certain **false** report, and no line says that a file was left out. Before, it was "can't tell" with the file named. Take a file for data only when its ending is **not** one of source code or of settings. For those keep the line "could not be read as text", and keep the pair open.
+3. **Data still keeps pairs open in two other shapes.** A program library over the limit on size, under an ending of its own ("too large to read"), and a `.json` full of test data with one very long line. On one of the new apps the two faults of cause 33 are therefore still open. The start of a large file is enough to see an empty byte. For the `.json`, `may_name_something` could ask whether the text has the setting's name in it at all: a search needs no short lines.
+
+**Still without any line (3):** a renamed setting whose old name stands in the example, while the old name is also a constant in the code, or stands in a remark, a page or a test. A constant that has the name of a setting doesn't read it. For the commented lines `may_read` is asked, and it takes any of these for a reader.
