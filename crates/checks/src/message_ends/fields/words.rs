@@ -19,6 +19,7 @@ fn what(what: What) -> &'static str {
         What::List => "a list",
         What::Function => "a function",
         What::Fields => "an object",
+        What::TextOrList => "a text or a list",
     }
 }
 

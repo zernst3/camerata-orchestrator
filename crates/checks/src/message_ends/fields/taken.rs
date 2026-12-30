@@ -1332,8 +1332,10 @@ fn method_of(name: &str) -> Option<Option<What>> {
         | "replace" | "replaceAll" | "charAt" | "charCodeAt" | "padStart" | "padEnd"
         | "substring" | "substr" | "match" | "localeCompare" | "repeat" => Some(What::Text),
         "toFixed" | "toPrecision" => Some(What::Number),
-        "toString" | "slice" | "concat" | "includes" | "indexOf" | "lastIndexOf" | "at"
-        | "valueOf" | "toLocaleString" | "length" | "hasOwnProperty" => None,
+        "slice" | "concat" | "includes" | "indexOf" | "lastIndexOf" | "at" => {
+            Some(What::TextOrList)
+        }
+        "toString" | "valueOf" | "toLocaleString" | "length" | "hasOwnProperty" => None,
         _ => return None,
     };
     Some(what)

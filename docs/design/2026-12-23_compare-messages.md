@@ -306,9 +306,34 @@ Trying small correct apps against the new rules just before the marker showed tw
 
 Not repaired in this round: `defaultdict` as a table of functions, `Envelope(message=raw).message`, and a line that names the one sender that hands on a whole object.
 
+**Round 13, the fourth review, on the way to marker 5.** The reviewer found 38 of 66 faults for certain (58 in 100), with 1.9 lines "can't tell" for each app. It named two causes of false reports, three ways in which a fault was passed over without a word, and what keeps most of the rest open. Repaired:
+
+| Repaired | How |
+|---|---|
+| A message that the receiving side makes anew (`Object.assign(data, { nick })`, `{ id, nick }`, a `Map` of the entries) gave a false "no sender gives it" | Only the very value that came in, or a plain copy of it, keeps its fields. Anything else opens them |
+| A method that another file, a package or a loop sets anew on an object or its class was still taken for the old one | Such a method is not followed, and the line says so |
+| A Celery task that is no plain name (`pick(late).delay(1)`, `JOBS[kind]`, `chain([...])`, a generator in `group(...)`) had no line | It is followed when the code shows which task it is, and named as a gap when it doesn't. A task that its module doesn't have is a difference |
+| `const tell = (order) => io.emit("paid", order)` | The message is held against each caller by itself, over up to three helpers, in all three languages. Before, that was "can't tell" |
+| `ready ? { text } : { why }` | Two messages, and each is compared |
+| A list, or an object where a text or a list is read | A difference, unless the receiver can live with both |
+| The fields of Supabase broadcasts | They are compared |
+| One name of an older app had no line, whatever was done to it | Two reasons. A method on a prototype with that name was taken for another receiver, and nothing was said when one side is not proven to be a socket. What doesn't fit has a line now |
+| One place with a name that can't be read kept a whole connection open | It is no other end of a message when more of the fields that are read are missing or foreign than fit |
+| One sender that hands on a whole object | The line names that sender, and not every place that reads |
+| A comment for a linter counted as a text that speaks of the message | It says nothing now |
+
+Own numbers after it: first set 43 certain, 7 "can't tell", 1 without a word (the one of round 12, hidden by another fault in the same copy). Second set 7, 5 and 0. No false report on the look-alikes. The 63 practice apps have 49 lines "can't tell" on the 36 apps with messages, 1.4 for each, and the same 17 reports as before. **None of these numbers moved in this round.** What moved are the small apps built after the causes of the review, so only the reviewer's apps can tell what the round is worth.
+
+Not repaired in this round, and said here so that nobody takes it for done:
+
+- Messages of plain web sockets that don't say what they are are not compared. The coverage line names them. 6 of the 63 practice apps have some, mostly with a program at the other end that isn't in the repository.
+- `d === "hi"`, `d + 1`, `d[0]` and `d.length` on something that is sent as an object are passed over without a word. They break nothing by themselves, and the receiver may take both.
+- `rows.forEach((row) => show(row.text))` on a list that is sent with other rows is passed over without a word.
+- A field of the same name on another object in Python keeps a field "can't tell".
+
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.
 2. **Cloning.** To measure on whole repositories and not on published packages, this environment has to reach `codeload.github.com` for public repositories.
 3. **Long lines.** One line can name twenty files. Two ways: (a) as now, every place is named, and the longest line of the practice apps names 18 files, or (b) the first five files are named and the others counted, which is short but hides places. The text of the lines is not changed until the owner decides.
-4. **Names that differ in a letter or two.** Section 3 says that a person decides then, and the check for calls does the same. The reviewer asks to report them for certain. Two ways: (a) as now, a person decides. This leaves 3 of the reviewer's 58 faults to a person, and in the small apps every mistyped name, 2 of 22. Or (b) the same sentence is certain, and it is only held when one of the two sides is open for another reason. What (b) costs on real apps isn't measured. Nothing is hidden in either, so (a) stays until the owner decides.
+4. **Names that differ in a letter or two.** Section 3 says that a person decides then, and the check for calls does the same. The reviewer asks to report them for certain. Two ways: (a) as now, a person decides. This leaves 3 of the reviewer's 58 faults to a person, and in the small apps every mistyped name, 2 of 22. Or (b) the same sentence is certain, and it is only held when one of the two sides is open for another reason. The reviewer has measured (b) since: no false report on 15 apps, 59 correct look-alikes and 99 packages, and two more of its 66 faults for certain. Nothing is hidden in either, so (a) stays until the owner decides.

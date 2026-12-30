@@ -75,6 +75,8 @@ pub enum What {
     Function,
     /// An object. Only said of what a receiver needs.
     Fields,
+    /// `slice` and `includes` are of both. Only said of what a receiver needs.
+    TextOrList,
 }
 
 /// What a receiver takes out of a message.

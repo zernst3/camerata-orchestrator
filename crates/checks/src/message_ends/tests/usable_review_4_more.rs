@@ -150,3 +150,37 @@ fn the_line_names_the_one_sender() {
     let two = "exports.more = (row) => io.emit(\"note\", row.more);\n";
     assert_eq!(run(two), ["web.js:4", "web.js:5"]);
 }
+
+/// `d.slice(0, 2)` is right for a text and for a list, and fails for an object.
+#[test]
+fn an_object_where_a_text_or_a_list_is_read() {
+    let run = |sends: &str, takes: &str| {
+        let server = format!("const {{ Server }} = require(\"socket.io\");\nconst io = new Server(1);\nio.emit(\"note\", {sends});\n");
+        let page = format!("import {{ io }} from \"socket.io-client\";\nconst socket = io();\nsocket.on(\"note\", (d) => {{ {takes} }});\n");
+        let seen = repo(&[("server.js", &server), ("web.js", &page)]);
+        seen.found.differences.len()
+    };
+    for takes in [
+        "show(d.slice(0, 2));",
+        "show(d.includes(\"a\"));",
+        "show(d.slice(1).trim());",
+    ] {
+        assert_eq!(run("{ text: \"a\" }", takes), 1, "{takes}");
+        assert_eq!(run("\"a\"", takes), 0, "{takes}");
+        assert_eq!(run("find()", takes), 0, "{takes}");
+    }
+    for takes in ["show(d.slice(0, 2));", "show(d.slice(0, 2)); d.map(show);"] {
+        assert_eq!(run("[1, 2]", takes), 0, "{takes}");
+    }
+    assert_eq!(
+        run("{ text: \"a\" }", "show(d?.slice?.(0, 2) || d.text);"),
+        0
+    );
+    assert_eq!(
+        run(
+            "{ text: \"a\" }",
+            "show(typeof d === \"string\" ? d.slice(0, 2) : d.text);"
+        ),
+        0
+    );
+}

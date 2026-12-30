@@ -445,12 +445,17 @@ impl Of<'_> {
         let needs = reads
             .iter()
             .filter(|read| read.when == When::Always && read.need != Need::Asked);
-        let needs: BTreeSet<What> = needs.filter_map(|read| read.what).collect();
+        let mut needs: BTreeSet<What> = needs.filter_map(|read| read.what).collect();
+        if needs.contains(&What::Text) || needs.contains(&What::List) {
+            needs.remove(&What::TextOrList);
+        }
         let mut needs = needs.into_iter();
         let (Some(need), None) = (needs.next(), needs.next()) else {
             return None;
         };
-        let is_other = |there: There| matches!(there, There::Is(what) if what != need);
+        let is_either = |what| need == What::TextOrList && matches!(what, What::Text | What::List);
+        let is_other =
+            |there: There| matches!(there, There::Is(what) if what != need && !is_either(what));
         let others = self.those(is_other);
         let There::Is(given) = *self.there.get(*others.first()?)? else {
             return None;
