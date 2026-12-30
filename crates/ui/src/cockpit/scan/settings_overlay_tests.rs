@@ -726,3 +726,60 @@ async fn inspect_and_start_wait_for_a_change_that_is_on_its_way() {
         }
     }
 }
+
+/// The same page, and a screen beside it, as **Projects** is.
+fn rules_writes_and_another_screen() -> Element {
+    use_context_provider(WritesOut::default);
+    use_context_provider(crate::cockpit::kept_forms::FormSessions::default);
+    super::inspection_screen_tests::providers(Some(super::inspection_screen_tests::the_report()));
+    let toasts = use_context::<Signal<Vec<Toast>>>();
+    let mut away = use_signal(|| false);
+    let name = "other-screen";
+    rsx! {
+        button { "data-test": "{name}", onclick: move |_| away.toggle(), "Projects" }
+        if !away() {
+            super::OnboardView { connection: None }
+        }
+        for toast in toasts.read().iter() {
+            p { "Toast: {toast.message}" }
+        }
+    }
+}
+
+/// Review 2 of "Nothing false": another project is only ever opened from another screen, so a **Start** that waits
+/// ends with its page. Nothing starts, and no message gives a reason that is not the one.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_start_that_waits_ends_with_its_page_and_gives_no_other_reason() {
+    let change = &every_change()[0];
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    mount_plan(&server, plan(None)).await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p-1/step-models"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(&change.stored)
+                .set_delay(Duration::from_millis(450)),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_writes_and_another_screen);
+    screen.pump(900).await;
+    screen.click_tour("run-inspection");
+    screen.pump(1500).await;
+    open_settings(&mut screen).await;
+    (change.make)(&screen);
+    screen.pump(20).await;
+    close_settings(&mut screen).await;
+    screen.click("preflight-start");
+    wait_for(&mut screen, "that it waits", "nothing has started yet").await;
+    screen.click_control("other-screen");
+    screen.pump(2000).await;
+    let text = visible_text(&screen.html());
+    assert!(!text.contains("so nothing was started"), "{text}");
+    let sent = server.received_requests().await.expect("recorded");
+    let started = |r: &&wiremock::Request| r.url.path().ends_with("/audit/start");
+    assert_eq!(sent.iter().filter(started).count(), 0);
+}

@@ -1,6 +1,6 @@
 # Navigation screens: what is built
 
-**Status:** built. The groups B and C, D1, D8 and E2, the long texts and the join with the landing branch of December 29 are reviewed and approved. The part "Nothing hidden, lost or false" is in review. It does not land before the owner has tried it. Branch `claude/nav-screens`.
+**Status:** built. The groups B and C, D1, D8 and E2, the long texts and the join with the landing branch of December 29 are reviewed and approved. The part "Nothing hidden, lost or false" is approved too, except for its last addition: the form of a learning that stays open, with four tests for faults that no test noticed and one for a **Start** that waits. It does not land before the owner has tried it. Branch `claude/nav-screens`.
 **Plan:** [navigation plan of December 25, 2026](2026-12-25_navigation-plan.md). The names B1 to C4 are its stories.
 **For:** the owner, the engineering manager and the reviewer.
 
@@ -61,6 +61,8 @@ The later points of the reviews that hid, lost or falsified something. All of th
 | The message for a client name that did not reach the server ended with the raw error and the address of the app's own server | "The server did not answer. Leave the field once more to try again." When there was an answer that could not be read, it says that instead |
 
 An inspection and an export wait now for every form of the settings and the rules that is on its way, for example a rule of your own. Before, they waited for the settings of the inspection only.
+
+The review asked whether a **Start** that waits gives a wrong reason when another project is opened meanwhile. It can't: a project is opened from **Projects** or **Rules**, never from this page, so the page has gone by then and the waiting with it. Nothing starts and nothing is said, which is why the first message asks to stay on the page.
 
 ## Choices
 
