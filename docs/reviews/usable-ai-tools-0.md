@@ -538,3 +538,40 @@ because the code can do without the field. The other app has all 13 open points,
 Causes 1 and 2 alone would bring this app from 13 open points to 1, and the class form is common in agents that people write themselves. Together with the
 three causes of my last look (a registry in another file, a shared helper that calls the tool, a list that is worked through later) this is what stands
 between the check and point 3.
+
+## A look at the step `ba6021eddde7df6a23a7c2b95f80d88ae22b67dc`
+
+The forms it is about work: a helper that gets the name of the field, a loop over needed names, a constant, texts that are trimmed in a loop.
+No verdict, there is no marker.
+
+| | `fc21c8832` | `ba6021edd` |
+|---|---|---|
+| Older apps, 60 planted faults: certain / for a person / can't tell or noted | 29 / 2 / 29 | 29 / 2 / 29 |
+| New apps, 14 planted faults: certain / for a person / can't tell or noted | 8 / 1 / 5 | 8 / 1 / 5 |
+| Correct look-alikes reported | 0 of 46 | 0 of 46 |
+| Unchanged older apps: agree / can't tell | 142 / 103 | 144 / 101 (6.7 per app) |
+| Unchanged apps: untrue "Likely a fault, for a person to check" | 0 | **3** |
+
+Two of the open planted faults now have a better text (a field that "the code reads, which the description does not have"). The
+number of certain ones stays, because the same calls also go through one more place that isn't read.
+
+### Must be fixed
+
+1. **New in this step: "Likely a fault ... never reads it" about a field that is read.** Three tools of one unchanged app. Their branch
+   calls a small function that stands inside the same function and takes no arguments:
+   `const ref = () => { if (typeof args.path !== "string") throw ...; return args.path.trim(); };` and further down
+   `if (name === "read_file") return read(ref());`. The function sees `args` from outside. What it reads counts for every branch that calls
+   it. Before this step an open point stood over it, so nobody saw it. When *no* branch uses `args` directly, the text is "the code asks
+   for the name and never uses the arguments", which is untrue for the same reason, and a wrong name inside such a function is lost behind it.
+2. The same with an inner function that gets the name: `const text = (key) => String(args[key] ?? "")` and `text("path")`. The step reads
+   such a helper when `args` is handed to it, and not when it sees `args` from outside. The second way is the more usual one inside
+   one long function.
+3. Still open from the last looks: a tool's own form of the call that is changed before it runs is a false report (`call.params.label = ...`,
+   `call.params = {...}`), a schema that only watches, a `BeforeValidator` imported under another name.
+
+### Next, by what it brings
+
+- One more unread place now holds 17 points of one app: the arguments go into a list of values that the program takes out of its logs
+  (`out.add(value)` in a walk over all of them). It asks the names
+  only by a pattern, to find what is secret, so it uses no field for the tool. That can be said beside the tool, as a note, and the rest compared.
+- After that come the class forms and the registry in another file from the looks above.
