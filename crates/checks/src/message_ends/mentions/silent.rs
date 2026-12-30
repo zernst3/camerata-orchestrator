@@ -97,25 +97,41 @@ pub(super) fn logs(code: &Code<'_, '_>) -> HashSet<At> {
         .filter_map(|(object, _)| last(object))
         .collect();
     let is_log = |call: &At| {
-        let Some(tree) = code.program.module(call.file).map(|m| &m.tree) else {
+        let Some(module) = code.program.module(call.file) else {
             return false;
         };
+        let tree = &module.tree;
         let up = tree.parent(call.node);
         let name = tree
             .child(up, "name")
             .or_else(|| tree.child(up, "property"));
-        let name = name.filter(|name| *name != call.node).map(|n| tree.text(n));
-        if !name.is_some_and(|name| names.contains(name.trim_start_matches('#'))) {
+        let name = name.filter(|name| *name != call.node);
+        let is_known = |name: NodeId| names.contains(tree.text(name).trim_start_matches('#'));
+        if !name.is_some_and(is_known) || name.is_some_and(|name| does_more(module, name)) {
             return false;
         }
-        let uses = code.uses(Start::Made(*call));
         let logs = |(path, act): &(Vec<&str>, Act)| match (path.as_slice(), act) {
             ([method], Act::Called(_)) => is_logging(method),
             _ => false,
         };
-        !uses.is_empty() && uses.iter().all(logs) && !code.is_named_elsewhere(*call)
+        code.is_only_used(Start::Made(*call), logs) && !code.is_named_elsewhere(*call)
     };
     code.calls().filter(is_log).collect()
+}
+
+/// Whether something else than logging is done with a name in its own file. It saves following a
+/// name that a bundle uses for everything.
+fn does_more(module: &Module<'_>, name: NodeId) -> bool {
+    let tree = &module.tree;
+    let key = Some(name).filter(|name| tree.is(*name, "identifier"));
+    let key = key.and_then(|name| module.key_of(tree.text(name), name));
+    let places = key.map(|key| module.places_of(key)).unwrap_or_default();
+    places.iter().any(|place| {
+        let up = tree.parent(*place);
+        let is_object = tree.child(up, "object") == Some(*place);
+        let method = tree.child(up, "property").filter(|_| is_object);
+        method.is_some_and(|method| !is_logging(tree.text(method)))
+    })
 }
 
 /// Whether a text is the label of a log (`createLogger("mail")`, `pino({ name: "mail" })`) or a

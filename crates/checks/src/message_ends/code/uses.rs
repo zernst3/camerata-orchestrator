@@ -176,6 +176,30 @@ impl<'p, 's> Code<'p, 's> {
         found
     }
 
+    /// Whether there are uses, and each is like that. It ends at the first that isn't.
+    pub(in crate::message_ends) fn is_only_used(
+        &self,
+        start: Start<'s>,
+        is_it: impl Fn(&(Vec<&'s str>, Act)) -> bool,
+    ) -> bool {
+        let mut is_used = false;
+        let mut open = vec![start];
+        let mut functions: HashSet<At> = HashSet::new();
+        while let Some(start) = open.pop() {
+            let (uses, given_back_by) = self.walked(start);
+            if !uses.iter().all(&is_it) {
+                return false;
+            }
+            is_used |= !uses.is_empty();
+            for function in given_back_by {
+                if functions.insert(function) {
+                    open.extend(self.calls_of(function).iter().map(|c| Start::Made(*c)));
+                }
+            }
+        }
+        is_used
+    }
+
     /// The uses up to the end of the function that makes the value, and the functions that give
     /// it back.
     pub(super) fn walked(&self, start: Start<'s>) -> (Vec<(Vec<&'s str>, Act)>, Vec<At>) {

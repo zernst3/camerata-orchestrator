@@ -19,7 +19,7 @@ mod upward;
 mod uses;
 mod web_sockets;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use tree_sitter::{Node, Tree};
@@ -133,6 +133,8 @@ struct Walk<'t> {
     texts: Vec<(&'t str, &'t str)>,
     files: Vec<File<'t>>,
     paths: HashSet<&'t str>,
+    /// The paths of modules by the last word of the module.
+    by_module: OnceCell<HashMap<&'t str, Vec<&'t str>>>,
     file_at: HashMap<&'t str, usize>,
     /// The files that whole module names lead to, so that each is looked up once.
     modules: RefCell<HashMap<String, Option<usize>>>,
@@ -179,6 +181,14 @@ struct Constant {
     name: String,
     /// The uses that were read as a name, by their file and their first byte.
     uses: HashSet<(usize, usize)>,
+}
+
+/// `shop/orders` of `shop/orders.py`, and `shop` of `shop/__init__.py`.
+fn module_path(path: &str) -> Option<&str> {
+    let whole = path
+        .strip_suffix(".py")
+        .or_else(|| path.strip_suffix(".pyi"))?;
+    Some(whole.strip_suffix("/__init__").unwrap_or(whole))
 }
 
 /// Whether Socket.IO is followed in the Python files of a repository.
@@ -393,6 +403,7 @@ impl<'t> Walk<'t> {
             texts,
             files: files.collect(),
             paths: source.files.iter().map(|(path, _)| path.as_str()).collect(),
+            by_module: OnceCell::new(),
             file_at: at.map(|(at, (path, ..))| (*path, at)).collect(),
             modules: RefCell::default(),
             importers: HashMap::new(),
@@ -449,6 +460,25 @@ impl<'t> Walk<'t> {
         self.open.pop()
     }
 
+    /// The one file whose path ends like an absolute name: `shop/orders.py` for `shop.orders`.
+    /// The same as `resolve_python_module`, without a look at every path for each name.
+    fn file_of_module(&self, module: &str) -> Option<usize> {
+        let last = module.rsplit('.').next()?;
+        let ends = self.by_module.get_or_init(|| {
+            let mut found: HashMap<&'t str, Vec<&'t str>> = HashMap::new();
+            for path in &self.paths {
+                if let Some(whole) = module_path(path) {
+                    let last = whole.rsplit('/').next().unwrap_or(whole);
+                    found.entry(last).or_default().push(path);
+                }
+            }
+            found
+        });
+        let near = ends.get(last)?.iter().copied().collect();
+        let path = resolve_python_module(module, &near)?;
+        self.file_at.get(path.as_str()).copied()
+    }
+
     /// The file a module of this repository stands in.
     fn file_of(&self, from: usize, module: &str) -> Option<usize> {
         let dots = module.chars().take_while(|c| *c == '.').count();
@@ -456,8 +486,7 @@ impl<'t> Walk<'t> {
             if let Some(known) = self.modules.borrow().get(module) {
                 return *known;
             }
-            let path = resolve_python_module(module, &self.paths);
-            let found = path.and_then(|path| self.file_at.get(path.as_str()).copied());
+            let found = self.file_of_module(module);
             self.modules.borrow_mut().insert(module.to_string(), found);
             return found;
         } else {
