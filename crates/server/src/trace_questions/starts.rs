@@ -126,7 +126,7 @@ fn is_used(source: &Source, name: &str, own: &std::ops::Range<usize>) -> bool {
     let text = &source.bare;
     let escaped = regex::escape(name);
     let again = format!(
-        r"\b(?:(?:const|let|var)\s[^=;\n]*|(?:function|class|enum|namespace)[\s*]+)\b{escaped}\b"
+        r"\b(?:(?:const|let|var)\s[^=;\n]*|(?:function|class|enum|namespace)[\s*]+|catch\s*\([^)]*)\b{escaped}\b"
     );
     let look = format!(r"(?:^|[^\w.$])({escaped})\s*[.(]");
     let (Ok(again), Ok(look)) = (Regex::new(&again), Regex::new(&look)) else {
@@ -170,6 +170,7 @@ fn is_a_definition(source: &Source, end: usize) -> bool {
 fn is_where_a_value_stands(source: &Source, at: usize) -> bool {
     static HEAD: OnceLock<Option<Regex>> = OnceLock::new();
     static GIVES: OnceLock<Option<Regex>> = OnceLock::new();
+    static SHORT: OnceLock<Option<Regex>> = OnceLock::new();
     let line = source.line_range(source.line(at));
     let line = &source.bare[line.start..at];
     let head = r"^\s*(?:export\s+)?(?:type|interface|declare|abstract)\s";
@@ -197,6 +198,12 @@ fn is_where_a_value_stands(source: &Source, at: usize) -> bool {
     let gives = r"^\s*(?:(?:export\s+)?(?:const|let|var)\s+(?:\w+|\{[\w\s,]*\})|[\w.]+)\s*=$";
     if last == Some('=') {
         return regex(&GIVES, gives).is_some_and(|look| look.is_match(line.trim_end()));
+    }
+    // `const name = () => env.a`, and no `let a: () => Env.A`.
+    let short =
+        r"^\s*(?:export\s+)?(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?(?:\([^()]*\)|\w+)\s*=>$";
+    if before.ends_with("=>") {
+        return regex(&SHORT, short).is_some_and(|look| look.is_match(line.trim_end()));
     }
     if let Some(inner) = before.strip_suffix('(') {
         // `log(env.a)` and `if (env.a)`, and no `(Env.A)[]`.
