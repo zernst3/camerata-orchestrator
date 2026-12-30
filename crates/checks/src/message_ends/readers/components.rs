@@ -148,7 +148,9 @@ fn read_one(source: &Source<'_>, has_others: bool, lists: &mut Lists) {
         let (first, rest) = name.split_at(name.chars().next().map_or(0, char::len_utf8));
         let name = format!("on{}{rest}", first.to_uppercase());
         let is_there = |file: &&File<'_>| !places_of(&file.code, &name).is_empty();
-        of_path.get(path).is_some_and(is_there) || known.has_handler(&name)
+        of_path
+            .get(path)
+            .is_some_and(|file| is_there(file) || known.has_handler(file, &name))
     };
     let mut used: BTreeSet<&str> = BTreeSet::new();
     for file in &files {

@@ -152,7 +152,13 @@ impl<'t> Walk<'t> {
     }
 
     /// `data["total"] = 5`, `data.update(...)` after the dictionary was made.
-    fn changed(&self, at: usize, name: Node<'t>, made: Node<'t>, mut fields: Fields) -> Fields {
+    pub(super) fn changed(
+        &self,
+        at: usize,
+        name: Node<'t>,
+        made: Node<'t>,
+        mut fields: Fields,
+    ) -> Fields {
         let file = &self.files[at];
         let of = file.text(name);
         let scope = file.scopes.around(name, of);

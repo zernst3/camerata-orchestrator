@@ -749,7 +749,7 @@ impl<'t> Walk<'t> {
 }
 
 /// `state` of `app.state`.
-fn last_key(text: &str) -> &str {
+pub(super) fn last_key(text: &str) -> &str {
     text.rsplit('.').next().unwrap_or(text)
 }
 

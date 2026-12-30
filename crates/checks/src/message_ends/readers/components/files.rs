@@ -1,10 +1,9 @@
 //! Which file a tag stands for. A file of the right name may be another component, so only an
 //! import that leads to it counts, or a sign that the app gives its components to all pages.
 
-use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-use super::text::{after_braces, first_text, is_in_a_name, name_at, parts, places_of};
+use super::text::{after_braces, first_text, name_at, parts, places_of};
 use super::File;
 
 /// The files of a repository, as far as an import can lead to them.
@@ -22,8 +21,10 @@ pub(super) struct Files<'t> {
     own: HashSet<String>,
     /// Scripts with a function that finds the component it runs in by itself.
     finding: HashSet<&'t str>,
-    handlers: OnceCell<HashSet<&'t str>>,
 }
+
+/// Scripts that one component leads to. Past them any value may be there.
+const MAX_SCRIPTS: usize = 200;
 
 /// Which file a tag stands for.
 pub(super) enum Found<'t> {
@@ -53,7 +54,6 @@ impl<'t> Files<'t> {
             registered: HashSet::new(),
             own: HashSet::new(),
             finding: HashSet::new(),
-            handlers: OnceCell::new(),
         };
         for (path, text) in all {
             let kind = path.rsplit_once('.').map_or("", |(_, kind)| kind);
@@ -203,21 +203,30 @@ impl<'t> Files<'t> {
         })
     }
 
-    /// Whether a script has a value of this name: `onSaved`.
-    pub(super) fn has_handler(&self, name: &str) -> bool {
-        let all = self.handlers.get_or_init(|| {
-            let of = |text: &'t str| {
-                let places = text.match_indices("on");
-                places.filter_map(move |(at, _)| {
-                    let is_start = !text[..at].ends_with(is_in_a_name);
-                    let name = name_at(&text[at..]);
-                    let is_it = name[2..].starts_with(|c: char| c.is_ascii_uppercase());
-                    (is_start && is_it).then_some(name)
-                })
+    /// Whether a script that a component takes something out of has a value of this name:
+    /// `onSaved` of `defineProps(values)`. In another component it says nothing.
+    pub(super) fn has_handler(&self, file: &File<'_>, name: &str) -> bool {
+        let is_script = |path: &&str| !path.ends_with(".vue") && !path.ends_with(".svelte");
+        let of = |path: &str, imports: &[(String, String)]| -> Vec<&'t str> {
+            let all = imports.iter();
+            let all = all.filter_map(|(_, from)| self.targets(path, from));
+            all.flatten().filter(is_script).collect()
+        };
+        let mut open = of(file.path, &file.imports);
+        let mut seen: HashSet<&str> = HashSet::new();
+        while let Some(path) = open.pop() {
+            if seen.len() >= MAX_SCRIPTS {
+                return true;
+            }
+            let Some(text) = self.texts.get(path).filter(|_| seen.insert(path)) else {
+                continue;
             };
-            self.texts.values().flat_map(|text| of(text)).collect()
-        });
-        all.contains(name)
+            if !places_of(text, name).is_empty() {
+                return true;
+            }
+            open.extend(of(path, &imports(text)));
+        }
+        false
     }
 }
 

@@ -2,6 +2,7 @@
 //! pydantic model, `asdict(Paid(1))` of a dataclass, `Paid(type="paid")` of a `TypedDict`.
 
 use super::callers::In;
+use super::uses::last_key;
 use super::*;
 use crate::message_ends::fields::{Fields, Shape, What};
 
@@ -177,9 +178,7 @@ impl<'t> Walk<'t> {
             "decorated_definition" => {
                 let mut decorators = named_children(part).into_iter();
                 model.is_open |= decorators.any(|decorator| {
-                    let text = file.text(decorator);
-                    decorator.kind() == "decorator"
-                        && (text.contains("computed") || text.contains("serializ"))
+                    decorator.kind() == "decorator" && !sends_nothing(file, decorator)
                 });
                 return;
             }
@@ -198,7 +197,9 @@ impl<'t> Walk<'t> {
             // `class Config:`
             _ => {
                 let text = file.text(part);
-                model.is_open |= says_more(text);
+                // `class Config(Shared):` has more than what stands here.
+                let has_more = part.child_by_field_name("superclasses").is_some();
+                model.is_open |= has_more || says_more(text);
                 return;
             }
         }
@@ -211,10 +212,11 @@ impl<'t> Walk<'t> {
         };
         let value = assignment.child_by_field_name("right");
         let Some(kind) = assignment.child_by_field_name("type") else {
+            let name = file.text(name);
             // `model_config = ConfigDict(extra="allow")`
             model.is_open |= says_more(file.text(*assignment));
+            model.is_open |= name == "model_config" && !is_written_out(file, value);
             // `type = "paid"` gives a field of the class below another default.
-            let name = file.text(name);
             let of = model.fields.iter_mut().find(|field| field.name == name);
             if let Some(field) = of {
                 field.default = value.map(|value| (at, value));
@@ -226,7 +228,7 @@ impl<'t> Walk<'t> {
             return;
         }
         if name == "model_config" {
-            model.is_open |= says_more(file.text(*assignment));
+            model.is_open |= says_more(file.text(*assignment)) || !is_written_out(file, value);
             return;
         }
         let says = file.text(*assignment);
@@ -351,6 +353,55 @@ impl<'t> Walk<'t> {
             is_set && keys.contains(&key) && file.scopes.around(*place, of) == scope
         })
     }
+}
+
+/// Whether all settings of a class stand here: `ConfigDict(frozen=True)`, and not `CAMEL` or
+/// `ConfigDict(**CAMEL)`.
+fn is_written_out(file: &File<'_>, value: Option<Node<'_>>) -> bool {
+    let Some(value) = value else {
+        return true;
+    };
+    let is_one = |node: &Node<'_>| matches!(node.kind(), "pair" | "keyword_argument" | "comment");
+    match value.kind() {
+        "dictionary" => named_children(value).iter().all(is_one),
+        "call" => {
+            let called = value.child_by_field_name("function");
+            let called = called.map_or("", |f| last_key(file.text(f)));
+            let given = value.child_by_field_name("arguments");
+            let given = given.map(named_children).unwrap_or_default();
+            called.ends_with("ConfigDict") && given.iter().all(is_one)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a method with this decorator adds nothing to what is sent, under any name that the
+/// decorator is imported with.
+fn sends_nothing(file: &File<'_>, decorator: Node<'_>) -> bool {
+    let Some(named) = named_children(decorator).first().copied() else {
+        return false;
+    };
+    let named = named.child_by_field_name("function").unwrap_or(named);
+    let name = match file.outside(named) {
+        Some((_, name, _)) => name,
+        None => last_key(file.text(named)),
+    };
+    matches!(
+        name,
+        "property"
+            | "cached_property"
+            | "setter"
+            | "classmethod"
+            | "staticmethod"
+            | "abstractmethod"
+            | "override"
+            | "validator"
+            | "field_validator"
+            | "model_validator"
+            | "root_validator"
+            | "validate_call"
+            | "overload"
+    )
 }
 
 /// Whether the settings of a class change what is sent.

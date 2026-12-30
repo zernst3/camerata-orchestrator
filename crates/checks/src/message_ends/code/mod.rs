@@ -505,6 +505,9 @@ impl<'p, 's> Code<'p, 's> {
                 (Runs::Nothing, true) => Runs::AsItIs(index),
                 _ => return Runs::Otherwise,
             };
+            if changes_one(module, made.node, &inner, up) {
+                return Runs::Otherwise;
+            }
         }
         found
     }
@@ -646,6 +649,46 @@ impl<'p, 's> Code<'p, 's> {
             _ => None,
         }
     }
+}
+
+/// Whether a function may change one of its own `values` before it hands them on at `runs`:
+/// `job.data.trace = id()`, `Object.assign(job.data, more)`, `stamp(job)`.
+fn changes_one(module: &Module<'_>, function: NodeId, values: &[&str], runs: NodeId) -> bool {
+    let tree = &module.tree;
+    let is_log = |called: &str| {
+        let words = ["log", "console", "debug", "info", "warn", "trace", "metric"];
+        let called = called.to_lowercase();
+        words.iter().any(|word| called.contains(word))
+    };
+    tree.subtree(function).any(|node| {
+        if !tree.is(node, "identifier") || !values.contains(&tree.text(node)) {
+            return false;
+        }
+        // `job.data` of `job`
+        let (mut whole, mut up) = (node, tree.parent(node));
+        while tree.child(up, "object") == Some(whole) {
+            (whole, up) = (up, tree.parent(up));
+        }
+        if tree.is(tree.parent(node), "formal_parameters") || tree.span(node).0 > tree.span(runs).0
+        {
+            return false;
+        }
+        match tree.kind(up) {
+            "assignment_expression" | "augmented_assignment_expression" => {
+                tree.child(up, "left") == Some(whole)
+            }
+            // `job.log("started")` and `log.info(job)` leave it as it is.
+            "arguments" => {
+                let called = tree.child(tree.parent(up), "function");
+                let is_whole =
+                    whole == node || tree.child(tree.parent(node), "object") == Some(node);
+                let is_text = tree.is(whole, "member_expression")
+                    && tree.child(whole, "property").map(|p| tree.text(p)) != Some("data");
+                is_whole && !is_text && !called.is_some_and(|c| is_log(tree.text(c)))
+            }
+            _ => false,
+        }
+    })
 }
 
 /// Walks follow maps, whose order differs from run to run.

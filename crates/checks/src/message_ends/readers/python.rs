@@ -149,6 +149,8 @@ struct Walk<'t> {
     /// Whether the end that was looked at last is one, and no gap.
     is_added: bool,
     gaps: Vec<Gap>,
+    /// The ends that are calls of a method of the app, by their place in `ends`.
+    own_ways: Vec<usize>,
     /// What messages say of themselves.
     by_type: Vec<ByType>,
     /// The message or the handler that was looked at last.
@@ -399,6 +401,7 @@ impl<'t> Walk<'t> {
             hidden: Vec::new(),
             ends: Vec::new(),
             gaps: Vec::new(),
+            own_ways: Vec::new(),
             read: vec![Vec::new(); trees.len()],
             is_added: false,
             by_type: Vec::new(),

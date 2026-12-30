@@ -31,6 +31,8 @@ pub(super) struct Message<'t> {
     pub(super) object: Option<In<'t>>,
     pub(super) whole: In<'t>,
     pub(super) by: Option<In<'t>>,
+    /// The names of it in the functions that hand it on. Each may add fields.
+    on_the_way: Vec<In<'t>>,
 }
 
 fn has_one(text: &str) -> bool {
@@ -193,6 +195,7 @@ impl<'t> Walk<'t> {
                 self.web_sockets(at);
             }
         }
+        self.without_own_ways();
     }
 
     fn web_sockets(&mut self, at: usize) {
@@ -255,10 +258,31 @@ impl<'t> Walk<'t> {
         }
     }
 
+    /// `WebSocketManager()`: a class of the app with a method that sends.
+    fn is_made_of_the_app(&self, text: &str) -> bool {
+        let name = text.split('(').next().unwrap_or(text).trim();
+        let name = last_key(name);
+        self.files.iter().any(|file| {
+            let mut all = file.names.get(name).into_iter().flatten();
+            all.any(|place| {
+                let class = file.up(*place).filter(|up| up.kind() == "class_definition");
+                class.is_some_and(|class| {
+                    class.child_by_field_name("name") == Some(*place)
+                        && ["def send", "def write_message"]
+                            .iter()
+                            .any(|sign| file.text(class).contains(sign))
+                })
+            })
+        })
+    }
+
     fn made_as(&self, at: usize, object: Node<'t>, left: usize) -> Option<At> {
         let left = left.checked_sub(1)?;
         let file = &self.files[at];
         let says = |text: &str| {
+            if self.is_made_of_the_app(text) {
+                return None;
+            }
             let is_app = APP.iter().any(|sign| text.contains(sign));
             let is_server = SERVER.iter().any(|sign| text.contains(sign));
             match (is_app, is_server) {
@@ -299,6 +323,23 @@ impl<'t> Walk<'t> {
                 .up(with)
                 .and_then(|up| file.above(up, &["with_statement"]));
         }
+        // `ws = Line(ws)`: from there on it is the app's own.
+        let scope = file.scopes.around(object, name);
+        let is_put_around = |place: &Node<'t>| {
+            let up = file.up(*place).filter(|up| up.kind() == "assignment");
+            let value = up.and_then(|up| up.child_by_field_name("right"));
+            value.is_some_and(|value| self.is_made_of_the_app(file.text(value)))
+                && file.scopes.around(*place, name) == scope
+        };
+        if file
+            .names
+            .get(name)
+            .into_iter()
+            .flatten()
+            .any(is_put_around)
+        {
+            return None;
+        }
         if let Some(values) = self.local_values(at, object) {
             return values.iter().find_map(|value| says(file.text(*value)));
         }
@@ -309,6 +350,9 @@ impl<'t> Walk<'t> {
             parameters.filter(|parameter| file.name_of_parameter(*parameter) == Some(name));
         let kind = parameters.next()?.child_by_field_name("type");
         let kind = kind.map_or("", |kind| file.text(kind));
+        if self.is_made_of_the_app(kind) {
+            return None;
+        }
         if kind.contains("ClientWebSocketResponse") || kind.contains("ClientConnection") {
             return Some(At::App);
         }
@@ -395,6 +439,8 @@ impl<'t> Walk<'t> {
             At::App => TO_SERVER,
             At::Server => TO_APP,
         };
+        let is_own_way = self.is_own_way(at, object, method);
+        let mut by_own_way = Vec::new();
         for message in messages {
             let Some(object) = message.object else {
                 if self.is_text(message.whole) {
@@ -423,15 +469,83 @@ impl<'t> Walk<'t> {
                     Shape::Unknown => self.shape(object, by, fields::MAX_DEPTH),
                     shape => shape,
                 };
+                let shape = match shape {
+                    Shape::Fields(fields) => {
+                        let names = message.on_the_way.iter();
+                        Shape::Fields(names.fold(fields, |mut fields, (at, name)| {
+                            if name.kind() != "dictionary" {
+                                return self.changed(*at, *name, *name, fields);
+                            }
+                            let more = self.shape((*at, *name), by, fields::MAX_DEPTH);
+                            match more {
+                                Shape::Fields(more) => fields.all.extend(more.all),
+                                _ => fields.open = true,
+                            }
+                            fields
+                        }))
+                    }
+                    shape => shape,
+                };
                 let channel = key.map_or_else(Pattern::open, Pattern::text);
                 let place = by.unwrap_or((at, call));
                 self.add((Side::Sends, road), channel, name, place, proven);
+                if is_own_way {
+                    self.carries(Body::NotShown);
+                    by_own_way.extend(self.ends.len().checked_sub(1).filter(|_| self.is_added));
+                    continue;
+                }
                 self.carries(Body::Given(Given {
                     values: vec![shape],
                     ..Given::default()
                 }));
             }
         }
+        self.own_ways.extend(by_own_way);
+    }
+
+    /// Whether `manager.send_json(message)` runs a method of the app, which may add fields. Its own
+    /// send is read too, and gives this place with what is really sent.
+    fn is_own_way(&self, at: usize, object: Node<'t>, method: &str) -> bool {
+        let is_method = |file: &File<'t>, name: Node<'t>| {
+            let up = file
+                .up(name)
+                .filter(|up| up.kind() == "function_definition");
+            up.is_some_and(|up| {
+                up.child_by_field_name("name") == Some(name)
+                    && file.above(up, &["class_definition"]).is_some()
+            })
+        };
+        let has_own = self.files.iter().any(|file| {
+            let mut all = file.names.get(method).into_iter().flatten();
+            all.any(|name| is_method(file, *name))
+        });
+        // `self.ws.send_json(data)` in such a method is the one that sends.
+        let file = &self.files[at];
+        let around = file.above(object, &["function_definition"]);
+        let around = around.and_then(|function| function.child_by_field_name("name"));
+        let is_inside = around.is_some_and(|name| file.text(name) == method);
+        has_own && !is_inside && self.made_as(at, object, MAX_DEPTH).is_none()
+    }
+
+    /// Leaves out each end by a method of the app whose own send was found with this place.
+    fn without_own_ways(&mut self) {
+        let own: BTreeSet<usize> = std::mem::take(&mut self.own_ways).into_iter().collect();
+        let is_same = |one: &End, other: &End| {
+            one.place == other.place
+                && one.road == other.road
+                && one.name == other.name
+                && one.channel == other.channel
+        };
+        let is_known = |at: &usize| {
+            let mut others = self.ends.iter().enumerate();
+            others.any(|(other, end)| !own.contains(&other) && is_same(end, &self.ends[*at]))
+        };
+        let gone: BTreeSet<usize> = own.iter().copied().filter(is_known).collect();
+        let mut at = 0;
+        self.ends.retain(|_| {
+            at += 1;
+            !gone.contains(&(at - 1))
+        });
     }
 
     /// Everything a value that is sent may be.
@@ -447,6 +561,7 @@ impl<'t> Walk<'t> {
             object: None,
             whole: (at, node),
             by,
+            on_the_way: Vec::new(),
         };
         // Each helper on the way can multiply them. The last one says that there are more.
         if found.len() >= MAX_MESSAGES {
@@ -459,10 +574,20 @@ impl<'t> Walk<'t> {
             return found.push(not_shown);
         };
         match node.kind() {
+            // `{**data, "at": now()}` says what it is where `data` is made.
+            "dictionary" if self.spread_in(at, node).is_some() => {
+                let from = found.len();
+                let inner = self.spread_in(at, node).unwrap_or(node);
+                self.messages((at, inner), by, left, found);
+                for message in &mut found[from..] {
+                    message.on_the_way.push((at, node));
+                }
+            }
             "dictionary" => found.push(Message {
                 object: Some((at, node)),
                 whole: (at, node),
                 by,
+                on_the_way: Vec::new(),
             }),
             "parenthesized_expression" | "await" => match named_children(node).as_slice() {
                 [inner] => self.messages((at, *inner), by, left, found),
@@ -497,6 +622,7 @@ impl<'t> Walk<'t> {
                         object: Some((at, node)),
                         whole: (at, node),
                         by,
+                        on_the_way: Vec::new(),
                     });
                 }
                 let first = Arguments::of(file, node).plain.first().copied();
@@ -505,6 +631,7 @@ impl<'t> Walk<'t> {
                         object: Some((at, node)),
                         whole: (at, node),
                         by,
+                        on_the_way: Vec::new(),
                     }),
                     ("dumps" | "to_json" | "json_encode" | "jsonable_encoder", Some(inner)) => {
                         self.messages((at, inner), by, left, found);
@@ -536,6 +663,7 @@ impl<'t> Walk<'t> {
                                 object: None,
                                 whole: (at, node),
                                 by,
+                                on_the_way: Vec::new(),
                             });
                             continue;
                         }
@@ -551,13 +679,36 @@ impl<'t> Walk<'t> {
                 if !given.complete {
                     found.push(not_shown);
                 }
+                let from = found.len();
                 for (value, call) in given.all {
                     let by = Some(self.through(call, by));
                     self.messages(value, by, left, found);
                 }
+                for message in &mut found[from..] {
+                    message.on_the_way.push((at, node));
+                }
             }
             _ => found.push(not_shown),
         }
+    }
+
+    /// `data` of `{**data, "at": now()}`, when nothing beside it says what the message is.
+    fn spread_in(&self, at: usize, object: Node<'t>) -> Option<Node<'t>> {
+        let file = &self.files[at];
+        let parts = named_children(object);
+        let mut spread = parts
+            .iter()
+            .filter(|part| part.kind() == "dictionary_splat");
+        let (only, None) = (spread.next()?, spread.next()) else {
+            return None;
+        };
+        let says_it = parts.iter().any(|part| {
+            let key = part.child_by_field_name("key");
+            let key = key.and_then(|key| file.plain_text(key));
+            key.is_some_and(|key| KEYS.contains(&key.as_str()))
+        });
+        let inner = named_children(*only).first().copied()?;
+        (!says_it && inner.kind() == "identifier").then_some(inner)
     }
 
     /// The value that a function of the repository gives back, when there is only one.
