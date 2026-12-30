@@ -192,6 +192,10 @@ Now that is 27 open points on 15 apps, 1.8 for an app, and 12 of them stand in t
 
 In set 5 one app has 25 of the 58 open faults: its files make only 11 of the 23 tables that it uses. Without it 109 of 142 are certain (77%). The first eleven practice apps are at 31 of 33, as before.
 
+The sets have been worked on since their first look, so the numbers of now are too good for an unseen app. On set 5 the second point of the bar (8 of 10) doesn't hold.
+
+The planting program was corrected once at the end: it knew a point only by a single name, so after the merging it counted six open faults of set 5 as passed over. All six tables and functions stand by name in the merged points. With the correction the run gives the numbers above.
+
 **Reports on unchanged apps.** Set 4 has 85, 72 of them in one app. That app keeps the generated types of its live database, and these say the same as every one of the 72. Of the 36 in set 5 at its first look about half were false or doubtful. Four causes made them, all repaired: a script that moves rows before a later migration, a database in memory in a test, `rank` read as a column that is always there, and files that stay behind the database. The 8 in set 6 were read one by one, and the files show each to be right. The same holds for 8 new ones in set 5, which came with the last repair.
 
 **"Can't tell" on unchanged apps, in both ways of counting** (in sets 4 to 6 only the apps with queries that can be compared):
@@ -200,9 +204,11 @@ In set 5 one app has 25 of the 58 open faults: its files make only 11 of the 23 
 |---|---|---|---|---|
 | The first eleven | 11 | 1.5 | 1 | under 1 |
 | 1 to 3 | 15 | 1.5 | 0 | under 1 |
-| 4 | 13 | 11.5 | 2 | 3.4 |
-| 5 | 13 | 7.5 | 3 | 2.4 |
+| 4 | 13 | 10.9 | 2 | 3.2 |
+| 5 | 13 | 7.3 | 3 | 2.3 |
 | 6 | 16 | 11.7 | 3 | 9.1 |
+
+**Part of this is another way of counting.** Since today one cause over many tables is one point (number 9 below). Before that change sets 4 to 6 had 11.5, 13.4 and 12.1 points per app. The fall in set 5 comes almost only from the merging, and not from reading more.
 
 So the third point of the bar holds on the first 26 apps and not on the new ones. In each of the new sets three apps have about two thirds of the points or more: their files don't make many of the tables they use, or the code puts names together while it runs. See "For the owner".
 
@@ -223,7 +229,7 @@ So the third point of the bar holds on the first 26 apps and not on the new ones
 
 **Known and still open:** items that are copied out of a parameter (`lines.map((line) => ({ ...line, order_id }))`), a client of a hand-written type, a filter put together as text for `.or()`, MySQL's `delete i from items i`. Each of them is "can't tell" and says why.
 
-**State:** ready for review 2. The switch is off.
+**State:** ready for review 2. Points 1 and 4 of the bar hold on everything measured here. Point 2 holds on sets 4 and 6 and not on set 5, and point 3 doesn't hold on the new sets. The switch is off.
 
 ## For the owner
 
