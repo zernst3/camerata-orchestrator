@@ -15,6 +15,7 @@ use std::rc::Rc;
 use camerata_api_types::export_progress::InspectionExports;
 use camerata_api_types::review_view::WordsLeft;
 use camerata_ui_core::export_progress::{Running, ASK_EVERY, MAY_LEAVE};
+use camerata_ui_core::settings_place::SettingsField;
 use dioxus::prelude::*;
 
 use super::exports::{export_product_zip, ExportRefusal, ExportedPackage};
@@ -82,6 +83,8 @@ impl ExportTexts {
 struct Held {
     states: RefCell<HashMap<Exported, ExportState>>,
     texts: RefCell<HashMap<Exported, ExportTexts>>,
+    /// Summaries of each project that no inspection can offer any more.
+    left_over: RefCell<HashMap<String, Signal<Vec<String>>>>,
     /// The saved id of each project's latest inspection, as the server last named it.
     latest: RefCell<HashMap<String, String>>,
     last_folder: OnceCell<Signal<Option<PathBuf>>>,
@@ -139,14 +142,50 @@ impl Exports {
         let Some(mut typed) = typed.filter(|typed| !typed.summary.peek().is_empty()) else {
             return false;
         };
+        let summary = typed.summary.peek().clone();
         if let Some(before) = before {
             let mut its = self.texts(project_id, Some(before));
-            its.summary.set(typed.summary.peek().clone());
+            let there = its.summary.replace(summary.clone());
+            if !there.is_empty() && there != summary {
+                self.keep_to_copy(project_id, there);
+            }
             its.title.set(typed.title.peek().clone());
             its.prepared_by.set(typed.prepared_by.peek().clone());
+        } else {
+            // The server never said which one it was typed for.
+            self.keep_to_copy(project_id, summary);
         }
         typed.summary.set(String::new());
         true
+    }
+
+    fn keep_to_copy(&self, project_id: &str, summary: String) {
+        let mut kept = self.left_over(project_id);
+        if !kept.peek().contains(&summary) {
+            kept.push(summary);
+        }
+    }
+
+    /// The summaries of `project_id` that belong to an earlier inspection nobody can name, to copy.
+    pub fn left_over(&self, project_id: &str) -> Signal<Vec<String>> {
+        *self
+            .0
+            .left_over
+            .borrow_mut()
+            .entry(project_id.to_string())
+            .or_insert_with(|| Signal::new_in_scope(Vec::new(), ScopeId::ROOT))
+    }
+
+    /// `project_id` has another client name: an export that was refused because of the old one says
+    /// nothing true any more.
+    pub fn client_name_changed(&self, project_id: &str) {
+        for ((project, _), state) in self.0.states.borrow().iter() {
+            let mut refusal = state.refusal;
+            let named = refusal.peek().as_deref().and_then(SettingsField::named_in);
+            if project == project_id && named == Some(SettingsField::ClientName) {
+                refusal.set(None);
+            }
+        }
     }
 
     /// The folder the last package was saved in.

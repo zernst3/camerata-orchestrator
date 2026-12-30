@@ -29,8 +29,9 @@ fn refusal_of(state: PreflightState) -> Option<String> {
 }
 
 /// Said when a changed setting got no answer for so long that nothing is planned or started.
-const SETTING_ON_ITS_WAY: &str = "A change that was just made is still being saved. Look in the \
-     settings that it is there, then press Inspect again.";
+const SETTING_ON_ITS_WAY: &str =
+    "A change that was just made is still being saved, so nothing was \
+     started. Look in the settings that it is there, then work out the pre-flight again.";
 
 /// The html id of the button that shows the one table: Queue, or the old screens' Review button.
 const REVIEW_OPEN_ID: &str = "review-open";
@@ -470,6 +471,17 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // Tech debt. The architect moves findings between them until nothing is Unresolved, then
     // Processes the ignored + tech-debt buckets. State is LOCAL until Process.
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    // The setting that was just changed got no answer in time. Whether the plan has it is not known,
+    // so it is an old one: Start is off, and the plan can be worked out again.
+    let mut setting_not_stored = move || {
+        plan_is_old(ChangedChoice::Other);
+        crate::toast::push_toast_with(
+            toasts,
+            crate::toast::ToastKind::Warning,
+            SETTING_ON_ITS_WAY,
+            crate::toast::ToastLife::UntilDismissed,
+        );
+    };
     // The shared scan state (reset to None for a new inspection) + the cockpit view (so
     // "Complete onboarding" can switch the tab to Governed Development).
     let mut onboard_scan = use_context::<Signal<Option<ScanReportView>>>();
@@ -2341,10 +2353,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                         && matches!(*preflight.peek(), Some(PreflightState::Loading));
                                     match (still_asked, stored) {
                                         (true, true) => audit_now(rules),
-                                        (true, false) => {
-                                            let why = SETTING_ON_ITS_WAY.to_string();
-                                            preflight.set(Some(PreflightState::Failed(why)));
-                                        }
+                                        (true, false) => setting_not_stored(),
                                         (false, _) => {}
                                     }
                                 });
@@ -2386,6 +2395,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                             // The plan is of the settings as they were. When the one that is on
                             // its way changes them, the plan is old and nothing starts.
                             let planned = pending_start.peek().clone();
+                            crate::toast::push_toast(
+                                toasts,
+                                crate::toast::ToastKind::Info,
+                                "A change is still being saved. The inspection starts once it is saved.",
+                            );
                             spawn(async move {
                                 let stored = writes.over(&project, WRITES_WAIT).await;
                                 let live = live_project.and_then(|l| l.0.peek().clone());
@@ -2393,9 +2407,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
                                 if stored && same && *pending_start.peek() == planned {
                                     start_now.call(());
                                 } else if !stored && *pending_start.peek() == planned {
-                                    pending_start.set(None);
-                                    let why = SETTING_ON_ITS_WAY.to_string();
-                                    preflight.set(Some(PreflightState::Failed(why)));
+                                    setting_not_stored();
                                 }
                             });
                         },

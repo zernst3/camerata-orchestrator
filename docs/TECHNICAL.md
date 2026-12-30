@@ -14463,7 +14463,12 @@ the text and the saved value it was typed over. A field nobody typed in follows 
 save calls `stored`, and the text stays only when it was typed on meanwhile. A save that stores another
 value than the text (the model bands without their blanks, a rule form that is empty again) calls
 `stored_as` with what was sent. `NotSavedLine` beside each **Save** says "Not saved yet." while
-`Field::is_unsaved`: without it a kept limit looks like the one in use.
+`Field::is_unsaved`: without it a kept limit looks like the one in use. Send such a form with
+`save_form`, never with `spawn`: a task ends with its component, so the answer would never reach the
+field when the form was left meanwhile. `save_form` counts the write for its project, so an inspection
+and an export wait for it. `use_unsaved(project, names)` tells a page that does not show a form
+whether it holds something that is not saved; the line "This run" asks it for the forms of the
+settings (`settings_overlay::FORMS`).
 
 *Long texts.* Text that comes from data has no limit, so it is drawn by one component
 (`cockpit/long_text.rs`): `LongText` for a text, `LongList` for a list of texts, `FoldedItems` for

@@ -1,6 +1,6 @@
 # Navigation screens: what is built
 
-**Status:** in review. Branch `claude/nav-screens`.
+**Status:** built. The groups B and C, D1, D8 and E2, the long texts and the join with the landing branch of December 29 are reviewed and approved. The part "Nothing hidden, lost or false" is in review. It does not land before the owner has tried it. Branch `claude/nav-screens`.
 **Plan:** [navigation plan of December 25, 2026](2026-12-25_navigation-plan.md). The names B1 to C4 are its stories.
 **For:** the owner, the engineering manager and the reviewer.
 
@@ -36,10 +36,28 @@
 - **The line "at a glance" on the project menu.** It needs figures that no route gives in one answer yet.
 - **Reopening at the last place after a crash.** The logic is there (`AppNav::saved`, `AppNav::reopen`), nothing writes it down yet.
 - **Pictures.** See "Pictures" below: the new ones have to be approved on a Mac.
-- **Points of review 3 for later.** Someone who leaves Settings between **Save** and the answer can find "Not saved yet." on a value that was saved; saving again puts it right. The summary for the client is dropped when the server never said which inspection was the latest. In Limits the line "Not saved yet." is far below the first fields. The gallery has no state of the projects list with and without a match.
-- **Points of review 4 for later.** After **Change the client name** the old refusal stays under the export button until the next export. The two gears have the same name and open different places, until D2. The gear at the top does not say that the settings hold something that is not saved.
-- **Points of review 5 for later.** Settings that open again while a very slow change is on its way (more than 5 seconds) show the old value until they open the next time. While **Start inspection** waits for a change, nothing says so. The message for a client name that did not reach the server ends with the raw error text.
+- **Points of review 3 for later.** In Limits the line "Not saved yet." is far below the first fields. The gallery has no state of the projects list with and without a match.
+- **Points of review 4 for later.** The two gears have the same name and open different places, until D2.
 - **#1180** (repositories and rules leave the Inspection), so no entry of the menu is ever closed yet.
+
+## Nothing hidden, lost or false
+
+The later points of the reviews that hid, lost or falsified something. All of them are done.
+
+| It was | It is |
+|---|---|
+| A form that was left between **Save** and the answer said "Not saved yet." on a saved value. An imported ruleset stayed in its field, ready to be imported twice | The answer reaches the form above the page, and the message about it comes on whichever screen you are |
+| A saved change of a learning that the server refused said nothing | "Could not save the entry." |
+| A summary for the client was thrown away when the server never said which inspection it was written for, or when that inspection already had another one | It stands in the export panel under "You wrote this for an earlier inspection", with **Copy** |
+| After **Change the client name** the old refusal stayed under the export button | It goes when the new name is stored. Every other refusal stays |
+| Settings that opened again during a very slow change showed the old value as the one in use | "A change is still being saved" stands above them, and they show the new value once it is stored |
+| A long text ended after "Prof." or "No.", and "It is safe. Only if the table is public…" showed its first half | The sentence is shown to its end |
+| When a changed setting was not stored in time, **Start inspection** was on, promised to say why it does not start, and did nothing | The pre-flight is an old one: Start is off, a message says why, and **Work out the pre-flight again** is there |
+| **Start inspection** waited for a change without a word | A message says so |
+| The page did not say that the settings hold something that is not saved | The line "This run" says "The settings hold a change that is not saved. It is not in use." |
+| The message for a client name that did not reach the server ended with the raw error and the address of the app's own server | "The server did not answer. Leave the field once more to try again." |
+
+An inspection and an export wait now for every form of the settings and the rules that is on its way, for example a rule of your own. Before, they waited for the settings of the inspection only.
 
 ## Choices
 
@@ -130,7 +148,7 @@ Text that comes from data has no limit. The longest text of the rule library has
 
 **What folds and what never does.** Only what a rule, a model, a tool or a person wrote folds. What the app itself says is always whole: a refusal, a warning, an error, an offer and a notice. It says what happened and what to do, and neither may stand behind a press. A test looks for a line of the app that folds again.
 
-**What counts as the first sentence.** "1.", "e.g.", "vs.", "U.S." and a full stop in code or in a link end no sentence. Fewer than four words take the next sentence along, and so does a sentence that the next one takes back ("Unless", "Except", "But", "However"). A block of code at the beginning shows as one. When a line ends inside a sentence, "…" says that it goes on.
+**What counts as the first sentence.** "1.", "e.g.", "vs.", "U.S." and a full stop in code or in a link end no sentence. Fewer than four words take the next sentence along, and so does a sentence that the next one takes back ("Unless", "Except", "But", "However", "Only"). A block of code at the beginning shows as one. When a line ends inside a sentence, "…" says that it goes on.
 
 | Place | Text | Longest | Now |
 |---|---|---|---|
@@ -183,6 +201,7 @@ Text that comes from data has no limit. The longest text of the rule library has
 7. On Projects, search by name.
 8. On the Inspection page press **Settings**, type a spend limit and press Esc. The line "This run" says it. Pick another finder and press **Back** at once: the line follows. Clear the client name, try to export and press **Change the client name**.
 9. Select a finding with a long "Cited standard". Press **Show all**, then the id of a rule in the text. Esc closes that rule, and the text is still open.
+10. On the Inspection page press **Settings**, type a line into the list of excluded files, don't save it and press **Back**. The line "This run" says that the settings hold a change that is not in use. Then in **Limits** type a number, press **Save** and go to another screen at once. Back in Limits the number is saved and no "Not saved yet." stands there.
 
 ## Pictures
 

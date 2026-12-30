@@ -262,7 +262,7 @@ fn the_words_of_a_page_are_read_as_if_every_text_were_open() {
 /// says itself is drawn whole ([`RuleWords`]); this finds a line of it that folds again.
 #[test]
 fn no_refusal_warning_or_error_of_the_app_is_folded() {
-    const SAID_BY_THE_APP: [&str; 9] = [
+    const SAID_BY_THE_APP: [&str; 11] = [
         "role: \"alert\"",
         "refusal",
         "warning",
@@ -272,6 +272,8 @@ fn no_refusal_warning_or_error_of_the_app_is_folded() {
         "banner",
         "blocked",
         "failure-text",
+        "stale-note",
+        "scan-note",
     ];
     let mut open = vec![std::path::PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -293,7 +295,8 @@ fn no_refusal_warning_or_error_of_the_app_is_folded() {
                 .lines()
                 .enumerate()
             {
-                if !line.contains("LongText {") || line.trim_start().starts_with("//") {
+                let folds_here = line.contains("LongText {") || line.contains("LongList {");
+                if !folds_here || line.trim_start().starts_with("//") {
                     continue;
                 }
                 folds += 1;

@@ -8,7 +8,10 @@ use dioxus::prelude::*;
 
 use super::run_choices::use_run_choices;
 use super::{fetch_feature_flags, InspectionRunControls};
-use crate::cockpit::settings_overlay::SettingsDoor;
+use crate::cockpit::kept_forms::use_unsaved;
+use crate::cockpit::settings_overlay::{
+    SettingsDoor, FORMS, SETTINGS_NOT_SAVED, SETTINGS_NOT_SAVED_MARK,
+};
 
 /// The mark and the id of the link beside the line.
 pub(in crate::cockpit) const CHANGE_THIS_RUN: &str = "change-this-run";
@@ -54,6 +57,10 @@ pub(in crate::cockpit) fn ThisRunLine(
 ) -> Element {
     let now = use_run_choices(&project_id).get();
     let door = try_use_context::<SettingsDoor>();
+    // Read: a form of the settings is there once they were open, so this is drawn again when they
+    // close.
+    let is_open = door.is_some_and(SettingsDoor::is_open);
+    let unsaved = use_unsaved(&project_id, &FORMS) && !is_open;
     let mode = now.mode.clone().unwrap_or(recommended_mode);
     let line = this_run_line(
         finder,
@@ -77,6 +84,9 @@ pub(in crate::cockpit) fn ThisRunLine(
                     onclick: move |_| door.open(SettingsPlace::ThisRun, CHANGE_THIS_RUN),
                     "Change"
                 }
+            }
+            if unsaved {
+                span { class: "form-not-saved", role: "status", "data-control": SETTINGS_NOT_SAVED_MARK, {SETTINGS_NOT_SAVED} }
             }
         }
     }

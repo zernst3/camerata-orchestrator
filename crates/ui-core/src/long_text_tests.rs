@@ -304,6 +304,8 @@ fn a_first_sentence_ends_at_its_own_end() {
         "The U.S. Tax number is stored as text.",
         "See [the guide. Part two](https://example.com/a) for how to do it.",
         "Use Next.js 15. It has this.",
+        "Prof. Doe wrote it for St. Example and for nobody else.",
+        "It is written in Sec. Two of the standard, see No. Seven.",
     ] {
         assert_eq!(
             lead(sentence),
@@ -315,8 +317,11 @@ fn a_first_sentence_ends_at_its_own_end() {
 
 #[test]
 fn a_first_sentence_that_says_nothing_alone_takes_the_next_one_along() {
-    let taken_back = "This is safe for everyone here. Unless the table is public.";
-    for both in ["Note. The table is public.", taken_back] {
+    for both in [
+        "Note. The table is public.",
+        "This is safe for everyone here. Unless the table is public.",
+        "It is safe to ignore this one. Only if the table is public can others read it.",
+    ] {
         assert_eq!(lead(both), (both.to_string(), Joint::Sentence), "{both}");
     }
     // "Butter" is no "But".
@@ -347,6 +352,14 @@ fn a_block_of_code_at_the_beginning_shows_as_one() {
     let folded = folded(&text).expect("long");
     assert_eq!(folded.lead, code);
     assert_eq!(folded.joint, Joint::Line, "more comes");
+}
+
+/// Every bracket looked through the rest of its line: 200,000 of them took most of a minute.
+#[test]
+fn a_line_full_of_brackets_is_read_in_no_time() {
+    let start = std::time::Instant::now();
+    assert!(folded(&"[".repeat(200_000)).is_some());
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
 
 /// The line ends, the sentence does not.

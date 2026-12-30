@@ -551,6 +551,26 @@ fn the_hub_lists_conforming_places_and_each_is_an_open_control() {
     assert!(!html.contains("The places were not recorded"), "{html}");
 }
 
+/// Many places: the first five, the others in the page as well and a button that opens them.
+#[test]
+fn the_hub_has_every_place_of_a_long_list_and_says_how_many() {
+    let mut record = convention_record(true);
+    let places = &mut record.options[1].places;
+    let one = places[0].clone();
+    *places = (1..=9)
+        .map(|line| camerata_api_types::audit::CensusPlace {
+            line,
+            ..one.clone()
+        })
+        .collect();
+    let html = model_html(&record, false);
+    for line in 1..=9 {
+        assert!(html.contains(&format!("src/s.ts:{line}")), "{line}: {html}");
+    }
+    // The place of the finder follows the standard too, so it stands in the same list.
+    assert!(html.contains("Show all 10"), "{html}");
+}
+
 /// Tests 23 and 24: Accept, the other options, "No recommendation, leave it to the client" with
 /// its effect text, and Withdraw once a ruling is live.
 #[test]

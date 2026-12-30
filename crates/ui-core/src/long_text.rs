@@ -137,7 +137,7 @@ const LEAD_AT_LEAST: usize = 4;
 const LEAD_CHARS_AT_LEAST: usize = 24;
 
 /// What takes the sentence before it back: "This is safe. Unless the table is public."
-const TAKES_BACK: [&str; 4] = ["Unless", "Except", "But", "However"];
+const TAKES_BACK: [&str; 5] = ["Unless", "Except", "But", "However", "Only"];
 
 /// The first sentence or line of `text`, what comes after it, and what stands between them.
 fn lead_of(text: &str) -> (&str, &str, Joint) {
@@ -296,9 +296,9 @@ fn blocks(text: &str) -> Vec<&str> {
 
 /// Short forms that are written with a full stop inside a sentence. Those of single letters
 /// ("e.g.", "U.S.") are known by that.
-const SHORT_FORMS: [&str; 17] = [
-    "vs", "etc", "cf", "approx", "resp", "incl", "excl", "inc", "ltd", "co", "corp", "dr", "mr",
-    "mrs", "ms", "fig", "ca",
+const SHORT_FORMS: [&str; 23] = [
+    "prof", "st", "no", "nr", "sec", "eq", "vs", "etc", "cf", "approx", "resp", "incl", "excl",
+    "inc", "ltd", "co", "corp", "dr", "mr", "mrs", "ms", "fig", "ca",
 ];
 
 /// Whether the full stop at the end of `text` belongs to a short form or to a number that counts:
@@ -326,9 +326,16 @@ fn counts(text: &str) -> bool {
     (1..=2).contains(&(text.len() - after.len())) && after.starts_with(". ")
 }
 
+/// A link is looked for within so many characters: a line full of brackets costs no time.
+const LINK_CHARS: usize = 500;
+
 /// Where the link that begins at the start of `text` ends: `[words](address)`.
 fn link_ends(text: &str) -> Option<usize> {
-    let line = text.lines().next().unwrap_or_default();
+    let near = text
+        .char_indices()
+        .nth(LINK_CHARS)
+        .map_or(text.len(), |(at, _)| at);
+    let line = text[..near].lines().next().unwrap_or_default();
     let words = line.find("](")?;
     if line[1..words].contains('[') {
         return None;

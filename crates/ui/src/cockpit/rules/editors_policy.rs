@@ -1,6 +1,6 @@
 use super::*;
 use crate::cockpit::inspection_settings::InspectionEvent;
-use crate::cockpit::kept_forms::{use_field, NotSavedLine};
+use crate::cockpit::kept_forms::{save_form, use_field, NotSavedLine};
 use crate::cockpit::settings_overlay::HeardLater;
 use crate::cockpit::tree::run_to_the_end_of;
 
@@ -204,10 +204,13 @@ pub(in crate::cockpit) fn L3ReviewEditor(project: ProjectView) -> Element {
                         tier: tier(),
                     };
                     saving.set(true);
-                    spawn(async move {
-                        if set_project_l3_review(&app_folder(), &pid, &config).await {
+                    let (folder, to, sent) = (app_folder(), pid.clone(), config.clone());
+                    save_form(
+                        &pid,
+                        async move { set_project_l3_review(&folder, &to, &sent).await },
+                        move |ok| if *ok {
                             enabled_field.stored(config.enabled);
-                            model_field.stored(config.model);
+                            model_field.stored(config.model.clone());
                             on_error_field.stored(config.on_error);
                             fix_rounds_field.stored(config.fix_rounds);
                             tier_field.stored(config.tier);
@@ -223,9 +226,9 @@ pub(in crate::cockpit) fn L3ReviewEditor(project: ProjectView) -> Element {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save L3 review settings.");
-                        }
-                        saving.set(false);
-                    });
+                        },
+                        move |_| saving.set(false),
+                    );
                 },
                 if saving() { "Saving\u{2026}" } else { "Save L3 review settings" }
             }

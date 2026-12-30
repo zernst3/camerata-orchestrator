@@ -13,10 +13,12 @@ use super::inspection_screen_tests::{
     visible_text, Screen, Sizes,
 };
 use super::preflight_start_tests::{mount_plan, plan};
-use super::{CHANGE_THIS_RUN, SPEND_LIMIT_ID};
+use super::{CHANGE_THIS_RUN, SPEND_LIMIT_ID, WRITES_WAIT};
 use crate::cockpit::kept_forms::NOT_SAVED;
 use crate::cockpit::review_shell::REVIEW_SETTINGS;
-use crate::cockpit::settings_overlay::{SettingsDoor, SettingsOverlay, SETTINGS_GEAR};
+use crate::cockpit::settings_overlay::{
+    SettingsDoor, SettingsOverlay, SETTINGS_GEAR, SETTINGS_NOT_SAVED,
+};
 use crate::cockpit::tree::WritesOut;
 use crate::cockpit::viewer::FOCUS_LOG;
 use crate::toast::Toast;
@@ -140,12 +142,39 @@ async fn what_was_typed_in_the_settings_is_there_when_they_open_again() {
 
 const GEAR: &str = "the-gear";
 const OTHER_PROJECT: &str = "the-other-project";
+const REFUSE: &str = "refuse-an-export";
+
+/// Review 4: the settings held a list that was typed and not saved, and nothing on the page said so.
+/// The inspection would have started with the old one.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_page_says_that_the_settings_hold_something_that_is_not_saved() {
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(rules_and_writes);
+    screen.pump(900).await;
+    for (typed, is_said) in [("", false), ("api/seeds/**", true), ("", false)] {
+        open_settings(&mut screen).await;
+        screen.type_into("scan-exclusions-text", typed);
+        screen.pump(50).await;
+        close_settings(&mut screen).await;
+        screen.pump(50).await;
+        let text = visible_text(&screen.html());
+        assert_eq!(
+            text.contains(SETTINGS_NOT_SAVED),
+            is_said,
+            "{typed:?}: {text}"
+        );
+    }
+}
 
 /// The settings over a page that says the project as it knows it, and the toasts.
 fn settings_and_page() -> Element {
     let toasts = use_context_provider(|| Signal::new(Vec::<Toast>::new()));
     use_context_provider(WritesOut::default);
     use_context_provider(crate::cockpit::kept_forms::FormSessions::default);
+    let exports = use_context_provider(crate::cockpit::scan::Exports::default);
+    let refused = exports.of("p-1", None).refusal;
     let door = use_context_provider(SettingsDoor::new);
     let mut project = door.project();
     let knows = project.read().as_ref().map_or_else(
@@ -174,6 +203,17 @@ fn settings_and_page() -> Element {
             "Another project"
         }
         p { "The page knows: {knows}." }
+        button {
+            "data-control": REFUSE,
+            onclick: move |_| {
+                let mut refused = refused;
+                refused.set(Some("The client name is not set.".to_string()));
+            },
+            "An export is refused"
+        }
+        if let Some(why) = refused() {
+            p { "The export was refused: {why}" }
+        }
         for toast in toasts.read().iter() {
             p { "Toast: {toast.message}" }
         }
@@ -355,6 +395,56 @@ async fn a_change_that_is_refused_after_back_is_named_in_a_toast() {
     }
 }
 
+/// Review 4: the refusal of an export that named the client name goes once another name is stored,
+/// and stays when it was not.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_stored_client_name_ends_the_refusal_that_asked_for_it() {
+    const REFUSED: &str = "The export was refused: The client name is not set.";
+    let change = every_change()
+        .into_iter()
+        .find(|change| change.route == "client-name")
+        .expect("the client name");
+    let no = json!({ "ok": false, "message": "not today" });
+    for (answer, says, is_there) in [
+        (&change.stored, change.page, false),
+        (&no, change.refused, true),
+    ] {
+        let (_slow, mut screen) = made_just_before_back(&change, answer).await;
+        screen.click_control(REFUSE);
+        wait_for(&mut screen, "the refusal", REFUSED).await;
+        wait_for(&mut screen, "the answer", says).await;
+        let text = visible_text(&screen.html());
+        assert_eq!(text.contains(REFUSED), is_there, "{text}");
+    }
+}
+
+/// Review 5: the message ended with the raw error and the address of the app's own server.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_client_name_without_an_answer_says_so_in_plain_words() {
+    let change = every_change()
+        .into_iter()
+        .find(|change| change.route == "client-name")
+        .expect("the client name");
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    let env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(settings_and_page);
+    screen.click_control(GEAR);
+    screen.pump(300).await;
+    drop(env);
+    let _nobody = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
+    (change.make)(&screen);
+    wait_for(&mut screen, "the toast", "Toast: Client name: ").await;
+    let text = visible_text(&screen.html());
+    let toast = &text[text.find("Toast: Client name: ").expect("the toast")..];
+    assert!(toast.contains("The server did not answer."), "{toast}");
+    assert!(
+        !toast.contains("127.0.0.1") && !toast.contains("http"),
+        "{toast}"
+    );
+}
+
 /// Settings that open again while a change is on its way wait for it: they would show the old
 /// value as the one in use.
 #[tokio::test(flavor = "current_thread")]
@@ -377,6 +467,52 @@ async fn settings_that_open_again_show_the_change_that_was_on_its_way() {
     let select = &html[html.find("id=\"is-model-finder\"").expect("the finder")..];
     let select = &select[..select.find("</select>").expect("its end")];
     assert!(select.contains("value=\"engine\" selected"), "{select}");
+}
+
+/// Review 5: a change that takes longer than the settings wait for it. They open with the old value,
+/// say so, and show the new one as soon as it is stored.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn settings_that_open_during_a_very_slow_change_say_so_and_follow_it() {
+    const SAYS_SO: &str = "A change is still being saved.";
+    let change = &every_change()[0];
+    let (server, _) = stub_server("agent", Sizes::Back).await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p-1/step-models"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(&change.stored)
+                .set_delay(WRITES_WAIT * 5),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(settings_and_page);
+    screen.click_control(GEAR);
+    screen.pump(300).await;
+    (change.make)(&screen);
+    screen.pump(50).await;
+    close_settings(&mut screen).await;
+    screen.click_control(GEAR);
+    wait_for(&mut screen, "that it is on its way", SAYS_SO).await;
+    let finder = |screen: &Screen| {
+        let html = screen.html();
+        let select = &html[html.find("id=\"is-model-finder\"").expect("the finder")..];
+        select[..select.find("</select>").expect("its end")].to_string()
+    };
+    assert!(!finder(&screen).contains("value=\"engine\" selected"));
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(change.stored["project"].clone()))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    wait_for(&mut screen, "the page", change.page).await;
+    screen.pump(500).await;
+    assert!(!visible_text(&screen.html()).contains(SAYS_SO));
+    let finder = finder(&screen);
+    assert!(finder.contains("value=\"engine\" selected"), "{finder}");
 }
 
 /// A plan was made with the settings of then. When one of them changes, also after the settings had
@@ -418,10 +554,78 @@ async fn a_changed_setting_makes_the_open_preflight_an_old_one() {
     assert_eq!(sent.iter().filter(started).count(), 0);
 }
 
+/// Review of the join: a setting that was not stored in time left a Start that was on, promised to say
+/// why it doesn't start, and did nothing. The plan is an old one instead.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_setting_that_is_not_stored_in_time_makes_the_plan_an_old_one() {
+    let change = &every_change()[0];
+    for start in [false, true] {
+        let (server, _) = stub_server("agent", Sizes::Back).await;
+        mount_plan(&server, plan(None)).await;
+        Mock::given(method("POST"))
+            .and(path("/api/projects/p-1/step-models"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(&change.stored)
+                    .set_delay(WRITES_WAIT * 8),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut screen = Screen::mount(rules_and_writes);
+        screen.pump(900).await;
+        if start {
+            screen.click_tour("run-inspection");
+            screen.pump(1500).await;
+        }
+        open_settings(&mut screen).await;
+        (change.make)(&screen);
+        screen.pump(20).await;
+        close_settings(&mut screen).await;
+        if start {
+            screen.click("preflight-start");
+        } else {
+            screen.click_tour("run-inspection");
+        }
+        wait_for(
+            &mut screen,
+            "that nothing started",
+            "so nothing was started",
+        )
+        .await;
+        let html = screen.html();
+        assert!(tag_of(&html, "preflight-start").contains("disabled"));
+        let text = visible_text(&html);
+        assert!(!text.contains("Start makes its own checks"), "{text}");
+        assert!(
+            text.contains("Work out the pre-flight again before you start."),
+            "{text}"
+        );
+        // Once it is stored, the way out works.
+        screen.pump(4000).await;
+        screen.click("preflight-again");
+        screen.pump(1500).await;
+        assert!(!tag_of(&screen.html(), "preflight-start").contains("disabled"));
+        let sent = server.received_requests().await.expect("recorded");
+        let started = |r: &&wiremock::Request| r.url.path().ends_with("/audit/start");
+        assert_eq!(sent.iter().filter(started).count(), 0);
+    }
+}
+
 /// The inspection screen with rules proposed, and the writes on their way as the app keeps them.
 fn rules_and_writes() -> Element {
     use_context_provider(WritesOut::default);
-    rules_proposed()
+    use_context_provider(crate::cockpit::kept_forms::FormSessions::default);
+    let page = rules_proposed();
+    let toasts = use_context::<Signal<Vec<Toast>>>();
+    rsx! {
+        {page}
+        for toast in toasts.read().iter() {
+            p { "Toast: {toast.message}" }
+        }
+    }
 }
 
 /// **Inspect** and **Start** wait for a change that is on its way: nothing is planned or started with
@@ -463,6 +667,13 @@ async fn inspect_and_start_wait_for_a_change_that_is_on_its_way() {
             screen.pump(1500).await;
             change_and_back(&mut screen).await;
             screen.click("preflight-start");
+            screen.pump(20).await;
+            wait_for(
+                &mut screen,
+                "why it waits",
+                "The inspection starts once it is saved.",
+            )
+            .await;
             screen.pump(2000).await;
             assert_eq!(sent(&server, "/audit/start").await, 0);
             let text = visible_text(&screen.html());

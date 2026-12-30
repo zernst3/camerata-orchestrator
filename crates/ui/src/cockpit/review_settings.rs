@@ -291,7 +291,7 @@ pub(crate) fn ReviewSettingsHost(props: ReviewSettingsHostProps) -> Element {
     let mut load_error = use_signal(|| None::<String>);
     let kept = use_field(
         &props.project_id,
-        "review-settings",
+        super::settings_overlay::REVIEW_FORM,
         || None::<SettingsDraft>,
     );
     let mut draft = kept.text;

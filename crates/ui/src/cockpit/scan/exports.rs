@@ -4,7 +4,7 @@ use super::package_place::PackageSave;
 use super::running_export::{use_reread_after_a_refusal, use_saved_id};
 use super::*;
 use crate::cockpit::kept_forms::{use_field, NotSavedLine};
-use crate::cockpit::settings_overlay::{OpenTheSetting, CLIENT_NAME};
+use crate::cockpit::settings_overlay::{OpenTheSetting, CLIENT_NAME, CLIENT_NAME_FORM};
 use camerata_ui_core::export_progress::Running;
 
 /// The `inspection` query of an export request: the opened inspection's id (#790), or nothing
@@ -314,8 +314,9 @@ pub(super) fn ClientNameField(
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     // A name that was typed and is not saved is there again when the field is back.
-    let field = use_field(&project_id, "client-name", || initial.clone());
+    let field = use_field(&project_id, CLIENT_NAME_FORM, || initial.clone());
     let mut name = field.text;
+    let exports = use_hook(try_consume_context::<Exports>);
     // The name that is on its way to the server.
     let mut sending = use_signal(|| None::<String>);
     let blank = name.read().trim().is_empty();
@@ -328,9 +329,13 @@ pub(super) fn ClientNameField(
         }
         sending.set(Some(value.clone()));
         let (folder, pid, sent) = (app_folder(), project_id.clone(), value.clone());
+        let (exports, of_project) = (exports.clone(), project_id.clone());
         let say = move |saved: Result<(), String>| match saved {
             Ok(()) => {
                 field.stored(value.clone());
+                if let Some(exports) = &exports {
+                    exports.client_name_changed(&of_project);
+                }
                 crate::toast::push_toast(
                     toasts,
                     crate::toast::ToastKind::Info,
@@ -519,6 +524,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let on_screen = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(None)));
     on_screen.replace(Some(saved_id()));
     let texts = exports.texts(&project_id, opened.as_deref());
+    let exports_left_over = exports.left_over(&project_id);
     let (mut project_title, mut prepared_by, mut summary_override) =
         (texts.title, texts.prepared_by, texts.summary);
     let check_project = project_id.clone();
@@ -736,6 +742,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     }
                 }
             }
+            crate::cockpit::kept_texts::SummariesLeftOver { summaries: exports_left_over }
             crate::cockpit::export_gate::PackageHoldsAll {}
             // The release gate refuses a package while a row needs a decision. When it does, the
             // button gives way to one line and a button; the rows are marked in the triage table.

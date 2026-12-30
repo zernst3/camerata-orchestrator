@@ -2,7 +2,7 @@
 //! import. What is typed and not saved stays for its project (`kept_forms`).
 
 use super::*;
-use crate::cockpit::kept_forms::use_field;
+use crate::cockpit::kept_forms::{read_again, save_form, use_field};
 
 /// The `data-control` marks of the fields.
 pub(in crate::cockpit) const OWN_RULE_NAME: &str = "own-rule-name";
@@ -11,11 +11,7 @@ pub(in crate::cockpit) const RULESET_TO_IMPORT: &str = "ruleset-to-import";
 pub(in crate::cockpit) const IMPORT_RULESET: &str = "import-ruleset";
 
 #[component]
-pub(super) fn OwnRuleForm(
-    project_id: String,
-    repos: Vec<String>,
-    mut refresh: Signal<u32>,
-) -> Element {
+pub(super) fn OwnRuleForm(project_id: String, repos: Vec<String>, refresh: Signal<u32>) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let name_field = use_field(&project_id, OWN_RULE_NAME, String::new);
@@ -72,16 +68,21 @@ pub(super) fn OwnRuleForm(
                         let pid = project_id.clone();
                         // Clear the inputs only after a confirmed save so a failed request
                         // doesn't silently discard the typed rule, nor what was typed since.
-                        spawn(async move {
-                            if add_custom_rule(&app_folder(), &pid, &called, &says, &on).await {
-                                refresh += 1;
+                        let folder = app_folder();
+                        let (id, a, b, c) = (pid.clone(), called.clone(), says.clone(), on.clone());
+                        save_form(
+                            &pid,
+                            async move { add_custom_rule(&folder, &id, &a, &b, &c).await },
+                            move |ok| if *ok {
                                 name_field.stored_as(&called, String::new());
                                 body_field.stored_as(&says, String::new());
                                 on_field.stored_as(&on, Vec::new());
+                                read_again(refresh);
                             } else {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the custom rule.");
-                            }
-                        });
+                            },
+                            |_| {},
+                        );
                     },
                     "Save custom rule"
                 }
@@ -94,7 +95,7 @@ pub(super) fn OwnRuleForm(
 pub(in crate::cockpit) fn ImportRulesetForm(
     project_id: String,
     repos: Vec<String>,
-    mut refresh: Signal<u32>,
+    refresh: Signal<u32>,
 ) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
@@ -153,23 +154,27 @@ pub(in crate::cockpit) fn ImportRulesetForm(
                 if raw.trim().is_empty() { return; }
                 // Re-scope to the chosen repos client-side (no-op when none chosen).
                 let json = if on.is_empty() { raw.clone() } else { apply_repos_to_ruleset(&raw, &on) };
-                spawn(async move {
-                    if import_ruleset(&app_folder(), &id, json).await {
+                let (folder, to) = (app_folder(), id.clone());
+                save_form(
+                    &id,
+                    async move { import_ruleset(&folder, &to, json).await },
+                    move |ok| if *ok {
                         let message = if emit_rules {
                             "Ruleset imported into the project (custom rules preserved). These are NOT in the repos yet — use 'Emit rules locally' to apply them."
                         } else {
                             "Ruleset imported into the project (custom rules preserved)."
                         };
                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, message);
-                        refresh += 1;
                         // Only now: a ruleset that was refused stays there to be corrected, and
                         // so does one that was pasted since.
                         text_field.stored_as(&raw, String::new());
                         on_field.stored_as(&on, Vec::new());
+                        read_again(refresh);
                     } else {
                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed — check the JSON shape.");
-                    }
-                });
+                    },
+                    |_| {},
+                );
             },
             "Import ruleset"
         }

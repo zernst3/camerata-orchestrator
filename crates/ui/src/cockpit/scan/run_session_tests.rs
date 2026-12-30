@@ -4,7 +4,7 @@
 
 use serde_json::json;
 
-use super::inspection_screen_tests::Screen;
+use super::inspection_screen_tests::{tag_of, Screen};
 use super::job_of_project_tests::{
     go_to, scan, shows, start_in_p1, started_in_p1, until, Camerata, REPORT, START, STOP,
 };
@@ -221,7 +221,8 @@ async fn results_open_from_the_menu_although_a_folder_is_not_linked() {
 const SUMMARY: &str = "Three critical problems, all in the orders module.";
 
 /// A summary typed for an inspection is kept over another screen and is not offered for the next
-/// inspection, whether it was started from the results or set up anew.
+/// inspection, whether it was started from the results or set up anew. This server never says which
+/// inspection was the latest, so the text is kept below the field, once, to copy.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_summary_is_not_offered_for_the_next_inspection() {
@@ -232,12 +233,16 @@ async fn a_summary_is_not_offered_for_the_next_inspection() {
     for set_up_anew in [false, true] {
         own.end_the_job();
         until(&mut screen, "the report", |html| shows(html, REPORT)).await;
-        assert!(!screen.html().contains(SUMMARY), "anew: {set_up_anew}");
+        assert!(!is_offered(&screen), "anew: {set_up_anew}");
         screen.type_into(SUMMARY_OVERRIDE, SUMMARY);
         screen.pump(100).await;
         leave(&mut screen).await;
         come_back(&mut screen).await;
-        until(&mut screen, "the summary", |html| html.contains(SUMMARY)).await;
+        until(&mut screen, "the panel", |html| {
+            html.contains(SUMMARY_OVERRIDE)
+        })
+        .await;
+        assert!(is_offered(&screen), "it is still there");
         if set_up_anew {
             screen.click_control(super::rule_draft::CTRL_START_OVER);
             screen.pump(100).await;
@@ -250,5 +255,12 @@ async fn a_summary_is_not_offered_for_the_next_inspection() {
     }
     own.end_the_job();
     until(&mut screen, "the last report", |html| shows(html, REPORT)).await;
-    assert!(!screen.html().contains(SUMMARY), "{}", screen.html());
+    let html = screen.html();
+    assert!(!is_offered(&screen), "{html}");
+    assert_eq!(html.matches(SUMMARY).count(), 1, "kept, once: {html}");
+}
+
+/// The field for the summary of the package holds it.
+fn is_offered(screen: &Screen) -> bool {
+    tag_of(&screen.html(), SUMMARY_OVERRIDE).contains(SUMMARY)
 }

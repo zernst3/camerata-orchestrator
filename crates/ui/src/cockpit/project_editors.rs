@@ -1,7 +1,11 @@
 //! Per-project editors: product brief, operating principles, hierarchy schema, memory.
 
-use super::kept_forms::{use_field, NotSavedLine};
+use super::kept_forms::{read_again, save_form, use_field, NotSavedLine};
 use super::*;
+
+/// The `data-control` marks of the product brief.
+pub(super) const BRIEF: &str = "product-brief";
+pub(super) const SAVE_BRIEF: &str = "product-brief-save";
 
 /// Editor for the per-project PRODUCT BRIEF (#112): a scaffolded free-text area + Save. The brief
 /// feeds agent grounding (the "why / for-whom / quality bar") and travels with the project export.
@@ -25,6 +29,7 @@ pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> 
             }
             textarea {
                 class: "soft-ctx-brief",
+                "data-control": BRIEF,
                 rows: 9,
                 placeholder: "## What is this product?\n(one paragraph: what it does, for whom)\n\n## Who uses it, and what do they care about most?\n\n## What does \"good\" look like here? (the quality bar)\n\n## Non-negotiables\n\n## Out of scope / non-goals",
                 value: "{brief}",
@@ -33,23 +38,25 @@ pub(super) fn ProductBriefEditor(project: ProjectView, refresh: Signal<u32>) -> 
             }
             button {
                 class: "btn-run",
+                "data-control": SAVE_BRIEF,
                 disabled: saving(),
                 onclick: move |_| {
                     let pid = pid.clone();
                     let b = brief();
                     saving.set(true);
-                    spawn(async move {
-                        let ok = set_product_brief(&app_folder(), &pid, &b).await;
-                        saving.set(false);
-                        let mut refresh = refresh;
-                        if ok {
-                            field.stored(b);
-                            refresh += 1;
+                    let (folder, to, sent) = (app_folder(), pid.clone(), b.clone());
+                    save_form(
+                        &pid,
+                        async move { set_product_brief(&folder, &to, &sent).await },
+                        move |ok| if *ok {
+                            field.stored(b.clone());
+                            read_again(refresh);
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product brief saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the brief.");
-                        }
-                    });
+                        },
+                        move |_| saving.set(false),
+                    );
                 },
                 if saving() { "Saving\u{2026}" } else { "Save brief" }
             }
@@ -128,18 +135,19 @@ pub(super) fn OperatingPrinciplesEditor(project: ProjectView, refresh: Signal<u3
                     let pid = pid.clone();
                     let list = principles();
                     saving.set(true);
-                    spawn(async move {
-                        let ok = set_operating_principles(&app_folder(), &pid, &list).await;
-                        saving.set(false);
-                        let mut refresh = refresh;
-                        if ok {
-                            field.stored(list);
-                            refresh += 1;
+                    let (folder, to, sent) = (app_folder(), pid.clone(), list.clone());
+                    save_form(
+                        &pid,
+                        async move { set_operating_principles(&folder, &to, &sent).await },
+                        move |ok| if *ok {
+                            field.stored(list.clone());
+                            read_again(refresh);
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Operating principles saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the principles.");
-                        }
-                    });
+                        },
+                        move |_| saving.set(false),
+                    );
                 },
                 if saving() { "Saving\u{2026}" } else { "Save principles" }
             }
@@ -321,18 +329,19 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
                     let pid = pid.clone();
                     let s = schema();
                     saving.set(true);
-                    spawn(async move {
-                        let ok = set_hierarchy_schema(&app_folder(), &pid, &s).await;
-                        saving.set(false);
-                        let mut refresh = refresh;
-                        if ok {
-                            field.stored(s);
-                            refresh += 1;
+                    let (folder, to, sent) = (app_folder(), pid.clone(), s.clone());
+                    save_form(
+                        &pid,
+                        async move { set_hierarchy_schema(&folder, &to, &sent).await },
+                        move |ok| if *ok {
+                            field.stored(s.clone());
+                            read_again(refresh);
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Hierarchy saved.");
                         } else {
                             crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the hierarchy.");
-                        }
-                    });
+                        },
+                        move |_| saving.set(false),
+                    );
                 },
                 if saving() { "Saving\u{2026}" } else { "Save hierarchy" }
             }
@@ -348,7 +357,8 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
 pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Element {
     let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut new_text = use_field(&project.id, "new-learning", String::new).text;
+    let new_field = use_field(&project.id, "new-learning", String::new);
+    let mut new_text = new_field.text;
     let mut new_kind = use_field(&project.id, "new-learning-kind", || "decision".to_string()).text;
     let busy = use_signal(|| false);
     // View/edit modal: Some(entry-id) while open, with the working draft text + kind.
@@ -470,19 +480,19 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                         if t.trim().is_empty() { return; }
                         let mut busy = busy;
                         busy.set(true);
-                        spawn(async move {
-                            let ok = add_memory_entry(&app_folder(), &id, &k, &t).await;
-                            busy.set(false);
-                            let mut refresh = refresh;
-                            let mut new_text = new_text;
-                            if ok {
-                                new_text.set(String::new());
-                                refresh += 1;
+                        let (folder, to, sent) = (app_folder(), id.clone(), t.clone());
+                        save_form(
+                            &id,
+                            async move { add_memory_entry(&folder, &to, &k, &sent).await },
+                            move |ok| if *ok {
+                                new_field.stored_as(&t, String::new());
+                                read_again(refresh);
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Added to project memory.");
                             } else {
                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not add the entry.");
-                            }
-                        });
+                            },
+                            move |_| busy.set(false),
+                        );
                     },
                     "Add"
                 }
@@ -525,15 +535,23 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                                     let eid = eid.clone();
                                     let t = edit_text();
                                     let k = edit_kind();
-                                    spawn(async move {
-                                        let ok = save_memory_edit(&app_folder(), &id, &eid, &k, &t).await;
-                                        let mut refresh = refresh;
-                                        let mut edit_id = edit_id;
-                                        if ok {
-                                            edit_id.set(None);
-                                            refresh += 1;
-                                        }
-                                    });
+                                    let (folder, to, of) = (app_folder(), id.clone(), eid.clone());
+                                    save_form(
+                                        &id,
+                                        async move { save_memory_edit(&folder, &to, &of, &k, &t).await },
+                                        move |ok| {
+                                            let mut edit_id = edit_id;
+                                            if !ok {
+                                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the entry.");
+                                                return;
+                                            }
+                                            if edit_id.peek().as_ref() == Some(&eid) {
+                                                edit_id.set(None);
+                                            }
+                                            read_again(refresh);
+                                        },
+                                        |_| {},
+                                    );
                                 },
                                 "Save"
                             }
