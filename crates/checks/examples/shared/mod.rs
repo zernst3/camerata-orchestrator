@@ -5,7 +5,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use camerata_checks::app_database::{describes_a_database, makes_a_table, text_of};
+use camerata_checks::app_database::{
+    asks_for_nothing, describes_a_database, makes_a_table, text_of,
+};
 use camerata_checks::ends_files::may_name_something;
 
 #[derive(Default)]
@@ -129,8 +131,11 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
     if inspection {
         let is_wanted = describes_a_database(&path);
         if entry.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
-            let text = fs::read(entry.path()).ok().and_then(text_of);
-            let text = text.filter(|text| is_wanted || makes_a_table(&path, text));
+            let bytes = fs::read(entry.path()).unwrap_or_default();
+            let text = match !is_wanted && asks_for_nothing(&path, &bytes) {
+                true => Some(String::new()),
+                false => text_of(bytes).filter(|text| is_wanted || makes_a_table(&path, text)),
+            };
             folder
                 .read_here
                 .extend(text.map(|text| (path.clone(), text)));

@@ -126,6 +126,7 @@ fn hiding(path: &str, line: usize, names: Vec<String>) -> Schema {
     Schema {
         database: path.to_string(),
         not_read: vec![NotRead {
+            more: 0,
             place: at(path, line),
             reason: "a Drizzle schema is not read".to_string(),
             hides: Hides::Names(names),

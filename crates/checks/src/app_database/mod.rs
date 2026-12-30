@@ -29,10 +29,14 @@ mod supabase_js;
 mod tag_types;
 
 pub use left_out::{
-    describes_a_database, left_out, makes_a_table, not_read_at_all, text_of, without_queries_of,
+    asks_for_nothing, describes_a_database, left_out, makes_a_table, not_read_at_all, text_of,
+    without_queries_of,
 };
 
-use camerata_api_types::app_database::RepoDatabase;
+use camerata_api_types::app_database::{NotRead, RepoDatabase};
+
+/// How the reason begins when the file is not there that a client comes from.
+const NO_FILE: &str = "its client comes from a file that the repo does not hold: ";
 
 /// The file that names the packages of a repository beside its `package.json`. Imports from one
 /// package into another are found only with it.
@@ -64,7 +68,23 @@ pub fn read(files: &[(String, String)], readers: &[Box<dyn Reader>]) -> RepoData
     for reader in readers {
         found.add(reader.read(files));
     }
+    found.queries_not_read = one_cause_once(std::mem::take(&mut found.queries_not_read));
     found.named_in_sql = behind::named_in_sql(files, &found);
+    found
+}
+
+/// Many queries whose client comes from one file that is not there are one question, with their
+/// number.
+fn one_cause_once(all: Vec<NotRead>) -> Vec<NotRead> {
+    let mut found: Vec<NotRead> = Vec::with_capacity(all.len());
+    for one in all {
+        let is_one = one.reason.starts_with(NO_FILE);
+        let known = found.iter_mut().find(|n| is_one && n.reason == one.reason);
+        match known {
+            Some(known) => known.more += 1 + one.more,
+            None => found.push(one),
+        }
+    }
     found
 }
 

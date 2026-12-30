@@ -72,14 +72,16 @@ pub(super) fn count(folder: &Folder) -> Counts {
         counts.open(&one.reason);
         let name = one.name.as_deref().unwrap_or("the query");
         let (path, line) = (&one.place.path, one.place.line);
-        let note = format!("can't tell, {name} in {path}:{line}: {}", one.reason);
+        let more = and_more(one.more);
+        let note = format!("can't tell, {name} in {path}:{line}{more}: {}", one.reason);
         counts.notes.push(note);
     }
     for one in &not_read {
         counts.open(&one.reason);
         let (path, line) = (&one.place.path, one.place.line);
         let note = format!(
-            "can't tell, a place not read in {path}:{line}: {}",
+            "can't tell, a place not read in {path}:{line}{}: {}",
+            and_more(one.more),
             one.reason
         );
         counts.notes.push(note);
@@ -99,6 +101,13 @@ pub(super) fn count(folder: &Folder) -> Counts {
         counts.notes.push(note);
     }
     counts
+}
+
+fn and_more(more: usize) -> String {
+    match more {
+        0 => String::new(),
+        n => format!(" (and {n} more)"),
+    }
 }
 
 fn full(of: &Name, name: Option<&str>) -> String {

@@ -1,7 +1,8 @@
 //! Which database the client of a query asks. A repository may hold SQL for a second one: another
 //! address in the settings, or a package for another kind of database than the files are for.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 
 use super::is_like_a_client;
 use super::origin::{self, Goes, Trace};
@@ -9,7 +10,7 @@ use crate::app_database::settings::{
     self, addresses, is_a_setting, is_an_address, is_beside_the_app, words_of, About,
 };
 use crate::app_database::sql_files::dialect::{shown, Dialect};
-use crate::client_server::syntax::{At, Program};
+use crate::client_server::syntax::{At, FileId, Program};
 use crate::model_calls::skipped;
 
 #[derive(Default)]
@@ -23,6 +24,8 @@ pub(super) struct Clients {
     has_a_client: bool,
     /// Whether some file loads a package for another kind of store.
     has_another_store: bool,
+    /// What the packages that a file loads say.
+    by_imports: RefCell<HashMap<FileId, Trace>>,
 }
 
 impl Clients {
@@ -61,7 +64,12 @@ impl Clients {
 
     /// Where the call or the tagged text with this callee goes.
     pub(super) fn goes(&self, program: &Program<'_>, callee: At) -> Goes {
-        let trace = origin::trace(program, callee);
+        let trace = origin::trace(program, callee, |module| {
+            let mut known = self.by_imports.borrow_mut();
+            *known
+                .entry(callee.file)
+                .or_insert_with(|| origin::by_imports(module))
+        });
         let is_like_one = program
             .module(callee.file)
             .is_some_and(|module| is_like_a_client(module, callee.node));

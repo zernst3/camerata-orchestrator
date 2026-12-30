@@ -1,8 +1,8 @@
 //! The calls of a function: where a query goes that a function gives back.
 
-use crate::client_server::syntax::module::{Export, Module};
+use crate::client_server::syntax::module::{Export, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At, FileId, Program};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 
 /// The calls of one function.
 #[derive(Debug, Default)]
@@ -67,6 +67,30 @@ impl Callers {
         }
         found
     }
+}
+
+/// Each expression that the calls of the function give for the parameter.
+pub(super) fn given<'s>(program: &Program<'s>, file: FileId, param: &Param<'s>) -> Vec<At> {
+    let function = At {
+        file,
+        node: param.function,
+    };
+    let calls = Callers::by_name(program, function).known.into_iter();
+    let of = |call: At| {
+        let module = program.module(call.file)?;
+        let node = *module.arguments(call.node).get(param.index)?;
+        let at = At { node, ..call };
+        let mut keys = param.path.iter().peekable();
+        if keys.peek().is_none() {
+            return Some(at);
+        }
+        // `{ getClient }` names a value, and that is what counts.
+        match keys.fold(program.value(at), |v, key| program.member_of(v, key)) {
+            Value::Code(at) => Some(at),
+            _ => None,
+        }
+    };
+    calls.filter_map(of).collect()
 }
 
 /// Whether something may run the function as a member of an object: it is one, or the object gets it

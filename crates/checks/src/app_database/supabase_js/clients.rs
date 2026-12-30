@@ -11,7 +11,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use super::client::{is_supabase, Client};
-use crate::client_server::syntax::module::{Binding, Export, Origin};
+use crate::client_server::syntax::module::{is_class, Binding, Export, Origin};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 
@@ -39,7 +39,12 @@ pub(super) struct Names<'s> {
     pub(super) given: HashMap<&'s str, Vec<Given>>,
     /// What the file says a type is, the first one of a name.
     pub(super) types: HashMap<&'s str, NodeId>,
+    /// `({ supabase } = data)`: the value that each such name comes from, the first one.
+    pub(super) taken: HashMap<&'s str, NodeId>,
 }
+
+/// The fields of one class with a type or a value, by their name.
+type Fields<'s> = HashMap<&'s str, Vec<NodeId>>;
 
 /// A program with the clients that were found in it.
 pub(super) struct Clients<'p, 's> {
@@ -49,6 +54,9 @@ pub(super) struct Clients<'p, 's> {
     /// What the callers of a function give one of its parameters. `None` as long as it is looked for,
     /// so that a function that calls itself ends.
     given: RefCell<HashMap<ParamOf<'s>, Option<Client>>>,
+    /// What a function of this name gives back everywhere in the code.
+    named: RefCell<HashMap<&'s str, Option<Client>>>,
+    fields: RefCell<HashMap<At, Rc<Fields<'s>>>>,
     looks: Cell<usize>,
     names_a_schema: OnceCell<bool>,
 }
@@ -68,6 +76,8 @@ impl<'p, 's> Clients<'p, 's> {
             names: RefCell::default(),
             known: RefCell::default(),
             given: RefCell::default(),
+            named: RefCell::default(),
+            fields: RefCell::default(),
             looks: Cell::new(0),
             names_a_schema: OnceCell::new(),
         }
@@ -103,7 +113,6 @@ impl<'p, 's> Clients<'p, 's> {
         })
     }
 
-    /// The answer, looked up only when nobody asked before.
     /// The same for a parameter, however many steps led to it.
     pub(super) fn once_given(
         &self,
@@ -119,6 +128,21 @@ impl<'p, 's> Clients<'p, 's> {
         found
     }
 
+    pub(super) fn once_named(
+        &self,
+        key: &'s str,
+        look: impl FnOnce() -> Option<Client>,
+    ) -> Option<Client> {
+        if let Some(known) = self.named.borrow().get(key) {
+            return known.clone();
+        }
+        self.named.borrow_mut().insert(key, None);
+        let found = look();
+        self.named.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    /// The answer, looked up only when nobody asked before.
     pub(super) fn once(
         &self,
         asked: Asked<'s>,
@@ -137,6 +161,29 @@ impl<'p, 's> Clients<'p, 's> {
     #[cfg(test)]
     pub(super) fn looks(&self) -> usize {
         self.looks.get()
+    }
+
+    /// The fields of a class: those that it declares, and those that the parameters of its constructor
+    /// make.
+    pub(super) fn fields(&self, class: At) -> Option<Rc<Fields<'s>>> {
+        if let Some(known) = self.fields.borrow().get(&class) {
+            return Some(known.clone());
+        }
+        let tree = &self.program.module(class.file)?.tree;
+        let mut found: Fields<'s> = HashMap::new();
+        for node in tree.subtree_without(class.node, is_class) {
+            let name = match tree.kind(node) {
+                "public_field_definition" | "field_definition" => tree.child(node, "name"),
+                "required_parameter" => tree.child(node, "pattern"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                found.entry(tree.text(name)).or_default().push(node);
+            }
+        }
+        let found = Rc::new(found);
+        self.fields.borrow_mut().insert(class, found.clone());
+        Some(found)
     }
 
     /// The names of a file, read from its tree once.
@@ -205,6 +252,15 @@ impl<'p, 's> Clients<'p, 's> {
                     false => Some(target),
                 }
             });
+            if let Some(pattern) = target.filter(|n| tree.is(*n, "object_pattern")) {
+                let is_later = tree.is(node, "assignment_expression");
+                if let Some(value) = tree.child(node, value).filter(|_| is_later) {
+                    for one in tree.children(pattern) {
+                        names.taken.entry(tree.text(one)).or_insert(value);
+                    }
+                }
+                continue;
+            }
             let Some(name) = target.filter(|n| tree.is(*n, "identifier")) else {
                 continue;
             };

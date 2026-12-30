@@ -148,3 +148,35 @@ fn rows_that_a_piece_of_a_text_names_are_no_table() {
         "{found:?}"
     );
 }
+
+#[test]
+fn two_pieces_that_hang_on_one_condition_go_in_together() {
+    let code = format!(
+        "{PRISMA}const join = shop ? Prisma.sql`join lines l on l.order_id = o.id` : Prisma.empty;
+         const by = shop ? Prisma.sql`and l.shop = ${{shop}}` : Prisma.empty;
+         await db.$queryRaw`select o.id from orders o ${{join}} where o.total > 1 ${{by}}`;"
+    );
+    let found = read_all(&[("src/a.ts", &code)]);
+    let open: Vec<&String> = found.queries.iter().flat_map(|q| &q.open).collect();
+    assert!(open.is_empty(), "{open:?}");
+    let all = asked(&[("src/a.ts", &code)]);
+    assert!(
+        all.iter()
+            .any(|one| one.starts_with("lines: order_id shop")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_value_in_two_brackets_is_no_name_in_a_piece_either() {
+    let code = format!(
+        "{PRISMA}const sql = `select no from lines ${{open ? 'where lines.state = {{{{state}}}}' : ''}}`;
+         await db.$queryRawUnsafe(sql);"
+    );
+    for one in asked(&[("src/a.ts", &code)]) {
+        assert!(
+            one == "lines: no state | " || one == "lines: no | ",
+            "{one}"
+        );
+    }
+}

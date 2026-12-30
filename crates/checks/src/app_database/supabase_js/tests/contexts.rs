@@ -111,3 +111,23 @@ fn a_client_through_a_factory_a_base_class_or_a_request_is_read() {
     let found = read(&[("supabase/functions/a/index.ts", &format!("{code}{ASK}"))]);
     assert_eq!(found.queries.len(), 1);
 }
+
+#[test]
+fn a_function_that_every_caller_names_the_same_gives_the_client() {
+    let of = |more: &str| {
+        let code = format!(
+            "const factory = (url) => (token) => createClient(url, token);
+             const createUserClient = factory(url); start({{ createUserClient }}); {more}
+             export function tool(deps: {{ createUserClient: (token: string) => any }}) {{
+               const db = deps.createUserClient('a'); return db ASK }}"
+        );
+        queries(&code)
+    };
+    assert_eq!(of(""), 1);
+    assert_eq!(of("start({ createUserClient: () => new Map() });"), 0);
+    let typed = "type Own = { createUserClient: (token: string) => SupabaseClient };";
+    let other = "start({ createUserClient: () => stand() });";
+    assert_eq!(of(&format!("{typed} {other}")), 1);
+    let list = "type Other = { createUserClient: () => string[] };";
+    assert_eq!(of(&format!("{list} {typed} {other}")), 0);
+}

@@ -1,12 +1,12 @@
 //! Clients that come from around a function: a parameter whose type stands where the function is
 //! handed over, and what a context of React or a store holds.
 
-use super::callers::Callers;
+use super::callers::given;
 use super::client::{given_back, of_type, trace, Client};
 use super::clients::Clients;
 use super::typed;
 use crate::client_server::syntax::module::{is_function, Binding, Origin, Param};
-use crate::client_server::syntax::{plain_key, At, FileId, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 
 /// Types and names that are followed to find one function type.
 const MAX_TYPES: usize = 6;
@@ -128,30 +128,27 @@ pub(super) fn called<'s>(
     left: usize,
 ) -> Option<Client> {
     let left = left.checked_sub(1)?;
-    let by_type = typed::type_of_param(program, file, param).and_then(|(mut at, _)| {
+    let back = typed::type_of_param(program, file, param).and_then(|(mut at, _)| {
         for _ in 0..MAX_TYPES {
             let tree = &program.module(at.file)?.tree;
             let here = |node| At { node, ..at };
             at = match tree.kind(at.node) {
                 "type_annotation" | "parenthesized_type" => here(tree.children(at.node).next()?),
                 "type_identifier" => declared(program, at)?,
-                "function_type" => {
-                    return of_type(
-                        program,
-                        here(tree.child(at.node, "return_type")?),
-                        &[],
-                        left,
-                    )
-                }
+                "function_type" => return Some(here(tree.child(at.node, "return_type")?)),
                 _ => return None,
             };
         }
         None
     });
+    let by_type = back.and_then(|back| match says_nothing(program.text(back)) {
+        true => by_key(program, param, left),
+        false => of_type(program, back, &[], left),
+    });
     by_type.or_else(|| {
         let mut given = given(program, file, param).into_iter();
         given.find_map(|at| {
-            let mut value = program.value(at);
+            let mut value = program.value(either(program, at));
             // `const makeClient = clientFactory(settings)`
             if let Value::Code(call) = &value {
                 if program.kind(*call) == "call_expression" {
@@ -170,28 +167,105 @@ pub(super) fn called<'s>(
     })
 }
 
-/// Each expression that the calls of the function give for the parameter.
-fn given<'s>(program: &Clients<'_, 's>, file: FileId, param: &Param<'s>) -> Vec<At> {
-    let function = At {
-        file,
-        node: param.function,
-    };
-    let calls = Callers::by_name(program, function).known.into_iter();
-    let of = |call: At| {
-        let module = program.module(call.file)?;
-        let node = *module.arguments(call.node).get(param.index)?;
-        let at = At { node, ..call };
-        let mut keys = param.path.iter().peekable();
-        if keys.peek().is_none() {
-            return Some(at);
+/// What the code gives everywhere under the name of a function that a parameter has,
+/// `{ createUserClient: clientFactory(settings) }`: it counts when all that is shown is one client.
+fn by_key<'s>(program: &Clients<'_, 's>, param: &Param<'s>, left: usize) -> Option<Client> {
+    let key = *param.path.last()?;
+    let left = left.checked_sub(1)?;
+    program.once_named(key, || {
+        by_signature(program, key, left).or_else(|| by_value(program, key, left))
+    })
+}
+
+/// `createUserClient: (token: string) => SupabaseClient` in a type. The others may leave open what
+/// it gives back, and may not say anything else.
+fn by_signature<'s>(program: &Clients<'_, 's>, key: &'s str, left: usize) -> Option<Client> {
+    let mut found: Option<Client> = None;
+    for (file, module) in program.files() {
+        let tree = &module.tree;
+        let text = tree.text(tree.root());
+        if !text.contains("Client") || !text.contains(key) {
+            continue;
         }
-        // `{ getClient }` names a value, and that is what counts.
-        match keys.fold(program.value(at), |v, key| program.member_of(v, key)) {
-            Value::Code(at) => Some(at),
-            _ => None,
+        for node in tree.subtree(tree.root()) {
+            let is_it = tree.is(node, "property_signature")
+                && tree
+                    .child(node, "name")
+                    .is_some_and(|name| plain_key(tree.text(name)) == key);
+            if !is_it {
+                continue;
+            }
+            let typed = tree
+                .child(node, "type")
+                .and_then(|t| tree.children(t).next());
+            let typed = typed.filter(|t| tree.is(*t, "function_type"));
+            let Some(back) = typed.and_then(|t| tree.child(t, "return_type")) else {
+                continue;
+            };
+            if says_nothing(tree.text(back)) {
+                continue;
+            }
+            let one = of_type(program, At { file, node: back }, &[], left)?;
+            if found.as_ref().is_some_and(|known| *known != one) {
+                return None;
+            }
+            found = Some(one);
         }
+    }
+    found
+}
+
+fn by_value<'s>(program: &Clients<'_, 's>, key: &'s str, left: usize) -> Option<Client> {
+    let mut found: Option<Client> = None;
+    for file in program.files_with(key) {
+        let Some(module) = program.module(*file) else {
+            continue;
+        };
+        for node in module.given_as(key) {
+            let node = module.tree.child(*node, "value").unwrap_or(*node);
+            let mut value = program.value(At { file: *file, node });
+            if let Value::Code(call) = &value {
+                if program.kind(*call) == "call_expression" {
+                    let made = program.callee(*call).map(|made| program.returns(made));
+                    let Some(first) = made.and_then(|made| made.first().copied()) else {
+                        continue;
+                    };
+                    value = program.value(first);
+                }
+            }
+            let Value::Code(made) = value else {
+                continue;
+            };
+            if !is_function(program.kind(made)) {
+                continue;
+            }
+            // Another function of this name gives something else.
+            let one = given_back(program, made, left)?;
+            if found.as_ref().is_some_and(|known| *known != one) {
+                return None;
+            }
+            found = Some(one);
+        }
+    }
+    found
+}
+
+/// The first side of `options.getClient ?? standIn`.
+fn either(program: &Program<'_>, at: At) -> At {
+    let at = match program.value(at) {
+        Value::Code(value) => value,
+        _ => at,
     };
-    calls.filter_map(of).collect()
+    let Some(module) = program.module(at.file) else {
+        return at;
+    };
+    let node = module.bare(at.node);
+    let side = match module.tree.kind(node) {
+        "binary_expression" => module.tree.child(node, "left"),
+        "ternary_expression" => module.tree.child(node, "consequence"),
+        _ => None,
+    };
+    side.map_or(at, |node| At { node, ..at })
 }
 
 /// What the code puts under a name for a later handler: `c.set("supabase", client)`.

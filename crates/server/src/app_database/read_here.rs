@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
-use camerata_checks::app_database::{describes_a_database, makes_a_table, text_of};
+use camerata_checks::app_database::{
+    asks_for_nothing, describes_a_database, makes_a_table, text_of,
+};
 
 use crate::onboard::files::is_regular_file_inside;
 
@@ -32,7 +34,15 @@ pub(crate) fn read(root: &Path, paths: &[&Vec<String>]) -> Vec<(String, String)>
         if size > MAX_BYTES.min(left) {
             continue;
         }
-        if let Some(text) = std::fs::read(&full).ok().and_then(text_of) {
+        let Ok(bytes) = std::fs::read(&full) else {
+            continue;
+        };
+        if !is_wanted && asks_for_nothing(path, &bytes) {
+            // It counts as read: there is nothing in it for this check.
+            found.push((path.clone(), String::new()));
+            continue;
+        }
+        if let Some(text) = text_of(bytes) {
             if !is_wanted && !makes_a_table(path, &text) {
                 continue;
             }

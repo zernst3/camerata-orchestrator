@@ -9,12 +9,12 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::app_database::Does;
 
-use super::callers::Callers;
+use super::callers::{given, Callers};
 use super::query;
 use crate::client_server::limits::MAX_USES;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, Program};
+use crate::client_server::syntax::{At, Program, Value};
 
 /// One call on a query, with its arguments.
 #[derive(Debug, Clone)]
@@ -26,6 +26,16 @@ pub(super) struct Link<'s> {
     /// Set when a condition in a helper that serves several queries decides whether it runs, with
     /// the words that say so.
     pub(super) under: Option<String>,
+    /// The functions of the app that the query came through, each with the call that brought it.
+    pub(super) through: Vec<(At, At)>,
+}
+
+/// What an argument of a call on the query is.
+pub(super) enum Argument {
+    /// It stands here.
+    At(At),
+    /// The call that the query came through leaves it out.
+    LeftOut,
 }
 
 impl Chain<'_> {
@@ -53,6 +63,73 @@ impl Chain<'_> {
 }
 
 impl Link<'_> {
+    /// The argument at `at`: a parameter of a helper is what the call gives that the query came
+    /// through.
+    pub(super) fn argument(&self, program: &Program<'_>, at: At) -> Argument {
+        // `const by = options.by ?? "id"`
+        let whole = match program.value(at) {
+            Value::Code(value) => value,
+            _ => at,
+        };
+        if let Some(module) = program.module(whole.file) {
+            let tree = &module.tree;
+            let node = module.bare(whole.node);
+            let operator = tree.child(node, "operator").map(|o| tree.text(o));
+            if tree.is(node, "binary_expression") && matches!(operator, Some("??" | "||")) {
+                let side = |name| {
+                    Some(At {
+                        node: tree.child(node, name)?,
+                        ..whole
+                    })
+                };
+                let left = side("left").map(|left| self.argument(program, left));
+                return match (left, side("right")) {
+                    (Some(Argument::LeftOut), Some(right)) => Argument::At(right),
+                    // A text that the call gives stands before the other one.
+                    (Some(Argument::At(given)), Some(_)) if program.kind(given) == "string" => {
+                        Argument::At(given)
+                    }
+                    _ => Argument::At(at),
+                };
+            }
+        }
+        let mut at = at;
+        for _ in 0..=self.through.len() {
+            let Value::Param(file, param) = program.value(at) else {
+                break;
+            };
+            let function = At {
+                file,
+                node: param.function,
+            };
+            let Some((_, call)) = self.through.iter().find(|(own, _)| *own == function) else {
+                break;
+            };
+            let default = param.default.map(|node| At { file, node });
+            let given = program.module(call.file).and_then(|module| {
+                let node = *module.arguments(call.node).get(param.index)?;
+                Some(At { node, ..*call })
+            });
+            let given = match (given, param.path.as_slice()) {
+                (Some(whole), [_, ..]) => {
+                    let keys = param.path.iter();
+                    match keys.fold(program.value(whole), |v, key| program.member_of(v, key)) {
+                        Value::Code(inside) => Some(inside),
+                        Value::Absent => None,
+                        _ => break,
+                    }
+                }
+                (given, _) => given,
+            };
+            match given.or(default) {
+                Some(next) if next != at => at = next,
+                Some(_) => break,
+                None => return Argument::LeftOut,
+            }
+        }
+        Argument::At(at)
+    }
+
     /// Whether it may name a column: every call but the ones that count or wait.
     pub(super) fn may_name_a_column(&self) -> bool {
         self.names_columns() || matches!(self.method, "insert" | "update" | "upsert")
@@ -242,6 +319,10 @@ impl<'s> Follow<'_, 's> {
                     let Some(method) = tree.child(parent, "property").filter(|_| is_called) else {
                         return;
                     };
+                    // From here on it is an answer, and no query any more.
+                    if matches!(tree.text(method), "then" | "catch" | "finally") {
+                        return;
+                    }
                     let arguments = module.arguments(call).into_iter();
                     let mut link = Link {
                         method: tree.text(method),
@@ -253,6 +334,7 @@ impl<'s> Follow<'_, 's> {
                             .collect(),
                         is_later: !is_start,
                         under: None,
+                        through: self.through(helper),
                     };
                     // A helper may do it for the queries of other tables only.
                     let depends = helper.is_some_and(|one| {
@@ -395,12 +477,75 @@ impl<'s> Follow<'_, 's> {
                 return self.go_on(inside, places.into_iter().map(there));
             }
         }
+        if let Some(inside) = self.given_functions(module, call, index) {
+            for (function, places) in inside {
+                let inside = self.helper(function, call, helper);
+                self.go_on(inside, places);
+            }
+            return;
+        }
         let function = module.tree.child(call.node, "function");
         let written = function.map_or("a constructor", |f| module.tree.text(f));
         let first = written.lines().next().unwrap_or_default();
         self.found.open.insert(format!(
             "it is handed to `{first}`, and what that adds to it is not followed"
         ));
+    }
+
+    fn through(&self, helper: Option<usize>) -> Vec<(At, At)> {
+        let mut found = Vec::new();
+        let mut next = helper;
+        while let Some(one) = next.map(|one| &self.helpers[one]) {
+            found.push((one.function, one.call));
+            next = one.outer;
+        }
+        let around = self.found.start.zip(self.only).and_then(|(start, call)| {
+            let node = self.program.module(start.file)?.function_of(start.node)?;
+            Some((At { node, ..start }, call))
+        });
+        found.extend(around);
+        found
+    }
+
+    /// The functions that callers put into a parameter, which then gets the query, `scope(query)`,
+    /// each with the places where it uses the query. `None` when one of them is not shown.
+    fn given_functions(
+        &self,
+        module: &Module<'s>,
+        call: At,
+        index: usize,
+    ) -> Option<Vec<(At, Vec<At>)>> {
+        let node = module.tree.child(call.node, "function")?;
+        let Value::Param(file, param) = self.program.value(At { node, ..call }) else {
+            return None;
+        };
+        let function = At {
+            file,
+            node: param.function,
+        };
+        let callers = Callers::by_name(self.program, function);
+        let default = param.default.map(|node| At { file, node });
+        let given = given(self.program, file, &param);
+        let all_are_shown = default.is_some() || given.len() == callers.known.len();
+        if !all_are_shown || !callers.not_followed.is_empty() {
+            return None;
+        }
+        let mut known: BTreeSet<At> = given.into_iter().chain(default).collect();
+        let mut found = Vec::new();
+        for function in std::mem::take(&mut known) {
+            let Value::Code(function) = self.program.value(function) else {
+                return None;
+            };
+            let own = self.program.module(function.file)?;
+            // A function that takes nothing adds nothing.
+            let Some(name) = parameter(own, function.node, index) else {
+                return None;
+            };
+            let places = uses(own, name)?.into_iter();
+            let there = places.map(|node| At { node, ..function });
+            found.push((function, there.collect()));
+        }
+        (!found.is_empty()).then_some(found)
     }
 
     fn helper(&mut self, function: At, call: At, outer: Option<usize>) -> Option<usize> {

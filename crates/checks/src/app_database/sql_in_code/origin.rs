@@ -125,7 +125,12 @@ fn dialect_of(specifier: &str) -> Option<Dialect> {
 const MOST_NAMES: usize = 8;
 
 /// The client behind the call or the tagged text with this callee.
-pub(super) fn trace(program: &Program<'_>, callee: At) -> Trace {
+/// `by_imports`: what the packages that a file loads say, remembered for each file.
+pub(super) fn trace(
+    program: &Program<'_>,
+    callee: At,
+    by_imports: impl Fn(&Module<'_>) -> Trace,
+) -> Trace {
     let Some(module) = program.module(callee.file) else {
         return Trace::NOTHING;
     };
@@ -284,7 +289,7 @@ pub(super) fn of_package(specifier: &str) -> Goes {
 }
 
 /// What the packages of a file say when they all say the same.
-fn by_imports(module: &Module<'_>) -> Trace {
+pub(super) fn by_imports(module: &Module<'_>) -> Trace {
     let all = module.imports().into_iter();
     let all = all.map(|(name, _)| Trace::package(name, None));
     let shown: Vec<Trace> = all.filter(|found| !found.is_nothing()).collect();

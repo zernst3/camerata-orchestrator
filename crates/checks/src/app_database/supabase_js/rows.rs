@@ -276,6 +276,11 @@ fn read(program: &Clients<'_, '_>, at: At, found: &mut Names, open: &mut Vec<At>
                     return Some(());
                 }
             }
+            if let Some(given) = given_whole(module, node) {
+                found.varies |= given.len() > 1;
+                open.extend(given.into_iter().map(here));
+                return Some(());
+            }
             // Before its value: that one says nothing of what a list got later.
             match made::taken_out(program, here(node)) {
                 Some(made) => {
@@ -324,6 +329,25 @@ fn behind(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) 
     }
 }
 
+/// The names that stand in the object at `at` itself, under no condition.
+pub(super) fn written(program: &Program<'_>, at: At) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let at = match program.value(at) {
+        Value::Code(value) => value,
+        _ => at,
+    };
+    let Some(module) = program.module(at.file) else {
+        return names;
+    };
+    let node = module.bare(at.node);
+    if module.tree.is(node, "object") {
+        for member in module.tree.children(node) {
+            let _ = own_name(module, member, &mut names, |_| {});
+        }
+    }
+    names
+}
+
 /// Whether the function runs on each item of a list.
 fn is_each(program: &Program<'_>, file: FileId, function: NodeId) -> bool {
     let Some(module) = program.module(file) else {
@@ -369,6 +393,33 @@ fn own_name(
     };
     names.insert(name.to_string());
     Some(())
+}
+
+/// Each value of a name that the code gives a new one after its declaration:
+/// `let row = {}; if (isNew) row = { id };`.
+fn given_whole(module: &Module<'_>, name: NodeId) -> Option<Vec<NodeId>> {
+    let tree = &module.tree;
+    let key = module.key_of(tree.text(name), name)?;
+    if !matches!(module.binding(key.1, name), Some(Binding::Other)) {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut is_declared = false;
+    for place in module.places_of(key) {
+        let up = tree.parent(*place);
+        match (tree.kind(up), tree.field(*place)) {
+            ("variable_declarator", "name") => {
+                is_declared = true;
+                found.extend(tree.child(up, "value"));
+            }
+            ("assignment_expression", "left") => found.push(tree.child(up, "right")?),
+            ("augmented_assignment_expression", "left") => return None,
+            _ => {}
+        }
+    }
+    // `row = { ...row, note }` has its own names, and those that the others give.
+    let is_itself = |node: &NodeId| tree.text(*node).contains(key.1) && !tree.is(*node, "object");
+    (is_declared && found.len() > 1 && !found.iter().any(is_itself)).then_some(found)
 }
 
 /// The names that the code gives the object behind a name after it was made: `row.note = note`.

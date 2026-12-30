@@ -172,6 +172,7 @@ async fn what_was_left_out_is_named_with_its_place_and_reason() {
         panic!("it was read");
     };
     repo.queries_not_read.push(NotRead {
+        more: 0,
         place: place(60),
         reason: "a listener".to_string(),
         hides: Hides::Nothing,

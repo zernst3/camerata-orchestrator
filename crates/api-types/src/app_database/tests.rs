@@ -73,11 +73,13 @@ fn a_repository_comes_back_as_it_was_saved() {
         }],
         not_read: vec![
             NotRead {
+                more: 0,
                 place: place(),
                 reason: "a block".to_string(),
                 hides: Hides::Names(vec![id()]),
             },
             NotRead {
+                more: 0,
                 place: place(),
                 reason: "a block".to_string(),
                 hides: Hides::Everything,

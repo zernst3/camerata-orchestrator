@@ -89,6 +89,8 @@ pub(in crate::app_database) mod reasons {
         "nothing shows which database this SQL goes to, and no file makes the table";
     pub(super) const ANOTHER_ADDRESS: &str =
         "this SQL may go to another database than the one the files describe";
+    pub(super) const GIVEN_UNDER_A_CONDITION: &str =
+        "the function needs it, and a condition in the code decides whether it is given";
     pub(super) const TWO_WAYS: &str = "more than one key or table fits the name";
 }
 
@@ -188,6 +190,8 @@ fn each_once(mut all: Vec<NotCompared>) -> Vec<NotCompared> {
             Some(name) => name.clone(),
             // A repository without schema files is one open question too.
             None if one.reason == reasons::NO_SCHEMA => String::new(),
+            // So is one function that many queries go through.
+            None if one.reason.starts_with("it is handed to `") => String::new(),
             None => {
                 found.push(one);
                 continue;
@@ -672,7 +676,7 @@ impl<'a> Pass<'a> {
             // One that is given in another spelling is a wrong argument, and that is said once.
             let spelled = |name: &str| look::in_another_spelling(name, names.iter().copied());
             left_out.retain(|name| spelled(name).is_none());
-            if !given.all {
+            if !given.all || !self.sometimes.is_empty() {
                 // The names may belong to calls of more than one overload.
                 let has = |name: &str| {
                     let mut all = overloads.iter().flat_map(|o| &o.function.arguments);
@@ -687,6 +691,13 @@ impl<'a> Pass<'a> {
         let Some((wrong, left_out, closest)) = closest else {
             return;
         };
+        // It has to be given, and only a condition gives it.
+        let needed = closest.function.arguments.iter().filter(|a| !a.optional);
+        let mut needed = needed.filter_map(|a| a.name.as_ref());
+        if let Some(name) = needed.find(|name| self.sometimes.contains(name)) {
+            let name = Some(format!("{function}.{name}"));
+            self.leave_open(name, reasons::GIVEN_UNDER_A_CONDITION);
+        }
         if wrong.is_empty() && left_out.is_empty()
             || overloads.iter().any(|one| one.function.takes_any)
         {

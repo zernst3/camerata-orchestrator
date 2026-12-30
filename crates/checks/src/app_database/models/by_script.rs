@@ -41,6 +41,7 @@ pub(super) fn rules(model: &Model, files: &Files) -> Option<Schema> {
                 .map(|end| format!("{table}_{column}_{end}"));
             let line = names.find_map(|name| text.lines().position(|l| l.contains(&name)));
             not_read.extend(line.map(|line| NotRead {
+                more: 0,
                 place: Place {
                     path: path.clone(),
                     line: line + 1,

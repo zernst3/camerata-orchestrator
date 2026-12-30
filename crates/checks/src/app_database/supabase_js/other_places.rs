@@ -118,6 +118,7 @@ fn calls_of(path: &str) -> Option<&'static [&'static str]> {
 
 fn not_read(path: &str, line: usize, reason: &str) -> NotRead {
     NotRead {
+        more: 0,
         place: Place {
             path: path.to_string(),
             line,
@@ -174,7 +175,7 @@ pub(super) fn by_text(
 }
 
 /// Whether the code of a file may ask a client for something, by its text alone.
-pub(super) fn asks_in_text(text: &str) -> bool {
+pub(in crate::app_database) fn asks_in_text(text: &str) -> bool {
     let asks = |line: &str| [".from", ".rpc"].iter().any(|call| is_called(line, call));
     text.lines().any(asks) || API.iter().any(|a| text.contains(a))
 }
@@ -207,8 +208,31 @@ pub(super) fn has_every_ask(program: &Program<'_>, path: &str, text: &str) -> bo
 }
 
 /// Whether the line holds the call on something that may be a client.
+/// The same in code that a tool made short, where every list is made with `.from(a.b)`: a table is a
+/// text there or one name.
+pub(in crate::app_database) fn asks_in_a_bundle(text: &str) -> bool {
+    let names_one = |call: &str| {
+        text.match_indices(call).any(|(at, _)| {
+            let next = text[at + call.len()..].trim_start();
+            let end = next.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
+            let is_text = next.starts_with(['"', '\'', '`']);
+            let is_name = end.is_some_and(|end| end > 0 && next[end..].starts_with(')'));
+            let from = (0..=at.min(80))
+                .rev()
+                .find(|n| text.is_char_boundary(at - n));
+            let before = &text[at - from.unwrap_or_default()..at + call.len()];
+            (is_text || is_name) && is_called(before, &call[..call.len() - 1])
+        })
+    };
+    names_one(".from(") || names_one(".rpc(") || API.iter().any(|a| text.contains(a))
+}
+
 fn is_called(line: &str, call: &str) -> bool {
     line.match_indices(call).any(|(at, _)| {
+        // `String.fromCharCode(65)`
+        if line[at + call.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+            return false;
+        }
         let before = line[..at].trim_end_matches(['!', '?']);
         let name = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_'));
         !name.take(1).any(|name| NO_CLIENT.contains(&name))

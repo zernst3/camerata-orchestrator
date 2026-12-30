@@ -182,19 +182,19 @@ fn left_out(done: &Comparison, not_read: &[(&str, &NotRead)]) -> Vec<String> {
         format!("{repo} {} line {}{name}", place.path, place.line)
     };
     let mut by_reason: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
+    let and_more = |more: usize| match more {
+        0 => String::new(),
+        1 => " and 1 more place".to_string(),
+        n => format!(" and {n} more places"),
+    };
     for one in &done.not_compared {
-        let mut place = at(&one.repo, &one.place, one.name.clone());
-        match one.more {
-            0 => {}
-            1 => place.push_str(" and 1 more place"),
-            n => place.push_str(&format!(" and {n} more places")),
-        }
+        let place = at(&one.repo, &one.place, one.name.clone()) + &and_more(one.more);
         let same = by_reason.entry(("not compared", &one.reason)).or_default();
         same.push(place);
     }
     for (repo, one) in not_read {
         let same = by_reason.entry(("not read", &one.reason)).or_default();
-        same.push(at(repo, &one.place, None));
+        same.push(at(repo, &one.place, None) + &and_more(one.more));
     }
     let only_in_types = "only the types of the live database have the name";
     for one in &done.in_types_only {

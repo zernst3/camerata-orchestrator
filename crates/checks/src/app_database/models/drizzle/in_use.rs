@@ -47,6 +47,7 @@ pub(super) fn only<'f>(
         found.schemas.push(Schema {
             database: path.clone(),
             not_read: vec![NotRead {
+                more: 0,
                 place: at(path, 1),
                 reason: NAMED_BY_A_MODEL.to_string(),
                 hides: Hides::Names(words(text)),

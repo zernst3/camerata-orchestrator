@@ -7,7 +7,7 @@ use camerata_api_types::app_database::DEFAULT_SCHEMA;
 use super::by_framework;
 use super::clients::{Asked, Clients};
 use super::context;
-use crate::client_server::syntax::module::{is_class, is_function, Binding, Module, Origin, Param};
+use crate::client_server::syntax::module::{is_function, Binding, Module, Origin, Param};
 use crate::client_server::syntax::{plain_key, At, FileId, Outside, Program, Value};
 use crate::client_server::text::{plain, Reader};
 
@@ -418,15 +418,8 @@ fn member<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> 
 fn field(program: &Clients<'_, '_>, class: At, key: &str, left: usize) -> Option<Client> {
     let module = program.module(class.file)?;
     let tree = &module.tree;
-    let nodes = tree.subtree_without(class.node, is_class);
-    let mut typed = nodes.filter(|n| {
-        let name = match tree.kind(*n) {
-            "public_field_definition" | "field_definition" => tree.child(*n, "name"),
-            "required_parameter" => tree.child(*n, "pattern"),
-            _ => None,
-        };
-        name.is_some_and(|name| tree.text(name) == key)
-    });
+    let fields = program.fields(class)?;
+    let mut typed = fields.get(key).into_iter().flatten().copied();
     let own = typed.find_map(|node| {
         let here = |node| At {
             file: class.file,

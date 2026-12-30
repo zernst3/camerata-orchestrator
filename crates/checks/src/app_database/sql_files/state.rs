@@ -91,6 +91,7 @@ impl State {
     pub(super) fn not_read(&mut self, place: Place, reason: &str, hides: Hides) {
         if hides != Hides::Nothing {
             self.not_read.push(NotRead {
+                more: 0,
                 place,
                 reason: reason.to_string(),
                 hides,

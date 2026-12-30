@@ -442,6 +442,13 @@ pub struct NotRead {
     pub place: Place,
     pub reason: String,
     pub hides: Hides,
+    /// How many other places have the same one cause.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// What may exist although no list has it.

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::app_database::{Hides, NotRead, Place, RepoDatabase, Schema};
 
+use super::supabase_js::asks_in_a_bundle;
 use crate::model_calls::skipped;
 use crate::supabase::replay_files::{describes_the_database, is_seed};
 
@@ -19,6 +20,7 @@ pub fn left_out(paths: &[String], why: &str) -> RepoDatabase {
     let are_many = paths.iter().filter(is_code).count() > MOST_NAMED;
     for path in paths.iter().filter(|path| !skipped(path)) {
         let not_read = |hides| NotRead {
+            more: 0,
             place: Place {
                 path: path.clone(),
                 line: 1,
@@ -64,6 +66,41 @@ pub fn makes_a_table(path: &str, text: &str) -> bool {
     is_script(path) && !skipped(path) && text.lines().any(is_it)
 }
 
+/// Whether a file with code that no reader gets, a bundle on one line or one with letters that no
+/// editor writes, holds no sign of a query at all. Then nothing was missed in it.
+pub fn asks_for_nothing(path: &str, bytes: &[u8]) -> bool {
+    // Prose has the word `update` too, so a statement needs both of its words near each other.
+    const PAIRS: &[(&str, &str)] = &[
+        ("select ", " from "),
+        ("update ", " set "),
+        ("select\\n", "from"),
+    ];
+    const SIGNS: &[&str] = &[
+        "insert into ",
+        "delete from ",
+        "supabase",
+        "prisma",
+        "drizzle",
+        "knex",
+        "kysely",
+        "typeorm",
+        "sequelize",
+    ];
+    let text = String::from_utf8_lossy(bytes);
+    let lower = text.to_lowercase();
+    let is_near = |(one, other): &(&str, &str)| {
+        let mut starts = lower.match_indices(one);
+        starts.any(|(at, _)| {
+            let next: String = lower[at + one.len()..].chars().take(300).collect();
+            format!(" {next}").contains(other)
+        })
+    };
+    is_script(path)
+        && !PAIRS.iter().any(is_near)
+        && !asks_in_a_bundle(&text)
+        && !SIGNS.iter().any(|sign| lower.contains(sign))
+}
+
 /// The text of a file, also in the two-byte letters that a shell on Windows writes when it puts the
 /// answer of a tool into a file. `None` when it is no text.
 pub fn text_of(bytes: Vec<u8>) -> Option<String> {
@@ -97,6 +134,7 @@ pub fn without_queries_of<'p>(
     found
         .queries_not_read
         .extend(places.into_iter().map(|place| NotRead {
+            more: 0,
             place,
             reason: "a tool wrote this file, so its queries are not compared".to_string(),
             hides: Hides::Nothing,
@@ -107,6 +145,7 @@ pub fn without_queries_of<'p>(
 /// A repository of which nothing could be read.
 pub fn not_read_at_all(why: &str) -> RepoDatabase {
     let not_read = NotRead {
+        more: 0,
         place: Place {
             path: ".".to_string(),
             line: 1,
@@ -173,6 +212,21 @@ mod tests {
         assert_eq!(text_of(vec![0xff, 0xfe, b'a']), None);
         assert_eq!(text_of(vec![b'a', 0, b'b']), None);
         assert_eq!(text_of(vec![0xc3, 0x28]), None);
+    }
+
+    #[test]
+    fn a_bundle_without_a_sign_of_a_query_asks_for_nothing() {
+        let nothing = |text: &str| asks_for_nothing("site/a.js", text.as_bytes());
+        assert!(nothing(
+            "const icon = 'M0 0'; Array.from(list); text.replace(/[\0]/g, '')"
+        ));
+        assert!(nothing(
+            "for(let e of List.from(this.a)){String.fromCharCode(e)}let t=x.from(this.b)"
+        ));
+        assert!(!nothing("db.from('orders').select('id')"));
+        assert!(!nothing("e.from(t).select()"));
+        assert!(!nothing("run('SELECT id FROM orders')"));
+        assert!(!asks_for_nothing("a.sql", b"a"), "it is no code");
     }
 
     #[test]

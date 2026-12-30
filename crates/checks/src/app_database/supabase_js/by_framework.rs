@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 
 use super::client::{of_type, trace, Client};
 use super::clients::Clients;
-use crate::client_server::syntax::module::{Binding, Module};
+use crate::client_server::syntax::module::Binding;
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, Value};
+use crate::client_server::syntax::{At, FileId, Value};
 
 /// Names and fields that are followed back.
 const MAX_STEPS: usize = 8;
@@ -26,7 +26,7 @@ pub(super) fn types(files: &[(String, String)]) -> BTreeSet<&str> {
 
 pub(super) fn handed(program: &Clients<'_, '_>, at: At, left: usize) -> Option<Client> {
     let left = left.checked_sub(1)?;
-    let path = path(program.module(at.file)?, at.node)?;
+    let path = path(program, at.file, at.node)?;
     let locals = path.iter().position(|key| *key == "locals");
     if let Some((_, [key, rest @ ..])) = locals.map(|at| path.split_at(at + 1)) {
         return by_type(program, key, rest, left);
@@ -38,7 +38,8 @@ pub(super) fn handed(program: &Clients<'_, '_>, at: At, left: usize) -> Option<C
 }
 
 /// The names that lead to the expression, from where the file gets the first one.
-fn path<'s>(module: &Module<'s>, node: NodeId) -> Option<Vec<&'s str>> {
+fn path<'s>(program: &Clients<'_, 's>, file: FileId, node: NodeId) -> Option<Vec<&'s str>> {
+    let module = program.module(file)?;
     let tree = &module.tree;
     let mut path: Vec<&'s str> = Vec::new();
     let mut node = node;
@@ -69,16 +70,18 @@ fn path<'s>(module: &Module<'s>, node: NodeId) -> Option<Vec<&'s str>> {
                         path.splice(0..0, param.path.iter().copied());
                         return Some(path);
                     }
-                    None | Some(Binding::Other) => match taken_later(module, name) {
-                        Some(from) => {
-                            path.insert(0, name);
-                            node = from;
+                    None | Some(Binding::Other) => {
+                        match program.names(file)?.taken.get(name).copied() {
+                            Some(from) => {
+                                path.insert(0, name);
+                                node = from;
+                            }
+                            None => {
+                                path.insert(0, name);
+                                return Some(path);
+                            }
                         }
-                        None => {
-                            path.insert(0, name);
-                            return Some(path);
-                        }
-                    },
+                    }
                     _ => return None,
                 }
             }
@@ -86,20 +89,6 @@ fn path<'s>(module: &Module<'s>, node: NodeId) -> Option<Vec<&'s str>> {
         }
     }
     None
-}
-
-/// `$: ({ supabase } = data);`
-fn taken_later(module: &Module<'_>, name: &str) -> Option<NodeId> {
-    let tree = &module.tree;
-    let mut all = tree.subtree(tree.root());
-    all.find_map(|node| {
-        let left = tree
-            .is(node, "assignment_expression")
-            .then(|| tree.child(node, "left"))??;
-        let is_it = tree.is(left, "object_pattern")
-            && tree.children(left).any(|one| tree.text(one) == name);
-        is_it.then(|| tree.child(node, "right"))?
-    })
 }
 
 /// `declare global { namespace App { interface Locals { supabase: SupabaseClient } } }`

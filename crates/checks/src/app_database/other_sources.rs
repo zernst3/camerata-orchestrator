@@ -36,6 +36,7 @@ impl Reader for OtherSources {
             };
             let Some(what) = what else { continue };
             not_read.push(NotRead {
+                more: 0,
                 place: Place {
                     path: path.clone(),
                     line: 1,

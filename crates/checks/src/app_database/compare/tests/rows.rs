@@ -318,6 +318,7 @@ fn a_part_of_a_schema_that_hides_nothing_changes_nothing() {
     );
     let place = repo.queries[0].place.clone();
     repo.schemas[0].not_read.push(NotRead {
+        more: 0,
         place,
         reason: "a line".to_string(),
         hides: Hides::Nothing,
@@ -492,4 +493,24 @@ fn a_function_that_takes_a_row_is_a_column_of_its_table() {
     assert_eq!((found.differences.len(), found.not_compared.len()), (0, 0));
     let other = compared_with(&[sql], "supabase.from('lines').select('id, total');", &[]);
     assert_eq!((other.differences.len(), other.not_compared.len()), (0, 1));
+}
+
+#[test]
+fn an_argument_that_a_condition_gives_is_compared_and_a_needed_one_stays_open() {
+    let sql = "create function shut(day int, note text default null) returns int language sql as $$ select 1 $$;";
+    let of = |code: &str| {
+        let found = compared_with(&[sql], code, &[]);
+        let open = found.not_compared.iter().map(|n| n.reason.clone());
+        (differences(&found), open.collect::<Vec<_>>())
+    };
+    let fine = of("supabase.rpc('shut', { day: 1, ...(note && { note }) });");
+    assert_eq!(fine, (vec![], vec![]));
+    let wrong = of("supabase.rpc('shut', { day: 1, ...(note && { remark: note }) });");
+    assert_eq!(wrong.0, ["argument shut.remark (never made)"]);
+    let (none, open) = of("supabase.rpc('shut', { ...(day && { day }) });");
+    assert_eq!(none, Vec::<String>::new());
+    assert!(
+        matches!(&open[..], [why] if why.contains("condition")),
+        "{open:?}"
+    );
 }

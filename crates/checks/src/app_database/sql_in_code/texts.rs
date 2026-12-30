@@ -66,7 +66,7 @@ impl<'p, 's> Texts<'p, 's> {
             "string" => {
                 let inside = tree.text(node);
                 let inside = inside.get(1..inside.len().saturating_sub(1))?;
-                Some(vec![unescaped(inside)])
+                Some(vec![without_marks(&unescaped(inside))])
             }
             "number" => Some(vec![tree.text(node).to_string()]),
             "template_string" => self.template(here(node), is_tagged, deep),
@@ -190,7 +190,7 @@ impl<'p, 's> Texts<'p, 's> {
         let tree = &module.tree;
         let whole = tree.text(at.node);
         let (start, _) = tree.span(at.node);
-        let mut out = vec![String::new()];
+        let mut out: Vec<(String, Chosen)> = vec![Default::default()];
         let mut from = 1;
         for put_in in tree.children(at.node) {
             if !tree.is(put_in, "template_substitution") {
@@ -200,16 +200,46 @@ impl<'p, 's> Texts<'p, 's> {
             let before = without_marks(&unescaped(whole.get(from..open - start)?));
             let inside = tree.children(put_in).next();
             let texts = match inside {
-                Some(inside) => self.piece(At { node: inside, ..at }, is_tagged, deep),
-                None => vec![HOLE.to_string()],
+                Some(inside) => self.piece_by_side(At { node: inside, ..at }, is_tagged, deep),
+                None => vec![(HOLE.to_string(), None)],
             };
-            out = joined(&out, &before, &texts);
+            out = put_together(&out, &before, &texts);
             from = close - start;
         }
         let last = whole.get(from..whole.len().saturating_sub(1))?;
         let last = without_marks(&unescaped(last));
-        out.iter_mut().for_each(|text| text.push_str(&last));
-        Some(out)
+        Some(out.into_iter().map(|(text, _)| text + &last).collect())
+    }
+
+    /// What is put into a text, each with the condition that gives it: two pieces that hang on
+    /// the same one go in together, `${isOpen ? join : ""} ... ${isOpen ? filter : ""}`.
+    fn piece_by_side(&self, at: At, is_tagged: bool, deep: usize) -> Vec<(String, Option<Side>)> {
+        let of = match self.program.value(at) {
+            Value::Code(value) => value,
+            _ => at,
+        };
+        let sides = self.program.module(of.file).and_then(|module| {
+            let tree = &module.tree;
+            let node = module.bare(of.node);
+            let part = |name: &str| {
+                tree.child(node, name)
+                    .filter(|_| tree.is(node, "ternary_expression"))
+            };
+            let asked = tree.text(part("condition")?).to_string();
+            let sides = [(part("consequence")?, true), (part("alternative")?, false)];
+            let texts = sides.map(|(node, is)| {
+                let texts = self.piece(At { node, ..of }, is_tagged, deep).into_iter();
+                let side = (asked.clone(), is);
+                texts
+                    .map(|text| (text, Some(side.clone())))
+                    .collect::<Vec<_>>()
+            });
+            Some(texts.concat())
+        });
+        sides.unwrap_or_else(|| {
+            let texts = self.piece(at, is_tagged, deep).into_iter();
+            texts.map(|text| (text, None)).collect()
+        })
     }
 
     fn sum(&self, at: At, is_tagged: bool, deep: usize) -> Option<Vec<String>> {
@@ -382,6 +412,41 @@ impl<'p, 's> Texts<'p, 's> {
 }
 
 /// Each text of `one`, `between` and each of `other`. Too many leave a hole for the last part.
+/// A condition as it is written, and whether it holds.
+type Side = (String, bool);
+/// The conditions that a text stands for.
+type Chosen = Vec<Side>;
+
+/// Each text with each piece that may stand beside it.
+fn put_together(
+    out: &[(String, Chosen)],
+    before: &str,
+    pieces: &[(String, Option<Side>)],
+) -> Vec<(String, Chosen)> {
+    let mut found = Vec::new();
+    for (text, chosen) in out {
+        for (piece, side) in pieces {
+            let is_other = |(asked, is): &Side| {
+                chosen
+                    .iter()
+                    .any(|(own, holds)| own == asked && holds != is)
+            };
+            if side.as_ref().is_some_and(is_other) {
+                continue;
+            }
+            let mut chosen = chosen.clone();
+            chosen.extend(side.clone());
+            found.push((format!("{text}{before}{piece}"), chosen));
+        }
+    }
+    if found.len() > MOST_TEXTS {
+        let add =
+            |(text, chosen): &(String, Chosen)| (format!("{text}{before}{HOLE}"), chosen.clone());
+        return out.iter().map(add).collect();
+    }
+    found
+}
+
 fn joined(one: &[String], between: &str, other: &[String]) -> Vec<String> {
     if one.len() * other.len() > MOST_TEXTS {
         let add = |text: &String| format!("{text}{between}{HOLE}");

@@ -41,9 +41,10 @@ use camerata_api_types::app_database::{
 
 use self::address::{Addresses, Project};
 use self::callers::Callers;
-use self::chain::{chain, Chain, Link};
+use self::chain::{chain, Argument, Chain, Link};
 use self::client::Client;
 use self::clients::Clients;
+pub(super) use self::other_places::asks_in_a_bundle;
 use self::other_places::{asks_in_text, Signs};
 use self::prepared::Prepared;
 use self::query::Reading;
@@ -133,6 +134,7 @@ impl Reader for SupabaseJs {
 
 fn whole_file(path: &str, reason: &str) -> NotRead {
     NotRead {
+        more: 0,
         place: Place {
             path: path.to_string(),
             line: 1,
@@ -243,8 +245,16 @@ impl<'s> Asking<'_, 's> {
         if self.is_storage(object) {
             return;
         }
-        let call = tree.parent(member);
-        let is_called = tree.is(call, "call_expression") && tree.field(member) == "function";
+        // `(supabase.rpc as any)("close", ...)`
+        let mut whole = member;
+        while matches!(
+            tree.kind(tree.parent(whole)),
+            "parenthesized_expression" | "as_expression" | "non_null_expression"
+        ) {
+            whole = tree.parent(whole);
+        }
+        let call = tree.parent(whole);
+        let is_called = tree.is(call, "call_expression") && tree.field(whole) == "function";
         if !is_called {
             if self.client(object).is_some() {
                 found
@@ -259,9 +269,9 @@ impl<'s> Asking<'_, 's> {
         };
         let Some(client) = self.client(object) else {
             if self.is_like_one(method, object, call, *first) {
-                found
-                    .queries_not_read
-                    .push(self.not_read(*first, reasons::CLIENT));
+                let why = self.not_there(object);
+                let why = why.unwrap_or_else(|| reasons::CLIENT.to_string());
+                found.queries_not_read.push(self.not_read(*first, &why));
             }
             return;
         };
@@ -441,9 +451,35 @@ impl<'s> Asking<'_, 's> {
         found
     }
 
+    /// The file that the client comes from, when the repo does not hold it.
+    fn not_there(&self, object: NodeId) -> Option<String> {
+        let mut value = self.program.value(self.here(object));
+        if let Value::Code(made) = value {
+            if self.program.kind(made) == "call_expression" {
+                let function = self
+                    .program
+                    .module(made.file)?
+                    .tree
+                    .child(made.node, "function")?;
+                value = self.program.value(At {
+                    node: function,
+                    ..made
+                });
+            }
+        }
+        let Value::Outside(outside) = value else {
+            return None;
+        };
+        let specifier = outside.specifier;
+        let is_a_file = ["./", "../", "@/", "~/", "$lib/"];
+        let is_a_file = is_a_file.iter().any(|start| specifier.starts_with(start));
+        is_a_file.then(|| format!("{}`{specifier}`", super::NO_FILE))
+    }
+
     fn not_read(&self, at: NodeId, reason: &str) -> NotRead {
         let tree = &self.module.tree;
         NotRead {
+            more: 0,
             place: Place {
                 path: self.program.path(self.file).to_string(),
                 line: tree.line(at) as usize,
@@ -554,10 +590,15 @@ impl<'s> Asking<'_, 's> {
             .filter(is_sure)
             .filter(|l| l.method == "select")
         {
-            let texts = link.arguments.first().map(|at| {
-                let texts = Texts::new(self.program).read(*at);
-                let texts: Vec<Option<String>> = texts.iter().map(|t| plain(t)).collect();
-                texts
+            let first = link.arguments.first();
+            let first = first.and_then(|at| match link.argument(self.program, *at) {
+                Argument::At(at) => Some(at),
+                Argument::LeftOut => None,
+            });
+            let texts = first.map(|at| {
+                let texts = Texts::new(self.program).read(at);
+                let texts = texts.iter().map(|t| column::with_paths(t));
+                texts.collect::<Vec<Option<String>>>()
             });
             let texts = texts.unwrap_or_else(|| vec![Some("*".to_string())]);
             varies |= texts.len() > 1;
@@ -610,7 +651,14 @@ impl<'s> Asking<'_, 's> {
         reading: &mut Reading,
     ) -> bool {
         let mut varies = false;
-        let first = link.arguments.first().copied();
+        let first = match link.arguments.first() {
+            Some(at) => match link.argument(self.program, *at) {
+                Argument::At(at) => Some(at),
+                // `if (by) query.order(by)` in a helper that this query did not give one.
+                Argument::LeftOut => return false,
+            },
+            None => None,
+        };
         // Every column that the argument may name.
         let mut columns = |at: At, of: Option<String>, reading: &mut Reading| {
             let is_own = chain.starts_beside(self.program, at);
@@ -671,7 +719,10 @@ impl<'s> Asking<'_, 's> {
                         return varies;
                     }
                 };
-                let texts = Texts::new(self.program).read(at);
+                let texts = match column::each_joined(self.program, at) {
+                    Some(each) => Texts::new(self.program).read(each),
+                    None => Texts::new(self.program).read(at),
+                };
                 varies |= texts.len() > 1;
                 let names = texts.iter().flat_map(|text| filter::columns(text));
                 names.for_each(|name| reading.filter(name, of.clone()));
@@ -712,6 +763,7 @@ impl<'s> Asking<'_, 's> {
         let given = arguments.filter(|at| !self.module.tree.is(*at, "undefined"));
         let given = given.map(|at| rows::names(self.traced, self.here(at), true));
         let mut open = None;
+        let mut sometimes = Vec::new();
         let arguments = match given {
             None => Fields {
                 names: Vec::new(),
@@ -724,11 +776,19 @@ impl<'s> Asking<'_, 's> {
                     all: false,
                 }
             }
-            Some(row) => Fields {
-                names: row.names.into_iter().collect(),
+            Some(row) => {
                 // An argument that a condition gives may be missing as well as there.
-                all: row.all && !row.varies && !row.by_type,
-            },
+                if row.varies {
+                    let always = arguments.map(|at| rows::written(self.program, self.here(at)));
+                    let always = always.unwrap_or_default();
+                    let names = row.names.iter().filter(|name| !always.contains(*name));
+                    sometimes = names.cloned().collect();
+                }
+                Fields {
+                    names: row.names.into_iter().collect(),
+                    all: row.all && !row.by_type,
+                }
+            }
         };
         let under = chain.links.iter().filter_map(|link| link.under.clone());
         if chain.links.iter().any(Link::names_columns) {
@@ -741,7 +801,7 @@ impl<'s> Asking<'_, 's> {
             },
             all_columns: false,
             conflict: Vec::new(),
-            sometimes: Vec::new(),
+            sometimes,
             under: under.collect(),
             open,
         }

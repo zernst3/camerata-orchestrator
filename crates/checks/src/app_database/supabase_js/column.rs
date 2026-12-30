@@ -9,8 +9,8 @@ use super::clients::Clients;
 use super::listed;
 use super::typed;
 use crate::client_server::syntax::module::Param;
-use crate::client_server::syntax::{At, FileId, Value};
-use crate::client_server::text::{plain, Reader};
+use crate::client_server::syntax::{At, FileId, Program, Value};
+use crate::client_server::text::{plain, Piece, Reader};
 
 /// How often a function that hands its own parameter on is asked for its callers.
 const MAX_DEEP: usize = 3;
@@ -19,7 +19,7 @@ const MAX_DEEP: usize = 3;
 /// `is_own`: whether a parameter there belongs to this query alone.
 pub(super) fn texts(program: &Clients<'_, '_>, at: At, is_own: bool) -> Vec<Option<String>> {
     let shown = Reader::new(program).read(at);
-    let shown: Vec<Option<String>> = shown.iter().map(|t| plain(t)).collect();
+    let shown: Vec<Option<String>> = shown.iter().map(|t| with_paths(t)).collect();
     if shown.iter().all(Option::is_some) && !shown.is_empty() {
         return shown;
     }
@@ -30,6 +30,60 @@ pub(super) fn texts(program: &Clients<'_, '_>, at: At, is_own: bool) -> Vec<Opti
         Some(texts) if !texts.is_empty() => texts.into_iter().map(Some).collect(),
         _ => vec![None],
     }
+}
+
+/// The text, also when the code puts a key into the path of a JSON column: `` `meta->${key}` ``. The
+/// column is told all the same.
+pub(super) fn with_paths(pieces: &[Piece<'_>]) -> Option<String> {
+    let whole = plain(pieces);
+    if whole.is_some() {
+        return whole;
+    }
+    let mut text = String::new();
+    for piece in pieces {
+        match piece {
+            Piece::Text(more) => text.push_str(more),
+            _ => {
+                let last = text.rsplit([',', '(']).next().unwrap_or_default();
+                if !last.contains("->") || !(text.ends_with("->") || text.ends_with("->>")) {
+                    return None;
+                }
+                text.push_str("key");
+            }
+        }
+    }
+    Some(text)
+}
+
+/// What stands between the commas of `ids.map((id) => `note.cs.${id}`).join(",")`: each of them
+/// names the same columns.
+pub(super) fn each_joined(program: &Program<'_>, at: At) -> Option<At> {
+    let joined = object_of(program, at, "join")?;
+    let made = object_of(program, joined, "map").and(Some(joined))?;
+    let module = program.module(made.file)?;
+    let node = *module.arguments(module.bare(made.node)).first()?;
+    let Value::Code(each) = program.value(At { node, ..made }) else {
+        return None;
+    };
+    match program.returns(each).as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    }
+}
+
+/// `list` of `list.map(...)`.
+fn object_of(program: &Program<'_>, at: At, method: &str) -> Option<At> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let call = module.bare(at.node);
+    let function = tree
+        .is(call, "call_expression")
+        .then(|| tree.child(call, "function"))??;
+    let is_it = tree
+        .child(function, "property")
+        .is_some_and(|p| tree.text(p) == method);
+    let node = tree.child(function, "object").filter(|_| is_it)?;
+    Some(At { node, ..at })
 }
 
 /// Whether a type or a map says which texts the expression at `at` may be. The code around it may

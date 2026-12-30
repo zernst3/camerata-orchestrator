@@ -76,3 +76,49 @@ fn a_local_function_is_not_every_method_of_its_name() {
         found.queries[0].open
     );
 }
+
+#[test]
+fn a_column_that_a_helper_gets_is_the_one_of_the_own_call() {
+    let helper =
+        "async function all(build: (ids: string[]) => any, options: { orderBy?: string } = {}) {
+          let query = build([]); if (options.orderBy) query = query.order(options.orderBy);
+          return query.range(0, 9); }\n";
+    let code = format!(
+        "{CLIENT}{helper} await all((ids) => supabase.from('orders').select('id').in('id', ids), {{ orderBy: 'total' }});
+         await all((ids) => supabase.from('lines').select('no').in('no', ids));"
+    );
+    let found = read(&[("src/a.ts", &code)]);
+    let mut all: Vec<String> = found.queries.iter().map(said).collect();
+    all.sort();
+    assert_eq!(all, ["lines reads[no]", "orders reads[id, total]"]);
+    assert!(
+        found.queries.iter().all(|q| q.open.is_empty()),
+        "{:?}",
+        found.queries
+    );
+}
+
+#[test]
+fn a_helper_with_a_name_of_its_own_and_a_query_that_is_answered() {
+    let helper = "async function all(build: () => any, options: { by?: string } = {}) {
+          const by = options.by ?? 'id'; return build().order(by).range(0, 9); }\n";
+    let code = format!(
+        "{helper} await all(() => supabase.from('orders').select('no'), {{ by: 'total' }});
+         await all(() => supabase.from('lines').select('no'));
+         const later = [supabase.from('stock').select('id').then(({{ data }}) => data)];"
+    );
+    let found = read(&[("src/a.ts", &format!("{CLIENT}{code}"))]);
+    let mut all: Vec<String> = found.queries.iter().map(said).collect();
+    all.sort();
+    let expected = [
+        "lines reads[id, no]",
+        "orders reads[no, total]",
+        "stock reads[id]",
+    ];
+    assert_eq!(all, expected);
+    assert!(
+        found.queries.iter().all(|q| q.open.is_empty()),
+        "{:?}",
+        found.queries
+    );
+}

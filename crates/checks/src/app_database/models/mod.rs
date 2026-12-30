@@ -64,6 +64,7 @@ impl Model {
         });
         self.not_read.extend(open.collect::<Vec<_>>());
         let not_read = self.not_read.iter().map(|(place, reason)| NotRead {
+            more: 0,
             place: place.clone(),
             reason: reason.clone(),
             hides: Hides::Nothing,
@@ -93,6 +94,7 @@ impl Model {
         Some(Schema {
             database: self.folder.clone(),
             not_read: vec![NotRead {
+                more: 0,
                 place: first.place.clone(),
                 reason: NAMED_BY_A_MODEL.to_string(),
                 hides: Hides::Names(names.into_iter().collect()),

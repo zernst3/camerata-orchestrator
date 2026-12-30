@@ -240,9 +240,46 @@ fn fields(program: &Program<'_>, at: At, left: usize) -> Found {
     Some(found)
 }
 
+/// The words that a tool of a model has beside its function: `{ inputSchema: Order, execute }`,
+/// `tool(async (input) => ..., { schema: Order })`.
+const OF_A_TOOL: &[&str] = &["inputSchema", "parameters", "schema", "argsSchema"];
+
+fn of_a_tool(program: &Clients<'_, '_>, file: super::FileId, param: &Param<'_>) -> Found {
+    let module = program.module(file)?;
+    let tree = &module.tree;
+    let up = tree.parent(param.function);
+    let settings = match tree.kind(up) {
+        "pair" | "arguments" => tree.parent(up),
+        _ if tree.is(param.function, "method_definition") => up,
+        _ => return None,
+    };
+    let mut objects = vec![settings];
+    if tree.is(up, "arguments") {
+        objects = tree
+            .children(up)
+            .filter(|one| *one != param.function)
+            .collect();
+    }
+    let mut pairs = objects
+        .into_iter()
+        .filter(|one| tree.is(*one, "object"))
+        .flat_map(|one| tree.children(one));
+    let schema = pairs.find(|pair| {
+        let key = tree
+            .child(*pair, "key")
+            .map(|key| plain_key(tree.text(key)));
+        key.is_some_and(|key| OF_A_TOOL.contains(&key))
+    })?;
+    let node = tree.child(schema, "value")?;
+    names(program, At { file, node }, MAX_STEPS)
+}
+
 /// What the parameter of a function holds that runs after a check of its input. A step before may
 /// add names of its own, so there may be more.
 pub(super) fn of_param(program: &Clients<'_, '_>, file: super::FileId, param: &Param<'_>) -> Found {
+    if param.path.is_empty() && param.index == 0 {
+        return of_a_tool(program, file, param);
+    }
     let [key] = param.path.as_slice() else {
         return None;
     };
