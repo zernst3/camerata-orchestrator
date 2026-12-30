@@ -284,3 +284,62 @@ props[k.replace("our", "or")] = props.pop(k)      # changes `colour`, leaves `si
 When the list behind a step isn't found, or the new name is made by a function that may leave some names as they are,
 the step has not been understood, and the tool should stay "can't tell". When the list is found and doesn't have the name,
 a certain report is right, and it is given today.
+
+## A short look at `4eff1831c0e27536de715304582f21cdb1838e3d` (protocol servers, tools described twice, stored data)
+
+No verdict, no marker yet. This is the largest step so far. Same three sets and the same unchanged apps.
+
+| | Before | Now |
+|---|---|---|
+| **AI tools:** planted faults | 60 | 60 |
+| Reported for certain | 14 | **21** |
+| For a person to decide | 0 | 1 |
+| Can't tell | 46 | 37 |
+| Passed over without a word | 0 | **1** |
+| Correct look-alikes reported | 0 of 38 | 0 of 38 |
+| False reports on 15 unchanged apps | 0 | 0 |
+| Tools found to agree on these apps | 52 | **118** |
+| Can't tell on these apps | 104 (6.9 per app) | 127 (8.5 per app) |
+| **Stored data:** planted faults | 21 | 21 |
+| Reported for certain | 8 | **10** |
+| For a person to decide | 1 | 4 |
+| Can't tell, or a note | 12 | 7 |
+| Correct look-alikes reported for certain | 0 of 17 | 0 of 17 |
+| Reports and "can't tell" on 11 unchanged apps | 0 and 0 | 0 and 0 |
+
+**Good:** the low-level server of the protocol package is read: three unchanged apps and half of a fourth, which only the coverage line named, are now compared with
+no false report. "Can't tell" rises only because one of them has 23 such tools. In stored data all my
+made-up look-alikes with one word more, and those that read an older form, no longer give a certain report. Files that hold data and no
+code don't open keys any more.
+
+### Must be mended
+
+1. **Stored data takes 2.5 to 19 times as long.** Measured three times on five apps, the machine otherwise idle: 2.5 to 48 seconds, 2.7 to 12, 3.1 to 15, 2.9 to
+   7.5, 0.5 to 2.3. The app of 87,000 lines goes from 2.7 to 12 seconds, so point 5 of the page doesn't hold. The cause is certain: with the new step
+   that follows a value through the names of a page (`held`) switched off, the times are the old ones, and on the two apps where I compared it the answer is the same to the letter. It walks the
+   whole file for every use of a key, and once more for every call inside that walk. Collect the names and the setters of a file
+   once and keep them. Or ask only for the pairs of keys that `holds_the_same` really has to decide.
+2. **A type that differs is passed over without a word.** The description says `"string"`, the zod schema that the server checks the
+   arguments with says `z.boolean()`. Every call with a text is refused. The tool is counted as "agree". Before, the coverage line said that the
+   package isn't read, so a person knew. Either compare the types of the two schemas, or say that only names were compared.
+
+### What makes the 127 points: seven apps, eight causes
+
+All examples are made up. The first five make 101 of the 127 points.
+
+| Points | Cause | Form |
+|---|---|---|
+| 32 | A handler `(ctx, args: dict)` stands in a registry, and the one place that runs it is in another file | `tool = REGISTRY.get(name)`, then `await tool.run(ctx, args)` |
+| 20 | The calls are first brought into a form of the app's own | `calls.map(c => ({ id: c.id, name: c.function.name, args: JSON.parse(c.function.arguments) }))` |
+| 18 | The code behind each `case` calls a small shared helper first, and that helper is taken for code that runs for every name. The reason isn't true | `case "add": return add(args.title, token)`, and in `add`: `const api = client(token)` |
+| 17 | The whole call goes into a list that is worked through later, and 3 descriptions come out of a function that is handed over | `if (reads(name)) later.push(call); ... await Promise.all(later.map(run))` |
+| 14 | A helper reads one key by its name, and the name stands at the call | `const v = args[key]` in `text(args, "title")` |
+| 9 | All values or all names are only looked at, with no name of a field | a walk that hides secrets (`value.trim()`), `Object.keys(args).some(...)` |
+| 11 | The raw text is searched when it can't be parsed, and a table holds the description beside the function | `re.search(..., raw)` after a failed `json.loads`; `{"spec": SPEC, "fn": run}` |
+| 6 | A map by name made from the list of the tools, and tools that hold no code | `new Map(TOOLS.map(t => [t.spec.name, t]))` |
+
+None of these hides a fault by itself. Looking at the raw text, walking over all values, `trim` and `Object.keys` read no named
+field, so they may be passed. The planted faults show the same picture: 30 of the 37 open ones are in these seven apps.
+
+**Rename steps:** four of my made-up correct apps are still reported for certain (a list in a file named by a setting, in `.txt` or
+in `.csv`, and a `replace` inside the name). Nothing has changed there since the last look.

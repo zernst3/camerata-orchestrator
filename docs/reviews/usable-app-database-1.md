@@ -413,3 +413,48 @@ report on the unchanged apps. "Can't tell" goes from 53 to 50, which is 3.1 per 
   `partial`, a union, a record, an array) only one is reported: a field with `z.never()`, which no row ever has. All three faults are certain.
 - **Causes 1 and 2 are still there**, and cause 2 has one form more, which was "can't tell" one step before:
   `rows.push({ total }); rows[0].shop_id = s;` reports `shop_id` as left out.
+
+## A fourth short look, at `450974727772751498a6df1f6ae691f0cf7989bf`, before the second marker
+
+No verdict, no marker yet. The same three sets and the same 16 unchanged apps.
+
+| | `718ad117f` | `450974727` |
+|---|---|---|
+| Planted faults | 81 | 81 |
+| Reported for certain | 67 | 67 (one gained, one lost) |
+| Can't tell | 14 | 14 |
+| Passed over without a word | 0 | 0 |
+| Correct look-alikes reported | 0 of 52 | 0 of 52 |
+| False reports on the unchanged apps | 1 | 2 |
+| Can't tell on the unchanged apps | 50 (3.1 per app) | **34 (2.1 per app)** |
+| Clients that aren't traced | 72 | 60 |
+
+**Good:** the short folder names of SvelteKit and Nuxt open files that weren't followed before, and in an unchanged app this found two true
+differences. A name out of a list or a map is read. "A file takes it away and the types of the live database still have it" is a true reason.
+`expo-sqlite` is in the coverage line. "Can't tell" is nearly at the page's limit of fewer than two.
+
+**New, must be mended:** both come from one cause. A function that gets its table as a parameter is now read for every table that a
+caller names, but a condition around the query isn't looked at:
+
+```ts
+async function remove(table: string, id: string) {            // callers: "tickets", "shows", "coupons", "photos"
+  const { error } = await db.from(table).delete().eq("id", id);
+  if (error && (table === "tickets" || table === "shows")) {
+    await db.from(table).update({ hidden_at: now }).eq("id", id);     // only these two have the column
+  }
+}
+```
+
+1. **A false report:** `coupons.hidden_at` is reported for certain, though the condition keeps `coupons` away.
+2. **A lost fault:** for `photos` the same query counts as a sign that the files are behind the database. A wrong name in another
+   query on `photos`, certain before, is now one more name in that note, under a line that isn't its own.
+
+`table === "a" || table === "b"`, `switch (table)`, `["a", "b"].includes(table)` and an early `return` should limit the tables. Where a
+condition on the name isn't understood, the query should be "can't tell" and give **no sign** for "the files are behind". More generally, one query
+on a variable table is one sign at most, not one for every table it may ask.
+
+**Still open:** cause 1 (a second app with its own project: four of my made-up apps) and cause 2 (a row changed after a function gave
+it, or after `push`: six). No example of either has changed since the last look. The false report about a needed value that the app's own client
+adds, and `(table orders) t`, are also still there.
+
+Time for the 16 apps is up by about a tenth, which is fine.
