@@ -7,7 +7,7 @@ and a section of its own, "Not looked at", names the rest. It says plainly that 
 mistake there. The getter behind a regular expression is repaired for the other spellings too, and seven of the changes
 that I had found unnoticed are now noticed.
 
-Read: the difference from `d4eb605c6` to this commit (three commits, ten files), the whole page again, and my own points of
+Read: the difference from `d4eb605c6` to this commit (three commits, ten files), the whole page again and my own points of
 the first round. Paths are in `crates/`. The examples are short and made-up code. No model was run.
 
 ## Must fix
@@ -45,7 +45,7 @@ Nothing new. The two advice texts that lose their meaning when they are cut to t
 | `inspection_history`: "Open" on a row that cannot be opened | `the_list_shows_every_inspection_with_its_count_and_why_one_cannot_be_opened` |
 
 **The getter.** `get 'a'()`, `get ['a']()` and `'a'()` behind `a: /x/` now leave the row standing. I tried three changes of
-that condition: without the new half, without the old half, and with every method counted. The test fails each time, so it
+that condition: without the new half, without the old half and with every method counted. The test fails each time, so it
 also holds the other side: a getter with another plain name still leaves the call a search. Nothing catches less, for the
 change only keeps more rows. It is the only change outside the tests.
 
@@ -54,7 +54,7 @@ the project's own it stays a question.
 
 **Runs.** All changes stand in one build, with a switch for each. With none of them on, the tests pass: all 4,840 of
 `checks`, 1,554 of `server` (the wording, the check before an export, the workbook, the report, the ledger, the
-dependencies and `two_ends`) and 1,841 of `ui` (the cockpit). The new test about the second start passed in all seven
+dependencies and `two_ends`) and 1,841 of `ui` (the cockpit). The new test about the second start passed in all eight
 runs without its change on.
 
 **Not run:** the other tests of `server`, the click-throughs, Semgrep's live tests and everything with a model. On GitHub the
