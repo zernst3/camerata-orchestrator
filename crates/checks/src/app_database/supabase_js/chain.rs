@@ -525,15 +525,26 @@ fn starts_with(module: &Module<'_>, value: NodeId, name: NodeId) -> bool {
         let starts = |side: Option<NodeId>| side.is_some_and(|s| starts_with(module, s, name));
         return sides.into_iter().all(starts);
     }
+    let is_it = |at: NodeId| tree.is(at, "identifier") && tree.text(at) == tree.text(name);
     loop {
         let inner = match tree.kind(at) {
-            "call_expression" => tree.child(at, "function"),
+            "call_expression" => {
+                let function = tree.child(at, "function");
+                // `query = withFilters(query, filters)`: a helper gives the same query back. In
+                // `db.from("lines").in("id", query)` it is only a value.
+                let is_helper = function.is_some_and(|f| !tree.text(f).contains('('));
+                let mut given = module.arguments(at).into_iter();
+                if is_helper && given.any(|one| starts_with(module, one, name)) {
+                    return true;
+                }
+                function
+            }
             "member_expression" => tree.child(at, "object"),
             _ => None,
         };
         match inner {
             Some(inner) => at = module.bare(inner),
-            None => return tree.is(at, "identifier") && tree.text(at) == tree.text(name),
+            None => return is_it(at),
         }
     }
 }

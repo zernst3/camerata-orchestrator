@@ -5,6 +5,7 @@
 use camerata_api_types::app_database::DEFAULT_SCHEMA;
 
 use super::clients::{Asked, Clients};
+use super::context;
 use crate::client_server::syntax::module::{is_class, is_function, Binding, Module, Origin, Param};
 use crate::client_server::syntax::{plain_key, At, FileId, Outside, Program, Value};
 use crate::client_server::text::{plain, Reader};
@@ -27,7 +28,7 @@ impl Client {
     }
 
     /// The client that is one of these.
-    fn one_of(all: impl IntoIterator<Item = Client>) -> Option<Client> {
+    pub(super) fn one_of(all: impl IntoIterator<Item = Client>) -> Option<Client> {
         let mut all = all.into_iter();
         let mut one = all.next()?;
         for other in all {
@@ -87,7 +88,7 @@ pub(super) fn client(clients: &Clients<'_, '_>, at: At) -> Option<Client> {
     trace(clients, at, MAX_STEPS)
 }
 
-fn trace(program: &Clients<'_, '_>, at: At, left: usize) -> Option<Client> {
+pub(super) fn trace(program: &Clients<'_, '_>, at: At, left: usize) -> Option<Client> {
     let left = left.checked_sub(1)?;
     program.once(Asked::Value(at, left), || traced(program, at, left))
 }
@@ -301,6 +302,9 @@ fn taken<'s>(program: &Clients<'_, 's>, from: At, path: &[&'s str], left: usize)
         _ => return None,
     };
     if program.kind(at) == "call_expression" {
+        if let Some(held) = context::held(program, at, path, left) {
+            return Some(held);
+        }
         let function = program.callee(at)?;
         let mut returns = program.returns(function).into_iter();
         let mut own = returns.find_map(|one| match program.value(one) {
@@ -309,6 +313,15 @@ fn taken<'s>(program: &Clients<'_, 's>, from: At, path: &[&'s str], left: usize)
             }
             _ => None,
         });
+        if own.is_none() {
+            // `return useContext(Shop)`, `return useStore(store)`
+            let mut returns = program.returns(function).into_iter();
+            own = returns.find_map(|one| {
+                let module = program.module(one.file)?;
+                let node = module.bare(one.node);
+                context_of(program, At { node, ..one }, path, left)
+            });
+        }
         if own.is_none() {
             let module = program.module(function.file)?;
             let typed = module.tree.child(function.node, "return_type");
@@ -325,6 +338,19 @@ fn taken<'s>(program: &Clients<'_, 's>, from: At, path: &[&'s str], left: usize)
     }
     match value {
         Value::Code(found) if found != at => trace(program, found, left),
+        _ => None,
+    }
+}
+
+/// What a function gives back that keeps it in a context, also under a name of its own.
+fn context_of<'s>(
+    program: &Clients<'_, 's>,
+    given: At,
+    path: &[&'s str],
+    left: usize,
+) -> Option<Client> {
+    match program.kind(given) {
+        "call_expression" | "identifier" => taken(program, given, path, left),
         _ => None,
     }
 }
@@ -398,12 +424,19 @@ fn parameter<'s>(
     let tree = &module.tree;
     let list = tree.child(param.function, "parameters")?;
     let one = tree.children(list).nth(param.index)?;
-    let node = tree.child(one, "type")?;
-    of_type(program, At { file, node }, &param.path, left)
+    match tree.child(one, "type") {
+        Some(node) => of_type(program, At { file, node }, &param.path, left),
+        None => context::parameter(program, file, param, left),
+    }
 }
 
 /// Whether the type at `at`, or the member of it that `path` leads to, is a client.
-fn of_type(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Option<Client> {
+pub(super) fn of_type(
+    program: &Clients<'_, '_>,
+    at: At,
+    path: &[&str],
+    left: usize,
+) -> Option<Client> {
     let left = left.checked_sub(1)?;
     let look = || type_at(program, at, path, left);
     match path {
@@ -472,21 +505,13 @@ fn type_at(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Opt
                 _ => named(program, here(node), left),
             };
         }
-        let (file, name) = match module.binding_of_file(name) {
-            Some(Binding::Import { specifier, origin }) => {
-                if is_supabase(specifier) {
-                    let is_client = matches!(origin, Origin::Named(n) if n.ends_with("Client"));
-                    return (is_client && path.is_empty()).then(Client::of_default);
-                }
-                let Origin::Named(name) = origin else {
-                    return None;
-                };
-                (program.import(at.file, specifier)?, *name)
+        if let Some(Binding::Import { specifier, origin }) = module.binding_of_file(name) {
+            if is_supabase(specifier) {
+                let is_client = matches!(origin, Origin::Named(n) if n.ends_with("Client"));
+                return (is_client && path.is_empty()).then(Client::of_default);
             }
-            _ => (at.file, name),
-        };
-        let node = *program.names(file)?.types.get(name)?;
-        let declared = At { file, node };
+        }
+        let declared = context::declared(program, here(node))?;
         (declared != at).then(|| of_type(program, declared, path, left))?
     })
 }

@@ -11,6 +11,7 @@ mod checked;
 mod client;
 mod clients;
 mod column;
+mod context;
 mod filter;
 mod listeners;
 mod made;
@@ -62,6 +63,9 @@ mod reasons {
     pub(super) const FILE: &str = "queries in this file type are not read";
     pub(super) const TAKEN_OUT: &str =
         "the method is taken away from its client, and such a call is not read";
+    /// How the coverage line calls it.
+    pub(super) const OWN_FILE: &str =
+        "calls of functions of the app whose file was not read, with a client,";
     pub(super) const LISTENER: &str = "a listener on the changes of a table is not compared";
     pub(super) const OF_A_FUNCTION: &str =
         "the columns of what a function gives back are not compared";
@@ -189,8 +193,15 @@ impl<'s> Asking<'_, 's> {
             };
             let arguments = self.module.arguments(*call).into_iter();
             let mut parts = arguments.flat_map(|a| other_places::own_values(self.module, a));
-            if parts.any(|part| self.client(part).is_some()) {
-                found.queries_not_read.push(self.given_to(to, *call));
+            if !parts.any(|part| self.client(part).is_some()) {
+                continue;
+            }
+            match to.is_own {
+                true => {
+                    let place = self.not_read(*call, reasons::OWN_FILE).place;
+                    found.leave_out(reasons::OWN_FILE, &place);
+                }
+                false => found.queries_not_read.push(self.given_to(to.name, *call)),
             }
         }
     }

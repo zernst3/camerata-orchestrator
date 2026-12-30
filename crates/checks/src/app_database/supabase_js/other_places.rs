@@ -333,7 +333,7 @@ pub(super) fn parts_of_packages<'s>(program: &Program<'s>, file: FileId) -> Vec<
 
 /// The function of a package that a call runs, as it is written. `None` for one that asks nothing
 /// itself, and for the packages of Supabase, whose calls are read.
-pub(super) fn package_called<'s>(program: &Program<'s>, call: At) -> Option<&'s str> {
+pub(super) fn package_called<'s>(program: &Program<'s>, call: At) -> Option<Called<'s>> {
     let tree = &program.module(call.file)?.tree;
     let called = tree.child(call.node, "function");
     let called = called.or_else(|| tree.child(call.node, "constructor"))?;
@@ -344,7 +344,21 @@ pub(super) fn package_called<'s>(program: &Program<'s>, call: At) -> Option<&'s 
             ..call
         },
     )?;
-    (!is_silent(from)).then(|| tree.text(called))
+    // No package has such a name: the import leads to a file of the app.
+    let is_own = ['.', '/', '#', '~']
+        .iter()
+        .any(|start| from.starts_with(*start));
+    (!is_silent(from)).then(|| Called {
+        name: tree.text(called),
+        is_own: is_own || from.starts_with("@/"),
+    })
+}
+
+/// A function whose code is in no file that was read.
+pub(super) struct Called<'s> {
+    pub(super) name: &'s str,
+    /// The import leads to a file of the app, which is said by itself when it was not read.
+    pub(super) is_own: bool,
 }
 
 /// An argument, or the values that stand in it when it is an object: `{ client: supabase }`.
