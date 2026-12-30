@@ -166,6 +166,8 @@ pub(super) enum Way {
     Case(At),
     /// The name of the message has to be this one: the key of a table of functions.
     Named(String),
+    /// The name of the message isn't in the table that is asked.
+    Rest,
     NotKnown,
 }
 
@@ -201,6 +203,8 @@ pub(super) struct Look<'c, 'p, 's> {
     pub(super) parts: HashMap<At, Path>,
     /// The tables of functions that are filled later, by what they are asked with.
     pub(super) asked: HashMap<At, Asked>,
+    /// Names that a table is asked for beside those of the messages: `*` of `emit("*", message)`.
+    pub(super) fixed: Vec<(At, String)>,
     /// Whose functions count, when a caller gives one.
     pub(super) callers: Callers,
     wire: Option<Wire>,
@@ -218,6 +222,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             went: Vec::new(),
             parts: HashMap::new(),
             asked: HashMap::new(),
+            fixed: Vec::new(),
             callers: Callers::default(),
             wire: None,
             names: HashSet::new(),

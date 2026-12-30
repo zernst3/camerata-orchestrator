@@ -204,7 +204,12 @@ pub(super) struct Code<'p, 's> {
     storing: RefCell<Vec<At>>,
     /// The fields of a class that something else than the class uses, by file and name.
     reached: RefCell<HashMap<(FileId, &'s str, &'s str), bool>>,
+    /// Every place of a table of functions, by what makes it.
+    tables: RefCell<HashMap<At, Places>>,
 }
+
+/// Every place of a name. `None` when the code doesn't show them all.
+type Places = Option<Vec<(FileId, NodeId)>>;
 
 /// What a function that is given back does with one that its maker got.
 #[derive(Clone, Copy)]
@@ -242,6 +247,7 @@ impl<'p, 's> Code<'p, 's> {
             packages,
             storing: RefCell::default(),
             reached: RefCell::default(),
+            tables: RefCell::default(),
         }
     }
 

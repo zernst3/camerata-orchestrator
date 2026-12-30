@@ -1,7 +1,7 @@
 //! What a receiver takes out of a message that says itself what it is: `{ type: "paid", ... }`.
 //! Which names it tells apart, and which fields it reads for each of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::taken::{Condition, Look, Way, Wire};
 use super::{Need, Path, Read, Taken, When};
@@ -46,6 +46,8 @@ pub(in crate::message_ends) struct Kind {
     /// Names with the same one are handled by the same code.
     pub(in crate::message_ends) handler: String,
     pub(in crate::message_ends) taken: Taken,
+    /// Whether something is wrong when nobody sends it. Not for the name of all others.
+    pub(in crate::message_ends) needs_a_sender: bool,
 }
 
 /// What it does with a name that it doesn't mention.
@@ -88,6 +90,8 @@ struct Test {
     /// Whether each name that begins like it is meant: `type.startsWith("order.")`.
     is_start: bool,
     leads_to: At,
+    /// Whether it is no name of a message: `*` of `handlers.get("*")`.
+    is_fixed: bool,
 }
 
 /// What `handler` does, that gets the event of a web socket. `None` when the code doesn't show
@@ -195,6 +199,7 @@ fn told_apart(look: &Look<'_, '_, '_>, inner: bool) -> Option<Kinds> {
                 at: test.at,
                 handler: look.start_of(test.leads_to),
                 taken: look.taken_of(&key, &text),
+                needs_a_sender: !test.is_fixed,
             });
         }
     }
@@ -231,11 +236,13 @@ impl Look<'_, '_, '_> {
             };
             let up = tree.parent(at.node);
             if let Some(asked) = self.asked.get(at) {
+                let fixed = self.fixed_in(asked.table);
                 let tests = asked.all.iter().map(|(at, name, leads_to)| Test {
                     at: *at,
                     key: Some(name.clone()),
                     is_start: false,
                     leads_to: *leads_to,
+                    is_fixed: fixed.contains(name),
                 });
                 found.entry(key.clone()).or_default().extend(tests);
                 continue;
@@ -249,6 +256,7 @@ impl Look<'_, '_, '_> {
                         key: None,
                         is_start: false,
                         leads_to,
+                        is_fixed: false,
                     });
                 }
             };
@@ -297,6 +305,7 @@ impl Look<'_, '_, '_> {
                             key: None,
                             is_start: true,
                             leads_to: call,
+                            is_fixed: false,
                         });
                         found.entry(key.clone()).or_default().extend(tests);
                     }
@@ -304,9 +313,11 @@ impl Look<'_, '_, '_> {
                 // `handlers[msg.type]`
                 "subscript_expression" if tree.child(up, "index") == Some(at.node) => {
                     let table = tree.child(up, "object").map(here);
+                    let fixed = table.map(|t| self.fixed_in(t)).unwrap_or_default();
                     let keys = table.into_iter().flat_map(|t| self.keys_of(t));
                     let tests = keys.map(|(at, key, leads_to)| Test {
                         at,
+                        is_fixed: fixed.contains(&key),
                         key: Some(key),
                         is_start: false,
                         leads_to,
@@ -316,6 +327,20 @@ impl Look<'_, '_, '_> {
                 _ => {}
             }
         }
+        found
+    }
+
+    /// The names that this table is asked for by themselves.
+    fn fixed_in(&self, table: At) -> BTreeSet<String> {
+        let text = |at: At| {
+            Some((
+                at.file,
+                self.code.program.module(at.file)?.tree.text(at.node),
+            ))
+        };
+        let mut found = self.code.asked_by_name(table);
+        let more = self.fixed.iter().filter(|(at, _)| text(*at) == text(table));
+        found.extend(more.map(|(_, name)| name.clone()));
         found
     }
 
@@ -535,6 +560,13 @@ impl Look<'_, '_, '_> {
             Way::True => self.holds(on, key, name),
             Way::False => self.holds(on, key, name).map(|holds| !holds),
             Way::Named(named) => self.is_key(on, key).then(|| named == name),
+            Way::Rest => {
+                let asked = self.asked.get(&on).filter(|_| self.is_key(on, key))?;
+                match asked.all.iter().any(|(_, known, _)| known == name) {
+                    true => Some(false),
+                    false => asked.complete.then_some(true),
+                }
+            }
             Way::Case(case) => {
                 if !self.is_key(on, key) {
                     return None;

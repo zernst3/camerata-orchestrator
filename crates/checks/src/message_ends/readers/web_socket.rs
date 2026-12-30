@@ -541,6 +541,9 @@ impl<'s> Walk<'_, '_, 's> {
             );
             end.handler = Some(kind.handler);
             end.body = Body::Taken(kind.taken);
+            if !kind.needs_a_sender {
+                end.other_end = OtherEnd::NotNeeded;
+            }
             self.add(end, is_elsewhere);
         }
         match found.others {

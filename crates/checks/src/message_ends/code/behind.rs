@@ -1,6 +1,8 @@
 //! The functions that stand behind something that is called: `take(message)` in a function that
 //! gets `take`, `listeners.forEach((f) => f(message))`, `handlers.get(type)(message)`.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::stored::one_of;
 use super::*;
 use crate::client_server::syntax::module::Binding;
@@ -14,15 +16,25 @@ pub(in crate::message_ends) struct Behind {
     pub(in crate::message_ends) function: At,
     /// The expression of the name.
     pub(in crate::message_ends) under: Option<At>,
+    /// What the table was asked with: `type` of `handlers.get(type)`.
+    pub(in crate::message_ends) asked: Option<At>,
+    /// Whether it only runs when nothing else is there: `other` of `handlers[type] ?? other`.
+    pub(in crate::message_ends) is_other: bool,
+}
+
+/// A table of functions, and whether the code shows all of it.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::message_ends) struct Table {
+    pub(in crate::message_ends) at: At,
+    pub(in crate::message_ends) complete: bool,
 }
 
 /// All that may stand there.
 #[derive(Debug, Clone, Default)]
 pub(in crate::message_ends) struct AllBehind {
     pub(in crate::message_ends) found: Vec<Behind>,
-    /// What a table is asked with: `type` of `handlers.get(type)`.
-    pub(in crate::message_ends) asked: Option<At>,
-    pub(in crate::message_ends) table: Option<At>,
+    /// The tables that are asked, by what they are asked with.
+    pub(in crate::message_ends) tables: BTreeMap<At, Table>,
     pub(in crate::message_ends) complete: bool,
 }
 
@@ -81,8 +93,102 @@ impl<'p, 's> Code<'p, 's> {
         }
         found.found.sort();
         found.found.dedup();
-        found.complete &= !found.found.is_empty();
+        found.complete &= !found.found.is_empty() || !found.tables.is_empty();
         found
+    }
+
+    /// The names that a table is asked for with a fixed text, `handlers.get("*")` and
+    /// `handlers.default`. They needn't be names of messages.
+    pub(in crate::message_ends) fn asked_by_name(&self, table: At) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        for (file, place) in self.places_of_table(table).unwrap_or_default() {
+            let Some(module) = self.program.module(file) else {
+                continue;
+            };
+            let tree = &module.tree;
+            let up = tree.parent(place);
+            let over = tree.parent(up);
+            let is_set =
+                tree.is(over, "assignment_expression") && tree.child(over, "left") == Some(up);
+            if is_set || tree.child(up, "object") != Some(place) {
+                continue;
+            }
+            let whole = if tree.child(over, "function") == Some(up) {
+                over
+            } else {
+                up
+            };
+            match asked(module, whole).or_else(|| asked(module, up)) {
+                Some((_, key)) => {
+                    let is_text = matches!(
+                        tree.kind(key),
+                        "string" | "identifier" | "member_expression"
+                    );
+                    let names = is_text.then(|| self.names(At { file, node: key }));
+                    let names = names.into_iter().flatten();
+                    found.extend(names.filter_map(|n| n.pattern.plain().map(ToString::to_string)));
+                }
+                None => {
+                    let key = tree.child(up, "property").map(|key| tree.text(key));
+                    found.extend(key.map(ToString::to_string));
+                }
+            }
+        }
+        found
+    }
+
+    /// Every place of a table: in its own file, and in those that import it.
+    fn places_of_table(&self, table: At) -> Option<Vec<(FileId, NodeId)>> {
+        let module = self.program.module(table.file)?;
+        let bare = At {
+            node: module.bare(table.node),
+            ..table
+        };
+        let own = table_places(module, bare.node);
+        let is_name = module.tree.is(bare.node, "identifier");
+        let made = match self.program.value(bare) {
+            Value::Code(made) if is_name => made,
+            _ => return own.map(|all| all.into_iter().map(|node| (table.file, node)).collect()),
+        };
+        if let Some(known) = self.tables.borrow().get(&made) {
+            return known.clone();
+        }
+        let found = self
+            .places_of_made(made)
+            .or_else(|| own.map(|all| all.into_iter().map(|node| (table.file, node)).collect()));
+        self.tables.borrow_mut().insert(made, found.clone());
+        found
+    }
+
+    /// The places of the name that `made` is given, in its file and in all that import it.
+    fn places_of_made(&self, made: At) -> Option<Vec<(FileId, NodeId)>> {
+        let home = self.program.module(made.file)?;
+        let tree = &home.tree;
+        let mut up = tree.parent(made.node);
+        while matches!(
+            tree.kind(up),
+            "as_expression" | "satisfies_expression" | "parenthesized_expression"
+        ) {
+            up = tree.parent(up);
+        }
+        let name = tree
+            .child(up, "name")
+            .filter(|name| tree.is(*name, "identifier"))?;
+        let here = table_places(home, name)?.into_iter();
+        let mut found: Vec<(FileId, NodeId)> = here.map(|node| (made.file, node)).collect();
+        for (file, module) in self.program.files().filter(|(file, _)| *file != made.file) {
+            for (name, binding) in module.bindings() {
+                if !matches!(binding, Binding::Import { .. }) {
+                    continue;
+                }
+                if matches!(self.program.named(file, name), Value::Code(at) if at == made) {
+                    let places = module.places_of(name).iter();
+                    let places = places.filter(|p| !is_in_import(module, **p));
+                    found.extend(places.map(|node| (file, *node)));
+                }
+            }
+        }
+        Some(found)
     }
 
     /// The parameter that `at` is, when it is one of a function around it.
@@ -105,22 +211,39 @@ impl<'p, 's> Code<'p, 's> {
         };
         let tree = &module.tree;
         let here = |node| At { node, ..at };
-        let at = here(or_nothing(module, at.node));
-        if matches!(tree.kind(at.node), "null" | "undefined") {
+        let (first, others) = alternatives(module, at.node);
+        if !others.is_empty() {
+            self.add_behind(here(first), left, found);
+            for other in others {
+                let from = found.found.len();
+                self.add_behind(here(other), left, found);
+                for one in &mut found.found[from..] {
+                    one.is_other = true;
+                }
+            }
+            return;
+        }
+        let at = here(first);
+        if is_nothing(module, at.node) {
             return;
         }
         if let Some(function) = self.kept_function(at) {
             found.found.push(Behind {
                 function,
                 under: None,
+                asked: None,
+                is_other: false,
             });
             return;
         }
         // `for (const f of listeners)`, `listeners.forEach((f) => ...)`
         if tree.is(at.node, "identifier") {
             if let Some(list) = one_of(module, at.node) {
-                let list = here(or_nothing(module, list));
-                if self.in_a_table(list, left, found) {
+                let (list, others) = alternatives(module, list);
+                if self.in_a_table(here(list), left, found) {
+                    for other in others {
+                        found.complete &= is_nothing(module, other);
+                    }
                     return;
                 }
                 return match self.stored(at) {
@@ -240,18 +363,37 @@ impl<'p, 's> Code<'p, 's> {
             return false;
         };
         let here = |node| At { node, ..at };
-        let Some(places) = table_places(module, table) else {
+        let Some(places) = self.places_of_table(here(table)) else {
             return false;
         };
-        found.asked = Some(here(key));
-        found.table = Some(here(table));
-        for place in places {
+        let asked = here(key);
+        let mut inner = AllBehind {
+            complete: true,
+            ..AllBehind::default()
+        };
+        for (file, place) in places {
+            let Some(module) = self.program.module(file) else {
+                continue;
+            };
             let mut filled = Vec::new();
-            found.complete &= fills(module, place, &mut filled).is_some();
+            inner.complete &= fills(module, place, &mut filled).is_some();
             for (key, value) in filled {
-                self.add_pair(here(key), here(value), left, found);
+                let there = |node| At { file, node };
+                self.add_pair(there(key), there(value), left, &mut inner);
             }
         }
+        let all = inner.found.into_iter().map(|one| Behind {
+            asked: Some(asked),
+            ..one
+        });
+        found.found.extend(all);
+        found.tables.insert(
+            asked,
+            Table {
+                at: here(table),
+                complete: inner.complete,
+            },
+        );
         true
     }
 
@@ -314,6 +456,54 @@ impl<'p, 's> Code<'p, 's> {
             }
         }
     }
+}
+
+/// `f` and `other` of `f || other`, `f ?? other` and `f ? f : other`.
+fn alternatives(module: &Module<'_>, node: NodeId) -> (NodeId, Vec<NodeId>) {
+    let tree = &module.tree;
+    let node = module.bare(node);
+    let child = |field: &str| tree.child(node, field);
+    let both = match tree.kind(node) {
+        "binary_expression" => {
+            let operator = child("operator").map_or("", |o| tree.text(o));
+            let is_or = matches!(operator, "||" | "??");
+            child("left").zip(child("right")).filter(|_| is_or)
+        }
+        // The table stands first in what is left: `on[type] ? on[type] : other`.
+        "ternary_expression" => {
+            let both = child("consequence").zip(child("alternative"));
+            both.map(|(yes, no)| match asked(module, module.bare(no)).is_some() {
+                true => (no, yes),
+                false => (yes, no),
+            })
+        }
+        _ => None,
+    };
+    let Some((first, other)) = both else {
+        return (node, Vec::new());
+    };
+    let (first, mut others) = alternatives(module, first);
+    if !is_nothing(module, other) {
+        others.push(other);
+    }
+    (first, others)
+}
+
+/// `null`, `undefined`, `[]`, `false`
+fn is_nothing(module: &Module<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    let node = module.bare(node);
+    matches!(tree.kind(node), "null" | "undefined" | "false")
+        || tree.is(node, "array") && tree.children(node).next().is_none()
+}
+
+fn is_in_import(module: &Module<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    let up = tree.parent(node);
+    matches!(
+        tree.kind(up),
+        "import_specifier" | "import_clause" | "namespace_import" | "export_specifier"
+    )
 }
 
 /// `list` of `list || []` and `list ?? []`.
@@ -396,6 +586,34 @@ fn fills(module: &Module<'_>, place: NodeId, found: &mut Vec<(NodeId, NodeId)>) 
             let call = tree.parent(up);
             let is_called = tree.child(call, "function") == Some(up);
             let arguments = module.arguments(call);
+            // `handlers.default(message)`, `handlers.paid = f`
+            let is_of_map = matches!(
+                method,
+                "get"
+                    | "set"
+                    | "has"
+                    | "delete"
+                    | "clear"
+                    | "keys"
+                    | "entries"
+                    | "values"
+                    | "forEach"
+                    | "size"
+            );
+            if !is_of_map {
+                let is_set = tree.child(call, "left") == Some(up);
+                let is_added = tree.child(call, "object") == Some(up);
+                return match (is_set, is_added) {
+                    (true, _) => value_of(
+                        module,
+                        tree.child(up, "property")?,
+                        tree.child(call, "right")?,
+                        found,
+                    ),
+                    (_, true) => None,
+                    _ => Some(()),
+                };
+            }
             match (method, arguments.as_slice()) {
                 ("get", [key]) if is_called => put(module, call, *key, found),
                 ("set", [key, value]) if is_called => value_of(module, *key, *value, found),
@@ -489,6 +707,18 @@ fn value_of(
                 [list] if tree.is(*list, "array") => Some(*list),
                 _ => return None,
             }
+        }
+        // `on[type] = on[type].filter((one) => one !== f)` puts nothing in.
+        "call_expression" => {
+            let called = tree.child(value, "function");
+            let method = called.and_then(|c| tree.child(c, "property"));
+            let is_less = method.is_some_and(|m| matches!(tree.text(m), "filter" | "slice"));
+            let of = called.and_then(|c| tree.child(c, "object"));
+            let of = of.filter(|_| is_less).map(|of| or_nothing(module, of));
+            if of.is_some_and(|of| asked(module, of).is_some()) {
+                return Some(());
+            }
+            None
         }
         // `const list = on.get(type) ?? []; list.push(f); on.set(type, list)`
         "identifier" => {

@@ -1,6 +1,8 @@
 //! A message that goes on to code that no name leads to: `take(message)` with a function that a
 //! caller gives, a table of functions that fills up later, or a state of React.
 
+use std::collections::BTreeMap;
+
 use super::taken::{parameters, Condition, From, Look, Way};
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
@@ -27,28 +29,54 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             return true;
         }
         let behind = self.code.behind(called, self.callers);
-        if behind.found.is_empty() {
+        if behind.found.is_empty() && behind.tables.is_empty() {
             return false;
         }
-        let mut complete = behind.complete;
-        let mut all = Vec::new();
-        for one in &behind.found {
-            match (one.under, behind.asked) {
-                (Some(key), Some(_)) => match self.keys_at(key) {
-                    Some(names) => {
-                        all.extend(names.into_iter().map(|name| (key, name, one.function)))
-                    }
-                    None => complete = false,
-                },
-                _ => self.into(one.function, None, call, index, from),
+        // `handlers.get("*")`: always the same, whatever the message is.
+        let fixed: BTreeMap<At, String> = behind
+            .tables
+            .keys()
+            .filter_map(|asked| Some((*asked, self.fixed_name(*asked, from)?)))
+            .collect();
+        for (asked, name) in &fixed {
+            if let Some(table) = behind.tables.get(asked) {
+                self.fixed.push((table.at, name.clone()));
             }
         }
-        if let Some(asked) = behind.asked {
-            for (_, name, function) in &all {
-                self.into(*function, Some((asked, name)), call, index, from);
+        let by_message = behind
+            .tables
+            .keys()
+            .find(|asked| !fixed.contains_key(asked));
+        // What runs when the table has nothing for the message.
+        let rest = by_message.map(|asked| (*asked, Way::Rest));
+        for (asked, table) in &behind.tables {
+            let of_table = behind.found.iter().filter(|one| one.asked == Some(*asked));
+            let mut complete = table.complete;
+            let mut all = Vec::new();
+            for one in of_table {
+                match one.under.and_then(|key| Some((key, self.keys_at(key)?))) {
+                    Some((key, names)) => {
+                        all.extend(names.into_iter().map(|name| (key, name, one.function)));
+                    }
+                    None => complete = false,
+                }
             }
-            let known = self.asked.entry(asked).or_insert_with(|| Asked {
-                table: behind.table.unwrap_or(called),
+            if let Some(fixed) = fixed.get(asked) {
+                for (_, _, function) in all.iter().filter(|(_, name, _)| name == fixed) {
+                    self.into(*function, rest.clone(), call, index, from);
+                }
+                if !complete {
+                    self.goes_on(from);
+                }
+                continue;
+            }
+            for (_, name, function) in &all {
+                let way = Way::Named(name.clone());
+                self.into(*function, Some((*asked, way)), call, index, from);
+            }
+            let is_known = self.parts.contains_key(asked);
+            let known = self.asked.entry(*asked).or_insert_with(|| Asked {
+                table: table.at,
                 all: Vec::new(),
                 complete: true,
             });
@@ -58,11 +86,39 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     known.all.push(one);
                 }
             }
+            // Asked with something else than the message.
+            if !complete && !is_known {
+                self.goes_on(from);
+            }
         }
-        if !complete {
-            self.goes_on(from);
+        for one in behind.found.iter().filter(|one| one.asked.is_none()) {
+            let way = match (&rest, one.is_other) {
+                (None, true) => Some((called, Way::NotKnown)),
+                _ => rest.clone(),
+            };
+            self.into(one.function, way, call, index, from);
+        }
+        if !behind.complete {
+            let mut inner = from.clone();
+            inner
+                .depends_on
+                .extend(rest.map(|(on, way)| Condition { on: Some(on), way }));
+            self.goes_on(&inner);
         }
         true
+    }
+
+    /// The name that a table is asked for when it is none of the message: `handlers.get("*")`,
+    /// or `emit("*", message)` with `emit = (type, data) => ...handlers[type]...`.
+    fn fixed_name(&self, asked: At, from: &From) -> Option<String> {
+        let names = self.code.names(asked);
+        let mut here = names
+            .iter()
+            .filter(|name| name.by.is_none_or(|by| from.by.contains(&by.call)));
+        let (only, None) = (here.next()?, here.next()) else {
+            return None;
+        };
+        only.pattern.plain().map(ToString::to_string)
     }
 
     /// The names that a key of a table stands for.
@@ -71,7 +127,9 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         let tree = &module.tree;
         let up = tree.parent(key.node);
         let is_written = matches!(tree.kind(up), "pair" | "method_definition" | "object")
-            && !tree.is(key.node, "computed_property_name");
+            && !tree.is(key.node, "computed_property_name")
+            // `handlers.paid = f`
+            || tree.child(up, "property") == Some(key.node);
         if is_written {
             return Some(vec![plain_key(tree.text(key.node)).to_string()]);
         }
@@ -83,14 +141,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         names.filter(|names| !names.is_empty())
     }
 
-    fn into(
-        &mut self,
-        function: At,
-        under: Option<(At, &str)>,
-        call: At,
-        index: usize,
-        from: &From,
-    ) {
+    fn into(&mut self, function: At, when: Option<(At, Way)>, call: At, index: usize, from: &From) {
         let Some(module) = self.module(function.file) else {
             return self.goes_on(from);
         };
@@ -100,10 +151,9 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         let mut inner = from.clone();
         inner.calls += 1;
         inner.by.push(call);
-        inner.depends_on.extend(under.map(|(on, name)| Condition {
-            on: Some(on),
-            way: Way::Named(name.to_string()),
-        }));
+        inner
+            .depends_on
+            .extend(when.map(|(on, way)| Condition { on: Some(on), way }));
         self.parameter(function, parameter, &inner);
     }
 
