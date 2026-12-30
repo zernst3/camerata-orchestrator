@@ -1,0 +1,342 @@
+//! What a function's own body does with the caller's id, and what the statements around it leave of
+//! its rights. Each case says what PostgreSQL does: `quiet` only where every way to the statement
+//! goes past the caller's id.
+
+use super::cross_tenant_definer_read_checker::CrossTenantDefinerReadChecker;
+use super::privileged_no_authz_checker::PrivilegedFunctionNoAuthzChecker;
+use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade};
+
+const MIGRATION: &str = "supabase/migrations/1_a.sql";
+
+fn rows(checker: &dyn ArchChecker, files: &[(&str, &str)]) -> Vec<ArchViolation> {
+    let files: Vec<(String, String)> = files
+        .iter()
+        .map(|(path, text)| ((*path).to_string(), (*text).to_string()))
+        .collect();
+    let mut found = checker.check(&RepoView {
+        spec: "acme/app",
+        files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+    });
+    found.retain(|v| v.object.as_deref() == Some("public.f"));
+    assert!(found.len() < 2, "one row for a function: {found:#?}");
+    found
+}
+
+/// The answer in one word. A question names its reason, because the reader acts on that.
+fn word(rows: &[ArchViolation]) -> &'static str {
+    let Some(row) = rows.first() else {
+        return "quiet";
+    };
+    if row.grade == ViolationGrade::Defect {
+        return "fault";
+    }
+    let reasons = [
+        ("calls this correct because", "held"),
+        ("whom that one refuses is not read", "helper asks"),
+        ("the body of that one shows none", "helper is hollow"),
+        ("no file defines that one", "helper unknown"),
+        ("names the caller, but nothing", "caller named"),
+        ("something named like a secret", "secret named"),
+    ];
+    let mut hits = reasons
+        .iter()
+        .filter(|(text, _)| row.message.contains(text));
+    hits.next()
+        .map_or("another question", |(_, answer)| *answer)
+}
+
+fn files_say(files: &[(&str, &str)]) -> &'static str {
+    word(&rows(&PrivilegedFunctionNoAuthzChecker, files))
+}
+
+fn sql_says(sql: &str) -> &'static str {
+    files_say(&[(MIGRATION, sql)])
+}
+
+fn made(body: &str) -> String {
+    format!(
+        "create function public.f(p_id uuid, p_name text) returns void language plpgsql \
+         security definer as $$ {body} $$;\n"
+    )
+}
+
+/// The rule about writes on `f(p_id uuid, p_name text)` with this body.
+fn write(body: &str) -> &'static str {
+    sql_says(&made(body))
+}
+
+fn all(answers: impl Fn(&str) -> &'static str, cases: &[(&str, &'static str)]) {
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter(|(sql, expected)| answers(sql) != *expected)
+        .map(|(sql, expected)| format!("{sql}\n    {} and not {expected}", answers(sql)))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+const WIPE: &str = "delete from invoices where id = p_id;";
+const REFUSE: &str = "if auth.uid() is null then raise exception 'no'; end if;";
+
+#[test]
+fn an_if_is_a_check_only_when_it_asks_who_calls() {
+    let after = |check: &str| format!("begin {check} {WIPE} end;");
+    all(
+        write,
+        &[
+            (&after(REFUSE), "quiet"),
+            (&after("if p_id is null then raise exception 'no'; elsif auth.uid() is null then raise exception 'no'; end if;"), "quiet"),
+            (&after("perform log(auth.uid()); if p_name is null then raise exception 'no'; end if;"), "caller named"),
+            (&after("perform log(auth.uid()); if not found then raise exception 'no'; end if;"), "caller named"),
+            (&after("if auth.uid() is null then raise notice 'no'; end if;"), "caller named"),
+            // Whoever sends the name goes around it.
+            (&after("if p_name = 'x' then if auth.uid() is null then raise exception 'no'; end if; end if;"), "caller named"),
+        ],
+    );
+}
+
+#[test]
+fn a_query_about_the_caller_is_a_check_when_its_answer_is_asked_for() {
+    let mine = "perform 1 from invoices where id = p_id and owner = auth.uid();";
+    let stop = "if not found then raise exception 'no'; end if;";
+    let other = "perform 1 from invoices where id = p_id;";
+    all(
+        write,
+        &[
+            (&format!("begin {mine} {stop} {WIPE} end;"), "quiet"),
+            (
+                &format!("begin {mine} {other} {stop} {WIPE} end;"),
+                "caller named",
+            ),
+            (&format!("begin {mine} {WIPE} end;"), "caller named"),
+        ],
+    );
+}
+
+/// A variable stands for the caller as long as nothing else was ever put into it.
+#[test]
+fn a_variable_counts_for_what_was_put_into_it() {
+    let with = |declare: &str, body: &str| format!("declare {declare} begin {body} end;");
+    let own = "delete from invoices where owner = v;";
+    let found = "delete from invoices where id = v;";
+    all(
+        write,
+        &[
+            (&with("v uuid := auth.uid();", own), "quiet"),
+            (&with("v uuid default auth.uid();", own), "quiet"),
+            (&with("v uuid;", &format!("v := auth.uid(); {own}")), "quiet"),
+            (&with("v uuid;", &format!("v = auth.uid(); {own}")), "quiet"),
+            (&with("v uuid; w uuid;", &format!("w := auth.uid(); v := w; {own}")), "quiet"),
+            (&with("v uuid;", &format!("select id into v from invoices where owner = auth.uid(); {found}")), "quiet"),
+            (&with("v uuid;", &format!("select id into strict v from invoices where owner = auth.uid(); {found}")), "quiet"),
+            (&with("w text; v uuid;", &format!("select name, id into w, v from invoices where owner = auth.uid(); {found}")), "quiet"),
+            (&with("r record;", "for r in select id from invoices where owner = auth.uid() loop delete from lines where invoice = r.id; end loop;"), "quiet"),
+            (&with("v uuid := auth.uid();", &format!("v := p_id; {own}")), "caller named"),
+            (&with("v uuid := auth.uid();", &format!("if p_name = 'x' then v := p_id; end if; {own}")), "caller named"),
+            (&with("v uuid; w uuid := auth.uid();", &format!("select id into v from invoices where id = p_id; {found}")), "caller named"),
+            (&with("v uuid;", "if p_id is null then p_id := auth.uid(); end if; delete from invoices where owner = p_id;"), "caller named"),
+            // A choice that the caller makes.
+            (&with("v uuid := coalesce(p_id, auth.uid());", own), "fault"),
+            (&with("v uuid := case when p_id is null then auth.uid() else p_id end;", own), "fault"),
+        ],
+    );
+}
+
+#[test]
+fn the_callers_id_in_what_is_written_protects_no_row() {
+    all(
+        write,
+        &[
+            ("begin update invoices set editor = auth.uid() where id = p_id; end;", "caller named"),
+            ("begin update invoices set paid = true where id = p_id and auth.uid() = owner; end;", "quiet"),
+            ("begin update invoices set paid = true where (select auth.uid()) = owner; end;", "quiet"),
+            ("begin insert into notes (owner, text) values (auth.uid(), p_name); end;", "quiet"),
+            ("begin insert into notes (owner) values (auth.uid()); delete from notes where id = p_id; end;", "caller named"),
+            // The new row is the caller's, the changed one may be anybody's.
+            ("begin insert into notes (id, owner) values (p_id, auth.uid()) on conflict (id) do update set text = p_name; end;", "caller named"),
+        ],
+    );
+}
+
+/// What the row says about another function that this one calls.
+#[test]
+fn a_question_about_a_called_function_says_what_that_one_does() {
+    let with = |helper: &str, call: &str| {
+        let helper = format!("create function public.{helper};\n");
+        sql_says(&format!(
+            "{helper}{}",
+            made(&format!("begin {call} {WIPE} end;"))
+        ))
+    };
+    let stops =
+        |body: &str| format!("verify_caller() returns void language plpgsql as $$ {body} $$");
+    let call = "perform verify_caller();";
+    for (body, expected) in [
+        (format!("begin {REFUSE} end;"), "helper asks"),
+        (format!("begin perform verify_more(); {REFUSE} end;"), "helper asks"),
+        // An error that it swallows, one on a condition, and one about something else.
+        (format!("begin {REFUSE} exception when others then null; end;"), "helper is hollow"),
+        ("begin perform log(auth.uid()); if now() is null then raise exception 'no'; end if; end;".to_string(), "helper is hollow"),
+        ("begin perform log(auth.uid()); end;".to_string(), "helper is hollow"),
+    ] {
+        let used = format!("{call} if verify_caller() is null then null; end if;");
+        assert_eq!(with(&stops(&body), &used), expected, "{body}");
+    }
+    let always = stops(&format!("begin {REFUSE} end;"));
+    assert_eq!(with(&always, call), "helper asks");
+    assert_ne!(
+        with(&always, &format!("if p_name = 'x' then {call} end if;")),
+        "helper asks"
+    );
+    let tells =
+        |body: &str| format!("is_owner(p uuid) returns boolean language sql as $$ {body} $$");
+    let used = "if not is_owner(p_id) then raise exception 'no'; end if;";
+    let asked = "select exists (select 1 from invoices where id = p and owner = auth.uid())";
+    assert_eq!(with(&tells(asked), used), "helper asks");
+    assert_eq!(with(&tells("select true"), used), "helper is hollow");
+    let shown = "role_of() returns text language sql as $$ select auth.role() $$";
+    let used = "if role_of() <> 'admin' then raise exception 'no'; end if;";
+    assert_eq!(with(shown, used), "helper asks");
+    let logs = "role_of() returns void language sql as $$ select log(auth.uid()) $$";
+    assert_eq!(with(logs, used), "helper is hollow");
+    assert_eq!(
+        with("other() returns int language sql as $$ select 1 $$", used),
+        "helper unknown"
+    );
+}
+
+/// Two functions of one name count only for what both of them do.
+#[test]
+fn an_overload_that_checks_nothing_makes_the_name_hollow() {
+    let one = |params: &str, body: &str| {
+        format!("create function public.is_owner({params}) returns boolean language sql as $$ {body} $$;\n")
+    };
+    let used = made(&format!(
+        "begin if not is_owner(p_id) then raise exception 'no'; end if; {WIPE} end;"
+    ));
+    let asks = one("p uuid", "select auth.uid() = p");
+    let hollow = one("p text", "select true");
+    assert_eq!(sql_says(&format!("{asks}{used}")), "helper asks");
+    assert_eq!(
+        sql_says(&format!("{asks}{hollow}{used}")),
+        "helper is hollow"
+    );
+    assert_eq!(
+        sql_says(&format!("{hollow}{asks}{used}")),
+        "helper is hollow"
+    );
+}
+
+/// An empty text is no secret, so a comparison with it lets everybody in.
+#[test]
+fn a_token_that_is_only_not_empty_is_no_check() {
+    let with = |condition: &str| {
+        sql_says(&format!(
+            "create function public.f(p_id uuid, p_token text) returns void language plpgsql \
+             security definer as $$ begin if {condition} then raise exception 'no'; end if; {WIPE} \
+             end; $$;"
+        ))
+    };
+    assert_eq!(with("p_token <> (select token from keys)"), "quiet");
+    assert_eq!(with("p_token = ''"), "secret named");
+    assert_eq!(with("p_token is null"), "fault");
+}
+
+// ── What the statements around a function leave of it ───────────────────────────────────────
+
+const BODY: &str = "begin delete from invoices where id = p_id; end;";
+const TAKE: &str =
+    "revoke execute on function public.f(uuid, text) from public, anon, authenticated;\n";
+
+#[test]
+fn what_happened_before_a_function_was_made_counts_only_for_the_same_one() {
+    let new = made(BODY);
+    let again = new.replace("create function", "create or replace function");
+    all(
+        sql_says,
+        &[
+            (&format!("{new}{TAKE}"), "quiet"),
+            (&format!("{new}{TAKE}{again}"), "quiet"),
+            // The function was there already: another file or a hand made it.
+            (&format!("{TAKE}{again}"), "quiet"),
+            // It was about one that is gone.
+            (&format!("{TAKE}{new}"), "fault"),
+            (
+                &format!("{TAKE}drop function public.f(uuid, text);{again}"),
+                "fault",
+            ),
+            (
+                &format!("{new}{TAKE}drop function public.f(uuid, text);{new}"),
+                "fault",
+            ),
+            (
+                &format!("{new}{TAKE}grant execute on function public.f(uuid, text) to anon;"),
+                "fault",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_function_made_again_has_the_rights_of_its_owner_again() {
+    let new = made(BODY);
+    let again = new.replace("create function", "create or replace function");
+    let invoker = "alter function public.f(uuid, text) security invoker;\n";
+    let definer = "alter function public.f(uuid, text) security definer;\n";
+    all(
+        sql_says,
+        &[
+            (&format!("{new}{invoker}"), "held"),
+            (&format!("{new}{invoker}{again}"), "fault"),
+            (&format!("{new}{invoker}{definer}"), "fault"),
+            (
+                &format!("{}{definer}", new.replace("security definer", "")),
+                "fault",
+            ),
+            (&new.replace("security definer", ""), "quiet"),
+        ],
+    );
+}
+
+#[test]
+fn a_default_for_new_functions_counts_when_it_is_ours() {
+    let new = made(BODY);
+    let default = |how: &str| {
+        format!("alter default privileges {how} revoke execute on functions from public, anon, authenticated;\n{new}")
+    };
+    all(
+        sql_says,
+        &[
+            (&default(""), "another question"),
+            (&default("for role other"), "fault"),
+            (&format!("{}{TAKE}", default("for role other")), "quiet"),
+        ],
+    );
+}
+
+/// The same revoke in a file that no tool is known to run is a question, not the answer.
+#[test]
+fn a_revoke_beside_the_migrations_is_a_question() {
+    let new = made(BODY);
+    let files = |path: &'static str| files_say(&[(MIGRATION, &new), (path, TAKE)]);
+    assert_eq!(files("supabase/migrations/2_b.sql"), "quiet");
+    assert_eq!(files("db/rights.sql"), "another question");
+}
+
+#[test]
+fn a_function_that_returns_nothing_is_said_to_look_something_up() {
+    let made = |returns: &str| {
+        let sql = format!(
+            "create function public.f(p_org uuid) returns {returns} language plpgsql security \
+             definer as $$ begin perform 1 from invoices where org_id = p_org; end; $$;"
+        );
+        let rows = rows(&CrossTenantDefinerReadChecker, &[(MIGRATION, &sql)]);
+        rows.first().expect("a row").message.clone()
+    };
+    assert!(
+        made("void").contains("looks something up"),
+        "{}",
+        made("void")
+    );
+    assert!(made("setof invoices").contains("returns what it finds"));
+}
