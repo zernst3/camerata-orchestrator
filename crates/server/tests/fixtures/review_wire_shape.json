@@ -52,6 +52,7 @@
       "evidence_unverified",
       "restored_without_decision",
       "split_out_without_decision",
+      "check_unfinished",
       "merged_without_decision",
       "engine_check_no_without_correction",
       "critical_without_decision",
@@ -60,6 +61,7 @@
     ],
     "markers": [
       "held",
+      "check_open",
       "possible_false_positive",
       "escalated",
       "candidate",
