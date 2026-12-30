@@ -192,10 +192,7 @@ impl Repo {
         // Weights of a model or an index of a search, whatever their name is. Only a file that the
         // inspection opened itself is looked at.
         for paths in [&found.skipped_oversize, &found.skipped_unreadable] {
-            let data = paths.iter().filter(|path| {
-                let full = root.join(path);
-                is_regular_file_inside(root, &full) && is_data_file(&full)
-            });
+            let data = paths.iter().filter(|path| is_data_inside(root, path));
             let data: Vec<&String> = data.collect();
             missing.retain(|(known, _)| !data.contains(&known));
         }
@@ -244,6 +241,7 @@ impl Repo {
                     }
                     // A file of an unknown type that is no text holds data.
                     Err(NOT_TEXT) if !is_text => {}
+                    Err(_) if !is_text && is_data_inside(root, path) => {}
                     Err(why) => missing.push((path.clone(), why.to_string())),
                 }
             }
@@ -259,6 +257,12 @@ impl Repo {
     fn missing_code(&self) -> impl Iterator<Item = &(String, String)> {
         self.missing.iter().filter(|(path, _)| may_hold_code(path))
     }
+}
+
+/// Whether a file of the repository itself holds data and no code. A link is never opened.
+fn is_data_inside(root: &Path, path: &str) -> bool {
+    let full = root.join(path);
+    is_regular_file_inside(root, &full) && is_data_file(&full)
 }
 
 /// The links whose target the inspection does not know. One to a file or a folder of the repository

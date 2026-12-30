@@ -362,17 +362,50 @@ pub(super) fn takes_alone(program: &PythonProgram<'_>, code: At, schema: At) -> 
 
 /// `super().__init__(name="..", input_schema={..})`.
 fn said_to_base(program: &PythonProgram<'_>, class: At) -> Option<(At, At)> {
-    let tree = program.tree(class.file)?;
-    tree.subtree(class.node).find_map(|node| {
-        let call = At { node, ..class };
-        let callee = tree
-            .child(node, "function")
-            .filter(|_| tree.is(node, "call"))?;
-        if !tree.text(callee).starts_with("super(") || !tree.text(callee).ends_with(".__init__") {
-            return None;
-        }
-        parts(program, &by_name(program, call, &[]))
-    })
+    let mut calls = calls_of_base(program, class);
+    calls.find_map(|call| parts(program, &by_name(program, call, &[])))
+}
+
+/// The calls `super().__init__(..)` in a class.
+fn calls_of_base<'p>(
+    program: &'p PythonProgram<'_>,
+    class: At,
+) -> impl Iterator<Item = At> + use<'p> {
+    let tree = program.tree(class.file).into_iter();
+    let calls = tree.flat_map(move |tree| {
+        tree.subtree(class.node).filter(|node| {
+            let callee = tree.child(*node, "function");
+            let callee = callee.filter(|_| tree.is(*node, "call"));
+            callee
+                .map(|c| tree.text(c))
+                .is_some_and(|callee| callee.starts_with("super(") && callee.ends_with(".__init__"))
+        })
+    });
+    calls.map(move |node| At { node, ..class })
+}
+
+/// The text of `self.name` when the class around it hands it to the class it is made from, which
+/// keeps it: `super().__init__("find_ship")` for `def __init__(self, name): self.name = name`.
+pub(super) fn name_from_base(program: &PythonProgram<'_>, name: At) -> Option<String> {
+    let Value::Param {
+        function: init,
+        index,
+    } = program.value(name)
+    else {
+        return None;
+    };
+    let class = program.class_of_method(program.function_of(name)?)?;
+    let base = program
+        .class_of_method(init)
+        .filter(|base| *base != class)?;
+    let in_base = program.source(program.child(init, "name")?) == "__init__";
+    let wanted = program.parameters(init).get(index)?.name;
+    let mut calls = calls_of_base(program, class).filter(|_| in_base && base != class);
+    let (call, more) = (calls.next()?, calls.next());
+    let order = program.parameters(init).into_iter().skip(1);
+    let order: Vec<&str> = order.map(|p| p.name).collect();
+    let given = by_name(program, call, &order).get(wanted)?;
+    program.text(given).filter(|_| more.is_none())
 }
 
 fn parts(program: &PythonProgram<'_>, given: &Members) -> Option<(At, At)> {

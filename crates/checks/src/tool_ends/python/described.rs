@@ -581,6 +581,7 @@ impl Reader<'_, '_> {
 
     fn name(&mut self, code: At, name: At) -> Option<String> {
         let found = self.program.text(name);
+        let found = found.or_else(|| makers::name_from_base(self.program, name));
         if found.is_none() && self.known.insert(code, None).is_none() {
             self.ends.unread.push(NotRead {
                 place: self.program.place(code),

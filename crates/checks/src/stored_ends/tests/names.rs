@@ -447,8 +447,7 @@ fn two_keys_with_a_part_that_changes_are_one_question() {
             "export const save = (id, v) => localStorage.setItem(`session.${{id}}`, v); {more}"
         );
         let found = compared(&[("load.js", &load), ("save.js", &save)]);
-        let said = (found.differences.len(), found.held.len(), found.loose.len());
-        said
+        (found.differences.len(), found.held.len(), found.loose.len())
     };
     assert_eq!(app("session.${id}", ""), (0, 0, 0));
     assert_eq!(app("visit.${id}", ""), (0, 1, 0));

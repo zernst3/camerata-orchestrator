@@ -425,16 +425,17 @@ On the practice apps nothing opened: 22 of 24 planted faults are certain as befo
 - **A tool that is registered with its code and described once more** for the model that calls it. Each description is held against the code. That needs a call that hands on name and arguments as they are; one that changes them stays "can't tell".
 - **A function that several tools share** reads for each of them only the fields that its own call hands over. Before, one correct app got a certain report here, in a version that was never pushed.
 - **One tool for several actions** in Python: a field of the arguments picks the function from a table that is shown, and each of them is followed.
+- **A class for each tool that hands its name to the class above it** (`super().__init__(NAME)`), in Python.
 - **The same answer at every run.** Some of what is said depended on the order in which files came out of an unordered set, so one app could get other lines from one run to the next. The order is fixed now.
 
 | Practice apps, round 7 | Result |
 |---|---|
 | 17 unchanged apps | 0 false reports, 29 "can't tell", 1.7 for each app (10 and 7 of them in two apps) |
-| 4 repositories with such servers, unchanged | 162 tools agree, 0 false reports, 3 "can't tell" |
+| 4 repositories with such servers, unchanged | 177 tools agree, 0 false reports, 3 "can't tell" |
 | 24 faults planted before | 22 certain, 2 open |
 | 9 new faults in copies of these servers | 6 certain, 2 open, 1 passed over |
 
-Passed over: a field that the description lets the model leave out, handed as it is to a package that needs it. Open: a wrong name beside a call that runs for every tool, and one whose right name stands in another text of the server. **Not read yet:** tools in Python whose class hands its name to the class above it (15 in one repository, named in a line as not read).
+Passed over: a field that the description lets the model leave out, handed as it is to a package that needs it. Open: a wrong name beside a call that runs for every tool, and one whose right name stands in another text of the server.
 
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)
 

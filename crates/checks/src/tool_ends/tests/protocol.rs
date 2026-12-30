@@ -376,3 +376,56 @@ fn a_table_by_a_changed_name_is_not_one_of_actions() {
     let said = format!("{:?} {:?}", found.differences, found.notes);
     assert!(!said.contains("title"), "{said}");
 }
+
+/// A class for each tool that hands its name to the class it is made from.
+#[test]
+fn a_class_that_gives_its_name_to_the_one_above() {
+    let source = r#"
+from mcp.server import Server
+from mcp.types import Tool
+FIND = "find_ship"
+class Handler:
+    def __init__(self, tool_name: str):
+        self.name = tool_name
+    def run_tool(self, args: dict):
+        raise NotImplementedError()
+class Find(Handler):
+    def __init__(self):
+        super().__init__(FIND)
+    def get_tool_description(self):
+        return Tool(name=self.name, description="f", inputSchema={"type": "object", "properties": {"harbour": {"type": "string"}}, "required": ["harbour"]})
+    def run_tool(self, args: dict):
+        return find(args["harbour"].strip())
+app = Server("harbour")
+handlers = {}
+def add(handler: Handler):
+    handlers[handler.name] = handler
+def get(name: str):
+    if name not in handlers:
+        return None
+    return handlers[name]
+add(Find())
+@app.list_tools()
+async def list_tools():
+    return [one.get_tool_description() for one in handlers.values()]
+@app.call_tool()
+async def call_tool(name: str, arguments: dict):
+    handler = get(name)
+    if not handler:
+        raise ValueError(name)
+    return handler.run_tool(arguments)
+"#;
+    let files = [("server.py", source)];
+    assert_eq!(counted(&files), (0, 0, 1));
+    assert_eq!(
+        with(&files, "args[\"harbour\"]", "args[\"port\"]"),
+        (1, 0, 0)
+    );
+    // A name that is made stays out, with a line of its own.
+    let made = source.replace("super().__init__(FIND)", "super().__init__(make())");
+    let found = compared(&[("server.py", &made)]);
+    assert!(found
+        .lines()
+        .iter()
+        .any(|l| l.contains("the name of a tool is made")));
+}

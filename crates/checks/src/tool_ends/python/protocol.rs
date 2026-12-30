@@ -38,7 +38,6 @@ impl Handlers {
         let mut found = Handlers::default();
         let servers: Vec<At> = program
             .all("call")
-            .into_iter()
             .filter(|call| is_a_server(program, *call))
             .collect();
         if servers.is_empty() {
