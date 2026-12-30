@@ -404,12 +404,14 @@ From the second review of the first step. None of them holds it back.
 
 - Two windows on one row: when the other window saved the same check and the answer to this window's Save gets lost, taking back removes the check of the other window from the Detail. Its severity and its Confirmed stay. Reading the edits of the row once more right before the first write would settle it. Settled in the second step: Save is one request, so nothing is taken back.
 - When a write gets no answer within 60 seconds because the server is still busy, the edits of the row are read before that write is stored. The form then doesn't say that a part may be saved, and the edit arrives later. Settled in the second step in the same way. The form then says that the check may be saved.
-- **Save** right after **Undo**, before the page has read the row again, is refused with "Decided elsewhere after you looked". Nothing is lost and a second press works, but nobody decided elsewhere.
+- **Save** right after **Undo**, before the page has read the row again, is refused with "Decided elsewhere after you looked". Nothing is lost and a second press works, but nobody decided elsewhere. All decisions share this sentence, so it is a change for all of them and not for the check alone.
 - An Undo that is refused after the reviewer went on to another row, and a stale edit's Reapply or Discard, are still said by a line in the pane, as the refused Save was before.
 
 From the review of the second step. Its three faults are repaired: two different checks of one Fix, a question with code marks and an undo that stops half way. So are the keyboard after **Undo the check**, the reason of a severity whose check was answered with "no problem" and most of the time an Undo of a very large group took.
 
-- Half an answer (who said it and the note) is gone when another row is picked. The other forms of the pane do the same. The list of kept texts that is being built for the navigation should take this form in too.
+- Half an answer (who said it and the note) was gone when another row was picked, and so was half a question. Repaired: both wait on their row until **Save** or **Cancel**. The other forms of the pane still lose what is typed. The list of kept texts that is being built for the navigation should take the whole pane in, and these two with it.
+- An answer whose undo stopped half way was still offered by the stale line after the code changed. Repaired: the undo comes to its end first and only the check comes over. A check whose own undo stopped half way isn't offered any more in that case, but its stale Confirmed is, without the question. A person has to press it.
+- The time to answer or to undo grows faster than the number of rows. The review measured 0.8 and 0.9 seconds for 1,000 rows and 10 and 13 for 4,000 in a debug build. One question for that many rows is unlikely.
 
 From the review of the look-up. Its three faults are repaired: a search that was cut off said "nothing found", a look-up could read a newer inspection than the list names and the path of the finding stood outside the marks.
 

@@ -166,13 +166,17 @@ pub fn of_rows<'d>(
 }
 
 /// The check that waits with the stale decision `decision` of the row it was made on. A decision of a
-/// group waits row by row, so `decision` is the record of the row.
+/// group waits row by row, so `decision` is the record of the row. While an answer is being taken back,
+/// its False positive or the Confirmed below it can be the one that waits.
 pub fn waiting_with<'c>(checks: &'c [CheckRecord], decision: &str) -> Option<&'c CheckRecord> {
     checks
         .iter()
         .rev()
         .filter(|c| c.is_active() && c.parts.is_some() && c.undo_begun_at.is_none())
-        .find(|c| c.stands_on() == Some(decision))
+        .find(|c| {
+            c.stands_on() == Some(decision)
+                || (c.cut_short() == Some(CutShort::UndoOfAnswer) && c.decision() == Some(decision))
+        })
 }
 
 /// The severity an answer sets; `None` for "no problem".

@@ -360,11 +360,14 @@ async fn a_stale_decision_brings_its_check_with_it() {
     row.stale_check = Some(StaleCheckView {
         id: "chk-9".into(),
         what: "Can it hold a link?".into(),
+        answer_goes: false,
     });
     let writes = RecordingWrites::default();
     let outcome = reapply_stale_decision(&writes, &row, "insp-2")
         .await
         .unwrap();
+    let said = |o: &Outcome| o.undo.as_ref().map(|(_, m)| m.clone()).unwrap();
+    assert!(said(&outcome).contains("Its check came with it."));
     let log = writes.log.borrow().clone();
     let [Written::UseCheckAgain(req)] = log.as_slice() else {
         panic!("{log:?}");
@@ -372,4 +375,14 @@ async fn a_stale_decision_brings_its_check_with_it() {
     assert_eq!(req.check, "chk-9");
     assert_eq!(req.decision.key, row.site_key);
     assert!(matches!(outcome.undo, Some((UndoAction::Checks(_), _))));
+
+    // An answer that was being taken back stays behind, and the pane says so before and after.
+    let line = |row: &SiteRow| decision_line(row, &DetailContext::default()).text;
+    assert!(!line(&row).contains("without it"));
+    row.stale_check.as_mut().unwrap().answer_goes = true;
+    assert!(line(&row).contains("Reapply brings the check back without it"));
+    let outcome = reapply_stale_decision(&writes, &row, "insp-2")
+        .await
+        .unwrap();
+    assert!(said(&outcome).contains("open again, without its answer"));
 }

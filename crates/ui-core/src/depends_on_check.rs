@@ -36,6 +36,7 @@ pub const NOTE_REASON: &str = "Taken from a reviewer's note";
 
 pub mod answer;
 pub mod group;
+pub mod half_typed;
 
 // ── The ready questions ───────────────────────────────────────────────────────────────────
 
