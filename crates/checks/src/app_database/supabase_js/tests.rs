@@ -3,6 +3,8 @@ use camerata_api_types::app_database::Related;
 use super::*;
 
 mod asks;
+mod by_type;
+mod chosen_names;
 mod clients;
 mod contexts;
 mod frameworks;
@@ -59,7 +61,13 @@ fn said(query: &Query) -> String {
         Asks::Function {
             function,
             arguments,
-        } => format!("{}({})", shown(function), names(arguments)),
+            rows,
+        } => {
+            let rows = rows.as_ref();
+            let rows = rows.map(|rows| format!(" rows[{}]", names(&rows.reads)));
+            let rows = rows.unwrap_or_default();
+            format!("{}({}){rows}", shown(function), names(arguments))
+        }
     }
 }
 

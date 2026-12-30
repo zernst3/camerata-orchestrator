@@ -259,8 +259,66 @@ const WITH_VIEWS: &[(&str, &[&str])] = &[(
     ],
 )];
 
+/// Extensions that create functions and types, and no table or view in the schema of the app.
+const ONLY_FUNCTIONS: &[&str] = &[
+    "autoinc",
+    "bloom",
+    "cube",
+    "dblink",
+    "dict_int",
+    "dict_xsyn",
+    "earthdistance",
+    "file_fdw",
+    "hstore",
+    "index_advisor",
+    "insert_username",
+    "intarray",
+    "isn",
+    "lo",
+    "ltree",
+    "pageinspect",
+    "pg_hashids",
+    "pg_jsonschema",
+    "pgrowlocks",
+    "pgstattuple",
+    "plpgsql_check",
+    "postgres_fdw",
+    "refint",
+    "seg",
+    "sslinfo",
+    "tablefunc",
+    "tcn",
+    "tsm_system_rows",
+    "tsm_system_time",
+    "xml2",
+];
+
+/// Extensions that create functions, and these tables and views.
+const WITH_TABLES: &[(&str, &[&str])] = &[(
+    "postgis",
+    &["geography_columns", "geometry_columns", "spatial_ref_sys"],
+)];
+
+/// The extension that keeps everything in a schema of its own, but for a view `decrypted_orders`
+/// beside a table whose columns it encrypts.
+pub(super) const WITH_DECRYPTED_VIEWS: &str = "pgsodium";
+
 /// What an extension may create that no list has.
-pub(super) fn hides(extension: &str) -> Hides {
+pub(super) fn all_hidden(extension: &str) -> Vec<Hides> {
+    if extension == WITH_DECRYPTED_VIEWS {
+        return Vec::new();
+    }
+    if ONLY_FUNCTIONS.contains(&extension) {
+        return vec![Hides::AllFunctions];
+    }
+    if let Some((_, tables)) = WITH_TABLES.iter().find(|(name, _)| *name == extension) {
+        let tables = tables.iter().map(ToString::to_string).collect();
+        return vec![Hides::AllFunctions, Hides::Names(tables)];
+    }
+    vec![hides(extension)]
+}
+
+fn hides(extension: &str) -> Hides {
     let mut with_views = WITH_VIEWS.iter();
     if let Some((_, names)) = with_views.find(|(name, _)| *name == extension) {
         return Hides::Names(names.iter().map(ToString::to_string).collect());

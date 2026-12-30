@@ -365,6 +365,11 @@ fn settled(program: &Program<'_>, at: At, found: BTreeSet<Address>) -> BTreeSet<
         let all = addresses(program, at);
         names.extend(all.iter().map(|name| variable(name)));
     }
+    // `process.env.AUTH_SUPABASE_URL || process.env.SUPABASE_URL` works with the app's own project,
+    // so that one has every name of the queries.
+    if let Some(own) = with_own_in_reserve(program, at, 4) {
+        return BTreeSet::from([Address::Named(own)]);
+    }
     let is_a_choice = matches!(
         program.value(at),
         Value::Code(at) if program.kind(at) == "ternary_expression"
@@ -376,6 +381,42 @@ fn settled(program: &Program<'_>, at: At, found: BTreeSet<Address>) -> BTreeSet<
         Some(_) => found,
         None if found.is_empty() => BTreeSet::from([Address::NotShown(called(program, at))]),
         None => found,
+    }
+}
+
+/// The setting of the app's own project where the code takes the first setting that is there.
+fn with_own_in_reserve(program: &Program<'_>, at: At, left: usize) -> Option<String> {
+    let left = left.checked_sub(1)?;
+    let Value::Code(at) = program.value(at) else {
+        return None;
+    };
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let here = |node| At { node, ..at };
+    let node = module.bare(at.node);
+    match tree.kind(node) {
+        "binary_expression" => {
+            let sign = tree.child(node, "operator").map(|sign| tree.text(sign));
+            if !matches!(sign, Some("||" | "??")) {
+                return None;
+            }
+            let names = addresses(program, here(node));
+            let mut names = names.iter().map(|name| variable(name));
+            names.find(|name| is_constant(name) && words_of(name).is_empty())
+        }
+        "call_expression" => {
+            // `explicit.replace(/\\/$/, "")`
+            let called = module.bare(tree.child(node, "function")?);
+            if let Some(function) = program.callee(here(node)) {
+                let mut returns = program.returns(function).into_iter();
+                return returns.find_map(|one| with_own_in_reserve(program, one, left));
+            }
+            let is_changed = tree.child(called, "property").map(|p| tree.text(p));
+            let is_changed = matches!(is_changed, Some("replace" | "trim" | "toString"));
+            let object = tree.child(called, "object").filter(|_| is_changed)?;
+            with_own_in_reserve(program, here(object), left)
+        }
+        _ => None,
     }
 }
 

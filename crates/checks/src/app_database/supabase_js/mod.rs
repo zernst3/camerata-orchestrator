@@ -6,6 +6,7 @@
 
 mod address;
 mod by_framework;
+mod by_type;
 mod callers;
 mod chain;
 mod checked;
@@ -36,7 +37,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use camerata_api_types::app_database::{
-    Asks, Fields, Hides, Name, NotRead, Place, Query, RepoDatabase, Shown,
+    Asks, Fields, Hides, Name, NotRead, OfRows, Place, Query, RepoDatabase, Shown,
 };
 
 use self::address::{Addresses, Project};
@@ -66,15 +67,13 @@ mod reasons {
          client asks";
     pub(super) const SCHEMA: &str = "the code does not show the schema it asks";
     pub(super) const CLIENT: &str = "its client was not traced to a package of Supabase";
-    pub(super) const FILE: &str = "queries in this file type are not read";
+    pub(super) const FILE: &str = crate::app_database::FILE_TYPE;
     pub(super) const TAKEN_OUT: &str =
         "the method is taken away from its client, and such a call is not read";
     /// How the coverage line calls it.
     pub(super) const OWN_FILE: &str =
         "calls of functions of the app whose file was not read, with a client,";
     pub(super) const LISTENER: &str = "a listener on the changes of a table is not compared";
-    pub(super) const OF_A_FUNCTION: &str =
-        "the columns of what a function gives back are not compared";
     pub(super) const MIXED: &str =
         "a condition decides on the table and on the columns, and the code does not show which go \
          together";
@@ -367,6 +366,7 @@ impl<'s> Asking<'_, 's> {
                 Asks::Function {
                     function: table,
                     arguments: nothing,
+                    rows: None,
                 }
             };
             found.queries.push(Query {
@@ -596,9 +596,8 @@ impl<'s> Asking<'_, 's> {
                 Argument::LeftOut => None,
             });
             let texts = first.map(|at| {
-                let texts = Texts::new(self.program).read(at);
-                let texts = texts.iter().map(|t| column::with_paths(t));
-                texts.collect::<Vec<Option<String>>>()
+                let is_own = chain.starts_beside(self.program, at);
+                column::texts(self.traced, at, is_own)
             });
             let texts = texts.unwrap_or_else(|| vec![Some("*".to_string())]);
             varies |= texts.len() > 1;
@@ -790,19 +789,29 @@ impl<'s> Asking<'_, 's> {
                 }
             }
         };
-        let under = chain.links.iter().filter_map(|link| link.under.clone());
+        let mut under: Vec<String> = (chain.links.iter())
+            .filter_map(|link| link.under.clone())
+            .collect();
+        let mut rows = None;
         if chain.links.iter().any(Link::names_columns) {
-            open = open.or(Some(reasons::OF_A_FUNCTION));
+            let of = self.table(function.clone(), is_one, chain);
+            open = open.or(of.open);
+            sometimes.extend(of.sometimes);
+            under = of.under;
+            if let Asks::Table { reads, related, .. } = of.asks {
+                rows = Some(OfRows { reads, related });
+            }
         }
         Read {
             asks: Asks::Function {
                 function,
                 arguments,
+                rows,
             },
             all_columns: false,
             conflict: Vec::new(),
             sometimes,
-            under: under.collect(),
+            under,
             open,
         }
     }

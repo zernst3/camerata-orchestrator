@@ -5,10 +5,13 @@
 use camerata_api_types::app_database::DEFAULT_SCHEMA;
 
 use super::by_framework;
+use super::by_type;
+pub(super) use super::by_type::of_type;
 use super::clients::{Asked, Clients};
 use super::context;
+use super::listed;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Origin, Param};
-use crate::client_server::syntax::{plain_key, At, FileId, Outside, Program, Value};
+use crate::client_server::syntax::{At, FileId, Outside, Program, Value};
 use crate::client_server::text::{plain, Reader};
 
 /// A client of Supabase.
@@ -21,7 +24,7 @@ pub(super) struct Client {
 }
 
 impl Client {
-    fn of_default() -> Self {
+    pub(super) fn of_default() -> Self {
         Client {
             schema: Some(DEFAULT_SCHEMA.to_string()),
             made_at: None,
@@ -192,6 +195,18 @@ fn called<'s>(program: &Clients<'_, 's>, call: At, left: usize) -> Option<Client
         }
         _ => {}
     }
+    // `let session: Session; ...; session.getClient()`
+    if tree.is(function, "member_expression") {
+        let object = here(tree.child(function, "object")?);
+        let key = tree.text(tree.child(function, "property")?);
+        let class = by_type::class_of(program, object, left);
+        let method = class.map(|class| program.member_of(Value::Instance(class), key));
+        if let Some(Value::Code(method)) = method {
+            if is_function(program.kind(method)) {
+                return given_back(program, method, left);
+            }
+        }
+    }
     // `c.get("supabase")` after `c.set("supabase", client)`
     let of = tree.child(function, "property").map(|p| tree.text(p));
     match (of, arguments.as_slice()) {
@@ -203,10 +218,15 @@ fn called<'s>(program: &Clients<'_, 's>, call: At, left: usize) -> Option<Client
     }
 }
 
-/// The client that a function gives back.
+/// The client that a function gives back, by what it returns or by the type that it says.
 pub(super) fn given_back(program: &Clients<'_, '_>, function: At, left: usize) -> Option<Client> {
     let returns = program.returns(function).into_iter();
-    Client::one_of(returns.filter_map(|one| trace(program, one, left)))
+    let made = Client::one_of(returns.filter_map(|one| trace(program, one, left)));
+    made.or_else(|| {
+        let typed = program.module(function.file)?;
+        let node = typed.tree.child(function.node, "return_type")?;
+        of_type(program, At { node, ..function }, &[], left)
+    })
 }
 
 /// A client with the schema of its options: `createClient(url, key, { db: { schema: "billing" } })`.
@@ -250,7 +270,7 @@ pub(super) fn text(program: &Program<'_>, at: At) -> Option<String> {
     }
 }
 
-fn named<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> {
+pub(super) fn named<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> {
     let module = program.module(at.file)?;
     let name = module.tree.text(at.node);
     match module.binding(name, at.node) {
@@ -280,7 +300,11 @@ fn named<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> {
                 given_in(program, file, name, left)
             }
         },
-        _ => given_in(program, at.file, name, left),
+        _ => given_in(program, at.file, name, left).or_else(|| {
+            let all = listed::looped(program, at)?.into_iter();
+            let left = left.checked_sub(1)?;
+            Client::one_of(all.filter_map(|one| trace(program, one, left)))
+        }),
     }
 }
 
@@ -305,7 +329,12 @@ fn given_in<'s>(
 }
 
 /// `const { supabase } = useSession()`, `const { data: { client } } = ...`
-fn taken<'s>(program: &Clients<'_, 's>, from: At, path: &[&'s str], left: usize) -> Option<Client> {
+pub(super) fn taken<'s>(
+    program: &Clients<'_, 's>,
+    from: At,
+    path: &[&'s str],
+    left: usize,
+) -> Option<Client> {
     let left = left.checked_sub(1)?;
     let mut value = program.value(from);
     let at = match &value {
@@ -409,7 +438,12 @@ fn member<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> 
             parameter(program, file, &param, left)
         }
         Value::Code(value) => taken(program, value, &[key], left),
-        _ => None,
+        _ => field(
+            program,
+            by_type::class_of(program, here(object), left)?,
+            key,
+            left,
+        ),
     }
 }
 
@@ -450,100 +484,18 @@ fn parameter<'s>(
 ) -> Option<Client> {
     let module = program.module(file)?;
     let tree = &module.tree;
-    let list = tree.child(param.function, "parameters")?;
-    let one = tree.children(list).nth(param.index)?;
-    match tree.child(one, "type") {
+    // `supabase => ...` has no list.
+    let list = tree.child(param.function, "parameters");
+    let one = list.and_then(|list| tree.children(list).nth(param.index));
+    match one.and_then(|one| tree.child(one, "type")) {
         Some(node) => {
             let by_type = of_type(program, At { file, node }, &param.path, left);
-            let is_open = context::says_nothing(tree.text(node));
-            by_type.or_else(|| is_open.then(|| context::by_callers(program, file, param, left))?)
+            by_type.or_else(|| {
+                let is_open = context::says_nothing(tree.text(node))
+                    || by_type::leaves_open(program, file, param);
+                is_open.then(|| context::by_callers(program, file, param, left))?
+            })
         }
         None => context::parameter(program, file, param, left),
     }
-}
-
-/// Whether the type at `at`, or the member of it that `path` leads to, is a client.
-pub(super) fn of_type(
-    program: &Clients<'_, '_>,
-    at: At,
-    path: &[&str],
-    left: usize,
-) -> Option<Client> {
-    let left = left.checked_sub(1)?;
-    let look = || type_at(program, at, path, left);
-    match path {
-        [] => program.once(Asked::Type(at, left), look),
-        _ => look(),
-    }
-}
-
-/// `{ from: (table: keyof Database["public"]["Tables"]) => any }`: the shape of a client, written by
-/// hand, with the tables of the types that the platform generates.
-fn is_like_a_client(program: &Clients<'_, '_>, at: At) -> bool {
-    let Some(module) = program.module(at.file) else {
-        return false;
-    };
-    let tree = &module.tree;
-    let mut members = tree.subtree(at.node).filter(|n| {
-        matches!(tree.kind(*n), "property_signature" | "method_signature")
-            && tree.child(*n, "name").map(|n| tree.text(n)) == Some("from")
-    });
-    members.any(|member| {
-        let text = tree.text(member).replace('\'', "\"");
-        text.contains("Database[\"public\"][\"Tables\"]")
-    })
-}
-
-fn type_at(program: &Clients<'_, '_>, at: At, path: &[&str], left: usize) -> Option<Client> {
-    let module = program.module(at.file)?;
-    let tree = &module.tree;
-    let here = |node| At {
-        file: at.file,
-        node,
-    };
-    if let [key, rest @ ..] = path {
-        let mut members = tree
-            .subtree(at.node)
-            .filter(|n| tree.is(*n, "property_signature"));
-        let member = members.find(|n| {
-            let name = tree.child(*n, "name");
-            name.is_some_and(|name| plain_key(tree.text(name)) == *key)
-        });
-        if let Some(typed) = member.and_then(|m| tree.child(m, "type")) {
-            return of_type(program, here(typed), rest, left);
-        }
-    }
-    if path.is_empty() && is_like_a_client(program, at) {
-        return Some(Client::of_default());
-    }
-    tree.subtree(at.node).find_map(|node| {
-        let kind = tree.kind(node);
-        // `typeof getClient`, also as `typeof getClient<Schema>`
-        let up = tree.parent(node);
-        let with_type = tree.is(up, "instantiation_expression");
-        let up = if with_type { tree.parent(up) } else { up };
-        let is_asked = tree.is(up, "type_query");
-        if kind != "type_identifier" && !(kind == "identifier" && is_asked) {
-            return None;
-        }
-        let name = tree.text(node);
-        if is_asked {
-            // `ReturnType<typeof createClient>`, `typeof supabase`
-            return match program.value(here(node)) {
-                Value::Code(made) if is_function(program.kind(made)) => {
-                    given_back(program, made, left)
-                }
-                made if is_maker(&made) => Some(Client::of_default()),
-                _ => named(program, here(node), left),
-            };
-        }
-        if let Some(Binding::Import { specifier, origin }) = module.binding_of_file(name) {
-            if is_supabase(specifier) {
-                let is_client = matches!(origin, Origin::Named(n) if n.ends_with("Client"));
-                return (is_client && path.is_empty()).then(Client::of_default);
-            }
-        }
-        let declared = context::declared(program, here(node))?;
-        (declared != at).then(|| of_type(program, declared, path, left))?
-    })
 }

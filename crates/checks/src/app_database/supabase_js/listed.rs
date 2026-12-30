@@ -24,8 +24,91 @@ pub(super) fn texts(program: &Clients<'_, '_>, at: At) -> Option<Vec<String>> {
         let map = module.tree.child(node, "object")?;
         return all(program, items(program, At { node: map, ..at })?, &[]);
     }
+    if let Some(all) = in_a_pair(program, at) {
+        return all;
+    }
     let (list, path) = in_a_loop(module, at).or_else(|| in_a_function(program, at))?;
     all(program, items(program, list)?, &path)
+}
+
+/// `COLUMNS.join(", ")` with a list that stands in the code.
+pub(super) fn joined(program: &Clients<'_, '_>, at: At) -> Option<String> {
+    let Value::Code(call) = program.value(at) else {
+        return None;
+    };
+    let module = program.module(call.file)?;
+    let tree = &module.tree;
+    let node = module.bare(call.node);
+    let here = |node| At { node, ..call };
+    let function = tree
+        .is(node, "call_expression")
+        .then(|| tree.child(node, "function"))??;
+    let is_join = tree.child(function, "property").map(|p| tree.text(p)) == Some("join");
+    let list = tree.child(function, "object").filter(|_| is_join)?;
+    let between = match module.arguments(node).first() {
+        Some(sign) => text(program, here(*sign))?,
+        None => ",".to_string(),
+    };
+    let texts = items(program, here(list))?
+        .into_iter()
+        .map(|item| match program.value(item) {
+            Value::Code(at) => text(program, at),
+            _ => None,
+        });
+    let texts: Option<Vec<String>> = texts.collect();
+    Some(texts?.join(&between))
+}
+
+/// `const [by, value] = slug ? ["slug", slug] : ["id", id]`: what the name may be, by the place it
+/// has in each list. The inner `None`: a list does not show it.
+#[allow(clippy::option_option)]
+fn in_a_pair(program: &Clients<'_, '_>, at: At) -> Option<Option<Vec<String>>> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let name = tree.is(at.node, "identifier").then(|| tree.text(at.node))?;
+    if !matches!(module.binding(name, at.node), Some(Binding::Other)) {
+        return None;
+    }
+    let mut inside = at.node;
+    while tree.parent(inside) != inside {
+        inside = tree.parent(inside);
+        if !matches!(tree.kind(inside), "statement_block" | "program") {
+            continue;
+        }
+        let mut made = tree
+            .children(inside)
+            .filter(|n| tree.is(*n, "lexical_declaration"))
+            .flat_map(|n| tree.children(n));
+        let found = made.find_map(|one| {
+            let names = tree
+                .child(one, "name")
+                .filter(|n| tree.is(*n, "array_pattern"))?;
+            let written = tree.text(names).replace(' ', "");
+            let is_whole = !written.contains(",,") && !written.starts_with("[,");
+            let mut parts = tree.children(names);
+            let index = parts.position(|n| tree.text(n) == name)?;
+            let value = tree.child(one, "value").filter(|_| is_whole)?;
+            Some((index, value))
+        });
+        let Some((index, value)) = found else {
+            continue;
+        };
+        let value = module.bare(value);
+        let sides = match tree.kind(value) {
+            "ternary_expression" => vec![
+                tree.child(value, "consequence")?,
+                tree.child(value, "alternative")?,
+            ],
+            _ => vec![value],
+        };
+        let texts = sides.into_iter().map(|side| {
+            let list = items(program, At { node: side, ..at })?;
+            all(program, vec![*list.get(index)?], &[])
+        });
+        let texts: Option<Vec<Vec<String>>> = texts.collect();
+        return Some(texts.map(|all| all.concat()));
+    }
+    None
 }
 
 fn all<'s>(program: &Clients<'_, 's>, items: Vec<At>, path: &[&'s str]) -> Option<Vec<String>> {
@@ -79,14 +162,22 @@ pub(super) fn of_type(program: &Clients<'_, '_>, at: At) -> Option<BTreeSet<Stri
     is_map.then(|| module.tree.children(node).map(of).collect())?
 }
 
+/// How often a list takes in another one.
+const MAX_DEEP: usize = 6;
+
 /// The items of a list, or the values of an object.
 fn items(program: &Clients<'_, '_>, at: At) -> Option<Vec<At>> {
+    items_in(program, at, MAX_DEEP)
+}
+
+fn items_in(program: &Clients<'_, '_>, at: At, left: usize) -> Option<Vec<At>> {
+    let left = left.checked_sub(1)?;
     let module = program.module(at.file)?;
     let node = module.bare(at.node);
     if let Some(function) = module.tree.child(node, "function") {
         let of = *module.arguments(node).first()?;
         return match module.tree.text(function) {
-            "Object.values" => items(program, At { node: of, ..at }),
+            "Object.values" => items_in(program, At { node: of, ..at }, left),
             _ => None,
         };
     }
@@ -102,9 +193,16 @@ fn items(program: &Clients<'_, '_>, at: At) -> Option<Vec<At>> {
     let here = |node| At { node, ..list };
     match tree.kind(node) {
         "array" => {
-            let mut items = tree.children(node);
-            let is_open = items.any(|item| tree.is(item, "spread_element"));
-            (!is_open).then(|| tree.children(node).map(here).collect())
+            let parts = tree.children(node).map(|item| {
+                // `[...COLUMNS, "note"]`
+                let more = tree.is(item, "spread_element");
+                match more.then(|| tree.children(item).next()).flatten() {
+                    Some(list) => items_in(program, here(list), left),
+                    None => (!more).then(|| vec![here(item)]),
+                }
+            });
+            let parts: Option<Vec<Vec<At>>> = parts.collect();
+            Some(parts?.concat())
         }
         "object" => {
             let of = |member| tree.is(member, "pair").then(|| tree.child(member, "value"));
@@ -113,6 +211,12 @@ fn items(program: &Clients<'_, '_>, at: At) -> Option<Vec<At>> {
         }
         _ => None,
     }
+}
+
+/// What a name of a loop stands for: `for (const client of [admin, visitor])`.
+pub(super) fn looped(program: &Clients<'_, '_>, at: At) -> Option<Vec<At>> {
+    let (list, path) = in_a_loop(program.module(at.file)?, at)?;
+    path.is_empty().then(|| items(program, list))?
 }
 
 /// `for (const table of TABLES)`, `for (const { table } of ORDERS)`, `one.table`

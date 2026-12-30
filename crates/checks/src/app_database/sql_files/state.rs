@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
-    Column, ForeignKey, Function, Hides, Name, NotRead, Place, Removed, Schema, Table, View,
+    Column, ForeignKey, Function, Gives, Hides, Name, NotRead, Place, Removed, Schema, Table, View,
 };
 
 use super::fills::Filling;
-use super::statement::{NewColumn, NewFunction, NewKey, Part};
+use super::statement::{NewColumn, NewFunction, NewKey, NewRows, Part};
 use super::triggers::{Take, Triggers};
 use super::unique::Unique;
 
@@ -49,6 +49,8 @@ pub(super) struct State {
     pub(super) order_is_clear: bool,
     /// Whether the files that are read now are ones that nothing is known to run.
     pub(super) is_loose: bool,
+    /// Where the extension comes that puts a view `decrypted_orders` beside a table.
+    pub(super) decrypts: Option<Place>,
 }
 
 /// Finds the line on which a statement writes a name.
@@ -112,6 +114,17 @@ impl State {
         self.removed.retain(|r| !is_it(r));
         self.may_be_gone
             .retain(|r| !(is_it(r) && (clear || r.place.path == place.path)));
+    }
+
+    /// The views that an extension may put beside the tables.
+    pub(super) fn hide_decrypted(&mut self) {
+        let Some(place) = self.decrypts.take() else {
+            return;
+        };
+        let tables = self.tables.keys();
+        let views = tables.map(|t| format!("decrypted_{}", t.name)).collect();
+        let why = "the extension that encrypts columns may make it";
+        self.not_read(place, why, Hides::Names(views));
     }
 
     pub(super) fn known(&self) -> BTreeSet<Name> {
@@ -539,12 +552,14 @@ impl State {
 
     pub(super) fn make_function(&mut self, new: NewFunction, place: Place, text: &str) {
         self.is_back(&new.name, None, &place);
+        let gives = given_back(&new, &place);
         let function = Function {
             name: new.name,
             place,
             arguments: new.arguments,
             takes_any: new.takes_any,
             only_type: only(&new.types),
+            gives,
         };
         let same = |m: &Made| m.function.name == function.name && m.types == new.types;
         self.functions.retain(|m| !same(m));
@@ -559,6 +574,7 @@ impl State {
     /// with other names for its arguments.
     pub(super) fn may_make_function(&mut self, new: NewFunction, place: Place, text: &str) {
         self.is_back(&new.name, None, &place);
+        let gives = given_back(&new, &place);
         self.functions.push(Made {
             function: Function {
                 name: new.name,
@@ -566,6 +582,7 @@ impl State {
                 arguments: new.arguments,
                 takes_any: new.takes_any,
                 only_type: only(&new.types),
+                gives,
             },
             types: new.types,
             text: text.to_string(),
@@ -746,4 +763,33 @@ fn only(types: &[String]) -> Option<String> {
         [only] => Some(only.clone()),
         _ => None,
     }
+}
+
+/// The rows of a new function, those of a list as a table with the name of the function.
+fn given_back(new: &NewFunction, place: &Place) -> Option<Gives> {
+    Some(match new.gives.as_ref()? {
+        NewRows::Of(table) => Gives::Table(table.clone()),
+        NewRows::With(names) => {
+            let columns = names.iter().map(|name| Column {
+                name: name.clone(),
+                place: place.clone(),
+                required: false,
+                default: false,
+                may_be_filled: None,
+                may_be_required: false,
+                unique: false,
+                unique_may_be_gone: false,
+            });
+            Gives::Rows(Box::new(Table {
+                name: new.name.clone(),
+                place: place.clone(),
+                made: true,
+                columns: columns.collect(),
+                foreign_keys: Vec::new(),
+                keys_removed: Vec::new(),
+                unique: Vec::new(),
+                not_whole: None,
+            }))
+        }
+    })
 }

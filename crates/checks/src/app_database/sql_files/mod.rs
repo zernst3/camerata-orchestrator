@@ -93,7 +93,9 @@ impl Reader for SqlFiles {
             let own = rewritten
                 .as_ref()
                 .map_or(own, |files| files.iter().collect());
-            schemas.push(schema(folder.clone(), own, &scripts, &loose));
+            let beside = loose.iter().filter(|f| is_beside(&f.0, folder, &folders));
+            let beside: Vec<&File> = beside.copied().collect();
+            schemas.push(schema(folder.clone(), own, &scripts, &beside));
         }
         if let ([], Some(first)) = (folders.as_slice(), loose.first()) {
             schemas.push(schema(first.0.clone(), Vec::new(), &[], &loose));
@@ -103,6 +105,17 @@ impl Reader for SqlFiles {
             ..RepoDatabase::default()
         }
     }
+}
+
+/// Whether a file that stands in no folder of migrations is about the database of this one: no other
+/// folder stands nearer to it.
+fn is_beside(path: &str, folder: &str, folders: &[String]) -> bool {
+    let shared = |of: &str| {
+        let both = path.split('/').zip(of.split('/'));
+        both.take_while(|(a, b)| a == b).count()
+    };
+    let own = shared(folder);
+    folders.iter().all(|other| shared(other) <= own)
 }
 
 /// Whether the file only undoes another one. With no other file of its number there is nothing that
@@ -184,6 +197,7 @@ fn schema(
         replay(&mut state, file, Sure::No);
     }
     state.without_leftovers(&known);
+    state.hide_decrypted();
     state.into_schema(database)
 }
 
@@ -215,11 +229,18 @@ fn top(path: &str) -> Place {
 
 fn extension(state: &mut State, name: &str, schema: Option<&str>, place: Place) {
     let why = format!("the extension {name} may make it");
-    let hides = match (extensions::hides(name), schema) {
-        (Hides::TablesAndFunctions, Some(schema)) => Hides::InSchema(schema.to_string()),
-        (hides, _) => hides,
-    };
-    state.not_read(place, &why, hides);
+    for hides in extensions::all_hidden(name) {
+        let hides = match (hides, schema) {
+            (Hides::TablesAndFunctions | Hides::AllFunctions | Hides::Names(_), Some(schema)) => {
+                Hides::InSchema(schema.to_string())
+            }
+            (hides, _) => hides,
+        };
+        state.not_read(place.clone(), &why, hides);
+    }
+    if name == extensions::WITH_DECRYPTED_VIEWS {
+        state.decrypts = Some(place);
+    }
 }
 
 fn replay(state: &mut State, (path, text): &File, sure: Sure) {

@@ -51,6 +51,7 @@ fn a_repository_comes_back_as_it_was_saved() {
         }],
         functions: vec![Function {
             only_type: None,
+            gives: None,
             name: Name::public("close"),
             place: place(),
             arguments: vec![Argument {
@@ -132,6 +133,7 @@ fn a_repository_comes_back_as_it_was_saved() {
                     not_shown: "built".to_string(),
                 },
                 arguments: nothing(),
+                rows: None,
             },
         },
     ];

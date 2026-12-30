@@ -35,6 +35,9 @@ pub use left_out::{
 
 use camerata_api_types::app_database::{NotRead, RepoDatabase};
 
+/// Why a query in a language is open that no reader knows.
+const FILE_TYPE: &str = "queries in this file type are not read";
+
 /// How the reason begins when the file is not there that a client comes from.
 const NO_FILE: &str = "its client comes from a file that the repo does not hold: ";
 
@@ -74,12 +77,16 @@ pub fn read(files: &[(String, String)], readers: &[Box<dyn Reader>]) -> RepoData
 }
 
 /// Many queries whose client comes from one file that is not there are one question, with their
-/// number.
+/// number, and so are the queries in all files of one language that is not read.
 fn one_cause_once(all: Vec<NotRead>) -> Vec<NotRead> {
     let mut found: Vec<NotRead> = Vec::with_capacity(all.len());
     for one in all {
         let is_one = one.reason.starts_with(NO_FILE);
-        let known = found.iter_mut().find(|n| is_one && n.reason == one.reason);
+        let is_of_a_type = one.reason == FILE_TYPE;
+        let ends = |one: &NotRead| one.place.path.rsplit('.').next().map(str::to_string);
+        let known = found.iter_mut().find(|n| {
+            n.reason == one.reason && (is_one || (is_of_a_type && ends(n) == ends(&one)))
+        });
         match known {
             Some(known) => known.more += 1 + one.more,
             None => found.push(one),

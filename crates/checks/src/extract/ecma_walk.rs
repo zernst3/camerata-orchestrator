@@ -169,14 +169,28 @@ pub(crate) fn namespace_imports(tree: &Tree, source: &str) -> Vec<(String, Strin
     out
 }
 
-/// A string literal's contents without its quotes.
+/// A string literal's contents without its quotes. Quotes that stand inside stay: `'id, "dueOn"'`.
 pub(crate) fn unquote(raw: &str) -> &str {
+    let mut signs = raw.chars();
+    if let (Some(first @ ('"' | '\'' | '`')), Some(last)) = (signs.next(), signs.next_back()) {
+        if first == last {
+            return &raw[1..raw.len() - 1];
+        }
+    }
     raw.trim_matches(|c| c == '"' || c == '\'' || c == '`')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_outer_quotes_go() {
+        assert_eq!(unquote("'id, \"dueOn\"'"), "id, \"dueOn\"");
+        assert_eq!(unquote("\"it's\""), "it's");
+        assert_eq!(unquote("''"), "");
+        assert_eq!(unquote("plain"), "plain");
+    }
 
     #[test]
     fn dialects_follow_the_extension() {

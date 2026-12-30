@@ -210,6 +210,16 @@ fn collect(program: &Program<'_>, at: At, deep: usize, found: &mut BTreeSet<Stri
     let mut left = vec![at.node];
     while let Some(node) = left.pop() {
         let here = At { node, ..at };
+        // `process.env.CRM_DATABASE_URL?.trim()`
+        let object = tree.child(tree.parent(node), "function") == Some(node);
+        let object = object.then(|| tree.child(node, "object")).flatten();
+        if let Some(object) = object {
+            let is_kept = tree.child(node, "property").map(|p| tree.text(p));
+            if matches!(is_kept, Some("trim" | "replace" | "toString")) {
+                left.push(object);
+                continue;
+            }
+        }
         let name = match tree.kind(node) {
             "member_expression" => {
                 let last = tree.child(node, "property").map(|p| tree.text(p));

@@ -18,18 +18,59 @@ const MAX_DEEP: usize = 3;
 /// Every text that the expression at `at` may be, `None` for one that the code does not show.
 /// `is_own`: whether a parameter there belongs to this query alone.
 pub(super) fn texts(program: &Clients<'_, '_>, at: At, is_own: bool) -> Vec<Option<String>> {
-    let shown = Reader::new(program).read(at);
-    let shown: Vec<Option<String>> = shown.iter().map(|t| with_paths(t)).collect();
+    let mut read = Reader::new(program).read(at);
+    // `const by = known ? "id" : null; if (by) query.eq(by, id)`: without a name nothing is asked.
+    let is_nothing = |pieces: &Vec<Piece<'_>>| matches!(pieces.as_slice(), [Piece::Nothing]);
+    if !read.iter().all(is_nothing) {
+        read.retain(|pieces| !is_nothing(pieces));
+    }
+    let shown: Vec<Option<String>> = read.iter().flat_map(|t| filled(program, t)).collect();
     if shown.iter().all(Option::is_some) && !shown.is_empty() {
         return shown;
     }
     if let Some(texts) = listed::texts(program, at) {
         return texts.into_iter().map(Some).collect();
     }
+    if let Some(text) = listed::joined(program, at) {
+        return vec![Some(text)];
+    }
     match of_a_parameter(program, at, MAX_DEEP).filter(|_| is_own) {
         Some(texts) if !texts.is_empty() => texts.into_iter().map(Some).collect(),
         _ => vec![None],
     }
+}
+
+/// The text with each value that its type or its callers show: `` `orders!inner(${column})` `` with
+/// `column: "id" | "total"`.
+fn filled(program: &Clients<'_, '_>, pieces: &[Piece<'_>]) -> Vec<Option<String>> {
+    let own = with_paths(pieces);
+    let mut params = pieces.iter().filter_map(|piece| match piece {
+        Piece::Param(param) => Some(param),
+        _ => None,
+    });
+    let (Some(param), None) = (params.next().filter(|_| own.is_none()), params.next()) else {
+        return vec![own];
+    };
+    let of = Param {
+        function: param.function.node,
+        index: param.index,
+        path: param.path.clone(),
+        default: param.default.map(|at| at.node),
+    };
+    let Some(texts) = typed::texts_of_param(program, param.function.file, &of) else {
+        return vec![None];
+    };
+    let put = |text: &String| {
+        let pieces: Vec<Piece<'_>> = pieces
+            .iter()
+            .map(|piece| match piece {
+                Piece::Param(_) => Piece::Text(text.clone()),
+                other => other.clone(),
+            })
+            .collect();
+        with_paths(&pieces)
+    };
+    texts.iter().map(put).collect()
 }
 
 /// The text, also when the code puts a key into the path of a JSON column: `` `meta->${key}` ``. The

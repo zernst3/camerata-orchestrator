@@ -11,7 +11,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use super::client::{is_supabase, Client};
-use crate::client_server::syntax::module::{is_class, Binding, Export, Origin};
+use crate::client_server::syntax::module::{is_class, Binding, Export, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 
@@ -59,6 +59,7 @@ pub(super) struct Clients<'p, 's> {
     fields: RefCell<HashMap<At, Rc<Fields<'s>>>>,
     looks: Cell<usize>,
     names_a_schema: OnceCell<bool>,
+    contexts: OnceCell<Vec<At>>,
 }
 
 impl<'s> Deref for Clients<'_, 's> {
@@ -80,6 +81,7 @@ impl<'p, 's> Clients<'p, 's> {
             fields: RefCell::default(),
             looks: Cell::new(0),
             names_a_schema: OnceCell::new(),
+            contexts: OnceCell::new(),
         }
     }
 
@@ -186,6 +188,27 @@ impl<'p, 's> Clients<'p, 's> {
         Some(found)
     }
 
+    /// The types that the app gives tRPC as its context: `initTRPC.context<Context>().create()`.
+    pub(super) fn contexts(&self) -> &[At] {
+        self.contexts.get_or_init(|| {
+            let mut found = Vec::new();
+            for (file, module) in self.program.files() {
+                let tree = &module.tree;
+                if !tree.text(tree.root()).contains("initTRPC") {
+                    continue;
+                }
+                for call in &module.calls {
+                    let called = tree.child(*call, "function");
+                    let is_it = called.is_some_and(|f| tree.text(f).ends_with(".context"));
+                    let typed = tree.child(*call, "type_arguments").filter(|_| is_it);
+                    let typed = typed.and_then(|all| tree.children(all).next());
+                    found.extend(typed.map(|node| At { file, node }));
+                }
+            }
+            found
+        })
+    }
+
     /// The names of a file, read from its tree once.
     pub(super) fn names(&self, file: FileId) -> Option<Rc<Names<'s>>> {
         if let Some(known) = self.names.borrow().get(&file) {
@@ -225,7 +248,8 @@ impl<'p, 's> Clients<'p, 's> {
     }
 
     fn read(&self, file: FileId) -> Option<Names<'s>> {
-        let tree = &self.program.module(file)?.tree;
+        let module = self.program.module(file)?;
+        let tree = &module.tree;
         let mut names = Names::default();
         for node in tree.subtree(tree.root()) {
             let (target, value) = match tree.kind(node) {
@@ -245,6 +269,28 @@ impl<'p, 's> Clients<'p, 's> {
                 }
                 _ => continue,
             };
+            let list = tree
+                .child(node, target)
+                .filter(|t| tree.is(*t, "array_pattern"));
+            if let (Some(list), Some(value)) = (list, tree.child(node, value)) {
+                if let Some(all) = waited_for(module, value) {
+                    // A hole in the list would move the names: `[, supabase]`
+                    let written = tree.text(list).replace(char::is_whitespace, "");
+                    if written.starts_with("[,") || written.contains(",,") {
+                        continue;
+                    }
+                    for (one, value) in tree.children(list).zip(all) {
+                        if tree.is(one, "identifier") {
+                            let given = names.given.entry(tree.text(one)).or_default();
+                            given.push(Given {
+                                value: Some(value),
+                                typed: None,
+                            });
+                        }
+                    }
+                    continue;
+                }
+            }
             // `const [supabase] = useState(...)` gives the first name.
             let target = tree.child(node, target).and_then(|target| {
                 match tree.is(target, "array_pattern") {
@@ -271,4 +317,17 @@ impl<'p, 's> Clients<'p, 's> {
         }
         Some(names)
     }
+}
+
+/// The parts of `await Promise.all([getUser(), createClient()])`.
+fn waited_for(module: &Module<'_>, value: NodeId) -> Option<Vec<NodeId>> {
+    let tree = &module.tree;
+    let call = module.bare(value);
+    let called = tree.child(call, "function")?;
+    if !tree.is(call, "call_expression") || tree.text(called) != "Promise.all" {
+        return None;
+    }
+    let first = module.bare(*module.arguments(call).first()?);
+    let is_list = tree.is(first, "array");
+    is_list.then(|| tree.children(first).collect())
 }

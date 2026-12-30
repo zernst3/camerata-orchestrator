@@ -62,6 +62,14 @@ fn handed_over<'s>(
                 .arguments(tree.parent(up))
                 .iter()
                 .position(|a| *a == node)?;
+            // `createClient().then(supabase => ...)`
+            let called = module.bare(tree.child(tree.parent(up), "function")?);
+            let is_then = tree.child(called, "property").map(|p| tree.text(p)) == Some("then");
+            if is_then && keys.is_empty() && index == 0 && param.index == 0 && param.path.is_empty()
+            {
+                let before = here(tree.child(called, "object")?);
+                return trace(program, before, left.checked_sub(1)?);
+            }
             let function = program.callee(here(tree.parent(up)))?;
             let there = program.module(function.file)?;
             let list = there.tree.child(function.node, "parameters")?;
@@ -87,6 +95,35 @@ fn handed_over<'s>(
         }
         _ => None,
     }
+}
+
+/// The type of a parameter by the function that takes this one: `withSession(async (session) => ...)`
+/// with `body: (session: Session) => Promise<void>`.
+pub(super) fn type_handed_over(
+    program: &Clients<'_, '_>,
+    file: FileId,
+    param: &Param<'_>,
+) -> Option<At> {
+    let module = program.module(file)?;
+    let tree = &module.tree;
+    let up = tree.parent(param.function);
+    if !tree.is(up, "arguments") || !param.path.is_empty() {
+        return None;
+    }
+    let call = tree.parent(up);
+    let mut given = module.arguments(call).into_iter();
+    let index = given.position(|one| one == param.function)?;
+    let function = program.callee(At { file, node: call })?;
+    let there = &program.module(function.file)?.tree;
+    let list = there.child(function.node, "parameters")?;
+    let node = there.child(there.children(list).nth(index)?, "type")?;
+    function_type(
+        program,
+        At { node, ..function },
+        &[],
+        param.index,
+        MAX_TYPES,
+    )
 }
 
 /// What the calls of a function without types give it: `clean(supabase, "orders")`.

@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use camerata_api_types::app_database::{
     Argument, Asks, Comparison, Difference, Does, Fields, Function, InTypesOnly, LiveName, Name,
-    NotCompared, NotCovered, OneOf, Place, Query, Related, RepoDatabase, SchemaPlace,
+    NotCompared, NotCovered, OfRows, OneOf, Place, Query, Related, RepoDatabase, SchemaPlace,
     SecondMeasure, Shown, SqlGoes, TablesUsed, Used, What, Why, FORMAT,
 };
 
@@ -39,6 +39,8 @@ pub const ONE_IN: usize = 4;
 
 pub(in crate::app_database) mod reasons {
     pub(super) const NO_SCHEMA: &str = "its repo holds no schema files";
+    pub(super) const OF_A_FUNCTION: &str =
+        "the columns of what a function gives back are not compared";
     pub(super) const OF_A_VIEW: &str = "it is a view, and not all of its columns can be told";
     pub(super) const NOT_DESCRIBED: &str =
         "the schema files don't make several of the tables the app uses, so the database is \
@@ -404,7 +406,13 @@ impl<'a> Pass<'a> {
             Asks::Function {
                 function: Shown::Shown(function),
                 arguments,
-            } => self.function(database, function, arguments),
+                rows,
+            } => {
+                self.function(database, function, arguments);
+                if let Some(rows) = rows {
+                    self.rows_of_a_function(database, function, rows);
+                }
+            }
         }
         for one in &query.one_of {
             self.one_of(database, one);
@@ -652,6 +660,25 @@ impl<'a> Pass<'a> {
                 ],
             );
             self.related(database, &found, &to, &one.related);
+        }
+    }
+
+    /// The columns of the rows that a function gives back.
+    fn rows_of_a_function(&mut self, database: Database<'_>, function: &Name, rows: &'a OfRows) {
+        // What is unclear about the function itself is said already.
+        let Ok(overloads) = self.look.functions(database, function) else {
+            return;
+        };
+        match self.look.given_by(database, &overloads) {
+            Some((of, seen)) => {
+                let nothing = Fields {
+                    names: Vec::new(),
+                    all: true,
+                };
+                self.columns(database, &seen, &of, [&rows.reads, &nothing]);
+                self.related(database, &seen, &of, &rows.related);
+            }
+            None => self.leave_open(Some(function.to_string()), reasons::OF_A_FUNCTION),
         }
     }
 

@@ -8,7 +8,9 @@ mod behind;
 mod clients_by_hand;
 mod conflict;
 mod correct_apps;
+mod extensions;
 mod filters;
+mod function_rows;
 mod given;
 mod joins;
 mod letters;
@@ -30,6 +32,7 @@ mod sql_scopes;
 mod sql_words;
 mod sqlite;
 mod triggers;
+mod two_databases;
 mod typed_rows;
 
 const CLIENT: &str = "import { createClient } from '@supabase/supabase-js';

@@ -8,7 +8,7 @@ mod ways;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
-    Function, Hides, LiveName, Name, Place, Removed, RepoDatabase, Schema, Table, Why,
+    Function, Gives, Hides, LiveName, Name, Place, Removed, RepoDatabase, Schema, Table, Why,
     DEFAULT_SCHEMA,
 };
 
@@ -138,6 +138,7 @@ impl<'a> Look<'a> {
             Hides::Rules(names) => names.is_empty() || names.iter().any(|name| name == column),
             Hides::Nothing
             | Hides::Functions(_)
+            | Hides::AllFunctions
             | Hides::TablesAndFunctions
             | Hides::InSchema(_) => false,
         })?;
@@ -183,6 +184,7 @@ impl<'a> Look<'a> {
                 Hides::Nothing | Hides::Rules(_) => false,
                 Hides::Everything => true,
                 Hides::TablesAndFunctions => kind != Kind::Column,
+                Hides::AllFunctions => kind == Kind::Function,
                 Hides::InSchema(only) => kind != Kind::Column && only == schema,
                 Hides::Functions(names) => {
                     kind == Kind::Function && names.iter().any(|n| n == name)
@@ -196,6 +198,31 @@ impl<'a> Look<'a> {
                 let (at, why) = (&part.place, &part.reason);
                 format!("it may exist: {why} ({} line {})", at.path, at.line)
             })
+    }
+
+    /// Why a name that is there may be gone: the files of one database take it away, and those of
+    /// another one have it. Nothing says which one the query asks.
+    fn only_elsewhere<'t>(
+        &self,
+        database: Database<'_>,
+        (of, column): (&Name, Option<&str>),
+        mut there: impl Iterator<Item = &'t Table>,
+    ) -> Option<String> {
+        if database.is_some() || self.schemas.len() < 2 {
+            return None;
+        }
+        let gone = self.schemas.iter().find(|(_, schema)| {
+            let mut removed = schema.removed.iter();
+            removed.any(|r| r.of == *of && r.column.as_deref() == column)
+        })?;
+        let other = there.next()?;
+        let folder = |path: &str| path.rsplit_once('/').map_or(".", |p| p.0).to_string();
+        Some(format!(
+            "the files in {} take it away, those in {} have it, and nothing says which database \
+             the query asks",
+            gone.1.database,
+            folder(&other.place.path)
+        ))
     }
 
     fn removed(&self, database: Database<'_>, of: &Name, column: Option<&str>) -> Option<Gone<'a>> {
@@ -287,6 +314,10 @@ impl<'a> Look<'a> {
         if is_made {
             let open = tables.iter().find_map(|(_, t)| t.not_whole.as_ref());
             let open = open.map(|why| format!("not all columns of {name} are read: {why}"));
+            let made = tables.iter().map(|(_, t)| *t).filter(|t| t.made);
+            if let Some(why) = self.only_elsewhere(database, (name, None), made) {
+                return Seen::Hidden(why);
+            }
             return Seen::Found { tables, open };
         }
         if let Some(why) = self.not_known(database, name, Kind::Table) {
@@ -316,6 +347,36 @@ impl<'a> Look<'a> {
         }
     }
 
+    /// The table whose rows a function gives back, or one with the columns that it writes down
+    /// itself. `None` when the files do not show it, or its overloads give different ones.
+    pub(super) fn given_by(
+        &self,
+        database: Database<'_>,
+        overloads: &[Overload<'a>],
+    ) -> Option<(Name, Seen<'a>)> {
+        let gives = overloads
+            .iter()
+            .map(|one| Some((one.repo, one.function.gives.as_ref()?)));
+        let gives: Vec<(&'a str, &'a Gives)> = gives.collect::<Option<_>>()?;
+        match gives.first()?.1 {
+            Gives::Table(of) => {
+                let is_same = |other: &Gives| matches!(other, Gives::Table(o) if o == of);
+                let seen = self.table(database, of);
+                let is_one = gives.iter().all(|(_, other)| is_same(other));
+                (is_one && matches!(seen, Seen::Found { .. })).then(|| (of.clone(), seen))
+            }
+            Gives::Rows(first) => {
+                let tables = gives.iter().map(|(repo, other)| match other {
+                    Gives::Rows(table) => Some((*repo, &**table)),
+                    Gives::Table(_) => None,
+                });
+                let tables = tables.collect::<Option<Vec<_>>>()?;
+                let open = None;
+                Some((first.name.clone(), Seen::Found { tables, open }))
+            }
+        }
+    }
+
     fn table_like(&self, name: &str) -> Option<String> {
         let tables = self.schemas.iter().flat_map(|(_, s)| &s.tables);
         in_another_spelling(name, tables.map(|t| t.name.name.as_str()))
@@ -333,7 +394,11 @@ impl<'a> Look<'a> {
         };
         let has = |(_, t): &(&str, &Table)| t.columns.iter().any(|c| c.name == name);
         if tables.iter().any(has) || SYSTEM.contains(&name) {
-            return Found::There;
+            let there = tables.iter().filter(|one| has(one));
+            return match self.only_elsewhere(database, (table, Some(name)), there.map(|t| t.1)) {
+                Some(why) => Found::Hidden(why),
+                None => Found::There,
+            };
         }
         if open.is_some() && platform::has(table, name) {
             return Found::There;

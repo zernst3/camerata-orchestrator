@@ -7,7 +7,7 @@ mod triggers;
 
 use camerata_api_types::app_database::{Argument, Name};
 
-use self::function::new_function;
+use self::function::{gives, new_function};
 use self::harmless::{HARMLESS, HARMLESS_KINDS};
 use self::triggers::switched;
 use super::tokens::{listed, tokens, Cursor, Spanned, Token};
@@ -179,6 +179,14 @@ pub(super) struct NewFunction {
     pub(super) takes_any: bool,
     /// The types that tell the overloads apart.
     pub(super) types: Vec<String>,
+    pub(super) gives: Option<NewRows>,
+}
+
+/// The rows that a new function gives back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NewRows {
+    Of(Name),
+    With(Vec<String>),
 }
 
 /// Read one statement without comments. A name without a schema stands in `schema`. `in_block`: it
@@ -251,7 +259,9 @@ impl Statement<'_> {
         }
         if at.take_one_of(&["function", "procedure"]) {
             let (name, list) = self.function(&mut at)?;
-            return Some(Change::MakeFunction(new_function(name, self.text, list?)));
+            let mut new = new_function(name, self.text, list?);
+            new.gives = gives(&mut at, self.schema);
+            return Some(Change::MakeFunction(new));
         }
         if at.take(&["extension"]) {
             at.take(&["if", "not", "exists"]);

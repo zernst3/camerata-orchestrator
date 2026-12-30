@@ -263,7 +263,18 @@ pub enum Asks {
         function: Shown<Name>,
         /// The names of the arguments it gives.
         arguments: Fields,
+        /// What it asks of the rows that come back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<OfRows>,
     },
+}
+
+/// The columns that a query selects, filters and sorts by, and the tables it reaches from there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfRows {
+    pub reads: Fields,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<Related>,
 }
 
 /// A table that a query reaches through another one. The name is what the query writes: a table, a
@@ -378,6 +389,19 @@ pub struct Function {
     /// The type of its only argument. One that takes a row of a table is a column of it for a query.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only_type: Option<String>,
+    /// The rows that it gives back. `None` when it gives none, or the files do not show them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gives: Option<Gives>,
+}
+
+/// The rows that a function gives back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gives {
+    /// `returns setof orders`: rows of this table, or a value when the name is no table.
+    Table(Name),
+    /// `returns table (id uuid, total numeric)`, as a table with the name of the function.
+    Rows(Box<Table>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -461,6 +485,8 @@ pub enum Hides {
     Names(Vec<String>),
     /// Functions with one of these names.
     Functions(Vec<String>),
+    /// Any function, and no table.
+    AllFunctions,
     /// A rule on a column with one of these names, of any column when there is none.
     Rules(Vec<String>),
     /// Any table, view or function, and no column of a table that is listed.

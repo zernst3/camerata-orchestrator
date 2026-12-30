@@ -3,7 +3,7 @@
 use camerata_api_types::app_database::{Argument, Name};
 
 use super::super::tokens::{listed, Cursor, Spanned, Token};
-use super::{is_word, NewFunction};
+use super::{is_word, NewFunction, NewRows};
 use crate::supabase::parameter_types::input_types;
 
 pub(super) fn new_function(name: Name, text: &str, list: &[Spanned]) -> NewFunction {
@@ -24,7 +24,22 @@ pub(super) fn new_function(name: Name, text: &str, list: &[Spanned]) -> NewFunct
         arguments,
         takes_any,
         types,
+        gives: None,
     }
+}
+
+/// What stands behind the arguments: `returns setof orders`, `returns table (id uuid)`.
+pub(super) fn gives(at: &mut Cursor<'_>, schema: &str) -> Option<NewRows> {
+    if !at.take(&["returns"]) {
+        return None;
+    }
+    if at.take(&["table"]) {
+        let columns = listed(at.group()?).into_iter();
+        let columns: Option<Vec<String>> = columns.map(|one| Cursor::new(one).name()).collect();
+        return columns.map(NewRows::With);
+    }
+    at.take(&["setof"]);
+    at.qualified(schema).map(NewRows::Of)
 }
 
 /// `None` for an argument that a caller gives no value for.

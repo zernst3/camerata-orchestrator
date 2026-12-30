@@ -1,6 +1,6 @@
 //! Clients that a framework hands from one file to another: `event.locals.supabase` of SvelteKit
-//! and Astro, by the type `App.Locals`, and `data.supabase` of a page, by what the `load` of its
-//! folder or of one above gives.
+//! and Astro, by the type `App.Locals`, `data.supabase` of a page, by what the `load` of its folder
+//! or of one above gives, and `ctx.supabase` of tRPC, by the type `initTRPC.context<Context>()`.
 
 use std::collections::BTreeSet;
 
@@ -30,6 +30,14 @@ pub(super) fn handed(program: &Clients<'_, '_>, at: At, left: usize) -> Option<C
     let locals = path.iter().position(|key| *key == "locals");
     if let Some((_, [key, rest @ ..])) = locals.map(|at| path.split_at(at + 1)) {
         return by_type(program, key, rest, left);
+    }
+    // A procedure of tRPC: `({ ctx }) => ctx.supabase.from(...)`
+    let context = path.iter().rposition(|key| *key == "ctx");
+    if let Some((_, [key, rest @ ..])) = context.map(|at| path.split_at(at + 1)) {
+        let mut path = vec![*key];
+        path.extend(rest);
+        let typed = program.contexts().iter();
+        return Client::one_of(typed.filter_map(|at| of_type(program, *at, &path, left)));
     }
     match path.as_slice() {
         ["$props()", "data", key] | ["data" | "parent()", key] => by_load(program, at, key, left),
@@ -92,7 +100,12 @@ fn path<'s>(program: &Clients<'_, 's>, file: FileId, node: NodeId) -> Option<Vec
 }
 
 /// `declare global { namespace App { interface Locals { supabase: SupabaseClient } } }`
-fn by_type(program: &Clients<'_, '_>, key: &str, rest: &[&str], left: usize) -> Option<Client> {
+fn by_type<'s>(
+    program: &Clients<'_, 's>,
+    key: &'s str,
+    rest: &[&'s str],
+    left: usize,
+) -> Option<Client> {
     let mut files = program.files();
     files.find_map(|(file, _)| {
         if !program.path(file).ends_with(".d.ts") {
