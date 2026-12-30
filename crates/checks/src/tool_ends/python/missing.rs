@@ -62,7 +62,7 @@ pub(super) fn instead_of(flow: &Flow<'_, '_, '_>, at: At, key: &str) -> Option<S
 }
 
 /// Whether code always leaves the block it stands in.
-fn leaves(tree: &Syntax<'_>, then: NodeId) -> bool {
+pub(super) fn leaves(tree: &Syntax<'_>, then: NodeId) -> bool {
     tree.children(then).last().is_some_and(|n| {
         matches!(
             tree.kind(n),

@@ -54,7 +54,7 @@ pub(super) fn instead_of(flow: &Flow<'_, '_, '_>, at: At, key: &str) -> Option<S
 }
 
 /// Whether code always leaves the block it stands in.
-fn leaves(module: &Module<'_>, then: NodeId) -> bool {
+pub(super) fn leaves(module: &Module<'_>, then: NodeId) -> bool {
     let tree = &module.tree;
     let last = match tree.is(then, "statement_block") {
         true => tree.children(then).last(),

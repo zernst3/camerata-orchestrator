@@ -88,7 +88,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
 }
 
 /// Whether a call or a `new` makes an error or stands in a `throw`.
-pub(super) fn is_thrown(module: &Module<'_>, call: NodeId) -> bool {
+pub(in crate::tool_ends::ecma) fn is_thrown(module: &Module<'_>, call: NodeId) -> bool {
     let tree = &module.tree;
     let callee = tree
         .child(call, "constructor")

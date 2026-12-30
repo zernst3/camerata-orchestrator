@@ -14,6 +14,7 @@ use super::flow::Flow;
 use super::makers::filled_by_the_model;
 use super::missing::instead_of;
 use super::needs::{asked_for, named_by_callers, need, MAX_NAMES};
+use super::refused::Refused;
 use super::registered::held_as;
 use super::roles::{Role, Roles};
 use super::schema::{checked_by, refuses};
@@ -25,7 +26,9 @@ use crate::client_server::Place;
 use crate::extract::python_program::{Bound, Parameter, PythonProgram, Star};
 use crate::tool_ends::added::By;
 use crate::tool_ends::entered::{Entered, Only};
-use crate::tool_ends::form::{About, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
+use crate::tool_ends::form::{
+    About, Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With,
+};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_READ, TOO_DEEP};
 
@@ -397,6 +400,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     return;
                 };
                 let is_model = refuses(program, class);
+                let (flow, tool) = (self.flow, found.start.name);
+                let goes_on = Refused { flow, tool }.goes_on(at);
                 for (key, needed) in fields.needed {
                     let by = added.by(&key);
                     let about = fields.about.get(&key).map(|about| match is_model {
@@ -404,11 +409,20 @@ impl<'s> Runner<'_, '_, '_, 's> {
                         false => About::default(),
                     });
                     if let Some(about) = about.filter(|_| is_for_it && by == Some(By::Model)) {
-                        let one = FieldUse::checked(&about, needed, true, program.place(at));
+                        let checks = Checks {
+                            needed,
+                            converts: true,
+                            goes_on,
+                        };
+                        let one = FieldUse::checked(&about, checks, program.place(at));
                         found.uses.entry(key.clone()).or_default().push(one);
                     }
                     if by.is_some() {
-                        let need = if needed { Need::Needed } else { Need::Copes };
+                        let need = match (needed, goes_on) {
+                            (false, _) => Need::Copes,
+                            (_, true) => Need::HandedOn,
+                            _ => Need::Needed,
+                        };
                         let need = given_by(by, need);
                         found.read(&key, need, program.place(at), is_for_it);
                     }

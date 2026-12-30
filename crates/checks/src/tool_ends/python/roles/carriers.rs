@@ -3,10 +3,11 @@
 use std::rc::Rc;
 
 use super::super::makers::fields_in_order;
-use super::{Role, Roles};
+use super::{Role, Roles, MAX_ADDING};
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{Star, Value};
-use crate::tool_ends::added::Added;
+use crate::tool_ends::added::{Added, ANY};
+use crate::tool_ends::order::Before;
 
 /// A class whose objects keep a tool call: `ToolCall(name=block.name, args=block.input)`.
 pub(super) struct Carrier<'s> {
@@ -38,9 +39,48 @@ impl<'s> Roles<'_, 's> {
         let source = self.program.source(around);
         let reads = |key: &str| source.contains(&format!("{on}.{key}"));
         let one = fits.find(|one| reads(one.name) && reads(one.arguments))?;
-        Some(match key == one.name {
-            true => Role::Name,
-            false => one.role.clone(),
+        if key == one.name {
+            return Some(Role::Name);
+        }
+        let mut role = one.role.clone();
+        if let (Role::Args(added), true) = (&mut role, self.is_made_over(at)) {
+            added.set(ANY.to_string(), false);
+        }
+        Some(role)
+    }
+
+    /// Whether some caller gives the function what another function made of the object that is read
+    /// at `at`: `run_tool(renamed(call))`.
+    fn is_made_over(&self, at: At) -> bool {
+        let program = self.program;
+        let Some(on) = program.child(at, "object") else {
+            return false;
+        };
+        let Value::Param { function, index } = program.value(on) else {
+            return false;
+        };
+        let makes_one = |at: At| {
+            let class = program
+                .child(at, "function")
+                .map(|class| program.value(class));
+            matches!(class, Some(Value::Code(class)) if program.kind(class) == "class_definition")
+        };
+        program.callers(function).iter().any(|call| {
+            let given = program.given(*call, function).into_iter();
+            let mut given = given.filter(|(to, _)| *to == index).map(|(_, at)| at);
+            given.any(|at| {
+                let made = match program.value(at) {
+                    Value::Code(made) => made,
+                    _ => at,
+                };
+                if program.kind(made) != "call" || makes_one(made) {
+                    return false;
+                }
+                let returns = program
+                    .callee(made)
+                    .map(|function| program.returns(function));
+                returns.is_none_or(|all| !all.into_iter().all(makes_one))
+            })
         })
     }
 
@@ -59,12 +99,63 @@ impl<'s> Roles<'_, 's> {
                 found.push(one);
             }
         }
+        for one in &mut found {
+            self.set_later(one);
+        }
         let found = Rc::new(found);
         if !found.is_empty() {
             self.forget();
         }
         *self.carriers.borrow_mut() = Some(Rc::clone(&found));
         found
+    }
+
+    /// Take in what code sets in the arguments that such an object keeps:
+    /// `call.args["id"] = ..`, `call.args = {**call.args, "id": ..}`. When it runs is not followed.
+    fn set_later(&self, carrier: &mut Carrier<'s>) {
+        let Role::Args(added) = &mut carrier.role else {
+            return;
+        };
+        let program = self.program;
+        let on = |place: At, key: &str| {
+            let name = program.child(place, "attribute")?;
+            let on = program.source(program.child(place, "object")?);
+            (program.source(name) == key).then_some(on)
+        };
+        for (file, tree) in program.files() {
+            let source = tree.text(tree.root());
+            let reads = |key: &str| source.contains(&format!(".{key}"));
+            if !reads(carrier.name) || !reads(carrier.arguments) {
+                continue;
+            }
+            for node in tree
+                .subtree(tree.root())
+                .filter(|n| tree.is(*n, "attribute"))
+            {
+                let place = At { file, node };
+                let Some(on) = on(place, carrier.arguments).filter(|on| *on != "self") else {
+                    continue;
+                };
+                if !source.contains(&format!("{on}.{}", carrier.name)) {
+                    continue;
+                }
+                let up = tree.parent(node);
+                let is_replaced = tree.is(up, "assignment") && tree.field(node) == "left";
+                let more = match tree.child(up, "right").filter(|_| is_replaced) {
+                    Some(node) => match self.of(At { file, node }) {
+                        Some(Role::Args(more)) => more,
+                        Some(_) => continue,
+                        None => {
+                            let mut any = Added::default();
+                            any.set(ANY.to_string(), false);
+                            any
+                        }
+                    },
+                    None => self.set_at(tree, place, MAX_ADDING).keys,
+                };
+                added.write(Before::Maybe, &more);
+            }
+        }
     }
 
     fn carrier(&self, call: At) -> Option<Carrier<'s>> {

@@ -640,63 +640,67 @@ impl<'p, 's> Roles<'p, 's> {
         let (Some(tree), Some(left)) = (self.program.tree(file), left.checked_sub(1)) else {
             return Vec::new();
         };
-        let here = |node| At { node, file };
-        let mut found = Vec::new();
-        for place in self.program.places(file, name) {
-            let up = tree.parent(place);
-            let around = tree.parent(up);
-            let mut keys = Added::default();
-            let mut node = around;
-            match (tree.kind(up), tree.field(place)) {
-                ("subscript", "value")
-                    if tree.field(up) == "left"
-                        && matches!(tree.kind(around), "assignment" | "augmented_assignment") =>
-                {
-                    let key = tree.child(up, "subscript").map(here);
-                    let key = key.and_then(|key| self.program.text(key));
-                    // `args["count"] += 1` reads what the model gave first.
-                    let is_new = tree.is(around, "assignment");
-                    keys.set(key.unwrap_or_else(|| ANY.to_string()), is_new);
-                }
-                // `args |= {"user_id": user.id}`.
-                ("augmented_assignment", "left") => {
-                    node = up;
-                    let more = tree.child(up, "right").map(here);
-                    keys.set_all(more.map_or_else(BTreeSet::new, |more| self.keys(more)));
-                }
-                ("attribute", "object") if tree.is(around, "call") => {
-                    let method = tree.child(up, "attribute").map(|m| tree.text(m));
-                    let arguments = self.program.arguments(here(around));
-                    match method {
-                        Some("setdefault") => {
-                            let key = arguments.first().map(|a| here(a.value));
-                            let key = key.and_then(|k| self.program.text(k));
-                            keys.set(key.unwrap_or_else(|| ANY.to_string()), false);
-                        }
-                        Some("update") => {
-                            for argument in arguments {
-                                match argument.name {
-                                    Some(name) => keys.set(name.to_string(), true),
-                                    None => keys.set_all(self.keys(here(argument.value))),
-                                }
+        let places = self.program.places(file, name);
+        let writes = places
+            .into_iter()
+            .map(|place| self.set_at(tree, At { file, node: place }, left));
+        writes.filter(|write| !write.keys.is_empty()).collect()
+    }
+
+    /// What the code around `place` sets in the dict there.
+    fn set_at(&self, tree: &Syntax<'s>, place: At, left: usize) -> Write {
+        let here = |node| At { node, ..place };
+        let place = place.node;
+        let up = tree.parent(place);
+        let around = tree.parent(up);
+        let mut keys = Added::default();
+        let mut node = around;
+        match (tree.kind(up), tree.field(place)) {
+            ("subscript", "value")
+                if tree.field(up) == "left"
+                    && matches!(tree.kind(around), "assignment" | "augmented_assignment") =>
+            {
+                let key = tree.child(up, "subscript").map(here);
+                let key = key.and_then(|key| self.program.text(key));
+                // `args["count"] += 1` reads what the model gave first.
+                let is_new = tree.is(around, "assignment");
+                keys.set(key.unwrap_or_else(|| ANY.to_string()), is_new);
+            }
+            // `args |= {"user_id": user.id}`.
+            ("augmented_assignment", "left") => {
+                node = up;
+                let more = tree.child(up, "right").map(here);
+                keys.set_all(more.map_or_else(BTreeSet::new, |more| self.keys(more)));
+            }
+            ("attribute", "object") if tree.is(around, "call") => {
+                let method = tree.child(up, "attribute").map(|m| tree.text(m));
+                let arguments = self.program.arguments(here(around));
+                match method {
+                    Some("setdefault") => {
+                        let key = arguments.first().map(|a| here(a.value));
+                        let key = key.and_then(|k| self.program.text(k));
+                        keys.set(key.unwrap_or_else(|| ANY.to_string()), false);
+                    }
+                    Some("update") => {
+                        for argument in arguments {
+                            match argument.name {
+                                Some(name) => keys.set(name.to_string(), true),
+                                None => keys.set_all(self.keys(here(argument.value))),
                             }
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
-                ("argument_list" | "keyword_argument", _) => {
-                    if tree.is(up, "keyword_argument") {
-                        node = tree.parent(around);
-                    }
-                    keys = self.set_by(here(node), place, left);
+            }
+            ("argument_list" | "keyword_argument", _) => {
+                if tree.is(up, "keyword_argument") {
+                    node = tree.parent(around);
                 }
-                _ => {}
+                keys = self.set_by(here(node), place, left);
             }
-            if !keys.is_empty() {
-                found.push(Write { node, keys });
-            }
+            _ => {}
         }
-        found
+        Write { node, keys }
     }
 
     /// The keys that the function which `call` runs sets in the dict it gets as `argument`.

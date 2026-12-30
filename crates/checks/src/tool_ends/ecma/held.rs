@@ -4,6 +4,7 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
+use super::changed::Changed;
 use super::objects::members;
 use super::schema::method;
 use crate::client_server::syntax::module::{is_function, Binding, Module};
@@ -17,7 +18,11 @@ const MAX_PLACES: usize = 40;
 
 /// Which function of the repository a call runs, and which calls run a function.
 #[derive(Default)]
-pub(super) struct Held(OnceCell<Known>);
+pub(super) struct Held<'s> {
+    known: OnceCell<Known>,
+    /// What code changes later, for whoever follows a table or an object.
+    pub(super) changed: Changed<'s>,
+}
 
 #[derive(Default)]
 struct Known {
@@ -28,15 +33,15 @@ struct Known {
     calls: HashMap<At, Vec<At>>,
 }
 
-impl Held {
+impl<'s> Held<'s> {
     /// The calls that run `function`, in the order of the files.
-    pub(super) fn callers_of(&self, program: &Program<'_>, function: At) -> &[At] {
+    pub(super) fn callers_of(&self, program: &Program<'s>, function: At) -> &[At] {
         let calls = &self.known(program).calls;
         calls.get(&function).map_or(&[], Vec::as_slice)
     }
 
     /// The one function a call runs.
-    pub(super) fn callee(&self, program: &Program<'_>, call: At) -> Option<At> {
+    pub(super) fn callee(&self, program: &Program<'s>, call: At) -> Option<At> {
         program.callee(call).or_else(|| {
             match self.known(program).functions.get(&call)?.as_slice() {
                 [only] => Some(*only),
@@ -45,13 +50,14 @@ impl Held {
         })
     }
 
-    fn known(&self, program: &Program<'_>) -> &Known {
-        self.0.get_or_init(|| Known::read(program))
+    fn known(&self, program: &Program<'s>) -> &Known {
+        self.known
+            .get_or_init(|| Known::read(program, &self.changed))
     }
 }
 
 impl Known {
-    fn read(program: &Program<'_>) -> Self {
+    fn read<'s>(program: &Program<'s>, changed: &Changed<'s>) -> Self {
         let mut known = Known::default();
         let mut open = Vec::new();
         let mut made: HashMap<At, Vec<At>> = HashMap::new();
@@ -74,6 +80,7 @@ impl Known {
             program,
             calls: &known.calls,
             made: &made,
+            changed,
         };
         let mut found = Vec::new();
         for call in open {
@@ -116,6 +123,7 @@ struct Search<'a, 'p, 's> {
     calls: &'a HashMap<At, Vec<At>>,
     /// Where objects of a class are made.
     made: &'a HashMap<At, Vec<At>>,
+    changed: &'a Changed<'s>,
 }
 
 impl<'s> Search<'_, '_, 's> {
@@ -141,7 +149,9 @@ impl<'s> Search<'_, '_, 's> {
                     true
                 }
                 ("object", Some((key, rest))) => {
+                    let is_changed = self.changed.has_key(self.program, code, key);
                     let inner = members(self.program, code).get(key);
+                    let inner = inner.filter(|_| !is_changed);
                     inner.is_some_and(|inner| self.functions(inner, rest, left, found))
                 }
                 // `this.runTool.bind(this)` is the same function.
@@ -242,6 +252,32 @@ impl<'s> Search<'_, '_, 's> {
             .then(|| self.program.class_of(function))?
     }
 
+    /// Whether code beside the class may give the field `key` of its objects another value:
+    /// `agent.runTool = wrapped`.
+    fn is_set_outside(&self, of_class: &Module<'s>, class: At, key: &str) -> bool {
+        let name = of_class.tree.child(class.node, "name");
+        let name = name.map(|name| of_class.tree.text(name));
+        self.program.files().any(|(file, module)| {
+            let tree = &module.tree;
+            module.members_called(key).iter().any(|member| {
+                let up = tree.parent(*member);
+                let is_set = tree.field(*member) == "left"
+                    && tree.is(up, "assignment_expression")
+                    && tree.child(up, "right").is_some();
+                let on = tree.child(*member, "object").map(|on| module.bare(on));
+                let Some(on) = on.filter(|on| is_set && !tree.is(*on, "this")) else {
+                    return false;
+                };
+                match self.program.value(At { file, node: on }) {
+                    Value::Instance(of) => of == class,
+                    Value::Code(_) | Value::Global(_) | Value::Outside(_) => false,
+                    // Nobody says what it is, and the file knows the class.
+                    _ => name.is_none_or(|name| tree.text(tree.root()).contains(name)),
+                }
+            })
+        })
+    }
+
     /// What a field of an object of the repository's own class holds.
     fn of_field(
         &self,
@@ -255,6 +291,9 @@ impl<'s> Search<'_, '_, 's> {
             return false;
         };
         let here = |node| At { node, ..class };
+        if self.is_set_outside(module, class, key) {
+            return false;
+        }
         if module.is_field_written(key) {
             let value = module.field_written(key).map(here);
             let own = value.filter(|value| self.program.class_of(*value) == Some(class));

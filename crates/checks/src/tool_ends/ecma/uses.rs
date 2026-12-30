@@ -6,7 +6,7 @@
 //! or to people. Anything else is a [`Use`] that leaves tools open.
 
 mod given;
-mod quiet;
+pub(super) mod quiet;
 mod takes;
 
 use std::collections::{BTreeSet, HashSet};

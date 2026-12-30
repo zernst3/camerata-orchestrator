@@ -58,7 +58,7 @@ struct Parts<'p, 's> {
     known: RefCell<ByPlace<Option<Part>>>,
     /// Functions that a list is handed to: `tools.map(convert)`.
     callbacks: HashMap<At, Part>,
-    held: &'p Held,
+    held: &'p Held<'s>,
     /// What the change that is looked at names.
     named: Named,
     depth: Cell<usize>,
@@ -66,9 +66,9 @@ struct Parts<'p, 's> {
 
 /// Leave the tools open whose description is changed later, or goes where it is not followed.
 /// `written` says where each of them stands. Gives back the objects that are made of one.
-pub(super) fn read(
-    program: &Program<'_>,
-    (handlers, held): (&Handlers, &Held),
+pub(super) fn read<'s>(
+    program: &Program<'s>,
+    (handlers, held): (&Handlers, &Held<'s>),
     written: &HashMap<At, usize>,
     described: &mut [Described],
 ) -> Vec<At> {

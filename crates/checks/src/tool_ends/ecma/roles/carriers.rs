@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::super::objects::members;
-use super::{parameter_name, Role, Roles};
+use super::{parameter_name, Role, Roles, MAX_ADDING};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
-use crate::client_server::syntax::{plain_key, At, FileId, Program};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
+use crate::tool_ends::added::{Added, ANY};
+use crate::tool_ends::order::Before;
 use crate::tool_ends::words::may_handle_calls;
 
 pub(super) struct Carrier<'s> {
@@ -59,6 +61,7 @@ impl<'s> Roles<'_, 's> {
             let imports = Imports::read(self.program);
             for one in &mut found {
                 one.near = imports.near(one.made.iter().map(|at| at.file));
+                self.set_later(one);
             }
         }
         let found = Rc::new(found);
@@ -67,6 +70,46 @@ impl<'s> Roles<'_, 's> {
         self.writes.borrow_mut().clear();
         *self.carriers.borrow_mut() = Some(Rc::clone(&found));
         found
+    }
+
+    /// Take in what code sets in the arguments that such an object keeps: `call.params.id = ..`,
+    /// `call.params = { ..call.params, id }`. When it runs is not followed.
+    fn set_later(&self, carrier: &mut Carrier<'s>) {
+        let Role::Args(added) = &mut carrier.role else {
+            return;
+        };
+        let files = self.program.files();
+        for (file, module) in files.filter(|(file, _)| carrier.near.contains(file)) {
+            let tree = &module.tree;
+            let named = |on: NodeId| {
+                let names = module.members_called(carrier.name).iter();
+                let mut on_names = names.filter_map(|name| tree.child(*name, "object"));
+                on_names.any(|name| tree.text(name) == tree.text(on))
+            };
+            for place in module.members_called(carrier.arguments) {
+                let is_of_call = tree.child(*place, "object").is_some_and(named);
+                if !is_of_call {
+                    continue;
+                }
+                let up = tree.parent(*place);
+                let is_replaced =
+                    tree.is(up, "assignment_expression") && tree.field(*place) == "left";
+                let more = match tree.child(up, "right").filter(|_| is_replaced) {
+                    Some(node) => match self.of(At { file, node }) {
+                        Some(Role::Args(more)) => more,
+                        // Parsed, or checked, and nothing more.
+                        Some(_) => continue,
+                        None => {
+                            let mut any = Added::default();
+                            any.set(ANY, false);
+                            any
+                        }
+                    },
+                    None => self.set_at(file, module, *place, MAX_ADDING),
+                };
+                added.write(Before::Maybe, &more);
+            }
+        }
     }
 
     fn carrier(&self, object: At) -> Option<Carrier<'s>> {
@@ -103,6 +146,7 @@ impl<'s> Roles<'_, 's> {
         let tree = &module.tree;
         let around = module.function_of(at.node).unwrap_or(tree.root());
         let (start, end) = tree.span(around);
+        let object_of_call = on;
         let on = tree.text(module.bare(on.node));
         let reads = |key: &str| {
             module.members_called(key).iter().any(|node| {
@@ -114,7 +158,45 @@ impl<'s> Roles<'_, 's> {
             })
         };
         let one = fits.find(|one| reads(one.name) && reads(one.arguments))?;
-        one.role_of(key)
+        let mut role = one.role_of(key)?;
+        if let Role::Args(added) = &mut role {
+            if self.is_made_over(object_of_call) {
+                added.set(ANY, false);
+            }
+        }
+        Some(role)
+    }
+
+    /// Whether some caller gives the function what another function made of the object at `on`:
+    /// `runTool(renamed(call))`.
+    fn is_made_over(&self, on: At) -> bool {
+        let program = self.program;
+        let Value::Param(file, param) = program.value(on) else {
+            return false;
+        };
+        let function = At {
+            file,
+            node: param.function,
+        };
+        let is_written = |at: At| matches!(program.value(at), Value::Code(made) if program.kind(made) == "object");
+        param.path.is_empty()
+            && self.callers_of(function).iter().any(|call| {
+                let arguments = program.module(call.file).map(|m| m.arguments(call.node));
+                let node = arguments.and_then(|all| all.get(param.index).copied());
+                let Some(node) = node else { return false };
+                let at = At { node, ..*call };
+                let made = match program.value(at) {
+                    Value::Code(made) => made,
+                    _ => at,
+                };
+                if program.kind(made) != "call_expression" {
+                    return false;
+                }
+                let returns = program
+                    .callee(made)
+                    .map(|function| program.returns(function));
+                returns.is_none_or(|all| !all.into_iter().all(is_written))
+            })
     }
 
     /// The part that a name gets out of a pattern with both: `const { tool, params } = call`,

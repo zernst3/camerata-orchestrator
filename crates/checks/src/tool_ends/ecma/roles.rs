@@ -95,7 +95,7 @@ pub(super) struct Roles<'p, 's> {
     writes: Writes<Scoped<'s>, Write<'s>>,
     /// The forms of an object that keeps a tool call.
     carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
-    held: Held,
+    held: Held<'s>,
     handlers: Handlers,
     depth: Cell<usize>,
 }
@@ -606,52 +606,62 @@ impl<'p, 's> Roles<'p, 's> {
         let (Some(module), Some(left)) = (self.program.module(file), left.checked_sub(1)) else {
             return Vec::new();
         };
+        let places = module.places_of(name).iter();
+        let writes = places.map(|place| Write {
+            node: module.tree.parent(module.tree.parent(*place)),
+            keys: self.set_at(file, module, *place, left),
+        });
+        writes.filter(|write| !write.keys.is_empty()).collect()
+    }
+
+    /// The keys that the code around `place` sets in the object there.
+    fn set_at(
+        &self,
+        file: FileId,
+        module: &Module<'s>,
+        place: NodeId,
+        left: usize,
+    ) -> Added<&'s str> {
         let tree = &module.tree;
         let here = |node| At { node, file };
-        let mut found = Vec::new();
-        for place in module.places_of(name) {
-            let up = tree.parent(*place);
-            let around = tree.parent(up);
-            let mut keys = Added::default();
-            match tree.kind(up) {
-                "member_expression" | "subscript_expression"
-                    if tree.field(up) == "left"
-                        && matches!(
-                            tree.kind(around),
-                            "assignment_expression" | "augmented_assignment_expression"
-                        ) =>
-                {
-                    let key = tree
-                        .child(up, "property")
-                        .or_else(|| tree.child(up, "index").filter(|i| tree.is(*i, "string")));
-                    // `args.count += 1` and `args.lang ||= "en"` read what the model gave first.
-                    let is_new = tree.is(around, "assignment_expression");
-                    match key {
-                        Some(key) => keys.set(plain_key(tree.text(key)), is_new),
-                        None => keys.set(ANY, false),
-                    }
+        let up = tree.parent(place);
+        let around = tree.parent(up);
+        let mut keys = Added::default();
+        match tree.kind(up) {
+            "member_expression" | "subscript_expression"
+                if tree.field(up) == "left"
+                    && matches!(
+                        tree.kind(around),
+                        "assignment_expression" | "augmented_assignment_expression"
+                    ) =>
+            {
+                let key = tree
+                    .child(up, "property")
+                    .or_else(|| tree.child(up, "index").filter(|i| tree.is(*i, "string")));
+                // `args.count += 1` and `args.lang ||= "en"` read what the model gave first.
+                let is_new = tree.is(around, "assignment_expression");
+                match key {
+                    Some(key) => keys.set(plain_key(tree.text(key)), is_new),
+                    None => keys.set(ANY, false),
                 }
-                "arguments" => {
-                    let arguments = module.arguments(around);
-                    let callee = tree.child(around, "function").map(|c| tree.text(c));
-                    if callee == Some("Object.assign") {
-                        for more in arguments.iter().skip(1) {
-                            match object(self.program, here(*more)) {
-                                Some(object) => keys.set_all(self.keys(object)),
-                                None => keys.set(ANY, false),
-                            }
+            }
+            "arguments" => {
+                let arguments = module.arguments(around);
+                let callee = tree.child(around, "function").map(|c| tree.text(c));
+                if callee == Some("Object.assign") {
+                    for more in arguments.iter().skip(1) {
+                        match object(self.program, here(*more)) {
+                            Some(object) => keys.set_all(self.keys(object)),
+                            None => keys.set(ANY, false),
                         }
-                    } else if let Some(index) = arguments.iter().position(|a| a == place) {
-                        keys = self.set_by(here(around), index, left);
                     }
+                } else if let Some(index) = arguments.iter().position(|a| *a == place) {
+                    keys = self.set_by(here(around), index, left);
                 }
-                _ => {}
             }
-            if !keys.is_empty() {
-                found.push(Write { node: around, keys });
-            }
+            _ => {}
         }
-        found
+        keys
     }
 
     /// The keys that the function which `call` runs sets in the object it gets as argument `index`.
@@ -847,7 +857,17 @@ impl<'p, 's> Roles<'p, 's> {
         found
     }
 
-    pub(super) fn held(&self) -> &Held {
+    /// Whether code changes the list, the table or the object made at `made`.
+    pub(super) fn is_changed(&self, made: At) -> bool {
+        self.held.changed.has(self.program, made)
+    }
+
+    /// Whether code may give the object made at `made` something else under `key`.
+    pub(super) fn is_key_changed(&self, made: At, key: &str) -> bool {
+        self.held.changed.has_key(self.program, made, key)
+    }
+
+    pub(super) fn held(&self) -> &Held<'s> {
         &self.held
     }
 

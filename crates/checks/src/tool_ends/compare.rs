@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::fits::{listed, misfits};
+use super::fits::{listed, misfits, Unless};
 use super::form::{
     Answer, Change, Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure,
 };
@@ -688,8 +688,17 @@ impl<'a> Comparison<'a> {
                 self.open(tool, said(&unsure), unsure);
                 continue;
             }
+            if let Some(Unless::Open(reason)) = misfit.unless {
+                is_silent = false;
+                let unsure = Unsure {
+                    place: misfit.place,
+                    reason: reason.to_string(),
+                };
+                self.open(tool, said(&unsure), unsure);
+                continue;
+            }
             // A schema cannot say "only together with this value", so nobody can put it right.
-            if let Some(reason) = misfit.unless {
+            if let Some(Unless::Known(reason)) = misfit.unless {
                 self.found.notes.push(NotCompared {
                     tool: tool.name.clone(),
                     place: misfit.place,

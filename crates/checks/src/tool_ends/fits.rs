@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use super::compare::Kind;
 use super::form::{About, Described, FieldUse, How, Need, Run, ValueKind};
+use super::reasons::GOES_ON;
 use crate::client_server::Place;
 
 const TEXT: &[&str] = &[
@@ -66,13 +67,26 @@ const BOTH: &[&str] = &["slice", "includes", "indexOf", "concat"];
 pub(super) struct Misfit {
     pub(super) kind: Kind,
     pub(super) place: Place,
-    /// `None`: certain. Otherwise what a person may want to know, and no more.
-    pub(super) unless: Option<String>,
+    /// `None`: certain.
+    pub(super) unless: Option<Unless>,
+}
+
+impl Misfit {
+    fn is_like(&self, other: &Misfit) -> bool {
+        self.kind == other.kind && self.place == other.place
+    }
+}
+
+pub(super) enum Unless {
+    /// What a person may want to know, and no more.
+    Known(String),
+    /// Nobody can tell, for this reason.
+    Open(&'static str),
 }
 
 /// The misfits of the fields that every description of the tool has.
 pub(super) fn misfits(same_name: &[&Described], runs: &[&Run]) -> Vec<Misfit> {
-    let mut found = Vec::new();
+    let mut found: Vec<Misfit> = Vec::new();
     for run in runs {
         for (field, uses) in &run.uses {
             let Some(about) = said(same_name, field) else {
@@ -83,7 +97,10 @@ pub(super) fn misfits(same_name: &[&Described], runs: &[&Run]) -> Vec<Misfit> {
                     .get(field)
                     .is_none_or(|read| read.need == Need::Copes && !read.leaves_nothing)
             });
-            found.extend(misfit(field, about, uses, copes));
+            // Two ways to the same code have the same misfit.
+            let one = misfit(field, about, uses, copes);
+            let is_known = |one: &Misfit| found.iter().any(|known| known.is_like(one));
+            found.extend(one.filter(|one| !is_known(one)));
         }
     }
     found
@@ -136,8 +153,14 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
             }
         }
     }
+    let goes_on = |one: &FieldUse| matches!(one.how, How::Checked { goes_on: true, .. });
+    let open = uses.iter().find(|one| goes_on(one));
     if let Some((kind, place)) = refused(&field, about, uses) {
-        return certain(kind, place);
+        return Some(Misfit {
+            kind,
+            place: open.map_or(place, |one| &one.place).clone(),
+            unless: open.map(|_| Unless::Open(GOES_ON)),
+        });
     }
     let takes = |one: &&FieldUse| {
         matches!(
@@ -150,8 +173,12 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
         return None;
     }
     let first = fails.clone().next()?;
-    let always = fails.find(|one| one.always);
-    let unless = always.is_none().then(|| behind_another(&field));
+    let always = fails.clone().find(|one| one.always && !goes_on(one));
+    let open = fails.all(goes_on).then_some(Unless::Open(GOES_ON));
+    let unless = always.is_none().then(|| match open {
+        Some(open) => open,
+        None => Unless::Known(behind_another(&field)),
+    });
     Some(Misfit {
         kind: Kind::MayBeMissing { field },
         place: always.unwrap_or(first).place.clone(),

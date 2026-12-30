@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::dicts::members;
 use super::makers::fields_in_order;
-use crate::client_server::syntax::At;
+use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{is_function, PythonProgram, Star, Value};
 use crate::tool_ends::quick::ByPlace;
 
@@ -70,6 +70,7 @@ impl Held {
 impl Known {
     fn read(program: &PythonProgram<'_>) -> Self {
         let mut known = Known::default();
+        let outside = SetOutside::read(program);
         for call in program.all("call") {
             let Some(callee) = program.child(call, "function") else {
                 continue;
@@ -79,7 +80,7 @@ impl Known {
             }
             let mut functions = Vec::new();
             let mut left = MAX_STEPS;
-            let is_all = functions_of(program, callee, &[], &mut left, &mut functions);
+            let is_all = functions_of((program, &outside), callee, &[], &mut left, &mut functions);
             if is_all && !functions.is_empty() {
                 known.functions.insert(call, functions);
             }
@@ -101,7 +102,7 @@ impl Known {
 /// Collect the functions that the value at `at`, or what lies in it under `path`, can be. False
 /// when that is not all of them.
 fn functions_of<'s>(
-    program: &PythonProgram<'s>,
+    (program, outside): (&PythonProgram<'s>, &SetOutside),
     at: At,
     path: &[&'s str],
     left: &mut usize,
@@ -110,6 +111,9 @@ fn functions_of<'s>(
     match left.checked_sub(1) {
         Some(less) => *left = less,
         None => return false,
+    }
+    if program.kind(at) == "attribute" && outside.has(program, at) {
+        return false;
     }
     // Nothing to call is no function that is hidden.
     if path.is_empty() && program.source(at) == "None" {
@@ -126,11 +130,12 @@ fn functions_of<'s>(
             ("dictionary", Some((key, rest))) => {
                 let entries = members(program, code).list;
                 let entry = entries.iter().find(|(name, _)| name == key);
-                entry.is_some_and(|(_, at)| functions_of(program, *at, rest, left, found))
+                entry
+                    .is_some_and(|(_, at)| functions_of((program, outside), *at, rest, left, found))
             }
             ("call", Some((key, rest))) => {
                 let given = given_to_class(program, code, key);
-                given.is_some_and(|at| functions_of(program, at, rest, left, found))
+                given.is_some_and(|at| functions_of((program, outside), at, rest, left, found))
             }
             _ => false,
         },
@@ -145,7 +150,7 @@ fn functions_of<'s>(
                     .filter(|(to, _)| *to == index)
                     .map(|(_, at)| at)
                     .next();
-                given.is_some_and(|at| functions_of(program, at, path, left, found))
+                given.is_some_and(|at| functions_of((program, outside), at, path, left, found))
             })
         }
         // A step on the way there is not shown by `value`: a field that a dataclass declares.
@@ -156,9 +161,62 @@ fn functions_of<'s>(
             };
             let mut longer = vec![program.source(key)];
             longer.extend(path);
-            functions_of(program, object, &longer, left, found)
+            functions_of((program, outside), object, &longer, left, found)
         }
         _ => false,
+    }
+}
+
+/// The attributes that code beside their class gives a value, each with the files that do it:
+/// `agent.run_tool = wrapped`, `setattr(agent, "run_tool", wrapped)`.
+struct SetOutside(HashMap<String, Vec<FileId>>);
+
+impl SetOutside {
+    fn read(program: &PythonProgram<'_>) -> Self {
+        let mut found: HashMap<String, Vec<FileId>> = HashMap::new();
+        let assigned = program.all("assignment").filter_map(|one| {
+            let left = program.child(one, "left")?;
+            let key = program.child(left, "attribute")?;
+            let on = program.source(program.child(left, "object")?);
+            let is_own = matches!(on, "self" | "cls");
+            (!is_own).then(|| (program.source(key).to_string(), one.file))
+        });
+        let named = program.all("call").filter_map(|call| {
+            let callee = program.child(call, "function")?;
+            if program.source(callee) != "setattr" {
+                return None;
+            }
+            let node = program.arguments(call).get(1)?.value;
+            Some((program.text(At { node, ..call })?, call.file))
+        });
+        for (key, file) in assigned.chain(named) {
+            found.entry(key).or_default().push(file);
+        }
+        SetOutside(found)
+    }
+
+    /// Whether the attribute at `at` may be one of them.
+    fn has(&self, program: &PythonProgram<'_>, at: At) -> bool {
+        let key = program
+            .child(at, "attribute")
+            .map(|key| program.source(key));
+        let Some(files) = key.and_then(|key| self.0.get(key)) else {
+            return false;
+        };
+        // The class the attribute is one of, where the code shows it.
+        let on = program.child(at, "object");
+        let is_own = on.is_some_and(|on| matches!(program.source(on), "self" | "cls"));
+        let class = program
+            .function_of(at)
+            .filter(|_| is_own)
+            .and_then(|function| program.class_of_method(function))
+            .and_then(|class| program.child(class, "name"));
+        files.iter().any(|file| {
+            let source = program
+                .tree(*file)
+                .map_or("", |tree| tree.text(tree.root()));
+            class.is_none_or(|class| source.contains(program.source(class)))
+        })
     }
 }
 

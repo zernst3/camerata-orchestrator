@@ -102,18 +102,29 @@ pub enum How {
         needed: bool,
         /// Whether it turns a text into a number and the like where it can.
         converts: bool,
+        /// Whether the code may go on with the arguments once they are refused.
+        goes_on: bool,
     },
+}
+
+/// How a schema of the code checks a field, beside what it says about the value.
+#[derive(Clone, Copy)]
+pub(super) struct Checks {
+    pub(super) needed: bool,
+    pub(super) converts: bool,
+    pub(super) goes_on: bool,
 }
 
 impl FieldUse {
     /// What a schema says that the arguments are checked with.
-    pub(super) fn checked(about: &About, needed: bool, converts: bool, place: Place) -> Self {
+    pub(super) fn checked(about: &About, checks: Checks, place: Place) -> Self {
         FieldUse {
             how: How::Checked {
                 kind: about.kind.clone().filter(|_| !about.takes_all),
-                values: about.values.clone(),
-                needed,
-                converts,
+                values: about.values.clone().filter(|_| !about.takes_all),
+                needed: checks.needed,
+                converts: checks.converts,
+                goes_on: checks.goes_on,
             },
             always: true,
             place,

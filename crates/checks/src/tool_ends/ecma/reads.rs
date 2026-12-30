@@ -1,7 +1,7 @@
 //! The fields a piece of code reads from the arguments of a tool call, and whether it can do
 //! without each.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -10,6 +10,7 @@ use super::flow::Flow;
 use super::missing::instead_of;
 use super::needs::need;
 use super::objects::{constant, members, object};
+use super::refused::Refused;
 use super::roles::{Role, Roles};
 use super::schema::zod;
 use super::uses::Use;
@@ -18,7 +19,7 @@ use crate::client_server::syntax::{At, FileId, Program};
 use crate::client_server::Place;
 use crate::tool_ends::added::By;
 use crate::tool_ends::entered::{Entered, Only};
-use crate::tool_ends::form::{FieldUse, FieldsOf, Need, Read, Run, Unsure, With};
+use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, TOO_DEEP};
 
@@ -317,6 +318,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             {
                 // A check that every tool goes through fails for this one as well.
                 let is_for_all = *self.flow.names(at) == Names::all();
+                let check = schema;
                 let schema = self.of_name(schema, found.start.name);
                 let fields = zod(program, schema).filter(|fields| fields.whole);
                 let Some(fields) = fields else {
@@ -324,6 +326,13 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     return;
                 };
                 let is_for_it = is_for_it || is_for_all;
+                let goes_on = OnceCell::new();
+                let goes_on = || {
+                    *goes_on.get_or_init(|| {
+                        let (flow, tool) = (self.flow, found.start.name);
+                        Refused { flow, tool }.goes_on(check)
+                    })
+                };
                 for (key, needed) in fields.needed {
                     let Some(by) = added.by(&key) else {
                         continue;
@@ -334,12 +343,18 @@ impl<'s> Runner<'_, '_, '_, 's> {
                         .get(&key)
                         .filter(|_| is_for_it && by == By::Model);
                     if let Some(about) = about {
+                        let checks = Checks {
+                            needed,
+                            converts: false,
+                            goes_on: goes_on(),
+                        };
                         let uses = found.uses.entry(key.clone()).or_default();
-                        uses.push(FieldUse::checked(about, needed, false, place.clone()));
+                        uses.push(FieldUse::checked(about, checks, place.clone()));
                     }
                     let need = match (needed, by) {
                         (false, _) => Need::Copes,
                         (true, By::Either) => Need::SetAtTimes,
+                        (true, By::Model) if goes_on() => Need::HandedOn,
                         (true, By::Model) => Need::Needed,
                     };
                     let need = if is_for_it { need } else { Need::Copes };

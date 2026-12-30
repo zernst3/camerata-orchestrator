@@ -18,7 +18,7 @@ impl<'s> Flow<'_, '_, 's> {
         };
         let module = self.program.module(list.file)?;
         let tree = &module.tree;
-        if self.is_filled(module, list) {
+        if self.roles.is_changed(list) {
             return None;
         }
         if tree.is(list.node, "new_expression") {
@@ -46,21 +46,6 @@ impl<'s> Flow<'_, '_, 's> {
         }
         let named = self.items_by(At { node: list, ..made }, &path, MAX_LISTS)?;
         Some(named.into_iter().map(|(name, _)| name).collect())
-    }
-
-    /// Whether code of the same file puts something into the list or the map made at `made`.
-    pub(super) fn is_filled(&self, module: &Module<'s>, made: At) -> bool {
-        ["set", "add", "push", "unshift", "splice"]
-            .iter()
-            .any(|method| {
-                module.members_called(method).iter().any(|m| {
-                    let on = module.tree.child(*m, "object");
-                    on.is_some_and(|node| {
-                        let value = self.program.value(At { node, ..made });
-                        matches!(value, Value::Code(on) if on == made)
-                    })
-                })
-            })
     }
 
     /// The items of a list with their names, for a callback `(x) => x.name === name`. `None` when
@@ -105,7 +90,7 @@ impl<'s> Flow<'_, '_, 's> {
             }
             return Some(found);
         }
-        if !module.tree.is(list.node, "array") || self.is_filled(module, list) {
+        if !module.tree.is(list.node, "array") || self.roles.is_changed(list) {
             return None;
         }
         for node in module.tree.children(list.node) {
@@ -117,11 +102,20 @@ impl<'s> Flow<'_, '_, 's> {
             }
             let mut at = item;
             for key in path {
-                at = members(self.program, object(self.program, at)?).get(key)?;
+                at = self.under(at, key)?;
             }
             found.push((constant(self.program, at)?, item));
         }
         Some(found)
+    }
+
+    /// What the object at `at` has under `key`, unless code changes that.
+    fn under(&self, at: At, key: &str) -> Option<At> {
+        let object = object(self.program, at)?;
+        let is_changed = self.roles.is_key_changed(object, key);
+        members(self.program, object)
+            .get(key)
+            .filter(|_| !is_changed)
     }
 
     /// The entries of `new Map([["name", function], ...])` that nothing is added to.
@@ -134,7 +128,7 @@ impl<'s> Flow<'_, '_, 's> {
         let here = |node| At { node, ..made };
         let is_map = tree.is(made.node, "new_expression")
             && tree.child(made.node, "constructor").map(|c| tree.text(c)) == Some("Map");
-        if !is_map || self.is_filled(module, made) {
+        if !is_map || self.roles.is_changed(made) {
             return None;
         }
         let first = module.arguments(made.node).first().copied()?;
@@ -159,7 +153,7 @@ impl<'s> Flow<'_, '_, 's> {
         let module = self.program.module(made.file)?;
         let (on, name) = method(self.program, made)?;
         let is_made = name == "fromEntries" && module.tree.text(on.node) == "Object";
-        if !is_made || self.is_filled(module, made) {
+        if !is_made || self.roles.is_changed(made) {
             return None;
         }
         let node = module.arguments(made.node).first().copied()?;
@@ -188,7 +182,7 @@ impl<'s> Flow<'_, '_, 's> {
         let values = items.into_iter().map(|(name, item)| {
             let mut at = item;
             for key in &to {
-                at = members(self.program, object(self.program, at)?).get(key)?;
+                at = self.under(at, key)?;
             }
             Some((name, at))
         });

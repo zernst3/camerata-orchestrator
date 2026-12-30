@@ -14,6 +14,7 @@ pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
     // A default stands in, or the code gets something else than the model gave.
     let mut is_filled = false;
     let mut is_made_over = false;
+    let mut never_refuses = false;
     let mut at = value;
     let mut about = About::default();
     for _ in 0..MAX_CHAIN {
@@ -52,7 +53,9 @@ pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
         }
         match name {
             "optional" | "nullish" | "nullable" => may_miss = true,
-            "default" | "catch" | "prefault" => is_filled = true,
+            // It never refuses.
+            "catch" => (is_filled, never_refuses) = (true, true),
+            "default" | "prefault" => is_filled = true,
             "transform" | "pipe" | "or" | "and" | "overwrite" | "unwrap" => is_made_over = true,
             _ => {}
         }
@@ -62,6 +65,7 @@ pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
         return About::default();
     }
     about.may_miss = may_miss && !is_filled;
+    about.takes_all |= never_refuses;
     about
 }
 

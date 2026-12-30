@@ -33,6 +33,7 @@
 
 mod about;
 mod asked;
+mod changed;
 mod described;
 mod dispatch;
 mod fits;
@@ -48,6 +49,7 @@ mod parts;
 mod passed_on;
 mod protocol;
 mod reads;
+mod refused;
 mod roles;
 mod schema;
 mod sets;
