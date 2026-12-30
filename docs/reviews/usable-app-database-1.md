@@ -561,3 +561,60 @@ built file (a hash in its name, or lines of many thousand signs) should be one p
 | A list of tables that is copied or turned round | `[...TABLES].reverse()`, and `created.push({ table: "orders", id })` with a loop over `created` |
 | A table joined to a view | `from("orders_view").select("id, shops(name)")`: the view takes the key over from its table |
 | Really unknown | names of the caller's choice, a column name out of a request. Here "can't tell" is right |
+
+## A sixth short look, at `af63c0e7a941290df3e14e4fb13d92e0be054138`
+
+No marker yet, so no verdict. The four earlier sets and the 16 unchanged apps give the same numbers
+as at the fifth look. **The step itself brings new false reports, please mend it first.**
+
+### New in this step
+
+1. **A `psql` order takes the statement behind it along.** `\echo`, `\set`, `\connect`, `\if` or
+   `\restrict` in front of a `create table`: the order should end with its line, but the whole
+   statement is gone, and the table is then "never made", for certain. Newer versions of `pg_dump`
+   write `\restrict` at the top of every dump, so the first table of such a dump is lost. Before this
+   step the point was open. The new test has only a `select` behind the order; put a `create table`
+   and an `alter table` there.
+2. **"Nothing that the database could run" is too wide.** What doesn't hold `alter`, `create` or
+   `drop` now counts as nothing. `rename table a to b` (MySQL) and `exec sp_rename` (SQL Server)
+   do change names, and both are now reported for certain as "never made". A safe rule names what
+   counts as nothing (a line of a result, an order of `psql`) and leaves all else unread.
+3. An order that reads another file (`\i`) or runs the answer of a query (`\gexec`) makes tables
+   that the check can't see. A table named only there is "never made" for certain. This was so before.
+
+### Two causes that were there before
+
+4. **"The schema files are behind the database" rests on any word of a statement.** The table counts
+   as changed by hand when one statement names the table and the missing column. But a column type
+   (`date`, `text`), another table (`references bill (id)`), a column of a joined table in a view and
+   one of another table in a policy are such words too. In each of these five made-up cases a real
+   fault goes from "for certain" to "can't tell", with a reason that isn't true. `date` is a likely
+   mistake, so this costs real findings. Only a name that stands where a column of *this* table
+   stands (index, constraint, `update`, `insert`, `alter column`) is a sign.
+5. **A dump of another kind of database is laid over the schema.** An app has a Postgres schema and,
+   in a folder for old things, a MySQL dump with a table of the same name. The columns of both are
+   put together: a required column of the old table is "left out" for certain (one false report on an
+   unchanged app), and a column that only the old table has passes without a word. Backticks,
+   `ENGINE=` and `AUTO_INCREMENT` say which kind a file is; where two kinds make the same table, keep
+   them apart or say "can't tell".
+
+### Four more apps with planted faults
+
+Four apps that nobody had looked at, all cases written before the first run.
+
+| | planted | for certain | can't tell | passed over | false reports |
+|---|---|---|---|---|---|
+| faults | 25 | 21 | 4 | 0 | |
+| correct look-alikes | 11 | | | | 0 |
+
+- That is 84 of 100, over the 80 that the page asks for. **All sets so far: 88 of 106 for certain (83
+  of 100), 18 can't tell, none passed over, 0 false reports on 63 look-alikes.**
+- The four that stay open: a conflict target without a unique rule (one), a column and a function
+  that a later file takes away while the types still have them (two, the reason is true), and cause 4
+  (one).
+- The five apps unchanged: 2, 0, 2, 3 and 10 "can't tell" (3.4 per app; the 10 are one old script),
+  and 5 places not read in one app: a client that a callback gets, where the callback stands in an
+  object that is given to a function.
+- Differences on the unchanged apps: 1 false (cause 5) and 4 that are right.
+- One of the apps builds its queries with `knex`. The coverage line says so, but with "2 places"
+  where there are dozens of queries. A reader takes that for a small gap.
