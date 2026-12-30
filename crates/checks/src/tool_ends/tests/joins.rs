@@ -48,7 +48,7 @@ fn the_name_may_stand_in_a_description_inside_the_object() {
     };
     let main = chat(
         "cart.map((tool) => tool.definition)",
-        "import { cart } from \"./cart\";\nconst byName = Object.fromEntries(cart.map((tool) => [tool.definition.name, tool]));",
+        "import { cart } from \"./cart\";\nconst byName = Object.fromEntries(cart.map((tool) => { return [tool.definition.name, tool]; }));",
         "await byName[block.name].execute(block.input);",
     );
     let answer = |field: &str| {
@@ -161,14 +161,14 @@ fn by_object(key: &str, before: &str, call: &str) -> Vec<String> {
 #[test]
 fn an_object_must_have_the_key_that_is_called() {
     let table =
-        "const byName = Object.fromEntries(cart.map((tool) => [tool.definition.name, tool]));";
+        "const byName = Object.fromEntries(cart.map((tool) => { return [tool.definition.name, tool]; }));";
     let straight = "await byName[block.name].execute(block.input);";
     let good = by_object("execute", table, straight);
     assert!(good.is_empty(), "{good:?}");
     let bad = by_object("handler", table, straight);
     assert!(!bad.is_empty(), "{bad:?}");
     // The code of the object is taken out before the call.
-    let table = "const byName = new Map(cart.map((tool) => [tool.definition.name, tool.execute]));";
+    let table = "const byName = new Map(cart.map((tool) => { return [tool.definition.name, tool.execute]; }));";
     let taken = "const run = byName.get(block.name); await run(block.input);";
     let good = by_object("execute", table, taken);
     assert!(good.is_empty(), "{good:?}");

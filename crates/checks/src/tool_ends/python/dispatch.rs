@@ -9,6 +9,7 @@ use super::acts;
 use super::described::{Given, Own, Tables};
 use super::dicts::{code_of, dict, function, made_texts, may_be_function, members};
 use super::flow::{operator, Flow};
+use super::held::given_to_class;
 use super::makers::Takes;
 use super::passed_on::is_passed_on;
 use super::reads::{call_of_own, Runner, Start};
@@ -473,12 +474,24 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
         }
         let hidden = match self.decided(node, MAX_NAMES) {
             Decided::Here => None,
+            // `[c for c in calls if c.name in READING]` sorts calls that are followed further.
+            Decided::InAList if is_list && self.sorts_calls(node) => None,
             Decided::InAList => Some(PICKED),
             Decided::Elsewhere => Some(TESTED),
         };
         for name in names {
             self.pick(node, name, hidden, is_list);
         }
+    }
+
+    /// Whether the condition at `node` stands in a list of tool calls that is made of another one.
+    fn sorts_calls(&self, node: NodeId) -> bool {
+        let tree = self.tree;
+        let mut node = node;
+        while !tree.is(node, "if_clause") && node != tree.root() {
+            node = tree.parent(node);
+        }
+        self.flow.roles.of(self.at(tree.parent(node))) == Some(Role::Calls)
     }
 
     /// Whether the condition at `node` decides what runs, also through the name it is given.
@@ -550,7 +563,12 @@ impl<'s> Finder<'_, '_, '_, '_, 's> {
                         .and_then(|code| function(program, code)),
                     None => match program.attribute(at, key) {
                         Value::Code(code) if is_function(program.kind(code)) => Some(code),
-                        _ => None,
+                        // `Tool(name="a", run=run)` of a dataclass.
+                        _ => match program.value(at) {
+                            Value::Code(made) => given_to_class(program, made, key)
+                                .and_then(|given| function(program, given)),
+                            _ => None,
+                        },
                     },
                 },
             };

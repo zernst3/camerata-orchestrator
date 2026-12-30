@@ -46,7 +46,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             return true;
         }
         let left = left.checked_sub(1);
-        match (self.program().callee(call), left) {
+        match (self.flow.roles.callee(call), left) {
             (Some(function), Some(left)) => self.is_quiet(function, left),
             _ => false,
         }

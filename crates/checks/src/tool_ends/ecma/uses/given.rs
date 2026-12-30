@@ -10,7 +10,7 @@ use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, Value};
 use crate::tool_ends::reasons::{is_callback, What, KEYS_READ, LOADED, LOOKED_UP};
-use crate::tool_ends::watching::{does, Does};
+use crate::tool_ends::watching::{asks_leave, does, Does};
 use Fate::{Loose, Understood};
 
 impl<'s> Uses<'_, '_, '_, 's> {
@@ -90,7 +90,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             ..argument
         };
         let index = tree.children(list).position(|a| a == argument.node);
-        let into = self.program().callee(call).and_then(|function| {
+        let into = self.flow.roles.callee(call).and_then(|function| {
             let module = self.program().module(function.file)?;
             let (_, parameter) = parameter_name(module, function.node, index?)?;
             let name = At {
@@ -134,6 +134,11 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let tree = &module.tree;
         let call = tree.parent(tree.parent(argument.node));
         let callee = tree.child(call, "function").map(|c| module.bare(c));
+        let here = |node| At { node, ..argument };
+        // `if (!(await approve(name, args))) continue;`: a person is asked and nothing runs there.
+        if callee.is_some_and(|c| asks_leave(tree.text(c))) && only_decides(module, here(call)) {
+            return Fate::Told(reason);
+        }
         let names = self.flow.names(argument);
         let for_any = names.listed().is_none() && !names.is_rest();
         let (Some(callee), true) = (callee, for_any && what != What::Calls) else {
@@ -230,7 +235,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 Loose(LOOKED_UP.to_string())
             };
         }
-        if let Some(function) = self.program().callee(call).filter(|_| !is_spread) {
+        if let Some(function) = self.flow.roles.callee(call).filter(|_| !is_spread) {
             return self.into(
                 function,
                 tree.children(list).position(|a| a == argument.node),
@@ -335,6 +340,43 @@ impl<'s> Uses<'_, '_, '_, 's> {
             Understood
         } else {
             Loose(what.goes_to(name))
+        }
+    }
+}
+
+/// Whether the answer of a call is only asked for: in a condition, or under a name that is.
+fn only_decides(module: &Module<'_>, call: At) -> bool {
+    let tree = &module.tree;
+    let mut node = call.node;
+    loop {
+        let up = tree.parent(node);
+        match tree.kind(up) {
+            "parenthesized_expression" | "await_expression" | "unary_expression" => node = up,
+            // `=== true`, and `needed && approve(..)`.
+            "binary_expression" => node = up,
+            // `answer.approved`.
+            "member_expression" if tree.field(node) == "object" => node = up,
+            "variable_declarator" => {
+                let name = tree.child(up, "name").filter(|n| tree.is(*n, "identifier"));
+                let key = name.and_then(|name| module.key_of(tree.text(name), name));
+                let places = key.map_or(&[][..], |key| module.places_of(key));
+                let mut read = places.iter().filter(|place| Some(**place) != name);
+                return read.all(|place| is_condition(tree, *place));
+            }
+            _ => return is_condition(tree, node),
+        }
+    }
+}
+
+/// Whether what stands at `node` is all or part of what a branch asks.
+fn is_condition(tree: &Syntax<'_>, node: NodeId) -> bool {
+    let mut node = node;
+    loop {
+        let up = tree.parent(node);
+        match tree.kind(up) {
+            "parenthesized_expression" | "unary_expression" | "binary_expression" => node = up,
+            "member_expression" if tree.field(node) == "object" => node = up,
+            _ => return tree.field(node) == "condition",
         }
     }
 }

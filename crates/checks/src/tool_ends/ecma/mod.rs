@@ -15,6 +15,7 @@
 //! - [`parts`]: what becomes of a description after it was written.
 //! - [`roles`]: which expressions are the name and the arguments of a tool call.
 //! - [`flow`]: which names a piece of code can run for.
+//! - [`held`]: functions that are called through a parameter, a field or an object.
 //! - [`uses`]: what is done with the name and the arguments that the reader does not understand.
 //! - [`dispatch`]: the code that picks what to run by the name.
 //! - [`reads`]: the fields the code for one tool reads.
@@ -36,6 +37,7 @@ mod described;
 mod dispatch;
 mod fits;
 mod flow;
+mod held;
 mod libraries;
 mod makers;
 mod missing;
@@ -85,7 +87,7 @@ pub(super) fn read(files: &[(String, String)]) -> ToolEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     let roles = Roles::new(&program);
     let sets = Sets::new(&program);
-    let (mut ends, own, pages, given) = described::read(&program, &sets, roles.handlers());
+    let (mut ends, own, pages, given) = described::read(&program, &sets, &roles);
     // What takes nothing away from the code is no gap.
     let gaps = unread.into_iter().filter(|(path, _)| {
         let module = program.file_at(path).and_then(|file| program.module(file));

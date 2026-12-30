@@ -211,7 +211,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             self.lose(found, owner, TOO_DEEP);
             return;
         };
-        for call in self.program().callers(owner) {
+        for call in self.flow.roles.callers(owner) {
             if self.gives(*call) && self.flow.names(*call).has(found.start.name) {
                 if is_wrapped(self.program(), owner) {
                     self.lose(found, owner, DECORATED);
@@ -280,7 +280,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             if !tree.is(at.node, "call") || !self.gives(*at) {
                 continue;
             }
-            let functions = program.callee(*at).into_iter();
+            let functions = self.flow.roles.callee(*at).into_iter();
             let functions = functions.chain(self.acts.get(at).into_iter().flatten().copied());
             for function in functions {
                 self.parameters(*at, function, is_for_it, found);

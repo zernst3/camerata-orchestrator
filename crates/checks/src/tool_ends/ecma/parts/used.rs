@@ -243,7 +243,7 @@ impl<'s> Parts<'_, 's> {
                 return None;
             }
         }
-        if let Some(function) = self.program.callee(call) {
+        if let Some(function) = self.held.callee(self.program, call) {
             let index = arguments.iter().position(|node| *node == at.node);
             let inner = self.program.module(function.file)?;
             let list = inner.tree.child(function.node, "parameters");
@@ -282,7 +282,7 @@ impl<'s> Parts<'_, 's> {
         let Some(function) = module.function_of(at.node).map(|node| At { node, ..at }) else {
             return true;
         };
-        self.callers.of(self.program, function).is_empty()
+        self.held.callers_of(self.program, function).is_empty()
             && !self.callbacks.contains_key(&function)
             && !self.answers.contains(&function)
             && handed_to(module, function).is_none()

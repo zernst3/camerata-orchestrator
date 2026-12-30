@@ -97,6 +97,44 @@ const CHANGES: &[&str] = &[
     "extend",
 ];
 
+/// First words of what is asked whether something may happen: `approve(name, args)`.
+const ASKS: &[&str] = &[
+    "approve",
+    "approved",
+    "ask",
+    "confirm",
+    "confirmed",
+    "consent",
+    "authorize",
+    "authorise",
+    "permit",
+    "permitted",
+    "allow",
+    "allowed",
+    "allows",
+    "needs",
+    "requires",
+    "should",
+    "must",
+    "may",
+    "can",
+    "is",
+    "has",
+];
+
+/// What somebody is asked for: `requestApproval`, `get_permission`.
+const ASKED: &[&str] = &["approval", "permission", "consent", "confirmation"];
+
+/// Whether the code called as `callee` says, by its name, whether something may happen.
+pub(super) fn asks_leave(callee: &str) -> bool {
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    let words = words(callee.rsplit(|c| !is_part(c)).next().unwrap_or_default());
+    let is_in = |word: Option<&String>, list: &[&str]| {
+        word.is_some_and(|word| list.contains(&word.as_str()))
+    };
+    is_in(words.first(), ASKS) || is_in(words.last(), ASKED)
+}
+
 /// What the code that is called as `callee` does. Each call of a chain counts:
 /// `db.insert(calls).values`.
 pub(super) fn does(callee: &str) -> Does {
@@ -131,6 +169,20 @@ pub(super) fn does(callee: &str) -> Does {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_says_whether_leave_is_asked() {
+        for (callee, expected) in [
+            ("approve", true),
+            ("ctx.requestApproval", true),
+            ("self.ask_user", true),
+            ("is_allowed", true),
+            ("approval.run", false),
+            ("runTool", false),
+        ] {
+            assert_eq!(asks_leave(callee), expected, "{callee}");
+        }
+    }
 
     #[test]
     fn the_name_says_what_code_does() {

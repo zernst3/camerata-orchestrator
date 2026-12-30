@@ -118,7 +118,7 @@ pub(super) fn files(program: &PythonProgram<'_>, roles: &Roles<'_, '_>) -> BTree
                 roles.of(value).is_some()
             });
             if gives {
-                open.extend(program.callee(call).map(|function| function.file));
+                open.extend(roles.callee(call).map(|function| function.file));
             }
         }
     }
@@ -202,7 +202,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             }
         });
         // A function that picks once more has a rest of its own.
-        let picks_there = self.program().callee(call).is_some_and(|function| {
+        let picks_there = self.flow.roles.callee(call).is_some_and(|function| {
             let mut picks = self.known.picks.iter();
             picks.any(|(_, owner)| *owner == function)
         });
@@ -456,6 +456,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     up
                 }
                 "return_statement" => return self.returned(at, what, held, left),
+                // `yield {"type": "tool_start", "name": name}` tells whoever listens.
+                "yield" if held => return Fate::Told(what.is_used()),
                 "lambda" if field == "body" => return self.returned(at, what, held, left),
                 "list_comprehension"
                 | "generator_expression"
@@ -799,7 +801,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
     fn returned(&self, at: At, what: What, held: bool, left: usize) -> Fate {
         let program = self.program();
         let function = program.function_of(at);
-        let callers = function.map_or(&[][..], |f| program.callers(f));
+        let callers = function.map_or(&[][..], |f| self.flow.roles.callers(f));
         match what {
             // Whoever calls it gets the name as such.
             What::Name if !held => Understood,

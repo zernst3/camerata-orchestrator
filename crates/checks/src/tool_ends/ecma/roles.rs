@@ -9,13 +9,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+mod carriers;
+
+use self::carriers::Carrier;
+use super::held::Held;
 use super::objects::{at_times, either, members, object, pattern_of_rest, says_nothing};
 use super::protocol::Handlers;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
-use crate::ends_shared::CallsByFunction;
 use crate::tool_ends::added::{Added, By, Writes, ANY};
 use crate::tool_ends::order::{one_runs_always, runs_always, Before, Reached};
 use crate::tool_ends::words::{self, is_call_class, is_call_type, is_list, Part};
@@ -88,7 +91,9 @@ pub(super) struct Roles<'p, 's> {
     handed: RefCell<HashMap<(At, usize), Role<'s>>>,
     /// Where code writes to the object a name holds.
     writes: Writes<Scoped<'s>, Write<'s>>,
-    callers: CallsByFunction,
+    /// The forms of an object that keeps a tool call.
+    carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
+    held: Held,
     handlers: Handlers,
     depth: Cell<usize>,
 }
@@ -107,7 +112,8 @@ impl<'p, 's> Roles<'p, 's> {
             known: RefCell::default(),
             handed: RefCell::default(),
             writes: RefCell::default(),
-            callers: CallsByFunction::default(),
+            carriers: RefCell::default(),
+            held: Held::default(),
             handlers: Handlers::new(program),
             depth: Cell::new(0),
         }
@@ -140,6 +146,10 @@ impl<'p, 's> Roles<'p, 's> {
             file: at.file,
             node: module.bare(at.node),
         };
+        if self.depth.get() == 0 && self.carriers.borrow().is_none() {
+            // They are looked for first: in the middle of a question some answers are missing.
+            self.carriers();
+        }
         if let Some(known) = self.known.borrow().get(&at) {
             return known.clone();
         }
@@ -211,6 +221,8 @@ impl<'p, 's> Roles<'p, 's> {
                 self.mix(&mut added, one);
                 Some(Role::Args(added))
             }
+            // `typeof args === "string" ? JSON.parse(args) : args`, either way round.
+            (Some(Role::Raw), Some(Role::Args(added))) => Some(Role::Args(added)),
             (one, other) => one.or(other),
         }
     }
@@ -333,9 +345,10 @@ impl<'p, 's> Roles<'p, 's> {
             // `options.body` of a function that is called with `{ body: args }`.
             Value::Param(file, param) if file == at.file && !param.path.is_empty() => {
                 let node = param.function;
-                self.given_by_callers(At { file, node }, &param)
+                let given = self.given_by_callers(At { file, node }, &param);
+                given.or_else(|| self.carried(module, at, object, key))
             }
-            _ => None,
+            _ => self.carried(module, at, object, key),
         }
     }
 
@@ -406,7 +419,7 @@ impl<'p, 's> Roles<'p, 's> {
             }
         }
         // `parseArguments(call.function.arguments)`.
-        let function = self.program.callee(at)?;
+        let function = self.callee(at)?;
         let returns = self.program.returns(function);
         returns.into_iter().find_map(|r| self.of(r))
     }
@@ -452,7 +465,8 @@ impl<'p, 's> Roles<'p, 's> {
             file: at.file,
             node,
         };
-        let declared = match module.binding_at(key)? {
+        let binding = module.binding_at(key)?;
+        let declared = match binding {
             Binding::Value(node) => self.of(here(*node)),
             Binding::Taken { from, path } => match path.last() {
                 Some(key) if is_list(key) => Some(Role::Calls),
@@ -466,6 +480,7 @@ impl<'p, 's> Roles<'p, 's> {
             }
             _ => self.rest(module, at),
         };
+        let declared = declared.or_else(|| self.taken_apart(module, binding, here(key.0), name));
         // `let args; try { args = JSON.parse(...) } catch { ... }`.
         let given: Vec<(NodeId, NodeId)> = module
             .places_of(key)
@@ -477,6 +492,14 @@ impl<'p, 's> Roles<'p, 's> {
             })
             .filter_map(|(_, parent)| Some((parent, tree.child(parent, "right")?)))
             .collect();
+        let reached = Reached::new(tree, at.node, key.0);
+        let renews: Vec<NodeId> = given.iter().map(|(assignment, _)| *assignment).collect();
+        // `if (typeof args === "string") args = JSON.parse(args)`: from there on they are parsed.
+        let is_parsed = |(assignment, value): &(NodeId, NodeId)| {
+            reached.after(*assignment, &renews) != Before::Never
+                && matches!(self.of(here(*value)), Some(Role::Args(_)))
+        };
+        let declared = declared.filter(|role| *role != Role::Raw || !given.iter().any(is_parsed));
         let is_declared = declared.is_some();
         let found =
             declared.or_else(|| given.iter().find_map(|(_, value)| self.of(here(*value))))?;
@@ -488,8 +511,6 @@ impl<'p, 's> Roles<'p, 's> {
             return Some(found);
         };
         // Only what stands before this place has set a key by now.
-        let reached = Reached::new(tree, at.node, key.0);
-        let renews: Vec<NodeId> = given.iter().map(|(assignment, _)| *assignment).collect();
         let mut values: Vec<(Before, Added<&'s str>)> = Vec::new();
         let mut renewed: Vec<(NodeId, Added<&'s str>)> = Vec::new();
         if is_declared {
@@ -630,7 +651,7 @@ impl<'p, 's> Roles<'p, 's> {
     /// The keys that the function which `call` runs sets in the object it gets as argument `index`.
     fn set_by(&self, call: At, index: usize, left: usize) -> Added<&'s str> {
         let mut keys = Added::default();
-        let Some(function) = self.program.callee(call) else {
+        let Some(function) = self.callee(call) else {
             return keys;
         };
         let name = self.program.module(function.file).and_then(|module| {
@@ -711,7 +732,13 @@ impl<'p, 's> Roles<'p, 's> {
             return along(role);
         }
         if let Some(role) = self.given_by_callers(function, param) {
-            return Some(role);
+            // What takes an object gets one, wherever the text was parsed.
+            let is_object = role == Role::Raw && is_typed_as_object(module, param);
+            return Some(if is_object {
+                Role::Args(Added::default())
+            } else {
+                role
+            });
         }
         let is_call = self.has_type_of_call(module, param)
             || (param.path.is_empty() && self.compares_type(module, param.function, Some(name)));
@@ -796,6 +823,7 @@ impl<'p, 's> Roles<'p, 's> {
                     Some(Role::Args(all))
                 }
                 (None, role) => role,
+                (Some(Role::Raw), Some(Role::Args(all))) => Some(Role::Args(all)),
                 (Some(one), Some(other)) if one.is_sifted() && other.is_sifted() => {
                     Some(if one == other { one } else { Role::Sifted })
                 }
@@ -813,9 +841,18 @@ impl<'p, 's> Roles<'p, 's> {
         found
     }
 
+    pub(super) fn held(&self) -> &Held {
+        &self.held
+    }
+
+    /// The function of the repository a call runs, also through something that holds it.
+    pub(super) fn callee(&self, call: At) -> Option<At> {
+        self.held.callee(self.program, call)
+    }
+
     /// Every call of a function of the repository.
     pub(super) fn callers_of(&self, function: At) -> &[At] {
-        self.callers.of(self.program, function)
+        self.held.callers_of(self.program, function)
     }
 
     fn has_type_of_call(&self, module: &Module<'s>, param: &Param<'s>) -> bool {
@@ -831,6 +868,19 @@ impl<'p, 's> Roles<'p, 's> {
                 last.is_some_and(is_call_class)
             })
     }
+}
+
+/// Whether the type of a parameter says it is an object and no text.
+fn is_typed_as_object(module: &Module<'_>, param: &Param<'_>) -> bool {
+    let tree = &module.tree;
+    let written = parameter(module, param).filter(|_| param.path.is_empty());
+    let kind = written.and_then(|written| tree.child(written, "type"));
+    kind.is_some_and(|kind| {
+        let kind = tree.text(kind).trim_start_matches(':');
+        !kind
+            .split('|')
+            .any(|one| matches!(one.trim(), "string" | "unknown" | "any"))
+    })
 }
 
 /// The node of a function's list of parameters that declares `param`.

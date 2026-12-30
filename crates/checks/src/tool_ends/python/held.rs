@@ -1,0 +1,183 @@
+//! Functions that are called through something that holds them: a parameter, an attribute of an
+//! object, a dataclass that is handed on. `Agent(run_tool)`, and `context.run_tool(..)` later.
+
+use std::cell::OnceCell;
+use std::collections::HashMap;
+
+use super::dicts::members;
+use super::makers::fields_in_order;
+use crate::client_server::syntax::At;
+use crate::extract::python_program::{is_function, PythonProgram, Star, Value};
+
+/// Names, attributes and parameters followed into one another for one call.
+const MAX_STEPS: usize = 24;
+/// Places that call one function that are looked at.
+const MAX_PLACES: usize = 40;
+
+/// Which function of the repository a call runs, and which calls run a function.
+#[derive(Default)]
+pub(super) struct Held(OnceCell<Known>);
+
+#[derive(Default)]
+struct Known {
+    /// Every function a call that goes through something can run. A call is left out when the code
+    /// does not show all of them.
+    functions: HashMap<At, Vec<At>>,
+    /// The calls of each function that is held somewhere, the plain ones included.
+    calls: HashMap<At, Vec<At>>,
+}
+
+impl Held {
+    /// The calls that run `function`.
+    pub(super) fn callers<'a>(&'a self, program: &'a PythonProgram<'_>, function: At) -> &'a [At] {
+        match self.known(program).calls.get(&function) {
+            Some(calls) => calls,
+            None => program.callers(function),
+        }
+    }
+
+    /// The one function a call runs.
+    pub(super) fn callee(&self, program: &PythonProgram<'_>, call: At) -> Option<At> {
+        program.callee(call).or_else(|| {
+            match self.known(program).functions.get(&call)?.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            }
+        })
+    }
+
+    fn known(&self, program: &PythonProgram<'_>) -> &Known {
+        self.0.get_or_init(|| Known::read(program))
+    }
+}
+
+impl Known {
+    fn read(program: &PythonProgram<'_>) -> Self {
+        let mut known = Known::default();
+        for call in program.all("call") {
+            let Some(callee) = program.child(call, "function") else {
+                continue;
+            };
+            if program.callee(call).is_some() {
+                continue;
+            }
+            let mut functions = Vec::new();
+            let mut left = MAX_STEPS;
+            let is_all = functions_of(program, callee, &[], &mut left, &mut functions);
+            if is_all && !functions.is_empty() {
+                known.functions.insert(call, functions);
+            }
+        }
+        for (call, functions) in &known.functions {
+            for function in functions {
+                let calls = known.calls.entry(*function);
+                let calls = calls.or_insert_with(|| program.callers(*function).to_vec());
+                calls.push(*call);
+            }
+        }
+        for calls in known.calls.values_mut() {
+            calls.sort_unstable();
+        }
+        known
+    }
+}
+
+/// Collect the functions that the value at `at`, or what lies in it under `path`, can be. False
+/// when that is not all of them.
+fn functions_of<'s>(
+    program: &PythonProgram<'s>,
+    at: At,
+    path: &[&'s str],
+    left: &mut usize,
+    found: &mut Vec<At>,
+) -> bool {
+    match left.checked_sub(1) {
+        Some(less) => *left = less,
+        None => return false,
+    }
+    // Nothing to call is no function that is hidden.
+    if path.is_empty() && program.source(at) == "None" {
+        return true;
+    }
+    match program.value(at) {
+        Value::Code(code) => match (program.kind(code), path.split_first()) {
+            (kind, None) if is_function(kind) => {
+                if !found.contains(&code) {
+                    found.push(code);
+                }
+                true
+            }
+            ("dictionary", Some((key, rest))) => {
+                let entries = members(program, code).list;
+                let entry = entries.iter().find(|(name, _)| name == key);
+                entry.is_some_and(|(_, at)| functions_of(program, *at, rest, left, found))
+            }
+            ("call", Some((key, rest))) => {
+                let given = given_to_class(program, code, key);
+                given.is_some_and(|at| functions_of(program, at, rest, left, found))
+            }
+            _ => false,
+        },
+        Value::Param { function, index } => {
+            let calls = program.callers(function);
+            if calls.is_empty() || calls.len() > MAX_PLACES {
+                return false;
+            }
+            calls.iter().all(|call| {
+                let given = program.given(*call, function).into_iter();
+                let given = given
+                    .filter(|(to, _)| *to == index)
+                    .map(|(_, at)| at)
+                    .next();
+                given.is_some_and(|at| functions_of(program, at, path, left, found))
+            })
+        }
+        // A step on the way there is not shown by `value`: a field that a dataclass declares.
+        Value::Unknown if program.kind(at) == "attribute" => {
+            let (object, key) = (program.child(at, "object"), program.child(at, "attribute"));
+            let (Some(object), Some(key)) = (object, key) else {
+                return false;
+            };
+            let mut longer = vec![program.source(key)];
+            longer.extend(path);
+            functions_of(program, object, &longer, left, found)
+        }
+        _ => false,
+    }
+}
+
+/// What `Context(run_tool=run_tool)` keeps under `key`, for a class whose fields stand in its body
+/// or are set in its `__init__`.
+pub(super) fn given_to_class(program: &PythonProgram<'_>, call: At, key: &str) -> Option<At> {
+    let Value::Code(class) = program.value(program.child(call, "function")?) else {
+        return None;
+    };
+    if program.kind(class) != "class_definition" {
+        return None;
+    }
+    let arguments = program.arguments(call);
+    let index = match program.callee(call) {
+        Some(init) => {
+            let Value::Param { function, index } = program.attribute(call, key) else {
+                return None;
+            };
+            let mut given = program.given(call, init).into_iter();
+            let (_, at) = given.find(|(to, _)| function == init && *to == index)?;
+            return Some(at);
+        }
+        None => {
+            let fields = fields_in_order(program, class);
+            fields.iter().position(|(name, _)| *name == key)?
+        }
+    };
+    let named = arguments.iter().find(|a| a.name == Some(key));
+    let by_place = || {
+        let before = arguments.iter().take(index + 1);
+        let is_plain = before
+            .clone()
+            .all(|a| a.name.is_none() && a.star == Star::None);
+        arguments.get(index).filter(|_| is_plain)
+    };
+    let node = named.or_else(by_place)?.value;
+    Some(At { node, ..call })
+}

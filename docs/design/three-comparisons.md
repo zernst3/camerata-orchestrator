@@ -435,6 +435,23 @@ On the practice apps nothing opened: 22 of 24 planted faults are certain as befo
 | 24 faults planted before | 22 certain, 2 open |
 | 9 new faults in copies of these servers | 6 certain, 2 open, 1 passed over |
 
+**What round 8 reads now.** The four further forms of a turn with a model that held most of the "can't tell" in the review. Each was built again as a small made-up app, in both languages where it makes sense, eight in all. Before this round one of the eight reported its planted fault, now all eight do:
+
+- **One object for each tool, looked up in a table by a function that parses a text only when it gets one.** `if isinstance(arguments, str): arguments = json.loads(arguments)` counts as parsed from there on. So does a value that goes into a parameter declared as an object. Before, this app got an untrue note ("the code never reads it").
+- **An own form of a call.** A function for each provider gives back `{ id, tool: block.name, params: block.input }`, and other code reads `call.tool` beside `call.params`. That is a tool call when the file may get such an object: it imports the file that makes it, is imported by it, or stands beside it in a file that imports it. The same two keys anywhere else mean nothing.
+- **Functions kept by something.** `new Agent({ buildTools, runTool })`, `this.runTool = options.runTool`, `constructor(private runTool)`, a context object, a dataclass. A call through them runs the function when every place that gives one is shown. When one place is not shown, the tool stays "can't tell".
+- **The tool is told, a person is asked.** `yield { type: "tool_start", name, input }` tells whoever listens, and a listener that reads the call is followed. `if (!(await approve(name, input))) continue;` only decides. When the code goes on with what `approve` gave back, the tool stays "can't tell".
+- **Tables made from a list.** `new Map(TOOLS.map((t) => [t.spec.name, t]))`, `Object.fromEntries(..)` and `{tool.name: tool for tool in TOOLS}`.
+
+| Practice apps, round 8 | Result |
+| --- | --- |
+| 17 unchanged apps | 0 reports, 29 "can't tell" (1.7 per app), as in round 7 |
+| 4 servers of the Model Context Protocol, unchanged | 177 agree, 0 reports, 3 "can't tell" |
+| 24 planted faults | 22 certain, 2 "can't tell", 0 passed over |
+| 8 rebuilt forms with one fault each | 8 certain (before: 1), and 0 reports on the correct ones |
+
+An app of 100,000 lines takes about one second more than before round 1. The largest practice app (5.6 million lines) takes 96 seconds where it took 37, and the limit is 120.
+
 Passed over: a field that the description lets the model leave out, handed as it is to a package that needs it. Open: a wrong name beside a call that runs for every tool, and one whose right name stands in another text of the server.
 
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)

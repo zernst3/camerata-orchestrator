@@ -109,7 +109,12 @@ pub(super) fn read(
             }
         }
     }
-    let copies = parts::read(program, handlers, &reader.known, &mut reader.ends.described);
+    let copies = parts::read(
+        program,
+        (handlers, roles.held()),
+        &reader.known,
+        &mut reader.ends.described,
+    );
     // `{ name: tool.name, .. }` of a tool that is described is no other one.
     let copies: Vec<Place> = copies.iter().map(|at| program.place(*at)).collect();
     let is_copy = |one: &NotRead| one.reason == NAME_IS_MADE && copies.contains(&one.place);

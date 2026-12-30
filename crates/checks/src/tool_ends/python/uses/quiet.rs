@@ -88,7 +88,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         ) {
             return true;
         }
-        match (program.callee(call), left.checked_sub(1)) {
+        match (self.flow.roles.callee(call), left.checked_sub(1)) {
             (Some(function), Some(left)) => self.is_quiet(function, left),
             _ => false,
         }

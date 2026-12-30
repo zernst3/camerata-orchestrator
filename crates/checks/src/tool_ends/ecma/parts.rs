@@ -5,13 +5,13 @@ mod used;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+use super::held::Held;
 use super::objects::{members, object};
 use super::protocol::Handlers;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::Place;
-use crate::ends_shared::CallsByFunction;
 use crate::tool_ends::form::{Described, Unsure};
 use crate::tool_ends::parts::{open, Level, Named, Part, SCHEMAS, TOOLS};
 
@@ -57,7 +57,7 @@ struct Parts<'p, 's> {
     known: RefCell<HashMap<At, Option<Part>>>,
     /// Functions that a list is handed to: `tools.map(convert)`.
     callbacks: HashMap<At, Part>,
-    callers: CallsByFunction,
+    held: &'p Held,
     /// What the change that is looked at names.
     named: Named,
     depth: Cell<usize>,
@@ -67,7 +67,7 @@ struct Parts<'p, 's> {
 /// `written` says where each of them stands. Gives back the objects that are made of one.
 pub(super) fn read(
     program: &Program<'_>,
-    handlers: &Handlers,
+    (handlers, held): (&Handlers, &Held),
     written: &HashMap<At, usize>,
     described: &mut [Described],
 ) -> Vec<At> {
@@ -81,7 +81,7 @@ pub(super) fn read(
         written: HashMap::new(),
         known: RefCell::default(),
         callbacks: HashMap::new(),
-        callers: CallsByFunction::default(),
+        held,
         named: Named::default(),
         depth: Cell::new(0),
     };
@@ -360,7 +360,7 @@ impl<'s> Parts<'_, 's> {
             let on = on.filter(|part| part.level == Level::List && param.index == index);
             found = Part::join(found, on.map(|part| part.at(Level::Tool)));
         }
-        for call in self.callers.of(self.program, function) {
+        for call in self.held.callers_of(self.program, function) {
             let given = self.program.module(call.file)?.arguments(call.node);
             let part = given.get(param.index).and_then(|node| {
                 self.of(At {
@@ -431,7 +431,7 @@ impl<'s> Parts<'_, 's> {
                 return None;
             }
         }
-        self.given_back(self.program.callee(call)?)
+        self.given_back(self.held.callee(self.program, call)?)
     }
 
     fn given_back(&self, function: At) -> Option<Part> {

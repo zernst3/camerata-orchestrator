@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use super::dicts::{bare, dict, first_argument, is_dict, members, outside};
+use super::held::Held;
 use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
@@ -45,6 +46,7 @@ struct Parts<'p, 's> {
     added: HashMap<(FileId, Name<'s>), Vec<NodeId>>,
     /// Fields of objects that hold a part of a description.
     fields: HashMap<&'s str, Vec<At>>,
+    held: &'p Held,
     /// What the change that is looked at names.
     named: Named,
     depth: Cell<usize>,
@@ -54,7 +56,7 @@ struct Parts<'p, 's> {
 /// `written` says where each of them stands. Gives back the dicts that are made of one.
 pub(super) fn read(
     program: &PythonProgram<'_>,
-    handlers: &Handlers,
+    (handlers, held): (&Handlers, &Held),
     written: &HashMap<At, Option<usize>>,
     described: &mut [Described],
 ) -> Vec<At> {
@@ -65,6 +67,7 @@ pub(super) fn read(
     let mut parts = Parts {
         program,
         answers: &handlers.lists,
+        held,
         written: HashMap::new(),
         known: RefCell::default(),
         callbacks: HashMap::new(),
@@ -413,7 +416,7 @@ impl<'s> Parts<'_, 's> {
         if index == 0 {
             found = Part::join(found, self.callbacks.get(&function).cloned());
         }
-        for call in self.program.callers(function) {
+        for call in self.held.callers(self.program, function) {
             let given = self.program.given(*call, function).into_iter();
             for (_, at) in given.filter(|(i, _)| *i == index) {
                 found = Part::join(found, self.of(at));
@@ -467,7 +470,7 @@ impl<'s> Parts<'_, 's> {
                 };
             }
         }
-        match self.program.callee(call) {
+        match self.held.callee(self.program, call) {
             Some(function) => self.given_back(function),
             None => {
                 let name = tree.text(tree.child(method.node, "attribute")?);

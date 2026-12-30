@@ -232,7 +232,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             if !module.tree.is(at.node, "call_expression") || !self.gives(*at) {
                 continue;
             }
-            if let Some(function) = self.program().callee(*at) {
+            if let Some(function) = self.flow.roles.callee(*at) {
                 found.below.insert(function);
                 match left.checked_sub(1) {
                     Some(left) => {

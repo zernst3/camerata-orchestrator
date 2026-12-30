@@ -44,7 +44,7 @@ impl<'s> Roles<'_, 's> {
         })
     }
 
-    fn carriers(&self) -> Rc<Vec<Carrier<'s>>> {
+    pub(super) fn carriers(&self) -> Rc<Vec<Carrier<'s>>> {
         if let Some(known) = self.carriers.borrow().as_ref() {
             return Rc::clone(known);
         }

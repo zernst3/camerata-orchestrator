@@ -14,6 +14,7 @@
 //! - [`schema`]: the fields of a JSON schema or a model of pydantic.
 //! - [`roles`]: which expressions are the name and the arguments of a tool call.
 //! - [`flow`]: which names a piece of code can run for.
+//! - [`held`]: functions that are called through a parameter, an attribute or an object.
 //! - [`uses`]: what is done with the name and the arguments that the reader does not understand.
 //! - [`dispatch`]: the code that picks what to run by the name.
 //! - [`reads`]: the fields the code for one tool reads.
@@ -29,6 +30,7 @@ mod dicts;
 mod dispatch;
 mod fits;
 mod flow;
+mod held;
 mod libraries;
 mod makers;
 mod missing;

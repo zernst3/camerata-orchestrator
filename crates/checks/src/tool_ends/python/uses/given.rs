@@ -7,7 +7,7 @@ use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
 use crate::extract::python_program::{Argument, Bound, PythonProgram, Star, Value};
 use crate::tool_ends::reasons::{is_callback, is_record, What, KEYS_READ, LOADED};
-use crate::tool_ends::watching::{does, Does};
+use crate::tool_ends::watching::{asks_leave, does, Does};
 use Fate::{Loose, Understood};
 
 impl<'s> Uses<'_, '_, '_, 's> {
@@ -175,7 +175,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
     /// A text made from the name or the arguments goes into a function of the repository.
     pub(super) fn text_into(&self, call: At, value: At, what: What, left: usize) -> Fate {
         let program = self.program();
-        let into = program.callee(call).and_then(|function| {
+        let into = self.flow.roles.callee(call).and_then(|function| {
             let given = program.given(call, function);
             let (index, _) = given.into_iter().find(|(_, at)| *at == value)?;
             let name = program.parameters(function).get(index)?.name;
@@ -202,9 +202,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
         };
         let program = self.program();
         let call = call_around(tree, value);
+        let callee = program.child(call, "function");
+        // `if not await approve(name, args): continue`: a person is asked and nothing runs there.
+        if callee.is_some_and(|c| asks_leave(program.source(c))) && self.only_decides(tree, call) {
+            return Fate::Told(reason);
+        }
         let names = self.flow.names(value);
         let for_any = names.listed().is_none() && !names.is_rest();
-        let callee = program.child(call, "function");
         let (Some(callee), true) = (callee, for_any && what != What::Calls) else {
             return Loose(reason);
         };
@@ -227,6 +231,25 @@ impl<'s> Uses<'_, '_, '_, 's> {
             (Does::NotSaid, true) if !may_change => Fate::Told(reason),
             _ => Loose(reason),
         }
+    }
+
+    /// Whether the answer of a call is only asked for: in a condition, or under a name that is.
+    fn only_decides(&self, tree: &Syntax<'s>, call: At) -> bool {
+        let program = self.program();
+        let mut node = call.node;
+        while tree.is(tree.parent(node), "await") {
+            node = tree.parent(node);
+        }
+        let up = tree.parent(node);
+        if !tree.is(up, "assignment") {
+            return is_condition(tree, node);
+        }
+        let name = tree.child(up, "left").map(|node| At { node, ..call });
+        let Some((at, name)) = name.and_then(|at| Some((at, program.name_at(at)?))) else {
+            return false;
+        };
+        let mut places = program.places(call.file, name).filter(|n| *n != at.node);
+        places.all(|place| is_condition(tree, place))
     }
 
     fn argument_of(&self, tree: &Syntax<'s>, value: At, what: What, held: bool) -> Fate {
@@ -265,7 +288,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if method == Some("get") && what == What::OfName && is_first && self.holds_functions(call) {
             return Understood;
         }
-        if let Some(function) = program.callee(call).filter(|_| star != Star::One) {
+        if let Some(function) = self.flow.roles.callee(call).filter(|_| star != Star::One) {
             return self.into(call, function, value, star, what, held);
         }
         if matches!(what, What::Name | What::OfName | What::Said) && self.adds_to_a_list(call) {
@@ -361,4 +384,22 @@ fn is_enum(program: &PythonProgram<'_>, call: At) -> bool {
     let bases = program.child(class, "superclasses");
     program.kind(class) == "class_definition"
         && bases.is_some_and(|bases| program.source(bases).contains("Enum"))
+}
+
+/// Whether what stands at `node` is all or part of what a branch asks.
+fn is_condition(tree: &Syntax<'_>, node: NodeId) -> bool {
+    let mut node = node;
+    loop {
+        let up = tree.parent(node);
+        match tree.kind(up) {
+            "parenthesized_expression"
+            | "boolean_operator"
+            | "not_operator"
+            | "comparison_operator" => node = up,
+            // `answer.approved`.
+            "attribute" if tree.field(node) == "object" => node = up,
+            "conditional_expression" => return tree.children(up).nth(1) == Some(node),
+            _ => return tree.field(node) == "condition",
+        }
+    }
 }

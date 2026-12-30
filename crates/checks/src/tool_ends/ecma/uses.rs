@@ -101,11 +101,16 @@ pub(super) fn files(
     own: &[FileId],
 ) -> BTreeSet<FileId> {
     let has_words = |module: &Module<'_>| may_handle_calls(module.tree.text(module.tree.root()));
+    let carrying = program
+        .files()
+        .filter(|(file, module)| roles.may_carry(*file, module));
+    let carrying = carrying.map(|(file, _)| file);
     let mut open: Vec<FileId> = program
         .files()
         .filter(|(_, module)| has_words(module))
         .map(|(file, _)| file)
         .chain(own.iter().copied())
+        .chain(carrying)
         .collect();
     let mut found = BTreeSet::new();
     while let Some(file) = open.pop() {
@@ -118,7 +123,7 @@ pub(super) fn files(
                 .into_iter()
                 .any(|node| roles.of(At { file, node }).is_some());
             if gives {
-                open.extend(program.callee(At { file, node: *call }).map(|f| f.file));
+                open.extend(roles.callee(At { file, node: *call }).map(|f| f.file));
             }
         }
     }
@@ -213,7 +218,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             }
         });
         // A function that picks once more has a rest of its own.
-        let picks_there = self.program().callee(call).is_some_and(|function| {
+        let picks_there = self.flow.roles.callee(call).is_some_and(|function| {
             let mut picks = self.known.picks.iter();
             picks.any(|(_, owner)| *owner == function)
         });
@@ -388,6 +393,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 }
                 "computed_property_name" if of_name => return Understood,
                 "object" => {
+                    // It is taken out again where the object is read.
+                    if matches!(what, What::Whole | What::Name) && self.flow.roles.is_kept_by(here(up)) {
+                        return Understood;
+                    }
                     held = true;
                     if self.is_message(&members(self.program(), here(up))) {
                         return Understood;
@@ -408,6 +417,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     return self.returned(module, at, what, held, left);
                 }
                 "expression_statement" | "throw_statement" => return Understood,
+                // `yield { type: "tool_start", name, input }` tells whoever listens.
+                "yield_expression" if held => return Fate::Told(what.is_used()),
                 "for_in_statement" => {
                     return match what {
                         What::Whole if field == "right" => Loose(KEYS_READ.to_string()),

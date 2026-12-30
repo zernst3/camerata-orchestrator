@@ -6,7 +6,7 @@ use super::makers::{self, Code, Made, Schema};
 use super::objects::{code_of, constant, members, object, Members};
 use super::own::{self, OwnTool};
 use super::parts;
-use super::protocol::Handlers;
+use super::roles::Roles;
 use super::schema::{fields, is_schema, method};
 use super::sets::Sets;
 use crate::client_server::syntax::module::{is_class, Module};
@@ -77,12 +77,12 @@ type Read<'s> = (ToolEnds, Vec<Own<'s>>, Vec<(usize, At)>, Vec<Given>);
 pub(super) fn read<'s>(
     program: &Program<'s>,
     sets: &Sets<'_, 's>,
-    handlers: &Handlers,
+    roles: &Roles<'_, 's>,
 ) -> Read<'s> {
     let mut reader = Reader {
         program,
         sets,
-        of_servers: handlers.reach(program),
+        of_servers: roles.handlers().reach(program),
         ends: ToolEnds::default(),
         own: Vec::new(),
         known: HashMap::new(),
@@ -132,7 +132,12 @@ pub(super) fn read<'s>(
     }
     let mut written = reader.known.clone();
     written.retain(|at, _| !reader.made.contains(at));
-    let copies = parts::read(program, handlers, &written, &mut reader.ends.described);
+    let copies = parts::read(
+        program,
+        (roles.handlers(), roles.held()),
+        &written,
+        &mut reader.ends.described,
+    );
     // `{ name: tool.name, .. }` of a tool that is described is no other one.
     let copies: Vec<Place> = copies.iter().map(|at| Place::of(program, *at)).collect();
     let is_copy = |one: &NotRead| one.reason == NAME_IS_MADE && copies.contains(&one.place);

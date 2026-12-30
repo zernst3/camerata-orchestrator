@@ -327,7 +327,7 @@ impl<'s> Parts<'_, 's> {
                 return None;
             }
         }
-        if let Some(function) = self.program.callee(call) {
+        if let Some(function) = self.held.callee(self.program, call) {
             let mut given = self.program.given(call, function).into_iter();
             if given.any(|(_, given)| given == at) {
                 return None;
@@ -347,7 +347,7 @@ impl<'s> Parts<'_, 's> {
         let is_asked = method.is_some_and(|method| {
             matches!(self.program.source(method), "create" | "stream" | "parse")
         });
-        is_asked && self.program.callee(call).is_none()
+        is_asked && self.held.callee(self.program, call).is_none()
     }
 
     /// Whether the dict at `at` is what a function gives back that a decorator hands to a server,
@@ -361,7 +361,7 @@ impl<'s> Parts<'_, 's> {
     fn is_route(&self, function: At) -> bool {
         const ASKED: &[&str] = &["get", "post", "put", "route", "api_route"];
         let mut decorators = self.program.decorators(function).into_iter();
-        self.program.callers(function).is_empty()
+        self.held.callers(self.program, function).is_empty()
             && decorators.any(|d| {
                 let by = self.program.child(d, "function");
                 let by = by.and_then(|by| self.program.child(by, "attribute"));
@@ -388,7 +388,7 @@ impl<'s> Parts<'_, 's> {
             && !self.answers.contains(&function)
             && !self.is_route(function)
             && !is_called
-            && self.program.callers(function).is_empty()
+            && self.held.callers(self.program, function).is_empty()
             && !self.callbacks.contains_key(&function)
     }
 }

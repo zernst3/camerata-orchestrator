@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use self::carriers::Carrier;
 use super::dicts::{bare, dict, first_argument, members, outside};
+use super::held::Held;
 use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
@@ -75,6 +76,7 @@ pub(super) struct Roles<'p, 's> {
     writes: Writes<Name<'s>, Write>,
     /// The classes of the repository that keep a tool call.
     carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
+    held: Held,
     depth: Cell<usize>,
 }
 
@@ -95,6 +97,7 @@ impl<'p, 's> Roles<'p, 's> {
             handed: RefCell::new(handed.collect()),
             writes: RefCell::default(),
             carriers: RefCell::default(),
+            held: Held::default(),
             depth: Cell::new(0),
         }
     }
@@ -103,6 +106,20 @@ impl<'p, 's> Roles<'p, 's> {
     /// what a place is said to be can depend on which one is looked at first.
     pub(super) fn files_handed(&self) -> BTreeSet<FileId> {
         self.handed.borrow().keys().map(|(to, _)| to.file).collect()
+    }
+
+    pub(super) fn held(&self) -> &Held {
+        &self.held
+    }
+
+    /// The function of the repository a call runs, also through something that holds it.
+    pub(super) fn callee(&self, call: At) -> Option<At> {
+        self.held.callee(self.program, call)
+    }
+
+    /// Every call of a function of the repository.
+    pub(super) fn callers(&self, function: At) -> &[At] {
+        self.held.callers(self.program, function)
     }
 
     /// Whether the code at `function` runs a tool that something hands it.
@@ -182,6 +199,10 @@ impl<'p, 's> Roles<'p, 's> {
     /// What the expression at `at` is.
     pub(super) fn of(&self, at: At) -> Option<Role> {
         let at = bare(self.program, at);
+        if self.depth.get() == 0 && self.carriers.borrow().is_none() {
+            // They are looked for first: in the middle of a question some answers are missing.
+            self.carriers();
+        }
         if let Some(known) = self.known.borrow().get(&at) {
             return known.clone();
         }
@@ -233,7 +254,7 @@ impl<'p, 's> Roles<'p, 's> {
                 match (then, other) {
                     // `args["action"] if name == "computer" else name` is the name of any other.
                     (Some(Role::Field(..)), Some(Role::Name)) => Some(Role::Name),
-                    (then, other) => then.or(other),
+                    (then, other) => parsed(then, other),
                 }
             }
             "binary_operator" => {
@@ -391,7 +412,7 @@ impl<'p, 's> Roles<'p, 's> {
             }
         }
         // `parse_arguments(call)`.
-        let function = self.program.callee(at)?;
+        let function = self.callee(at)?;
         let returns = self.program.returns(function);
         returns.into_iter().find_map(|r| self.of(r))
     }
@@ -525,6 +546,10 @@ impl<'p, 's> Roles<'p, 's> {
         if given_roles.is_empty() {
             given_roles = given(&later);
         }
+        // `if isinstance(args, str): args = json.loads(args)`: from there on they are parsed.
+        if (given_roles.iter()).any(|(_, _, role)| matches!(role, Role::Args(_))) {
+            given_roles.retain(|(_, _, role)| *role != Role::Raw);
+        }
         let first = given_roles.first().map(|(_, _, role)| role.clone())?;
         // `result = args["id"]` in one branch says nothing about `result` in the next.
         if matches!(first, Role::Field(..)) && bounds.len() > 1 {
@@ -645,7 +670,7 @@ impl<'p, 's> Roles<'p, 's> {
     /// The keys that the function which `call` runs sets in the dict it gets as `argument`.
     fn set_by(&self, call: At, argument: NodeId, left: usize) -> Added<String> {
         let mut keys = Added::default();
-        let Some(function) = self.program.callee(call) else {
+        let Some(function) = self.callee(call) else {
             return keys;
         };
         let parameters = self.program.parameters(function);
@@ -769,15 +794,38 @@ impl<'p, 's> Roles<'p, 's> {
         }
     }
 
+    /// Whether a function takes this parameter as a dict: a text that the code before it did not
+    /// show to be parsed is parsed by then.
+    fn is_an_object(&self, function: At, index: usize, name: &str) -> bool {
+        let parameters = self.program.parameters(function);
+        let kind = parameters.get(index).and_then(|p| p.annotation);
+        if let Some(node) = kind {
+            let kind = self.program.source(At { node, ..function });
+            return ["dict", "Dict", "Mapping"]
+                .iter()
+                .any(|word| kind.contains(word))
+                && !kind.contains("str |")
+                && !kind.contains("| str")
+                && !kind.contains("Union[");
+        }
+        let source = self.program.source(function);
+        [".get(", ".items(", ".pop("]
+            .iter()
+            .any(|method| source.contains(&format!("{name}{method}")))
+    }
+
     fn param(&self, function: At, index: usize, name: &str) -> Option<Role> {
         if let Some(role) = self.handed.borrow().get(&(function, index)).cloned() {
             return Some(role);
         }
         let mut found: Option<Role> = None;
-        for call in self.program.callers(function) {
+        for call in self.callers(function) {
             let given = self.given(*call, function);
             let role = given.into_iter().find(|(i, _)| *i == index);
             found = join(found, role.map(|(_, role)| role));
+        }
+        if found == Some(Role::Raw) && self.is_an_object(function, index, name) {
+            return Some(Role::args());
         }
         if found.is_some() {
             return found;
@@ -814,7 +862,16 @@ fn join(one: Option<Role>, other: Option<Role>) -> Option<Role> {
             all.join(more);
             Some(Role::Args(all))
         }
-        (one, other) => one.or(other),
+        (one, other) => parsed(one, other),
+    }
+}
+
+/// The arguments that are a text on one way and parsed on the other: code that takes both apart
+/// looks at them once they are parsed.
+fn parsed(one: Option<Role>, other: Option<Role>) -> Option<Role> {
+    match (&one, &other) {
+        (Some(Role::Raw), Some(Role::Args(_))) => other,
+        _ => one.or(other),
     }
 }
 
