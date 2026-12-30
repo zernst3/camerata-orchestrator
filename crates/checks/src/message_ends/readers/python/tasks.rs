@@ -636,7 +636,7 @@ impl<'t> Walk<'t> {
         let is_function = self
             .texts
             .iter()
-            .any(|(path, text)| text.contains(function) && is_end(&self.module_of(path), module));
+            .any(|(path, text)| is_end(&self.module_of(path), module) && defines(text, function));
         let first = |name: &str| name.split('.').next().unwrap_or(name).to_string();
         let is_ours = tasks.iter().any(|task| {
             first(&task.name) == first(text) || near::distance(&task.name, text).is_some()
@@ -704,6 +704,23 @@ fn hands_values_on<'t>(file: &File<'t>, function: Node<'t>, is_wrapper: bool) ->
     is_handed_on
 }
 
+/// Whether a file has a function, a class or a value of this name.
+fn defines(text: &str, name: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("async ").unwrap_or(line);
+        let of = ["def ", "class "]
+            .iter()
+            .find_map(|word| line.strip_prefix(word));
+        let is_set = of.is_none();
+        let rest = of.unwrap_or(line).strip_prefix(name).map(str::trim_start);
+        rest.is_some_and(|rest| match is_set {
+            true => rest.starts_with(['=', ':']),
+            false => rest.starts_with(['(', ':', '[']),
+        })
+    })
+}
+
 /// Whether the function that a decorator makes of another one hands its values on as they are.
 fn is_a_plain_wrapper<'t>(file: &File<'t>, decorator: Node<'t>) -> bool {
     let inner = decorator.child_by_field_name("body").map(descendants);
@@ -717,6 +734,49 @@ fn is_a_plain_wrapper<'t>(file: &File<'t>, decorator: Node<'t>) -> bool {
         (Some(only), None) => hands_values_on(file, only, true),
         _ => false,
     }
+}
+
+/// The same, and it leaves what is in the values alone too: `args[0]["trace"] = 1` puts a field in
+/// the message, and `enrich(args[0])` may.
+pub(super) fn leaves_the_message<'t>(file: &File<'t>, decorator: Node<'t>) -> bool {
+    let all = decorator.child_by_field_name("body").map(descendants);
+    let mut all = all.into_iter().flatten().filter(|node| {
+        let of = file.up(*node).map_or("", |up| up.kind());
+        let is_value = matches!(file.text(*node), "args" | "kwargs");
+        let is_declared = matches!(of, "list_splat_pattern" | "dictionary_splat_pattern");
+        node.kind() == "identifier" && is_value && !is_declared
+    });
+    is_a_plain_wrapper(file, decorator) && all.all(|node| only_looks(file, node))
+}
+
+fn only_looks<'t>(file: &File<'t>, node: Node<'t>) -> bool {
+    let mut node = node;
+    while let Some(up) = file.up(node) {
+        let is = |field: &str| up.child_by_field_name(field) == Some(node);
+        match up.kind() {
+            // `f(*args, **kwargs)`
+            "list_splat" | "dictionary_splat" => return true,
+            "subscript" if is("value") => {}
+            // `args[0].get("room")`
+            "attribute" if is("object") => {
+                let key = up.child_by_field_name("attribute");
+                return key.is_some_and(|key| file.text(key) == "get");
+            }
+            "comparison_operator" | "if_statement" | "not_operator" | "boolean_operator" => {
+                return true
+            }
+            "argument_list" => {
+                let call = file.up(up);
+                let called = call.and_then(|call| call.child_by_field_name("function"));
+                let called = called.map_or("", |called| file.text(called));
+                return matches!(called, "print" | "len" | "repr" | "str" | "isinstance")
+                    || called.contains("log");
+            }
+            _ => return false,
+        }
+        node = up;
+    }
+    false
 }
 
 /// What a class of tasks does with the values of a start in one place.

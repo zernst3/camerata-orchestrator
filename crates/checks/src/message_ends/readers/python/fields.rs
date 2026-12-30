@@ -3,6 +3,7 @@
 
 use super::callers::In;
 use super::models::Dump;
+use super::tasks::leaves_the_message;
 use super::*;
 use crate::message_ends::fields::{
     Body, Fields, Given, Need, Path, Read as Reads, Shape, Taken, What, When,
@@ -207,6 +208,9 @@ impl<'t> Walk<'t> {
                             | "write_message"
                             | "call"
                             | "dumps"
+                            | "to_json"
+                            | "json_encode"
+                            | "jsonable_encoder"
                             | "print"
                             | "len"
                             | "info"
@@ -326,8 +330,10 @@ impl<'t> Walk<'t> {
                 let of = of.filter(|_| other.kind() == "decorator" && other != decorator);
                 let of = of.map(|of| of.child_by_field_name("function").unwrap_or(of));
                 of.is_some_and(|of| {
-                    self.names_in(at, of).is_some_and(|(file, name)| {
-                        self.files[file].functions_called(name).next().is_some()
+                    self.definition(at, of).is_some_and(|(file, name)| {
+                        let of = &self.files[file];
+                        of.functions_called(name)
+                            .any(|function| !leaves_the_message(of, function))
                     })
                 })
             });
@@ -696,9 +702,9 @@ impl<'w, 't> Look<'w, 't> {
                         outer.kind() == "assignment"
                             && outer.child_by_field_name("left") == Some(up)
                     });
-                    let need = match is_written || self.is_tried(at, up, function) {
+                    let need = match is_written {
                         true => Need::Asked,
-                        false => Need::Needed,
+                        false => self.without_the_key(at, up, function),
                     };
                     self.read((at, up), &from, need, None, &around);
                     if is_written {
@@ -859,20 +865,22 @@ impl<'w, 't> Look<'w, 't> {
         }
     }
 
-    /// Whether the code around a place catches it when a key is missing.
-    fn is_tried(&self, at: usize, node: Node<'t>, function: Node<'t>) -> bool {
+    /// What becomes of `data["id"]` without an `id`: a `try` around it may have something else for
+    /// it, or only say that it failed.
+    fn without_the_key(&self, at: usize, node: Node<'t>, function: Node<'t>) -> Need {
         let file = &self.walk.files[at];
         let mut node = node;
-        while let Some(up) = file.up(node) {
-            if up == function {
-                return false;
-            }
+        while let Some(up) = file.up(node).filter(|up| *up != function) {
             if up.kind() == "try_statement" && up.child_by_field_name("body") == Some(node) {
-                return true;
+                let mut clauses = named_children(up).into_iter();
+                let first = clauses.find_map(|c| of_a_missing_key(file, c, node));
+                if let Some(need) = first {
+                    return need;
+                }
             }
             node = up;
         }
-        false
+        Need::Needed
     }
 
     /// What decides whether `function` gets to a place.
@@ -1005,6 +1013,54 @@ fn is_log(name: &str) -> bool {
             method,
             "debug" | "info" | "warning" | "warn" | "error" | "exception" | "critical" | "trace"
         )
+}
+
+/// What an `except` makes of a missing key in `body`. `None` when it doesn't catch that.
+fn of_a_missing_key<'t>(file: &File<'t>, clause: Node<'t>, body: Node<'t>) -> Option<Need> {
+    if !matches!(clause.kind(), "except_clause" | "except_group_clause") {
+        return None;
+    }
+    let parts = named_children(clause);
+    let (block, caught) = parts.split_last()?;
+    let caught: Vec<&str> = caught
+        .iter()
+        .flat_map(|node| descendants(*node))
+        .filter(|node| node.kind() == "identifier")
+        .map(|node| file.text(node))
+        .collect();
+    let has = |names: &[&str]| caught.iter().any(|name| names.contains(name));
+    if has(&["KeyError", "LookupError"]) {
+        return Some(Need::Asked);
+    }
+    if !caught.is_empty() && !has(&["Exception", "BaseException"]) {
+        return None;
+    }
+    // It catches everything. Does it have something else for the field, or go on without it?
+    let set = |node: Node<'t>| -> Vec<&'t str> {
+        let all = descendants(node).into_iter();
+        let all = all.filter(|node| node.kind() == "assignment");
+        all.filter_map(|node| Some(file.text(node.child_by_field_name("left")?)))
+            .collect()
+    };
+    let known = set(body);
+    let has_another = set(*block).iter().any(|name| known.contains(name));
+    let is_quiet = named_children(*block).iter().all(|line| {
+        let is_plain = |value: &Node<'t>| {
+            matches!(
+                value.kind(),
+                "string" | "integer" | "float" | "true" | "false" | "dictionary" | "list" | "tuple"
+            )
+        };
+        match line.kind() {
+            "pass_statement" | "continue_statement" | "comment" => true,
+            "return_statement" => named_children(*line).first().is_some_and(is_plain),
+            _ => false,
+        }
+    });
+    Some(match has_another || is_quiet {
+        true => Need::Asked,
+        false => Need::Used,
+    })
 }
 
 /// Methods that a text has and a dictionary doesn't.

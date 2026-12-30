@@ -232,8 +232,12 @@ These times are of my own lister. It left one app out of this list: there the li
 | `new Promise((resolve) => socket.emit(name, data, resolve))` | A parameter gets its value from a call of its own function only |
 | A field that nobody known gives, that is only asked for or read under a condition, while one more sender may exist | It gets the line "the code does not show whether a field that is read is sent" |
 | A server that only plays one for tests, in a folder of the app | A Python file that loads `pytest` is code for tests, like the files in `tests/` |
+| `data["id"]` in a `try` | It counts as "asked for" only when the `except` catches a missing key and has something else for it, or passes. Before, any `try` around a handler kept its fields from ever being certain |
+| A login around a Python handler, `@needs_login(store)` | The fields are compared when the function around it hands `*args, **kwargs` on and leaves the message alone |
+| A message that `to_json` writes before it is sent | It has no more fields after that |
+| A task name whose last part only stands inside another name | Only a function, a class or a value of that name counts |
 
-After it: first set 43 certain, 7 "can't tell", 1 without a word; second set 6, 5 and 1. No number is better yet: these four remove false reports and silent ways, they don't make a fault certain. The one without a word in the second set is another one than before. The 63 practice apps have 46 lines "can't tell" (45 before).
+After the first four: first set 43 certain, 7 "can't tell", 1 without a word; second set 6, 5 and 1. No number is better yet: these four remove false reports and silent ways, they don't make a fault certain. The one without a word in the second set is another one than before. After all eight: first set unchanged, second set 7 certain, 5 "can't tell", none without a word, no false report. The 63 practice apps have 47 lines "can't tell" (45 before).
 
 ## For the owner
 
