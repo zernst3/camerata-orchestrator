@@ -90,4 +90,6 @@ mod search_path_text_tests;
 #[cfg(test)]
 mod service_role_text_tests;
 #[cfg(test)]
+mod table_rights_tests;
+#[cfg(test)]
 mod whole_reason_tests;
