@@ -340,6 +340,9 @@ impl<'a> Look<'a> {
         }
         // A function that takes a row of the table is a column of it for a query.
         let as_column = Name::new(&*table.schema, name);
+        if self.takes_a_row(&as_column, table) {
+            return Found::There;
+        }
         if self.is_function(&as_column) {
             return Found::Hidden(format!("a function is called {name}, and it may give it"));
         }
@@ -466,6 +469,16 @@ impl<'a> Look<'a> {
     pub(super) fn is_view(&self, name: &Name) -> bool {
         let mut all = self.schemas.iter().flat_map(|(_, s)| &s.views);
         all.any(|v| v.name == *name)
+    }
+
+    /// Whether a function of this name takes a row of the table and nothing else.
+    fn takes_a_row(&self, name: &Name, table: &Name) -> bool {
+        let mut all = self.schemas.iter().flat_map(|(_, s)| &s.functions);
+        let is_row = |typed: &str| match typed.replace('"', "").split_once('.') {
+            Some((schema, name)) => schema == table.schema && name == table.name,
+            None => typed.trim_matches('"') == table.name,
+        };
+        all.any(|f| f.name == *name && f.only_type.as_deref().is_some_and(is_row))
     }
 
     pub(super) fn is_function(&self, name: &Name) -> bool {

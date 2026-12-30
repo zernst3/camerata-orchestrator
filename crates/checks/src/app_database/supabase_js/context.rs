@@ -2,8 +2,9 @@
 //! handed over, and what a context of React or a store holds.
 
 use super::callers::Callers;
-use super::client::{of_type, trace, Client};
+use super::client::{given_back, of_type, trace, Client};
 use super::clients::Clients;
+use super::typed;
 use crate::client_server::syntax::module::{is_function, Binding, Origin, Param};
 use crate::client_server::syntax::{plain_key, At, FileId, Value};
 
@@ -89,7 +90,7 @@ fn handed_over<'s>(
 }
 
 /// What the calls of a function without types give it: `clean(supabase, "orders")`.
-fn by_callers<'s>(
+pub(super) fn by_callers<'s>(
     program: &Clients<'_, 's>,
     file: FileId,
     param: &Param<'s>,
@@ -107,22 +108,113 @@ fn by_callers<'s>(
     };
     let asked = (function, param.index, param.path.clone());
     program.once_given(asked, || {
-        let given = Callers::by_name(program, function).known.into_iter();
-        let given = given.filter_map(|call| {
-            let module = program.module(call.file)?;
-            let node = *module.arguments(call.node).get(param.index)?;
-            let at = At { node, ..call };
-            if param.path.is_empty() {
-                return trace(program, at, left);
+        let given = given(program, file, param).into_iter();
+        Client::one_of(given.filter_map(|at| trace(program, at, left)))
+    })
+}
+
+/// Whether a type leaves open what the value is.
+pub(super) fn says_nothing(typed: &str) -> bool {
+    let mut words = typed.split(|c: char| !c.is_alphanumeric());
+    words.any(|word| matches!(word, "any" | "unknown"))
+}
+
+/// What a function gives back that stands in a parameter: `options.getClient()`, by its type or by
+/// what the callers put there.
+pub(super) fn called<'s>(
+    program: &Clients<'_, 's>,
+    file: FileId,
+    param: &Param<'s>,
+    left: usize,
+) -> Option<Client> {
+    let left = left.checked_sub(1)?;
+    let by_type = typed::type_of_param(program, file, param).and_then(|(mut at, _)| {
+        for _ in 0..MAX_TYPES {
+            let tree = &program.module(at.file)?.tree;
+            let here = |node| At { node, ..at };
+            at = match tree.kind(at.node) {
+                "type_annotation" | "parenthesized_type" => here(tree.children(at.node).next()?),
+                "type_identifier" => declared(program, at)?,
+                "function_type" => {
+                    return of_type(
+                        program,
+                        here(tree.child(at.node, "return_type")?),
+                        &[],
+                        left,
+                    )
+                }
+                _ => return None,
+            };
+        }
+        None
+    });
+    by_type.or_else(|| {
+        let mut given = given(program, file, param).into_iter();
+        given.find_map(|at| {
+            let mut value = program.value(at);
+            // `const makeClient = clientFactory(settings)`
+            if let Value::Code(call) = &value {
+                if program.kind(*call) == "call_expression" {
+                    let made = program.returns(program.callee(*call)?);
+                    value = program.value(*made.first()?);
+                }
             }
-            let keys = param.path.iter();
-            match keys.fold(program.value(at), |v, key| program.member_of(v, key)) {
-                Value::Code(at) => trace(program, at, left),
+            match value {
+                Value::Code(made) if is_function(program.kind(made)) => {
+                    given_back(program, made, left)
+                }
+                Value::Param(file, param) => called(program, file, &param, left),
                 _ => None,
             }
-        });
-        Client::one_of(given)
+        })
     })
+}
+
+/// Each expression that the calls of the function give for the parameter.
+fn given<'s>(program: &Clients<'_, 's>, file: FileId, param: &Param<'s>) -> Vec<At> {
+    let function = At {
+        file,
+        node: param.function,
+    };
+    let calls = Callers::by_name(program, function).known.into_iter();
+    let of = |call: At| {
+        let module = program.module(call.file)?;
+        let node = *module.arguments(call.node).get(param.index)?;
+        let at = At { node, ..call };
+        let mut keys = param.path.iter().peekable();
+        if keys.peek().is_none() {
+            return Some(at);
+        }
+        // `{ getClient }` names a value, and that is what counts.
+        match keys.fold(program.value(at), |v, key| program.member_of(v, key)) {
+            Value::Code(at) => Some(at),
+            _ => None,
+        }
+    };
+    calls.filter_map(of).collect()
+}
+
+/// What the code puts under a name for a later handler: `c.set("supabase", client)`.
+pub(super) fn put_in(program: &Clients<'_, '_>, key: &str, left: usize) -> Option<Client> {
+    let left = left.checked_sub(1)?;
+    let files = program.files_with("set").iter();
+    let given = files.flat_map(|file| {
+        let module = program.module(*file);
+        let sets = module.into_iter().flat_map(|m| {
+            let calls = m
+                .members_called("set")
+                .iter()
+                .map(|member| m.tree.parent(*member));
+            calls.filter_map(|call| match m.arguments(call).as_slice() {
+                [name, value] if m.tree.text(*name).trim_matches(['"', '\'', '`']) == key => {
+                    Some(*value)
+                }
+                _ => None,
+            })
+        });
+        sets.map(|node| At { file: *file, node })
+    });
+    Client::one_of(given.filter_map(|at| trace(program, at, left)))
 }
 
 /// What the function that gets a handler gives it: `handler(user, supabase)`.

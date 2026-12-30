@@ -375,6 +375,9 @@ pub struct Function {
     /// It gets everything the caller sends as one value, so it fits any call.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takes_any: bool,
+    /// The type of its only argument. One that takes a row of a table is a column of it for a query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

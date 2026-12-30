@@ -118,12 +118,45 @@ struct Follow<'p, 's> {
     ahead: Vec<(At, Option<usize>)>,
     helpers: Vec<Helper>,
     seen: BTreeSet<At>,
+    /// The one call of the function around the start that counts.
+    only: Option<At>,
     /// The start as it is written, without its client: `from("orders")`.
     asks: String,
 }
 
 /// Every call on the query that starts with the call `start`.
 pub(super) fn chain<'s>(program: &Program<'s>, start: At) -> Chain<'s> {
+    follow(program, start, None)
+}
+
+/// The same for a query that a function gives back to `caller`: what its other callers add to it
+/// belongs to other queries.
+pub(super) fn from_one<'s>(program: &Program<'s>, start: At, caller: At) -> Chain<'s> {
+    follow(program, start, Some(caller))
+}
+
+/// Whether the function gives back the query that starts with the call `start`, at once.
+pub(super) fn is_given_back(program: &Program<'_>, start: At, function: At) -> bool {
+    let Some(module) = program.module(start.file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    program.returns(function).into_iter().any(|one| {
+        let mut at = module.bare(one.node);
+        while one.file == start.file && at != start.node {
+            let inner = match tree.kind(at) {
+                "call_expression" => tree.child(at, "function"),
+                "member_expression" => tree.child(at, "object"),
+                _ => None,
+            };
+            let Some(inner) = inner else { return false };
+            at = module.bare(inner);
+        }
+        one.file == start.file
+    })
+}
+
+fn follow<'s>(program: &Program<'s>, start: At, only: Option<At>) -> Chain<'s> {
     let mut follow = Follow {
         program,
         found: Chain {
@@ -133,6 +166,7 @@ pub(super) fn chain<'s>(program: &Program<'s>, start: At) -> Chain<'s> {
         ahead: vec![(start, None)],
         helpers: Vec::new(),
         seen: BTreeSet::from([start]),
+        only,
         asks: String::new(),
     };
     if let Some(module) = program.module(start.file) {
@@ -428,7 +462,11 @@ impl<'s> Follow<'_, 's> {
             let inside = self.helper(taker, call, helper);
             return self.go_on(inside, calls);
         }
-        let callers = Callers::of(self.program, here(function));
+        let mut callers = Callers::of(self.program, here(function));
+        if let Some(only) = self.only.filter(|only| callers.known.contains(only)) {
+            callers.known = vec![only];
+            callers.not_followed.clear();
+        }
         for call in callers.not_followed {
             let asks_more = self.program.module(call.file).is_some_and(|module| {
                 let next = module.tree.parent(call.node);

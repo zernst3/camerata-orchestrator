@@ -11,7 +11,7 @@ use super::typed::{self, Typed};
 use crate::client_server::limits::MAX_USES;
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At, Program, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 
 /// The names of every row.
 #[derive(Debug, Default)]
@@ -295,6 +295,18 @@ fn behind(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) 
             open.push(value);
             Some(())
         }
+        // `rows.map((row) => ({ ...row, at }))`: an item of the list.
+        Value::Param(file, param)
+            if param.path.is_empty() && param.index == 0 && {
+                is_each(program, file, param.function)
+            } =>
+        {
+            let tree = &program.module(file)?.tree;
+            let call = tree.parent(tree.parent(param.function));
+            let list = tree.child(tree.child(call, "function")?, "object")?;
+            open.push(At { file, node: list });
+            Some(())
+        }
         // `toRow(body)` with `const toRow = (row) => ({ ...row, at })`: what the call gives it.
         Value::Param(file, param) if param.path.is_empty() => {
             let is_its = |made: &At| made.file == file && made.node == param.function;
@@ -310,6 +322,20 @@ fn behind(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) 
         }
         _ => None,
     }
+}
+
+/// Whether the function runs on each item of a list.
+fn is_each(program: &Program<'_>, file: FileId, function: NodeId) -> bool {
+    let Some(module) = program.module(file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let list = tree.parent(function);
+    let method = tree
+        .is(list, "arguments")
+        .then(|| tree.child(tree.child(tree.parent(list), "function")?, "property"));
+    let method = method.flatten().map(|p| tree.text(p));
+    matches!(method, Some("map" | "flatMap" | "forEach" | "filter"))
 }
 
 fn own_name(

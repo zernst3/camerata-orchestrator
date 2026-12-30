@@ -143,7 +143,8 @@ impl<'t> Reader<'t> {
         }
         let is_of_the_system = matches!(table.schema.as_str(), "information_schema" | "pg_catalog")
             || table.name.starts_with("pg_")
-            || table.name.starts_with("sqlite_");
+            || table.name.starts_with("sqlite_")
+            || table.name.starts_with("pragma_");
         if is_of_the_system || (is_plain && self.rows.contains(&table.name)) {
             return Columns::open();
         }

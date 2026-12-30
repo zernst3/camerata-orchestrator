@@ -227,7 +227,7 @@ fn what_may_be_there_is_not_called_missing() {
 #[test]
 fn a_view_with_an_unknown_column_and_a_function_are_not_compared() {
     let more = "create view open_orders as select id, 1 + 1 from orders;
-        create function label(orders) returns text language sql as $$ select 'a' $$;";
+        create function label(open_orders) returns text language sql as $$ select 'a' $$;";
     let found = compared(
         &[SHOP, more],
         "supabase.from('open_orders').select('anything'); supabase.from('orders').select('label');",
@@ -477,4 +477,19 @@ fn a_view_in_the_place_of_a_table_is_the_view() {
     let copy = [("db/dump.sql", "create table old_orders (id int, gone int);")];
     let found = compared_with(&[made], code, &copy);
     assert_eq!(differences(&found), ["column old_orders.gone (never made)"]);
+}
+
+#[test]
+fn a_function_that_takes_a_row_is_a_column_of_its_table() {
+    let sql = "create table orders (id int primary key); create table lines (id int primary key);
+        create function total(orders) returns int language sql as $$ select 1 $$;
+        create function state(o public.orders) returns text language sql as $$ select 'a' $$;";
+    let found = compared_with(
+        &[sql],
+        "supabase.from('orders').select('id, total, state');",
+        &[],
+    );
+    assert_eq!((found.differences.len(), found.not_compared.len()), (0, 0));
+    let other = compared_with(&[sql], "supabase.from('lines').select('id, total');", &[]);
+    assert_eq!((other.differences.len(), other.not_compared.len()), (0, 1));
 }

@@ -543,6 +543,7 @@ impl State {
             place,
             arguments: new.arguments,
             takes_any: new.takes_any,
+            only_type: only(&new.types),
         };
         let same = |m: &Made| m.function.name == function.name && m.types == new.types;
         self.functions.retain(|m| !same(m));
@@ -563,6 +564,7 @@ impl State {
                 place,
                 arguments: new.arguments,
                 takes_any: new.takes_any,
+                only_type: only(&new.types),
             },
             types: new.types,
             text: text.to_string(),
@@ -735,5 +737,12 @@ impl State {
     pub(super) fn texts_of<'a>(&'a self, names: &'a [Name]) -> impl Iterator<Item = &'a str> {
         let of = |m: &&Made| names.iter().any(|n| n.name == m.function.name.name);
         self.functions.iter().filter(of).map(|m| &*m.text)
+    }
+}
+
+fn only(types: &[String]) -> Option<String> {
+    match types {
+        [only] => Some(only.clone()),
+        _ => None,
     }
 }

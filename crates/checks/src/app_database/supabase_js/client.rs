@@ -53,6 +53,8 @@ pub(super) fn is_supabase(specifier: &str) -> bool {
     specifier.contains("@supabase/")
         || specifier.starts_with("#supabase/")
         || specifier == "@nuxtjs/supabase"
+        // The names that an import map of Deno gives it most often.
+        || matches!(specifier, "supabase" | "supabase-js")
 }
 
 fn makes_a_client(name: &str) -> bool {
@@ -106,6 +108,14 @@ fn traced<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> 
         let sides = sides.iter().filter_map(|field| tree.child(node, field));
         Client::one_of(sides.filter_map(|side| trace(program, here(side), left)))
     };
+    // `makeClient(token) as SupabaseClient`
+    if tree.is(at.node, "as_expression") {
+        let made = trace(program, here(node), left);
+        return made.or_else(|| {
+            let typed = tree.children(at.node).nth(1)?;
+            of_type(program, here(typed), &[], left)
+        });
+    }
     match tree.kind(node) {
         "call_expression" => called(program, here(node), left),
         "new_expression" => {
@@ -169,17 +179,32 @@ fn called<'s>(program: &Clients<'_, 's>, call: At, left: usize) -> Option<Client
         Value::Code(made) if is_function(program.kind(made)) => {
             return given_back(program, made, left);
         }
+        // `deps.getClient()` with `deps: { getClient: () => SupabaseClient }`
+        Value::Param(file, param) => {
+            let made = context::called(program, file, &param, left);
+            if made.is_some() {
+                return made;
+            }
+        }
         // `const getClient = cache(async () => createClient())`
         Value::Code(inner) if inner != call && program.kind(inner) == "call_expression" => {
             return called(program, inner, left.checked_sub(1)?);
         }
         _ => {}
     }
-    None
+    // `c.get("supabase")` after `c.set("supabase", client)`
+    let of = tree.child(function, "property").map(|p| tree.text(p));
+    match (of, arguments.as_slice()) {
+        (Some("get"), [key]) if tree.is(*key, "string") => {
+            let key = tree.text(*key).trim_matches(['"', '\'', '`']);
+            context::put_in(program, key, left)
+        }
+        _ => None,
+    }
 }
 
 /// The client that a function gives back.
-fn given_back(program: &Clients<'_, '_>, function: At, left: usize) -> Option<Client> {
+pub(super) fn given_back(program: &Clients<'_, '_>, function: At, left: usize) -> Option<Client> {
     let returns = program.returns(function).into_iter();
     Client::one_of(returns.filter_map(|one| trace(program, one, left)))
 }
@@ -402,7 +427,7 @@ fn field(program: &Clients<'_, '_>, class: At, key: &str, left: usize) -> Option
         };
         name.is_some_and(|name| tree.text(name) == key)
     });
-    typed.find_map(|node| {
+    let own = typed.find_map(|node| {
         let here = |node| At {
             file: class.file,
             node,
@@ -411,6 +436,15 @@ fn field(program: &Clients<'_, '_>, class: At, key: &str, left: usize) -> Option
         by_type
             .and_then(|t| of_type(program, t, &[], left))
             .or_else(|| trace(program, here(tree.child(node, "value")?), left))
+    });
+    // `class Orders extends Service`, where the service keeps the client
+    own.or_else(|| {
+        field(
+            program,
+            program.base_class(class)?,
+            key,
+            left.checked_sub(1)?,
+        )
     })
 }
 
@@ -426,7 +460,11 @@ fn parameter<'s>(
     let list = tree.child(param.function, "parameters")?;
     let one = tree.children(list).nth(param.index)?;
     match tree.child(one, "type") {
-        Some(node) => of_type(program, At { file, node }, &param.path, left),
+        Some(node) => {
+            let by_type = of_type(program, At { file, node }, &param.path, left);
+            let is_open = context::says_nothing(tree.text(node));
+            by_type.or_else(|| is_open.then(|| context::by_callers(program, file, param, left))?)
+        }
         None => context::parameter(program, file, param, left),
     }
 }

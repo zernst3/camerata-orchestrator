@@ -40,6 +40,7 @@ use camerata_api_types::app_database::{
 };
 
 use self::address::{Addresses, Project};
+use self::callers::Callers;
 use self::chain::{chain, Chain, Link};
 use self::client::Client;
 use self::clients::Clients;
@@ -50,7 +51,7 @@ use super::Reader;
 use crate::client_server::syntax::module::is_class;
 use crate::client_server::syntax::module::{Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, FileId, Program};
+use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::text::{plain, Reader as Texts};
 use crate::model_calls::skipped;
 
@@ -154,6 +155,22 @@ struct Asking<'p, 's> {
     clients: RefCell<HashMap<Scoped<'s>, Option<Client>>>,
 }
 
+/// One call on a client.
+struct Asked<'c> {
+    /// `from` or `rpc`.
+    method: &'c str,
+    call: NodeId,
+    first: NodeId,
+    second: Option<NodeId>,
+    client: &'c Client,
+}
+
+/// A call of the function around a query, with the table that it names.
+struct OfCaller {
+    call: At,
+    table: Shown<Name>,
+}
+
 impl<'s> Asking<'_, 's> {
     fn here(&self, node: NodeId) -> At {
         At {
@@ -248,14 +265,80 @@ impl<'s> Asking<'_, 's> {
             }
             return;
         };
-        let chain = chain(self.program, self.here(call));
+        let asked = Asked {
+            method,
+            call,
+            first: *first,
+            second: arguments.get(1).copied(),
+            client: &client,
+        };
+        // `const table = (name) => supabase.from(name)`: each call names its own table and goes on
+        // with its own columns.
+        let callers = self.callers_with_tables(&asked);
+        if callers.is_empty() {
+            let chain = chain(self.program, self.here(call));
+            let names = self.names(*first, client.schema.as_deref());
+            self.asks(&asked, &chain, names, found);
+        }
+        for one in callers {
+            let chain = chain::from_one(self.program, self.here(call), one.call);
+            self.asks(&asked, &chain, vec![one.table], found);
+        }
+    }
+
+    /// The calls of the function around a query that name its table and get the query back. Empty
+    /// when they all name the same one, or when one of them is not shown.
+    fn callers_with_tables(&self, asked: &Asked<'_>) -> Vec<OfCaller> {
+        let Value::Param(file, param) = self.program.value(self.here(asked.first)) else {
+            return Vec::new();
+        };
+        let start = self.here(asked.call);
+        if asked.method != "from" || file != self.file || !param.path.is_empty() {
+            return Vec::new();
+        }
+        let function = At {
+            file,
+            node: param.function,
+        };
+        let callers = Callers::of(self.program, function);
+        let is_known = callers.not_followed.is_empty() && callers.known.len() > 1;
+        if !is_known || !chain::is_given_back(self.program, start, function) {
+            return Vec::new();
+        }
+        let schema = asked.client.schema.as_deref();
+        let of = |call: At| {
+            let module = self.program.module(call.file)?;
+            let node = *module.arguments(call.node).get(param.index)?;
+            let table = client::text(self.program, At { node, ..call });
+            let table = match (table, schema) {
+                (Some(name), Some(schema)) if !name.is_empty() => {
+                    Shown::Shown(Name::new(schema, name))
+                }
+                _ => return None,
+            };
+            Some(OfCaller { call, table })
+        };
+        let all: Option<Vec<OfCaller>> = callers.known.into_iter().map(of).collect();
+        all.unwrap_or_default()
+    }
+
+    /// One query, with every table that it may ask.
+    fn asks(
+        &self,
+        asked: &Asked<'_>,
+        chain: &Chain<'s>,
+        names: Vec<Shown<Name>>,
+        found: &mut RepoDatabase,
+    ) {
+        let tree = &self.module.tree;
+        let (method, first, client) = (asked.method, &asked.first, asked.client);
         let place = Place {
             path: self.program.path(self.file).to_string(),
             line: tree.line(*first) as usize,
             end_line: chain.last as usize,
         };
         // Which columns a query of another project asks for says nothing about these files.
-        if let Some(why) = self.addresses.elsewhere(self.program, &client, self.file) {
+        if let Some(why) = self.addresses.elsewhere(self.program, client, self.file) {
             let table = Shown::NotShown { not_shown: why };
             let nothing = Fields {
                 names: Vec::new(),
@@ -292,7 +375,7 @@ impl<'s> Asking<'_, 's> {
             return;
         }
         let mut open: Vec<String> = chain.open.iter().cloned().collect();
-        let database = match self.addresses.project(self.program, &client, &place.path) {
+        let database = match self.addresses.project(self.program, client, &place.path) {
             Project::Only => None,
             Project::In(folder) => Some(folder),
             Project::NotShown => {
@@ -300,7 +383,6 @@ impl<'s> Asking<'_, 's> {
                 None
             }
         };
-        let names = self.names(*first, client.schema.as_deref());
         let is_one = names.len() == 1;
         let is_chosen = !is_one && column::is_chosen(self.traced, self.here(*first));
         let shown = |name: &Shown<Name>| match name {
@@ -315,9 +397,9 @@ impl<'s> Asking<'_, 's> {
         for name in names {
             let own = shown(&name);
             let read = if method == "from" {
-                self.table(name, is_one, &chain)
+                self.table(name, is_one, chain)
             } else {
-                self.function(name, is_one, arguments.get(1).copied(), &chain)
+                self.function(name, is_one, asked.second, chain)
             };
             let mut open = open.clone();
             open.extend(read.open.map(str::to_string));

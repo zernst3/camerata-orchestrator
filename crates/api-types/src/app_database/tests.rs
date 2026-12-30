@@ -50,6 +50,7 @@ fn a_repository_comes_back_as_it_was_saved() {
             rows: None,
         }],
         functions: vec![Function {
+            only_type: None,
             name: Name::public("close"),
             place: place(),
             arguments: vec![Argument {

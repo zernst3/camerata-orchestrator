@@ -52,3 +52,14 @@ fn a_row_that_is_not_shown_everywhere_stays_open() {
         );
     }
 }
+
+#[test]
+fn an_item_of_a_list_has_the_names_of_the_list() {
+    let code = "const rows = [{ id: 1, sku: 'a' }];
+        supabase.from('lines').insert(rows.map((row, at) => ({ ...row, at })));
+        supabase.from('lines').insert(rows.map((row) => row));";
+    assert_eq!(
+        asked(code),
+        ["lines writes[at, id, sku]", "lines writes[id, sku]"]
+    );
+}

@@ -113,7 +113,7 @@ pub(super) fn of_type(program: &Clients<'_, '_>, at: At) -> Option<Typed> {
     read(program, at, &Vec::new(), MAX_STEPS)
 }
 
-fn type_of_param<'s>(
+pub(super) fn type_of_param<'s>(
     program: &Clients<'_, 's>,
     file: FileId,
     param: &Param<'_>,

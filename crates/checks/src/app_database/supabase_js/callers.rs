@@ -1,6 +1,6 @@
 //! The calls of a function: where a query goes that a function gives back.
 
-use crate::client_server::syntax::module::Module;
+use crate::client_server::syntax::module::{Export, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program};
 
@@ -56,7 +56,7 @@ impl Callers {
             }
         }
         // `orders.open()`, `this.open()`
-        let member = name.filter(|_| with_members);
+        let member = name.filter(|_| with_members && is_a_member(module, function.node));
         for file in member.into_iter().flat_map(|n| program.files_with(n)) {
             let Some(module) = program.module(*file) else {
                 continue;
@@ -67,6 +67,38 @@ impl Callers {
         }
         found
     }
+}
+
+/// Whether something may run the function as a member of an object: it is one, or the object gets it
+/// under its name, or the file gives it out.
+fn is_a_member(module: &Module<'_>, function: NodeId) -> bool {
+    let tree = &module.tree;
+    let up = tree.parent(function);
+    let is_declared = tree.is(function, "function_declaration");
+    if !is_declared && !tree.is(up, "variable_declarator") {
+        return true;
+    }
+    let own = if is_declared { function } else { up };
+    let Some(name) = tree.child(own, "name") else {
+        return true;
+    };
+    let text = tree.text(name);
+    let is_given_out = |export: &Export<'_>| match export {
+        Export::Local(local) => *local == text,
+        Export::Node(node) => tree.holds(*node, function) || *node == function,
+        Export::From { .. } => false,
+    };
+    if module.exports.values().any(is_given_out) {
+        return true;
+    }
+    let places = module.key_of(text, name).map(|key| module.places_of(key));
+    places.into_iter().flatten().any(|place| {
+        let is_value = tree.is(tree.parent(*place), "pair") && tree.field(*place) == "value";
+        is_value
+            || tree.is(*place, "shorthand_property_identifier")
+            || tree.is(tree.parent(*place), "assignment_expression")
+            || tree.is(tree.parent(*place), "arguments")
+    })
 }
 
 /// The call that runs what stands at `place`.

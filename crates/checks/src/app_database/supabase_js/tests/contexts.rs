@@ -82,3 +82,32 @@ fn another_thing_from_a_wrapper_is_no_client() {
         assert_eq!(queries(code), 0, "{code}");
     }
 }
+
+#[test]
+fn a_client_through_a_factory_a_base_class_or_a_request_is_read() {
+    for code in [
+        "abstract class Service { constructor(public db: SupabaseClient<Shop>) {} }
+         class Orders extends Service { all() { return this.db ASK } }",
+        "type Own = SupabaseClient<Shop>;
+         function service(options: { getClient: () => Own }) { return options.getClient() ASK }",
+        "const makeClient = (token) => createClient(url, token);
+         function tool(deps: { makeClient: (token: string) => any }) { const db = deps.makeClient('a'); return db ASK }
+         tool({ makeClient });",
+        "async function step(db: any, id: string) { await db ASK } step(createClient(url, key), 'a');",
+        "const db = other(token) as SupabaseClient; db ASK",
+        "app.use((c, next) => { c.set('db', createClient(url, key)); return next(); });
+         app.get('/', (c) => c.get('db') ASK);",
+    ] {
+        assert_eq!(queries(code), 1, "{code}");
+    }
+    for code in [
+        "app.use((c, next) => { c.set('list', new Map()); }); app.get('/', (c) => c.get('list') ASK);",
+        "function run(options: { each: (db: SupabaseClient) => string[] }) { return options.each(a) ASK }",
+        "async function step(list: any) { await list ASK } step(new Map());",
+    ] {
+        assert_eq!(queries(code), 0, "{code}");
+    }
+    let code = "import { createClient } from 'supabase';\nconst db = createClient(url, key); db";
+    let found = read(&[("supabase/functions/a/index.ts", &format!("{code}{ASK}"))]);
+    assert_eq!(found.queries.len(), 1);
+}

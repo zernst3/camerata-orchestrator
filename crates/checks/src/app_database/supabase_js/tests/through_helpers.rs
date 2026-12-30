@@ -39,3 +39,40 @@ fn another_query_under_the_same_name_is_still_said() {
     let dynamic = "let q = supabase.from('orders').select('id'); q = sorted(q, column); await q;";
     assert_eq!(chained(dynamic), ["orders reads[id, *]"]);
 }
+
+#[test]
+fn each_caller_of_a_table_helper_asks_its_own_table() {
+    let helper = "const table = (name: string) => supabase.from(name);
+        function open(name) { return supabase.from(name).select('id').eq('open', true); }";
+    let of = |code: &str| {
+        let mut all = asked(&format!("{helper}\n{code}"));
+        all.retain(|one| !one.contains('?'));
+        all
+    };
+    let found = of(
+        "table('orders').select('id, total'); table('lines').insert({ sku: 1 });
+        open('orders'); open('lines').order('no');",
+    );
+    assert_eq!(
+        found,
+        [
+            "orders reads[id, total]",
+            "lines writes[sku]",
+            "orders reads[id, open]",
+            "lines reads[id, no, open]",
+        ]
+    );
+}
+
+#[test]
+fn a_local_function_is_not_every_method_of_its_name() {
+    let code = "const update = (fields: { state: string }) => supabase.from('orders').update(fields).eq('id', 1);
+        update({ state: 'a' }); other.update({ b: 1 }).eq('elsewhere', 1);";
+    let found = read(&[("src/a.ts", &format!("{CLIENT}{code}"))]);
+    assert_eq!(found.queries.len(), 1);
+    assert!(
+        found.queries[0].open.is_empty(),
+        "{:?}",
+        found.queries[0].open
+    );
+}
