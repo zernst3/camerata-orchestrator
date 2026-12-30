@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::own_functions::Asked;
+use super::own_functions::{Asked, Names};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::plain_key;
 use crate::client_server::syntax::tree::NodeId;
@@ -98,7 +98,7 @@ pub(super) fn known<'a>(
     ends: &[End],
     senders: &BTreeMap<&'a str, Vec<usize>>,
     asked: &[&'a Asked],
-    put_in: &HashSet<String>,
+    names: &Names,
 ) -> Known<'a> {
     let mut by_road: BTreeMap<&str, Vec<Message<'a>>> = BTreeMap::new();
     let sides = sides(ends, senders);
@@ -143,7 +143,12 @@ pub(super) fn known<'a>(
             .extend(found.map(|(_, message)| message));
     }
     let mut found = Known::default();
-    for all in by_road.into_values() {
+    for (road, all) in by_road {
+        let added = names.added.get(road);
+        let may_be_put_in = |field: &String| {
+            names.put_in.contains(field)
+                || added.is_some_and(|added| added.any || added.fields.contains(field))
+        };
         let mut met: HashSet<(&str, String)> = HashSet::new();
         let mut lost: BTreeMap<String, HashSet<&str>> = BTreeMap::new();
         for message in &all {
@@ -176,7 +181,7 @@ pub(super) fn known<'a>(
                     Has::Not(field) => Some(field),
                     _ => None,
                 })
-                .filter(|field| lost[field].len() > 1 || put_in.contains(field))
+                .filter(|field| lost[field].len() > 1 || may_be_put_in(field))
                 .collect();
             for (at, mut given) in message.given {
                 given.values.iter_mut().for_each(|shape| allow(shape, &may));

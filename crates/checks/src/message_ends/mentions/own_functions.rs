@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::on_the_way::{added, Added};
 use super::own_fields::{self, known, Known, Of};
 use super::{Kind, Other};
 use crate::client_server::syntax::module::is_function;
@@ -44,7 +45,9 @@ pub(in crate::message_ends) struct Names {
     /// What the function is called that a line gives a name to, by repository, file and line.
     called: HashMap<(String, String, u32), String>,
     /// The fields that some code puts into an object it got.
-    put_in: HashSet<String>,
+    pub(super) put_in: HashSet<String>,
+    /// What the functions that receive put into the messages of a road.
+    pub(super) added: BTreeMap<&'static str, Added>,
 }
 
 /// One place that asks for several names: a `switch`, or the comparisons of a function.
@@ -64,7 +67,14 @@ pub(in crate::message_ends) fn asked(
     is_only_one: bool,
     found: &mut Names,
 ) {
-    let receivers = receivers(code, repo, lists);
+    let receiving = receivers(repo, lists);
+    let mut receivers: BTreeMap<&'static str, BTreeSet<FileId>> = BTreeMap::new();
+    for (road, places) in &receiving {
+        let files = places
+            .iter()
+            .filter_map(|at| code.program.file_at(&at.file));
+        receivers.entry(road).or_default().extend(files);
+    }
     // Looking for the callers of every function that asks for something takes long. Where nobody
     // sends one of its names it says nothing. Another repository may still be to come.
     let sent = lists.ends.iter().filter(|end| end.side == Side::Sends);
@@ -74,6 +84,7 @@ pub(in crate::message_ends) fn asked(
         let inside = text.get(1..text.len().saturating_sub(1));
         !is_only_one || inside.is_some_and(|name| sent.contains(name))
     };
+    let mut has_messages: BTreeSet<&'static str> = BTreeSet::new();
     for (file, module) in code.program.files() {
         let at_file = file;
         let tree = &module.tree;
@@ -143,6 +154,9 @@ pub(in crate::message_ends) fn asked(
                 && texts.iter().any(|text| is_sent(tree, text))
                 && !has_words_of_its_own(code, At { file, node: what });
             let what = At { file, node: what };
+            if is_open {
+                has_messages.extend(&roads);
+            }
             let message = is_open.then(|| Switched::on(code, what)).flatten();
             let read = |node: NodeId| {
                 let text = tree.text(node);
@@ -163,6 +177,10 @@ pub(in crate::message_ends) fn asked(
                 },
             });
         }
+    }
+    for road in has_messages {
+        let more = added(code, &receiving[road]);
+        found.added.entry(road).or_default().join(more);
     }
 }
 
@@ -228,12 +246,8 @@ fn says_message(code: &Code<'_, '_>, call: At) -> bool {
     })
 }
 
-/// The files of a repository that receive something, by road.
-fn receivers(
-    code: &Code<'_, '_>,
-    repo: &str,
-    lists: &Lists,
-) -> BTreeMap<&'static str, BTreeSet<FileId>> {
+/// The places of a repository that receive something, by road.
+fn receivers<'l>(repo: &str, lists: &'l Lists) -> BTreeMap<&'static str, Vec<&'l Place>> {
     let ends = lists.ends.iter().filter(|end| end.side == Side::Receives);
     let ends = ends.map(|end| (&end.repo, end.road.name, &end.place));
     let gaps = lists.gaps.iter().filter_map(|gap| {
@@ -243,10 +257,9 @@ fn receivers(
         };
         Some((&gap.repo, road?, &gap.place))
     });
-    let mut found: BTreeMap<&'static str, BTreeSet<FileId>> = BTreeMap::new();
+    let mut found: BTreeMap<&'static str, Vec<&Place>> = BTreeMap::new();
     for (_, road, place) in ends.chain(gaps).filter(|(of, ..)| *of == repo) {
-        let file = code.program.file_at(&place.file);
-        found.entry(road).or_default().extend(file);
+        found.entry(road).or_default().push(place);
     }
     found
 }
@@ -365,7 +378,7 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
     let Known {
         mut given,
         taken: of_taken,
-    } = known(&lists.ends, &senders, &asked, &names.put_in);
+    } = known(&lists.ends, &senders, &asked, names);
     let mut takes = |name: &str, repo: &str, place: &Place, body: Body| {
         read.insert((place.file.clone(), place.line));
         added.push(End {

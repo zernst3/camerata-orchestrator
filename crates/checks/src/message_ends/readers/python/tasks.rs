@@ -5,6 +5,7 @@
 //! doesn't take.
 
 use super::callers::In;
+use super::started::Started;
 use super::*;
 use crate::message_ends::fields::{Given, Need, Shape, What};
 
@@ -324,7 +325,7 @@ impl<'t> Walk<'t> {
     }
 
     /// `shop.orders.tasks` for `src/shop/orders/tasks.py`: the folders that are packages.
-    fn module_of(&self, path: &str) -> String {
+    pub(super) fn module_of(&self, path: &str) -> String {
         let path = path.strip_suffix(".py").unwrap_or(path);
         let parts: Vec<&str> = path.split('/').collect();
         let mut first = parts.len() - 1;
@@ -378,23 +379,53 @@ impl<'t> Walk<'t> {
                     (is_first && matches!(of, Some("partial" | "functools.partial")))
                         .then_some(call)
                 });
-                let known = object.and_then(|object| self.definition(at, object));
-                let task = known.and_then(|known| by_function.get(&known));
-                if let (Some(_), None, true) = (call, task, is_start(method)) {
+                let started = object.filter(|_| call.or(later).is_some());
+                let started = started.map(|object| self.started(at, object, by_function));
+                let mut started = started.unwrap_or_default();
+                // `text.s(1)` may be anything, unless a chain or a start is around it.
+                let is_signature =
+                    || call.is_some_and(|call| self.given_before(at, call, MAX_HOPS).is_some());
+                if matches!(*method, "s" | "si" | "signature" | "subtask" | "apply")
+                    && !started.iter().any(|one| matches!(one, Started::Task(_)))
+                    && !is_signature()
+                {
+                    started.clear();
+                }
+                let is_seen = is_start(method) || matches!(*method, "s" | "si") && is_signature();
+                if call.is_some() && started.is_empty() && is_seen {
+                    // `pay.s(1).delay()`, `(pay.s(1) | tell.s()).delay()`
+                    let is_signature = object.is_some_and(|object| {
+                        let of = object.child_by_field_name("function").unwrap_or(object);
+                        let of = of
+                            .child_by_field_name("attribute")
+                            .map(|key| file.text(key));
+                        object.kind() == "parenthesized_expression"
+                            && file.text(object).contains('|')
+                            || matches!(of, Some("s" | "si" | "signature"))
+                                && object.kind() == "call"
+                    });
                     let object = object.map_or("", |object| file.text(object));
                     // `super().apply_async(..)`, `chain(..).delay()`: what they start is seen.
                     let is_seen = ["super(", "chain(", "group(", "chord("];
-                    if object != "self" && !is_seen.iter().any(|of| object.starts_with(of)) {
+                    if !is_signature
+                        && object != "self"
+                        && !is_seen.iter().any(|of| object.starts_with(of))
+                    {
                         self.starts_unseen(at, node);
                     }
                 }
-                let (Some(call), Some(task)) = (call.or(later), task) else {
+                let Some(call) = call.or(later) else {
                     continue;
                 };
-                let task = &tasks[*task];
-                let given =
-                    self.values_of_start((at, call), later.is_some(), method, &task.of_base);
-                self.starts((at, call), &task.name, given, OtherEnd::InTheCode);
+                let none = HashSet::new();
+                for one in started {
+                    let (name, of_base) = match &one {
+                        Started::Task(task) => (&tasks[*task].name, &tasks[*task].of_base),
+                        Started::Gone(name) => (name, &none),
+                    };
+                    let given = self.values_of_start((at, call), later.is_some(), method, of_base);
+                    self.starts((at, call), name, given, OtherEnd::InTheCode);
+                }
             }
         }
     }
@@ -511,18 +542,68 @@ impl<'t> Walk<'t> {
             "keyword_argument" => {
                 (file.text(up.child_by_field_name("name")?) == "link").then_some(1)
             }
-            "argument_list" => {
-                let call = file.up(up)?;
+            // `group(pay.s(order) for order in orders)`
+            "generator_expression" | "list_comprehension"
+                if up.child_by_field_name("body") == Some(node) =>
+            {
+                let over = file.up(up)?;
+                let is_only = match over.kind() {
+                    "call" => over.child_by_field_name("arguments") == Some(up),
+                    _ => named_children(over).first() == Some(&up),
+                };
+                let call = file.above(over, &["call"]).filter(|_| is_only)?;
                 let called = file.text(call.child_by_field_name("function")?);
-                let index = named_children(up)
-                    .into_iter()
-                    .position(|given| given == node)?;
                 match called.rsplit('.').next()? {
-                    "chain" if index > 0 => Some(1),
-                    "chain" | "group" => self.given_before(at, call, left),
+                    "group" => self.given_before(at, call, left),
+                    "chord" => Some(0),
                     _ => None,
                 }
             }
+            // `chain([load.s(1), mail.s()])`, `chain(*[..])`
+            "list" | "tuple" => {
+                let mut over = file.up(up)?;
+                if over.kind() == "list_splat" {
+                    over = file.up(over)?;
+                }
+                let is_only = over.kind() == "argument_list" && named_children(over).len() == 1;
+                let is_first = over.kind() == "argument_list"
+                    && file.text(file.up(over)?.child_by_field_name("function")?) == "chord"
+                    && file.up(up) == Some(over)
+                    && named_children(over).first() == Some(&up);
+                if is_first {
+                    return Some(0);
+                }
+                let index = named_children(up).into_iter().position(|one| one == node)?;
+                let all_plain = named_children(up)
+                    .iter()
+                    .all(|one| one.kind() != "list_splat");
+                (is_only && all_plain).then_some(())?;
+                self.given_in(at, file.up(over)?, index, left)
+            }
+            "argument_list" => {
+                let given = named_children(up);
+                let index = given.iter().position(|given| *given == node)?;
+                let is_known = !given[..index].iter().any(|one| one.kind() == "list_splat");
+                is_known.then_some(())?;
+                self.given_in(at, file.up(up)?, index, left)
+            }
+            _ => None,
+        }
+    }
+
+    /// The same for the signature with this number in a chain, a group or a chord.
+    fn given_in(&self, at: usize, call: Node<'t>, index: usize, left: usize) -> Option<usize> {
+        let called = call.child_by_field_name("function")?;
+        let name = |node: Node<'t>| self.files[at].text(node).rsplit('.').next().unwrap_or("");
+        // `chord(header)(mail.s())`
+        if called.kind() == "call" {
+            let of = name(called.child_by_field_name("function")?);
+            return (of == "chord" && index == 0).then_some(1);
+        }
+        match name(called) {
+            "chain" if index > 0 => Some(1),
+            "chain" | "group" => self.given_before(at, call, left),
+            "chord" if index == 1 => Some(1),
             _ => None,
         }
     }
@@ -637,10 +718,16 @@ impl<'t> Walk<'t> {
             .texts
             .iter()
             .any(|(path, text)| is_end(&self.module_of(path), module) && defines(text, function));
-        let first = |name: &str| name.split('.').next().unwrap_or(name).to_string();
-        let is_ours = tasks.iter().any(|task| {
-            first(&task.name) == first(text) || near::distance(&task.name, text).is_some()
+        // The module is ours, and it has nothing of this name.
+        let of = self.file_of_module(module).map(|file| &self.files[file]);
+        let is_gone = of.is_some_and(|file| {
+            file.stars.is_empty() && !file.is_broken() && !file.names.contains_key(function)
         });
+        let first = |name: &str| name.split('.').next().unwrap_or(name).to_string();
+        let is_ours = is_gone
+            || tasks.iter().any(|task| {
+                first(&task.name) == first(text) || near::distance(&task.name, text).is_some()
+            });
         let other_end = match is_ours && !is_function {
             true => OtherEnd::InTheCode,
             false => OtherEnd::Outside(ELSEWHERE),

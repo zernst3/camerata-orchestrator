@@ -19,7 +19,8 @@ impl<'s> Code<'_, 's> {
     /// The function that a call runs, also when it is a method that stands on a prototype.
     pub(in crate::message_ends) fn callee(&self, call: At) -> Option<At> {
         let known = self.program.callee(call);
-        known.or_else(|| self.on_a_prototype(call))
+        let function = known.or_else(|| self.on_a_prototype(call));
+        function.filter(|_| !self.is_set_anew(call))
     }
 
     fn on_a_prototype(&self, call: At) -> Option<At> {

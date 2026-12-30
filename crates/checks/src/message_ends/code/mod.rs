@@ -1,6 +1,7 @@
 //! What every reader asks of the code: which text a name is, also through constants and helper
 //! functions, who made a value, and every place a value goes.
 
+mod anew;
 pub(super) mod behind;
 mod handed;
 mod loops;
@@ -210,6 +211,8 @@ pub(super) struct Code<'p, 's> {
     tables: RefCell<HashMap<At, Places>>,
     /// The methods that stand on a prototype.
     methods: OnceCell<prototypes::Methods>,
+    /// The methods that something sets anew.
+    anew: OnceCell<anew::Anew>,
 }
 
 /// Every place of a name. `None` when the code doesn't show them all.
@@ -253,6 +256,7 @@ impl<'p, 's> Code<'p, 's> {
             reached: RefCell::default(),
             tables: RefCell::default(),
             methods: OnceCell::new(),
+            anew: OnceCell::new(),
         }
     }
 
