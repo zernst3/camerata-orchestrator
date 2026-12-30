@@ -195,7 +195,10 @@ pub struct OneOf {
 pub enum SqlGoes {
     /// Through a package that asks the kind of database that migrations make.
     ToTheDatabase,
-    /// The code does not show it, so a table that is missing may be one of another store.
+    /// The code does not show it, and every client of the repository is one for this database. A
+    /// table that is missing may still be one of another store.
+    ToTheOnlyOne,
+    /// The code does not show it, or shows another address. What is missing may be somewhere else.
     NotShown,
     /// To a table that the code itself makes. The schema files need not have it.
     ToItsOwnTable,

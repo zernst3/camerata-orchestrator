@@ -21,6 +21,7 @@ mod nothing_silent;
 mod old_migrations;
 mod own_project;
 mod rows;
+mod second_database;
 mod sql_in_code;
 mod sql_scopes;
 mod sqlite;

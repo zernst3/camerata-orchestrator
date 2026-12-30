@@ -74,6 +74,8 @@ pub(in crate::app_database) mod reasons {
         "no table has this name, and no key or key column with it was found in the files";
     pub(super) const ANOTHER_STORE: &str =
         "nothing shows which database this SQL goes to, and no file makes the table";
+    pub(super) const ANOTHER_ADDRESS: &str =
+        "this SQL may go to another database than the one the files describe";
     pub(super) const TWO_WAYS: &str = "more than one key or table fits the name";
 }
 
@@ -360,7 +362,7 @@ impl<'a> Pass<'a> {
             (Some(SqlGoes::ToATableItLooksFor), _) => Some(reasons::LOOKED_FOR),
             (Some(SqlGoes::ToItsOwnTable), _) => Some(reasons::OF_ITS_OWN),
             (Some(SqlGoes::ToRowsOfAStatement), _) => Some(reasons::PUT_TOGETHER),
-            (Some(SqlGoes::NotShown), Seen::Never(_)) => {
+            (Some(SqlGoes::NotShown | SqlGoes::ToTheOnlyOne), Seen::Never(_)) => {
                 self.leave_open(Some(table.to_string()), reasons::ANOTHER_STORE);
                 return seen;
             }
@@ -662,6 +664,10 @@ impl<'a> Pass<'a> {
         let Some(place) = self.place else {
             return;
         };
+        if self.sql == Some(SqlGoes::NotShown) {
+            let name = name.map(|name| format!(".{name}")).unwrap_or_default();
+            return self.leave_open(Some(format!("{of}{name}")), reasons::ANOTHER_ADDRESS);
+        }
         let in_types = match gone.why {
             // The types say nothing of a rule.
             Why::OnlyInModel(_) => None,

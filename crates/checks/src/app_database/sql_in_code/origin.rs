@@ -1,6 +1,8 @@
 //! Which database a call with SQL goes to. An app often has two stores, and only one of them is
 //! made by its migrations.
 
+use super::last_name;
+use crate::app_database::sql_files::dialect::Dialect;
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program, Value};
@@ -64,58 +66,190 @@ pub(super) const OTHER_STORES: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Goes {
     ToTheDatabase,
+    /// Nothing shows the client, and the repository has clients for this database alone.
+    ToTheOnlyOne,
     Elsewhere,
     NotShown,
+}
+
+/// What the code shows of the client of a query.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Trace {
+    pub(super) goes: Goes,
+    pub(super) dialect: Option<Dialect>,
+    /// The call that makes the client.
+    pub(super) made: Option<At>,
+    /// Only the packages that the file of the query loads say it.
+    pub(super) is_by_imports: bool,
+}
+
+impl Trace {
+    const NOTHING: Trace = Trace {
+        goes: Goes::NotShown,
+        dialect: None,
+        made: None,
+        is_by_imports: false,
+    };
+
+    fn package(specifier: &str, made: Option<At>) -> Self {
+        Trace {
+            goes: of_package(specifier),
+            dialect: dialect_of(specifier),
+            made,
+            is_by_imports: false,
+        }
+    }
+
+    fn is_nothing(&self) -> bool {
+        self.goes == Goes::NotShown
+    }
+}
+
+/// The database that a package is for.
+fn dialect_of(specifier: &str) -> Option<Dialect> {
+    let has = |words: &[&str]| words.iter().any(|word| specifier.contains(word));
+    if has(&["sqlite", "libsql", "/d1", "sql-js"]) {
+        Some(Dialect::Sqlite)
+    } else if has(&["mysql", "mariadb", "planetscale"]) {
+        Some(Dialect::MySql)
+    } else if has(&["postgres", "neon", "pglite", "slonik", "/pg"])
+        || matches!(bare(specifier), "pg" | "pg-promise")
+    {
+        Some(Dialect::Postgres)
+    } else {
+        None
+    }
 }
 
 /// How many names one lookup may follow.
 const MOST_NAMES: usize = 8;
 
-/// Where the call or the tagged text with this callee goes.
-pub(super) fn goes(program: &Program<'_>, callee: At) -> Goes {
+/// The client behind the call or the tagged text with this callee.
+pub(super) fn trace(program: &Program<'_>, callee: At) -> Trace {
     let Some(module) = program.module(callee.file) else {
-        return Goes::NotShown;
+        return Trace::NOTHING;
     };
-    if module.tree.text(callee.node).contains('$') {
+    let found = match follow(program, callee, MOST_NAMES) {
+        found if found.is_nothing() => Trace {
+            is_by_imports: true,
+            ..by_imports(module)
+        },
+        found => found,
+    };
+    let name = last_name(module, callee.node).unwrap_or_default();
+    if name.starts_with('$') && found.goes != Goes::Elsewhere {
         // `prisma.$queryRaw`
-        return Goes::ToTheDatabase;
+        return Trace {
+            goes: Goes::ToTheDatabase,
+            is_by_imports: false,
+            ..found
+        };
     }
-    match follow(program, callee, MOST_NAMES) {
-        Goes::NotShown => by_imports(module),
-        shown => shown,
+    if found.is_nothing() && name == "prepare" {
+        return Trace {
+            dialect: Some(Dialect::Sqlite),
+            ..found
+        };
     }
+    found
 }
 
-fn follow(program: &Program<'_>, at: At, left: usize) -> Goes {
+/// The client that a call makes, when it is one of a package.
+pub(super) fn made(program: &Program<'_>, call: At) -> Option<Trace> {
+    let module = program.module(call.file)?;
+    let first = first_name(module, call.node)?;
+    let tree = &module.tree;
+    let callee = tree.child(call.node, "function");
+    let callee = callee.or_else(|| tree.child(call.node, "constructor"))?;
+    let Some(Binding::Import { specifier, .. }) = module.binding(tree.text(first), first) else {
+        return None;
+    };
+    // `new pg.Pool()` and `postgres(url)`, not `eq(a, b)` or `new Prisma.Decimal(1)`
+    let name = tree.text(callee).rsplit('.').next().unwrap_or_default();
+    let makes = MAKERS.contains(&name) || bare(specifier) == name;
+    let found = Trace::package(specifier, Some(call));
+    (makes && !found.is_nothing()).then_some(found)
+}
+
+/// Functions and classes of the packages that make a client.
+const MAKERS: &[&str] = &[
+    "Client",
+    "Connection",
+    "DataSource",
+    "Database",
+    "DatabaseSync",
+    "Kysely",
+    "PGlite",
+    "Pool",
+    "PrismaClient",
+    "Sequelize",
+    "connect",
+    "createClient",
+    "createConnection",
+    "createPool",
+    "drizzle",
+    "knex",
+    "neon",
+    "open",
+    "pgp",
+    "postgres",
+];
+
+fn follow(program: &Program<'_>, at: At, left: usize) -> Trace {
     let (Some(module), Some(left)) = (program.module(at.file), left.checked_sub(1)) else {
-        return Goes::NotShown;
+        return Trace::NOTHING;
     };
     let tree = &module.tree;
     let here = |node| At { node, ..at };
     let Some(first) = first_name(module, at.node) else {
-        return Goes::NotShown;
+        return Trace::NOTHING;
     };
     match module.binding(tree.text(first), first) {
         Some(Binding::Import { specifier, .. }) => {
-            let package = of_package(specifier);
-            if package != Goes::NotShown {
+            let call = maker(module, at.node).map(here);
+            let package = Trace::package(specifier, call);
+            if !package.is_nothing() {
                 return package;
             }
             match program.value(here(first)) {
                 Value::Code(value) if value.file != at.file => {
                     let shown = follow(program, value, left);
-                    match (shown, program.module(value.file)) {
-                        (Goes::NotShown, Some(module)) => by_imports(module),
+                    match program.module(value.file) {
+                        Some(module) if shown.is_nothing() => by_imports(module),
                         _ => shown,
                     }
                 }
-                _ => Goes::NotShown,
+                _ => Trace::NOTHING,
             }
         }
         Some(Binding::Value(value)) if *value != at.node => follow(program, here(*value), left),
         Some(Binding::Taken { from, .. }) => follow(program, here(*from), left),
-        _ => Goes::NotShown,
+        _ => Trace::NOTHING,
     }
+}
+
+/// The call that makes the client: `new Pool(...)` of `(await new Pool(...).connect()).query`.
+fn maker(module: &Module<'_>, node: NodeId) -> Option<NodeId> {
+    let tree = &module.tree;
+    let mut node = module.bare(node);
+    let mut last = None;
+    for _ in 0..40 {
+        let next = match tree.kind(node) {
+            "member_expression" | "subscript_expression" => tree.child(node, "object")?,
+            "call_expression" => {
+                last = Some(node);
+                tree.child(node, "function")?
+            }
+            "new_expression" => {
+                last = Some(node);
+                tree.child(node, "constructor")?
+            }
+            "await_expression" => tree.children(node).next()?,
+            _ => return last,
+        };
+        node = module.bare(next);
+    }
+    None
 }
 
 /// The name at the start: `pool` of `(await pool.connect()).query`.
@@ -150,15 +284,20 @@ pub(super) fn of_package(specifier: &str) -> Goes {
 }
 
 /// What the packages of a file say when they all say the same.
-fn by_imports(module: &Module<'_>) -> Goes {
-    let all = module
-        .imports()
-        .into_iter()
-        .map(|(name, _)| of_package(name));
-    let mut shown: Vec<Goes> = all.filter(|goes| *goes != Goes::NotShown).collect();
-    shown.dedup();
-    match shown.as_slice() {
-        [only] => *only,
-        _ => Goes::NotShown,
+fn by_imports(module: &Module<'_>) -> Trace {
+    let all = module.imports().into_iter();
+    let all = all.map(|(name, _)| Trace::package(name, None));
+    let shown: Vec<Trace> = all.filter(|found| !found.is_nothing()).collect();
+    let Some(first) = shown.first() else {
+        return Trace::NOTHING;
+    };
+    if shown.iter().any(|one| one.goes != first.goes) {
+        return Trace::NOTHING;
+    }
+    let mut dialects = shown.iter().filter_map(|one| one.dialect);
+    let dialect = dialects.next();
+    Trace {
+        dialect: dialect.filter(|first| dialects.all(|one| one == *first)),
+        ..*first
     }
 }

@@ -5,14 +5,18 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use super::origin::{self, Goes};
-use super::{last_name, ONLY_SQL, RUNS, TAGS};
+use super::clients::Clients;
+use super::origin::Goes;
+use super::{is_called_like_a_client, last_name, ONLY_SQL, RUNS, TAGS};
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 
 /// A function that runs a function that runs SQL, and so on, so many times.
 const MOST_ROUNDS: usize = 4;
+
+/// How many changes of one text in a row are followed.
+const MOST_CHANGES: usize = 4;
 
 /// Where a function of the app takes the SQL.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,13 +42,17 @@ pub(super) struct Run {
 
 #[derive(Default)]
 pub(super) struct Runners<'s> {
+    clients: Clients,
     by_function: BTreeMap<At, Takes<'s>>,
     names: HashSet<&'s str>,
 }
 
 impl<'s> Runners<'s> {
-    pub(super) fn of(program: &Program<'s>) -> Self {
-        let mut found = Runners::default();
+    pub(super) fn of(program: &Program<'s>, clients: Clients) -> Self {
+        let mut found = Runners {
+            clients,
+            ..Runners::default()
+        };
         for _ in 0..MOST_ROUNDS {
             let before = found.by_function.len();
             let mut more = Vec::new();
@@ -79,7 +87,13 @@ impl<'s> Runners<'s> {
         }
         // `get(key)` of a store of its own takes no SQL. A name for SQL alone or a known package
         // shows that this one does.
-        if !run.is_sql && run.goes == Goes::NotShown {
+        let is_shown = match run.goes {
+            Goes::ToTheDatabase | Goes::Elsewhere => true,
+            Goes::ToTheOnlyOne | Goes::NotShown => {
+                run.is_sql && (run.through.is_some() || is_called_like_a_client(module, call.node))
+            }
+        };
+        if !is_shown {
             return None;
         }
         let goes = run.goes;
@@ -105,7 +119,7 @@ impl<'s> Runners<'s> {
             return TAGS.contains(&name).then(|| Run {
                 given: here(given),
                 is_tag: true,
-                goes: origin::goes(program, here(callee)),
+                goes: self.clients.goes(program, here(callee)),
                 is_sql: false,
                 through: None,
             });
@@ -144,7 +158,7 @@ impl<'s> Runners<'s> {
             return None;
         }
         let first = *module.arguments(call.node).first()?;
-        let goes = origin::goes(program, here(callee));
+        let goes = self.clients.goes(program, here(callee));
         Some(Run {
             given: here(with_text(module, first)),
             is_tag: false,
@@ -182,6 +196,15 @@ fn parameter<'s>(program: &Program<'s>, given: At) -> Option<(At, usize, Option<
         }
         node = module.bare(tree.children(first).next()?);
     }
+    // `text.replaceAll(...)`, also by a name: `const query = text.trim()`
+    for _ in 0..MOST_CHANGES {
+        let Value::Code(value) = program.value(At { node, ..given }) else {
+            break;
+        };
+        node = (value.file == given.file)
+            .then(|| changed(module, value.node))
+            .flatten()?;
+    }
     let Value::Param(file, param) = program.value(At { node, ..given }) else {
         return None;
     };
@@ -192,6 +215,17 @@ fn parameter<'s>(program: &Program<'s>, given: At) -> Option<(At, usize, Option<
     };
     let node = param.function;
     Some((At { file, node }, param.index, key))
+}
+
+/// The text that a call gives back in another spelling.
+fn changed(module: &Module<'_>, call: NodeId) -> Option<NodeId> {
+    const METHODS: &[&str] = &["replace", "replaceAll", "toString", "trim"];
+    let tree = &module.tree;
+    let callee = tree.child(module.bare(call), "function")?;
+    let method = tree.child(callee, "property").map(|p| tree.text(p))?;
+    let is_text = METHODS.contains(&method);
+    let object = tree.child(callee, "object").filter(|_| is_text)?;
+    Some(module.bare(object))
 }
 
 /// The names that a function goes by, in its own file and in others.

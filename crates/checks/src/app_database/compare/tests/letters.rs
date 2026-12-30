@@ -6,11 +6,14 @@ const MODEL: &str = "model Link {\n  id Int @id\n  lastClicked DateTime?\n  key 
 
 fn asked(provider: &str, sql: &str) -> Comparison {
     let schema = format!("datasource db {{\n  provider = \"{provider}\"\n}}\n{MODEL}");
-    let code = format!(
-        "import {{ connect }} from '@planetscale/database';
-const conn = connect({{}});
-export const a = () => conn.execute(\"{sql}\");"
-    );
+    let client = match provider {
+        "mysql" => "import { connect } from '@planetscale/database';\nconst conn = connect({});",
+        "sqlite" => {
+            "import { createClient } from '@libsql/client';\nconst conn = createClient({});"
+        }
+        _ => "import { Client } from 'pg';\nconst conn = new Client();",
+    };
+    let code = format!("{client}\nexport const a = () => conn.query(\"{sql}\");");
     let files = [
         ("prisma/schema.prisma".to_string(), schema),
         ("src/a.ts".to_string(), code),

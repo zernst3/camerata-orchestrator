@@ -3,6 +3,7 @@
 //! Only a text that is given to something that runs it counts. What is put in while it runs is a
 //! hole, and a name that touches one is not compared.
 
+mod clients;
 mod letters;
 mod origin;
 mod own_tables;
@@ -18,6 +19,7 @@ use camerata_api_types::app_database::{
     Asks, Fields, Name, OneOf, Place, Query, RepoDatabase, Shown, SqlGoes, DEFAULT_SCHEMA,
 };
 
+use self::clients::Clients;
 use self::letters::{Letters, OTHER_LETTERS};
 use self::origin::Goes;
 use self::own_tables::{columns_made, looked_for, Own};
@@ -29,7 +31,7 @@ use super::models::drizzle::{makes_tables, tables_made};
 use super::sql_files::is_of_another_store;
 use super::tag_types::without_tag_types;
 use super::Reader;
-use crate::client_server::syntax::module::Module;
+use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{is_ecma, At, Program};
 use crate::model_calls::skipped;
@@ -110,7 +112,9 @@ impl Reader for SqlInCode {
             .filter(|(path, text)| {
                 is_ecma(path)
                     && !skipped(path)
-                    && (may_make_a_client(text) || makes_tables(path, text))
+                    && (may_make_a_client(text)
+                        || makes_tables(path, text)
+                        || clients::holds_addresses(text))
             })
             .map(|(path, _)| path.as_str())
             .collect();
@@ -136,7 +140,7 @@ impl Reader for SqlInCode {
                 elsewhere.add_tables(text);
             }
         }
-        let runners = Runners::of(&program);
+        let runners = Runners::of(&program, Clients::of(&program, files));
         let tables = tables_made(&program);
         let mut pass = Pass {
             program: &program,
@@ -210,6 +214,9 @@ const OF_A_TOOL: &str = "queries on the table where a tool keeps the list of the
 
 /// How the coverage line calls what is not read of SQL in the code.
 const ANOTHER_KIND: &str = "SQL queries to a store of another kind";
+
+/// How it calls new rows in a file that takes the rules of the tables away, as a test does.
+const WITHOUT_RULES: &str = "new rows that SQL adds after the same file took `not null` away";
 
 /// How it calls names in a query that no text shows.
 const PARTS: &str = "names that are put into SQL queries while the app runs";
@@ -301,8 +308,13 @@ impl<'s> Pass<'_, 's> {
                 // by itself.
                 let inside = tree.child(module.bare(run.given.node), "arguments");
                 let is_tagged = inside.is_some_and(|given| tree.is(given, "template_string"));
-                if run.is_sql && !is_tagged && run.goes != Goes::Elsewhere {
-                    let is_ours = run.goes == Goes::ToTheDatabase || run.through.is_some();
+                if run.is_sql && !is_tagged && may_be_a_text(module, run.given.node) {
+                    let is_ours = match run.goes {
+                        Goes::ToTheDatabase => true,
+                        Goes::ToTheOnlyOne => is_called_like_a_client(module, call.node),
+                        Goes::NotShown | Goes::Elsewhere => false,
+                    };
+                    let is_ours = is_ours || run.through.is_some();
                     let place = self.place(call);
                     if is_ours {
                         self.found.leave_out(PUT_TOGETHER, &place);
@@ -374,6 +386,7 @@ impl<'s> Pass<'_, 's> {
         };
         let read = statement::read(kept, &how);
         let looked_for = looked_for(given.file);
+        let has_no_rules = given.file.to_ascii_lowercase().contains("drop not null");
         // A piece may stand in a statement that is put together far from it.
         let module = self.program.module(given.at.file);
         let is_run = module.is_some_and(|module| is_run(module, given.at.node));
@@ -397,11 +410,12 @@ impl<'s> Pass<'_, 's> {
                 SqlGoes::ToATableItLooksFor
             } else if is_a_piece && self.own.names_rows(&table.name) {
                 SqlGoes::ToRowsOfAStatement
-            } else if is_a_piece && given.is_tag && !is_run {
-                SqlGoes::NotShown
+            } else if is_a_piece && !is_run && given.goes == Goes::ToTheDatabase {
+                SqlGoes::ToTheOnlyOne
             } else {
                 match given.goes {
                     Goes::ToTheDatabase => SqlGoes::ToTheDatabase,
+                    Goes::ToTheOnlyOne => SqlGoes::ToTheOnlyOne,
                     Goes::Elsewhere | Goes::NotShown => SqlGoes::NotShown,
                 }
             };
@@ -410,6 +424,9 @@ impl<'s> Pass<'_, 's> {
                 _ => BTreeSet::new(),
             };
             one_of.retain(|ask| !(ask.of.contains(table) && made_here.contains(&ask.name)));
+            if has_no_rules && asked.adds_rows {
+                self.found.leave_out(WITHOUT_RULES, &given.place);
+            }
             let fields = |names: BTreeSet<String>| Fields {
                 names: names.difference(&made_here).cloned().collect(),
                 all: true,
@@ -422,7 +439,7 @@ impl<'s> Pass<'_, 's> {
                     table: Shown::Shown(asked.table),
                     reads: fields(asked.reads),
                     writes: fields(asked.writes),
-                    adds_rows: asked.adds_rows && goes != SqlGoes::ToItsOwnTable,
+                    adds_rows: asked.adds_rows && !has_no_rules && goes != SqlGoes::ToItsOwnTable,
                     rows_may_hold_more: false,
                     related: Vec::new(),
                 },
@@ -482,6 +499,61 @@ fn last_name<'s>(module: &Module<'s>, callee: NodeId) -> Option<&'s str> {
         "member_expression" => tree.child(callee, "property").map(|p| tree.text(p)),
         _ => None,
     }
+}
+
+/// `db.query(text)`, and not `tool.execute(input)`.
+fn is_called_like_a_client(module: &Module<'_>, call: NodeId) -> bool {
+    let callee = module.tree.child(call, "function");
+    callee.is_some_and(|callee| is_like_a_client(module, callee))
+}
+
+/// Whether the object of a callee has the name of a client, or of the package that makes one.
+fn is_like_a_client(module: &Module<'_>, callee: NodeId) -> bool {
+    const WORDS: &[&str] = &[
+        "client",
+        "conn",
+        "connection",
+        "database",
+        "db",
+        "knex",
+        "pg",
+        "pool",
+        "prisma",
+        "sql",
+        "trx",
+        "tx",
+    ];
+    let tree = &module.tree;
+    let Some(object) = tree.child(module.bare(callee), "object") else {
+        // `rawQuery(text)`
+        let name = last_name(module, callee).unwrap_or_default();
+        let name = name.to_ascii_lowercase();
+        return ["query", "raw", "sql"]
+            .iter()
+            .any(|word| name.contains(word));
+    };
+    let name = last_name(module, object);
+    let name = name.unwrap_or_default().to_ascii_lowercase();
+    WORDS
+        .iter()
+        .any(|word| name.starts_with(word) || name.ends_with(word))
+}
+
+/// Whether SQL may stand there: no function, and no object without a key for a text.
+fn may_be_a_text(module: &Module<'_>, given: NodeId) -> bool {
+    let tree = &module.tree;
+    let given = module.bare(given);
+    let up = tree.parent(tree.parent(given));
+    let callee = tree.child(up, "function");
+    // `Prisma.raw("desc")` is a part that something else runs.
+    let is_a_part =
+        callee.and_then(|c| last_name(module, c)) == Some("raw") && tree.is(given, "string");
+    !is_a_part
+        && !is_function(tree.kind(given))
+        && !matches!(
+            tree.kind(given),
+            "object" | "number" | "undefined" | "null" | "array"
+        )
 }
 
 /// Whether a tagged text is run where it stands: `` await db.$queryRaw`...` ``,

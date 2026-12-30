@@ -163,6 +163,7 @@ fn a_small_function_of_the_app_runs_the_sql_that_it_is_given() {
         "export async function q(sql, params = []) { return (await pool.query(sql, params)).rows; }",
         "export const q = async (text, values) => { const c = await pool.connect(); try { const r = await c.query(text, values); return r.rows; } finally { c.release(); } };",
         "export async function q(sql) { return pool.query({ text: sql }); }",
+        "export async function q(sql) { const text = sql?.replaceAll('{{a}}', '$1').trim(); return pool.query(text); }",
         "async function inner(s) { return pool.query(s); } export const q = (sql) => inner(sql);",
     ] {
         let db = format!("{PG}{function}");
@@ -175,4 +176,14 @@ fn a_small_function_of_the_app_runs_the_sql_that_it_is_given() {
             assert_eq!(differences(&found), expected, "{function}");
         }
     }
+}
+
+#[test]
+fn a_file_that_takes_the_rules_away_adds_rows_without_them() {
+    let given = "await pool.query('alter table orders alter column total drop not null');
+      await pool.query('insert into orders (note) values ($1)');";
+    let found = code(given);
+    assert!(differences(&found).is_empty(), "{:?}", differences(&found));
+    let mut said = found.not_covered.values().flatten();
+    assert!(said.any(|one| one.what.starts_with("new rows that SQL adds")));
 }
