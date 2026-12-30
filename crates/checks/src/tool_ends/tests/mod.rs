@@ -33,6 +33,7 @@ mod order;
 mod own_ecma;
 mod own_python;
 mod passed;
+mod patterns;
 mod picked_by_name;
 mod protocol;
 mod refused_by_hand;

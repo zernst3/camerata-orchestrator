@@ -59,43 +59,62 @@ pub(super) fn gets_arguments(
             && !is_simple
             && !fields.needed.contains_key(parameter.name)
     })?;
-    // `tool.handler(reshaped(arguments))` gives it something else.
-    let is_as_given = held.calls.iter().all(|call| {
+    let calls = held.calls.iter().map(|call| {
         let mut given = given(program, *call, function).into_iter();
         let argument = given.find(|(own, _)| *own == index);
-        argument.is_some_and(|(_, argument)| is_as_given(program, argument, MAX_STEPS))
+        argument.map_or(Gives::Other, |(_, argument)| {
+            gives(program, argument, MAX_STEPS)
+        })
     });
-    is_as_given.then_some(index)
+    let calls: Vec<Gives> = calls.collect();
+    let is_shown = calls.is_empty() || calls.contains(&Gives::AsItIs);
+    (is_shown && !calls.contains(&Gives::Remade)).then_some(index)
 }
 
-/// Whether nothing is seen that makes a new value at `at`.
-fn is_as_given(program: &PythonProgram<'_>, at: At, left: usize) -> bool {
+/// What a call hands in, when nobody sees whether it comes from a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gives {
+    /// What the code got itself.
+    AsItIs,
+    /// What another function made: `tool.handler(reshaped(arguments))`.
+    Remade,
+    /// Something of the code's own: `tool.handler({"status": "failed"})`.
+    Other,
+}
+
+fn gives(program: &PythonProgram<'_>, at: At, left: usize) -> Gives {
     let Some(left) = left.checked_sub(1) else {
-        return false;
+        return Gives::Remade;
     };
     let at = bare(program, at);
     let here = |node| At { node, ..at };
     match program.kind(at) {
         "identifier" => {
             let name = program.name_at(at);
-            let mut bound = name
+            let bound = name
                 .into_iter()
                 .flat_map(|name| program.bound(at.file, name));
-            bound.all(|bound| match bound {
-                Bound::Value(value) => is_as_given(program, here(*value), left),
-                _ => true,
-            })
+            let mut all = bound.filter_map(|bound| match bound {
+                Bound::Value(value) => Some(gives(program, here(*value), left)),
+                _ => None,
+            });
+            let first = all.next().unwrap_or(Gives::AsItIs);
+            all.fold(
+                first,
+                |known, next| if known == next { known } else { Gives::Remade },
+            )
         }
-        "attribute" | "subscript" => true,
+        "attribute" | "subscript" => Gives::AsItIs,
         "boolean_operator" => {
             let first = program.child(at, "left");
-            first.is_some_and(|first| is_as_given(program, first, left))
+            first.map_or(Gives::Other, |first| gives(program, first, left))
         }
-        "call" => {
-            let full = outside(program, at);
-            matches!(full.as_deref(), Some("json.loads" | "builtins.dict"))
-        }
-        _ => false,
+        "call" => match outside(program, at).as_deref() {
+            Some("json.loads" | "builtins.dict") => Gives::AsItIs,
+            _ => Gives::Remade,
+        },
+        "await" | "dictionary_comprehension" => Gives::Remade,
+        _ => Gives::Other,
     }
 }
 

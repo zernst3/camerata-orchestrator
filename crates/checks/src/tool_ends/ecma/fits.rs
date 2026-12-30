@@ -20,6 +20,13 @@ pub(super) struct Fits<'a, 'p, 's> {
     pub(super) roles: &'a Roles<'p, 's>,
 }
 
+/// Something is taken from the value by a pattern.
+const APART: How = How::Takes {
+    name: None,
+    is_call: false,
+    guarded: false,
+};
+
 impl<'s> Fits<'_, '_, 's> {
     /// What the code does with the field `key` that it reads at `at`, in the function `owner`.
     pub(super) fn uses(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> Vec<FieldUse> {
@@ -35,6 +42,15 @@ impl<'s> Fits<'_, '_, 's> {
             how: How::Insists(insists),
         });
         uses.chain(insists).collect()
+    }
+
+    /// `{ query: { sort } }` takes the field `key` apart at `at`.
+    pub(super) fn apart(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> FieldUse {
+        FieldUse {
+            always: self.always(module, at, key, owner),
+            place: Place::of(self.program, at),
+            how: APART,
+        }
     }
 
     /// What it does where it asks for the key alone, at `at`: `if (!("tag" in args)) throw ..`.
@@ -75,6 +91,12 @@ impl<'s> Fits<'_, '_, 's> {
                     is_call,
                     guarded,
                 }]
+            }
+            // `const { sort } = args.query` fails like `args.query.sort`.
+            "variable_declarator" if field == "value" => {
+                let name = tree.child(up, "name");
+                let is_apart = name.is_some_and(|name| tree.kind(name).ends_with("_pattern"));
+                is_apart.then_some(APART).into_iter().collect()
             }
             "binary_expression" => {
                 let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));

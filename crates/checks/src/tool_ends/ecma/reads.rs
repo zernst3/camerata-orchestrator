@@ -404,6 +404,21 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 read(&key, need, at);
             }
         }
+        // `{ definition: { filter } }` fails without the field, like `args.definition.filter`.
+        if let Some((key, by, has_default)) = self.flow.roles.field_apart(module, at) {
+            read(
+                key,
+                need_of(
+                    by,
+                    if has_default {
+                        Need::Copes
+                    } else {
+                        Need::Needed
+                    },
+                ),
+                at,
+            );
+        }
         let Some(role) = self.flow.roles.of(at) else {
             return;
         };
@@ -424,12 +439,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let is_asked =
                     is_method && asked_for(self.flow, module, At { node: up, ..at }).is_some();
                 if let Some(need) = need(program, at, key).filter(|_| !is_asked) {
-                    let need = match by {
-                        By::Either if need != Need::Copes => Need::SetAtTimes,
-                        By::Others if need != Need::Copes => Need::OfOthers,
-                        _ => need,
-                    };
-                    read(key, need, at);
+                    read(key, need_of(by, need), at);
                 }
             }
             // `const ship = shipSchema.parse(args)`: the check is where the schema is called.
@@ -564,6 +574,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 }
             }
         }
+        if let Some((key, By::Model, false)) = self.flow.roles.field_apart(module, at) {
+            all.push((key.to_string(), vec![fits.apart(module, at, key, owner)]));
+        }
         for (key, mut uses) in all {
             if uses.is_empty() {
                 continue;
@@ -661,6 +674,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 let at = At { file, node };
                 let says = match tree.kind(node) {
                     "call_expression" | "binary_expression" => true,
+                    "object_pattern" | "array_pattern" => {
+                        self.flow.roles.field_apart(module, at).is_some()
+                    }
                     "identifier"
                     | "shorthand_property_identifier"
                     | "member_expression"
@@ -758,6 +774,15 @@ pub(super) fn calls_of_own<'s>(
         }
     }
     found
+}
+
+/// The need of a field that somebody else than the model may give.
+fn need_of(by: By, need: Need) -> Need {
+    match by {
+        By::Either if need != Need::Copes => Need::SetAtTimes,
+        By::Others if need != Need::Copes => Need::OfOthers,
+        _ => need,
+    }
 }
 
 /// One read more of a field. Code that checks it once can do without it.

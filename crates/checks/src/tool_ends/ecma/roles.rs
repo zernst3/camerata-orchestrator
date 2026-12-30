@@ -622,39 +622,78 @@ impl<'p, 's> Roles<'p, 's> {
 
     /// `rest` in `const { id, ...rest } = args` and in `({ id, ...rest }) => ...`: the arguments.
     fn rest(&self, module: &Module<'s>, name: At) -> Option<Role<'s>> {
-        let tree = &module.tree;
-        let here = |node| At { node, ..name };
         let pattern = pattern_of_rest(module, name.node)?;
-        let up = tree.parent(pattern);
-        let role = if tree.is(up, "variable_declarator") {
-            self.of(here(tree.child(up, "value")?))?
-        } else {
-            let function = module.function_of(pattern)?;
-            let index = (0..MAX_DEPTH).find(|index| {
-                parameter_name(module, function, *index).is_some_and(|(_, own)| own == pattern)
-            })?;
-            let whole = Param {
-                function,
-                index,
-                path: Vec::new(),
-                default: None,
-            };
-            self.param(module, name, &whole, "")?
-        };
-        match role {
+        match self.of_pattern(
+            module,
+            At {
+                node: pattern,
+                ..name
+            },
+        )? {
             Role::Args(added) => Some(Role::Args(added)),
             Role::Checked(..) | Role::Sifted => Some(Role::Args(Added::default())),
             _ => None,
         }
     }
 
-    /// Whether a pattern takes the arguments apart without hiding what is left over.
+    /// What the pattern at `pattern` takes apart.
+    fn of_pattern(&self, module: &Module<'s>, pattern: At) -> Option<Role<'s>> {
+        let tree = &module.tree;
+        let up = tree.parent(pattern.node);
+        if tree.is(up, "variable_declarator") {
+            let node = tree.child(up, "value")?;
+            return self.of(At { node, ..pattern });
+        }
+        let function = module.function_of(pattern.node)?;
+        let index = (0..MAX_DEPTH).find(|index| {
+            let own = parameter_name(module, function, *index);
+            own.is_some_and(|(_, own)| own == pattern.node)
+        })?;
+        let whole = Param {
+            function,
+            index,
+            path: Vec::new(),
+            default: None,
+        };
+        self.param(module, pattern, &whole, "")
+    }
+
+    /// The field that the pattern at `inner` takes apart: `definition` in
+    /// `const { berth, definition: { filter } } = args`. With whether it has a default.
+    pub(super) fn field_apart(
+        &self,
+        module: &Module<'s>,
+        inner: At,
+    ) -> Option<(&'s str, By, bool)> {
+        let tree = &module.tree;
+        let up = tree.parent(inner.node);
+        let has_default = tree.is(up, "assignment_pattern") && tree.field(inner.node) == "left";
+        let pair = if has_default { tree.parent(up) } else { up };
+        if !tree.is(pair, "pair_pattern") {
+            return None;
+        }
+        let key = tree.child(pair, "key")?;
+        let key = (!tree.is(key, "computed_property_name")).then(|| plain_key(tree.text(key)))?;
+        let around = At {
+            node: tree.parent(pair),
+            ..inner
+        };
+        match self.of_pattern(module, around)? {
+            Role::Args(added) => Some((key, added.by(key)?, has_default)),
+            _ => None,
+        }
+    }
+
+    /// Whether a pattern takes the arguments apart without hiding what is left over. What a pattern
+    /// inside leaves over is of one field: `{ berth, query: { sort, ...query } }`.
     pub(super) fn shows_rest(&self, module: &Module<'s>, pattern: At) -> bool {
         let tree = &module.tree;
-        tree.subtree(pattern.node)
-            .all(|node| match tree.kind(node) {
-                "computed_property_name" => false,
-                "rest_pattern" => tree.children(node).next().is_some_and(|name| {
+        tree.children(pattern.node)
+            .all(|part| match tree.kind(part) {
+                "pair_pattern" => tree
+                    .child(part, "key")
+                    .is_none_or(|key| !tree.is(key, "computed_property_name")),
+                "rest_pattern" => tree.children(part).next().is_some_and(|name| {
                     self.of(At {
                         node: name,
                         ..pattern

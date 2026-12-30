@@ -4,6 +4,7 @@ use super::compare_ecma::{compared, lines};
 
 const SKILLS: &str = r#"
 import dataclasses
+import json
 from anthropic import Anthropic
 
 @dataclasses.dataclass
@@ -98,4 +99,33 @@ fn code_that_is_replaced_later_may_get_more() {
     let more = "def ready(all):\n    for one in all:\n        one.handler = with_user(one.handler)\n    return all\n";
     assert_eq!(told("args", "args[\"place\"]", "save", more), (0, 0, 1));
     assert_eq!(told("args", "args[\"berth\"]", "save", more), (1, 0, 0));
+}
+
+/// What the calls hand in says whether it is what the model gave.
+#[test]
+fn a_call_that_hands_in_something_else_leaves_the_tool_open() {
+    let calls = |given: &str| {
+        format!("async def run(tool, given):\n    return await tool.handler({given})\n")
+    };
+    for given in ["given", "given or {}", "given.input", "json.loads(given)"] {
+        assert_eq!(
+            told("args", "args[\"place\"]", "save", &calls(given)),
+            (0, 1, 0),
+            "{given}"
+        );
+    }
+    for given in [
+        "reshaped(given)",
+        "await approved(given)",
+        "{\"place\": given.berth}",
+    ] {
+        let found = told("args", "args[\"place\"]", "save", &calls(given));
+        // `self.handler(one, two)` stands in the class and hands in what it gets.
+        let expected = if given.starts_with('{') {
+            (0, 1, 0)
+        } else {
+            (0, 0, 1)
+        };
+        assert_eq!(found, expected, "{given}");
+    }
 }
