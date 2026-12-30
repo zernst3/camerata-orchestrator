@@ -97,5 +97,10 @@ takes a twentieth of the time. Without our raised limit Semgrep still leaves the
 ## What was run
 
 Format, clippy with `-D warnings` over the workspace and over `ui` with its two extra features, both check scripts, the
-chat tests of `ui` and all 4,965 tests of `checks`: all pass. The inner tests of `server` are still running as this is
-written.
+chat tests of `ui` and all 4,965 tests of `checks`: all pass. Of the 11,429 inner tests
+of `server`, with the pinned Semgrep installed this time, 31 failed here and pass on their own: 28 because this machine
+works as root, where a folder cannot be locked (they pass as an ordinary user), and three because its shell sets
+`GIT_CONFIG_COUNT` (they pass without it).
+
+Not run here: the 118 integration tests of `server`, whose programs do not fit on this disk, the click-throughs, and
+anything with a model. CI runs the integration tests.
