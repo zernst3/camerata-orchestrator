@@ -203,6 +203,7 @@ async fn a_refused_export_has_the_gate_read_again_and_the_panel_shows_the_new_ho
         reason: HoldReason::EvidenceUnverified,
         detail: String::new(),
         node_id: String::new(),
+        stopped: None,
     });
     Mock::given(method("GET"))
         .and(path("/api/projects/p1/review/export-gate"))

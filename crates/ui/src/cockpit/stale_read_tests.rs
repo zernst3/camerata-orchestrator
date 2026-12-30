@@ -317,6 +317,7 @@ async fn the_export_gate_stays_on_its_newest_read() {
         reason: HoldReason::EvidenceUnverified,
         detail: String::new(),
         node_id: String::new(),
+        stopped: None,
     });
     let mut new = dataset_base();
     new.gate = ExportGateView::default();

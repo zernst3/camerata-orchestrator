@@ -417,6 +417,7 @@ impl Fixture {
 /// An ordinary Confirmed of one row.
 fn confirmed(key: String) -> NewDecisionReq {
     NewDecisionReq {
+        seen_severity: None,
         seen_decision: None,
         seen_members: None,
         scope: Scope::Site,

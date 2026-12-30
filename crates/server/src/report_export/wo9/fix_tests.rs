@@ -318,6 +318,7 @@ fn a_fix_decision_writes_one_record_per_member_and_the_merge_gate_accepts_it() {
 
     let store = DecisionStore::new();
     let req = NewDecisionReq {
+        seen_severity: None,
         seen_decision: None,
         seen_members: None,
         replaces: None,

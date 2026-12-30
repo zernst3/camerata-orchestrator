@@ -59,6 +59,38 @@ fn press(idx: &TreeIndex, st: &TreeState, key: &str) -> Option<TreeCommand> {
     tree_command(PaneFocus::Cursor, key, KeyMods::none(), st.cursor_kind(idx))
 }
 
+/// A row whose group decision stopped counting, decided again: it says the new decision at once and
+/// nothing of the earlier one, and the undo bar names the one it takes the place of.
+#[test]
+fn a_row_decided_again_loses_the_decision_that_stopped_counting() {
+    use camerata_api_types::decisions::WhyStopped;
+    use camerata_api_types::review_view::StoppedDecisionView;
+    let (idx, mut st) = table(StateTab::Unresolved, ReviewOrder::default());
+    let (node, key) = sites(&idx, &st).remove(0);
+    let decision = view_of(&saved(&key, DecisionState::Confirmed));
+    for held in st.loaded.values_mut() {
+        for row in held.rows.iter_mut().filter(|r| r.site_key == key) {
+            Arc::make_mut(row).stopped_decision = Some(StoppedDecisionView {
+                decision: decision.clone(),
+                why: WhyStopped::SeverityWentUp,
+            });
+        }
+    }
+    let before = st.site(&node, &key).cloned().expect("the row");
+    let mut new = saved(&key, DecisionState::Confirmed);
+    new.id = "d-2".to_string();
+    new.replaces = Some("d-1".to_string());
+    let note = |new| crate::edits::replaces::recorded_note(Some(&before), new);
+    assert_eq!(
+        note(&new).as_deref(),
+        Some("It replaces the earlier Confirmed of 11-04.")
+    );
+    st.row_decided(&key, &new);
+    let row = st.site(&node, &key).expect("the row");
+    assert_eq!(row.decision.as_ref().unwrap().id, "d-2");
+    assert!(row.stopped_decision.is_none());
+}
+
 #[test]
 fn a_decision_key_after_the_row_left_decides_nothing_under_each_tab_in_both_orders() {
     for order in [ReviewOrder::default(), ReviewOrder::Flat] {

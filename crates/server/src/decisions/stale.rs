@@ -1,6 +1,6 @@
 //! The stale decisions of the inspection served, from one source (#1012).
 //!
-//! A moved row shows the decision of its old key as stale ([`apply_to`], D10). Three readers ask
+//! A moved row shows the decision of its old key as stale ([`super::apply_to`], D10). Three readers ask
 //! which stale decision waits on which row: the review screens (the row's `stale_decision` and the
 //! shell's counts, composed by [`crate::review_view::ReviewComposer`]), the decision standings of
 //! `GET /decisions`, and every route that writes a decision ([`super::Moves`]: a fresh
@@ -12,16 +12,14 @@
 //! press on that row was refused and the row could never be decided.
 //!
 //! Now every reader takes the links from [`moved_between`] and the tree and records from the
-//! reviewed report ([`crate::kept_review::review`]), and runs [`apply_to`] over them, so
+//! reviewed report ([`crate::kept_review::review`]), and runs [`super::apply_to`] over them, so
 //! what a press sends is what the route checks it against.
 
 use std::collections::{HashMap, HashSet};
 
 use camerata_api_types::review_view::MovedFromView;
 
-use super::{apply_to, AppliedDecisions};
 use crate::onboard::Finding;
-use crate::report_export::ReviewedReport;
 use crate::review_tree::KeyLink;
 use crate::AppState;
 
@@ -90,17 +88,4 @@ pub(crate) fn moved_between(
         }
     }
     (links, moved)
-}
-
-/// What the decisions say about each site of `shown`, the reviewed report of an inspection
-/// ([`crate::kept_review::review`]), with the moved links of that inspection ([`moved_between`]):
-/// its own decision, a group decision it is new since, and the stale decision waiting on it. The
-/// same [`apply_to`] over the same tree, records and links the review screens compose their rows
-/// from.
-pub(crate) fn standings_over(shown: &ReviewedReport, links: &[KeyLink]) -> AppliedDecisions {
-    let report = shown.report().as_scan_report();
-    let Some(tree) = report.tree.as_ref() else {
-        return AppliedDecisions::default();
-    };
-    apply_to(tree, shown.records(), links)
 }

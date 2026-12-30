@@ -239,3 +239,141 @@ fn one_refused_for_want_of_an_inspection_is_sent_again_after_a_read() {
     send(&queue, &store);
     assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
 }
+
+/// How severe the screen showed the row waits with the decision and is sent with it, also after the
+/// app was closed: the server compares it when the decision arrives at last.
+#[test]
+fn one_that_waited_still_says_how_severe_the_row_was_shown() {
+    let member = camerata_api_types::decisions::SeenMember {
+        severity: "medium".into(),
+        ..camerata_api_types::decisions::SeenMember::undecided("a", false)
+    };
+    let mut req =
+        crate::tree::batch::site_decision_request(&member, DecisionState::Confirmed, "", "insp-1");
+    req.decided_at = NOW.to_string();
+    let mut bridge = crate::decisions::DecisionBridge::from_decisions(&[]);
+    let confirmed = crate::triage::Disposition {
+        state: CONFIRMED,
+        ..Default::default()
+    };
+    bridge.decision_unanswered(&req, &confirmed);
+    let pending = HashMap::from([("a".to_string(), confirmed)]);
+    let saved = serde_json::to_string(&bridge.draft_queue(&pending).stamps).expect("a draft");
+    let read: HashMap<String, crate::decisions::Stamp> = serde_json::from_str(&saved).expect("it");
+    let mut next = crate::decisions::DecisionBridge::from_decisions(&[]);
+    next.restore_stamps(&read, &pending);
+    let ops = next.next_ops(&pending);
+    let [crate::decisions::BridgeOp::Post { request, .. }] = ops.as_slice() else {
+        panic!("one decision goes out: {ops:?}")
+    };
+    assert_eq!(request.seen_severity.as_deref(), Some("medium"));
+}
+
+/// The group's Confirmed does not count for the row any more, and the reviewer confirms the row while
+/// the server is away. The stored one looks the same, but it is not this decision: it arrives once
+/// and names the earlier record. Before that press nothing is sent, whether the queue read the row
+/// as decided or as open.
+#[test]
+fn the_same_decision_over_one_that_stopped_counting_arrives() {
+    for read_before_it_stopped in [false, true] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        let of_group = store.record_at("a", DecisionState::Confirmed, "", ELSEWHERE);
+        if read_before_it_stopped {
+            let shown = read(&queue, &store).shown;
+            assert_eq!(shown["a"].state, CONFIRMED);
+        }
+        *store.stopped.borrow_mut() = Some(of_group.clone());
+        if !read_before_it_stopped {
+            assert!(!read(&queue, &store).shown.contains_key("a"), "it is open");
+            send(&queue, &store);
+            assert!(store.posted().is_empty() && queue.is_empty());
+        }
+
+        store.gone.set(true);
+        assert!(queue.keep(&request("a", DecisionState::Confirmed, "", &of_group), true));
+        assert_eq!(shown(&queue), Some(CONFIRMED));
+        store.gone.set(false);
+        read(&queue, &store);
+        send(&queue, &store);
+        assert_eq!(store.posted(), ["a"]);
+        assert_eq!(store.posts.borrow()[0].seen_decision, Some(of_group));
+        assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 2));
+        read(&queue, &store);
+        send(&queue, &store);
+        assert_eq!(store.posted().len(), 1, "once");
+        assert!(queue.is_empty());
+    }
+}
+
+/// A row that stops counting while the queue shows it as decided is open at the next read. The
+/// queue neither sends the old decision again nor takes it back.
+#[test]
+fn a_decision_that_stops_counting_is_not_sent_again_by_itself() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    let of_group = store.record_at("a", DecisionState::Ignored, "accepted", ELSEWHERE);
+    read(&queue, &store);
+    *store.stopped.borrow_mut() = Some(of_group);
+    assert!(!read(&queue, &store).shown.contains_key("a"));
+    send(&queue, &store);
+    assert!(store.posted().is_empty() && queue.is_empty());
+    assert_eq!(store.holds("a"), (Some(DecisionState::Ignored), 1));
+}
+
+/// `state` on the row `a`, whose screen shows it as severe as `severity` says.
+fn shown_as(severity: &str, state: DecisionState) -> NewDecisionReq {
+    let mut req = request("a", state, "", &waiting_id("a"));
+    req.seen_severity = Some(severity.to_string());
+    req
+}
+
+/// The severity the last decision was sent with.
+fn sent_with(store: &Store) -> Option<String> {
+    store.posts.borrow().last()?.seen_severity.clone()
+}
+
+/// The reviewer changed the decision while it waited, or took the change back. What is sent says how
+/// severe the row was shown when that decision was made, also after the app was closed.
+#[test]
+fn one_changed_while_it_waited_says_how_severe_the_row_was_shown() {
+    for (undone, closed, says) in [
+        (false, false, "high"),
+        (false, true, "high"),
+        (true, false, "medium"),
+        (true, true, "medium"),
+    ] {
+        let (mut queue, store) = (DecisionQueue::default(), Store::default());
+        read(&queue, &store);
+        store.gone.set(true);
+        assert!(queue.keep(&shown_as("medium", DecisionState::Confirmed), true));
+        assert!(queue.keep(&shown_as("high", DecisionState::TechDebtNow), false));
+        if undone {
+            queue.undo_waiting("a", NOW);
+        }
+        if closed {
+            let on_screen = queue.wanted.borrow().clone();
+            queue = super::opened_again(&store, &queue.draft(&on_screen));
+        }
+        store.gone.set(false);
+        read(&queue, &store);
+        send(&queue, &store);
+        let case = format!("undone: {undone}, closed: {closed}");
+        assert_eq!(sent_with(&store).as_deref(), Some(says), "{case}");
+    }
+}
+
+/// Refused because the row is more severe by now, and pressed again on the row as it is.
+#[test]
+fn one_pressed_again_after_a_refusal_says_how_severe_the_row_is_shown_now() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    assert!(queue.keep(&shown_as("medium", DecisionState::Confirmed), true));
+    store.refuses.set(Some("a is critical now and was medium"));
+    read(&queue, &store);
+    send(&queue, &store);
+    assert_eq!(sent_with(&store).as_deref(), Some("medium"));
+    store.refuses.set(None);
+    assert!(queue.keep(&shown_as("critical", DecisionState::Confirmed), false));
+    send(&queue, &store);
+    assert_eq!(sent_with(&store).as_deref(), Some("critical"));
+    assert!(queue.is_empty());
+}

@@ -660,6 +660,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         needs_own_decision: false,
         decided_alone: false,
         severity_set_on: None,
+        stopped_decision: None,
         review_level: None,
         found_by: String::new(),
         added_by_reviewer: false,
@@ -726,6 +727,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         needs_own_decision: false,
         decided_alone: false,
         severity_set_on: None,
+        stopped_decision: None,
         review_level: None,
         found_by: String::new(),
         added_by_reviewer: false,
@@ -1590,6 +1592,7 @@ fn link_place(rows: &mut [SiteRow], carrier: usize, carried: usize) {
         needs_own_decision: false,
         decided_alone: false,
         severity_set_on: None,
+        stopped_decision: None,
     }];
     rows[carried].place_id = place_id;
     rows[carried].carried_by = Some(CarriedByView {
@@ -1834,6 +1837,7 @@ fn assemble(
             .unwrap_or_default()
             .to_string(),
         node_id: r.group_path.get(2).cloned().unwrap_or_default(),
+        stopped: None,
     };
     // A gap is a covered site with no per-site record. New-since rows are not covered, so they
     // never reach the gate.

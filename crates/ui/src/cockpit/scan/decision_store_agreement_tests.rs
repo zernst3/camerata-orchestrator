@@ -56,7 +56,7 @@ fn scan_with(lines: &[usize]) -> Value {
         })
         .collect();
     json!({
-        "repos": ["acme/api"], "files_scanned": 1, "findings": rows,
+        "repos": ["acme/api"], "files_scanned": 1, "code_chars": 4000, "findings": rows,
         "proposed_rules": [], "gated": false
     })
 }
@@ -94,6 +94,8 @@ struct Held {
     /// The row an export's evidence check holds, and whether an export has found it.
     evidence_gone_at: Option<usize>,
     hold_found: bool,
+    /// The held row was decided with its group, and that decision does not count any more.
+    hold_stopped: bool,
     /// How many changes the last export was told are not stored.
     unsynced_at_export: usize,
     /// When each of them was decided.
@@ -325,6 +327,8 @@ async fn export_gate(State(server): State<Server>) -> Json<ExportGateView> {
                 reason: HoldReason::EvidenceUnverified,
                 detail: String::new(),
                 node_id: String::new(),
+                stopped: (held.hold_stopped)
+                    .then_some(camerata_api_types::decisions::WhyStopped::CodeNotFound),
             });
         }
     });
@@ -761,6 +765,29 @@ async fn a_decision_made_in_another_window_is_in_the_table_on_the_way_back() {
     assert_eq!(under(&html, "false-positive"), Some(1), "{html}");
     assert_eq!(server.holds(SECOND), (Some(DecisionState::TechDebtNow), 1));
     assert_eq!(server.holds(FIRST), (Some(DecisionState::FalsePositive), 1));
+}
+
+/// Every row has a decision, and one of them does not count any more. That row is open for the page's
+/// own counts too, so what comes once every row is decided is not offered yet.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_row_whose_group_decision_stopped_is_open_for_what_comes_after_the_review() {
+    const AFTER_THE_REVIEW: &str = "Optional: wire CI rules into CI";
+    for stopped in [false, true] {
+        let (server, _env) = Server::start(&[FIRST, SECOND], &[]).await;
+        for line in [FIRST, SECOND] {
+            server.decide_elsewhere(line, DecisionState::Confirmed, "");
+        }
+        server.with(|held| {
+            held.evidence_gone_at = Some(FIRST);
+            (held.hold_found, held.hold_stopped) = (true, stopped);
+        });
+        let mut screen = Mounted::mount_app(project);
+        table_reads(&mut screen, 0, 2).await;
+        screen.pump(500).await;
+        let html = dioxus_ssr::render(&screen.vdom);
+        assert_eq!(html.contains(AFTER_THE_REVIEW), !stopped);
+    }
 }
 
 /// The server goes away with a decision waiting. The screen and the row say so, also after a look

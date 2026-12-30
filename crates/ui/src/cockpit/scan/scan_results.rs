@@ -548,7 +548,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     let mut review_refresh = use_signal(|| 0u32);
     use_context_provider(|| crate::cockpit::tree::ShellRefresh(review_refresh));
     // The rows the release gate holds, shared by the export panel and the triage table.
-    use_context_provider(crate::cockpit::export_gate::HeldRows::new);
+    let held_rows = use_context_provider(crate::cockpit::export_gate::HeldRows::new);
+    // The rows whose group decision does not count any more: open for these counts and for Process,
+    // as they are in the table and for the gate.
+    let stopped_rows = use_memo(move || held_rows.gate.read().stopped_rows());
     use_effect(move || {
         // The export panel's `open` on a held row: its table goes on and takes the door.
         if door.read().is_some() {
@@ -1061,7 +1064,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView, project: Option<St
     // forgot would show a permanent zero on its tab AND silently stop blocking the Process
     // gate — so the tally is now taken by core's own function, the one the unit tests cover.
     let triage_model = TriageModel {
-        dispositions: dispositions.read().clone(),
+        dispositions: {
+            let mut counted = dispositions.read().clone();
+            counted.retain(|key, _| !stopped_rows.read().contains(key));
+            counted
+        },
         triage_view: triage_view(),
     };
     let triage_counts: TriageCounts = triage_model.counts(&queue_findings);

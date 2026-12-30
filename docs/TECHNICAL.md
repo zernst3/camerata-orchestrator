@@ -4884,6 +4884,21 @@ the same two tiers:
   defect here too: loading, a ruling on the standard and the export give it the rule's own limits and
   never the ceiling of a departure, so a rule's minimum raises it and leaves the departure beside it
   alone (`crates/server/tests/package_named_fault_e2e.rs`).
+- **A group decision that stopped counting reads the same everywhere**
+  (`needs_decision::stopped_group_decisions`). One function names the rows that have a record of a group
+  in force which the gate does not count, and why (`WhyStopped`: the severity went up, the code was
+  not found at an export, the row needs a decision of its own). The gate puts it on the held row
+  (`HeldRow::stopped`), and the read model opens the row's standing by it
+  (`AppliedDecisions::stop_what_the_gate_does_not_count`), so the table, the counts of the strip and
+  the tree, the Queue and `GET /decisions` can't call a row decided that the gate holds. The record is
+  still the one in force (`SiteStanding::in_force`, `SiteRow::decision_in_force`): a sender names it in
+  `seen_members` or `seen_decision`, and the write names it as `Decision::replaces`. An Engine Check No
+  alone stops no decision: it is a hold of its own. The page's own list of decisions is built without
+  these rows (`load_decisions`, `DecisionBridge::open_the_stopped`), so the same decision made on such a
+  row while the server is away is sent, and nothing is sent or taken back on its own. A correction of the
+  Engine Check never keeps a decision that stopped (`keep_ruling`). Tests:
+  `crates/server/tests/group_decision_stopped_e2e.rs`, `package_same_as_table_e2e.rs`,
+  `release_gate/needs_decision_tests.rs` and the click-through `group_decision_stopped.rs`.
 - **The client's own names stay whole** (`client_text::ClientPaths`). A file such as
   `src/hw (problem 3) solution.rs` or a folder `non_github` reads like a word of ours. The text style
   check and the writers of the client texts take the names from the paths of the package itself: a
@@ -10612,7 +10627,7 @@ locked write (`crates/server/src/decisions/seen.rs`), so the order of two reques
 
 | Request | What it names |
 |---|---|
-| a row, a merge, a restore, an Engine Check correction | `seen_decision`: the id of the decision on the row, blank for none |
+| a row, a merge, a restore, an Engine Check correction | `seen_decision`: the id of the decision on the row, blank for none. `seen_severity`: how severe the screen showed the row |
 | a group, a Fix, a place | `seen_members`: each row with its hold, its decision and the stale decision that waits on it |
 | an undo | the ids it takes back. What was decided on their rows since stays, and the answer lists it (`decided_since`) |
 | Move to Unresolved | the decision the row showed, with `whole_row` |
@@ -10622,7 +10637,13 @@ locked write (`crates/server/src/decisions/seen.rs`), so the order of two reques
 A request that does not match is refused as a whole with 409 (`decision_changed`, `replaces_changed`,
 `ruling_changed`) and writes nothing. The message names the rows and what they are now
 (`decision_changed_words` in `crates/api-types/src/decisions.rs`), the screen reads them again and
-the reviewer can decide again. A row whose hold went away because it was ruled on elsewhere is named
+the reviewer can decide again. A row that is critical or high now and was shown less severe is refused
+with `members_changed` in the same way (`raised_since_shown`, for a single row
+`row_raised_since_shown`). A sender that says no severity is not compared: the Queue's own list does not
+send one. A decision that waited keeps what it was shown (`Stamp::seen_severity`), also one that was
+changed while it waited (`DecisionBridge::note_shown`), and an undo gives the earlier one back with its
+own. A row that was decided elsewhere as well is answered with `decision_changed`, so a decision that
+waited gives way to the newer one. A row whose hold went away because it was ruled on elsewhere is named
 in the same way. The same decision sent twice (same state, reason and `decided_at`) is answered with
 the record that is there. One that was taken back since is not stored again: the answer is 409
 `already_taken_back`. Decided again by the reviewer it has a moment of its own and stands; the app

@@ -553,9 +553,14 @@ pub struct DecisionCell {
     pub tone: DecisionTone,
     /// The decision came from a node and not from the reviewer looking at this site.
     pub inherited: bool,
-    /// A carried row with no decision yet: where it will be decided.
+    /// A carried row with no decision yet: where it will be decided. A row with an earlier decision
+    /// that does not count any more: that it needs one again.
     pub note: Option<String>,
 }
+
+/// What the table says of a row whose earlier decision does not count for it any more. The side pane
+/// says why ([`crate::edits::decision_line`]).
+pub const DECIDE_AGAIN: &str = "needs a decision again";
 
 /// The Decision column: the state label (green when decided, `Unresolved` gray), `inherited`
 /// when it came from a node, and `Merged into path:line` for a merge.
@@ -577,7 +582,10 @@ pub fn decision_cell(row: &SiteRow) -> DecisionCell {
             label: "Unresolved".to_string(),
             tone: DecisionTone::Unresolved,
             inherited: false,
-            note: place::carried_decision_note(row),
+            note: match row.stopped_decision.is_some() || row.stale_decision.is_some() {
+                true => Some(DECIDE_AGAIN.to_string()),
+                false => place::carried_decision_note(row),
+            },
         },
     }
 }

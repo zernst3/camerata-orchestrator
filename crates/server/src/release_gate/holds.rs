@@ -43,6 +43,7 @@ pub fn held_row(f: &Finding, reason: HoldReason, detail: impl Into<String>) -> H
         reason,
         detail: detail.into(),
         node_id: f.group_path.get(2).cloned().unwrap_or_default(),
+        stopped: None,
     }
 }
 
@@ -286,7 +287,7 @@ pub fn gate_holds_with_shown(
     let merges = held::Merges::of(&records);
     let by_key: HashMap<&str, &Finding> =
         findings.iter().map(|f| (f.site_key.as_str(), f)).collect();
-    let merged_without_decision: Vec<HeldRow> = findings
+    let mut merged_without_decision: Vec<HeldRow> = findings
         .iter()
         .filter_map(|f| merged_target(f).map(|target| (f, target)))
         .filter(|(f, target)| !merges.back(&site_id(&f.site_key), &site_id(target)))
@@ -318,6 +319,21 @@ pub fn gate_holds_with_shown(
                 needs_decision::Why::Unsure => HoldReason::UnsureWithoutDecision,
             };
             rows.push(held_row(f, reason, ""));
+        }
+    }
+    let stopped = needs_decision::stopped_group_decisions(findings, reviewed, &shown_refs);
+    for row in rows.iter_mut().chain(&mut merged_without_decision) {
+        row.stopped = stopped.get(&row.key).copied();
+        // Without these words the list says "no decision" of a row the reviewer did decide.
+        let what = match row.reason {
+            HoldReason::CriticalWithoutDecision => "critical",
+            HoldReason::HighWithoutDecision => "high",
+            HoldReason::UnsureWithoutDecision => "the finder was unsure",
+            HoldReason::EvidenceUnverified => "evidence unverified",
+            _ => continue,
+        };
+        if let Some(why) = row.stopped {
+            row.detail = format!("{what}, {}", why.decide_again());
         }
     }
 

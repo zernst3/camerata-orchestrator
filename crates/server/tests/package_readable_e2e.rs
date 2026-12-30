@@ -142,6 +142,7 @@ async fn package(report: ScanReport) -> BTreeMap<String, Vec<u8>> {
         };
         let key = finding_key(f);
         let request = NewDecisionReq {
+            seen_severity: None,
             scope: group.clone().map_or(Scope::Site, Scope::Node),
             key: group.clone().unwrap_or_else(|| key.clone()),
             state: DecisionState::Confirmed,

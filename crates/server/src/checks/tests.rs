@@ -11,6 +11,7 @@ use camerata_api_types::checks::wire::{
 };
 use camerata_api_types::checks::{CheckAnswer, CheckQuestion, CheckResult};
 use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::edits::{GroupSeverityReq, SeveritySeen};
 use camerata_api_types::review_view::{Marker, SiteRow};
 use camerata_worktracker::InMemoryStoryStore;
 use serde_json::{json, Value};
@@ -345,6 +346,7 @@ fn open_stores(state: &mut AppState, data: &Path) {
 
 fn confirmed(scope: Scope, key: &str) -> NewDecisionReq {
     NewDecisionReq {
+        seen_severity: None,
         seen_decision: None,
         seen_members: None,
         replaces: None,
@@ -803,11 +805,65 @@ async fn finishing_writes_a_missing_decision_too() {
     assert_eq!(row.severity, "high");
 }
 
+/// The form says how severe it shows the row. The severity the check sets itself is no surprise to
+/// the reviewer, one that somebody else set meanwhile is.
+#[tokio::test]
+async fn a_check_may_raise_its_row_and_is_refused_on_one_that_was_raised_meanwhile() {
+    let fx = Fixture::new();
+    let mut body = fx
+        .on_row("src/a.rs", payload_question(), Some(CheckResult::High))
+        .await;
+    body["decision"]["seen_severity"] = json!("medium");
+    let (status, done) = fx.post("checks", body).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let row = fx.row("src/a.rs").await;
+    assert_eq!(row.severity, "high");
+    assert_eq!(state_of(&row), Some(DecisionState::Confirmed));
+
+    let mut body = fx.on_row("src/c.rs", payload_question(), None).await;
+    body["decision"]["seen_severity"] = json!("medium");
+    let raise = GroupSeverityReq {
+        node: fx.sub_node("SEC-1"),
+        severity: "critical".to_string(),
+        reason: "Everybody can reach it.".to_string(),
+        by: "somebody else".to_string(),
+        run_id: String::new(),
+        rows: vec![SeveritySeen {
+            key: fx.key("src/c.rs"),
+            severity: "medium".to_string(),
+            edit: String::new(),
+        }],
+    };
+    let (status, done) = fx.post("edits/group-severity", json!(raise)).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let (status, refused) = fx.post("checks", body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let row = fx.row("src/c.rs").await;
+    assert!(row.check.is_none() && row.decision.is_none());
+    assert_eq!(row.severity, "critical");
+}
+
+/// The answer raises the rows of its group. It decides them again, so the group's decision is not
+/// one that stopped counting.
+#[tokio::test]
+async fn an_answer_that_raises_a_group_leaves_no_row_to_decide_again() {
+    let fx = Fixture::new();
+    let checks = fx.check_group(payload_question(), None).await;
+    let (status, done) = fx.answer(&checks, 0).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    for path in ["src/a.rs", "src/b.rs", "src/c.rs"] {
+        let row = fx.row(path).await;
+        assert_eq!(row.severity, "high", "{path}");
+        assert_eq!(state_of(&row), Some(DecisionState::Confirmed), "{path}");
+        assert!(row.stopped_decision.is_none(), "{path}");
+        assert_eq!(row.held, None, "{path}");
+    }
+}
+
 /// One severity was set on the group before its check. Those rows belong to the check, also when it
 /// is finished after it was cut short, and they keep the severity.
 #[tokio::test]
 async fn a_group_check_covers_the_rows_whose_severity_was_set_on_that_group() {
-    use camerata_api_types::edits::{GroupSeverityReq, SeveritySeen};
     let fx = Fixture::new();
     let req = GroupSeverityReq {
         node: fx.sub_node("SEC-1"),

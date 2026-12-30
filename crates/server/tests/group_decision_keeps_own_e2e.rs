@@ -84,6 +84,7 @@ async fn call(
 
 fn decision(scope: Scope, key: &str, state: DecisionState, reason: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
+        seen_severity: None,
         seen_decision: None,
         seen_members: None,
         replaces: None,
@@ -860,6 +861,7 @@ async fn apply_to_kept_answers_503_corpus_unavailable_on_a_short_corpus() {
         now: "2026-12-01T10:00:00Z",
     };
     let site_req = camerata_server::decisions::NewDecisionReq {
+        seen_severity: None,
         seen_members: None,
         seen_decision: None,
         replaces: None,
@@ -880,6 +882,7 @@ async fn apply_to_kept_answers_503_corpus_unavailable_on_a_short_corpus() {
         .record_site(&project.id, &site_req, ctx)
         .unwrap();
     let node_req = camerata_server::decisions::NewDecisionReq {
+        seen_severity: None,
         seen_members: None,
         seen_decision: None,
         replaces: None,

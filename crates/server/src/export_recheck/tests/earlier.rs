@@ -171,6 +171,7 @@ async fn an_earlier_inspection_with_a_quote_that_is_gone_is_refused_and_says_it_
 /// A Confirmed ruling on `key`, made while the first inspection was the latest.
 fn confirm(two: &Two, key: &str) {
     let req = NewDecisionReq {
+        seen_severity: None,
         scope: Scope::Site,
         key: key.to_string(),
         state: DecisionState::Confirmed,

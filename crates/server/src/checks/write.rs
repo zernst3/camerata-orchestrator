@@ -32,7 +32,7 @@ use camerata_api_types::edits::{Edit, EditField};
 use super::routes::{refusal, store_refusal};
 use super::standing::{severity_of, waiting_with, written_with, RowCheck};
 use super::CheckStoreError;
-use crate::decisions::routes::{plan_node, write_node, write_site, NodePlan};
+use crate::decisions::routes::{plan_node, refuse_raised, write_node, write_site, NodePlan};
 use crate::decisions::{DecisionCtx, DecisionStoreError, Moves};
 use crate::edits::routes::{draft_for, rows_of};
 use crate::edits::{EditCtx, EditDraft, DEFAULT_EDITOR};
@@ -133,6 +133,7 @@ impl Work<'_> {
             Scope::Site => {
                 let key = decision.key.trim().to_string();
                 self.may_have_a_check(&review, &key)?;
+                refuse_raised(self.state, self.id, &self.latest.id, &decision)?;
                 (vec![key], None, None)
             }
             Scope::Node(node) => {
@@ -188,9 +189,24 @@ impl Work<'_> {
             })
             .collect();
         self.write(checks, drafts, |state| match &plan {
-            None => write_site(state, self.id, &self.latest.id, &decision),
+            None => self.write_row(state, decision),
             Some(plan) => self.write_group(plan),
         })
+    }
+
+    /// Write the decision on the row of a check. How severe the row was shown is compared before the
+    /// check writes its own severity ([`refuse_raised`]): here that one would look like a change
+    /// the reviewer has not seen.
+    fn write_row(
+        &self,
+        state: &AppState,
+        decision: NewDecisionReq,
+    ) -> Result<camerata_api_types::decisions::DecisionRecorded, Response> {
+        let decision = NewDecisionReq {
+            seen_severity: None,
+            ..decision
+        };
+        write_site(state, self.id, &self.latest.id, &decision)
     }
 
     fn write_group(
@@ -660,6 +676,7 @@ impl Work<'_> {
             ruling_scope: Some(RulingScope::ThisRule),
             replaces: None,
             seen_members: None,
+            seen_severity: None,
             seen_decision: None,
         };
         let group = match (&first.group, checks) {
@@ -885,6 +902,7 @@ impl Work<'_> {
             ruling_scope: None,
             replaces: None,
             seen_members: None,
+            seen_severity: None,
             seen_decision: None,
         }
     }
@@ -957,9 +975,8 @@ impl Work<'_> {
             taken_back_at: None,
             question: old.question.clone(),
         };
-        let done = self.write(vec![check], drafts, |state| {
-            write_site(state, self.id, &self.latest.id, &decision)
-        })?;
+        refuse_raised(self.state, self.id, &self.latest.id, &decision)?;
+        let done = self.write(vec![check], drafts, |state| self.write_row(state, decision))?;
         if let Some(answer) = answered {
             // The answer's own parts are the ones just written.
             let brought = AnswerGiven {

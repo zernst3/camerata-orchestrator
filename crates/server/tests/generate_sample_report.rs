@@ -303,6 +303,7 @@ fn record_sample_decisions(store: &DecisionStore, findings: &[Finding], left_out
             continue;
         }
         let request = NewDecisionReq {
+            seen_severity: None,
             scope: Scope::Site,
             key: report_export::finding_key(&fn_by_rule(findings, rule)),
             state,

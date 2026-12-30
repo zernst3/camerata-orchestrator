@@ -27,7 +27,9 @@ use camerata_api_types::edits::{
     AddFindingReq, ClientAckReq, EditField, FindingAdded, NewEditReq, KNOWN_CATEGORIES,
 };
 use camerata_api_types::review::{DisagreementField, EscalationState, ReviewLevel};
-use camerata_api_types::review_view::{AppliedBound, DecisionView, EditView, SiteRow, TreeLevel};
+use camerata_api_types::review_view::{
+    AppliedBound, DecisionView, EditView, SiteRow, StoppedDecisionView, TreeLevel,
+};
 
 use crate::depends_on_check::answer::{answer_write, AnswerAction, AnswerForm, AnswerWrite};
 use crate::depends_on_check::{check_write, with_note, CheckAction, CheckDraft, CheckWrite};
@@ -1158,9 +1160,22 @@ pub fn decision_line(row: &SiteRow, ctx: &DetailContext) -> DecisionLine {
             actions: Vec::new(),
         };
     }
+    if let Some(stopped) = &row.stopped_decision {
+        return DecisionLine {
+            text: stopped_decision_text(stopped),
+            tone: LineTone::Warning,
+            inherited: false,
+            actions: Vec::new(),
+        };
+    }
     if let Some(stale) = &row.stale_decision {
         return DecisionLine {
-            text: format!("{}{}", stale_decision_text(stale), calls_since_text(row)),
+            text: format!(
+                "{}{}{}",
+                stale_decision_text(stale),
+                moved_since_text(row),
+                calls_since_text(row)
+            ),
             tone: LineTone::Warning,
             inherited: false,
             // Reapply posts the old ruling again; on a thrown-out row the server takes only a
@@ -1212,8 +1227,24 @@ fn verb_for(state: &DecisionState) -> &'static str {
     }
 }
 
+/// `Unresolved · needs a decision again: its severity went up after the group was decided. It was
+/// Confirmed on 11-04, "policy exists upstream".`
+pub fn stopped_decision_text(stopped: &StoppedDecisionView) -> String {
+    format!(
+        "Unresolved \u{b7} {}: {}. It was {}.",
+        crate::tree::DECIDE_AGAIN,
+        stopped.why.phrase(),
+        was_text(&stopped.decision)
+    )
+}
+
 /// `Unresolved · stale: was Confirmed on 11-04, "policy exists upstream"`.
 pub fn stale_decision_text(stale: &DecisionView) -> String {
+    format!("Unresolved \u{b7} stale: was {}", was_text(stale))
+}
+
+/// `Confirmed on 11-04, "policy exists upstream"`.
+fn was_text(stale: &DecisionView) -> String {
     let date = short_date(&stale.decided_at);
     let on = if date.is_empty() {
         String::new()
@@ -1226,10 +1257,19 @@ pub fn stale_decision_text(stale: &DecisionView) -> String {
     } else {
         format!(", \u{201c}{reason}\u{201d}")
     };
-    format!(
-        "Unresolved \u{b7} stale: was {}{on}{because}",
-        decision_label(&stale.state)
-    )
+    format!("{}{on}{because}", decision_label(&stale.state))
+}
+
+/// Why the group's decision does not count for a row whose code is not as it was. Empty for a row
+/// that stands for all calls of a kind, which says what changed itself, and for a decision made on
+/// the row.
+fn moved_since_text(row: &SiteRow) -> &'static str {
+    let calls = row.moved_from.as_ref().is_some_and(|m| m.calls.is_some());
+    let of_a_group = |d: &DecisionView| d.inherited_from.is_some();
+    match row.stale_decision.as_ref().is_some_and(of_a_group) && !calls {
+        true => " \u{b7} its code moved or changed after the group was decided",
+        false => "",
+    }
 }
 
 /// The most calls that the decision line names.

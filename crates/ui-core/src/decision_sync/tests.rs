@@ -240,6 +240,7 @@ fn an_unknown_state_keeps_the_drafts_queue_untouched() {
                 at: "2026-11-02T10:00:00Z".into(),
                 seen: Some(String::new()),
                 replaces: None,
+                seen_severity: None,
             },
         )]),
         ..DraftQueue::default()

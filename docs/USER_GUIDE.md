@@ -1885,9 +1885,10 @@ export.
 seen. If a row was decided, or its decision was taken back, in another window after you looked, that
 stands and yours is not recorded. This goes for a row, a group, a Fix, a merge, an Undo, **Move to
 Unresolved**, **Apply to them too** and a choice in Rule options. The message names the rows and says
-what they are now, and the table shows them. If you do not agree, decide again. **Apply to them too**
-is also refused when a row became high or critical after you looked: the message names the row and how
-severe it was.
+what they are now, and the table shows them. If you do not agree, decide again. A decision on a row, a
+group or a Fix, a merge and **Apply to them too** are also refused when a row became high or critical
+after you looked: the message names the row and how severe it was, and the table shows it as it is now.
+The same goes for a decision that waited for the server, also when you changed it while it waited.
 
 **An export says how far it is.** While it runs, the panel says under the button what it is doing,
 for example "Checking the package, 6 of 14". You can leave the screen: the export goes on, and you are
@@ -2120,6 +2121,7 @@ of whatever the cursor is on (a group or a place).
 | `outlier` (with its reason) | The group reviewer or the engine says it does not share its group's cause, or that its text or evidence is in doubt. An outlier of the engine shows no reason here. The reason words are: severity raise held, different object, different construct, only site in file, outlier in group, precondition added, unverified name, fix not grounded, contradiction, evidence unverified, in test code, could be intentional, wording flag. |
 | `new since MM-DD` | A member the group decision did not cover. It stays Unresolved. |
 | `stale: was X` or `stale edit` | An earlier decision or edit no longer applies, because the code under it changed. It is shown beside the row and nothing was applied. **Reapply** or **Discard** it, or decide the row afresh: a fresh decision replaces the stale one and says so (see "A fresh decision on a row with a stale decision" below). |
+| `needs a decision again` (under **Unresolved** in the Decision column) | The row had a decision that does not count for it any more. The pane beside the table says why and what it was. See "A decision of a group that does not count any more" below. |
 | `moved, was line N` | The code moved; the row has a new key. |
 | `Possible duplicate` | Another cause has a row at the same place. See "Possible duplicate" below. |
 | `Possible false positive` | The engine has reasons to doubt the row. See "Possible false positive" below. |
@@ -2522,6 +2524,28 @@ Review** opens the group), and a rule split between options with no ruling (**Op
 review tree has that rule). Press **Held work by Fix** again to fold it. If the tree cannot be read, the
 panel says so instead of showing an old one. When the inspection did not run to completion, the panel
 says a client package cannot be built and lists each reason in its own words.
+
+**A decision of a group that does not count any more.** You decide a group on the rows as they are then.
+When one of them changes afterwards, the decision stops counting for that row, and only for that row:
+
+- its severity went up to critical or high after the group was decided: another rule or another kind on
+  the row, a ruling on a standard, a minimum of its rule, or an inspection that rates it higher;
+- the check before a client export did not find its code;
+- it is critical, high or unsure now, and a decision on a whole rule, an area or a place never covers
+  such a row;
+- its code moved or changed, so that a later inspection has another row there.
+
+The row is **Unresolved** again everywhere: in the table with "needs a decision again", in the counts,
+in the Queue and for the export, which lists it as, for example, "high, decide it again: its severity
+went up after the group was decided". The pane says the same and what the decision was, with its reason.
+Make the same decision on the group again and it covers the row. The form says so ("1 row is decided
+again: the earlier decision of its group does not count any more.") and names a critical, high or unsure
+row first. A row whose code the export did not find is decided on the row itself. The Queue shows one row for each
+place in the code, so such a row can stand there under another row of its place; the table and the export
+list name it. In the Engine Check, "should have been escalated" and "should not have been escalated"
+confirm such a row: they keep a decision only when it still counts. The earlier decision
+stays in the record, the new one names it, and **Undo** brings it back as it was. A decision you made
+on the row itself always stands until you change it.
 
 **A client export checks the evidence again.** Before it writes a client file, the export checks every
 row against each repository's code at the inspected commit. A row whose cited file is not there, or
@@ -6964,7 +6988,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Your last decisions are not stored yet: the Camerata server does not answer..." | A decision was made after the server stopped answering. Camerata holds it and sends it again every few seconds, also while you are on another screen. The row says "not stored yet" until then. | Keep the app open until the line leaves. |
 | "It is not known whether the decision was stored..." | The server did not answer a decision on a group. | Wait until the table is read again, look at the group and press **Commit** again if it is not decided. |
 | "The stored decisions could not be read just now..." | You pressed an export and the server did not answer when Camerata read your decisions. Nothing was exported. | Export again in a moment. |
-| "How severe a row is changed since you opened it: ..." | You pressed **Apply to them too** on a row that became high or critical after you looked. Nothing was changed. | Look at the row and decide it by itself. |
+| "How severe a row is changed since you opened it: ..." | You decided a row, or a group with a row, that became high or critical after you looked. Nothing was changed. | Look at the row as it is now and decide again. |
 | "A decision is still being saved. Nothing was exported..." | You pressed an export while a decision of yours was on its way to the server. | Look in the Queue that the decision is there, then export again. |
 | "not stored" on a row, with "The server refused it" beside the table | The server took no decision on this row, for the reason it gives. It is in no export. | Solve the reason, then decide the row again. |
 | "Your decision Ignored on 12 rows was not stored: ... Take it back here to decide the rows again." | The server took no decision on this group, for the reason it gives, for example because the group is not in the latest inspection. An export waits for it. | Press the button on the line, then decide the rows again. |

@@ -804,6 +804,7 @@ fn a_carrier_row_shows_the_also_match_chip_a_carried_row_points_at_its_carrier_a
             needs_own_decision: false,
             decided_alone: false,
             severity_set_on: None,
+            stopped_decision: None,
         }];
         std::sync::Arc::make_mut(&mut rows[1]).markers = vec![Marker::Carried];
         std::sync::Arc::make_mut(&mut rows[1]).carried_by = Some(CarriedByView {
@@ -1172,6 +1173,7 @@ mod held_head_commit {
             needs_own_decision: false,
             decided_alone: false,
             severity_set_on: None,
+            stopped_decision: None,
         }];
         let plan = place_plan_ruling(&head, &state, &BTreeSet::new(), false);
         assert_eq!(plan.head_by_name.is_some(), held, "{plan:?}");

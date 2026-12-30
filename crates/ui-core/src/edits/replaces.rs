@@ -14,11 +14,16 @@ use crate::tree::{decision_label, short_date, thousands};
 
 /// Whether a refused decision means the row the reviewer decided on is out of date: the server
 /// refused it because the stale decision it named is no longer the one waiting, or because another
-/// decision is in force by now (another tab or person decided or discarded it). The lane then reads its rows again, so the next press sends
-/// what the row is now instead of being refused the same way.
+/// decision is in force by now (another tab or person decided or discarded it), or because the row is
+/// more severe than it was shown. The lane then reads its rows again, so the next press sends what
+/// the row is now instead of being refused the same way.
 pub fn read_again_after(refusal: &str) -> bool {
-    use camerata_api_types::decisions::{is_decision_changed, REPLACES_CHANGED_MESSAGE};
-    refusal == REPLACES_CHANGED_MESSAGE || is_decision_changed(refusal)
+    use camerata_api_types::decisions::{
+        is_decision_changed, is_members_changed, REPLACES_CHANGED_MESSAGE,
+    };
+    refusal == REPLACES_CHANGED_MESSAGE
+        || is_decision_changed(refusal)
+        || is_members_changed(refusal)
 }
 
 /// The stale decision waiting on `row`, by id: the one a decision made on it now replaces. A row
@@ -52,10 +57,11 @@ pub fn replaces_sentence(state: &DecisionState, decided_at: &str) -> String {
 /// words, rather than left out.
 pub fn recorded_note(before: Option<&SiteRow>, recorded: &Decision) -> Option<String> {
     let replaced = recorded.replaces.as_deref()?;
-    match before
-        .and_then(|r| r.stale_decision.as_ref())
-        .filter(|s| s.id == replaced)
-    {
+    let shown = before.and_then(|r| {
+        let stopped = r.stopped_decision.as_ref().map(|s| &s.decision);
+        r.stale_decision.as_ref().or(stopped)
+    });
+    match shown.filter(|s| s.id == replaced) {
         Some(stale) => Some(replaces_sentence(&stale.state, &stale.decided_at)),
         None => Some("It replaces an earlier decision.".to_string()),
     }
@@ -112,7 +118,10 @@ mod tests {
     use crate::triage::TriageState;
 
     #[test]
-    fn only_the_stale_decision_changed_refusal_reads_the_lane_again() {
+    fn only_a_refusal_of_what_the_screen_showed_reads_the_lane_again() {
+        assert!(read_again_after(
+            "How severe a row is changed since you opened it: src/a.rs:4 is critical now and was low."
+        ));
         assert!(read_again_after(
             camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE
         ));

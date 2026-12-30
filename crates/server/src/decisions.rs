@@ -376,6 +376,8 @@ impl DecisionStore {
             if let Some(moves) = moves {
                 moves.check_row(&pd.decisions, key, replaces.as_deref())?;
             }
+            let stopped = || moves?.still_stopped(&pd.decisions).remove(key);
+            let replaces = replaces.clone().or_else(stopped);
             // A decision never takes the place of one its sender has not seen (#1713). Saying
             // nothing about it is saying that none was seen.
             let seen = req.seen_decision.as_deref().unwrap_or_default();
@@ -521,6 +523,7 @@ impl DecisionStore {
             }
             moves.check_linked(&pd.decisions)?;
             let stale = moves.waiting(&pd.decisions);
+            let stopped = moves.still_stopped(&pd.decisions);
             seen::check_members(&pd.decisions, &covered, &stale, req)?;
             let id = next_top_level_id(&pd.decisions);
             let reason = req.reason.trim().to_string();
@@ -562,7 +565,7 @@ impl DecisionStore {
             let links: BTreeMap<&str, String> = covered
                 .iter()
                 .filter_map(|k| {
-                    let earlier = stale.get(k)?;
+                    let earlier = stale.get(k).or_else(|| stopped.get(k))?;
                     live.contains(earlier.as_str())
                         .then(|| (k.as_str(), earlier.clone()))
                 })
@@ -771,6 +774,38 @@ impl DecisionStore {
         guard
             .get(project_id)
             .is_some_and(|pd| was_taken_back(&pd.decisions, req))
+    }
+
+    /// Whether the store knows the decision `req` on the row `key` already: it is the one in force
+    /// there, or it was taken back.
+    pub(crate) fn has_seen_request(
+        &self,
+        project_id: &str,
+        key: &str,
+        req: &NewDecisionReq,
+    ) -> bool {
+        let guard = self.lock();
+        guard.get(project_id).is_some_and(|pd| {
+            latest_on_row(&pd.decisions, key).is_some_and(|d| is_this_decision(d, req))
+                || was_taken_back(&pd.decisions, req)
+        })
+    }
+
+    /// The row `key` as it is now, when the decision on it is not the one that the sender of `req`
+    /// saw there.
+    pub(crate) fn unseen_row(
+        &self,
+        project_id: &str,
+        key: &str,
+        req: &NewDecisionReq,
+    ) -> Option<RowNow> {
+        let guard = self.lock();
+        let pd = guard.get(project_id)?;
+        unseen_on(
+            &pd.decisions,
+            key,
+            req.seen_decision.as_deref().unwrap_or_default(),
+        )
     }
 
     /// The rows an apply of the group decision `node` to its kept rows would still change, with

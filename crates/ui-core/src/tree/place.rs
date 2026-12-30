@@ -56,7 +56,7 @@ pub fn carried_pointer(row: &SiteRow) -> Option<String> {
 /// The sentence under a carried row's Decision cell when it holds no decision of its own yet.
 pub fn carried_decision_note(row: &SiteRow) -> Option<String> {
     let by = row.carried_by.as_ref()?;
-    if row.decision.is_some() {
+    if row.decision.is_some() || row.stopped_decision.is_some() {
         return None;
     }
     Some(if by.decided {
@@ -94,10 +94,11 @@ pub fn carried_line(rule: &CarriedRuleView) -> CarriedLine {
             Some(rank) => format!("escalation candidate: {} #{rank}", r.phrase()),
             None => format!("escalation candidate: {}", r.phrase()),
         }),
-        decision: rule.decision.as_ref().map_or_else(
-            || "Unresolved".to_string(),
-            |d| super::decision_label(&d.state).to_string(),
-        ),
+        decision: match (&rule.decision, &rule.stopped_decision) {
+            (Some(d), _) => super::decision_label(&d.state).to_string(),
+            (None, Some(_)) => format!("Unresolved, {}", super::DECIDE_AGAIN),
+            (None, None) => "Unresolved".to_string(),
+        },
         inherited: rule
             .decision
             .as_ref()
@@ -156,6 +157,7 @@ pub fn place_plan(
         decided_alone: Vec::new(),
         excluded_decided_alone: Vec::new(),
         severity_set_here: BTreeMap::new(),
+        asked_again: Vec::new(),
         by_name: None,
         hidden_by_view: 0,
         head_by_name: None,
@@ -164,10 +166,14 @@ pub fn place_plan(
         on_another_list: Vec::new(),
         seen: if carrier.place_members.is_empty() {
             std::iter::once(super::batch::seen_member(carrier))
-                .chain(carrier.carries.iter().map(|c| SeenMember {
-                    decision: c.decision.as_ref().map_or(String::new(), |d| d.id.clone()),
-                    severity: c.severity.clone(),
-                    ..SeenMember::undecided(&c.site_key, c.held.is_some())
+                .chain(carrier.carries.iter().map(|c| {
+                    SeenMember {
+                        decision: c
+                            .decision_in_force()
+                            .map_or(String::new(), |d| d.id.clone()),
+                        severity: c.severity.clone(),
+                        ..SeenMember::undecided(&c.site_key, c.held.is_some())
+                    }
                 }))
                 .collect()
         } else {
@@ -697,6 +703,7 @@ mod tests {
             needs_own_decision: false,
             decided_alone: false,
             severity_set_on: None,
+            stopped_decision: None,
         }
     }
 
@@ -1028,6 +1035,21 @@ mod tests {
         assert_eq!(line.hold.as_deref(), Some("evidence unverified"));
         assert!(line.escalation.unwrap().ends_with("#7"));
         assert_eq!((line.decision.as_str(), line.inherited), ("Ignored", true));
+        // The same decision when it does not count any more: open again, and still named.
+        let decision = rule.decision.take().unwrap();
+        let why = camerata_api_types::decisions::WhyStopped::SeverityWentUp;
+        rule.stopped_decision =
+            Some(camerata_api_types::review_view::StoppedDecisionView { decision, why });
+        let line = carried_line(&rule);
+        assert_eq!(line.decision, "Unresolved, needs a decision again");
+        assert!(!line.inherited);
+        let mut head = carrier();
+        head.carries = vec![rule.clone()];
+        head.place_members.clear();
+        let plan = place_plan(&head, &DecisionState::Confirmed, &BTreeSet::new());
+        let seen = plan.seen.iter().find(|m| m.key == rule.site_key).unwrap();
+        let was = rule.decision_in_force().unwrap();
+        assert_eq!(seen.decision, was.id, "the request names what stands there");
     }
 
     #[test]

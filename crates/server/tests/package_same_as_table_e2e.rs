@@ -5,6 +5,7 @@
 #[path = "common/triaged.rs"]
 mod triaged;
 
+use camerata_api_types::decisions::WhyStopped;
 use camerata_api_types::review_view::AppliedBound;
 use camerata_server::onboard::{CoverageNote, ScanReport};
 use camerata_server::scan_ledger::{
@@ -178,17 +179,39 @@ async fn edit_row(t: &Triaged, path: &str, field: &str, new: &str) -> String {
     made["edit"]["id"].as_str().unwrap().to_string()
 }
 
+/// How many rows are open: in the whole table, and in the group of the row at `path`.
+async fn open_rows(t: &Triaged, path: &str) -> [u64; 2] {
+    let group = group_of(t, path).await;
+    let tree = t.get("/review/tree").await;
+    let nodes = tree["nodes"].as_array().unwrap();
+    let node = nodes.iter().find(|n| n["id"] == group.as_str()).unwrap();
+    let shell = t.get("/review").await;
+    [&shell["counts"]["unresolved"], &node["counts"]["open"]].map(|n| n.as_u64().unwrap())
+}
+
 /// The row at `path` is high and waits for a decision, the export says why, and a decision made
 /// now counts.
 async fn is_asked_about_again(t: &Triaged, path: &str, severity: &str) {
     let shown = t.row_at(path).await;
     assert_eq!(shown.severity, severity);
-    let held: Vec<_> = t.gate().await.held.into_iter().map(|h| h.key).collect();
+    let gate = t.gate().await;
+    let held: Vec<_> = gate.held.iter().map(|h| h.key.as_str()).collect();
     assert_eq!(
         held,
-        [shown.site_key.as_str()],
+        [&shown.site_key],
         "its group did not see it {severity}"
     );
+    // The table, the counts and the gate say the same: open again, and why.
+    let why = WhyStopped::SeverityWentUp;
+    assert!(shown.decision.is_none(), "{shown:?}");
+    let stopped = shown.stopped_decision.as_ref().expect("what it was");
+    assert_eq!(stopped.why, why);
+    assert_eq!(gate.held[0].stopped, Some(why));
+    assert_eq!(
+        gate.held[0].detail,
+        format!("{severity}, decide it again: {}", why.phrase())
+    );
+    assert_eq!(open_rows(t, path).await, [1, 1], "the strip and the group");
     let refused = t.package().await.unwrap_err();
     assert!(
         refused.contains("Its severity was raised after it was decided with its group"),
@@ -200,6 +223,15 @@ async fn is_asked_about_again(t: &Triaged, path: &str, severity: &str) {
         t.gate().await.held.is_empty(),
         "seen as {severity} and decided"
     );
+    assert_eq!(open_rows(t, path).await, [0, 0]);
+    let again = t.row_at(path).await;
+    assert!(again.stopped_decision.is_none());
+    let replaces = again.decision.unwrap().replaces.expect("named, not silent");
+    assert_eq!(replaces.id, stopped.decision.id);
+    let records = t.get("/decisions").await["decisions"].clone();
+    let earlier = records.as_array().unwrap().iter();
+    let mut earlier = earlier.filter(|d| d["id"] == replaces.id.as_str());
+    assert!(earlier.next().unwrap()["revoked_at"].is_null(), "it stays");
     assert_eq!(
         json_row(&t.package().await.unwrap(), path)["severity"],
         severity

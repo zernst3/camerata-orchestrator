@@ -215,6 +215,10 @@ pub struct Stamp {
     /// and the store refuses the change when another one waits there by then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    /// How severe the screen showed the row, when it said so: the store refuses the change when the
+    /// row is critical or high by then and was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_severity: Option<String>,
 }
 
 impl Stamp {
@@ -224,6 +228,7 @@ impl Stamp {
             run_id: String::new(),
             at: String::new(),
             seen: None,
+            seen_severity: None,
             replaces: None,
         }
     }
@@ -444,6 +449,15 @@ impl DecisionBridge {
             .collect();
     }
 
+    /// The rows whose group decision does not count any more are open: nothing on them is stored as
+    /// far as this queue is concerned. So the same decision made on such a row is sent, and nothing
+    /// is sent or taken back on its own. The record is still the live one a new decision names.
+    pub fn open_the_stopped(&mut self, standings: &[SiteStanding]) {
+        for s in standings.iter().filter(|s| s.stopped.is_some()) {
+            self.synced.remove(&s.key);
+        }
+    }
+
     pub fn run_id(&self) -> &str {
         &self.run_id
     }
@@ -481,6 +495,7 @@ impl DecisionBridge {
                         at: now.to_string(),
                         seen,
                         replaces,
+                        seen_severity: None,
                     },
                 )
             });
@@ -542,6 +557,7 @@ impl DecisionBridge {
                 key: key.clone(),
                 disposition: d.clone(),
                 request: Box::new(NewDecisionReq {
+                    seen_severity: stamp.and_then(|s| s.seen_severity.clone()),
                     seen_decision: stamp.and_then(|s| s.seen.clone()),
                     seen_members: None,
                     replaces: stamp.and_then(|s| s.replaces.clone()),
@@ -660,6 +676,7 @@ impl DecisionBridge {
             at: req.decided_at.clone(),
             seen: req.seen_decision.clone().or(last_live),
             replaces: req.replaces.clone(),
+            seen_severity: req.seen_severity.clone(),
         };
         self.stamps
             .insert(req.key.clone(), (disposition.clone(), stamp));
@@ -814,11 +831,25 @@ impl DecisionBridge {
         }
     }
 
-    /// What the change that waits on the row says about the stale decision there: the table that
-    /// made it showed it.
-    pub(crate) fn note_replaces(&mut self, key: &str, replaces: Option<&str>) {
+    /// What the change that waits on the row says about what its reviewer saw there: the stale
+    /// decision and how severe the row was. The table that made `req` showed both.
+    pub(crate) fn note_shown(&mut self, req: &NewDecisionReq) {
+        if let Some((_, stamp)) = self.stamps.get_mut(&req.key) {
+            stamp.replaces = req.replaces.clone();
+            stamp.seen_severity = req.seen_severity.clone();
+        }
+    }
+
+    /// How severe the row was shown when the change that waits on it was made.
+    pub(crate) fn shown_severity(&self, key: &str) -> Option<String> {
+        self.stamps.get(key)?.1.seen_severity.clone()
+    }
+
+    /// The change that waits on the row is an earlier one again, made when the row was shown with
+    /// this severity.
+    pub(crate) fn note_severity(&mut self, key: &str, severity: Option<String>) {
         if let Some((_, stamp)) = self.stamps.get_mut(key) {
-            stamp.replaces = replaces.map(str::to_string);
+            stamp.seen_severity = severity;
         }
     }
 

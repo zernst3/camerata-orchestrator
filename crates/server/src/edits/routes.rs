@@ -592,7 +592,11 @@ pub(crate) async fn discard_group_severity(
     match super::group_severity::take_back(&state, &id, &group, &now()) {
         Ok(done) => Json(done).into_response(),
         Err(why) => {
-            let (status, code, words) = why.parts();
+            let (status, code, mut words) = why.parts();
+            if code == "already_discarded" {
+                // A second press, or another window was first: nothing went wrong.
+                words = "This severity was taken back already.".to_string();
+            }
             refusal(status, code, words)
         }
     }
@@ -854,6 +858,7 @@ pub(crate) async fn post_merge(
     // A merge is a decision on the row that is merged away, so it is written as every other one
     // is: over what its sender saw there, naming the stale decision it replaces (#798, #1713).
     let decision = NewDecisionReq {
+        seen_severity: None,
         seen_decision: req.seen_decision.clone(),
         seen_members: None,
         replaces: req.replaces.clone(),

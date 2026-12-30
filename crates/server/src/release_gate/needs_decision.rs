@@ -41,6 +41,7 @@ use super::evidence::ReviewerDecisions;
 use super::Problem;
 use crate::onboard::Finding;
 use crate::report_export::ReviewedReport;
+use camerata_api_types::decisions::WhyStopped;
 use camerata_api_types::package_paths::INSPECTION_JSON;
 
 /// Why a row needs a decision of its own.
@@ -137,6 +138,40 @@ pub(crate) fn group_decision_came_before_the_raise(f: &Finding, reviewed: &Revie
     reviewed.record_in_force(&f.site_key).is_some_and(|r| {
         r.inherited_from.is_some() && crate::severity_bounds::settle::raised_after(f, &r.decided_at)
     })
+}
+
+/// The rows whose group decision does not count any more, and why. This is the one place that says
+/// so: the gate's own questions, asked of the rows that have such a record. A row can be held for
+/// another reason as well (an Engine Check No, junk text); that alone does not stop its decision.
+///
+/// A decision on the row itself is none of these: it stands until the reviewer changes it. Nor is
+/// one whose code changed so that a new inspection has another row: that decision waits beside
+/// the new row ([`crate::decisions::apply_to`]).
+pub(crate) fn stopped_group_decisions(
+    findings: &[Finding],
+    reviewed: &ReviewedReport,
+    shown_major: &std::collections::HashMap<&str, Why>,
+) -> std::collections::BTreeMap<String, WhyStopped> {
+    let of_a_group = |f: &&Finding| {
+        let record = reviewed.record_in_force(&f.site_key);
+        record.is_some_and(|r| r.inherited_from.is_some())
+    };
+    let gone = super::evidence::undecided_unverified(findings, reviewed)
+        .filter(of_a_group)
+        .map(|f| (f.site_key.clone(), WhyStopped::CodeNotFound));
+    let raised = undecided_as_shown(findings, reviewed, shown_major)
+        .map(|(f, _)| f)
+        .filter(of_a_group)
+        .map(|f| {
+            let why = if group_decision_came_before_the_raise(f, reviewed) {
+                WhyStopped::SeverityWentUp
+            } else {
+                WhyStopped::NeedsItsOwn
+            };
+            (f.site_key.clone(), why)
+        });
+    // A row with both is said to have gone up: that is what the next decision is about.
+    gone.chain(raised).collect()
 }
 
 /// Whether the row's effective record is one the reviewer made on the row itself (not a group's

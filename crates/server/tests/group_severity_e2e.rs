@@ -667,4 +667,77 @@ async fn a_severity_counts_for_its_group_only_in_the_inspection_it_was_set_in() 
     assert!(t.row_at("src/a.rs").await.decision.is_none());
     assert!(is_confirmed(&t.row_at("src/c.rs").await));
     assert_eq!(undo_severity(&t, &done).await.0, StatusCode::OK);
+    // A second press says what is so, with no number of ours.
+    let (status, said) = undo_severity(&t, &done).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(said["message"], "This severity was taken back already.");
+}
+
+/// A row shown as medium becomes critical in another window, and then it is decided from the screen
+/// that still shows medium. Nothing is written and the answer says what the row is now. Seen as it
+/// is, it is decided. A decision that was stored before the change and is sent again, because its
+/// answer was lost, is answered with its record.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_is_not_decided_on_a_screen_that_showed_it_less_severe() {
+    let t = triaged(vec![
+        row(PLAIN_RULE, "src/a.rs", 4, "medium"),
+        row(PLAIN_RULE, "src/b.rs", 4, "medium"),
+    ]);
+    let rule_out = |key: &str, severity: &str| {
+        json!({ "scope": "site", "key": key, "state": "false_positive", "reason": "test code",
+                "seen_severity": severity, "decided_at": "2026-12-29T10:00:00Z" })
+    };
+    let [a, b] = [t.row_at("src/a.rs").await, t.row_at("src/b.rs").await];
+    let stored = t.post("/decisions", rule_out(&b.site_key, "medium")).await;
+    for row in [&a, &b] {
+        let worse = json!({ "key": row.site_key, "field": "severity", "new": "critical",
+                            "reason": "Anyone can call it.", "by": "reviewer" });
+        t.post("/edits", worse).await;
+    }
+
+    let before = t.get("/decisions").await;
+    let old = Some(rule_out(&a.site_key, "medium"));
+    let (status, said) = t.bytes("POST", "/decisions", old).await;
+    let said: Value = serde_json::from_slice(&said).unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert_eq!(said["code"], "members_changed");
+    let words = said["message"].as_str().unwrap();
+    assert!(
+        words.contains("src/a.rs:4 is critical now and was medium"),
+        "{words}"
+    );
+    assert_eq!(t.get("/decisions").await, before, "nothing was written");
+    assert!(t.row_at("src/a.rs").await.decision.is_none());
+
+    t.post("/decisions", rule_out(&a.site_key, "critical"))
+        .await;
+    assert!(t.row_at("src/a.rs").await.decision.is_some());
+    let again = t.post("/decisions", rule_out(&b.site_key, "medium")).await;
+    assert_eq!(again["decision"]["id"], stored["decision"]["id"]);
+}
+
+/// The row was decided by someone else and became critical, and then a decision arrives from a
+/// screen that saw neither. The answer says that the row is decided, so the late one gives way.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_that_was_decided_and_raised_elsewhere_is_answered_as_decided() {
+    let t = triaged(vec![row(PLAIN_RULE, "src/a.rs", 4, "medium")]);
+    let key = t.row_at("src/a.rs").await.site_key;
+    let worse = json!({ "key": key, "field": "severity", "new": "critical",
+                        "reason": "Anyone can call it.", "by": "reviewer" });
+    t.post("/edits", worse).await;
+    let theirs = json!({ "scope": "site", "key": key, "state": "confirmed",
+                         "seen_severity": "critical", "decided_at": "2026-12-29T10:05:00Z" });
+    t.post("/decisions", theirs).await;
+
+    let before = t.get("/decisions").await;
+    let late = json!({ "scope": "site", "key": key, "state": "false_positive",
+                       "reason": "test code", "seen_severity": "medium",
+                       "seen_decision": "", "decided_at": "2026-12-29T10:00:00Z" });
+    let (status, said) = t.bytes("POST", "/decisions", Some(late)).await;
+    let said: Value = serde_json::from_slice(&said).unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert_eq!(said["code"], "decision_changed", "{said}");
+    assert_eq!(t.get("/decisions").await, before, "nothing was written");
 }

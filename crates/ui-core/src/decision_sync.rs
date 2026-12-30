@@ -152,7 +152,11 @@ pub async fn load_decisions<T: DecisionTransport>(t: &T, queue: &DraftQueue) -> 
             Err(_) => return unreachable_store(queue),
         }
     }
-    let stored = dispositions_from_decisions(&got.decisions);
+    let mut stored = dispositions_from_decisions(&got.decisions);
+    // A group decision that does not count for its row any more: the row is open here too.
+    for s in got.standings.iter().filter(|s| s.stopped.is_some()) {
+        stored.remove(&s.key);
+    }
     // Right after a migration the draft's entries were the old ones, now in the store; otherwise
     // they are changes waiting to be stored.
     let waiting = if migrated_now {
@@ -171,6 +175,7 @@ pub async fn load_decisions<T: DecisionTransport>(t: &T, queue: &DraftQueue) -> 
     }
     bridge.set_run_id(&got.latest_run_id);
     bridge.set_stale(&got.standings);
+    bridge.open_the_stopped(&got.standings);
     Loaded {
         shown: overlay_pending(stored, &settled.queue.pending),
         bridge,

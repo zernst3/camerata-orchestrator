@@ -66,6 +66,7 @@ fn held_row(key: String, i: usize) -> HeldRow {
         reason: HoldReason::EvidenceUnverified,
         detail: String::new(),
         node_id: String::new(),
+        stopped: None,
     }
 }
 

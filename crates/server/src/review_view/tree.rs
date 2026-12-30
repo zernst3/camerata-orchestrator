@@ -171,6 +171,10 @@ impl<'a> ReviewComposer<'a> {
             if let Some(d) = &standing.stale {
                 add("stale", &d.decision_id);
             }
+            if let Some(d) = &standing.stopped {
+                add("stopped", &d.decision.decision_id);
+                add("stopped", d.why.phrase());
+            }
         }
         if let Some(reason) = self.hold_of(key) {
             add("held", &format!("{reason:?}"));

@@ -254,6 +254,7 @@ pub(crate) fn write_site(
     req: &NewDecisionReq,
 ) -> Result<DecisionRecorded, Response> {
     let key = req.key.trim();
+    refuse_raised(state, id, latest, req)?;
     let when = now();
     let run = req.run_id.trim();
     let to = (!run.is_empty() && run != latest)
@@ -279,6 +280,29 @@ pub(crate) fn write_site(
             kept: Vec::new(),
         })
         .map_err(|e| refusal_of(state, id, &e))
+}
+
+/// Refuse the decision `req` on one row that is critical or high by now and was shown less severe.
+#[allow(clippy::result_large_err)]
+pub(crate) fn refuse_raised(
+    state: &AppState,
+    id: &str,
+    latest: &str,
+    req: &NewDecisionReq,
+) -> Result<(), Response> {
+    let key = req.key.trim();
+    // Sent again after its first answer was lost, or taken back since: the store says so itself.
+    if state.decisions.has_seen_request(id, key, req) {
+        return Ok(());
+    }
+    let Some(refused) = row_raised_since_shown(state, id, latest, key, req) else {
+        return Ok(());
+    };
+    // Decided by someone else as well: that is said, and the decision gives way to it.
+    Err(match state.decisions.unseen_row(id, key, req) {
+        Some(now) => refusal_of(state, id, &DecisionStoreError::DecisionChanged(vec![now])),
+        None => refused,
+    })
 }
 
 /// `write` with the rows linked as they are when it is made: linked again when a decision landed
@@ -1169,6 +1193,19 @@ fn raised_since_shown(
         })
         .collect();
     (!raised.is_empty()).then(|| severity_changed(&raised))
+}
+
+/// The same for a decision on the one row `key`, which says how severe its screen showed the row.
+fn row_raised_since_shown(
+    state: &AppState,
+    id: &str,
+    latest: &str,
+    key: &str,
+    req: &NewDecisionReq,
+) -> Option<Response> {
+    let was = req.seen_severity.as_deref().map(str::trim)?;
+    let review = crate::kept_review::review(state, id, latest)?;
+    raised_since_shown(review.reviewed(), &BTreeMap::from([(key, was)]), |_| true)
 }
 
 fn severity_now(f: &crate::onboard::Finding, was: &str) -> String {

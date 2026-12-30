@@ -113,8 +113,9 @@ struct Looked {
 pub struct DecisionQueue {
     bridge: RefCell<DecisionBridge>,
     wanted: RefCell<Shown>,
-    /// What each row of the table that waits showed before its last decision, for one Undo.
-    before: RefCell<Shown>,
+    /// What each row of the table that waits showed before its last decision, for one Undo, and
+    /// how severe the row was shown when that was decided, when it waited too.
+    before: RefCell<HashMap<String, (Disposition, Option<String>)>>,
     turn: Mutex<()>,
     /// A read has ended, so the queue holds what waits, also when the store did not answer.
     read_tried: Cell<bool>,
@@ -702,6 +703,7 @@ impl DecisionQueue {
         }
         let mut wanted = self.wanted.borrow_mut();
         let was = wanted.get(&req.key).cloned().unwrap_or_default();
+        let was = (was, bridge.shown_severity(&req.key));
         self.before.borrow_mut().insert(req.key.clone(), was);
         if sent {
             bridge.decision_unanswered(req, &disposition);
@@ -710,15 +712,16 @@ impl DecisionQueue {
         }
         wanted.insert(req.key.clone(), disposition);
         bridge.observe(&wanted, &req.run_id, &req.decided_at);
-        bridge.note_replaces(&req.key, req.replaces.as_deref());
+        bridge.note_shown(req);
         self.over_with(req);
         true
     }
 
     /// Undo on the decision that waits on the row `key`: the row shows what it showed before.
     pub fn undo_waiting(&self, key: &str, now: &str) {
-        let was = self.before.borrow_mut().remove(key).unwrap_or_default();
+        let (was, severity) = self.before.borrow_mut().remove(key).unwrap_or_default();
         self.change(key, was, now);
+        self.bridge.borrow_mut().note_severity(key, severity);
     }
 
     /// Back to Unresolved for the row `key`, whose decision waits.
