@@ -147,7 +147,34 @@ pub(super) fn refuses(program: &PythonProgram<'_>, class: At) -> bool {
         "'plain'",
     ];
     let changes = changes.iter().chain(&["pre=True", "Validator(", "Json"]);
-    is_model && !changes.into_iter().any(|word| written.contains(word))
+    is_model
+        && !changes.into_iter().any(|word| written.contains(word))
+        && !names_a_validator(program, class, MAX_TYPES)
+}
+
+/// Names of types followed out of a class: `Text = Annotated[str, BeforeValidator(to_text)]`.
+const MAX_TYPES: usize = 3;
+
+/// Whether the code at `at` uses something that changes a value before it is checked, under
+/// whatever name it is imported or kept.
+fn names_a_validator(program: &PythonProgram<'_>, at: At, left: usize) -> bool {
+    let (Some(tree), Some(left)) = (program.tree(at.file), left.checked_sub(1)) else {
+        return false;
+    };
+    let mut names = tree
+        .subtree(at.node)
+        .filter(|node| matches!(tree.kind(*node), "identifier" | "attribute"));
+    names.any(|node| match program.value(At { node, ..at }) {
+        Value::Outside(name) => {
+            let last = name.rsplit('.').next().unwrap_or_default();
+            name.starts_with("pydantic") && (last.ends_with("Validator") || last == "Json")
+        }
+        // The class of another field checks that one itself.
+        Value::Code(code) if matches!(program.kind(code), "subscript" | "call") => {
+            code.node != node && names_a_validator(program, code, left)
+        }
+        _ => false,
+    })
 }
 
 /// The fields of a class, and whether nothing in it changes the keys it is given.

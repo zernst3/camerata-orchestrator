@@ -10,7 +10,7 @@ use super::form::{
     Answer, Change, Described, Dispatch, Need, NotRead, Run, RunBy, ToolEnds, Unsure,
 };
 use super::reasons::{
-    ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_HAVE_MORE, MAY_HOLD_CODE,
+    ANSWERS_ALL, DAMAGED, DAMAGED_DESCRIPTION, HANDED_ON, MAY_BE_ONE, MAY_HAVE_MORE, MAY_HOLD_CODE,
     NAME_LOOKED_UP, NOTHING_SEEN, NO_ANSWER, RENAMED, REQUIRED_SET, SET_AT_TIMES, TOOLS_NOT_SHOWN,
     TWO_DESCRIPTIONS,
 };
@@ -625,7 +625,9 @@ impl<'a> Comparison<'a> {
         let mut hidden: Vec<String> = Vec::new();
         let mut told = BTreeSet::new();
         let mut taken = BTreeSet::new();
-        let swapped = swapped(&same_name, runs);
+        let swap = swapped(&same_name, runs);
+        let swapped = swap.filter(|(_, is_sure)| *is_sure).map(|(name, _)| name);
+        let may_be_one = swap.filter(|(_, is_sure)| !is_sure).map(|(name, _)| name);
         let before = self.found.not_compared.len();
         for run in runs {
             for (field, read) in &run.reads {
@@ -645,7 +647,18 @@ impl<'a> Comparison<'a> {
                 let has_default = matches!(read.need, Need::Copes | Need::Compared);
                 // With a default the wish of the model is lost all the same when it stands under
                 // another spelling.
-                if (has_default && !is_spelling && swapped.is_none()) || is_old {
+                let is_plain = has_default && !is_spelling && swapped.is_none();
+                if let Some(unread) = may_be_one.filter(|_| is_plain && !is_old) {
+                    is_silent = false;
+                    let stuck = Unsure {
+                        place: read.place.clone(),
+                        reason: MAY_BE_ONE.to_string(),
+                    };
+                    let reason = format!("no code reads `{unread}`, and the code reads `{field}` in {place}, which the description does not have: they may be one field under two names");
+                    self.open(tool, reason, stuck);
+                    continue;
+                }
+                if is_plain || is_old {
                     self.found.notes.push(NotCompared {
                         tool: tool.name.clone(),
                         place: read.place.clone(),
@@ -843,9 +856,10 @@ fn unread_instead<'a>(tool: &'a Described, runs: &[&Run], field: &str) -> Option
 }
 
 /// The described field that no code reads, when it is the only one and the code reads exactly one
-/// field that no description has. One that lets the model think aloud is never read. Two that the
-/// model and the code can each do without, with no word in common, may well be two fields.
-fn swapped<'a>(same_name: &[&'a Described], runs: &[&'a Run]) -> Option<&'a str> {
+/// field that no description has. One that lets the model think aloud is never read. The second part
+/// is false for two that the model and the code can each do without and that have no word in common:
+/// they may well be two fields.
+fn swapped<'a>(same_name: &[&'a Described], runs: &[&'a Run]) -> Option<(&'a str, bool)> {
     let described: BTreeSet<&str> = same_name
         .iter()
         .flat_map(|d| d.fields.needed.keys().map(String::as_str))
@@ -863,9 +877,11 @@ fn swapped<'a>(same_name: &[&'a Described], runs: &[&'a Run]) -> Option<&'a str>
     let mut said = same_name.iter();
     let must_be_given = said.any(|d| d.fields.needed.get(*only) == Some(&true));
     let mut reads = runs.iter().filter_map(|run| run.reads.get(*other));
-    let is_needed = reads.any(|read| !matches!(read.need, Need::Copes | Need::Compared));
+    let is_needed =
+        reads.any(|read| read.is_parameter || !matches!(read.need, Need::Copes | Need::Compared));
     let is_akin = words(only).iter().any(|word| words(other).contains(word));
-    ((must_be_given || is_needed || is_akin) && !is_thought && !is_added).then_some(only)
+    let is_sure = must_be_given || is_needed || is_akin;
+    (!is_thought && !is_added).then_some((*only, is_sure))
 }
 
 /// Words of a field the model fills to think, or to tell people what it does.

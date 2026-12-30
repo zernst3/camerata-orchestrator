@@ -4,25 +4,21 @@ use super::fits::dressed;
 use super::missing::leaves;
 use super::needs::has_default;
 use super::roles::parameter_name;
-use crate::client_server::syntax::module::{Binding, Module};
+use crate::client_server::syntax::module::{is_function, Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Program};
-use crate::tool_ends::form::ValueKind;
+use crate::tool_ends::form::{Insists, ValueKind};
 use crate::tool_ends::words::says_refused;
 
 /// Functions the value is followed into: `text(args.body, "body")`.
 const MAX_FUNCTIONS: usize = 2;
 
-/// What the code insists on.
-pub(super) struct Insists {
-    /// The only kind it goes on with. `None`: any.
-    pub(super) kind: Option<ValueKind>,
-    /// What decides whether it is asked: the `if`, or the call of the function that asks.
-    pub(super) place: At,
-}
+/// What the code insists on, and what decides whether it is asked: the `if`, or the call of the
+/// function that asks.
+type Found = (Insists, At);
 
 /// What the code insists on for the value that stands at `at`.
-pub(super) fn insists(program: &Program<'_>, at: At) -> Option<Insists> {
+pub(super) fn insists(program: &Program<'_>, at: At) -> Option<Found> {
     if is_filled(program, at) {
         return None;
     }
@@ -59,48 +55,85 @@ fn is_filled(program: &Program<'_>, at: At) -> bool {
     }
 }
 
-fn look(program: &Program<'_>, at: At, left: usize) -> Option<Insists> {
+/// What the code insists on where `"tag" in args` or `args.hasOwnProperty("tag")` stands at `at`.
+pub(super) fn insists_on_key(program: &Program<'_>, at: At) -> Option<Found> {
+    let insists = Insists {
+        kind: None,
+        missing: true,
+        no: false,
+    };
+    climb(program, at, insists, false, "")
+}
+
+fn look(program: &Program<'_>, at: At, left: usize) -> Option<Found> {
     let module = program.module(at.file)?;
     let tree = &module.tree;
     let here = |node| At { node, ..at };
-    let mut node = dressed(module, at.node);
-    let mut kind = None;
-    // Whether the condition so far holds when the value is missing.
-    let mut truth = false;
+    let node = dressed(module, at.node);
+    let value = tree.text(at.node);
+    let of_kind = |kind| Insists {
+        kind: Some(kind),
+        missing: true,
+        no: false,
+    };
     let up = tree.parent(node);
     if tree.is(up, "arguments") {
         let call = here(tree.parent(up));
         let callee = tree.child(call.node, "function").map(|c| tree.text(c));
-        if callee == Some("Array.isArray") {
-            kind = Some(ValueKind::List);
-            node = call.node;
-        } else {
-            let index = tree.children(up).position(|a| a == node)?;
-            let left = left.checked_sub(1)?;
-            let kind = by_parameter(program, program.callee(call)?, index, left)?;
-            return Some(Insists { kind, place: call });
-        }
-    } else if tree.is(up, "unary_expression") && tree.text(up).starts_with("typeof") {
+        let kind = match callee {
+            Some("Array.isArray") => ValueKind::List,
+            // `isFinite("5")` turns a text into a number first, these do not.
+            Some("Number.isFinite" | "Number.isInteger" | "Number.isSafeInteger") => {
+                ValueKind::Number
+            }
+            _ => {
+                let index = tree.children(up).position(|a| a == node)?;
+                let left = left.checked_sub(1)?;
+                let insists = by_parameter(program, program.callee(call)?, index, left)?;
+                return Some((insists, call));
+            }
+        };
+        return climb(program, call, of_kind(kind), false, value);
+    }
+    if tree.is(up, "unary_expression") && tree.text(up).starts_with("typeof") {
         let asks = tree.parent(up);
         let other = tree
             .child(asks, "right")
             .filter(|_| tree.child(asks, "left") == Some(up));
-        kind = Some(
-            match other.map(|o| tree.text(o).trim_matches(['"', '\'']))? {
-                "string" => ValueKind::Text,
-                "number" => ValueKind::Number,
-                "boolean" => ValueKind::YesOrNo,
-                "object" => ValueKind::Object(None),
-                _ => return None,
-            },
-        );
-        truth = match tree.text(tree.child(asks, "operator")?) {
+        let kind = match other.map(|o| tree.text(o).trim_matches(['"', '\'']))? {
+            "string" => ValueKind::Text,
+            "number" => ValueKind::Number,
+            "boolean" => ValueKind::YesOrNo,
+            "object" => ValueKind::Object(None),
+            _ => return None,
+        };
+        let truth = match tree.text(tree.child(asks, "operator")?) {
             "!==" | "!=" => true,
             "===" | "==" => false,
             _ => return None,
         };
-        node = asks;
+        return climb(program, here(asks), of_kind(kind), truth, value);
     }
+    let insists = Insists {
+        kind: None,
+        missing: true,
+        no: true,
+    };
+    climb(program, here(node), insists, false, value)
+}
+
+/// The statement that gives up by the condition at `at`. `truth`: whether that holds for a value
+/// that `insists` does not allow. `value`: how the value is written.
+fn climb(
+    program: &Program<'_>,
+    at: At,
+    mut insists: Insists,
+    mut truth: bool,
+    value: &str,
+) -> Option<Found> {
+    let module = program.module(at.file)?;
+    let tree = &module.tree;
+    let mut node = at.node;
     loop {
         let up = tree.parent(node);
         let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
@@ -110,18 +143,33 @@ fn look(program: &Program<'_>, at: At, left: usize) -> Option<Insists> {
             "binary_expression" => match operator {
                 "||" if truth => {}
                 "&&" if !truth => {}
-                "===" | "==" if is_nothing(module, up) => truth = true,
-                "!==" | "!=" if is_nothing(module, up) => truth = false,
+                // `x !== undefined && typeof x !== "string"`: one of another kind, but not none.
+                "&&" | "||" if insists.kind.is_some() => {
+                    let field = if tree.field(node) == "left" {
+                        "right"
+                    } else {
+                        "left"
+                    };
+                    if !says_there(module, tree.child(up, field)?, value, truth) {
+                        return None;
+                    }
+                    insists.missing = false;
+                }
+                "===" | "==" if insists.kind.is_none() && is_nothing(module, up) => {
+                    truth = true;
+                    insists.no = false;
+                }
+                "!==" | "!=" if insists.kind.is_none() && is_nothing(module, up) => {
+                    truth = false;
+                    insists.no = false;
+                }
                 _ => return None,
             },
             "if_statement" if tree.field(node) == "condition" => {
                 let field = if truth { "consequence" } else { "alternative" };
                 let then = tree.child(up, field)?;
-                let gives_up = refuses(module, then);
-                return gives_up.then_some(Insists {
-                    kind,
-                    place: here(up),
-                });
+                let gives_up = refuses(module, then) && !is_mended_later(module, up);
+                return gives_up.then_some((insists, At { node: up, ..at }));
             }
             _ => return None,
         }
@@ -129,11 +177,72 @@ fn look(program: &Program<'_>, at: At, left: usize) -> Option<Insists> {
     }
 }
 
-/// Whether one side of a comparison is `undefined`, `null` or an empty text.
+/// Whether the condition at `node` says no more than that there is a value: `x`,
+/// `x !== undefined`, `"tag" in args`. For `is_there` false, that there is none.
+fn says_there(module: &Module<'_>, node: NodeId, value: &str, is_there: bool) -> bool {
+    let tree = &module.tree;
+    let node = module.bare(node);
+    if tree.text(node) == value {
+        return is_there;
+    }
+    let operator = tree.child(node, "operator").map_or("", |o| tree.text(o));
+    let part = |field| tree.child(node, field).map(|part| module.bare(part));
+    match (operator, part("left"), part("right")) {
+        ("!", ..) => {
+            let of = part("argument");
+            of.is_some_and(|of| says_there(module, of, value, !is_there))
+        }
+        ("&&", Some(left), Some(right)) if is_there => [left, right]
+            .into_iter()
+            .all(|part| says_there(module, part, value, true)),
+        ("||", Some(left), Some(right)) if !is_there => [left, right]
+            .into_iter()
+            .all(|part| says_there(module, part, value, false)),
+        ("in", Some(key), Some(_)) => {
+            let key = tree.text(key).trim_matches(['"', '\'']);
+            let last = value.rsplit(['.', '[']).next().unwrap_or_default();
+            is_there && last.trim_matches(['"', '\'', ']']) == key
+        }
+        ("!==" | "!=" | "===" | "==", Some(left), Some(right)) => {
+            let is_of_it = match tree.text(right) {
+                "undefined" | "null" => tree.text(left) == value,
+                "\"undefined\"" | "'undefined'" => {
+                    tree.text(left).strip_prefix("typeof ") == Some(value)
+                }
+                _ => false,
+            };
+            is_of_it && operator.starts_with('!') == is_there
+        }
+        _ => false,
+    }
+}
+
+/// Whether an error thrown in the statement at `node` is caught in the same function, and the code
+/// goes on after that.
+fn is_mended_later(module: &Module<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    let mut node = node;
+    loop {
+        let up = tree.parent(node);
+        if up == node || is_function(tree.kind(up)) {
+            return false;
+        }
+        if tree.is(up, "try_statement") && tree.field(node) == "body" {
+            let handler = tree.child(up, "handler");
+            let then = handler.and_then(|handler| tree.child(handler, "body"));
+            if let Some(then) = then {
+                return !leaves(module, then);
+            }
+        }
+        node = up;
+    }
+}
+
+/// Whether one side of a comparison is `undefined` or `null`. No value is no empty text.
 fn is_nothing(module: &Module<'_>, comparison: NodeId) -> bool {
     let tree = &module.tree;
     let right = tree.child(comparison, "right").map_or("", |r| tree.text(r));
-    matches!(right, "undefined" | "null" | "\"\"" | "''")
+    matches!(right, "undefined" | "null")
 }
 
 /// Whether a branch throws, or answers that the call was refused.
@@ -155,12 +264,7 @@ pub(super) fn refuses(module: &Module<'_>, then: NodeId) -> bool {
 }
 
 /// What the function insists on for its parameter `index`, on every way through it.
-fn by_parameter(
-    program: &Program<'_>,
-    function: At,
-    index: usize,
-    left: usize,
-) -> Option<Option<ValueKind>> {
+fn by_parameter(program: &Program<'_>, function: At, index: usize, left: usize) -> Option<Insists> {
     let module = program.module(function.file)?;
     let tree = &module.tree;
     let (written, name) = parameter_name(module, function.node, index)?;
@@ -170,7 +274,7 @@ fn by_parameter(
     let mut places = module.places_of((function.node, tree.text(name))).iter();
     let body = tree.child(function.node, "body")?;
     places.find_map(|node| {
-        let found = look(
+        let (insists, place) = look(
             program,
             At {
                 node: *node,
@@ -178,7 +282,7 @@ fn by_parameter(
             },
             left,
         )?;
-        is_of_its_own(module, found.place.node, body).then_some(found.kind)
+        is_of_its_own(module, place.node, body).then_some(insists)
     })
 }
 

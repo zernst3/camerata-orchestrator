@@ -347,11 +347,15 @@ impl<'p, 's> Roles<'p, 's> {
         }
         // `const call = { name: block.name, input: block.input }`.
         match self.program.value(at) {
-            Value::Code(value) if value != at => self.of(value),
+            Value::Code(value) if value != at => {
+                let role = self.of(value)?;
+                Some(self.set_since(at.file, key, role))
+            }
             // `options.body` of a function that is called with `{ body: args }`.
             Value::Param(file, param) if file == at.file && !param.path.is_empty() => {
                 let node = param.function;
                 let given = self.given_by_callers(At { file, node }, &param);
+                let given = given.map(|role| self.set_since(at.file, key, role));
                 given.or_else(|| self.carried(module, at, object, key))
             }
             _ => self.carried(module, at, object, key),

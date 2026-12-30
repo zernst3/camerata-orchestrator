@@ -1,7 +1,7 @@
 //! What the code does with one field at one place, for the comparison with what the description
 //! says about its value: a method it calls, a text it waits for.
 
-use super::insists::{insists, refuses};
+use super::insists::{insists, insists_on_key, refuses};
 use super::objects::constant;
 use super::roles::{Role, Roles};
 use crate::client_server::syntax::module::{Binding, Module};
@@ -29,12 +29,28 @@ impl<'s> Fits<'_, '_, 's> {
             place: place.clone(),
             how,
         });
-        let insists = insists(self.program, at).map(|found| FieldUse {
-            always: self.always(module, found.place, key, owner),
+        let insists = insists(self.program, at).map(|(insists, by)| FieldUse {
+            always: self.always(module, by, key, owner),
             place: place.clone(),
-            how: How::Insists(found.kind),
+            how: How::Insists(insists),
         });
         uses.chain(insists).collect()
+    }
+
+    /// What it does where it asks for the key alone, at `at`: `if (!("tag" in args)) throw ..`.
+    pub(super) fn asks_key(
+        &self,
+        module: &Module<'s>,
+        at: At,
+        key: &str,
+        owner: At,
+    ) -> Option<FieldUse> {
+        let (insists, by) = insists_on_key(self.program, at)?;
+        Some(FieldUse {
+            always: self.always(module, by, key, owner),
+            place: Place::of(self.program, at),
+            how: How::Insists(insists),
+        })
     }
 
     fn how(&self, module: &Module<'s>, at: At) -> Vec<How> {

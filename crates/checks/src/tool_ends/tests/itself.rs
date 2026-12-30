@@ -164,9 +164,29 @@ fn two_unlike_optional_fields_are_no_pair() {
             &format!("read(args[\"path\"], args.get(\"{read}\", \"png\"))"),
         );
         let found = compared(&[("a.py", &source.replace("FIELD", "query"))]);
-        (found.differences.len(), found.notes.len())
+        (found.differences.len(), found.not_compared.len())
     };
     assert_eq!(of("aspect", "format"), (0, 1));
     assert_eq!(of("format", "format"), (0, 0));
     assert_eq!(of("image_format", "format"), (1, 0));
+}
+
+/// A function that takes single fields fails when the model gives it another name.
+#[test]
+fn a_parameter_under_another_name_is_a_fault() {
+    let source = PY_MADE
+        .replace("def find_it(args):", "def find_it(limit=5, **rest):")
+        .replace("find(args[\"FIELD\"])", "find(limit)");
+    let source = source.replace(
+        "(json.loads(call.function.arguments))",
+        "(**json.loads(call.function.arguments))",
+    );
+    let source = source
+        .replace("def read_file(args):", "def read_file(path):")
+        .replace("args[\"path\"]", "path");
+    let source = source
+        .replace(", \"required\": [\"query\"]", "")
+        .replace(", **rest", "");
+    let found = compared(&[("a.py", &source)]);
+    assert_eq!((found.agree, found.differences.len()), (1, 1), "{found:#?}");
 }

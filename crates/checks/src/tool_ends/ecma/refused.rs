@@ -54,7 +54,7 @@ impl<'s> Refused<'_, '_, '_, 's> {
                 "try_statement" if tree.field(node) == "body" => {
                     if let Some(handler) = tree.child(up, "handler") {
                         let then = tree.child(handler, "body");
-                        return self.way_goes_on(module, here(up), then);
+                        return self.way_goes_on(module, here(up), then, left);
                     }
                 }
                 // `run(args).catch(() => other(args))`.
@@ -95,7 +95,9 @@ impl<'s> Refused<'_, '_, '_, 's> {
                 | "await_expression"
                 | "as_expression"
                 | "non_null_expression" => node = up,
-                "member_expression" => return self.way_after(module, here(up)) != Some(false),
+                "member_expression" => {
+                    return self.way_after(module, here(up), left) != Some(false)
+                }
                 "variable_declarator" => {
                     let Some(name) = tree.child(up, "name") else {
                         return true;
@@ -103,7 +105,7 @@ impl<'s> Refused<'_, '_, '_, 's> {
                     let asked = self.questions(module, name);
                     let mut ways = asked
                         .into_iter()
-                        .map(|node| self.way_after(module, here(node)));
+                        .map(|node| self.way_after(module, here(node), left));
                     // One place where it ends is enough.
                     return !ways.any(|way| way == Some(false));
                 }
@@ -127,6 +129,24 @@ impl<'s> Refused<'_, '_, '_, 's> {
             return true;
         };
         ask(self, module, call, left)
+    }
+
+    /// Whether the code after a call that is a line of its own uses the arguments.
+    fn goes_on_after(&self, call: At, left: usize) -> bool {
+        let Some(module) = self.flow.program.module(call.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let mut line = tree.parent(call.node);
+        if tree.is(line, "await_expression") {
+            line = tree.parent(line);
+        }
+        let is_line = tree.is(line, "expression_statement");
+        let left = left
+            .checked_sub(1)
+            .filter(|_| is_line && self.is_for_it(call));
+        let line = At { node: line, ..call };
+        left.is_some_and(|left| self.way_goes_on(module, line, None, left))
     }
 
     fn is_for_it(&self, at: At) -> bool {
@@ -159,7 +179,7 @@ impl<'s> Refused<'_, '_, '_, 's> {
 
     /// Whether the code goes on where the answer at `at` says that the check refused. `None`:
     /// nothing is decided there.
-    fn way_after(&self, module: &Module<'s>, at: At) -> Option<bool> {
+    fn way_after(&self, module: &Module<'s>, at: At, left: usize) -> Option<bool> {
         let tree = &module.tree;
         let here = |node| At { node, ..at };
         // What the condition is when the check refused.
@@ -197,7 +217,7 @@ impl<'s> Refused<'_, '_, '_, 's> {
                     if is_answer {
                         return then.map(|then| self.uses_arguments(module, here(then)));
                     }
-                    return Some(self.way_goes_on(module, here(up), then));
+                    return Some(self.way_goes_on(module, here(up), then, left));
                 }
                 _ => return None,
             }
@@ -228,8 +248,8 @@ impl<'s> Refused<'_, '_, '_, 's> {
     }
 
     /// Whether the way at `then`, taken by the statement at `at`, or what comes after that uses the
-    /// arguments.
-    fn way_goes_on(&self, module: &Module<'s>, at: At, then: Option<NodeId>) -> bool {
+    /// arguments. A function that only looks, and gives nothing back, leaves that to its callers.
+    fn way_goes_on(&self, module: &Module<'s>, at: At, then: Option<NodeId>, left: usize) -> bool {
         let tree = &module.tree;
         let here = |node| At { node, ..at };
         let then = then.map(|then| match tree.is(then, "else_clause") {
@@ -239,14 +259,26 @@ impl<'s> Refused<'_, '_, '_, 's> {
         if then.is_some_and(|then| self.uses_arguments(module, here(then))) {
             return true;
         }
-        if then.is_some_and(|then| leaves(module, then)) {
+        let gives_nothing = then.is_some_and(|then| {
+            let last = tree.children(then).last().unwrap_or(then);
+            tree.is(last, "return_statement") && tree.children(last).next().is_none()
+        });
+        if !gives_nothing && then.is_some_and(|then| leaves(module, then)) {
             return false;
         }
         let mut node = at.node;
         loop {
             let up = tree.parent(node);
-            if up == node || is_function(tree.kind(up)) {
+            if up == node {
                 return false;
+            }
+            if is_function(tree.kind(up)) {
+                let mut callers = self.flow.roles.callers_of(here(up)).iter();
+                return callers.any(|call| self.goes_on_after(*call, left));
+            }
+            if gives_nothing {
+                node = up;
+                continue;
             }
             if matches!(tree.kind(up), "statement_block" | "program" | "switch_case") {
                 let mut after = tree.children(up).skip_while(|n| *n != node).skip(1);

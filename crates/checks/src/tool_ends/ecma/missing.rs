@@ -83,7 +83,9 @@ impl Asks<'_, '_, '_, '_> {
         };
         let child = |field| tree.child(at.node, field).map(|node| At { node, ..at });
         let operator = || child("operator").map_or("", |o| tree.text(o.node));
-        if let Some(key) = asked_for(self.flow, self.module, at) {
+        let asked = asked_for(self.flow, self.module, at);
+        let asked = asked.and_then(|(_, keys)| <[String; 1]>::try_from(keys).ok());
+        if let Some([key]) = asked {
             return if truth { Vec::new() } else { vec![key] };
         }
         match tree.kind(at.node) {

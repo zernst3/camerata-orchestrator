@@ -83,7 +83,9 @@ impl Asks<'_, '_, '_, '_> {
         let at = bare(self.flow.program, at);
         let here = |node| At { node, ..at };
         let child = |field| tree.child(at.node, field).map(here);
-        if let Some(key) = asked_for(self.flow, tree, at) {
+        let asked = asked_for(self.flow, tree, at);
+        let asked = asked.and_then(|(_, keys)| <[String; 1]>::try_from(keys).ok());
+        if let Some([key]) = asked {
             let is_there = operator(tree, at.node) == "in";
             return if truth == is_there {
                 Vec::new()

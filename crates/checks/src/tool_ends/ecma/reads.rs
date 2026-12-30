@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use super::fits::Fits;
 use super::flow::Flow;
-use super::keys::{named_elsewhere, Named};
+use super::insists::insists_on_key;
+use super::keys::{named_elsewhere, of_a_loop, Named};
 use super::missing::instead_of;
 use super::needs::need;
 use super::objects::{constant, members, object};
@@ -20,7 +21,7 @@ use crate::client_server::syntax::{At, FileId, Program};
 use crate::client_server::Place;
 use crate::tool_ends::added::By;
 use crate::tool_ends::entered::{Entered, Only};
-use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, Need, Read, Run, Unsure, With};
+use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{AT_TIMES, CHECKED, DAMAGED, GOES_ON, TOO_DEEP};
 use crate::tool_ends::spoken::Spoken;
@@ -334,8 +335,17 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 add(&mut found.shared, key, read);
             }
         };
-        if let Some(key) = asked_for(self.flow, module, at) {
-            read(&key, Need::Copes, at);
+        if let Some((_, keys)) = asked_for(self.flow, module, at) {
+            // `if (!("key" in args)) throw ..` cannot do without it.
+            let need = match insists_on_key(program, at) {
+                Some(_) => Need::Needed,
+                None => Need::Copes,
+            };
+            // Asked for in a loop, what comes of it is said by the code that reads it.
+            let is_told = keys.len() == 1 || need == Need::Needed;
+            for key in keys.into_iter().filter(|_| is_told) {
+                read(&key, need, at);
+            }
         }
         let Some(role) = self.flow.roles.of(at) else {
             return;
@@ -435,20 +445,60 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let is_own = found.start.runs.contains(&owner)
             || found.start.picked_in.contains(&owner)
             || is_alone();
-        let Some(Role::Field(key, By::Model)) = self.flow.roles.of(at).filter(|_| is_own) else {
+        if !is_own {
             return;
-        };
+        }
         let fits = Fits {
             program: self.program(),
             roles: self.flow.roles,
         };
-        let mut uses = fits.uses(module, at, key, owner);
-        if !self.is_always_run(owner, key, found, MAX_FUNCTIONS) {
-            uses.iter_mut().for_each(|one| one.always = false);
+        let mut all: Vec<(String, Vec<FieldUse>)> = Vec::new();
+        match self.flow.roles.of(at) {
+            Some(Role::Field(key, By::Model)) => {
+                all.push((key.to_string(), fits.uses(module, at, key, owner)));
+            }
+            Some(_) => {}
+            None => {
+                if let Some((role, keys)) = asked_for(self.flow, module, at) {
+                    let asked = keys.into_iter().filter(|key| is_of_the_model(&role, key));
+                    all.extend(asked.map(|key| {
+                        let uses = fits.asks_key(module, at, &key, owner);
+                        (key, uses.into_iter().collect())
+                    }));
+                }
+                // `if (!args[key]) throw ..` in a loop over the names.
+                for (role, key) in self.of_each_name(module, at) {
+                    if is_of_the_model(&role, &key) {
+                        let mut uses = fits.uses(module, at, &key, owner);
+                        uses.retain(|one| matches!(one.how, How::Insists(_)));
+                        all.push((key, uses));
+                    }
+                }
+            }
         }
-        if !uses.is_empty() {
-            found.uses.entry(key.to_string()).or_default().extend(uses);
+        for (key, mut uses) in all {
+            if uses.is_empty() {
+                continue;
+            }
+            if !self.is_always_run(owner, &key, found, MAX_FUNCTIONS) {
+                uses.iter_mut().for_each(|one| one.always = false);
+            }
+            found.uses.entry(key).or_default().extend(uses);
         }
+    }
+
+    /// The fields that `args[key]` at `at` reads in a loop over their names.
+    fn of_each_name(&self, module: &Module<'s>, at: At) -> Vec<(Role<'s>, String)> {
+        let tree = &module.tree;
+        let here = |node| At { node, ..at };
+        let found = || {
+            let index = module.bare(tree.child(at.node, "index")?);
+            let role = self.flow.roles.of(here(tree.child(at.node, "object")?))?;
+            let is_name = tree.is(index, "identifier");
+            let keys = is_name.then(|| of_a_loop(self.program(), module, here(index)))??;
+            Some(keys.into_iter().map(|key| (role.clone(), key)).collect())
+        };
+        found().unwrap_or_default()
     }
 
     /// Whether the code of the tool runs `function` whatever the other fields hold.
@@ -514,30 +564,54 @@ impl<'s> Runner<'_, '_, '_, 's> {
     }
 }
 
-/// The key asked for in `args.hasOwnProperty("key")`, `Object.hasOwn(args, "key")` and
-/// `"key" in args`.
-pub(super) fn asked_for(flow: &Flow<'_, '_, '_>, module: &Module<'_>, at: At) -> Option<String> {
+/// Whether the field `key` of the arguments is what the model gave.
+fn is_of_the_model(role: &Role<'_>, key: &str) -> bool {
+    match role {
+        Role::Args(added) => added.by(key) == Some(By::Model),
+        role => role.is_sifted(),
+    }
+}
+
+/// The keys asked for in `args.hasOwnProperty("key")`, `Object.hasOwn(args, "key")` and
+/// `"key" in args`. A loop over some names asks for each.
+pub(super) fn asked_for<'s>(
+    flow: &Flow<'_, '_, 's>,
+    module: &Module<'s>,
+    at: At,
+) -> Option<(Role<'s>, Vec<String>)> {
     let tree = &module.tree;
     let here = |node| At { node, ..at };
-    let (on, key) = if tree.is(at.node, "binary_expression") {
-        let operator = tree.text(tree.child(at.node, "operator")?);
-        let sides = (tree.child(at.node, "right")?, tree.child(at.node, "left")?);
-        (operator == "in").then_some(sides)?
-    } else {
-        let callee = module.bare(tree.child(at.node, "function")?);
-        let arguments = module.arguments(at.node);
-        match (tree.text(callee), arguments.as_slice()) {
-            ("Object.hasOwn", [on, key]) => (*on, *key),
-            (text, [key]) if text.ends_with(".hasOwnProperty") => {
-                (tree.child(callee, "object")?, *key)
-            }
-            _ => return None,
+    let (on, key) = match tree.kind(at.node) {
+        "binary_expression" => {
+            let operator = tree.text(tree.child(at.node, "operator")?);
+            let sides = (tree.child(at.node, "right")?, tree.child(at.node, "left")?);
+            (operator == "in").then_some(sides)?
         }
+        // `args[key]` in a loop asks nothing by itself.
+        "call_expression" => {
+            let callee = module.bare(tree.child(at.node, "function")?);
+            let arguments = module.arguments(at.node);
+            match (tree.text(callee), arguments.as_slice()) {
+                ("Object.hasOwn", [on, key]) => (*on, *key),
+                (text, [key]) if text.ends_with(".hasOwnProperty") => {
+                    (tree.child(callee, "object")?, *key)
+                }
+                _ => return None,
+            }
+        }
+        _ => return None,
     };
     let role = flow.roles.of(here(on))?;
-    (matches!(role, Role::Args(_)) || role.is_sifted())
-        .then(|| constant(flow.program, here(key)))
-        .flatten()
+    if !matches!(role, Role::Args(_)) && !role.is_sifted() {
+        return None;
+    }
+    let one = constant(flow.program, here(key)).map(|key| vec![key]);
+    let keys = one.or_else(|| {
+        let key = module.bare(key);
+        let is_name = tree.is(key, "identifier");
+        is_name.then(|| of_a_loop(flow.program, module, here(key)))?
+    });
+    Some((role, keys?))
 }
 
 /// The calls that run the code tools hold under `key`: `tool.handler(block.input, context)`. Each

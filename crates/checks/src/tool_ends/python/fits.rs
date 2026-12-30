@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use super::about::texts;
 use super::dicts::bare;
 use super::flow::operator;
-use super::insists::{insists, refuses};
+use super::insists::{insists, insists_on_key, refuses};
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
@@ -52,12 +52,22 @@ impl<'s> Fits<'_, '_, 's> {
             place: place.clone(),
             how,
         });
-        let insists = insists(self.program, at).map(|found| FieldUse {
-            always: self.always(tree, found.place, key),
+        let insists = insists(self.program, at).map(|(insists, by)| FieldUse {
+            always: self.always(tree, by, key),
             place: place.clone(),
-            how: How::Insists(found.kind),
+            how: How::Insists(insists),
         });
         uses.chain(insists).collect()
+    }
+
+    /// What it does where it asks for the key alone, at `at`: `if "tag" not in args: raise ..`.
+    pub(super) fn asks_key(&self, tree: &Syntax<'s>, at: At, key: &str) -> Option<FieldUse> {
+        let (insists, by) = insists_on_key(self.program, at)?;
+        Some(FieldUse {
+            always: self.always(tree, by, key),
+            place: self.program.place(at),
+            how: How::Insists(insists),
+        })
     }
 
     /// `args["id"]` itself, which fails without the field.

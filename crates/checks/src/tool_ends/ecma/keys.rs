@@ -76,24 +76,41 @@ pub(super) fn named_elsewhere<'s>(
                 given.collect::<Option<_>>()?
             }
         }
-        // `for (const key of ["page", "size"])`.
         Binding::Other => {
-            let mut around = index;
-            while !tree.is(around, "for_in_statement") || !is_loop_of(module, around, name.1) {
-                let up = tree.parent(around);
-                if up == around {
-                    return None;
-                }
-                around = up;
-            }
-            let is_of = tree.child(around, "operator").map(|o| tree.text(o)) == Some("of");
-            let list = tree.child(around, "right").filter(|_| is_of)?;
-            let keys = texts(program, here(list))?.into_iter();
+            let keys = of_a_loop(program, module, here(index))?.into_iter();
             keys.map(|key| named(key, at)).collect()
         }
         _ => return None,
     };
     (!all.is_empty()).then_some(all)
+}
+
+/// The texts that a loop gives the name at `at` one by one: `for (const key of ["page", "size"])`,
+/// `["page", "size"].forEach((key) => ..)`.
+pub(super) fn of_a_loop(program: &Program<'_>, module: &Module<'_>, at: At) -> Option<Vec<String>> {
+    let tree = &module.tree;
+    let here = |node| At { node, ..at };
+    let name = module.key_of(tree.text(at.node), at.node)?;
+    match module.binding_at(name)? {
+        Binding::Param(param) if param.path.is_empty() => {
+            return of_a_callback(program, module, here(param.function), param.index);
+        }
+        Binding::Other => {}
+        _ => return None,
+    }
+    let mut around = at.node;
+    while !tree.is(around, "for_in_statement") || !is_loop_of(module, around, name.1) {
+        let up = tree.parent(around);
+        if up == around {
+            return None;
+        }
+        around = up;
+    }
+    let is_of = tree.child(around, "operator").map(|o| tree.text(o)) == Some("of");
+    texts(
+        program,
+        here(tree.child(around, "right").filter(|_| is_of)?),
+    )
 }
 
 /// How much the value at `at` is needed, there or under the name it gets.

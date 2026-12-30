@@ -11,6 +11,7 @@ use std::rc::Rc;
 use super::acts::Acts;
 use super::fits::Fits;
 use super::flow::Flow;
+use super::insists::insists_on_key;
 use super::makers::filled_by_the_model;
 use super::missing::instead_of;
 use super::needs::{asked_for, named_by_callers, need, MAX_NAMES};
@@ -443,8 +444,17 @@ impl<'s> Runner<'_, '_, '_, 's> {
     /// What one place says.
     fn place(&self, tree: &Syntax<'s>, at: At, is_for_it: bool, found: &mut Found<'_>) {
         let program = self.program();
-        if let Some(key) = asked_for(self.flow, tree, at) {
-            found.read(&key, Need::Copes, program.place(at), is_for_it);
+        if let Some((_, keys)) = asked_for(self.flow, tree, at) {
+            // `if "key" not in args: raise ..` cannot do without it.
+            let need = match insists_on_key(program, at) {
+                Some(_) => Need::Needed,
+                None => Need::Copes,
+            };
+            // Asked for in a loop, what comes of it is said by the code that reads it.
+            let is_told = keys.len() == 1 || need == Need::Needed;
+            for key in keys.into_iter().filter(|_| is_told) {
+                found.read(&key, need, program.place(at), is_for_it);
+            }
         }
         for (key, call, need) in named_by_callers(program, self.flow.roles, at)
             .into_iter()
@@ -612,6 +622,23 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 }
                 places.push((key, *at));
             }
+            let asked = asked_for(self.flow, tree, *at).filter(|_| is_for_it);
+            if let Some((Role::Args(added), keys)) = asked {
+                for key in keys
+                    .into_iter()
+                    .filter(|key| added.by(key) == Some(By::Model))
+                {
+                    let found = fits.asks_key(tree, *at, &key);
+                    uses.entry(key).or_default().extend(found);
+                }
+            }
+            // `if not args.get(key): raise ..` in a loop over the names.
+            let named = named_by_callers(program, self.flow.roles, *at).filter(|_| is_for_it);
+            for (key, by, _) in named.into_iter().flatten().filter(|(_, by, _)| by == at) {
+                let mut found = fits.uses(tree, by, &key, true);
+                found.retain(|one| matches!(one.how, How::Insists(_)));
+                uses.entry(key).or_default().extend(found);
+            }
         }
         let asked: HashSet<String> = places
             .iter()
@@ -738,6 +765,7 @@ fn by_parameter(program: &PythonProgram<'_>, function: At, parameter: &Parameter
     let default = parameter.default.map(|node| program.source(here(node)));
     let mut read = Read::new(need, program.place(here(parameter.node)));
     read.leaves_nothing = default == Some("None");
+    read.is_parameter = true;
     read
 }
 

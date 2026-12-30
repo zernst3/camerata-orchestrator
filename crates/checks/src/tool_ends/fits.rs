@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::compare::Kind;
-use super::form::{About, Described, FieldUse, How, Need, Run, ValueKind};
+use super::form::{About, Described, FieldUse, How, Insists, Need, Run, ValueKind};
 use crate::client_server::Place;
 
 const TEXT: &[&str] = &[
@@ -167,7 +167,10 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
         });
     }
     let refused_by_hand = uses.iter().find_map(|one| {
-        let How::Insists(Some(kind)) = &one.how else {
+        let How::Insists(Insists {
+            kind: Some(kind), ..
+        }) = &one.how
+        else {
             return None;
         };
         let given = about
@@ -190,12 +193,27 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
             How::Takes { guarded: false, .. } | How::Checked { needed: true, .. }
         )
     };
-    let mut gives_up = uses.iter().filter(|one| matches!(one.how, How::Insists(_)));
+    let mut gives_up = uses
+        .iter()
+        .filter(|one| matches!(&one.how, How::Insists(at) if at.missing));
     if let Some(one) = gives_up.find(|one| one.always && about.may_miss) {
         return Some(Misfit {
             kind: Kind::RefusedWithout { field },
             place: one.place.clone(),
             unless: Some(Unless::Wanted),
+        });
+    }
+    // `if (!args.sure) throw ..`: often meant so, and the model can hardly know.
+    let mut never = uses
+        .iter()
+        .filter(|one| matches!(&one.how, How::Insists(at) if at.no));
+    let is_yes_or_no = about.kind == Some(ValueKind::YesOrNo);
+    if let Some(one) = never.find(|one| one.always && is_yes_or_no) {
+        let reason = format!("the code gives up when `{field}` is false");
+        return Some(Misfit {
+            kind: Kind::RefusedWithout { field },
+            place: one.place.clone(),
+            unless: Some(Unless::Known(reason)),
         });
     }
     let mut fails = uses.iter().filter(takes);

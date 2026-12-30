@@ -60,6 +60,8 @@ pub(super) const MAY_HOLD_CODE: &str =
 pub(super) const NOTHING_SEEN: &str = "no code is seen that runs it";
 pub(super) const HANDED_ON: &str =
     "the code hands a field on that the description does not have, and may do without it";
+pub(super) const MAY_BE_ONE: &str =
+    "one field is described and not read, another is read and not described";
 pub(super) const SET_AT_TIMES: &str =
     "the code may set a field itself, and the description does not have it";
 pub(super) const TWO_DESCRIPTIONS: &str = "two descriptions with one name have different fields";

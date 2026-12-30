@@ -95,8 +95,8 @@ pub enum How {
     Is(String),
     /// It asks what kind of value it is.
     AsksKind,
-    /// It gives up when there is none, or when it is of another kind than this one.
-    Insists(Option<ValueKind>),
+    /// It gives up at some values.
+    Insists(Insists),
     /// A schema of the code checks it, and refuses what it does not allow.
     Checked {
         kind: Option<ValueKind>,
@@ -107,6 +107,17 @@ pub enum How {
         /// Whether the code may go on with the arguments once they are refused.
         goes_on: Option<&'static str>,
     },
+}
+
+/// The values at which the code gives up: `if (typeof args.body !== "string") throw ..`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Insists {
+    /// Every value of another kind than this one. `None`: it asks for no kind.
+    pub kind: Option<ValueKind>,
+    /// No value at all.
+    pub missing: bool,
+    /// `false`, `0` and an empty text, as in `if (!args.sure) throw ..`.
+    pub no: bool,
 }
 
 /// How a schema of the code checks a field, beside what it says about the value.
@@ -251,6 +262,8 @@ pub struct Read {
     pub instead_of: Option<String>,
     /// The code can do without it and goes on with nothing in its place: `args.get("id")`.
     pub leaves_nothing: bool,
+    /// A parameter that a call names, so that it fails with any other name: `run(**args)`.
+    pub is_parameter: bool,
 }
 
 impl Read {
@@ -260,6 +273,7 @@ impl Read {
             place,
             instead_of: None,
             leaves_nothing: false,
+            is_parameter: false,
         }
     }
 }

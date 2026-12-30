@@ -28,6 +28,7 @@ mod order;
 mod own_ecma;
 mod passed;
 mod protocol;
+mod refused_by_hand;
 mod renamed;
 mod run_ecma;
 mod run_python;
@@ -38,6 +39,7 @@ mod turns;
 mod unsure_ecma;
 mod unsure_python;
 mod values_ecma;
+mod watched;
 
 use crate::arch_checker::RepoView;
 use crate::ends_shared::spot as at;

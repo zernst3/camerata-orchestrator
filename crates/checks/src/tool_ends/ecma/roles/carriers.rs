@@ -19,6 +19,8 @@ pub(super) struct Carrier<'s> {
     arguments: &'s str,
     /// What the arguments are there.
     role: Role<'s>,
+    /// What code sets in them later, in any function.
+    later: Added<&'s str>,
     /// The objects that are written out so.
     made: Vec<At>,
     /// The files that may get one of them, see [`near`].
@@ -75,9 +77,9 @@ impl<'s> Roles<'_, 's> {
     /// Take in what code sets in the arguments that such an object keeps: `call.params.id = ..`,
     /// `call.params = { ..call.params, id }`. When it runs is not followed.
     fn set_later(&self, carrier: &mut Carrier<'s>) {
-        let Role::Args(added) = &mut carrier.role else {
+        if !matches!(carrier.role, Role::Args(_)) {
             return;
-        };
+        }
         let files = self.program.files();
         for (file, module) in files.filter(|(file, _)| carrier.near.contains(file)) {
             let tree = &module.tree;
@@ -87,7 +89,9 @@ impl<'s> Roles<'_, 's> {
                 on_names.any(|name| tree.text(name) == tree.text(on))
             };
             for place in module.members_called(carrier.arguments) {
-                let is_of_call = tree.child(*place, "object").is_some_and(named);
+                let is_of_call = tree.child(*place, "object").is_some_and(|on| {
+                    named(on) || self.may_be_one(&carrier.made, At { file, node: on }, MAX_ADDING)
+                });
                 if !is_of_call {
                     continue;
                 }
@@ -107,8 +111,46 @@ impl<'s> Roles<'_, 's> {
                     },
                     None => self.set_at(file, module, *place, MAX_ADDING),
                 };
-                added.write(Before::Maybe, &more);
+                carrier.later.write(Before::Maybe, &more);
             }
+            // `const { params } = call; params.id = ..`.
+            for place in module.taken_as(carrier.arguments) {
+                let up = |node| tree.parent(node);
+                let mut pattern = up(*place);
+                if tree.is(pattern, "pair_pattern") {
+                    pattern = up(pattern);
+                }
+                let from = tree.child(up(pattern), "value");
+                let is_of_call = from.is_some_and(|from| {
+                    self.may_be_one(&carrier.made, At { file, node: from }, MAX_ADDING)
+                });
+                let name = module.key_of(tree.text(*place), *place);
+                for write in name
+                    .filter(|_| is_of_call)
+                    .iter()
+                    .flat_map(|name| self.written(file, *name, MAX_ADDING))
+                {
+                    carrier.later.write(Before::Maybe, &write.keys);
+                }
+            }
+        }
+    }
+
+    /// Whether the value at `at` is one of the objects `made`, or a parameter that some caller
+    /// gives one.
+    fn may_be_one(&self, made: &[At], at: At, left: usize) -> bool {
+        match (self.program.value(at), left.checked_sub(1)) {
+            (Value::Code(object), _) => made.contains(&object),
+            (Value::Param(file, param), Some(left)) if param.path.is_empty() => {
+                let node = param.function;
+                self.callers_of(At { file, node }).iter().any(|call| {
+                    let module = self.program.module(call.file);
+                    let given = module.map(|m| m.arguments(call.node));
+                    let given = given.and_then(|all| all.get(param.index).copied());
+                    given.is_some_and(|node| self.may_be_one(made, At { node, ..*call }, left))
+                })
+            }
+            _ => false,
         }
     }
 
@@ -125,6 +167,7 @@ impl<'s> Roles<'_, 's> {
             name,
             arguments,
             role,
+            later: Added::default(),
             made: vec![object],
             near: HashSet::new(),
         })
@@ -165,6 +208,17 @@ impl<'s> Roles<'_, 's> {
             }
         }
         Some(role)
+    }
+
+    /// The arguments found under `key` of an object that is shown, with what code sets there later:
+    /// another function may have got the same object before.
+    pub(super) fn set_since(&self, file: FileId, key: &str, role: Role<'s>) -> Role<'s> {
+        let carriers = self.carriers();
+        let mut near = carriers.iter().filter(|one| one.near.contains(&file));
+        match near.find(|one| one.arguments == key) {
+            Some(one) => one.with_later(role),
+            None => role,
+        }
     }
 
     /// Whether some caller gives the function what another function made of the object at `on`:
@@ -269,10 +323,17 @@ impl<'s> Carrier<'s> {
         reads(self.name) && reads(self.arguments)
     }
 
+    fn with_later(&self, mut role: Role<'s>) -> Role<'s> {
+        if let Role::Args(added) = &mut role {
+            added.write(Before::Maybe, &self.later);
+        }
+        role
+    }
+
     fn role_of(&self, key: &str) -> Option<Role<'s>> {
         match key == self.name {
             true => Some(Role::Name),
-            false => Some(self.role.clone()),
+            false => Some(self.with_later(self.role.clone())),
         }
     }
 }

@@ -12,7 +12,11 @@ use crate::tool_ends::form::Need;
 /// Names followed back to the place a field is read.
 pub(super) const MAX_NAMES: usize = 8;
 /// The key asked for in `"key" in args`.
-pub(super) fn asked_for(flow: &Flow<'_, '_, '_>, tree: &Syntax<'_>, at: At) -> Option<String> {
+pub(super) fn asked_for(
+    flow: &Flow<'_, '_, '_>,
+    tree: &Syntax<'_>,
+    at: At,
+) -> Option<(Role, Vec<String>)> {
     if !tree.is(at.node, "comparison_operator")
         || !matches!(operator(tree, at.node).as_str(), "in" | "not in")
     {
@@ -24,9 +28,13 @@ pub(super) fn asked_for(flow: &Flow<'_, '_, '_>, tree: &Syntax<'_>, at: At) -> O
     };
     let here = |node| At { node, ..at };
     let role = flow.roles.of(here(*on))?;
-    matches!(role, Role::Args(_))
-        .then(|| flow.program.text(here(*key)))
-        .flatten()
+    if !matches!(role, Role::Args(_)) {
+        return None;
+    }
+    // A loop over some names asks for each.
+    let one = flow.program.text(here(*key)).map(|key| vec![key]);
+    let keys = one.or_else(|| of_a_loop(flow.program, here(*key)))?;
+    Some((role, keys))
 }
 
 /// The keys that callers name for `args.get(key)` and `args[key]` in a function they share: each
@@ -76,7 +84,7 @@ pub(super) fn named_by_callers(
 }
 
 /// The texts that a loop gives the name at `at` one by one: `for key in ("page", "size")`.
-fn of_a_loop(program: &PythonProgram<'_>, at: At) -> Option<Vec<String>> {
+pub(super) fn of_a_loop(program: &PythonProgram<'_>, at: At) -> Option<Vec<String>> {
     let tree = program.tree(at.file)?;
     let here = |node| At { node, ..at };
     let [Bound::Other(target)] = program.bound(at.file, program.name_at(at)?) else {
