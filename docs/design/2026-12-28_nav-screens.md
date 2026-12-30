@@ -1,6 +1,6 @@
 # Navigation screens: what is built
 
-**Status:** built. The groups B and C, D1, D8 and E2, the long texts and the join with the landing branch of December 29 are reviewed and approved. The part "Nothing hidden, lost or false" is approved too, except for its last addition: a learning whose save is refused after its form was closed. It does not land before the owner has tried it. Branch `claude/nav-screens`.
+**Status:** built, reviewed and approved: the groups B and C, D1, D8 and E2, the long texts, the join with the landing branch of December 29 and the part "Nothing hidden, lost or false". It does not land before the owner has tried it. Branch `claude/nav-screens`.
 **Plan:** [navigation plan of December 25, 2026](2026-12-25_navigation-plan.md). The names B1 to C4 are its stories.
 **For:** the owner, the engineering manager and the reviewer.
 
@@ -209,6 +209,7 @@ Text that comes from data has no limit. The longest text of the rule library has
 8. On the Inspection page press **Settings**, type a spend limit and press Esc. The line "This run" says it. Pick another finder and press **Back** at once: the line follows. Clear the client name, try to export and press **Change the client name**.
 9. Select a finding with a long "Cited standard". Press **Show all**, then the id of a rule in the text. Esc closes that rule, and the text is still open.
 10. On the Inspection page press **Settings**, type a line into the list of excluded files, don't save it and press **Back**. The line "This run" says that the settings hold a change that is not in use. Then in **Limits** type a number, press **Save** and go to another screen at once. Back in Limits the number is saved and no "Not saved yet." stands there.
+11. In the project's settings under **Project memory** open a learning, change it, press **Save** and go on typing at once. The form stays open with the newer text, and a message says that it is not saved yet.
 
 ## Pictures
 
