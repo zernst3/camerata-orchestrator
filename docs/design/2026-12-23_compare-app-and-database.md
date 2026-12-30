@@ -284,6 +284,8 @@ The fall in set 7 is mostly the merging of number 6: one app went from 250 point
 
 **State:** Usable app-database 4: ready for review. On set 7 points 1, 2 and 4 of the bar hold, and by the median also point 3. By the average point 3 doesn't hold on sets 4 to 7, and point 2 doesn't hold on set 5. The switch is off.
 
+**Stopped on December 30, 18:45 UTC.** Marker 4 waits for its review, and the reviewer's branch has had no push since 11:56 UTC. The largest causes that are left need the owner: numbers 2, 6, 7 and 8 below. What can go on without a decision are clients that go through a function of the app's own (`createResource(() => client)`) or into a table of functions with a declared type, and migrations that can't be parted into their statements.
+
 ## For the owner
 
 1. **The rule text and hand-made tables.** It says that with several tables that no file makes "no single column is reported". The check now reports a column of a table that the files do make. Proposal: change the sentence.
