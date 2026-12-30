@@ -37,6 +37,7 @@ only to this branch and to its review branch. The commits can be taken over as t
 | The open points of the row conversations are closed | Chat per row, open points 2 | `530915247` | One: the list of the files that go with a project. It has seven stores now |
 | An import has to run and a schema has to stop the app | Trace open questions 8, the next round, still switched off | `cfe705753` | none |
 | A field of a schema ends where its neighbour begins | Trace open questions 9, the next round, still switched off | `d81ee7788` | none |
+| The assistant can look something up in the inspected code | Look up in the code 1b | `b30db7399` | none |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -115,22 +116,25 @@ commit "Cost words: the removal ledger" repairs it.
 At `60e2a8c9b`, with tracing 7 and "Count of nothing": clippy is clean, 30 guard tests pass and 1,473 of 1,474 server tests. The one that
 fails is the one with the isolated session.
 
-**Still running:** the tests of the last three pieces of the table: "Depends on a check", the open points of the row
-conversations and tracing 8. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
+At `406465090`, with "Depends on a check", the open points of the row conversations and tracing 8: 1,884 tests of
+`camerata-api-types` and `camerata-ui-core`, 49 guard tests and all 2,516 UI tests without a browser pass, and 19 click-throughs. Of the server
+tests around these pieces 1,386 pass and three fail: two of this container's, and my own new test, which I repaired afterwards. Before that, the join of "Depends on a
+check" alone had 2,877 server tests that pass and the same two that fail.
+
+**Still running:** the tests with tracing 9 and the look-up in the code. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
 so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 29, 23:50 UTC.
+Looked at on December 30, 01:15 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
-| Severity seen on a row | 1 was CHANGES |
+| Row severity seen | 1 was CHANGES |
 | Missing tests recent | 1 was CHANGES |
-| Group decision stopped | 1 was CHANGES |
-| Messages | 1 was CHANGES |
-| Look up in the code | 1 was CHANGES |
+| Group decision stopped | 2 is approved (`679a30ebf`), but its branch holds "Row severity seen", and the review says it may not land without that repair |
+| Messages | 2 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
 Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`).
