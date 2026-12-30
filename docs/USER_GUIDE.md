@@ -2411,7 +2411,10 @@ in the Queue and for the export, which lists it as, for example, "high, decide i
 went up after the group was decided". The pane says the same and what the decision was, with its reason.
 Make the same decision on the group again and it covers the row. The form says so ("1 row is decided
 again: the earlier decision of its group does not count any more.") and names a critical, high or unsure
-row first. A row whose code the export did not find is decided on the row itself. The earlier decision
+row first. A row whose code the export did not find is decided on the row itself. The Queue shows one row for each
+place in the code, so such a row can stand there under another row of its place; the table and the export
+list name it. In the Engine Check, "should have been escalated" and "should not have been escalated"
+confirm such a row: they keep a decision only when it still counts. The earlier decision
 stays in the record, the new one names it, and **Undo** brings it back as it was. A decision you made
 on the row itself always stands until you change it.
 

@@ -985,9 +985,10 @@ pub fn correction_request(
 /// The ruling an escalate or de-escalate correction posts: the one the row already has, with its
 /// reason when the correction gives none, or Confirmed when the row has none. Escalating or
 /// de-escalating says whether the reviewer needed the row; it never replaces a ruling (Ignored,
-/// False positive, tech debt) the reviewer did not choose to change.
+/// False positive, tech debt) the reviewer did not choose to change. A decision that does not count
+/// for the row any more is none to keep: kept, it would rule on the row again unseen.
 fn keep_ruling(card: &EngineCheckCard, reason: &str) -> Result<(DecisionState, String), String> {
-    let (state, kept_reason) = match card.site.decision_in_force() {
+    let (state, kept_reason) = match &card.site.decision {
         Some(d)
             if matches!(
                 d.state,

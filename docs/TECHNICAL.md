@@ -4862,7 +4862,10 @@ the same two tiers:
   the tree, the Queue and `GET /decisions` can't call a row decided that the gate holds. The record is
   still the one in force (`SiteStanding::in_force`, `SiteRow::decision_in_force`): a sender names it in
   `seen_members` or `seen_decision`, and the write names it as `Decision::replaces`. An Engine Check No
-  alone stops no decision: it is a hold of its own. Tests:
+  alone stops no decision: it is a hold of its own. The page's own list of decisions is built without
+  these rows (`load_decisions`, `DecisionBridge::open_the_stopped`), so the same decision made on such a
+  row while the server is away is sent, and nothing is sent or taken back on its own. A correction of the
+  Engine Check never keeps a decision that stopped (`keep_ruling`). Tests:
   `crates/server/tests/group_decision_stopped_e2e.rs`, `package_same_as_table_e2e.rs`,
   `release_gate/needs_decision_tests.rs` and the click-through `group_decision_stopped.rs`.
 - **The client's own names stay whole** (`client_text::ClientPaths`). A file such as

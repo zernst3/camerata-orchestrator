@@ -5,6 +5,7 @@
 use serde_json::{json, Value};
 
 use super::no_decision_lost::{on, open, save_the_inspection, Row};
+use super::queue_store::{screen_says, NOT_STORED};
 use super::support::{get_json, js_str, Seed, SeededProject, Stack};
 use super::{finish_export, node_path_of, open_subgroup, start_export, token};
 
@@ -27,7 +28,16 @@ fn save_with_a_decision_that_stopped(project: &SeededProject) {
     let groups = groups.filter_map(|n| n["id"].as_str().filter(|id| id.starts_with("sub:")));
     let blank = |v: &Value| v.is_null() || v.as_array().is_some_and(Vec::is_empty);
     let plain = |r: &&Value| {
-        let nothing = ["decision", "stale_decision", "held", "markers", "edits"];
+        // A row that shares its place with another rule is decided with a form for the place.
+        let nothing = [
+            "decision",
+            "stale_decision",
+            "held",
+            "markers",
+            "edits",
+            "carries",
+            "carried_by",
+        ];
         r["severity"] == "medium" && nothing.iter().all(|field| blank(&r[field]))
     };
     let (group, rows, row) = groups
@@ -38,7 +48,7 @@ fn save_with_a_decision_that_stopped(project: &SeededProject) {
             Some((group, rows, row))
         })
         .next()
-        .expect("a plain medium row that nobody decided");
+        .expect("a plain medium row on its own that nobody decided");
     let seen = |r: &Value| {
         json!({ "key": r["site_key"], "held": !r["held"].is_null(), "severity": r["severity"],
                 "decision": r["decision"]["id"].as_str().unwrap_or_default(),
@@ -134,5 +144,50 @@ fn a_row_whose_group_decision_stopped_counting_is_covered_by_the_same_decision_a
     assert!(held_rows(&stack).is_empty());
     assert_eq!(unresolved(&stack), open_before - 1);
     finish_export(&stack, start_export(&stack));
+    stack.assert_no_model_calls();
+}
+
+/// The same decision on the row itself, made while the server is away. The page says that it waits,
+/// it arrives once, and the row counts as decided afterwards.
+#[test]
+fn the_same_decision_on_the_row_waits_for_the_server_and_arrives() {
+    let stack = open(STOPPED);
+    let held = held_rows(&stack);
+    let [held] = held.as_slice() else {
+        panic!("one row holds the export: {held:?}")
+    };
+    let (path, line) = (
+        held["path"].as_str().unwrap(),
+        held["line"].as_u64().unwrap(),
+    );
+    let row = Row {
+        key: held["key"].as_str().expect("a key").to_string(),
+        place: format!("{path}:{line}"),
+    };
+    let before = on(&stack.store("decisions"), &row);
+    let (category, rule, group, rows) = node_path_of(&stack, NEVER_BELOW_HIGH, path, line);
+    open_subgroup(&stack, &category, &rule, &group, rows);
+    stack.click(".site-row .col-loc", &row.place);
+    stack.wait_text(".site-detail", "needs a decision again");
+    stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
+
+    stack.cut_writes(Some("/decisions"));
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("it waits", &screen_says(NOT_STORED));
+    stack.cut_writes(None);
+    stack.wait_for_store("the decision", "decisions", |held| {
+        on(held, &row).len() > before.len()
+    });
+    let now = on(&stack.store("decisions"), &row);
+    let last = now.last().expect("the new one");
+    assert_eq!(now.len(), before.len() + 1, "once");
+    assert_eq!(last["state"], "confirmed");
+    assert_eq!(last["replaces"], before.last().expect("the group's")["id"]);
+    stack.wait_for("nothing waits", &format!("!{}", screen_says(NOT_STORED)));
+    stack.wait_for(
+        "nothing asks again",
+        "!T.has('.site-row .dec-carried-note', 'needs a decision again')",
+    );
+    assert!(held_rows(&stack).is_empty());
     stack.assert_no_model_calls();
 }

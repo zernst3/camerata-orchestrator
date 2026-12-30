@@ -268,3 +268,53 @@ fn one_that_waited_still_says_how_severe_the_row_was_shown() {
     };
     assert_eq!(request.seen_severity.as_deref(), Some("medium"));
 }
+
+/// The group's Confirmed does not count for the row any more, and the reviewer confirms the row while
+/// the server is away. The stored one looks the same, but it is not this decision: it arrives once
+/// and names the earlier record. Before that press nothing is sent, whether the queue read the row
+/// as decided or as open.
+#[test]
+fn the_same_decision_over_one_that_stopped_counting_arrives() {
+    for read_before_it_stopped in [false, true] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        let of_group = store.record_at("a", DecisionState::Confirmed, "", ELSEWHERE);
+        if read_before_it_stopped {
+            let shown = read(&queue, &store).shown;
+            assert_eq!(shown["a"].state, CONFIRMED);
+        }
+        *store.stopped.borrow_mut() = Some(of_group.clone());
+        if !read_before_it_stopped {
+            assert!(!read(&queue, &store).shown.contains_key("a"), "it is open");
+            send(&queue, &store);
+            assert!(store.posted().is_empty() && queue.is_empty());
+        }
+
+        store.gone.set(true);
+        assert!(queue.keep(&request("a", DecisionState::Confirmed, "", &of_group), true));
+        assert_eq!(shown(&queue), Some(CONFIRMED));
+        store.gone.set(false);
+        read(&queue, &store);
+        send(&queue, &store);
+        assert_eq!(store.posted(), ["a"]);
+        assert_eq!(store.posts.borrow()[0].seen_decision, Some(of_group));
+        assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 2));
+        read(&queue, &store);
+        send(&queue, &store);
+        assert_eq!(store.posted().len(), 1, "once");
+        assert!(queue.is_empty());
+    }
+}
+
+/// A row that stops counting while the queue shows it as decided is open at the next read. The
+/// queue neither sends the old decision again nor takes it back.
+#[test]
+fn a_decision_that_stops_counting_is_not_sent_again_by_itself() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    let of_group = store.record_at("a", DecisionState::Ignored, "accepted", ELSEWHERE);
+    read(&queue, &store);
+    *store.stopped.borrow_mut() = Some(of_group);
+    assert!(!read(&queue, &store).shown.contains_key("a"));
+    send(&queue, &store);
+    assert!(store.posted().is_empty() && queue.is_empty());
+    assert_eq!(store.holds("a"), (Some(DecisionState::Ignored), 1));
+}

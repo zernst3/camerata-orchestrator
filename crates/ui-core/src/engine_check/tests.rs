@@ -1101,6 +1101,40 @@ fn should_have_been_escalated_keeps_the_ruling_the_row_already_has() {
     );
 }
 
+/// The decision of its group does not count for the row any more, and the row says so. Saying that
+/// the row was needed, or was not, must not rule it out again unseen: the row is confirmed, and the
+/// request names the record it takes the place of.
+#[test]
+fn a_correction_never_brings_a_stopped_decision_back() {
+    use camerata_api_types::decisions::WhyStopped;
+    use camerata_api_types::review_view::StoppedDecisionView;
+    for state in [DecisionState::Ignored, DecisionState::FalsePositive] {
+        for wrong in [
+            EngineCheckError::ShouldHaveBeenEscalated,
+            EngineCheckError::ShouldNotHaveBeenEscalated,
+        ] {
+            let mut card = card0();
+            let mut was = a_decision_at("2026-11-04T08:00:00Z");
+            was.state = state.clone();
+            was.reason = "test data only".to_string();
+            was.inherited_from = Some("dec-000001".to_string());
+            card.site.decision = None;
+            card.site.stopped_decision = Some(StoppedDecisionView {
+                decision: was.clone(),
+                why: WhyStopped::SeverityWentUp,
+            });
+            let c = Correction::start(wrong, &card);
+            let CorrectionRequest::Decision(req) = correction_request(&c, &card, "insp-1").unwrap()
+            else {
+                panic!("a decision");
+            };
+            assert_eq!(req.state, DecisionState::Confirmed);
+            assert_eq!(req.reason, "");
+            assert_eq!(req.seen_decision, Some(was.id));
+        }
+    }
+}
+
 // ── D4: a rate over a handful of verdicts says so ───────────────────────────────────────
 
 fn kept_mut(l: &mut EngineCheckLane) -> &mut StratumRate {

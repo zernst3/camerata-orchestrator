@@ -52,6 +52,8 @@ struct Store {
     applied: RefCell<Vec<(String, ApplyKeptReq)>>,
     /// The stale decision waiting on the row `a`.
     stale: Cell<Option<&'static str>>,
+    /// The record that does not count for the row `a` any more, while it is the one in force.
+    stopped: RefCell<Option<String>>,
 }
 
 fn stale_on_a(id: &str) -> SiteStanding {
@@ -105,6 +107,28 @@ impl Store {
             revoked_at: None,
         });
         id
+    }
+
+    fn stopped_on_a(&self) -> Option<SiteStanding> {
+        use camerata_api_types::decisions::{AppliedDecision, WhyStopped};
+        let records = self.records.borrow();
+        let live = latest_on_row(&records, "a")?;
+        (self.stopped.borrow().as_ref() == Some(&live.id)).then(|| {
+            let mut on_a = SiteStanding {
+                key: "a".into(),
+                decision: Some(AppliedDecision {
+                    decision_id: live.id.clone(),
+                    state: live.state.clone(),
+                    reason: live.reason.clone(),
+                    inherited_from: live.inherited_from.clone(),
+                }),
+                new_since_decision: None,
+                stale: None,
+                stopped: None,
+            };
+            on_a.stop(WhyStopped::SeverityWentUp);
+            on_a
+        })
     }
 
     fn posted(&self) -> Vec<String> {
@@ -200,7 +224,13 @@ impl DecisionTransport for Store {
     async fn fetch(&self) -> Option<DecisionsResp> {
         (!self.gone.get()).then(|| DecisionsResp {
             decisions: self.records.borrow().clone(),
-            standings: self.stale.get().map(stale_on_a).into_iter().collect(),
+            standings: self
+                .stale
+                .get()
+                .map(stale_on_a)
+                .into_iter()
+                .chain(self.stopped_on_a())
+                .collect(),
             migrated_from_draft: true,
             latest_run_id: "insp-1".into(),
         })

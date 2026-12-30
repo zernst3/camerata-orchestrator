@@ -671,9 +671,7 @@ impl WhyStopped {
     pub fn phrase(self) -> &'static str {
         match self {
             Self::SeverityWentUp => "its severity went up after the group was decided",
-            Self::CodeNotFound => {
-                "the check before an export did not find its code, after the group was decided"
-            }
+            Self::CodeNotFound => "the check before an export did not find its code",
             Self::NeedsItsOwn => {
                 "it is critical, high or unsure now, and a decision on a whole rule, area or place \
                  does not cover that"

@@ -449,6 +449,15 @@ impl DecisionBridge {
             .collect();
     }
 
+    /// The rows whose group decision does not count any more are open: nothing on them is stored as
+    /// far as this queue is concerned. So the same decision made on such a row is sent, and nothing
+    /// is sent or taken back on its own. The record is still the live one a new decision names.
+    pub fn open_the_stopped(&mut self, standings: &[SiteStanding]) {
+        for s in standings.iter().filter(|s| s.stopped.is_some()) {
+            self.synced.remove(&s.key);
+        }
+    }
+
     pub fn run_id(&self) -> &str {
         &self.run_id
     }
