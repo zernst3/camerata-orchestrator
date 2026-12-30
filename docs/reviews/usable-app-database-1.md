@@ -167,3 +167,69 @@ The other two are causes the review names already:
 All eight faults that can't be told have one cause, the address of the client (cause 1 above). In that app the setting is read through an
 object that another file makes from the environment, and 196 open points stand on it. It also has a real second
 database behind the same function, so a report there should say which of the two it was compared with.
+
+## A short look at `8bfdf800b77e66e28296211bf5b5e06a5cb537b7`, before the second marker
+
+No verdict. The same three sets of apps, and made-up queries of my own.
+
+| | At marker 1 | Now |
+|---|---|---|
+| Planted faults, all three sets | 81 | 81 |
+| Reported for certain | 53 | 59 |
+| Can't tell | 20 | 20 |
+| Passed over | 8 | 2 |
+| Correct look-alikes reported | 0 of 53 | 0 of 53 |
+
+No unchanged app got a new report, and SQL of several apps is now read that was left out before. The time of an app grows
+by 10 to 45 percent in most apps, in a debug build.
+
+**Solved:** names that were left out though the query counted as compared (must-fix 1), a new name without `as`
+(must-fix 3), and small functions of the app that hand on SQL (must-fix 5), also through classes, objects and other files.
+
+**Still open from the review:** the 32 reports where the files are behind the database (must-fix 4), and SQL to another
+database (must-fix 2). These correct made-up apps are still reported for certain. Each has PostgreSQL migrations in its folder:
+
+```ts
+import Database from 'better-sqlite3';                       // a small store beside the PostgreSQL database
+const db = new Database('cache.db');
+db.prepare('select k, v from cache_items where k = ?').all();                    // "no such table"
+
+const c = mysql.createPool('x');                             // mysql2
+c.query('select nr from orders');                                                // "no such column"
+
+const old = new Pool({ connectionString: process.env.LEGACY_DATABASE_URL });     // beside DATABASE_URL
+old.query('select nr from customers');                                           // "no such table"
+```
+
+The package tells the kind of database, and a different setting tells a second address. Neither is used for this yet.
+BigQuery, ClickHouse and DuckDB are kept apart correctly. A query through `expo-sqlite` is not reported, but no line says
+that it was not read.
+
+**New: correct SQL that is reported for certain.** Words of the language are taken for columns, or a table that the query
+itself makes isn't seen:
+
+| Text | Taken for a column |
+|---|---|
+| `select grouping(shop_id), state from orders group by grouping sets (...)` | `grouping` |
+| `from orders, json_table(extra, '$[*]' columns (a int path '$.a')) js` | `a`, `int` |
+| MySQL: `group by y with rollup` | `rollup` |
+| MySQL: `where id = 1 lock in share mode` | `lock`, `share`, `mode` |
+| SQLite: `where name = ""` | the empty name |
+
+About 80 other awkward but correct queries are quiet, or say that a name may come from the query itself. A list of words will
+always miss some. A safer way: a name that stands where the grammar can't have a column, or an unknown word followed by a
+bracket or by another bare word, is "can't tell".
+
+**New: faults that pass without a word.** Nothing in the result or in the coverage line shows them:
+
+- A name that a `with` or a query in brackets doesn't give: `with t as (select id from orders) select t.total from t`.
+  The columns of `t` are known here, so this can be certain.
+- A short name that the query never makes: `select x.id from orders o`.
+- `merge into`: its names aren't compared, and the query still counts as compared.
+- `on conflict (column) do nothing` without a unique rule, as before. Both faults passed over in the table are this one.
+- An insert that names two columns and gives one value.
+
+The first four matter for "none passed over without a word". When they aren't compared, the query should not count as compared.
+
+**What stands between here and 8 of 10.** 12 of the 20 faults that can't be told have one cause, the address of the client.
+If all of them became certain, it would be 71 of 81. On the unchanged apps 241 of the 292 open points have the same cause.
