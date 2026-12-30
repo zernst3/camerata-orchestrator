@@ -9,21 +9,24 @@ use crate::model_calls::skipped;
 /// Whether the file at `path` shows a person what to set.
 pub(super) fn is_example(path: &str) -> bool {
     let file = path.rsplit('/').next().unwrap_or(path);
+    // `env.example.txt` and `.env.example.jinja`.
+    let file = [".txt", ".jinja", ".j2"]
+        .iter()
+        .find_map(|end| file.strip_suffix(end))
+        .unwrap_or(file);
     let words: Vec<&str> = file
         .split(['.', '-', '_'])
         .filter(|w| !w.is_empty())
         .collect();
     let is_sign = |w: &&str| matches!(*w, "example" | "sample" | "template" | "dist");
+    let is_known = |w: &&str| {
+        let of_a_stage = ["local", "development", "production", "staging", "test"];
+        is_sign(w) || matches!(*w, "env" | "envrc") || of_a_stage.contains(w)
+    };
     words.iter().any(|w| matches!(*w, "env" | "envrc"))
         && words.iter().any(is_sign)
-        // `env.example.ts` is code.
-        && words.iter().all(|w| {
-            is_sign(w)
-                || matches!(
-                    *w,
-                    "env" | "envrc" | "local" | "development" | "production" | "staging" | "test"
-                )
-        })
+        // `.env.docker.example` is one too, and `env.example.ts` is code.
+        && (words.last().is_some_and(is_sign) || words.iter().all(is_known))
 }
 
 /// Whether the file at `path` gives settings their values: `.env`, `.env.local`, `docker-compose.env`.

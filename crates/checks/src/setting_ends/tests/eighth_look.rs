@@ -262,3 +262,52 @@ fn a_name_for_a_program_that_nobody_can_place() {
         assert!(!of(name), "{name}");
     }
 }
+
+#[test]
+fn an_example_file_with_any_word_in_its_name() {
+    let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.environ['MAIL_API_KEY']\n";
+    let of = |path: &str| {
+        let wrong = "SHOP_URL=a\nSHOP_KEY=a\nMAIL_API_KYE=a\n";
+        let found = compared(&[("app/a.py", code), (path, wrong)]);
+        found.other_names.iter().filter(|o| !o.is_held()).count()
+    };
+    for path in [
+        ".env.prod.example",
+        ".env.docker.example",
+        "shop.env.example",
+        "services.env.template",
+        "env.example.txt",
+        ".env.example.jinja",
+        ".env_example",
+    ] {
+        assert_eq!(of(path), 1, "{path}");
+    }
+    for path in ["env.example.ts", "example-environment.md", "shop.example"] {
+        assert_eq!(of(path), 0, "{path}");
+    }
+}
+
+#[test]
+fn a_name_that_belongs_to_a_family_of_its_own() {
+    let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.environ.get('RESULTS_PATH', 'results/')\n";
+    let of = |more: &str| {
+        let example = format!("SHOP_URL=a\nSHOP_KEY=a\n{more}");
+        let found = compared(&[("app/a.py", code), (".env.example", &example)]);
+        found.other_names.iter().filter(|o| !o.is_held()).count()
+    };
+    let family =
+        "RESULTS_SERVER=a\nRESULTS_SERVER_USER=a\nRESULTS_SERVER_PATH=a\nRESULTS_SERVER_PORT=a\n";
+    assert_eq!(of(family), 0);
+    assert_eq!(of("RESULTS_SERVER_PATH=a\n"), 1);
+    // Each of them has the same word too many.
+    let code = "import os\nfor_all = os.environ.get('CORS_ORIGINS', ''), os.environ.get('CORS_HEADERS', ''), os.environ.get('CORS_METHODS', '')\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\n";
+    let example = "SHOP_URL=a\nSHOP_KEY=a\nCORS_ALLOW_ORIGINS=a\nCORS_ALLOW_HEADERS=a\nCORS_ALLOW_METHODS=a\n";
+    let all = compared(&[("app/a.py", code), (".env.example", example)]);
+    let certain = all.other_names.iter().filter(|o| !o.is_held()).count();
+    assert_eq!(certain, 3, "{all:#?}");
+    // Others with only the first word are no family of the longer name.
+    assert_eq!(
+        of("RESULTS_SERVER_PATH=a\nRESULTS_LEVEL=a\nRESULTS_KIND=a\n"),
+        1
+    );
+}

@@ -308,14 +308,16 @@ impl<'e> Look<'e> {
     /// What only code that puts names together may ask for.
     fn maybe_made(&self) -> Vec<Set> {
         let ends = self.ends;
-        let is_made = |s: &&&Set| {
+        let is_made = |s: &&Set| {
             ends.put_together.contains(&s.name)
                 && !ends.from_outside.contains(&s.name)
                 && !ends.may_read.contains_key(&s.name)
                 && !is_beside(&s.place)
         };
-        let all = self.unused.iter().filter(is_made);
-        all.map(|s| (*s).clone()).collect()
+        let written = self.examples_in_files();
+        let written = written.filter(|s| ends.only_written.contains(&s.name));
+        let all = self.unused.iter().copied().chain(written);
+        all.filter(is_made).cloned().collect()
     }
 
     /// What a program gets that nobody can place, when the code uses a name with one other letter. In
@@ -341,9 +343,14 @@ impl<'e> Look<'e> {
                 && !ends.put_together.contains(name)
                 && !ends.may_read.contains_key(name)
         };
-        let examples = ends.sets.iter();
-        let examples = examples.filter(|s| matches!(s.kind, Kind::Example | Kind::EnvFile));
+        let examples = self.examples_in_files();
         examples.filter(|s| is_open(&s.name)).cloned().collect()
+    }
+
+    /// What the files say that show what to set.
+    fn examples_in_files(&self) -> impl Iterator<Item = &'e Set> {
+        let all = self.ends.sets.iter();
+        all.filter(|s| matches!(s.kind, Kind::Example | Kind::EnvFile))
     }
 
     /// Whether the code reads the name in the example as well, and can do without `name`. Then a word
@@ -519,7 +526,8 @@ impl<'e> Look<'e> {
             || is_of_another
             || is_far_on_a_page(near, name, set)
             || (near >= Near::Similar && starts_the_app(set) && is_of_a_tool(set.name.as_str()))
-            || self.has_foreign_start(name, set);
+            || self.has_foreign_start(name, set)
+            || (near == Near::Similar && self.is_of_a_family(name, set));
         let doubt = if !is_only || is_doubtful || is_section(name, set) {
             Some(Why::SimilarName)
         } else if near == Near::Slip {
@@ -663,6 +671,33 @@ impl<'e> Look<'e> {
             && !is_section(name, set)
             && !self.ends.any_name
             && !self.may_be_made(name, &set.name)
+    }
+
+    /// Whether `RESULTS_SERVER_PATH` beside `RESULTS_PATH` in the code is one of several names for
+    /// something else: `RESULTS_SERVER_USER` and `RESULTS_SERVER_PORT` stand in the same file.
+    fn is_of_a_family(&self, name: &SettingName, set: &Set) -> bool {
+        let (one, other) = (name.as_str(), set.name.as_str());
+        let same = one.split('_').zip(other.split('_'));
+        let same = same.take_while(|(a, b)| a == b).count();
+        let words: Vec<&str> = other.split('_').collect();
+        if same == 0 || words.len() <= one.split('_').count() || same + 1 >= words.len() {
+            return false;
+        }
+        let (before, start) = (words[..same].join("_"), words[..=same].join("_"));
+        // `CORS_ALLOW_HEADERS` beside `CORS_HEADERS` in the code has the same word too many.
+        let has_its_own = |rest: &str| {
+            let own = format!("{before}{rest}");
+            self.ends.reads.iter().any(|r| r.name.as_str() == own)
+        };
+        let is_in = |n: &str| {
+            let rest = n.strip_prefix(start.as_str());
+            let rest = rest.filter(|rest| rest.is_empty() || rest.starts_with('_'));
+            rest.is_some_and(|rest| !has_its_own(rest))
+        };
+        let others = self.unused.iter().filter(|s| {
+            s.place.file == set.place.file && s.name != set.name && is_in(s.name.as_str())
+        });
+        others.count() >= 2
     }
 
     /// Whether what starts the app gives it `name` with a word in front that nothing shows to be one
