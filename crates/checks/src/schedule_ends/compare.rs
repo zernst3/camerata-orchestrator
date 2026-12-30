@@ -189,6 +189,44 @@ fn judge_inner(
     (inner, cut): (&[String], Cut),
     files_whole: bool,
 ) -> Outcome {
+    let own = judge_as_it_is(call, app, address, (inner, cut), files_whole);
+    if !matches!(own, Outcome::Not(Why::MayBeRewritten, _)) || cut == Cut::Short {
+        return own;
+    }
+    let Some(target) = sent_to(app, inner) else {
+        return own;
+    };
+    // Only what is right there is sure: the rule may be written for other calls.
+    let there = judge_as_it_is(call, app, address, (&target, cut), files_whole);
+    match there {
+        Outcome::Agree | Outcome::AgreeBeside(_) => there,
+        _ => own,
+    }
+}
+
+/// The address that the only rule in front of the routes makes of this one.
+fn sent_to(app: &App, segments: &[String]) -> Option<Vec<String>> {
+    let mut all = app.rules.iter().filter(|r| takes(&r.from, segments, true));
+    let rule = all.next()?;
+    // The same rule may be read twice, by the host and by the framework.
+    if all.any(|other| other.place != rule.place || other.way != rule.way) {
+        return None;
+    }
+    let is_plain = rule.does == Does::HandOn && !rule.conditional && app.prefix == BasePath::None;
+    let (from, to) = rule.way.as_ref().filter(|_| is_plain)?;
+    let target = super::sent_on::target(from, to, segments)?;
+    // Another rule, or the same one again, may take it from there.
+    let goes_on = app.rules.iter().any(|r| takes(&r.from, &target, true));
+    (!goes_on).then_some(target)
+}
+
+fn judge_as_it_is(
+    call: &Call,
+    app: &App,
+    address: &Address,
+    (inner, cut): (&[String], Cut),
+    files_whole: bool,
+) -> Outcome {
     let doubt = match rules(app, inner) {
         Taken::Redirected(place) => {
             return Outcome::Differ(Kind::Redirected(Again::Rule), Some(place));

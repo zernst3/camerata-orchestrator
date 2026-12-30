@@ -133,3 +133,42 @@ fn a_rule_whose_target_is_not_known_holds_the_pair() {
         }
     }
 }
+
+#[test]
+fn a_rule_that_leads_to_a_route_shows_the_other_end() {
+    let jobs = ("app/api/jobs/[job]/route.ts", GET);
+    let of = |to: &str, more: &str, others: &str| {
+        let config = format!("export default {{\n  async rewrites() {{\n    return [\n      {{ source: '/api/cron/:job', destination: '{to}'{more} }},\n{others}    ];\n  }},\n}};\n");
+        next(
+            "/api/cron/carts",
+            &[OTHER, jobs, ("next.config.mjs", &config)],
+        )
+    };
+    assert_eq!(of("/api/jobs/:job", "", ""), Vec::<String>::new());
+    // Only for some requests.
+    let some = ", has: [{ type: 'header', key: 'x-a' }]";
+    assert_eq!(of("/api/jobs/:job", some, ""), OPEN);
+    // Another rule takes it from there, or takes the address too.
+    for other in [
+        "      { source: '/api/jobs/:id', destination: 'https://e.example/:id' },\n",
+        "      { source: '/api/:path*', destination: 'https://e.example/:path*' },\n",
+    ] {
+        assert_eq!(of("/api/jobs/:job", "", other), OPEN, "{other}");
+    }
+    // Nothing is there.
+    assert!(of("/api/tasks/:job", "", "")[0].starts_with("no route"));
+}
+
+#[test]
+fn a_rule_that_leads_to_a_route_with_another_method() {
+    let jobs = (
+        "app/api/jobs/[job]/route.ts",
+        "export async function POST() { return new Response('a'); }",
+    );
+    let config = "export default { async rewrites() { return [{ source: '/api/cron/:job', destination: '/api/jobs/:job' }]; } };\n";
+    let found = next(
+        "/api/cron/carts",
+        &[OTHER, jobs, ("next.config.mjs", config)],
+    );
+    assert_eq!(found, OPEN);
+}

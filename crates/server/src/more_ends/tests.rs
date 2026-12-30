@@ -275,6 +275,7 @@ fn the_left_out_files_are_read_or_named() {
         ("src/agreed.ts", "export const c = 3;\n"),
         ("blob.bin", "a\0b"),
         ("logo.png", "png"),
+        ("art/logo.odd", "\0\u{1}\0\0picture\0\0"),
     ]);
     let outside = folder(&[("b.ts", "export const b = 1;\n")]);
     for (target, link) in [

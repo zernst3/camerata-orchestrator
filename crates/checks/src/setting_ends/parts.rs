@@ -20,8 +20,9 @@ impl<'t> Parts<'t> {
             CAPITALS.iter().any(|sign| line.contains(sign))
                 && READS
                     .iter()
-                    .flat_map(|sign| line.match_indices(sign).map(|(i, s)| &line[i + s.len()..]))
-                    .any(|after| !shows_a_part(after))
+                    .flat_map(|sign| line.match_indices(sign).map(|(i, s)| (i, i + s.len())))
+                    .filter(|(start, end)| is_near_capitals(line, *start, *end))
+                    .any(|(_, end)| !shows_a_part(&line[end..]))
         });
         // Spring puts the parts of a name together out of a class.
         self.of_words |=
@@ -61,6 +62,19 @@ impl<'t> Parts<'t> {
 const CAPITALS: [&str; 4] = [".toUpperCase(", ".upper()", ".upcase", "ToUpper("];
 /// What reads a setting.
 const READS: [&str; 5] = ["env[", "environ", "getenv", "ENV[", "env.get("];
+
+/// How far a read and the capitals may stand apart. In a built file everything stands in one line.
+const NEAR: usize = 200;
+
+/// Whether the read at `start` is one, and no start of a longer word such as "environment", with
+/// something beside it that writes capitals.
+fn is_near_capitals(line: &str, start: usize, end: usize) -> bool {
+    let is_word = line[..end].ends_with("environ")
+        && line[end..].starts_with(|c: char| c.is_ascii_alphabetic());
+    let from = line.floor_char_boundary(start.saturating_sub(NEAR));
+    let to = line.ceil_char_boundary((end + NEAR).min(line.len()));
+    !is_word && CAPITALS.iter().any(|sign| line[from..to].contains(sign))
+}
 
 /// Whether a read shows the name it asks for, or a part that [`Parts::read`] finds. `after` is what
 /// stands behind `getenv`: only the value is in capitals in `os.getenv("LEVEL").upper()`.

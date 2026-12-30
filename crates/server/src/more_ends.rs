@@ -17,7 +17,9 @@ use std::time::Duration;
 use camerata_api_types::features::Feature;
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
-use camerata_checks::ends_files::{may_hold_code, may_name_something, LONG_LINE, TOO_LARGE};
+use camerata_checks::ends_files::{
+    holds_data, may_hold_code, may_name_something, LONG_LINE, TOO_LARGE,
+};
 use camerata_checks::ends_stop::Stop;
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::{message_ends, schedule_ends, setting_ends, stored_ends, tool_ends};
@@ -166,13 +168,17 @@ impl Repo {
     pub(crate) fn read(root: &Path, found: &ExtractedRepo) -> Self {
         let mut files = [found.files.as_slice(), &found.reference_files].concat();
         let mut missing: Vec<(String, String)> = Vec::new();
+        // A picture of a kind that nobody knows here hides no end.
+        let is_text = |path: &&String| !is_data(&root.join(path), root);
+        let unreadable = found.skipped_unreadable.iter().filter(is_text);
+        let unreadable: Vec<String> = unreadable.cloned().collect();
         let left_out: [(&str, &[String]); 9] = [
             (TOO_LARGE, &found.skipped_oversize),
             (
                 "over the limit on the number of files",
                 &found.skipped_beyond_cap,
             ),
-            ("it could not be read as text", &found.skipped_unreadable),
+            (NOT_TEXT, &unreadable),
             (LONG_LINE, &found.skipped_long_line),
             ("it is too deeply nested to read", &found.skipped_too_deep),
             ("it is too deeply nested to read", &found.too_deep_on_disk),
@@ -207,7 +213,7 @@ impl Repo {
                         files.push((path.clone(), text));
                     }
                     // A file of an unknown type that is no text holds data.
-                    Err(NOT_TEXT) if !is_text => {}
+                    Err(NOT_TEXT) if !is_text || is_data(&root.join(path), root) => {}
                     Err(why) => missing.push((path.clone(), why.to_string())),
                 }
             }
@@ -257,6 +263,14 @@ fn links_out(root: &Path, found: &ExtractedRepo) -> Vec<String> {
 }
 
 const NOT_TEXT: &str = "it could not be read as text";
+
+fn is_data(full: &Path, root: &Path) -> bool {
+    let is_small =
+        |full: &Path| std::fs::metadata(full).is_ok_and(|m| m.len() <= MAX_FILE_BYTES as u64);
+    is_regular_file_inside(root, full)
+        && is_small(full)
+        && std::fs::read(full).is_ok_and(|bytes| holds_data(&bytes))
+}
 
 fn read_text(full: &Path, root: &Path, left: usize) -> Result<String, &'static str> {
     if !is_regular_file_inside(root, full) {

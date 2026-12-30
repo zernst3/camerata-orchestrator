@@ -58,9 +58,8 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             });
         for (name, part) in &open {
             let is_end = part.starts_with('_') && part != OF_FILE && stands_alone(text, part);
-            if is_end || (part.starts_with('_') && is_nested) {
-                unsure.insert((*name).clone());
-            } else if part.ends_with('_') && is_a_start(text, part) {
+            let is_start = || part.ends_with('_') && is_a_start(text, part);
+            if is_end || (part.starts_with('_') && is_nested) || is_start() {
                 unsure.insert((*name).clone());
             }
         }

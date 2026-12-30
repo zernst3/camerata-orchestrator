@@ -89,6 +89,22 @@ pub fn may_hold_code(path: &str) -> bool {
         && !NO_CODE.iter().any(|end| lower.ends_with(end))
 }
 
+/// Whether what stands in a file is data and no text: a picture, a store, a built program. No source
+/// file of any language has an empty byte in it, but for one whose letters take two bytes each. A
+/// file with a letter of an old code is a text that can't be read.
+pub fn holds_data(bytes: &[u8]) -> bool {
+    let start = &bytes[..bytes.len().min(4096)];
+    let empty = |odd: usize| {
+        let all = start.iter().skip(odd).step_by(2);
+        all.filter(|byte| **byte == 0).count()
+    };
+    let is_wide = start.starts_with(&[0xff, 0xfe]) || start.starts_with(&[0xfe, 0xff]) || {
+        let (even, odd) = (empty(0), empty(1));
+        even.min(odd) == 0 && even.max(odd) * 5 > start.len() * 2
+    };
+    bytes.contains(&0) && !is_wide
+}
+
 /// The files without the mark that some editors put at the start of each. Nobody sees it, and with it
 /// the first word of a file is another word.
 pub(crate) fn without_marks(files: &[(String, String)]) -> Cow<'_, [(String, String)]> {
@@ -106,6 +122,20 @@ pub(crate) fn without_marks(files: &[(String, String)]) -> Cow<'_, [(String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_is_told_from_text_in_another_code() {
+        let wide =
+            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        assert!(holds_data(
+            b"\x89PIC\r\n\0\0\0\rIHDR\0\x01\xff\x12\0abcdefgh"
+        ));
+        assert!(!holds_data(b"const a = 'x';\n"));
+        // One letter in an old code, and text with two bytes for each letter.
+        assert!(!holds_data(b"const a = '\xe9';\n"));
+        assert!(!holds_data(&wide("const a = process.env.SHOP_URL;\n")));
+        assert!(!holds_data(&[&[0xff, 0xfe][..], &wide("a")].concat()));
+    }
 
     #[test]
     fn a_file_that_could_not_be_read_matters_when_an_end_may_stand_in_it() {

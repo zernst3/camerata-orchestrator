@@ -11,6 +11,7 @@ use super::form::{
     Set, SettingName, Why,
 };
 use super::images::lies_in;
+use super::left_over::other_half;
 use super::mentions::is_for_a_try;
 use super::names::{is_other_order, is_plural, near};
 use super::started::{is_of_a_tool, top};
@@ -146,6 +147,8 @@ struct Look<'e> {
     deployed: BTreeSet<(&'e str, &'e SettingName)>,
     /// What a file names or sets for the app and nothing uses.
     unused: Vec<&'e Set>,
+    /// The same for lines that are commented out. None of them is taken for the other half of a pair.
+    commented: Vec<&'e Set>,
     /// Names a package reads and its example does not have.
     unset: Vec<(&'e str, &'e SettingName)>,
     /// Pages of which half of the listed names, or more, are settings that the code uses.
@@ -257,6 +260,8 @@ impl<'e> Look<'e> {
     fn unused_examples(&self) -> Vec<Set> {
         let is_example = |s: &&&Set| match s.kind {
             Kind::Example | Kind::EnvFile => true,
+            // A person takes the sign away, and nothing happens.
+            Kind::ExampleComment => !self.ends.may_read.contains_key(&s.name),
             Kind::Page => {
                 let is_told = self.ends.may_read.contains_key(&s.name);
                 let is_of_the_app = self.of_the_app.contains(s.place.file.as_str());
@@ -279,7 +284,7 @@ impl<'e> Look<'e> {
             ends.put_together.contains(name) && !ends.from_outside.contains(name)
         };
         let (mut found, others) = (Vec::new(), &mut Vec::new());
-        for set in &self.unused {
+        for set in self.unused.iter().chain(&self.commented) {
             match is_example(&set) && !is_made(&set.name) {
                 true => found.push((*set).clone()),
                 false => others.push(*set),
@@ -448,6 +453,7 @@ impl<'e> Look<'e> {
             deployed: of(Kind::Deployment)
                 .map(|s| (s.unit.as_str(), &s.name))
                 .collect(),
+            commented: of(Kind::ExampleComment).filter(|s| !is_used(s)).collect(),
             unused: ends
                 .sets
                 .iter()
@@ -780,6 +786,17 @@ impl<'e> Look<'e> {
             return match need {
                 Need::Needed => Outcome::LeftOut(Why::SetElsewhere),
                 _ => Outcome::Not(Why::SetElsewhere, None),
+            };
+        }
+        let half = other_half((unit, name), &self.unused, &self.unset, self.ends);
+        if let Some(set) = half {
+            let stops = reads
+                .iter()
+                .any(|r| r.need >= Need::Must && !is_beside(&r.place));
+            let is_sure = stops && self.files_whole && !self.ends.any_name;
+            return match is_sure {
+                true => Outcome::Other(Near::Similar, set),
+                false => Outcome::Not(Why::SimilarName, Some(set)),
             };
         }
         if !self.ends.described.contains(unit) {

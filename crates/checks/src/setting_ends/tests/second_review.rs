@@ -146,7 +146,8 @@ fn a_name_in_a_comment_of_the_example_is_named_there() {
     // It is no other spelling of anything: whoever wrote it took it out.
     let old = compared(&[(".env.example", "# REDIS_URI=\n"), ("src/app.ts", READ)]);
     assert_eq!(lines(&old), [format!("left out: REDIS_URL: {NOTHING}")]);
-    assert!(old.set_and_not_used.is_empty());
+    // Someone who takes the sign away sets nothing, so it has a line.
+    assert_eq!(old.set_and_not_used.len(), 1);
 }
 
 #[test]

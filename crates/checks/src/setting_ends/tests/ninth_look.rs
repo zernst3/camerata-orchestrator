@@ -149,3 +149,94 @@ fn a_name_that_the_system_reads_itself() {
     // One that no system has.
     assert_eq!(of("SSL_CERT", "SSL_CERT_BODY"), [1, 1]);
 }
+
+#[test]
+fn a_word_that_only_begins_like_a_read() {
+    let of = |line: &str| {
+        let code =
+            format!("import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\n{line}\n");
+        let example = "SHOP_URL=a\nSHOP_KEY=a\nSHOP_COLOURS=a\n";
+        let files = [("app/a.py", code.as_str()), (".env.example", example)];
+        let notes = compared(&files).notes().into_iter().map(|n| n.line());
+        notes.collect::<Vec<_>>().join("\n")
+    };
+    let unused = "no file we read uses it";
+    let made = "puts the name together while it runs";
+    assert!(of("print('State of environment', a.upper())").contains(unused));
+    assert!(of("b = os.environ[a.upper()]").contains(made));
+    // In a built file everything stands in one line.
+    let far = format!("c = a.upper(); {} b = os.environ[a]", "d = 1; ".repeat(100));
+    assert!(of(&far).contains(unused));
+}
+
+#[test]
+fn a_setting_that_is_commented_out_in_the_example() {
+    let of = |line: &str, more: &str| {
+        let code = format!("import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.environ.get('SHOP_DEPLOYMENT_ID')\n{more}\n");
+        let example = format!("SHOP_URL=a\nSHOP_KEY=a\n{line}\n");
+        let files = [("app/a.py", code.as_str()), (".env.example", &example)];
+        let notes = compared(&files).notes().into_iter().map(|n| n.line());
+        notes.collect::<Vec<_>>().join("\n")
+    };
+    for line in ["# SHOP_DEPLOYMENT_NAME=a", "#SHOP_DEPLOYMENT_NAME="] {
+        assert!(of(line, "").contains(".env.example:3"), "{line}");
+        // Some code reads it.
+        let read = of(line, "c = os.environ.get('SHOP_DEPLOYMENT_NAME')");
+        assert!(!read.contains(".env.example:3"), "{line}: {read}");
+    }
+    // A sentence, and a setting of somebody else.
+    for line in ["# Use a=b here", "# HTTP_PROXY=a", "# PIP_INDEX_URL=a"] {
+        assert!(!of(line, "").contains(".env.example:3"), "{line}");
+    }
+}
+
+#[test]
+fn one_word_instead_of_another() {
+    let code = |last: &str| {
+        format!(
+            "import os\na = os.environ['SHOP_DB_HOST'], os.environ['SHOP_DB_USER']\nb = {last}\n"
+        )
+    };
+    let example = "SHOP_DB_HOST=a\nSHOP_DB_USER=a\nSHOP_DB_NAME=a\n";
+    let of = |last: &str, example: &str| {
+        let code = code(last);
+        lines(&compared(&[("app/a.py", &code), (".env.example", example)]))
+    };
+    let is_certain = |all: &[String]| {
+        let start = "other name: SHOP_DB_DATABASE";
+        all.iter()
+            .any(|l| l.starts_with(start) && l.contains("SHOP_DB_NAME"))
+    };
+    let needed = "os.environ['SHOP_DB_DATABASE']";
+    assert!(is_certain(&of(needed, example)));
+    // It goes on without the setting, or two of either side are left over.
+    let without = of("os.getenv('SHOP_DB_DATABASE')", example);
+    let doubt = "not compared: SHOP_DB_DATABASE: another place names a similar setting";
+    assert!(without[0].starts_with(doubt), "{without:#?}");
+    let two = format!("{needed}, os.environ['SHOP_DB_PORT']");
+    assert!(!is_certain(&of(&two, example)));
+    let more = format!("{example}SHOP_DB_SCHEMA=a\n");
+    assert!(!is_certain(&of(needed, &more)));
+    // The other one stands there too, or code reads the name.
+    let both = format!("{example}SHOP_DB_DATABASE=a\n");
+    assert!(!is_certain(&of(needed, &both)));
+    let read = format!("{needed}, os.environ['SHOP_DB_NAME']");
+    assert!(!is_certain(&of(&read, example)));
+    // Nothing else of the kind stands there.
+    assert!(!is_certain(&of(needed, "SHOP_URL=a\nSHOP_DB_NAME=a\n")));
+}
+
+#[test]
+fn one_word_instead_of_another_where_the_app_is_started() {
+    let code = "import os\na = os.environ['SHOP_DB_HOST'], os.environ['SHOP_DB_USER']\nb = os.environ['SHOP_DB_DATABASE']\n";
+    let block =
+        "    environment:\n      SHOP_DB_HOST: a\n      SHOP_DB_USER: a\n      SHOP_DB_NAME: a\n";
+    let of = |service: &str| {
+        let compose = format!("services:\n{service}{block}");
+        let files = [("app/a.py", code), DOCKER, ("compose.yml", &compose)];
+        let found = compared(&files);
+        found.other_names.iter().filter(|o| !o.is_held()).count()
+    };
+    assert_eq!(of("  web:\n    build: .\n"), 1);
+    assert_eq!(of("  web:\n    image: acme/other:1\n"), 0);
+}
