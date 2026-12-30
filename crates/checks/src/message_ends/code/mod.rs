@@ -203,7 +203,7 @@ pub(super) struct Code<'p, 's> {
     /// What was put away and is looked at now. A message that isn't sent may be put there again.
     storing: RefCell<Vec<At>>,
     /// The fields of a class that something else than the class uses, by file and name.
-    reached: RefCell<HashMap<(FileId, &'s str), bool>>,
+    reached: RefCell<HashMap<(FileId, &'s str, &'s str), bool>>,
 }
 
 /// What a function that is given back does with one that its maker got.

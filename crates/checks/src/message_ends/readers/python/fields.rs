@@ -245,6 +245,12 @@ impl<'t> Walk<'t> {
                         if is_set {
                             fields.all.insert(key.to_string(), Shape::Unknown);
                         }
+                    } else if let Some(more) = outer
+                        .filter(|call| key == "update" && call.kind() == "call")
+                        .and_then(|call| self.put_in_by(at, call))
+                    {
+                        let more = more.into_iter().map(|key| (key, Shape::Unknown));
+                        fields.all.extend(more);
                     } else if !matches!(key, "get" | "items" | "keys" | "values" | "copy") {
                         fields.open = true;
                     }
@@ -283,6 +289,22 @@ impl<'t> Walk<'t> {
             }
         }
         fields
+    }
+
+    /// The fields of `data.update({"at": now()})` and `data.update(at=now())`. `None` when the
+    /// code doesn't show them.
+    fn put_in_by(&self, at: usize, call: Node<'t>) -> Option<Vec<String>> {
+        let file = &self.files[at];
+        let given = Arguments::of(file, call);
+        let mut found: Vec<String> = Vec::new();
+        found.extend(given.named.iter().map(|(name, _)| name.to_string()));
+        for table in &given.plain {
+            (table.kind() == "dictionary").then_some(())?;
+            for pair in named_children(*table) {
+                found.push(file.plain_text(pair.child_by_field_name("key")?)?);
+            }
+        }
+        (!given.is_open).then_some(found)
     }
 
     /// What `data["order"] = {...}` gives, when it stands beside the line that made `data`, so

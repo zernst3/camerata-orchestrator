@@ -30,6 +30,8 @@ const WAYS: &[&str] = &[
     "const queue = [];\nfunction tell(msg) {\n  if (socket.readyState !== 1) return queue.push(msg);\n  socket.send(JSON.stringify(msg));\n}\nsocket.onopen = () => { queue.forEach((one) => tell(one)); queue.length = 0; };",
     "const queue = [];\nfunction tell(msg) {\n  if (socket.readyState !== 1) { queue.push(msg); return; }\n  socket.send(JSON.stringify(msg));\n}\nsocket.onopen = () => { while (queue.length > 0) { const next = queue.shift(); if (next) tell(next); } };",
     "class Line {\n  waiting = [];\n  tell(msg) {\n    const json = JSON.stringify(msg);\n    if (socket.readyState !== 1) this.waiting.push(json);\n    else socket.send(json);\n  }\n  flush() { this.waiting.forEach((json) => socket.send(json)); this.waiting = []; }\n}\nconst line = new Line();\nsocket.onopen = () => line.flush();\nconst tell = (msg) => line.tell(msg);",
+    "const app = { waiting: null };\nfunction tell(msg) {\n  const json = JSON.stringify(msg);\n  if (socket.readyState !== 1) { app.waiting = json; return; }\n  socket.send(json);\n}\nsocket.onopen = () => { if (app.waiting) { socket.send(app.waiting); app.waiting = null; } };",
+    "const app = { live: { queue: [] } };\nfunction tell(msg) {\n  if (socket.readyState !== 1) app.live.queue.push(JSON.stringify(msg));\n  else socket.send(JSON.stringify(msg));\n}\nsocket.onopen = () => { while (app.live.queue.length) socket.send(app.live.queue.shift()); };",
 ];
 
 #[test]
@@ -53,6 +55,11 @@ fn what_is_kept_may_come_from_somewhere_else() {
         (WAYS[2], "queue = load();"),
         (WAYS[2], "export { queue };"),
         (WAYS[5], "line.waiting.push(load());"),
+        (WAYS[6], "app.waiting = load();"),
+        (WAYS[6], "Object.assign(app, { waiting: load() });"),
+        (WAYS[6], "const other = app;\nother.waiting = load();"),
+        (WAYS[7], "app.live.queue.push(load());"),
+        (WAYS[7], "app.live.queue = load();"),
     ] {
         println!("{more}");
         let seen = kept(&format!("{way}\n{more}"), &wrong);

@@ -84,12 +84,54 @@ fn an_object_around_the_connection_that_adds_nothing() {
         let seen = python(class, change, handler, &page);
         assert!(seen.found.differences.is_empty(), "{:#?}", lines(&seen));
     }
-    let change = "await self.ws.send_json({**data, \"at\": now()})";
     let page = PAGE.replace("m.order", "m.orderId");
-    let seen = python(LINE, change, &line, &page);
-    let all = lines(&seen).concat();
-    assert_eq!(seen.found.differences.len(), 1, "{all}");
-    assert!(all.contains("`orderId` is read"), "{all}");
+    for (class, change, handler) in [
+        (
+            LINE,
+            "await self.ws.send_json({**data, \"at\": now()})",
+            &line,
+        ),
+        (
+            LINE,
+            "data[\"at\"] = now()\n        await self.ws.send_json(data)",
+            &line,
+        ),
+        (
+            LINE,
+            "data.update({\"at\": now()})\n        await self.ws.send_json(data)",
+            &line,
+        ),
+        (
+            MANAGER,
+            "data[\"at\"] = now()\n            await ws.send_json(data)",
+            &manager,
+        ),
+    ] {
+        let seen = python(class, change, handler, &page);
+        let all = lines(&seen).concat();
+        assert_eq!(seen.found.differences.len(), 1, "{change} {all}");
+        assert!(all.contains("`orderId` is read"), "{all}");
+    }
+}
+
+/// A type that the page doesn't know, sent through an object that only passes it on.
+#[test]
+fn an_object_around_the_connection_leaves_nothing_open() {
+    let line = format!("    line = Line(ws)\n{}", SENDS.replace('X', "line"));
+    let change = "await self.ws.send_json(data)";
+    let page = PAGE.replace("m.at.trim()", "1");
+    let right = python(LINE, change, &line, &page);
+    assert_eq!(lines(&right).len(), 1, "{:#?}", lines(&right));
+    let wrong = python(LINE, change, &line.replace("\"paid\"", "\"payed\""), &page);
+    assert_eq!(wrong.found.differences.len(), 2, "{:#?}", lines(&wrong));
+    // It sends something of its own too.
+    let more = format!("{change}\n        await self.ws.send_json(load())");
+    let open = python(LINE, &more, &line.replace("\"paid\"", "\"payed\""), &page);
+    assert!(
+        !lines(&open).concat().contains("nothing sends it"),
+        "{:#?}",
+        lines(&open)
+    );
 }
 
 /// A function around the handler of a job sets a field of it.

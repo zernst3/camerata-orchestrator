@@ -8,8 +8,8 @@ use crate::client_server::syntax::module::{is_class, Binding, Scoped};
 #[derive(Clone, Copy)]
 enum Keeper<'s> {
     Name(Scoped<'s>),
-    /// `this.waiting`
-    Field(&'s str),
+    /// `this.waiting`, `app.waiting`: the object and the field.
+    Field(&'s str, &'s str),
 }
 
 /// What of a list is no other content: it is read, made shorter or copied.
@@ -125,10 +125,12 @@ impl<'p, 's> Code<'p, 's> {
             "member_expression" => {
                 let of = tree.child(node, "object")?;
                 let name = tree.text(tree.child(node, "property")?);
-                if !tree.is(of, "this") {
+                let of = module.bare(of);
+                if !is_plain_object(module, of) {
                     return None;
                 }
-                (Keeper::Field(name), module.members_called(name).to_vec())
+                let places = module.members_called(name).to_vec();
+                (Keeper::Field(tree.text(of), name), places)
             }
             _ => return None,
         };
@@ -138,10 +140,11 @@ impl<'p, 's> Code<'p, 's> {
             is_list,
             found: Vec::new(),
         };
-        if let Keeper::Field(name) = keeper {
-            // `waiting = [];` in the class
+        if let Keeper::Field(of, name) = keeper {
+            // `waiting = [];` in the class, `const app = { waiting: null }`
             for value in module.given_as(name) {
-                if tree.kind(tree.parent(*value)).ends_with("field_definition") {
+                let is_of_class = tree.kind(tree.parent(*value)).ends_with("field_definition");
+                if is_of_class == (of == "this") {
                     given.add(*value)?;
                 }
             }
@@ -151,14 +154,15 @@ impl<'p, 's> Code<'p, 's> {
         }
         // Last, because it looks through every file.
         match keeper {
-            Keeper::Field(name) if self.is_reached_from_outside(file, name) => None,
+            Keeper::Field(of, name) if self.is_reached_from_outside(file, of, name) => None,
             _ => Some(given.found),
         }
     }
 
-    /// Whether something else than its own class in its own file uses a field with this name.
-    fn is_reached_from_outside(&self, own: FileId, name: &'s str) -> bool {
-        if let Some(known) = self.reached.borrow().get(&(own, name)) {
+    /// Whether something else than its own class in its own file uses a field with this name. A
+    /// field of `app` is used through `app` alone.
+    fn is_reached_from_outside(&self, own: FileId, by: &'s str, name: &'s str) -> bool {
+        if let Some(known) = self.reached.borrow().get(&(own, by, name)) {
             return *known;
         }
         let is_reached = self.program.files().any(|(file, module)| {
@@ -168,11 +172,16 @@ impl<'p, 's> Code<'p, 's> {
             is_taken
                 || module.members_called(name).iter().any(|place| {
                     let of = tree.child(*place, "object");
+                    if by != "this" {
+                        return file != own || of.map(|of| tree.text(module.bare(of))) != Some(by);
+                    }
                     let is_this = of.is_some_and(|of| tree.is(of, "this"));
                     !is_this || (file != own && is_in_an_heir(module, *place))
                 })
         });
-        self.reached.borrow_mut().insert((own, name), is_reached);
+        self.reached
+            .borrow_mut()
+            .insert((own, by, name), is_reached);
         is_reached
     }
 }
@@ -186,7 +195,7 @@ impl<'s> Filling<'_, 's> {
                 tree.is(node, "identifier")
                     && self.module.key_of(tree.text(node), node) == Some(key)
             }
-            Keeper::Field(name) => {
+            Keeper::Field(_, name) => {
                 tree.is(node, "member_expression")
                     && tree.child(node, "property").map(|p| tree.text(p)) == Some(name)
             }
@@ -318,6 +327,19 @@ impl<'s> Filling<'_, 's> {
             _ => None,
         }
     }
+}
+
+/// `this`, `app`, `app.live`
+fn is_plain_object(module: &Module<'_>, of: NodeId) -> bool {
+    let tree = &module.tree;
+    let mut node = of;
+    while tree.is(node, "member_expression") {
+        let Some(inner) = tree.child(node, "object") else {
+            return false;
+        };
+        node = inner;
+    }
+    matches!(tree.kind(node), "this" | "identifier")
 }
 
 /// `queue` of `[...queue]`, `queue.splice(0)` and `queue.slice()`.

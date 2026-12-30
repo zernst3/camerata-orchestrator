@@ -413,12 +413,46 @@ impl<'t> Walk<'t> {
                     call.kind() == "call" && call.child_by_field_name("function") == Some(whole)
                 });
                 match call {
+                    Some(call) if self.gives_its_own((at, call), (file, function)) => {}
                     Some(call) => found.all.push((at, call)),
                     None => found.complete = false,
                 }
             }
         }
         Some(found)
+    }
+
+    /// `self.ws.send_json(data)` inside `def send_json(self, data)`: it gives what it was given,
+    /// so it brings nothing new, whatever it calls.
+    fn gives_its_own(&self, (at, call): In<'t>, (file, function): In<'t>) -> bool {
+        let here = &self.files[at];
+        if at != file || here.above(call, &["function_definition"]) != Some(function) {
+            return false;
+        }
+        let list = function.child_by_field_name("parameters");
+        let own: Vec<&str> = list
+            .into_iter()
+            .flat_map(named_children)
+            .filter_map(|p| here.name_of_parameter(p))
+            .filter(|name| !matches!(*name, "self" | "cls"))
+            .collect();
+        let given = Arguments::of(here, call);
+        let is_same = |(index, value): (usize, &Node<'t>)| {
+            let name = here.text(*value);
+            value.kind() == "identifier"
+                && own.get(index) == Some(&name)
+                && here
+                    .scopes
+                    .value_in(Some(function.start_byte()), name)
+                    .is_none()
+        };
+        !given.is_open
+            && !given.plain.is_empty()
+            && given
+                .named
+                .iter()
+                .all(|(name, value)| here.text(*value) == *name)
+            && given.plain.iter().enumerate().all(is_same)
     }
 
     /// The calls of a function that stands in another one: by its name, and where it is handed
