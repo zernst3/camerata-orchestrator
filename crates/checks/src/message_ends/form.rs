@@ -221,6 +221,20 @@ pub struct Lists {
     pub(super) by_type: Vec<ByType>,
     /// The roads on which code of the app adds to each message on its way.
     pub(super) added_to: BTreeSet<&'static str>,
+    /// Web sockets whose messages are made or taken apart in another file than the connection.
+    pub(super) apart: BTreeSet<Apart>,
+}
+
+/// A connection in one file and its messages in another.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Apart {
+    pub(super) repo: String,
+    pub(super) connection: String,
+    pub(super) messages: String,
+    /// Whether it is the end of the app.
+    pub(super) is_app: bool,
+    /// Whether it leads to one program only: its address isn't what a caller gives.
+    pub(super) is_one: bool,
 }
 
 /// One type of the messages of an event: `paid` of `emit("update", { type: "paid" })`.

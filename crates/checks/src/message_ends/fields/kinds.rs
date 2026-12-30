@@ -230,6 +230,16 @@ impl Look<'_, '_, '_> {
                 node,
             };
             let up = tree.parent(at.node);
+            if let Some(asked) = self.asked.get(at) {
+                let tests = asked.all.iter().map(|(at, name, leads_to)| Test {
+                    at: *at,
+                    key: Some(name.clone()),
+                    is_start: false,
+                    leads_to: *leads_to,
+                });
+                found.entry(key.clone()).or_default().extend(tests);
+                continue;
+            }
             let mut add = |names: At, leads_to: At| {
                 let kind = self.code.program.kind(names);
                 if !matches!(kind, "null" | "undefined" | "true" | "false" | "number") {
@@ -309,6 +319,17 @@ impl Look<'_, '_, '_> {
         found
     }
 
+    /// `on.has(msg.type)` beside `on.get(msg.type)`.
+    fn is_a_known_table(&self, call: At) -> bool {
+        let text = |at: At| {
+            let module = self.code.program.module(at.file)?;
+            Some((at.file, module.tree.text(at.node)))
+        };
+        let table = self.code.method(call).and_then(|(table, _)| text(table));
+        let mut known = self.asked.values().filter(|asked| asked.complete);
+        table.is_some() && known.any(|asked| text(asked.table) == table)
+    }
+
     fn is_in_a_list(&self, call: At) -> bool {
         let list = self.code.method(call).map(|(list, _)| self.listed(list));
         list.is_some_and(|list| !list.is_empty())
@@ -383,7 +404,8 @@ impl Look<'_, '_, '_> {
             }
         }
         for (path, depends_on) in &self.went {
-            if path.value == 0 && self.left_of(depends_on, key, name).is_some() {
+            let is_open = path.value == 0 && !is_at(path, key);
+            if is_open && self.left_of(depends_on, key, name).is_some() {
                 taken.goes_on.insert(path.clone());
             }
         }
@@ -461,6 +483,9 @@ impl Look<'_, '_, '_> {
             if path.value != 0 || !is_at(path, key) {
                 return false;
             }
+            if let Some(asked) = self.asked.get(at) {
+                return !asked.complete;
+            }
             let Some(module) = self.code.program.module(at.file) else {
                 return false;
             };
@@ -490,6 +515,7 @@ impl Look<'_, '_, '_> {
                         || super::taken::is_log(of)
                         || method == "String"
                         || method == "includes" && self.is_in_a_list(call)
+                        || method == "has" && self.is_a_known_table(call)
                         || tree.is(call.node, "new_expression")
                             && tree
                                 .child(call.node, "constructor")

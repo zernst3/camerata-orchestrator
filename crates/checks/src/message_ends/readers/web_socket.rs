@@ -8,13 +8,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{Library, Use};
 use crate::client_server::app::flow::{Act, Start};
-use crate::client_server::syntax::{plain_key, At, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Value};
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::kinds::{kinds, Others, KEYS};
 use crate::message_ends::fields::taken::Wire;
 use crate::message_ends::fields::Body;
-use crate::message_ends::form::{End, Gap, Lists, OtherEnd, Road, Side};
+use crate::message_ends::form::{Apart, End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Fit, Pattern};
 use kept::Kept;
 
@@ -96,6 +96,10 @@ struct Walk<'c, 'p, 's> {
     seen: HashSet<(At, Part)>,
     parts: BTreeMap<Part, BTreeSet<At>>,
     kept: Kept<'s>,
+    /// The file of the connection that is looked at, and whether it leads to one program.
+    connection: Option<(FileId, bool)>,
+    /// Whether a caller gives its address.
+    is_given: bool,
 }
 
 fn read(code: &Code<'_, '_>, lists: &mut Lists) {
@@ -105,6 +109,8 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
         seen: HashSet::new(),
         parts: BTreeMap::new(),
         kept: Kept::default(),
+        connection: None,
+        is_given: false,
     };
     for call in code.calls() {
         walk.made_by(call);
@@ -176,7 +182,11 @@ impl<'s> Walk<'_, '_, 's> {
             let gap = self.code.gap_elsewhere(Some(side), road, call);
             self.lists.gaps.extend(gap.map(|gap| Gap { place, ..gap }));
         }
+        let address = self.code.argument(call, 0);
+        let is_given = |a: At| matches!(self.code.program.value(a), Value::Param(..));
+        self.is_given = address.is_none_or(is_given);
         self.follow(Start::Made(call), call, Part::App, is_elsewhere);
+        self.is_given = false;
     }
 
     /// `new WebSocketServer({ port })`
@@ -217,6 +227,7 @@ impl<'s> Walk<'_, '_, 's> {
 
     fn follow(&mut self, start: Start<'s>, at: At, part: Part, is_elsewhere: bool) {
         self.parts.entry(part).or_default().insert(at);
+        self.connection = Some((at.file, !self.is_given));
         if let Start::Param(function, 0) = start {
             self.keep(function, part);
         }
@@ -274,6 +285,7 @@ impl<'s> Walk<'_, '_, 's> {
         if !matches!(method, "send" | "on" | "addEventListener") {
             return;
         }
+        self.connection = None;
         let handed = self.is_handed_in(object, MAX_HANDED);
         let is_kept = self.is_kept(object) || handed.is_some();
         // A function that also gets something else sends something else too.
@@ -402,6 +414,19 @@ impl<'s> Walk<'_, '_, 's> {
     fn add(&mut self, mut end: End, is_elsewhere: bool) {
         if is_elsewhere {
             end.other_end = OtherEnd::Outside(ELSEWHERE);
+        }
+        if let Some((file, is_one)) = self.connection {
+            let connection = self.code.program.path(file).to_string();
+            if connection != end.place.file {
+                let (repo, messages, is_app) = end_of(&end);
+                self.lists.apart.insert(Apart {
+                    repo,
+                    connection,
+                    messages,
+                    is_app,
+                    is_one,
+                });
+            }
         }
         if !self.lists.ends.contains(&end) {
             self.lists.ends.push(end);
@@ -628,6 +653,7 @@ fn is_called_a_socket(name: &str) -> bool {
 /// other end nobody knows is one where not a single name of its file is known there.
 pub(in crate::message_ends) fn settle(lists: &mut Lists) {
     let is_ours = |end: &End| matches!(end.road, TO_APP | TO_SERVER);
+    let all_apart = std::mem::take(&mut lists.apart);
     let mut taken: BTreeSet<(&'static str, Pattern)> = BTreeSet::new();
     for end in lists.ends.iter().filter(|end| is_ours(end)) {
         if end.side == Side::Receives && end.channel.plain().is_some() {
@@ -681,11 +707,33 @@ pub(in crate::message_ends) fn settle(lists: &mut Lists) {
         }
     }
     // Every other program says "error" too.
-    let has_met = |of: &(String, String, bool)| {
+    let has_own = |of: &(String, String, bool)| {
         met.get(of).is_some_and(|names| {
             let mut own = names.iter().filter(|n| !COMMON.contains(&n.as_str()));
             own.next().is_some() || names.len() > 2
         })
+    };
+    let of_connection = |apart: &Apart, file: &str| {
+        let file = file.to_string();
+        (apart.repo.clone(), file, apart.is_app)
+    };
+    // What a connection is, all its messages say, wherever they stand.
+    let has_met = |of: &(String, String, bool)| {
+        let is_met = |apart: &&Apart| has_own(&of_connection(apart, &apart.messages));
+        let is_by_its_messages = |connection: &(String, String, bool), only_one: bool| {
+            has_own(connection)
+                || all_apart.iter().any(|apart| {
+                    of_connection(apart, &apart.connection) == *connection
+                        && (apart.is_one || !only_one)
+                        && is_met(&apart)
+                })
+        };
+        is_by_its_messages(of, false)
+            || all_apart.iter().any(|apart| {
+                apart.is_one
+                    && of_connection(apart, &apart.messages) == *of
+                    && is_by_its_messages(&of_connection(apart, &apart.connection), true)
+            })
     };
     let is_known = |end: &End| has_met(&end_of(end));
     let every = Pattern::any();

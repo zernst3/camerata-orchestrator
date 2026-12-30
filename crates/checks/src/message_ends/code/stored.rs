@@ -15,7 +15,8 @@ enum Keeper<'s> {
 /// What of a list is no other content: it is read, made shorter or copied.
 const ONLY_READS: &[&str] = &[
     "at", "entries", "every", "filter", "find", "forEach", "includes", "indexOf", "join", "length",
-    "map", "pop", "reverse", "shift", "slice", "some", "values",
+    "map", "pop", "reverse", "shift", "slice", "some", "values", // A set has these too.
+    "clear", "delete", "has", "size",
 ];
 /// They give a list with some of the same content.
 const SAME: &[&str] = &["filter", "reverse", "slice", "splice", "values"];
@@ -210,6 +211,15 @@ impl<'s> Filling<'_, 's> {
         if self.is_it(value) {
             return Some(());
         }
+        if tree.is(value, "new_expression") {
+            let of = tree.child(value, "constructor").map(|c| tree.text(c));
+            let arguments = self.module.arguments(value);
+            return match (of, arguments.as_slice()) {
+                (Some("Set"), []) => Some(()),
+                (Some("Set"), [list]) => self.add(*list),
+                _ => None,
+            };
+        }
         tree.is(value, "array").then_some(())?;
         for item in tree.children(value) {
             self.item(item)?;
@@ -293,7 +303,7 @@ impl<'s> Filling<'_, 's> {
         let is_called = tree.child(call, "function") == Some(member);
         let arguments = self.module.arguments(call);
         match method {
-            "push" | "unshift" if is_called => {
+            "push" | "unshift" | "add" if is_called => {
                 for argument in arguments {
                     self.item(argument)?;
                 }
@@ -337,7 +347,7 @@ fn list_of(module: &Module<'_>, node: NodeId) -> NodeId {
 }
 
 /// The list that a name goes over: `for (const one of queue)`, `queue.forEach((one) => ...)`.
-fn one_of(module: &Module<'_>, name: NodeId) -> Option<NodeId> {
+pub(super) fn one_of(module: &Module<'_>, name: NodeId) -> Option<NodeId> {
     let tree = &module.tree;
     let (scope, text) = module.key_of(tree.text(name), name)?;
     if let Some(Binding::Param(param)) = module.binding_at((scope, text)) {

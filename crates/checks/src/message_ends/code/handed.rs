@@ -56,9 +56,8 @@ impl<'p, 's> Code<'p, 's> {
         let ([key], 0) = (param.path.as_slice(), param.index) else {
             return false;
         };
-        let tags = self.tags.get_or_init(|| self.all_tags());
-        let tags = tags.get(&param.function).into_iter().flatten();
-        let mut values = tags.filter_map(|tag| self.attribute(*tag, key));
+        let tags = self.tags_of(param.function).into_iter();
+        let mut values = tags.filter_map(|tag| self.attribute(tag, key));
         values.any(|value| self.is_or_gets(value, function, left))
     }
 
@@ -70,7 +69,7 @@ impl<'p, 's> Code<'p, 's> {
     }
 
     /// The function an expression stands for, also when React keeps it.
-    fn kept_function(&self, at: At) -> Option<At> {
+    pub(super) fn kept_function(&self, at: At) -> Option<At> {
         if let Some(function) = self.function(at) {
             return Some(function);
         }
@@ -81,9 +80,15 @@ impl<'p, 's> Code<'p, 's> {
         self.function(self.argument(kept, 0)?)
     }
 
-    fn is_of_react(&self, call: At, name: &str) -> bool {
+    pub(in crate::message_ends) fn is_of_react(&self, call: At, name: &str) -> bool {
         let from = self.called_from(call);
         from.is_some_and(|(package, path)| package == "react" && path.last() == Some(&name))
+    }
+
+    /// Every tag of a component.
+    pub(super) fn tags_of(&self, component: At) -> Vec<At> {
+        let tags = self.tags.get_or_init(|| self.all_tags());
+        tags.get(&component).cloned().unwrap_or_default()
     }
 
     /// The tags of each component: `<Page />`, by the function of the component.
@@ -127,7 +132,7 @@ impl<'p, 's> Code<'p, 's> {
     }
 
     /// The expression that a tag gives an attribute.
-    fn attribute(&self, tag: At, key: &str) -> Option<At> {
+    pub(super) fn attribute(&self, tag: At, key: &str) -> Option<At> {
         let tree = &self.program.module(tag.file)?.tree;
         let attribute = tree.children(tag.node).find(|part| {
             tree.is(*part, "jsx_attribute")

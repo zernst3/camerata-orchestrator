@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 
 use super::{Library, Use};
 use crate::client_server::syntax::{At, Value};
-use crate::message_ends::code::{Code, Maker};
+use crate::message_ends::code::behind::Callers;
+use crate::message_ends::code::{By, Code, Maker};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::taken::taken;
 use crate::message_ends::fields::{Body, Fields, Given, Shape};
@@ -45,7 +46,7 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
                 code,
                 lists,
                 (Side::Sends, call, name),
-                &detail(code, call),
+                |by| detail(code, call, by),
                 is_own,
             );
         } else if let Some((object, "addEventListener")) = code.method(call) {
@@ -93,7 +94,7 @@ fn made_event(code: &Code<'_, '_>, call: At) -> Option<At> {
 }
 
 /// What the event holds. Without `detail` it holds nothing.
-fn detail(code: &Code<'_, '_>, call: At) -> Body {
+fn detail(code: &Code<'_, '_>, call: At, by: Option<By>) -> Body {
     let nothing = Body::Given(Given {
         values: vec![Shape::Fields(Fields::default())],
         ..Given::default()
@@ -105,7 +106,7 @@ fn detail(code: &Code<'_, '_>, call: At) -> Body {
         return Body::NotShown;
     };
     match code.member_in(object, "detail") {
-        Some(detail) => Body::Given(given(code, &[detail], call, None)),
+        Some(detail) => Body::Given(given(code, &[detail], call, by.map(|by| by.call))),
         None => match code.names_of_member(object, "detail") {
             None => nothing,
             Some(_) => Body::NotShown,
@@ -135,10 +136,12 @@ fn listens(
         return;
     };
     let handler = code.argument(call, 1);
-    let body = handler.and_then(|handler| taken(code, handler, 0));
-    let body = body.map_or(Body::NotShown, |all| Body::Taken(all.inside("detail")));
+    let body = |by: Option<By>| {
+        let taken = handler.and_then(|handler| taken(code, handler, 0, Callers::of(by)));
+        taken.map_or(Body::NotShown, |all| Body::Taken(all.inside("detail")))
+    };
     let is_own = |name: &str| !is_of_the_browser(name) || own.contains(&Pattern::text(name));
-    add(code, lists, (Side::Receives, call, name), &body, is_own);
+    add(code, lists, (Side::Receives, call, name), body, is_own);
 }
 
 /// What the browser itself sends events on.
@@ -154,7 +157,7 @@ fn add(
     code: &Code<'_, '_>,
     lists: &mut Lists,
     (side, call, name): (Side, At, At),
-    body: &Body,
+    body: impl Fn(Option<By>) -> Body,
     is_own: impl Fn(&str) -> bool,
 ) {
     for name in code.names(name) {
@@ -162,7 +165,7 @@ fn add(
             continue;
         }
         let mut end = code.end(side, ROAD, &Pattern::any(), &name, call);
-        end.body = body.clone();
+        end.body = body(name.by);
         lists.ends.push(end);
     }
 }

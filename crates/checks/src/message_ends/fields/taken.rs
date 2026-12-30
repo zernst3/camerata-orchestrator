@@ -2,11 +2,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::onward::Asked;
 use super::{Need, Path, Read, Taken, What, When};
 use crate::client_server::syntax::module::{is_function, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Value};
 use crate::message_ends::branches::LOGS;
+use crate::message_ends::code::behind::Callers;
 use crate::message_ends::code::Code;
 
 /// Places looked at for one receiver. Past them the message goes on whole.
@@ -20,11 +22,13 @@ pub(in crate::message_ends) fn taken(
     code: &Code<'_, '_>,
     handler: At,
     skip: usize,
+    callers: Callers,
 ) -> Option<Taken> {
     let function = code.function(handler)?;
     let skip = skip + code.bound(handler)?;
     let module = code.program.module(function.file)?;
     let mut look = Look::new(code);
+    look.callers = callers;
     let home = From::default();
     let parameters = parameters(module, function.node);
     for (index, parameter) in parameters.iter().enumerate().skip(skip) {
@@ -130,17 +134,17 @@ pub(in crate::message_ends) fn parameters(module: &Module<'_>, function: NodeId)
 
 /// How a place came to hold a part of the message.
 #[derive(Debug, Clone, Default)]
-struct From {
-    path: Path,
+pub(super) struct From {
+    pub(super) path: Path,
     /// The conditions on the way to the call that leads here.
-    depends_on: Vec<Condition>,
-    calls: usize,
+    pub(super) depends_on: Vec<Condition>,
+    pub(super) calls: usize,
     /// The calls on the way, the last one at the end. What a function gives back goes there.
-    by: Vec<At>,
+    pub(super) by: Vec<At>,
     /// It is what `Order.safeParse(raw)` gives: the message is its `data`.
-    is_result: bool,
+    pub(super) is_result: bool,
     /// A schema may have put something else in it: what is read of it says nothing of the sender.
-    is_filled: bool,
+    pub(super) is_filled: bool,
 }
 
 /// What decides whether a place is reached.
@@ -195,6 +199,10 @@ pub(super) struct Look<'c, 'p, 's> {
     pub(super) went: Vec<(Path, Vec<Condition>)>,
     /// The expressions that stand for a part of the message.
     pub(super) parts: HashMap<At, Path>,
+    /// The tables of functions that are filled later, by what they are asked with.
+    pub(super) asked: HashMap<At, Asked>,
+    /// Whose functions count, when a caller gives one.
+    pub(super) callers: Callers,
     wire: Option<Wire>,
     /// Every name that holds the message or a part of it.
     names: HashSet<(FileId, Scoped<'s>)>,
@@ -209,6 +217,8 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             raw: Vec::new(),
             went: Vec::new(),
             parts: HashMap::new(),
+            asked: HashMap::new(),
+            callers: Callers::default(),
             wire: None,
             names: HashSet::new(),
             left: MAX_STEPS,
@@ -335,12 +345,12 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         self.raw.push((read, depends_on));
     }
 
-    fn goes_on(&mut self, from: &From) {
+    pub(super) fn goes_on(&mut self, from: &From) {
         self.went.push((from.path.clone(), from.depends_on.clone()));
         self.found.goes_on.insert(from.path.clone());
     }
 
-    fn parameter(&mut self, function: At, parameter: NodeId, from: &From) {
+    pub(super) fn parameter(&mut self, function: At, parameter: NodeId, from: &From) {
         let Some(module) = self.module(function.file) else {
             return self.goes_on(from);
         };
@@ -451,7 +461,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
     }
 
     /// What a parameter or a declaration binds: a name, or fields taken out at once.
-    fn pattern(&mut self, file: FileId, node: NodeId, from: &From) {
+    pub(super) fn pattern(&mut self, file: FileId, node: NodeId, from: &From) {
         let Some(module) = self.module(file) else {
             return self.goes_on(from);
         };
@@ -498,6 +508,10 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                         "shorthand_property_identifier_pattern" => (Some(member), Some(member)),
                         "object_assignment_pattern" => (tree.child(member, "left"), Some(member)),
                         "comment" => continue,
+                        "rest_pattern" => {
+                            self.pattern(file, member, from);
+                            continue;
+                        }
                         _ => (None, None),
                     };
                     let is_plain = |key: &NodeId| !tree.is(*key, "computed_property_name");
@@ -512,6 +526,12 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     self.pattern(file, value, &inner);
                 }
             }
+            // `const { type, ...more } = message`
+            "rest_pattern" => {
+                if let Some(inner) = tree.children(node).next() {
+                    self.pattern(file, inner, from);
+                }
+            }
             "array_pattern" => {
                 let around = self.conditions(module, here(node));
                 self.read(here(node), from, Need::Needed, Some(What::List), &around);
@@ -521,7 +541,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
     }
 
     /// Every use of a name that holds the message or a part of it.
-    fn name(&mut self, file: FileId, name: Scoped<'s>, from: &From) {
+    pub(super) fn name(&mut self, file: FileId, name: Scoped<'s>, from: &From) {
         let Some(module) = self.module(file) else {
             return self.goes_on(from);
         };
@@ -576,7 +596,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         }
     }
 
-    fn place(&mut self, at: At, from: &From) {
+    pub(super) fn place(&mut self, at: At, from: &From) {
         let Some(module) = self.module(at.file) else {
             return self.goes_on(from);
         };
@@ -762,6 +782,13 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                 {
                     return self.given_back(&from);
                 }
+                "return_statement" | "object" | "pair" | "array" | "arrow_function"
+                    if from.by.is_empty() && self.given_to_callers(here(node), &from) =>
+                {
+                    return;
+                }
+                // `useEffect(() => { ... }, [last])`: only when to run it.
+                "array" if is_of_a_hook(module, up) => return,
                 _ => {
                     self.read(here(node), &from, Need::Used, None, &around);
                     return self.goes_on(&from);
@@ -801,6 +828,17 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         let before = tree.children(arguments.node).take(index.unwrap_or(0));
         let is_shifted = before.into_iter().any(|a| tree.is(a, "spread_element"));
         let function = self.code.program.callee(call).filter(|_| !is_shifted);
+        if let (None, Some(index), Some(called), false) = (function, index, called, is_shifted) {
+            let called = At {
+                file: at.file,
+                node: called,
+            };
+            let mut inner = from.clone();
+            inner.depends_on.extend_from_slice(around);
+            if self.onward(call, called, index, &inner) {
+                return;
+            }
+        }
         let next = function.zip(index).and_then(|(function, index)| {
             let module = self.module(function.file)?;
             is_function(module.tree.kind(function.node)).then_some(())?;
@@ -838,6 +876,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
     pub(super) fn follow_wire(&mut self, handler: At, wire: Wire) -> bool {
         let at = wire.at;
         self.wire = Some(wire);
+        self.callers = Callers::All;
         self.follow_one(handler, at, EVENT)
     }
 
@@ -1150,6 +1189,18 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
 /// `done({ ok: true })`: the call of a value of the message.
 fn is_answer(read: &Read) -> bool {
     read.path.fields.is_empty() && read.what == Some(What::Function) && read.need == Need::Needed
+}
+
+/// The list of `useEffect(f, [last])`.
+fn is_of_a_hook(module: &Module<'_>, list: NodeId) -> bool {
+    let tree = &module.tree;
+    let arguments = tree.parent(list);
+    let called = tree.child(tree.parent(arguments), "function");
+    let called = called.map_or("", |called| tree.text(called));
+    let name = called.rsplit('.').next().unwrap_or(called);
+    tree.is(arguments, "arguments")
+        && name.starts_with("use")
+        && tree.children(arguments).position(|one| one == list) == Some(1)
 }
 
 /// `console.log`, `logger.warn`

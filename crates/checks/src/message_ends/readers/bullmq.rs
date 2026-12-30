@@ -7,6 +7,7 @@ use super::{nest, Library, Use};
 use crate::client_server::app::flow::Act;
 use crate::client_server::syntax::{At, Value};
 use crate::message_ends::branches::{takes, Taken, Takes};
+use crate::message_ends::code::behind::Callers;
 use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Run, Written};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::kinds::taken_as;
@@ -393,7 +394,8 @@ pub(super) fn received(
             let mut end = code.end(Side::Receives, JOBS, &queue, name, *at);
             end.handler.clone_from(handler);
             end.not_shown = (name.pattern == Pattern::open()).then_some(TAKES);
-            let whole = || function.and_then(|function| taken(code, function, 0));
+            let whole =
+                || function.and_then(|function| taken(code, function, 0, Callers::NotKnown));
             let data = match name.pattern.plain() {
                 Some(name) => function.and_then(|f| taken_as(code, f, ("name", name))),
                 None => whole(),

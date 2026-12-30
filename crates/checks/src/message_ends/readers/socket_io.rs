@@ -11,6 +11,7 @@ use super::web_socket::{messages, names_in};
 use super::{apart, by_type, Library, Use};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{At, FileId, Value};
+use crate::message_ends::code::behind::Callers;
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::kinds::{kinds_of_value, Others, HOLDERS};
@@ -618,7 +619,8 @@ impl<'s> Walk<'_, '_, 's> {
     /// What a listener takes out of the message.
     fn taken(&self, name: &Written, function: Option<At>) -> Body {
         let function = self.listener(name, function);
-        let taken = function.and_then(|function| taken(self.code, function, 0));
+        let taken =
+            function.and_then(|function| taken(self.code, function, 0, Callers::of(name.by)));
         taken.map_or(Body::NotShown, Body::Taken)
     }
 

@@ -5,6 +5,7 @@
 use super::*;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
+use crate::message_ends::code::behind::Callers;
 use crate::message_ends::fields::taken::{parameters, taken_at};
 
 pub(in crate::message_ends) const TO_APP: Road = Road {
@@ -100,7 +101,8 @@ impl Walk<'_, '_, '_> {
             if name.by.is_some_and(is_other) {
                 continue;
             }
-            let taken = taken(code, function, usize::from(has_limit)).filter(|_| !is_of_many);
+            let taken = taken(code, function, usize::from(has_limit), Callers::NotKnown)
+                .filter(|_| !is_of_many);
             self.answer(of, name, call, taken.map_or(Body::NotShown, Body::Taken));
         }
     }

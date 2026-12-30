@@ -1,6 +1,7 @@
 //! What every reader asks of the code: which text a name is, also through constants and helper
 //! functions, who made a value, and every place a value goes.
 
+pub(super) mod behind;
 mod handed;
 mod loops;
 mod makers;
