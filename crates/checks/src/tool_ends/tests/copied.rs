@@ -43,6 +43,7 @@ const COPIES: &[&str] = &[
     "const out: any = {}; for (const k in from) { out[k] = from[k]; } return out;",
     "const out: any = {}; Object.entries(from).forEach(([k, v]) => { if (v != null) out[k] = v; }); return out;",
     "return Object.fromEntries(Object.entries(from).filter(([, v]) => v != null));",
+    "return structuredClone(from);",
 ];
 
 #[test]

@@ -455,6 +455,9 @@ impl<'p, 's> Roles<'p, 's> {
                 _ => {}
             }
         }
+        if tree.text(callee) == "structuredClone" {
+            return self.of(first?);
+        }
         // `parseArguments(call.function.arguments)`.
         let function = self.callee(at)?;
         // `clean(value)` inside of `clean` gets a part of what `clean` was called with.

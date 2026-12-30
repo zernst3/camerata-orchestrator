@@ -150,6 +150,12 @@ fn a_field_that_is_only_taken_out_is_not_read() {
     assert!(told(body, "args[\"harbour\"]", "clean(args)[\"berth\"]")
         .open
         .is_empty());
+    // `del` fails when the field is not there.
+    let body = "    del source[\"place\"]\n    return source";
+    assert_eq!(
+        told(body, "args[\"harbour\"]", "clean(args)[\"berth\"]").faults,
+        1
+    );
     let body = "    source[\"size\"] = len(source.pop(\"note\"))\n    return source";
     assert_eq!(
         told(body, "args[\"harbour\"]", "clean(args)[\"berth\"]").faults,

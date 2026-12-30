@@ -134,8 +134,11 @@ fn a_field_that_is_taken_away_is_not_read() {
     let source = ecma("delete args.limit; load(args.order_id);");
     assert_eq!(run_in(&source), ["find(order_id!)"]);
     no_fault("a.ts", &source, "delete");
-    let source = python("del args[\"limit\"]\nload(args[\"order_id\"])");
+    let source = python("args.pop(\"limit\", None)\nload(args[\"order_id\"])");
     assert_eq!(run_in_python(&source), ["find(order_id!)"]);
+    // In Python this fails when the field is not there.
+    let source = python("del args[\"limit\"]\nload(args[\"order_id\"])");
+    assert_eq!(run_in_python(&source), ["find(limit!, order_id!)"]);
 }
 
 #[test]
