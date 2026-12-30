@@ -206,3 +206,49 @@ No verdict, there is no marker yet. In my three sets nothing changed: 14 of the 
 Another spelling of all names (`box_color` for `boxColor`) goes to a person, as the page of the code says. That is no certain report, but it is still a question about a correct app.
 
 What decides is the step that is on the way, not only the names in the files. If a step on the way writes to a field whose name is computed (a key that is not a fixed text, or an object built from the entries of another one), the names of that tool are open and stay "can't tell". A step that only copies, sorts, checks or sends on can go on being compared as written.
+
+### A short look at `dcc3876ced38cb081fd2c7fd4fc234cb8d3b9202` (stored data: pages, places, files that aren't read)
+
+No verdict, there is no marker yet. The counts for tools are the same as before, with the new false reports of `b43e57e00` still there. For stored data, all three sets together:
+
+| Stored data | `b43e57e00` | Now |
+|---|---|---|
+| Planted faults | 21 | 21 |
+| Reported for certain | 7 | 8 |
+| Likely a fault, for a person | 0 | 1 |
+| Can't tell, or a note on the key or field | 10 | 12 |
+| Passed over, or lost in a general line | 4 | 0 |
+| Correct look-alikes reported for certain | 2 of 17 | 0 of 17 |
+| Reports and "can't tell" on the 11 unchanged apps | 0 | 0 |
+
+**Solved:** pages in Svelte, Vue, Astro and HTML are read, keys that only share a file are a question and no report, an older field that is still accepted is a note, a typed template is no damage any more, and an exact key wins over one with a gap. The coverage line now says how many keys had their fields compared, and which not. This is a real gain. The second app of set 3 now has one certain report less, because there only the place holds the two keys together. That is right.
+
+**What keeps the rest from being certain**, by general cause:
+
+1. **A file that is no code still opens every key.** Three of the thirteen. Weights and indexes of a model (`.onnx`, `.q8`, or a file without an ending) are too large or no text, and count as if a key might stand in them. `.wasm` and `.DS_Store` don't. A list of endings will always miss some. The content decides better: a file with many zero signs is no source text, whatever its name is.
+2. **Reader and writer in one function.** That is the usual form of a React component or hook:
+
+   ```tsx
+   const [s, set] = useState(() => localStorage.getItem('list_sort_method') ?? 'x');
+   useEffect(() => { localStorage.setItem('list_sort', s); }, [s]);
+   ```
+
+   The two become two notes. With the same two lines in two functions, the fault is certain. The rule means a reader that looks under an old name after the new one. That needs two **reads** (or a read and a removal) in one function. One read and one write are no sign of it.
+3. **Two keys with a changing part and one other word** (`visit.{}` read, `session.{}` written, the same value put in): two notes. Set side by side as one question for a person they would be much easier to see.
+4. **Fields that the code can do without** (`?? 'x'`) are "worth knowing" and never a report. Two of the thirteen. This is a decision and no mistake: see below.
+
+**Correct apps that are still reported for certain.** All made up, all the same in the version before:
+
+1. **A key with one more word is another key**, when each has its other end in another program:
+
+   ```ts
+   Cookies.get('session');                     // set by the login server
+   Cookies.set('session_hint', '1');           // read by the page of another team
+   localStorage.getItem('debug') === '1';      // set by hand
+   localStorage.setItem('debug-log', text);    // read by a tool
+   ```
+
+   `access_token` with `access_token_seen`, and `app.lang` with a list `app.langs`, are the same. When one word is added, the names alone don't prove a fault. What `holds_the_same` already looks at could decide: the same fields or the same texts make it certain, otherwise it is for a person. The spelling cases (`cart-items` and `cartItems`) can stay certain.
+2. **An old form of the value that the code asks for first.** `if (p.v === 2) return p.name; return p.title;` and `if ('title' in p) return p.title; return p.label;`. Both read the old field only for a value that an older version stored. A read behind a condition on the same value should be a note, as with `p.label ?? p.title`.
+
+**For the owner:** a field that nothing writes, where the code goes on with a default, loses what the person had stored without any error. Today it is a note. (A) Leave it, and count such faults as "can't tell". (B) Make it a question for a person when a field of the same value is written and nothing reads it. In my sets B brings two more faults to a person, and also one look-alike.
