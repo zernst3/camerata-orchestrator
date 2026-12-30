@@ -34,10 +34,8 @@ The two points on the design page (addresses with a port, and the inspection res
 - Read the difference and the join.
 - **Probes of my own** on the server: noise and long lines before, between and after a hit, and the named inspection newest, older, unknown,
   without a commit and with a commit that is gone.
-- **Server:** 3,561 tests around the chat, the search, the finder, the inspections, the edits and the stored check pass. One fails here only
-  because it asks that the repository does not lie under `/tmp`. Four are switched off in the repository. Two slow ones about the
-  calibration of 30,000 places (`runner_adoption_tests`) had not ended when I wrote this. They passed on the commit before, and this change does
-  not touch them.
+- **Server:** 3,563 tests around the chat, the search, the finder, the inspections, the edits and the stored check pass. One fails here only
+  because it asks that the repository does not lie under `/tmp`. Four are switched off in the repository.
 - **App:** the 227 tests of the chat pass, and so do the five click-throughs of the chat panel. Clippy with the tests and the format
   check are clean.
 - **Do the tests notice a fault?** I put in eight, and six tests failed. They cover searching the files that are left out, a cut-off search as
