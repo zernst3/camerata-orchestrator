@@ -108,7 +108,35 @@ pub(super) fn code_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_
     })
 }
 
-/// `body` without its `--` line comments and `/* */` block comments (non-nesting). Quoted text is
+/// The index after the block comment that opens at `i`, `None` when nothing closes it. PostgreSQL
+/// lets comments nest. Other databases don't, and there the inner `/*` has no end of its own: from
+/// the first one on that stays open, `nests` is off and a comment ends at the next `*/`.
+pub(super) fn block_comment_end(chars: &[char], i: usize, nests: &mut bool) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut first = None;
+    let mut at = i;
+    while at + 1 < chars.len() {
+        match (chars[at], chars[at + 1]) {
+            ('/', '*') => depth += 1,
+            ('*', '/') => {
+                depth -= 1;
+                first = first.or(Some(at + 2));
+                if depth == 0 || !*nests {
+                    return Some(at + 2);
+                }
+            }
+            _ => {
+                at += 1;
+                continue;
+            }
+        }
+        at += 2;
+    }
+    *nests = false;
+    first
+}
+
+/// `body` without its `--` line comments and `/* */` block comments. Quoted text is
 /// kept as it is. The one exception is dollar-quoted text, which often holds SQL of its own: the
 /// comments in it go too, and none of them can reach past its closing mark.
 pub(crate) fn strip_sql_comments(body: &str) -> String {
@@ -120,6 +148,7 @@ pub(crate) fn strip_sql_comments(body: &str) -> String {
 
 fn strip_into(chars: &[char], open_dollar_quotes: bool, out: &mut String) {
     let mut i = 0usize;
+    let mut nests = true;
     while i < chars.len() {
         if let Some(end) = quoted_end(chars, i) {
             let text = &chars[i..end];
@@ -138,11 +167,7 @@ fn strip_into(chars: &[char], open_dollar_quotes: bool, out: &mut String) {
                 i += 1;
             }
         } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i = (i + 2).min(chars.len());
+            i = block_comment_end(chars, i, &mut nests).unwrap_or(chars.len());
         } else {
             out.push(chars[i]);
             i += 1;
@@ -153,6 +178,27 @@ fn strip_into(chars: &[char], open_dollar_quotes: bool, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_ends_where_postgres_ends_it() {
+        for (sql, left) in [
+            ("a /* b */ c", "a  c"),
+            ("a /* b /* c */ d */ e", "a  e"),
+            ("a /* /* b */ /* c */ */ d", "a  d"),
+            ("a /*/ b */ c", "a  c"),
+            ("a /* b", "a "),
+            // A database whose comments don't nest: the inner opening is only text.
+            ("a /* b /* c */ d", "a  d"),
+            ("a /* b /* c */ d /* e */ f", "a  d  f"),
+            ("a '/*' /* b */ c", "a '/*'  c"),
+            ("$$ /* a /* b */ c */ d $$ e", "$$  d $$ e"),
+        ] {
+            assert_eq!(strip_sql_comments(sql), left, "{sql}");
+        }
+        // Each opening is looked for once and not once for every one before it.
+        let many = "/* /* */ ".repeat(200_000);
+        assert_eq!(strip_sql_comments(&many).trim(), "");
+    }
 
     #[test]
     fn a_quoted_text_ends_where_postgres_ends_it() {

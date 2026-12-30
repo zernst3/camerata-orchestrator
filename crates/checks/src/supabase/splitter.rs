@@ -33,6 +33,8 @@ pub struct SqlStatement {
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::sql_quotes::block_comment_end;
+
 /// A construct [`split_statements_strict`] found still open at end of file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unterminated {
@@ -142,6 +144,7 @@ fn split_inner(sql: &str, cancel: Option<&AtomicBool>) -> (Vec<SqlStatement>, Op
     let mut cur_start_line: Option<usize> = None;
     let mut problem: Option<SplitError> = None;
     let mut ticks: u32 = 0;
+    let mut nests = true;
     // True once the caller raised the cancel flag; polled every 4096 steps of any loop.
     macro_rules! cancelled {
         () => {{
@@ -179,11 +182,15 @@ fn split_inner(sql: &str, cancel: Option<&AtomicBool>) -> (Vec<SqlStatement>, Op
             continue; // the '\n' (or EOF) is handled by the next loop iteration
         }
 
-        // ── block comment (non-nesting; matches Postgres's own non-nesting default) ──
+        // ── block comment (they nest, see `block_comment_end`) ───────────────────────
         if c == '/' && i + 1 < n && chars[i + 1] == '*' {
             let comment_line = line;
-            i += 2;
-            while i < n && !(i + 1 < n && chars[i] == '*' && chars[i + 1] == '/') {
+            // An UNTERMINATED block comment just runs to EOF.
+            let end = block_comment_end(&chars, i, &mut nests).unwrap_or_else(|| {
+                note(&mut problem, unterminated("block comment", comment_line));
+                n
+            });
+            while i < end {
                 if cancelled!() {
                     return (out, Some(SplitError::Cancelled));
                 }
@@ -191,14 +198,6 @@ fn split_inner(sql: &str, cancel: Option<&AtomicBool>) -> (Vec<SqlStatement>, Op
                     line += 1;
                 }
                 i += 1;
-            }
-            // Consume the closing "*/" if present; an UNTERMINATED block comment just runs
-            // to EOF, which the `i < n` guard above already handles safely.
-            if i + 1 < n {
-                i += 2;
-            } else {
-                note(&mut problem, unterminated("block comment", comment_line));
-                i = n;
             }
             push_sep(&mut cur, cur_start_line.is_some());
             continue;

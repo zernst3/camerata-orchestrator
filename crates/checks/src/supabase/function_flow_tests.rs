@@ -8,7 +8,7 @@ use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade};
 
 const MIGRATION: &str = "supabase/migrations/1_a.sql";
 
-fn rows(checker: &dyn ArchChecker, files: &[(&str, &str)]) -> Vec<ArchViolation> {
+pub(super) fn rows(checker: &dyn ArchChecker, files: &[(&str, &str)]) -> Vec<ArchViolation> {
     let files: Vec<(String, String)> = files
         .iter()
         .map(|(path, text)| ((*path).to_string(), (*text).to_string()))
@@ -24,7 +24,7 @@ fn rows(checker: &dyn ArchChecker, files: &[(&str, &str)]) -> Vec<ArchViolation>
 }
 
 /// The answer in one word. A question names its reason, because the reader acts on that.
-fn word(rows: &[ArchViolation]) -> &'static str {
+pub(super) fn word(rows: &[ArchViolation]) -> &'static str {
     let Some(row) = rows.first() else {
         return "quiet";
     };
@@ -46,15 +46,15 @@ fn word(rows: &[ArchViolation]) -> &'static str {
         .map_or("another question", |(_, answer)| *answer)
 }
 
-fn files_say(files: &[(&str, &str)]) -> &'static str {
+pub(super) fn files_say(files: &[(&str, &str)]) -> &'static str {
     word(&rows(&PrivilegedFunctionNoAuthzChecker, files))
 }
 
-fn sql_says(sql: &str) -> &'static str {
+pub(super) fn sql_says(sql: &str) -> &'static str {
     files_say(&[(MIGRATION, sql)])
 }
 
-fn made(body: &str) -> String {
+pub(super) fn made(body: &str) -> String {
     format!(
         "create function public.f(p_id uuid, p_name text) returns void language plpgsql \
          security definer as $$ {body} $$;\n"
@@ -66,7 +66,7 @@ fn write(body: &str) -> &'static str {
     sql_says(&made(body))
 }
 
-fn all(answers: impl Fn(&str) -> &'static str, cases: &[(&str, &'static str)]) {
+pub(super) fn all(answers: impl Fn(&str) -> &'static str, cases: &[(&str, &'static str)]) {
     let wrong: Vec<String> = cases
         .iter()
         .filter(|(sql, expected)| answers(sql) != *expected)
@@ -140,6 +140,29 @@ fn an_error_that_a_handler_swallows_stops_nothing_outside_its_block() {
             (&format!("begin {WIPE} begin {REFUSE} exception when others then null; end; end;"), "caller named"),
         ],
     );
+}
+
+/// PostgreSQL lets comments nest. What stands behind the inner one is still a comment.
+#[test]
+fn a_check_in_a_comment_that_holds_a_comment_is_none() {
+    all(
+        write,
+        &[
+            (&format!("begin /* {REFUSE} */ {WIPE} end;"), "fault"),
+            (
+                &format!("begin /* /* old */ {REFUSE} */ {WIPE} end;"),
+                "fault",
+            ),
+            (
+                &format!("begin /* /* old */ */ {REFUSE} {WIPE} end;"),
+                "quiet",
+            ),
+        ],
+    );
+    let f = made(&format!("begin {WIPE} end;"));
+    let take = "revoke execute on function public.f(uuid, text) from public, anon, authenticated;";
+    assert_eq!(sql_says(&format!("{f}/* /* old */ {take} */")), "fault");
+    assert_eq!(sql_says(&format!("{f}/* /* old */ */ {take}")), "quiet");
 }
 
 #[test]
