@@ -63,6 +63,16 @@ pub(super) fn near(a: &str, b: &str) -> Option<Near> {
     (has_more && holds_all).then_some(Near::Similar)
 }
 
+/// Whether the names have the same words, and only their order differs.
+pub(super) fn is_other_order(a: &str, b: &str) -> bool {
+    let words = |name: &str| {
+        let mut words: Vec<String> = name.split('_').map(str::to_string).collect();
+        words.sort_unstable();
+        words
+    };
+    a != b && words(a) == words(b)
+}
+
 /// Whether the names differ only in one word that is a plural on one side.
 pub(super) fn is_plural(a: &str, b: &str) -> bool {
     let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };

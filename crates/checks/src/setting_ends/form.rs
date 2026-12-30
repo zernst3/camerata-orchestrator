@@ -131,10 +131,14 @@ pub struct Ends {
     /// Those of them that get a value there. A line that only hands a name on, `A: ${A}`, or lists
     /// it for a person to set gives none.
     pub valued: BTreeSet<SettingName>,
+    /// Where each of them stands, with a value if a place has one.
+    pub set_in: BTreeMap<SettingName, Place>,
     /// Lines that give a program of the app a setting. `A: ${A}` there doesn't use the name.
     pub handed: BTreeSet<(String, u32)>,
     /// Files that start a program, each with the top folders of the code that reads what they give.
     pub starts: BTreeSet<(String, String)>,
+    /// Lines that give a setting to a program that is surely built from the repository.
+    pub own_starts: BTreeSet<(String, u32)>,
     /// Names that stand as a word in any code or any other file that may use them.
     pub used: BTreeSet<SettingName>,
     /// Names that only test code uses.
@@ -312,6 +316,8 @@ pub struct NotCompared {
     pub at: Vec<Place>,
     /// The name in the example file that is like this one.
     pub similar: Option<Set>,
+    /// What may set it.
+    pub set_in: Option<Place>,
 }
 
 /// The result for one repository.
@@ -346,13 +352,17 @@ impl Comparison {
             .iter()
             .chain(&self.left_out)
             .filter_map(|n| {
-                let other = n.similar.as_ref().map(|s| s.place.clone());
-                Some((n.why.words(), n.at.first()?.clone(), other))
+                let others = n.similar.iter().map(|s| &s.place).chain(&n.set_in);
+                Some((
+                    n.why.words(),
+                    n.at.first()?.clone(),
+                    others.cloned().collect(),
+                ))
             });
         let not_read = self
             .not_read
             .iter()
-            .map(|n| (n.why.words(), n.place.clone(), None));
+            .map(|n| (n.why.words(), n.place.clone(), Vec::new()));
         // The other half of a pair that is held stands beside it.
         let is_in_pair = |s: &&Set| self.other_names.iter().any(|o| o.set_at == s.place);
         let unused = self.set_and_not_used.iter().filter(|s| !is_in_pair(s));
@@ -362,7 +372,7 @@ impl Comparison {
                 Kind::Page | Kind::PageLine => UNUSED_ON_PAGE,
                 _ => UNUSED,
             };
-            (words, s.place.clone(), None)
+            (words, s.place.clone(), Vec::new())
         });
         pairs(open.chain(not_read).chain(unused))
     }

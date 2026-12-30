@@ -199,6 +199,9 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             }
             let place = at(block.path, line + 1);
             ends.handed.insert((place.file.clone(), place.line));
+            if block.runs == Runs::TheApp {
+                ends.own_starts.insert((place.file.clone(), place.line));
+            }
             let is_right = |other: &&&str| read.contains(**other) && near(other, name).is_some();
             let kind = match given.iter().find(is_right) {
                 Some(_) => Kind::StartedToo,

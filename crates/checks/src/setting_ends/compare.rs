@@ -11,7 +11,7 @@ use super::form::{
     Set, SettingName, Why,
 };
 use super::mentions::is_for_a_try;
-use super::names::{is_plural, near};
+use super::names::{is_other_order, is_plural, near};
 use super::started::{is_of_a_tool, top};
 use crate::client_server::server::packages::within;
 use crate::client_server::Place;
@@ -85,12 +85,14 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                 why,
                 at,
                 similar: None,
+                set_in: look.set_in(why, name),
             }),
             Outcome::Not(why, similar) => found.not_compared.push(NotCompared {
                 name: (*name).clone(),
                 why,
                 at,
                 similar: similar.cloned(),
+                set_in: look.set_in(why, name),
             }),
         }
     }
@@ -140,7 +142,6 @@ struct Look<'e> {
     /// Pages of which half of the listed names, or more, are settings that the code uses.
     of_the_app: BTreeSet<&'e str>,
     /// The names on the pages.
-    on_page: BTreeSet<&'e SettingName>,
     /// Packages whose example names nearly every setting the code uses.
     complete: BTreeSet<&'e str>,
 }
@@ -221,6 +222,10 @@ fn has_more_in_front(name: &SettingName, longer: &SettingName) -> bool {
     longer.len() > name.len()
         && near(name, longer) == Some(Near::Similar)
         && !name.split('_').any(|word| Some(word) == first)
+}
+
+fn has_same_start(a: &SettingName, b: &SettingName) -> bool {
+    a.as_str().split('_').next() == b.as_str().split('_').next()
 }
 
 /// `PIP_NO_CACHE_DIR` beside a setting `NO_CACHE_DIR` of the app.
@@ -353,7 +358,6 @@ impl<'e> Look<'e> {
             ends,
             files_whole,
             of_the_app: of_the_app.map(|(file, _)| *file).collect(),
-            on_page: of(Kind::Page).map(|s| &s.name).collect(),
             named_in: ends
                 .sets
                 .iter()
@@ -383,9 +387,14 @@ impl<'e> Look<'e> {
                 Some((Near::Slip, set)) if !is_section(name, set) => {
                     Outcome::Other(Near::Slip, set)
                 }
+                Some((near, set)) if self.is_proof(near, name, set, reads) => {
+                    Outcome::Other(near, set)
+                }
                 Some((_, set)) if matches!(set.kind, Kind::Started | Kind::PageLine) => {
                     Outcome::Not(Why::SimilarName, Some(set))
                 }
+                // A list may well tell of another program.
+                Some((_, set)) if set.kind == Kind::Page => Outcome::Agree,
                 Some((_, set)) => Outcome::Not(Why::SetElsewhere, Some(set)),
                 None => Outcome::Agree,
             };
@@ -427,13 +436,9 @@ impl<'e> Look<'e> {
         // `MAIL_HOST` of the app is another one than `TRIAL_MAIL_HOST` of a tool beside it.
         let is_for_a_tool = near == Near::Similar && reads.iter().all(|r| is_beside(&r.place));
         // A program that is given nothing else of this code may be another one.
-        let is_started = |r: &&Read| {
-            let at = (set.place.file.clone(), top(&r.place.file).to_string());
-            self.ends.starts.contains(&at)
-        };
         let is_of_another = matches!(set.kind, Kind::Started | Kind::Deployment)
             && near > Near::Spelling
-            && !reads.iter().any(is_started);
+            && !self.is_start_of(name, set, reads);
         let is_doubtful = is_for_a_tool || is_of_another || self.has_foreign_start(name, set);
         let doubt = if !is_only || is_doubtful || is_section(name, set) {
             Some(Why::SimilarName)
@@ -441,7 +446,11 @@ impl<'e> Look<'e> {
             // Whatever else sets the right name, the example has a mistake in it, and no part that is
             // not read asks for that one.
             None
-        } else if self.has_value(name) && !is_plural(name.as_str(), set.name.as_str()) {
+        } else if self.has_value(name)
+            && !is_plural(name.as_str(), set.name.as_str())
+            && !is_other_order(name.as_str(), set.name.as_str())
+            && !self.is_proof(near, name, set, reads)
+        {
             Some(Why::SetElsewhere)
         } else if !self.files_whole {
             Some(Why::ListCutOff)
@@ -460,32 +469,41 @@ impl<'e> Look<'e> {
     /// another file has it right. Only one letter is enough on a page or in a compose file, which
     /// name settings of others too.
     fn beside(&self, unit: &str, name: &SettingName) -> Option<(Near, &'e Set)> {
-        let mut fits = self.unused.iter().filter_map(|set| {
+        let fits = self.unused.iter().filter_map(|set| {
             let near = near(name.as_str(), set.name.as_str())?;
             let is_started = set.kind == Kind::Started;
             // Nobody lists two settings that differ in one letter.
+            let is_other_order = is_other_order(name.as_str(), set.name.as_str());
             let is_typo = near == Near::Slip && set.kind != Kind::Deployment;
             let is_example = matches!(
                 set.kind,
                 Kind::Started | Kind::Example | Kind::EnvFile | Kind::PageLine
             );
-            let counts = near == Near::Slip || (is_example && near < Near::SameEnds);
+            let is_named_there = self.named_in.contains(&(set.place.file.as_str(), name));
+            let is_listed = set.kind == Kind::Page && !is_named_there;
+            let is_turned = is_other_order && set.kind != Kind::Deployment;
+            let counts = near == Near::Slip
+                || is_turned
+                || ((is_example || is_listed) && near < Near::SameEnds);
             let is_beside = set.unit == unit
                 && !is_for_a_tool(name, set)
                 && counts
                 && !self.ends.used_by_tests.contains(&set.name)
-                && set.kind != Kind::StartedToo
+                && (set.kind != Kind::StartedToo || is_other_order)
                 && (set.kind != Kind::PageLine
                     || near == Near::Slip
+                    || is_other_order
                     || !self.ends.on_pages.contains(name))
-                && (is_started
-                    || is_typo
-                    || !self.named_in.contains(&(set.place.file.as_str(), name)));
+                && (is_started || is_typo || !is_named_there);
             is_beside.then_some((near, *set))
         });
-        let (first, set) = fits.next()?;
+        let fits: Vec<(Near, &'e Set)> = fits.collect();
+        let (first, set) = *fits.iter().min_by_key(|(near, _)| *near)?;
         // Another name that is read, or is unused, and fits as well leaves nothing to say.
-        let is_other = |n: &SettingName| n != name && near(n.as_str(), set.name.as_str()).is_some();
+        let is_other = |n: &SettingName| {
+            n != name && near(n.as_str(), set.name.as_str()).is_some_and(|n| n <= first)
+        };
+        let mut fits = fits.iter().filter(|(near, _)| *near <= first);
         let is_only = fits.all(|(_, other)| other.name == set.name)
             && !self.ends.reads.iter().any(|r| is_other(&r.name));
         is_only.then_some((first, set))
@@ -510,6 +528,52 @@ impl<'e> Look<'e> {
                 && near(name.as_str(), set.name.as_str()).is_some_and(|n| n <= most)
         };
         ends.sets.iter().find(is_like)
+    }
+
+    /// Whether `set` gives a setting to the program that has `reads`: the file builds it, or gives it
+    /// other settings of it.
+    fn is_start_of(&self, name: &SettingName, set: &Set, reads: &[&Read]) -> bool {
+        let place = &set.place;
+        let is_started = |r: &&Read| {
+            let at = (place.file.clone(), top(&r.place.file).to_string());
+            self.ends.starts.contains(&at)
+        };
+        let is_own = self
+            .ends
+            .own_starts
+            .contains(&(place.file.clone(), place.line));
+        (is_own && has_same_start(name, &set.name)) || reads.iter().any(is_started)
+    }
+
+    /// Whether the example has `name` right and `set`, on a page or where the app is started, is
+    /// surely meant to be the same: the words stand in another order, or a word is missing or too
+    /// many in a list that is known to be for this app.
+    fn is_proof(&self, near: Near, name: &SettingName, set: &Set, reads: &[&Read]) -> bool {
+        let (one, other) = (name.as_str(), set.name.as_str());
+        let is_for_the_app = match set.kind {
+            Kind::Started | Kind::StartedToo => {
+                let place = (set.place.file.clone(), set.place.line);
+                self.ends.own_starts.contains(&place)
+            }
+            Kind::Page => self.of_the_app.contains(set.place.file.as_str()),
+            _ => false,
+        };
+        let is_alike = near == Near::Similar && has_same_start(name, &set.name);
+        // `MAIL_TOKEN`, `MAIL_BOX` and `MAIL_CITY` in one place are for another program.
+        let mut family = self.unused.iter().filter(|s| {
+            s.place.file == set.place.file
+                && s.name != set.name
+                && has_same_start(&s.name, &set.name)
+        });
+        let is_one_more = is_alike && !is_plural(one, other) && family.next().is_none();
+        let is_beside = reads.iter().all(|r| is_beside(&r.place));
+        is_for_the_app
+            && (is_other_order(one, other) || is_one_more)
+            && self.files_whole
+            && !is_beside
+            && !is_section(name, set)
+            && !self.ends.any_name
+            && !self.may_be_made(name, &set.name)
     }
 
     /// Whether what starts the app gives it `name` with a word in front that nothing shows to be one
@@ -550,6 +614,18 @@ impl<'e> Look<'e> {
         let mut by_code = self.ends.sets.iter().filter(|s| s.kind == Kind::Code);
         self.ends.valued.contains(name)
             || by_code.any(|s| s.name == *name && !is_for_a_try(&s.place.file))
+    }
+
+    /// The place behind the doubt that something else sets the name.
+    fn set_in(&self, why: Why, name: &SettingName) -> Option<Place> {
+        if why != Why::SetElsewhere {
+            return None;
+        }
+        let ends = self.ends;
+        let valued = ends.set_in.get(name).filter(|_| ends.valued.contains(name));
+        let known = ends.sets.iter().find(|s| s.name == *name);
+        let known = known.map(|s| &s.place);
+        valued.or(known).or_else(|| ends.set_in.get(name)).cloned()
     }
 
     /// Whether code that puts names together may ask for `other`, which the example names. It may
@@ -627,8 +703,11 @@ impl<'e> Look<'e> {
             .filter(|s| within(unit, &s.unit) || s.unit == unit)
             // A page that names both means two settings.
             .filter(|s| match s.kind {
+                _ if is_other_order(name.as_str(), s.name.as_str()) => {
+                    !self.named_in.contains(&(s.place.file.as_str(), name))
+                }
                 _ if is_near(name, &s.name) == Some(Near::Slip) => s.kind != Kind::StartedToo,
-                Kind::Page => !self.on_page.contains(name),
+                Kind::Page => !self.named_in.contains(&(s.place.file.as_str(), name)),
                 Kind::PageLine => !self.ends.on_pages.contains(name),
                 kind => kind != Kind::StartedToo,
             })

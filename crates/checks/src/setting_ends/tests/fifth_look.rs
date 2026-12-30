@@ -167,3 +167,151 @@ fn a_file_that_something_names_as_a_start() {
         none
     ));
 }
+
+#[test]
+fn what_may_set_a_name_is_named() {
+    let code = "import os\na = os.environ['SHOP_URL']\nb = os.environ['MAIL_HOST']\n";
+    let example = (".env.example", "SHOP_URL=a\nMAIL_MAIN_HOST=a\n");
+    for (more, place) in [
+        (
+            ("app/b.py", "import os\nos.environ['MAIL_HOST'] = 'a'\n"),
+            "app/b.py:2",
+        ),
+        (
+            ("infra/a.yml", "# all\nlist:\n  MAIL_HOST: a\n"),
+            "infra/a.yml:3",
+        ),
+        (("infra/a.sh", "MAIL_HOST=a run\n"), "infra/a.sh:1"),
+    ] {
+        let notes = compared(&[("app/a.py", code), example, more]).notes();
+        let note = notes.iter().find(|note| note.cause.ends_with("may set it"));
+        let note = note.unwrap_or_else(|| panic!("{notes:#?}")).line();
+        assert!(note.contains(place), "{note}");
+        assert!(note.contains("app/a.py:3"), "{note}");
+    }
+}
+
+/// The app of the next tests: the example has `MAIL_AUTH_TOKEN` as the code does, if it `is_named`.
+fn given(path: &str, text: &str, is_named: bool) -> Vec<String> {
+    let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.environ.get('MAIL_AUTH_TOKEN')\n";
+    let more = if is_named { "MAIL_AUTH_TOKEN=a\n" } else { "" };
+    let example = format!("SHOP_URL=a\nSHOP_KEY=a\n{more}");
+    let mut said = lines(&compared(&[
+        ("app/a.py", code),
+        (".env.example", &example),
+        (path, text),
+    ]));
+    said.retain(|line| !line.starts_with("left out"));
+    said
+}
+
+#[test]
+fn another_word_where_the_app_is_started() {
+    let own = |name: &str| {
+        format!("services:\n  web:\n    build: .\n    environment:\n      {name}: a\n")
+    };
+    let two = |name: &str| {
+        format!("services:\n  web:\n    image: acme/shop-web\n    environment:\n      SHOP_URL: a\n      SHOP_KEY: a\n      {name}: a\n")
+    };
+    for is_named in [true, false] {
+        for name in ["MAIL_TOKEN", "MAIL_TOKEN_AUTH", "MAIL_AUTH_MAIN_TOKEN"] {
+            for text in [own(name), two(name)] {
+                let said = given("compose.yml", &text, is_named);
+                assert!(
+                    said[0].starts_with("other name: MAIL_AUTH_TOKEN @ app/a.py:3"),
+                    "{text}{said:#?}"
+                );
+            }
+        }
+        // A program of somebody else, and a name of its own beside the right one.
+        let others =
+            "services:\n  mail:\n    image: mailer:3\n    environment:\n      MAIL_TOKEN: a\n";
+        assert_eq!(given("compose.yml", others, is_named), SILENT);
+        let both = format!("{}      MAIL_AUTH_TOKEN: a\n", own("MAIL_TOKEN"));
+        let said = given("compose.yml", &both, is_named);
+        assert!(
+            !said.iter().any(|l| l.starts_with("other name")),
+            "{said:#?}"
+        );
+        // The image has another program with settings of its own.
+        let more = format!("{}      MAIL_BOX: a\n", own("MAIL_TOKEN"));
+        let said = given("compose.yml", &more, true);
+        assert!(
+            !said.iter().any(|l| l.starts_with("other name")),
+            "{said:#?}"
+        );
+        // Only the last words are the same, so it may be a setting of another program in the image.
+        let said = given("compose.yml", &own("AUTH_TOKEN"), true);
+        assert!(
+            !said.iter().any(|l| l.starts_with("other name")),
+            "{said:#?}"
+        );
+    }
+}
+
+#[test]
+fn another_word_in_the_list_of_a_page() {
+    let page = |name: &str| {
+        format!(
+            "| Name | For |\n|---|---|\n| `SHOP_URL` | a |\n| `SHOP_KEY` | a |\n| `{name}` | a |\n"
+        )
+    };
+    for name in ["MAIL_TOKEN", "MAIL_TOKEN_AUTH", "MAIL_AUTH_MAIN_TOKEN"] {
+        let said = given("README.md", &page(name), true);
+        assert_eq!(
+            said,
+            [format!(
+                "other name: MAIL_AUTH_TOKEN @ app/a.py:3 and {name} @ README.md:5"
+            )]
+        );
+        let both = format!("{}| `MAIL_AUTH_TOKEN` | a |\n", page(name));
+        assert_eq!(given("README.md", &both, true), SILENT);
+    }
+    // A page about other programs.
+    let other = "| Name |\n|---|\n| `MAIL_TOKEN` |\n| `MAIL_BOX` |\n| `MAIL_CITY` |\n";
+    let said = given("README.md", other, true);
+    assert!(
+        !said.iter().any(|l| l.starts_with("other name")),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn words_in_another_order_are_a_mistake_wherever_the_right_name_stands() {
+    let compose = |name: &str| {
+        format!("services:\n  web:\n    build: .\n    environment:\n      {name}: a\n")
+    };
+    let page = "| `SHOP_URL` | a |\n| `SHOP_KEY` | a |\n| `MAIL_TOKEN_AUTH` | a |\n";
+    let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.environ.get('MAIL_AUTH_TOKEN'), os.environ.get('MAIL_AUTH')\n";
+    let example = (".env.example", "SHOP_URL=a\nSHOP_KEY=a\n");
+    let more = (
+        ".env.example",
+        "SHOP_URL=a\nSHOP_KEY=a\nMAIL_AUTH_TOKEN=a\nMAIL_AUTH=a\n",
+    );
+    let wrong = compose("MAIL_TOKEN_AUTH");
+    let both = format!("{wrong}      MAIL_AUTH: a\n");
+    let right = compose("MAIL_AUTH_TOKEN");
+    for example in [example, more] {
+        for files in [
+            vec![
+                ("compose.yml", wrong.as_str()),
+                ("deploy/compose.prod.yml", &right),
+            ],
+            vec![("compose.yml", both.as_str())],
+            vec![("README.md", page)],
+            vec![
+                ("README.md", page),
+                ("docs/a.md", "| `MAIL_AUTH_TOKEN` | a |\n"),
+            ],
+        ] {
+            let mut all = vec![("app/a.py", code), example];
+            all.extend(files.iter().copied());
+            let said = lines(&compared(&all));
+            assert!(
+                said.iter()
+                    .any(|l| l.starts_with("other name: MAIL_AUTH_TOKEN")),
+                "{files:?} {said:#?}"
+            );
+        }
+    }
+}

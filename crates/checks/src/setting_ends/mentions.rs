@@ -363,6 +363,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         lines.insert(*line as usize);
     }
     let (mut elsewhere, mut valued) = (BTreeSet::new(), BTreeSet::new());
+    let mut set_in: BTreeMap<&str, (&str, u32)> = BTreeMap::new();
     let (mut used, mut used_by_tests) = (BTreeSet::new(), BTreeSet::new());
     let mut parts = Parts::default();
     for (path, text) in files {
@@ -445,9 +446,12 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                 };
                 if sets && !is_workflow && matches!(does, Does::Sets | Does::Both) {
                     elsewhere.insert(word);
+                    set_in.entry(word).or_insert((path, at));
                     let is_env = is_env_file(path);
                     if !is_try && (is_env || has_value(word, before, after, next)) {
-                        valued.insert(word);
+                        if valued.insert(word) {
+                            set_in.insert(word, (path, at));
+                        }
                     }
                 }
                 if uses && matches!(does, Does::Uses | Does::Both) {
@@ -469,6 +473,13 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     ends.put_together = kept(beside.keys().copied().collect());
     ends.from_outside = kept(from_outside(files, beside));
     ends.elsewhere = kept(elsewhere);
+    let places = set_in.into_iter().filter_map(|(name, (path, at))| {
+        Some((
+            SettingName::read(name)?,
+            super::example_file::at(path, at as usize),
+        ))
+    });
+    ends.set_in = places.collect();
     ends.valued = kept(valued);
     // A setting for tests may well stand in the example.
     let is_for_tests = |name: &&str| name.split('_').any(|w| matches!(w, "CI" | "E2E" | "TEST"));
