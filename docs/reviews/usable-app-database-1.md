@@ -793,3 +793,47 @@ On the nine newer apps the number is higher again (the table below), because mor
 
 One of these apps has 100 of the 140, 2.8 for 100 queries. The other eight have 40, or 5 per app; half
 of that is one app whose only other source is an old dump of MySQL.
+
+## A tenth short look, at `dc0daf3d3f2d3bc5621fe302145036b7d9503fba`
+
+No marker yet, so no verdict. **Both urgent points of the last look are mended, and nothing was lost by it. I
+know of no false report any more, neither on an app nor in my own forms.** From my side nothing stands
+against setting the marker. What decides then are two apps with planted faults that nobody has run yet.
+
+| | `cd2fb048e` | `dc0daf3d3` |
+|---|---|---|
+| Planted faults, four sets | 106 | 106 |
+| Reported for certain | 93 | 93 (88%) |
+| Can't tell | 13 | 13 |
+| Passed over | 0 | 0 |
+| Correct look-alikes reported | 0 of 63 | 0 of 63 |
+| Can't tell on the first 16 apps | 32 (2.0 per app) | **25 (1.6 per app)** |
+| Can't tell on the nine newer apps | 140 | 140 |
+| Time of the largest app | 201 s | **21 s** |
+
+Checked with 50 forms of my own: one row for an insert and an update in ten ways, two tables by the same
+condition, a `switch`, `try` and `catch`, a loop, and conditions on the name of the table in ten ways. All correct
+ones are quiet or "can't tell". A fault that is in every form of the row is still certain.
+
+### The third point: where the open points on the newer apps come from
+
+Without the very large app (100 points on 3,620 queries) the eight others have 40, or 5 per app:
+
+| Cause | Points |
+|---|---|
+| Not all names of a row are shown | 11 |
+| The files don't make several of the tables (two apps) | 10 |
+| An old dump for another kind of database makes the table (one app, one file) | 9 |
+| All others | 10 |
+
+19 of the 40 are **three things, each said again for every table**. "The files don't make these tables: a, b, c" is
+one thing for a person to look at, and one point with all tables and places in it hides nothing. The same with one old dump.
+That alone brings the eight apps to about 3 per app.
+
+In the large app 72 of the 100 are "not all names are shown". The most common reasons there: a row that is copied
+from a parameter or an item of a list (`{ ...line, quote_id }`), a `patch` or `body` that comes in through
+a type or a schema, and a filter put together as text for `.or()`. The names that *are* shown are compared all the same, so only
+the rest is open.
+
+**For the owner:** whether the third point counts per app or per 100 queries is not mine to decide. In
+numbers: the large app has 2.8 for 100 queries, the eight others 6.4, the first 16 apps 1.6.
