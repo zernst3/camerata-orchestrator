@@ -47,6 +47,7 @@ mod code;
 pub mod compare;
 mod deployment;
 mod example_file;
+mod file_names;
 pub mod form;
 mod images;
 pub(crate) mod installed;
@@ -132,6 +133,9 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     programs.set(&mut ends);
     started::read(repo, &packages, &mut ends);
     workflows::read(repo.files, &packages, &mut ends);
+    let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
+    let is_of_others = |name: &str| may_read::is_of_the_system(name) && !read.contains(name);
+    ends.sets.retain(|s| !is_of_others(s.name.as_str()));
     mentions::read(repo.files, &packages, &mut ends);
     whole_ends::read(repo.files, &mut ends);
     longer_names(&mut ends);

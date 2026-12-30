@@ -72,13 +72,16 @@ impl<'f> Images<'f> {
             .map(|(path, text)| {
                 let docker = docker(text);
                 let mut copies = docker.copies;
-                // Nothing is copied, so the code comes in some other way.
+                // Without a copy the code comes in some other way, or it is a program of somebody
+                // else: `pip install some-relay`.
                 let name = plain_image(docker.image).rsplit('/').next();
-                if copies.is_empty() && name.is_some_and(|name| LANGUAGES.contains(&name)) {
+                let is_language = name.is_some_and(|name| LANGUAGES.contains(&name));
+                if copies.is_empty() && is_language && text.contains("git clone") {
                     copies.push(".");
                 }
                 let image = Image {
-                    has_more: !is_plain(docker.image),
+                    has_more: !is_plain(docker.image)
+                        || docker.from_images.iter().any(|i| !is_plain(i)),
                     is_of_somebody: is_of_somebody(docker.image),
                     copies,
                     contexts: Vec::new(),

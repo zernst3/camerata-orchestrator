@@ -206,6 +206,8 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
         let (names, is_own) = if is_dockerfile(path) {
             let docker = docker(text);
             if is_store(path) {
+                ends.stores
+                    .extend(Some(folder).filter(|f| !f.is_empty()).map(str::to_string));
                 let lines = docker.named.iter().map(|(_, line)| at(path, line + 1));
                 let lines = lines.map(|place| (place.file, place.line));
                 ends.of_others.extend(lines);
@@ -281,6 +283,12 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             // Nobody has two settings that differ in one letter, whoever reads the other one.
             // What is built here has a line for a name with another word too, and is no proof.
             let mut all = read.iter();
+            // `SHOP_OLD_FOLDER`, when the code reads `SHOP_URL` and `SHOP_KEY`.
+            let is_own_start = |name: &str| {
+                let first = name.split('_').next();
+                let own = read.iter().filter(|read| read.split('_').next() == first);
+                own.count() >= 2
+            };
             let is_like = |read: &&str| match near(read, name) {
                 Some(Near::Slip) => true,
                 Some(near) if block.is_built && block.runs != Runs::Others => {
@@ -290,7 +298,9 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 }
                 _ => false,
             };
-            if !is_own && !all.any(is_like) {
+            let is_known = all.any(is_like)
+                || (block.is_built && block.runs != Runs::Others && is_own_start(name));
+            if !is_own && !is_known {
                 let name = SettingName::read(name).filter(|_| block.runs == Runs::Something);
                 ends.given.extend(name.map(|name| Set {
                     name,

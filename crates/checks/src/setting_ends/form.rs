@@ -136,6 +136,8 @@ pub struct Ends {
     pub described: BTreeSet<String>,
     /// The lines that give a setting to a program of somebody else: the password of a database.
     pub of_others: BTreeSet<(String, u32)>,
+    /// The folders of images of other programs, such as a database.
+    pub stores: Vec<String>,
     /// What programs get that nothing shows to be the app, or another one.
     pub given: Vec<Set>,
     /// Names that stand as a word in a file that may set them and that no reader knows.

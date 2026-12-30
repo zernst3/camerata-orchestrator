@@ -301,7 +301,7 @@ fn in_code(before: &str, after: &str, is_own: bool, is_field: bool) -> Does {
 }
 
 /// Whether a line of a language that nobody reads here is only for a person.
-fn is_remark(line: &str) -> bool {
+pub(super) fn is_remark(line: &str) -> bool {
     let line = line.trim_start();
     ["#", "//", "--", "<!--"]
         .iter()

@@ -256,6 +256,18 @@ pub(super) struct Docker<'t> {
     pub(super) image: &'t str,
     /// What any stage copies from the folder that the image is built from.
     pub(super) copies: Vec<&'t str>,
+    /// The images that a file is copied out of.
+    pub(super) from_images: Vec<&'t str>,
+}
+
+/// The images behind `COPY --from=acme/agent`. A plain word is a stage, or an official image.
+fn from_images(text: &str) -> Vec<&str> {
+    let words = text
+        .lines()
+        .filter(|line| line.trim_start().starts_with("COPY"));
+    let words = words.flat_map(str::split_whitespace);
+    let images = words.filter_map(|word| word.strip_prefix("--from="));
+    images.filter(|image| image.contains('/')).collect()
 }
 
 pub(super) fn docker(text: &str) -> Docker<'_> {
@@ -279,6 +291,7 @@ pub(super) fn docker(text: &str) -> Docker<'_> {
         named: named.iter().map(|n| n.0).collect(),
         of_others: others.iter().flat_map(all).map(|n| n.0).collect(),
         image,
+        from_images: from_images(text),
         copies: stages
             .iter()
             .flat_map(|s| s.copies.iter().copied())

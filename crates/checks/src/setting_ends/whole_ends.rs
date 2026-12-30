@@ -3,12 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::file_names::{Opens, Readers, OF_FILE};
 use super::form::{Ends, Kind, SettingName};
 use super::mentions::is_page;
 use crate::model_calls::skipped;
-
-/// What the usual way to hand over a secret puts behind the name of the setting.
-const OF_FILE: &str = "_FILE";
 
 pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
@@ -33,6 +31,24 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
         return;
     }
     let (mut whole, mut unsure) = (BTreeMap::new(), BTreeSet::new());
+    if open.iter().any(|(_, part)| part == OF_FILE) {
+        let readers = Readers::read(files, &ends.stores);
+        for (name, _) in open.iter().filter(|(_, part)| part == OF_FILE) {
+            let setting = name.as_str().trim_end_matches(OF_FILE);
+            let Some(setting) = SettingName::read(setting) else {
+                continue;
+            };
+            match readers.opens(setting.as_str()) {
+                Opens::Surely => {
+                    whole.insert((*name).clone(), setting);
+                }
+                Opens::Maybe => {
+                    unsure.insert((*name).clone());
+                }
+                Opens::No => {}
+            }
+        }
+    }
     for (_, text) in files.iter().filter(|(p, _)| !is_page(p) && !skipped(p)) {
         crate::ends_stop::look_now();
         let is_nested = text.contains("env_nested_delimiter")
@@ -41,15 +57,9 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
                 after.any(|rest| rest.replace(' ', "").starts_with(sign))
             });
         for (name, part) in &open {
-            if part.starts_with('_') && (stands_alone(text, part) || is_nested) {
-                match SettingName::read(name.as_str().trim_end_matches(OF_FILE)) {
-                    Some(setting) if part == OF_FILE => {
-                        whole.insert((*name).clone(), setting);
-                    }
-                    _ => {
-                        unsure.insert((*name).clone());
-                    }
-                }
+            let is_end = part.starts_with('_') && part != OF_FILE && stands_alone(text, part);
+            if is_end || (part.starts_with('_') && is_nested) {
+                unsure.insert((*name).clone());
             } else if part.ends_with('_') && is_a_start(text, part) {
                 unsure.insert((*name).clone());
             }
