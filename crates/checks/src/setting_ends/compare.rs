@@ -89,6 +89,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                         let is_half = near == Near::LeftOver;
                         may.by != MayRead::Page || !(near == Near::Slip || is_turned || is_half)
                     })
+                    .filter(|_| !(near == Near::Similar && look.is_documented(name, set)))
                     // A package may read the right name, and nobody means the wrong one.
                     .filter(|_| !(is_slip_behind(near, name, &set.name) && look.is_odd(name)))
                     .map(|may| may.by)
@@ -440,6 +441,13 @@ impl<'e> Look<'e> {
     fn examples_in_files(&self) -> impl Iterator<Item = &'e Set> {
         let all = self.ends.sets.iter();
         all.filter(|s| matches!(s.kind, Kind::Example | Kind::EnvFile))
+    }
+
+    /// Whether a page tells to set the name of the example, and no page has the one of the code.
+    fn is_documented(&self, name: &SettingName, set: &Set) -> bool {
+        matches!(set.kind, Kind::Example | Kind::EnvFile)
+            && self.ends.documented.contains(&set.name)
+            && !self.ends.in_text.contains(name)
     }
 
     /// Whether the code asks for a name with a word in it that nobody means.

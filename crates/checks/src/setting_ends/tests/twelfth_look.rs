@@ -1,6 +1,6 @@
 //! A wrong letter in the code, when an installed package may read the right name, and in short words.
 
-use super::*;
+use super::{compared, read, view};
 
 /// The certain pairs, the ones for a person and the open ones of code that asks for `name`, beside
 /// an example with `right` and a list of packages.
@@ -98,7 +98,7 @@ fn of_class(import: &str, config: &str, field: &str) -> Vec<String> {
         "{import}\nclass Settings(BaseSettings):\n    {config}\n    keep_open: bool = {field}\nsettings = Settings()\n"
     );
     let files = [("app/a.py".to_string(), code)];
-    let ends = super::read(&view(&files));
+    let ends = read(&view(&files));
     let mut names: Vec<String> = ends
         .reads
         .iter()
@@ -127,4 +127,39 @@ fn a_name_in_env_counts_only_in_the_old_form_of_the_settings_class() {
     assert_eq!(of_class(old, "x = 1", in_env), ["KEEP"]);
     let class = "class Config:\n        env_prefix = 'SHOP_'";
     assert_eq!(of_class(old, class, in_env), ["KEEP"]);
+}
+
+/// The certain pairs, the ones for a person and the open ones, with `page` as the README.
+fn told(name: &str, right: &str, page: &str) -> (usize, usize, usize) {
+    let code = format!("import os\na = os.environ['SHOP_PAGE']\nb = os.environ['{name}']\n");
+    let example = format!("SHOP_PAGE=a\n{right}=a\n");
+    let files = [
+        ("app/a.py", code.as_str()),
+        (".env.example", example.as_str()),
+        ("README.md", page),
+    ];
+    let found = compared(&files);
+    let held = found.other_names.iter().filter(|o| o.is_held()).count();
+    let open = found.not_compared.iter().filter(|n| n.similar.is_some());
+    (found.other_names.len() - held, held, open.count())
+}
+
+#[test]
+fn a_page_that_tells_what_to_set_is_on_the_side_of_the_example() {
+    let (name, right) = ("SHOP_KEY", "SHOP_API_KEY");
+    let page = "Put the key of your account in `SHOP_API_KEY` before you start.\n";
+    assert_eq!(told(name, right, page), (1, 0, 0));
+    assert_eq!(told(right, right, page), (0, 0, 0));
+    // Something else reads it, says the page.
+    for page in [
+        "The client library reads `SHOP_API_KEY` by itself.\n",
+        "`SHOP_API_KEY` is used by the worker of another team.\n",
+        "The SDK takes the key from `SHOP_API_KEY`.\n",
+        "Put the key in `SHOP_API_KEY` first.\n\nThe agent picks up `SHOP_API_KEY` automatically.\n",
+    ] {
+        assert_eq!(told(name, right, page), (0, 1, 0), "{page}");
+    }
+    // A page names both, so there may be two settings.
+    let both = "Put the key in `SHOP_API_KEY` first. The till has a `SHOP_KEY` of its own.\n";
+    assert_eq!(told(name, right, both).0, 0);
 }

@@ -190,6 +190,11 @@ pub struct Ends {
     /// Names that the code reads and nothing sets, each with a word that stands nowhere else, one
     /// letter off a name in the example.
     pub odd: BTreeSet<SettingName>,
+    /// Names of [`Self::may_read`] that a page only tells to set, and names of nobody else who reads
+    /// them.
+    pub documented: BTreeSet<SettingName>,
+    /// Names that the code reads and a page has, when there is any name like that.
+    pub in_text: BTreeSet<SettingName>,
     /// Pairs of a name that the code reads and one that a file sets, which differ in one letter of a
     /// short word, when the repository has both words.
     pub two_words: BTreeSet<(SettingName, SettingName)>,

@@ -17,6 +17,7 @@
 //! | [`by_word`] | code no reader knows that writes a name almost like one in an example |
 //! | [`programs`] | which programs may run the code of a package, and what each is given |
 //! | [`may_read`] | names in an example that something else than the code may read |
+//! | [`documented`] | what a sentence of a page says about such a name |
 //! | [`pages`] | the settings a README lists |
 //! | [`workflows`] | what a workflow gives the code that it runs |
 //! | [`installed`] | the packages in the manifests |
@@ -49,6 +50,7 @@ mod by_word;
 mod code;
 pub mod compare;
 mod deployment;
+mod documented;
 mod example_file;
 mod file_names;
 mod first_places;
@@ -156,6 +158,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     odd_words::read(repo.files, &mut ends);
     short_words::read(repo.files, &mut ends);
     may_read::read(repo, &packages, &mut ends);
+    documented::read(repo.files, &mut ends);
     ends
 }
 

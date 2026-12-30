@@ -89,7 +89,7 @@ fn images_with_file((path, text): &(String, String), own: &BTreeSet<String>) -> 
 }
 
 /// Whether a line of a page says something about `name`, more than its place in a list.
-fn is_told(line: &str, name: &str) -> bool {
+pub(super) fn is_told(line: &str, name: &str) -> bool {
     let is_list = line.trim_start().starts_with(['|', '-', '*', '#', '+']);
     !is_list
         && line.trim().contains(' ')

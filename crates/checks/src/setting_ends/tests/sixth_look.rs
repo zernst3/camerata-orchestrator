@@ -148,15 +148,11 @@ fn a_name_that_stands_in_a_message_or_a_text() {
 
 #[test]
 fn a_sentence_on_a_page_reads_no_wrong_letter() {
-    let page = (
-        "docs/a.md",
-        "The setting QUEUE_HOST tells where the queue is.\n",
-    );
-    let of = |name: &str| {
+    let of = |name: &str, page: &str| {
         let code = format!("import os\na = os.environ.get('{name}', 'a')\n");
         let all = compared(&[
             ("app/a.py", &code),
-            page,
+            ("docs/a.md", page),
             (".env.example", "QUEUE_HOST=a\n"),
         ]);
         all.other_names
@@ -164,10 +160,12 @@ fn a_sentence_on_a_page_reads_no_wrong_letter() {
             .map(|o| o.is_held())
             .collect::<Vec<_>>()
     };
-    for name in ["QUEUE_HOTS", "QUEU_HOST", "HOST_QUEUE"] {
-        assert_eq!(of(name), [false], "{name}");
+    let page = "The setting QUEUE_HOST tells where the queue is.\n";
+    for name in ["QUEUE_HOTS", "QUEU_HOST", "HOST_QUEUE", "QUEUE_MAIN_HOST"] {
+        assert_eq!(of(name, page), [false], "{name}");
     }
-    assert_eq!(of("QUEUE_MAIN_HOST"), [true]);
+    let page = "The client of the queue reads QUEUE_HOST.\n";
+    assert_eq!(of("QUEUE_MAIN_HOST", page), [true]);
 }
 
 /// Whether the wrong `name` is certain, for `code` beside an example with `QUEUE_HOST`.
