@@ -47,6 +47,7 @@ pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
             } else {
                 base(program, name, call, first)
             };
+            about.takes_all = outside.path.contains(&"coerce");
             break;
         }
         match name {
@@ -75,7 +76,7 @@ fn one_of(values: Option<BTreeSet<String>>) -> About {
     About {
         kind: Some(ValueKind::Text),
         values,
-        may_miss: false,
+        ..About::default()
     }
 }
 

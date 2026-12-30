@@ -298,5 +298,6 @@ fn about(program: &Program<'_>, shown: &Shown<'_>) -> About {
         may_miss: shown.may_miss && !shown.is_filled,
         kind,
         values,
+        takes_all: false,
     }
 }

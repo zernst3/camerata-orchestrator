@@ -127,6 +127,29 @@ pub(super) fn checked_by(program: &PythonProgram<'_>, class: At) -> Option<Descr
     (fields.whole && takes_only_these).then_some(fields)
 }
 
+/// Whether an object of `class` is refused when a value is of another kind: a model of pydantic
+/// whose own code does not change the values first.
+pub(super) fn refuses(program: &PythonProgram<'_>, class: At) -> bool {
+    let bases = program
+        .child(class, "superclasses")
+        .map_or("", |bases| program.source(bases));
+    let is_model = matches!(
+        bases.trim_matches(['(', ')', ' ', ',']),
+        "BaseModel" | "pydantic.BaseModel"
+    );
+    let written = program.source(class);
+    let changes = [
+        "\"before\"",
+        "'before'",
+        "\"wrap\"",
+        "'wrap'",
+        "\"plain\"",
+        "'plain'",
+    ];
+    let changes = changes.iter().chain(&["pre=True", "Validator(", "Json"]);
+    is_model && !changes.into_iter().any(|word| written.contains(word))
+}
+
 /// The fields of a class, and whether nothing in it changes the keys it is given.
 fn fields_of(program: &PythonProgram<'_>, class: At) -> (DescribedFields, bool) {
     let mut fields = DescribedFields::none();

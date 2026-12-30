@@ -136,9 +136,9 @@ fn plain(kind: &str) -> About {
         _ => (None, None),
     };
     About {
-        may_miss: false,
         kind,
         values,
+        ..About::default()
     }
 }
 

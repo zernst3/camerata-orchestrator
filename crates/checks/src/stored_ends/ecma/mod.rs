@@ -64,10 +64,12 @@ fn read_code(files: &[(String, String)]) -> StoredEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     let mut ends = StoredEnds::default();
     let callers = CallsByFunction::default();
+    let held = held::Names::default();
     for (file, module) in program.files() {
         let mut finder = Finder {
             program: &program,
             callers: &callers,
+            names: &held,
             module,
             file,
             ends: &mut ends,
@@ -94,6 +96,7 @@ fn read_code(files: &[(String, String)]) -> StoredEnds {
 struct Finder<'a, 'p, 's> {
     program: &'p Program<'s>,
     callers: &'a CallsByFunction,
+    names: &'a held::Names,
     module: &'p Module<'s>,
     file: FileId,
     ends: &'a mut StoredEnds,

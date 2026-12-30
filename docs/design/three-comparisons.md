@@ -435,6 +435,8 @@ On the practice apps nothing opened: 22 of 24 planted faults are certain as befo
 | 24 faults planted before | 22 certain, 2 open |
 | 9 new faults in copies of these servers | 6 certain, 2 open, 1 passed over |
 
+Passed over: a field that the description lets the model leave out, handed as it is to a package that needs it. Open: a wrong name beside a call that runs for every tool, and one whose right name stands in another text of the server.
+
 **What round 8 reads now.** The four further forms of a turn with a model that held most of the "can't tell" in the review. Each was built again as a small made-up app, in both languages where it makes sense, eight in all. Before this round one of the eight reported its planted fault, now all eight do:
 
 - **One object for each tool, looked up in a table by a function that parses a text only when it gets one.** `if isinstance(arguments, str): arguments = json.loads(arguments)` counts as parsed from there on. So does a value that goes into a parameter declared as an object. Before, this app got an untrue note ("the code never reads it").
@@ -452,7 +454,12 @@ On the practice apps nothing opened: 22 of 24 planted faults are certain as befo
 
 An app of 100,000 lines takes about one second more than before round 1. The largest practice app (5.6 million lines) takes 96 seconds where it took 37, and the limit is 120.
 
-Passed over: a field that the description lets the model leave out, handed as it is to a package that needs it. Open: a wrong name beside a call that runs for every tool, and one whose right name stands in another text of the server.
+
+**What the review of round 7 named, and one more found on the way.**
+
+- **A check that refuses what the model is told.** A server that checks the arguments with a schema (zod, a model of pydantic) refuses a value of another kind, one that its list does not have, and a call without a field it wants. All three are certain now. Before, such a tool counted as "agree". A schema that converts (`z.coerce`, `z.preprocess`, a `before` validator) is no fault, and for pydantic only a list or an object against something else counts, because it makes numbers out of texts by itself.
+- **A field the code sets before the check** (`Schema.parse({ ...args, user: session.user })`) was reported as missing in the description although the app is right. None of the practice apps has it. It is no report now, in both languages.
+- **Time of the stored data.** Which state of a page holds which key was read anew for every use. It is read once for each file now. On a made-up page with 1,500 keys: 27 seconds before, 4 now. The answers on the 17 practice apps are the same to the letter.
 
 ## 14. Stored data: from a count to a comparison (from 2026-12-29)
 

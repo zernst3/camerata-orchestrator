@@ -5,6 +5,7 @@ mod apps;
 mod as_written;
 mod ask;
 mod changed;
+mod checked;
 mod compare_ecma;
 mod compare_python;
 mod converted;

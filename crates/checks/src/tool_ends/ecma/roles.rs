@@ -46,9 +46,10 @@ pub(super) enum Role<'s> {
     /// The arguments, with the keys the code has added or replaced itself.
     Args(Added<&'s str>),
     /// What a check of the arguments gives: `safeParse(...)`, with the schema.
-    Result(At),
+    Result(At, Added<&'s str>),
     /// The arguments after a check by this schema.
-    Checked(At),
+    /// With what the code sets by itself before the check.
+    Checked(At, Added<&'s str>),
     /// The arguments after a check by one of several schemas, which left nothing else in them.
     Sifted,
     /// One field of the arguments, and who gives it.
@@ -72,15 +73,15 @@ impl Role<'_> {
                 | Role::Asked
                 | Role::Raw
                 | Role::Args(_)
-                | Role::Checked(_)
+                | Role::Checked(..)
                 | Role::Sifted
-                | Role::Result(_)
+                | Role::Result(..)
         )
     }
 
     /// Only fields that a schema of the code names are left in it.
     pub(super) fn is_sifted(&self) -> bool {
-        matches!(self, Role::Checked(_) | Role::Sifted)
+        matches!(self, Role::Checked(..) | Role::Sifted)
     }
 }
 
@@ -248,7 +249,7 @@ impl<'p, 's> Roles<'p, 's> {
                         node,
                     })? {
                         Role::Args(added) => Some(added),
-                        Role::Checked(_) | Role::Sifted => Some(Added::default()),
+                        Role::Checked(..) | Role::Sifted => Some(Added::default()),
                         _ => None,
                     }
                 })?;
@@ -391,11 +392,15 @@ impl<'p, 's> Roles<'p, 's> {
             match method {
                 "parse" | "parseAsync" | "safeParse" | "safeParseAsync" => {
                     let checks = first.and_then(|first| self.of(first));
-                    if checks.is_some_and(|role| role.is_whole()) {
+                    if let Some(role) = checks.filter(Role::is_whole) {
+                        let added = match role {
+                            Role::Args(added) => added,
+                            _ => Added::default(),
+                        };
                         return Some(if method.starts_with("safe") {
-                            Role::Result(on)
+                            Role::Result(on, added)
                         } else {
-                            Role::Checked(on)
+                            Role::Checked(on, added)
                         });
                     }
                 }
@@ -562,7 +567,7 @@ impl<'p, 's> Roles<'p, 's> {
         };
         match role {
             Role::Args(added) => Some(Role::Args(added)),
-            Role::Checked(_) | Role::Sifted => Some(Role::Args(Added::default())),
+            Role::Checked(..) | Role::Sifted => Some(Role::Args(Added::default())),
             _ => None,
         }
     }
@@ -922,9 +927,10 @@ fn part<'s>(role: &Role<'s>, key: &'s str) -> Option<Role<'s>> {
         (Role::Asked, "name") => Some(Role::Name),
         (Role::Asked, "arguments") => Some(Role::Args(Added::default())),
         (Role::Around(around), key) => (*around == key).then(|| Role::Args(Added::default())),
-        (Role::Result(schema), "data") => Some(Role::Checked(*schema)),
+        (Role::Result(schema, added), "data") => Some(Role::Checked(*schema, added.clone())),
         (Role::Args(added), key) => added.by(key).map(|by| Role::Field(key, by)),
-        (Role::Checked(_) | Role::Sifted, key) => Some(Role::Field(key, By::Model)),
+        (Role::Checked(_, added), key) => added.by(key).map(|by| Role::Field(key, by)),
+        (Role::Sifted, key) => Some(Role::Field(key, By::Model)),
         _ => None,
     }
 }

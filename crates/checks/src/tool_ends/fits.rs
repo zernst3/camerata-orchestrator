@@ -136,7 +136,15 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
             }
         }
     }
-    let takes = |one: &&FieldUse| matches!(one.how, How::Takes { guarded: false, .. });
+    if let Some((kind, place)) = refused(&field, about, uses) {
+        return certain(kind, place);
+    }
+    let takes = |one: &&FieldUse| {
+        matches!(
+            one.how,
+            How::Takes { guarded: false, .. } | How::Checked { needed: true, .. }
+        )
+    };
     let mut fails = uses.iter().filter(takes);
     if !about.may_miss || copes {
         return None;
@@ -149,6 +157,54 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
         place: always.unwrap_or(first).place.clone(),
         unless,
     })
+}
+
+/// What a check of the arguments refuses though the description allows it. Where the code checks
+/// them more than once, one check may stand in for another, so all of them have to refuse it.
+fn refused<'u>(field: &str, about: &About, uses: &'u [FieldUse]) -> Option<(Kind, &'u Place)> {
+    let field = field.to_string();
+    let checks: Vec<_> = uses
+        .iter()
+        .filter_map(|one| match &one.how {
+            How::Checked {
+                kind,
+                values,
+                converts,
+                ..
+            } => Some((kind, values, *converts, &one.place)),
+            _ => None,
+        })
+        .collect();
+    let (kind, values, _, place) = checks.first()?;
+    if let (Some(given), Some(taken)) = (&about.kind, kind) {
+        let is_made_of_parts =
+            |kind: &ValueKind| matches!(kind, ValueKind::List | ValueKind::Object(_));
+        let is_refused = |(kind, _, converts, _): &(&Option<ValueKind>, _, bool, _)| {
+            kind.as_ref().is_some_and(|kind| {
+                let stays = !converts || is_made_of_parts(kind) || is_made_of_parts(given);
+                stays && told(kind) != told(given)
+            })
+        };
+        if checks.iter().all(is_refused) {
+            let (told, takes) = (told(given), told(taken));
+            return Some((Kind::KindRefused { field, told, takes }, place));
+        }
+    }
+    let (given, allowed) = (about.values.as_ref()?, values.as_ref()?);
+    let is_refused = |value: &&String| {
+        let mut checks = checks.iter();
+        checks.all(|(_, values, ..)| values.as_ref().is_some_and(|v| !v.contains(*value)))
+    };
+    let value = given.iter().find(is_refused)?.clone();
+    let allowed = allowed.clone();
+    Some((
+        Kind::ValueRefused {
+            field,
+            value,
+            allowed,
+        },
+        place,
+    ))
 }
 
 pub(super) fn behind_another(field: &str) -> String {

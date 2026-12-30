@@ -312,7 +312,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     read(key, if is_open { Need::SetAtTimes } else { need }, at);
                 }
             }
-            Role::Checked(schema) | Role::Result(schema) if found.checked.insert(schema) => {
+            Role::Checked(schema, added) | Role::Result(schema, added)
+                if found.checked.insert(schema) =>
+            {
                 // A check that every tool goes through fails for this one as well.
                 let is_for_all = *self.flow.names(at) == Names::all();
                 let schema = self.of_name(schema, found.start.name);
@@ -321,18 +323,27 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     self.lose(found, at, CHECKED);
                     return;
                 };
+                let is_for_it = is_for_it || is_for_all;
                 for (key, needed) in fields.needed {
-                    let need = if needed { Need::Needed } else { Need::Copes };
-                    let need = if is_for_it || is_for_all {
-                        need
-                    } else {
-                        Need::Copes
+                    let Some(by) = added.by(&key) else {
+                        continue;
                     };
-                    add(
-                        &mut found.reads,
-                        &key,
-                        Read::new(need, Place::of(program, at)),
-                    );
+                    let place = Place::of(program, at);
+                    let about = fields
+                        .about
+                        .get(&key)
+                        .filter(|_| is_for_it && by == By::Model);
+                    if let Some(about) = about {
+                        let uses = found.uses.entry(key.clone()).or_default();
+                        uses.push(FieldUse::checked(about, needed, false, place.clone()));
+                    }
+                    let need = match (needed, by) {
+                        (false, _) => Need::Copes,
+                        (true, By::Either) => Need::SetAtTimes,
+                        (true, By::Model) => Need::Needed,
+                    };
+                    let need = if is_for_it { need } else { Need::Copes };
+                    add(&mut found.reads, &key, Read::new(need, place));
                 }
             }
             Role::Name | Role::Calls | Role::Call | Role::Message | Role::Asked => return,

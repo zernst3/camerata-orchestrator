@@ -53,6 +53,18 @@ pub enum Kind {
         told: &'static str,
         does: String,
     },
+    /// The code checks the arguments, and refuses a value of the described kind.
+    KindRefused {
+        field: String,
+        told: &'static str,
+        takes: &'static str,
+    },
+    /// The code checks the arguments, and refuses a value the description allows.
+    ValueRefused {
+        field: String,
+        value: String,
+        allowed: BTreeSet<String>,
+    },
     /// The code waits for a value that the model may not give.
     NoSuchValue {
         field: String,
@@ -873,6 +885,17 @@ fn sentence(difference: &Difference) -> String {
         ),
         Kind::OtherKind { field, told, does } => format!(
             "`{tool}` calls `{does}` on `{field}` in {run}. Its description in {described} makes `{field}` {told}, which has no `{does}`."
+        ),
+        Kind::KindRefused { field, told, takes } => format!(
+            "`{tool}` checks in {run} that `{field}` is {takes}. Its description in {described} makes `{field}` {told}, so the call is refused."
+        ),
+        Kind::ValueRefused {
+            field,
+            value,
+            allowed,
+        } => format!(
+            "`{tool}` checks `{field}` in {run} and only takes {}. Its description in {described} also allows `{value}`, which is refused.",
+            listed(allowed)
         ),
         Kind::NoSuchValue {
             field,

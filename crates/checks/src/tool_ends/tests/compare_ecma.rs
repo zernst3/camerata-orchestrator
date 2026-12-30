@@ -73,6 +73,12 @@ pub(super) fn lines(found: &Compared) -> Vec<String> {
                 Kind::OtherKind { field, told, does } => {
                     format!("{} {field} is {told}, not {does}", d.tool)
                 }
+                Kind::KindRefused { field, told, takes } => {
+                    format!("{} {field} is {told}, checked as {takes}", d.tool)
+                }
+                Kind::ValueRefused { field, value, .. } => {
+                    format!("{} {field} may be {value}, which is refused", d.tool)
+                }
                 Kind::NoSuchValue { field, value, .. } => {
                     format!("{} {field} is never {value}", d.tool)
                 }

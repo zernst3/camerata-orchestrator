@@ -1,12 +1,14 @@
 //! The names of the code that hold a stored value: the state of a page that is filled from one key
 //! and put under another one says that both keys mean the same thing.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use super::Finder;
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::At;
+use crate::client_server::syntax::{At, FileId};
 use crate::stored_ends::form::Act;
 
 /// Names followed into one another.
@@ -41,6 +43,32 @@ const SAME_VALUE: &[&str] = &[
     "$state",
 ];
 
+/// What a file says about its names, read once.
+#[derive(Default)]
+pub(super) struct Names(RefCell<HashMap<FileId, Rc<Handed>>>);
+
+/// Each name whose value goes on into other names of the file.
+struct Handed {
+    to: HashMap<String, Vec<String>>,
+    setters: Setters,
+}
+
+/// The state that each setter sets: `setWidth` of `const [width, setWidth] = useState()`.
+type Setters = HashMap<Id, String>;
+
+impl Names {
+    fn of(&self, file: FileId, module: &Module<'_>) -> Rc<Handed> {
+        if let Some(known) = self.0.borrow().get(&file) {
+            return Rc::clone(known);
+        }
+        let setters = setters(module);
+        let to = handed_on(module, &setters);
+        let read = Rc::new(Handed { to, setters });
+        self.0.borrow_mut().insert(file, Rc::clone(&read));
+        read
+    }
+}
+
 impl Finder<'_, '_, '_> {
     /// The names that hold what is read, or written, at `at`.
     pub(super) fn held(&self, act: Act, at: At) -> BTreeSet<String> {
@@ -48,21 +76,19 @@ impl Finder<'_, '_, '_> {
             return BTreeSet::new();
         };
         let mut found = BTreeSet::new();
+        if act == Act::Remove {
+            return found;
+        }
+        let handed = self.names.of(at.file, module);
         let first = match act {
-            Act::Read => goes_to(module, at.node),
-            Act::Write => name_of_value(module, at.node),
-            Act::Remove => None,
+            Act::Read => goes_to(module, &handed.setters, at.node),
+            _ => name_of_value(module, at.node),
         };
         let mut next: Vec<String> = first.into_iter().collect();
-        let each: Vec<(String, String)> = match next.is_empty() {
-            true => return found,
-            false => handed_on(module),
-        };
         for _ in 0..MAX_HOPS {
             let mut more = Vec::new();
             for name in next {
-                let on = each.iter().filter(|(from, _)| *from == name);
-                more.extend(on.map(|(_, to)| to.clone()));
+                more.extend(handed.to.get(&name).into_iter().flatten().cloned());
                 found.insert(name);
             }
             more.retain(|name| !found.contains(name));
@@ -73,26 +99,25 @@ impl Finder<'_, '_, '_> {
     }
 }
 
-/// Each name whose value goes on into another name of the file.
-fn handed_on(module: &Module<'_>) -> Vec<(String, String)> {
+fn handed_on(module: &Module<'_>, setters: &Setters) -> HashMap<String, Vec<String>> {
     let tree = &module.tree;
-    let mut found = Vec::new();
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
     for node in tree.subtree(tree.root()) {
         if !matches!(tree.kind(node), "identifier" | "member_expression") {
             continue;
         }
-        let Some(from) = name_of(module, node) else {
+        let Some(to) = goes_to(module, setters, node) else {
             continue;
         };
-        if let Some(to) = goes_to(module, node).filter(|to| *to != from) {
-            found.push((from, to));
+        if let Some(from) = name_of(module, node).filter(|from| *from != to) {
+            found.entry(from).or_default().push(to);
         }
     }
     found
 }
 
 /// The name that gets the whole value at `node`, whatever form it takes on the way.
-fn goes_to(module: &Module<'_>, node: NodeId) -> Option<String> {
+fn goes_to(module: &Module<'_>, setters: &Setters, node: NodeId) -> Option<String> {
     let tree = &module.tree;
     let mut node = node;
     for _ in 0..MAX_UP {
@@ -125,7 +150,7 @@ fn goes_to(module: &Module<'_>, node: NodeId) -> Option<String> {
                 let called = tree.text(callee);
                 let is_same = SAME_VALUE.contains(&called) || tree.is(node, "arrow_function");
                 if !is_same {
-                    return set_by(module, callee);
+                    return set_by(module, setters, callee);
                 }
                 node = call;
                 continue;
@@ -148,23 +173,38 @@ fn goes_to(module: &Module<'_>, node: NodeId) -> Option<String> {
     None
 }
 
-/// The state that `setWidth` of `const [width, setWidth] = useState()` sets.
-fn set_by(module: &Module<'_>, callee: NodeId) -> Option<String> {
-    let tree = &module.tree;
+fn set_by(module: &Module<'_>, setters: &Setters, callee: NodeId) -> Option<String> {
     let callee = module.bare(callee);
-    if !tree.is(callee, "identifier") {
+    if !module.tree.is(callee, "identifier") {
         return None;
     }
-    let name = module.key_of(tree.text(callee), callee)?;
-    let mut patterns = tree
+    setters.get(&id_of(module, callee)?).cloned()
+}
+
+fn setters(module: &Module<'_>) -> Setters {
+    let tree = &module.tree;
+    let patterns = tree
         .subtree(tree.root())
         .filter(|node| tree.is(*node, "array_pattern"));
-    patterns.find_map(|pattern| {
+    let mut found = Setters::new();
+    for pattern in patterns {
         let mut names = tree.children(pattern);
-        let (state, setter) = (names.next()?, names.next()?);
-        let is_it = module.key_of(tree.text(setter), setter) == Some(name);
-        is_it.then(|| name_of(module, state)).flatten()
-    })
+        let (Some(state), Some(setter)) = (names.next(), names.next()) else {
+            continue;
+        };
+        if let (Some(setter), Some(state)) = (id_of(module, setter), name_of(module, state)) {
+            found.entry(setter).or_insert(state);
+        }
+    }
+    found
+}
+
+/// The scope a name is declared in, with the name.
+type Id = (NodeId, String);
+
+fn id_of(module: &Module<'_>, name: NodeId) -> Option<Id> {
+    let (scope, name) = module.key_of(module.tree.text(name), name)?;
+    Some((scope, name.to_string()))
 }
 
 /// The name whose whole value is written: `String(width)`, `width.toString()`.

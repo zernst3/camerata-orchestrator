@@ -57,6 +57,8 @@ pub struct About {
     pub kind: Option<ValueKind>,
     /// The only texts the model may give, when they are listed.
     pub values: Option<BTreeSet<String>>,
+    /// It takes other kinds as well, and makes this one of them: `z.coerce.number()`.
+    pub takes_all: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +94,30 @@ pub enum How {
     Is(String),
     /// It asks what kind of value it is.
     AsksKind,
+    /// A schema of the code checks it, and refuses what it does not allow.
+    Checked {
+        kind: Option<ValueKind>,
+        values: Option<BTreeSet<String>>,
+        needed: bool,
+        /// Whether it turns a text into a number and the like where it can.
+        converts: bool,
+    },
+}
+
+impl FieldUse {
+    /// What a schema says that the arguments are checked with.
+    pub(super) fn checked(about: &About, needed: bool, converts: bool, place: Place) -> Self {
+        FieldUse {
+            how: How::Checked {
+                kind: about.kind.clone().filter(|_| !about.takes_all),
+                values: about.values.clone(),
+                needed,
+                converts,
+            },
+            always: true,
+            place,
+        }
+    }
 }
 
 /// Who runs a described tool.

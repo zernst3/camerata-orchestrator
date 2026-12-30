@@ -16,7 +16,7 @@ use super::missing::instead_of;
 use super::needs::{asked_for, named_by_callers, need, MAX_NAMES};
 use super::registered::held_as;
 use super::roles::{Role, Roles};
-use super::schema::checked_by;
+use super::schema::{checked_by, refuses};
 use super::uses::Use;
 use super::wrappers::only_passes_on;
 use crate::client_server::syntax::tree::Syntax;
@@ -25,7 +25,7 @@ use crate::client_server::Place;
 use crate::extract::python_program::{Bound, Parameter, PythonProgram, Star};
 use crate::tool_ends::added::By;
 use crate::tool_ends::entered::{Entered, Only};
-use crate::tool_ends::form::{FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
+use crate::tool_ends::form::{About, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_READ, TOO_DEEP};
 
@@ -396,8 +396,17 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     self.lose(found, at, CHECKED);
                     return;
                 };
+                let is_model = refuses(program, class);
                 for (key, needed) in fields.needed {
                     let by = added.by(&key);
+                    let about = fields.about.get(&key).map(|about| match is_model {
+                        true => about.clone(),
+                        false => About::default(),
+                    });
+                    if let Some(about) = about.filter(|_| is_for_it && by == Some(By::Model)) {
+                        let one = FieldUse::checked(&about, needed, true, program.place(at));
+                        found.uses.entry(key.clone()).or_default().push(one);
+                    }
                     if by.is_some() {
                         let need = if needed { Need::Needed } else { Need::Copes };
                         let need = given_by(by, need);
