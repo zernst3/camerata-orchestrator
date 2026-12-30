@@ -315,6 +315,11 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if what == What::Whole && text == "Object.hasOwn" && first {
             return Understood;
         }
+        // `Object.hasOwn(schemas, name)` with a table that the code shows.
+        let asks_a_table = what == What::Name && text == "Object.hasOwn" && !first && !held;
+        if asks_a_table && self.flow.decides(call).holds.listed().is_some() {
+            return Understood;
+        }
         if what == What::Whole && !held && text == "Object.assign" {
             return Understood;
         }

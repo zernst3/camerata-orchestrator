@@ -131,3 +131,60 @@ fn a_text_that_names_another_parameter_is_worth_a_word() {
         assert_eq!(said_of_the_text(text, "").len(), 0, "{text}");
     }
 }
+
+#[test]
+fn a_name_that_is_looked_for_in_the_descriptions_is_followed() {
+    let source = r#"import OpenAI from "openai";
+const schemas = {
+  moor: { name: "moor", description: "b", parameters: { type: "object", properties: { berth: { type: "string" } }, required: ["berth"] } } satisfies OpenAI.FunctionDefinition,
+  leave: { name: "leave", description: "b", parameters: { type: "object", properties: { berth: { type: "string" } }, required: ["berth"] } } satisfies OpenAI.FunctionDefinition,
+};
+const tools = [{ type: "function", function: schemas.moor }, { type: "function", function: schemas.leave }];
+export async function turn(messages) {
+  const reply = await new OpenAI().chat.completions.create({ model: "m", tools, messages });
+  for (const call of reply.choices[0].message.tool_calls) {
+    const name = call.function.name;
+    const args = JSON.parse(call.function.arguments);
+    const schema = Object.hasOwn(TABLE, name) ? schemas[name] : undefined;
+    if (!schema) log.warn("nothing");
+    switch (name) {
+      case "moor": out.push(await moor(args.berth.trim())); break;
+      case "CASE": out.push(await leave(args.berth.trim())); break;
+    }
+  }
+}
+"#;
+    let app = |table: &str, case: &str| {
+        let source = source.replace("TABLE", table).replace("CASE", case);
+        told("a.ts", &source)
+    };
+    assert_eq!(app("schemas", "leave"), (2, 0, 0));
+    assert_eq!(app("schemas", "depart"), (1, 1, 0));
+    assert_eq!(app("others()", "depart").1, 0);
+}
+
+#[test]
+fn a_description_under_a_name_stands_in_its_list() {
+    let app = |case: &str| {
+        let source = format!(
+            r#"import json
+from openai import OpenAI
+SCHEMA = {{"type": "object", "properties": {{"berth": {{"type": "string"}}}}, "required": ["berth"]}}
+MOOR = {{"name": "moor", "description": "b", "parameters": SCHEMA}}
+LEAVE = {{"name": "leave", "description": "b", "parameters": SCHEMA}}
+TOOLS = [{{"type": "function", "function": MOOR}}, {{"type": "function", "function": LEAVE}}]
+def turn(messages):
+    reply = OpenAI().chat.completions.create(model="m", tools=TOOLS, messages=messages)
+    for call in reply.choices[0].message.tool_calls:
+        args = json.loads(call.function.arguments)
+        if call.function.name == "moor":
+            moor(args["berth"].strip())
+        elif call.function.name == "{case}":
+            leave(args["berth"].strip())
+"#
+        );
+        told("a.py", &source)
+    };
+    assert_eq!(app("leave"), (2, 0, 0));
+    assert_eq!(app("depart"), (1, 1, 0));
+}

@@ -255,7 +255,11 @@ impl Reader<'_, '_, '_> {
         match kind.as_ref().map(Option::as_deref) {
             Some(Some("function")) => match outer.get("function") {
                 Some(inner) => {
-                    let inner = members(program, dict(program, inner)?);
+                    let inner = dict(program, inner)?;
+                    if let Some(tool) = self.elsewhere(code, inner, &outer) {
+                        return Some(tool);
+                    }
+                    let inner = members(program, inner);
                     if is_a_choice(program, code, &inner) {
                         return None;
                     }
@@ -278,6 +282,18 @@ impl Reader<'_, '_, '_> {
             Some(Some(kind)) => self.of_the_provider(code, kind, &outer),
             Some(None) => None,
         }
+    }
+
+    /// `{"type": "function", "function": MOOR}`: the tool that is described at `inner`, under a
+    /// name.
+    fn elsewhere(&mut self, code: At, inner: At, outer: &Members) -> Option<usize> {
+        let is_plain = outer.whole
+            && !self.is_inside_a_tool(inner)
+            && !self.may_hold_code(outer, None)
+            && code_of(self.program, outer).is_none();
+        let tool = is_plain.then(|| self.element(inner))??;
+        self.known.insert(code, Some(tool));
+        Some(tool)
     }
 
     /// Whether the dict is the value of `function` in another.

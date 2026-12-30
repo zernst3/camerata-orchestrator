@@ -307,6 +307,9 @@ impl<'s> Reader<'_, 's> {
             Some(Some("function")) => match outer.get("function") {
                 Some(inner) => match object(self.program, inner) {
                     Some(inner) => {
+                        if let Some(tool) = self.elsewhere(code, inner, &outer) {
+                            return Element::Tool(tool);
+                        }
                         let inner = members(self.program, inner);
                         self.tool(code, &inner, Some(&outer), &["parameters"], true)
                     }
@@ -341,6 +344,21 @@ impl<'s> Reader<'_, 's> {
             }
             Some(Some(kind)) => self.of_the_provider(code, kind, &outer),
             Some(None) => Element::Other,
+        }
+    }
+
+    /// `{ type: "function", function: MOOR }`: the tool that is described at `inner`, under a name.
+    fn elsewhere(&mut self, code: At, inner: At, outer: &Members<'s>) -> Option<usize> {
+        let is_plain = outer.whole
+            && !self.is_inside_a_tool(inner)
+            && !self.may_hold_code(outer, None)
+            && code_of(self.program, outer).is_none();
+        match is_plain.then(|| self.element(inner))? {
+            Element::Tool(tool) => {
+                self.known.insert(code, tool);
+                Some(tool)
+            }
+            _ => None,
         }
     }
 
