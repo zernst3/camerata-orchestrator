@@ -521,3 +521,43 @@ parameter, a function given to a helper, two pieces of SQL under one condition a
 **Still open from the looks before:** cause 1 (a second app with its own project: four made-up apps), cause 2 (a row changed after a function gave it, or
 after `push`: six), the condition on the name of a variable table (the false report and the lost fault from the fourth look), and `(table orders) t`.
 None of these examples has changed.
+
+### The same version on four apps that nobody has looked at
+
+The 16 apps above have now been measured nine times, so I took four new ones: three of usual size and one of 440,000 lines with 2,100 SQL files.
+Nothing was planted. More new apps are kept for the second marker and haven't been run.
+
+| | 16 known apps | app 17 | app 18 | app 19 | app 20 (very large) |
+|---|---|---|---|---|---|
+| Queries | | 262 | 140 | 15 | 3,352 |
+| False reports | 2 | 0 | 0 | 0 | 0 |
+| Can't tell | 2.1 per app | **6** | **8** | **4** | 98 |
+| Client not traced, or other places not read | 3.9 per app | 8 | 0 | 1, and 17 in a built bundle | 272 |
+
+**Good:** no false report in 3,700 queries, and app 20 is read in 25 seconds in my debug build.
+
+**Not good:** on the three apps of usual size, "can't tell" is 6 per app where the known ones have 2.1. So point 3 isn't as near as the
+known apps make it look. Measure your next steps on apps that you haven't used yet as well.
+
+**7. App 19 ends the run too, for another reason.** `opens` in `tag_types.rs` counts `depth -= 1` below zero. It needs a `<` before an arrow that
+stands right before a text: `const small = n < 10; list.map((x) =>`${x}`)`. With overflow checks on, as in a debug build and in the tests, that is a panic.
+A release build only wraps around, so this is smaller than point 1, but `checked_sub(1)?` is all it takes. The code has been there since the first
+marker. It shows that one file can take away the answer for a whole repository: it would be good to catch a panic for each file and to name that file as not read.
+
+**8. One built bundle takes 36 seconds.** With point 7 mended in my copy, app 19 takes 36 seconds, and 0.15 without one file of 840 KB, a built bundle in a
+folder that isn't called `dist` (`public/assets/index-<letters>.js`). The version from before this work didn't end within three minutes. The
+bundle also gives 17 of the 22 open points of this app and is taken for "a migration in code", though the source it was built from stands beside it. A
+built file (a hash in its name, or lines of many thousand signs) should be one point in the coverage line and not be read.
+
+**What the open points are made of.** Ordered by how many they are, all examples made up:
+
+| Cause | Form |
+|---|---|
+| The client comes out of the context of a request (nearly all 272 in app 20) | a step before does `c.set("db", client)`, then `const { db } = c.var` or `c.var.db.from(...)`. `c.get("db")` is read already |
+| A list goes in piece by piece | `rows.slice(i, i + 500)`, or `for (const part of chunks(rows))` with an own `chunks` |
+| Each item is spread into a row, and the items come from a parameter, a checked input or another function | `lines.map((line, i) => ({ ...line, order_id: id, sort: i }))` |
+| The client is a shape written by hand whose `from` isn't beside a `rpc` (all 8 in app 17) | `client: BillingClient`, and the callers give the real client. What the callers give should decide, see also point 5 |
+| The row lies in a field of what a function gives back | `const found = pick(list); if (found) insert(found.values)` |
+| A list of tables that is copied or turned round | `[...TABLES].reverse()`, and `created.push({ table: "orders", id })` with a loop over `created` |
+| A table joined to a view | `from("orders_view").select("id, shops(name)")`: the view takes the key over from its table |
+| Really unknown | names of the caller's choice, a column name out of a request. Here "can't tell" is right |
