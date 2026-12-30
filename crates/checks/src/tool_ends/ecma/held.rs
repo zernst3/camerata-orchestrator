@@ -50,6 +50,13 @@ impl<'s> Held<'s> {
         })
     }
 
+    /// The functions a call may run, when there are several and the code shows all of them.
+    pub(super) fn choices(&self, program: &Program<'s>, call: At) -> &[At] {
+        let functions = self.known(program).functions.get(&call);
+        let several = functions.filter(|all| all.len() > 1 && program.callee(call).is_none());
+        several.map_or(&[], Vec::as_slice)
+    }
+
     fn known(&self, program: &Program<'s>) -> &Known {
         self.known
             .get_or_init(|| Known::read(program, &self.changed))
@@ -154,22 +161,19 @@ impl<'s> Search<'_, '_, 's> {
                     let inner = inner.filter(|_| !is_changed);
                     inner.is_some_and(|inner| self.functions(inner, rest, left, found))
                 }
-                // `this.runTool.bind(this)` is the same function.
+                // `this.runTool.bind(this)` is the same function, and `makeRunTool(client)` gives
+                // one back.
                 ("call_expression", None) => {
                     let bound = method(self.program, code).filter(|(_, name)| *name == "bind");
-                    bound.is_some_and(|(on, _)| self.functions(on, path, left, found))
+                    match bound {
+                        Some((on, _)) => self.functions(on, path, left, found),
+                        None => self.given_back(code, path, left, found),
+                    }
                 }
                 // `null` calls nothing.
                 ("null", None) => true,
                 // `makeContext()` with one object it gives back.
-                ("call_expression", Some(_)) => {
-                    let function = self.program.callee(code);
-                    let returns = function.map(|function| self.program.returns(function));
-                    match returns.as_deref() {
-                        Some([only]) => self.functions(*only, path, left, found),
-                        _ => false,
-                    }
-                }
+                ("call_expression", Some(_)) => self.given_back(code, path, left, found),
                 _ => false,
             },
             Value::Instance(class) => match path.split_first() {
@@ -212,6 +216,22 @@ impl<'s> Search<'_, '_, 's> {
             },
             Value::Global(name) => path.is_empty() && name == ["undefined"],
             Value::Module(_) | Value::Outside(_) | Value::Absent => false,
+        }
+    }
+
+    /// What the function that `call` runs gives back at its only end.
+    fn given_back(
+        &self,
+        call: At,
+        path: &[&'s str],
+        left: &mut usize,
+        found: &mut Vec<At>,
+    ) -> bool {
+        let function = self.program.callee(call);
+        let returns = function.map(|function| self.program.returns(function));
+        match returns.as_deref() {
+            Some([only]) => self.functions(*only, path, left, found),
+            _ => false,
         }
     }
 

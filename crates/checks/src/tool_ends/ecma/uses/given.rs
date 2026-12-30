@@ -349,6 +349,15 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 held,
             );
         }
+        let choices = self.flow.roles.choices(call);
+        if !choices.is_empty() && !is_spread {
+            let index = tree.children(list).position(|a| a == argument.node);
+            let mut fates = choices
+                .iter()
+                .map(|function| self.into(*function, index, what, held));
+            let unclear = fates.find(|fate| !matches!(fate, Understood));
+            return unclear.unwrap_or(Understood);
+        }
         if matches!(what, What::Name | What::OfName | What::Said)
             && self.adds_to_a_list(module, call)
         {

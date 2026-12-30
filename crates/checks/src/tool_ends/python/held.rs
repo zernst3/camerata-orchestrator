@@ -52,6 +52,13 @@ impl Held {
         })
     }
 
+    /// The functions a call may run, when there are several and the code shows all of them.
+    pub(super) fn choices(&self, program: &PythonProgram<'_>, call: At) -> &[At] {
+        let functions = self.known(program).functions.get(&call);
+        let several = functions.filter(|all| all.len() > 1 && program.callee(call).is_none());
+        several.map_or(&[], Vec::as_slice)
+    }
+
     fn known(&self, program: &PythonProgram<'_>) -> &Known {
         self.known.get_or_init(|| Known::read(program))
     }

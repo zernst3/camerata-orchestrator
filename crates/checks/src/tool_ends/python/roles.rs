@@ -8,12 +8,14 @@
 mod carriers;
 pub(super) mod copies;
 mod helpers;
+mod results;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use self::carriers::Carrier;
+use self::results::PartOf;
 use super::aside::keeps_calls;
 use super::dicts::{bare, dict, first_argument, holds_a_value, members, outside};
 use super::held::Held;
@@ -133,6 +135,11 @@ impl<'p, 's> Roles<'p, 's> {
     /// The function of the repository a call runs, also through something that holds it.
     pub(super) fn callee(&self, call: At) -> Option<At> {
         self.held.callee(self.program, call)
+    }
+
+    /// The functions a call may run, when there are several.
+    pub(super) fn choices(&self, call: At) -> &[At] {
+        self.held.choices(self.program, call)
     }
 
     /// Every call of a function of the repository.
@@ -353,7 +360,8 @@ impl<'p, 's> Roles<'p, 's> {
                 return self.of(value);
             }
         }
-        self.carried(at, inner, key)
+        self.of_result(on, PartOf::Key(key))
+            .or_else(|| self.carried(at, inner, key))
     }
 
     /// `{**args, "user_id": user.id}`: the arguments, with keys the code sets.
@@ -813,9 +821,10 @@ impl<'p, 's> Roles<'p, 's> {
                     // `name, args = call.name, call.input`.
                     let index = tree.children(node).position(|n| n == at.node)?;
                     let right = tree.child(up, "right")?;
-                    return matches!(tree.kind(right), "expression_list" | "tuple")
-                        .then(|| tree.children(right).nth(index))?
-                        .and_then(|n| self.of(here(n)));
+                    if !matches!(tree.kind(right), "expression_list" | "tuple") {
+                        return self.of_result(here(right), PartOf::Place(index));
+                    }
+                    return self.of(here(tree.children(right).nth(index)?));
                 }
                 "as_pattern_target" => {
                     let pattern = tree.parent(up);

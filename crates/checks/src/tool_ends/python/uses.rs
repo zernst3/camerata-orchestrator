@@ -17,6 +17,7 @@ use super::flow::{operator, Flow};
 use super::listed::listed;
 use super::mended::asks_for_none;
 use super::needs::named_by_callers;
+use super::own_list::is_of_the_description;
 use super::registered::store_of;
 use super::roles::{copies, operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -375,6 +376,15 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     if is_kept && !held {
                         return Understood;
                     }
+                    // `args, error = parse(text)`: the name that gets them has its own places.
+                    let is_apart = |t: &NodeId| {
+                        let is_pattern = matches!(tree.kind(*t), "pattern_list" | "tuple_pattern");
+                        let mut names = tree.children(*t);
+                        is_pattern && names.any(|n| self.flow.roles.of(here(n)).is_some())
+                    };
+                    if held && target.as_ref().is_some_and(is_apart) {
+                        return Understood;
+                    }
                     return match target.filter(|t| tree.is(*t, "identifier")) {
                         Some(name) => self.named(tree, here(name), what, held, left),
                         // `shown["arguments"] = args`, on something of this function.
@@ -432,6 +442,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 }
                 "list_splat" => up,
                 "keyword_argument" | "argument_list" => {
+                    let kept = given::keeps_it(program, tree, here(node));
+                    let is_new = |call: &At| !self.flow.roles.is_kept_by(*call);
+                    if let Some(call) = kept.filter(is_new).filter(|_| what == What::Whole) {
+                        held = true;
+                        node = call.node;
+                        continue;
+                    }
                     match self.passed(tree, here(node), what, held, left) {
                         Ok(next) => {
                             (node, what) = next;
@@ -721,6 +738,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let shows_key = || first.is_some_and(|key| program.text(key).is_some());
         Err(match method {
             "get" | "pop" | "__getitem__" | "__contains__" if shows_key() => Understood,
+            "get" if first.is_some_and(|key| is_of_the_description(program, key)) => Understood,
             "get" if named_by_callers(program, self.flow.roles, call).is_some() => Understood,
             "items" | "keys"
                 if self.is_told(
@@ -796,6 +814,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
     fn key(&self, tree: &Syntax<'s>, subscript: At) -> Fate {
         let key = self.program().child(subscript, "subscript");
         if key.is_some_and(|key| self.program().text(key).is_some()) {
+            return Understood;
+        }
+        if key.is_some_and(|key| is_of_the_description(self.program(), key)) {
             return Understood;
         }
         if named_by_callers(self.program(), self.flow.roles, subscript).is_some() {

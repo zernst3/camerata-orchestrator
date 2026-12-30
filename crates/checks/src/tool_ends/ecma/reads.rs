@@ -28,7 +28,9 @@ use crate::tool_ends::arms::are_apart;
 use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, How, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
-use crate::tool_ends::reasons::{is_handed_out, AT_TIMES, CHECKED, DAMAGED, GOES_ON, TOO_DEEP};
+use crate::tool_ends::reasons::{
+    is_handed_out, What, AT_TIMES, CHECKED, DAMAGED, GOES_ON, TOO_DEEP,
+};
 use crate::tool_ends::spoken::Spoken;
 
 /// Functions followed into one another from the code that runs a tool.
@@ -46,8 +48,8 @@ pub(super) struct Start<'n> {
     pub(super) runs: Vec<At>,
     /// What is known not to be shown.
     pub(super) lost: Option<Unsure>,
-    /// The tool holds its code beside its description, so how that is looked up is no question.
-    pub(super) holds_its_code: bool,
+    /// The expression that is its code, when the tool holds that itself.
+    pub(super) within: Option<At>,
     /// A library runs it, and gives it nothing but the arguments.
     pub(super) by_library: bool,
 }
@@ -136,7 +138,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         }
         found.spoken.settle(&mut found.reads, &mut found.uses);
         let name = found.start.name;
-        let is_own = found.start.holds_its_code;
+        let is_own = found.start.within.is_some();
         let by_library = found.start.by_library;
         let described = self.described.get(name).filter(|all| !all.is_empty());
         // The other end of a field with a wrong name is one that no code is seen to take. When
@@ -355,6 +357,20 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let function = function.filter(|function| gives || self.flow.is_inner(*function));
             let each = self.flow.roles.gets_each(*at);
             let function = function.or(each);
+            let choices = self.flow.roles.choices(*at);
+            let function = match function {
+                None if gives && !choices.is_empty() => {
+                    let own = self.chosen(choices, found);
+                    // What gets single fields hides no other.
+                    if own.is_none() && self.only(module, *at, found).is_none() {
+                        let callee = module.tree.child(at.node, "function");
+                        let callee = callee.map_or("", |callee| module.tree.text(callee));
+                        self.lose(found, *at, &What::Whole.goes_to(callee));
+                    }
+                    own
+                }
+                function => function,
+            };
             if let Some(function) = function {
                 found.below.insert(function);
                 self.goes_into(function, is_aside, found);
@@ -372,6 +388,21 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 }
             }
         }
+    }
+
+    /// The function that a tool's own code gives to a helper, when that calls one of several:
+    /// `handler: inFolder(kind, (args) => ..)`.
+    fn chosen(&self, choices: &[At], found: &Found<'_>) -> Option<At> {
+        let within = found.start.within?;
+        let tree = &self.program().module(within.file)?.tree;
+        let (start, end) = tree.span(within.node);
+        let mut own = choices.iter().filter(|one| {
+            one.file == within.file && {
+                let (from, to) = tree.span(one.node);
+                start <= from && to <= end
+            }
+        });
+        own.next().copied().filter(|_| own.next().is_none())
     }
 
     /// The fields a call gives one by one, when it gives nothing else of the tool call. A name that
@@ -402,11 +433,18 @@ impl<'s> Runner<'_, '_, '_, 's> {
     /// Whether the place has to do with this tool. In a function that gets single fields, the name
     /// of one that only another tool gives has not.
     fn is_given(&self, module: &Module<'s>, at: At, found: &Found<'_>) -> bool {
-        let is_name = module.tree.kind(at.node).contains("identifier");
-        match self.flow.roles.of(at).filter(|_| is_name) {
-            Some(Role::Field(key, _)) => found.seen.gets(key),
-            _ => true,
-        }
+        let Some(Role::Field(key, _)) = self.flow.roles.of(at) else {
+            return true;
+        };
+        // `offset ?? 1` holds the field that `offset` does.
+        found.seen.gets(key)
+            || {
+                let mut inside = module.tree.subtree(at.node);
+                !inside.any(|node| {
+                module.tree.kind(node).contains("identifier")
+                    && matches!(self.flow.roles.of(At { node, ..at }), Some(Role::Field(k, _)) if k == key)
+            })
+            }
     }
 
     /// What one place says. Code that runs for other tools as well can do without the field.

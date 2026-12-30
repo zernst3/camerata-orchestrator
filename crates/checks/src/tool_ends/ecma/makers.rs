@@ -79,6 +79,8 @@ enum Takes {
     NameOptionsCode,
     /// `tool(name, description?, fields?, notes?, code)`.
     NameFieldsCode,
+    /// `tool(name, description, fields, code, notes?)`, each at its own place.
+    InOrder,
     /// `tool(code, { name, schema })`.
     CodeOptions,
     /// `createTool({ id, inputSchema, execute })`, whose code got `{ context }` with the arguments
@@ -95,11 +97,8 @@ const MAKERS: &[(&str, &str, Takes)] = &[
     ("@openai/agents", "tool", Takes::Options),
     ("@openai/agents-core", "tool", Takes::Options),
     ("@openai/agents-realtime", "tool", Takes::Options),
-    (
-        "@anthropic-ai/claude-agent-sdk",
-        "tool",
-        Takes::NameFieldsCode,
-    ),
+    // 0.3.358, `sdk.d.ts`, read on 2026-12-30.
+    ("@anthropic-ai/claude-agent-sdk", "tool", Takes::InOrder),
     ("@langchain/core", "tool", Takes::CodeOptions),
     ("langchain", "tool", Takes::CodeOptions),
     ("@mastra/core", "createTool", Takes::InContext),
@@ -171,6 +170,17 @@ pub(super) fn made<'s>(program: &Program<'s>, call: At) -> Option<Made<'s>> {
             Some(Made {
                 name: Some(*name),
                 schema,
+                code: Code::At(CODE_KEY, *code),
+                within: None,
+            })
+        }
+        Takes::InOrder => {
+            let [name, _, fields, code, ..] = arguments.as_slice() else {
+                return None;
+            };
+            Some(Made {
+                name: Some(*name),
+                schema: Schema::At(*fields),
                 code: Code::At(CODE_KEY, *code),
                 within: None,
             })
@@ -287,34 +297,30 @@ fn behind(program: &Program<'_>, at: At, left: usize) -> Option<At> {
     if program.kind(code) != "call_expression" {
         return None;
     }
-    let arguments = module.arguments(code.node).into_iter().enumerate();
-    let mut given = arguments.filter_map(|(index, node)| {
-        let at = At { node, ..code };
-        // Following a call here could go round in circles.
-        let is_function = matches!(program.value(at), Value::Code(inner)
-            if is_function(program.kind(inner)));
-        is_function.then_some((index, at))
-    });
-    let first = given.next();
+    let arguments: Vec<At> = module
+        .arguments(code.node)
+        .into_iter()
+        .map(|node| At { node, ..code })
+        .collect();
+    let is_code = |at: &At| matches!(program.value(*at), Value::Code(inner) if is_function(program.kind(inner)));
     let Some(wrapper) = program.callee(code) else {
         // A package that is given one function gives back one that calls it.
-        let only = first.filter(|_| given.next().is_none());
-        return only.and_then(|(_, at)| behind(program, at, left));
+        let mut given = arguments.into_iter().filter(is_code);
+        let only = given.next().filter(|_| given.next().is_none());
+        return only.and_then(|at| behind(program, at, left));
     };
     let returns = program.returns(wrapper);
     let [returned] = returns.as_slice() else {
         return None;
     };
     let made = behind(program, *returned, left)?;
-    match first {
-        // `withErrors(code)` that gives back `(args) => code(args)`.
-        Some((index, at)) => {
-            if passes_on(program, wrapper, index, made) {
-                behind(program, at, left)
-            } else {
-                Some(made)
-            }
-        }
+    // `withErrors(code)` that gives back `(args) => code(args)`, also with `made(..)` for the code.
+    let mut given = arguments.into_iter().enumerate();
+    let handed = given.find(|(index, _)| passes_on(program, wrapper, *index, made));
+    match handed {
+        Some((_, at)) if is_code(&at) => behind(program, at, left),
+        // One that is not shown is met again where it is called.
+        Some((_, at)) => Some(behind(program, at, left).unwrap_or(made)),
         None => Some(made),
     }
 }

@@ -13,6 +13,7 @@ mod carriers;
 pub(super) mod copies;
 mod forms;
 mod helpers;
+mod results;
 pub(super) use self::helpers::MAX_HELPER_STEPS;
 
 use self::carriers::Carrier;
@@ -372,7 +373,9 @@ impl<'p, 's> Roles<'p, 's> {
                 let given = given.map(|role| self.set_since(at.file, key, role));
                 given.or_else(|| self.carried(module, at, object, key))
             }
-            _ => self.carried(module, at, object, key),
+            _ => self
+                .of_result(object, key)
+                .or_else(|| self.carried(module, at, object, key)),
         }
     }
 
@@ -527,7 +530,11 @@ impl<'p, 's> Roles<'p, 's> {
                 Some(key) if is_list(key) => Some(Role::Calls),
                 _ => self
                     .of(here(*from))
-                    .and_then(|role| path.iter().try_fold(role, |role, key| part(&role, key))),
+                    .and_then(|role| path.iter().try_fold(role, |role, key| part(&role, key)))
+                    .or_else(|| match path.as_slice() {
+                        [key] => self.of_result(here(*from), key),
+                        _ => None,
+                    }),
             },
             Binding::Param(param) => self.param(module, at, param, name),
             Binding::Other if tree.is(key.0, "for_in_statement") => {
@@ -1005,6 +1012,11 @@ impl<'p, 's> Roles<'p, 's> {
     /// The function of the repository a call runs, also through something that holds it.
     pub(super) fn callee(&self, call: At) -> Option<At> {
         self.held.callee(self.program, call)
+    }
+
+    /// The functions a call may run, when there are several.
+    pub(super) fn choices(&self, call: At) -> &[At] {
+        self.held.choices(self.program, call)
     }
 
     /// Every call of a function of the repository.

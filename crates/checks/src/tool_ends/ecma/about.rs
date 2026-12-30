@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::objects::{constant, members, object};
-use super::schema::{field_of, is_zod, method, zod, MAX_CHAIN};
+use super::schema::{field_of, is_zod, made_value, method, zod, MAX_CHAIN};
 use crate::client_server::syntax::{At, Program, Value};
 use crate::tool_ends::form::{About, ValueKind};
 
@@ -24,7 +24,7 @@ pub(super) fn of_zod(program: &Program<'_>, value: At) -> About {
             may_miss |= about.may_miss;
             break;
         }
-        let Value::Code(call) = program.value(at) else {
+        let Value::Code(call) = made_value(program, at) else {
             return About::default();
         };
         let Some((on, name)) = method(program, call) else {

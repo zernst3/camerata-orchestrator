@@ -1,6 +1,8 @@
 //! What becomes of a tool call, its name or its arguments as the argument of a call.
 
 use super::super::dicts::{dict, function, is_dict, is_log, members, outside};
+use super::super::held::given_to_class;
+use super::super::makers::fields_in_order;
 use super::super::mended::searched;
 use super::super::passed::given;
 use super::super::roles::Role;
@@ -307,6 +309,14 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if let Some(function) = self.flow.roles.callee(call).filter(|_| star != Star::One) {
             return self.into(call, function, value, star, what, held);
         }
+        let choices = self.flow.roles.choices(call);
+        if !choices.is_empty() && star != Star::One {
+            let mut fates = choices
+                .iter()
+                .map(|function| self.into(call, *function, value, star, what, held));
+            let unclear = fates.find(|fate| !matches!(fate, Understood));
+            return unclear.unwrap_or(Understood);
+        }
         if matches!(what, What::Name | What::OfName | What::Said) && self.adds_to_a_list(call) {
             return Understood;
         }
@@ -380,6 +390,25 @@ fn is_first_of_a_difference(tree: &Syntax<'_>, value: NodeId) -> bool {
     let up = tree.parent(value);
     let operator = tree.child(up, "operator").map(|o| tree.text(o));
     tree.is(up, "binary_operator") && tree.field(value) == "left" && operator == Some("-")
+}
+
+/// The call that makes an object of a class with nothing but fields, when `value` is one of them:
+/// `Parsed(ok=True, value=args)`.
+pub(super) fn keeps_it(program: &PythonProgram<'_>, tree: &Syntax<'_>, value: At) -> Option<At> {
+    let call = call_around(tree, value);
+    let class = program
+        .child(call, "function")
+        .map(|callee| program.value(callee));
+    let Some(Value::Code(class)) = class.filter(|_| program.callee(call).is_none()) else {
+        return None;
+    };
+    if program.kind(class) != "class_definition" {
+        return None;
+    }
+    let mut fields = fields_in_order(program, class).into_iter();
+    fields
+        .any(|(key, _)| given_to_class(program, call, key) == Some(value))
+        .then_some(call)
 }
 
 /// The call that `value` is an argument of.

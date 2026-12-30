@@ -250,11 +250,43 @@ pub(super) fn field_of<'s>(program: &Program<'s>, at: At) -> Option<(At, &'s str
     Some((on, tree.text(key)))
 }
 
+/// What an expression stands for, through a function of the repository that makes one value:
+/// `lenientText()`.
+pub(super) fn made_value<'s>(program: &Program<'s>, at: At) -> Value<'s> {
+    let mut value = program.value(at);
+    for _ in 0..MAX_CHAIN {
+        let Value::Code(call) = &value else {
+            break;
+        };
+        let returns = match program.kind(*call) {
+            "call_expression" => program
+                .callee(*call)
+                .map(|made_by| program.returns(made_by)),
+            _ => None,
+        };
+        let Some([only]) = returns.as_deref() else {
+            break;
+        };
+        value = program.value(*only);
+    }
+    value
+}
+
+/// The value inside `z.preprocess(change, inner)`.
+pub(super) fn preprocessed(program: &Program<'_>, call: At) -> Option<At> {
+    let (on, name) = method(program, call)?;
+    let is_it = name == "preprocess"
+        && matches!(program.value(on), Value::Outside(outside) if is_zod(outside.specifier));
+    let arguments = program.module(call.file)?.arguments(call.node);
+    let node = *arguments.get(1).filter(|_| is_it)?;
+    Some(At { node, ..call })
+}
+
 /// Whether an expression is a chain that starts at zod: `z.string().min(1)`.
 fn is_zod_value(program: &Program<'_>, value: At) -> bool {
     let mut at = value;
     for _ in 0..MAX_CHAIN {
-        match program.value(at) {
+        match made_value(program, at) {
             Value::Outside(outside) => return is_zod(outside.specifier),
             Value::Code(call) => match method(program, call) {
                 Some((on, _)) => at = on,
@@ -660,12 +692,16 @@ fn may_be_left_out(program: &Program<'_>, value: At) -> bool {
             let fields = zod(program, on);
             return fields.is_some_and(|f| f.needed.get(key) == Some(&false));
         }
-        let Value::Code(call) = program.value(at) else {
+        let Value::Code(call) = made_value(program, at) else {
             return false;
         };
         let Some((on, name)) = method(program, call) else {
             return false;
         };
+        if let Some(inner) = preprocessed(program, call) {
+            at = inner;
+            continue;
+        }
         if matches!(
             name,
             "optional" | "nullish" | "default" | "catch" | "prefault" | "any" | "unknown"

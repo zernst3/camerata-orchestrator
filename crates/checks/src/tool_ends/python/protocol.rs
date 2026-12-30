@@ -4,7 +4,8 @@
 //! Read in the package `mcp`, on 2026-12-30: 1.x has the decorators `@server.list_tools()` and
 //! `@server.call_tool()`, whose function gets the name and the arguments. 2.4.1 takes
 //! `Server(.., on_list_tools=.., on_call_tool=..)` (`server/lowlevel/server.py`), whose functions
-//! get a context and the `params` of the message.
+//! get a context and the `params` of the message; `server.add_request_handler("tools/call", type,
+//! code)` takes the same functions.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -47,6 +48,9 @@ impl Handlers {
         for code in program.all("function_definition") {
             found.decorated(program, code);
         }
+        for call in program.all("call") {
+            found.added(program, call);
+        }
         for server in servers {
             let mut is_shown = !found.is_empty();
             for argument in program.arguments(server) {
@@ -61,8 +65,7 @@ impl Handlers {
                         is_shown = true;
                     }
                     (Some("on_call_tool"), Some(code)) => {
-                        let first = first_of(program, code);
-                        found.calls.push((code, first + 1, Role::Asked));
+                        found.asked(program, code);
                         is_shown = true;
                     }
                     _ => {}
@@ -73,6 +76,41 @@ impl Handlers {
             }
         }
         found
+    }
+
+    /// `server.add_request_handler("tools/list", type, code)`.
+    fn added(&mut self, program: &PythonProgram<'_>, call: At) {
+        let callee = program.child(call, "function");
+        let method = callee.and_then(|callee| program.child(callee, "attribute"));
+        if method.is_none_or(|name| program.source(name) != "add_request_handler") {
+            return;
+        }
+        let arguments = program.arguments(call);
+        let [message, .., code] = arguments.as_slice() else {
+            return;
+        };
+        let here = |node| At { node, ..call };
+        let message = program.text(here(message.value));
+        let Some(code) = function(program, here(code.value)) else {
+            return;
+        };
+        match message.as_deref() {
+            Some("tools/list") => {
+                self.lists.insert(code);
+                self.servers.insert(call.file);
+            }
+            Some("tools/call") => {
+                self.asked(program, code);
+                self.servers.insert(call.file);
+            }
+            _ => {}
+        }
+    }
+
+    /// A function that gets a context and the `params` of a message.
+    fn asked(&mut self, program: &PythonProgram<'_>, code: At) {
+        let first = first_of(program, code);
+        self.calls.push((code, first + 1, Role::Asked));
     }
 
     /// `@server.list_tools()` and `@server.call_tool()`.

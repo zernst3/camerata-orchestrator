@@ -242,7 +242,7 @@ pub(super) fn read<'s>(
             picked_in: calls.iter().map(|call| flow.owner(*call)).collect(),
             runs: code.into_iter().collect(),
             lost: hidden.map(|hidden| unsure(program, hidden)),
-            holds_its_code: true,
+            within: Some(one.at),
             by_library,
         };
         let (mut run, _) = runner.run(start);
@@ -372,7 +372,7 @@ fn build(
                 picked_in: vec![owner],
                 runs: own.iter().filter_map(|p| p.function).collect(),
                 lost: hidden.map(|hidden| unsure(program, hidden)),
-                holds_its_code: false,
+                within: None,
                 by_library: false,
             });
             let is_called = own.iter().any(|p| p.call.is_some());

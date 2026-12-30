@@ -18,6 +18,7 @@ use super::keys::named_elsewhere;
 use super::listed::listed;
 use super::mended::asks_for_none;
 use super::objects::{constant, members, says_nothing};
+use super::own_list::is_of_the_description;
 use super::roles::{copies, Role, Roles};
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::plain_key;
@@ -642,6 +643,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
             matches!(tree.kind(node), "string" | "number") || constant(self.program(), at).is_some()
         };
         if index.is_some_and(is_constant) {
+            return Understood;
+        }
+        let is_described = |node| is_of_the_description(self.program(), At { node, ..place });
+        if index.is_some_and(is_described) {
             return Understood;
         }
         // `args[key] = value`: any key may be the code's own from then on.

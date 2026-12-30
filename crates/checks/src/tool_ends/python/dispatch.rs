@@ -224,7 +224,7 @@ pub(super) fn read<'s>(
             picked_in: Vec::new(),
             runs: Vec::new(),
             lost: None,
-            holds_its_code: false,
+            within: None,
         });
         Dispatch {
             runs: runs.map(|start| runner.run(start).0).collect(),
@@ -264,7 +264,7 @@ pub(super) fn read<'s>(
             picked_in: call.map(|call| flow.owner(call)).into_iter().collect(),
             runs: code.map(|code| (code, call)).into_iter().collect(),
             lost: hidden.map(|hidden| unsure(program, hidden)),
-            holds_its_code: true,
+            within: Some(one.at),
         };
         let (mut run, _) = runner.run(start);
         beside::settle(program, one.at, &tool.fields.needed, &mut run);
@@ -363,7 +363,7 @@ fn build(
                     .filter_map(|p| Some((p.function?, p.call)))
                     .collect(),
                 lost: hidden.map(|hidden| unsure(program, hidden)),
-                holds_its_code: false,
+                within: None,
             });
             let is_called = own.iter().any(|p| p.call.is_some());
             let is_list = own.iter().all(|p| p.is_list);
