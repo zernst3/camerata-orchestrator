@@ -1,0 +1,77 @@
+Cloud review (Usable messages 3)
+Head: f52c66d6a6afb8ad99daf22279e70e431bc733b7
+VERDICT: CHANGES
+
+# Messages, queues and web sockets: third review
+
+The false reports are gone. On 13 real apps there is none, with 52 correct look-alikes, and of 40 new small correct apps one is reported. Every fault on the apps of the first two rounds has a line now. What is missing is point 2: **31 of 58 faults are certain, 53 in 100**, and on four apps that nobody has seen before it is 9 of 18. The code is the one of `bea387943`, so the last section of `usable-messages-2.md` holds for it too.
+
+## The five points
+
+| Point | Holds? | Measured |
+|---|---|---|
+| 1. No false report | **Nearly** | 0 on 13 real apps and 52 look-alikes. 1 of 40 small correct apps, cause 7 |
+| 2. At least 8 of 10 certain, the rest said with a true reason | **No** | 31 of 58 certain. 1 without a word, 3 only under a general line |
+| 3. Fewer than two "can't tell" per app | **No** | 29 lines on 13 unchanged apps, so 2.2. It was 2.8 |
+| 4. What isn't read is said | **Nearly** | Two ways through the comparison count as "agrees" where nothing agrees, causes 2 and 3 |
+| 5. Time stays | **Yes** | The largest app takes 5.5 to 6.3 s (5.4 to 6.3 in round 2). One small app went from 0.6 to 1.4 s |
+
+Format check, clippy with `--all-targets` and all tests of `camerata-checks` pass here (4,996 in the library).
+
+## Real apps
+
+| | Nine apps, round 2 | The same nine, now | Four new apps | All 13 |
+|---|---|---|---|---|
+| Planted | 40 | 40 | 18 | 58 |
+| Reported for certain | 16 | 22 | 9 | 31 |
+| Can't tell, or left to a person | 20 | 18 (2 left to a person) | 5 | 23 |
+| Only under the general line that fields of this kind aren't read | – | 0 | 3 | 3 |
+| Passed over without a word | 4 | 0 | 1 | 1 |
+| False reports, look-alikes and unchanged apps | 0 | 0 | 0 | 0 |
+| Can't tell on the unchanged apps, in lines | 25 | 25 | 4 | 29 |
+
+The faults of the new apps were planted and their answers written down before the first look between the rounds. On their unchanged code the check finds one thing by itself, a message that no code receives. That is right.
+
+By kind it is very uneven. **Tasks of a queue: 13 of 13 are certain.** Sockets and messages of the page: 18 of 45. So the work left is all there.
+
+## What stands between 53 and 80 in 100
+
+The causes, the ones that give most first. 1, 3, 4 and 5 come from the new apps, and 2 from small apps that I made to find out about 5.
+
+1. **A file that is no code keeps messages open: 3 of the 18 faults.** "Code that is not read may use this connection", and the file is a **manual page** (`name.js.1`) or an **example of a settings file** (`config.json.sample`). A word like the name of the socket is all it has in common. With the two files taken away, two more faults are certain at once, and the third is left to a person because of cause 6. A page of a manual, an example and a settings file can't open a connection. They belong with the pages and texts, which only "speak of it".
+2. **An answer that says a failure hides the whole answer.** This is in nearly every app with answers:
+
+   ```js
+   if (!room) return done(new Error("full"));   // or done("full")
+   done(null, { id: 1, nme: name });            // the page reads data.name
+   ```
+
+   It counts as "agrees" and there is no line. Without the first line the report is certain, and with `done({ error: "full" })` it is certain too. A first value alone is a failure when the page asks for it before (`if (err) return`). Then only the full answer has to give the fields.
+3. **A value that is left out in front: no word.** `emit("resize", cols, rows)` for `on("resize", (id, cols, rows) => ...)`. Two values are sent, three are taken, and the third is used. It is certain when something is asked of the third (`rows.toFixed()`), and "the code goes on without it" when it is only handed on. In the real app there isn't even that line. A receiver that takes three values, all needed further on, and gets two from **every** sender, is a fault for certain when none of them has a default and no `undefined` is asked for.
+4. **Fields of "messages through functions of the app" aren't compared:** 3 of the 18. The line says so, and names one place as an example. The names of these messages are followed well, 2 of 2 are certain. The same comparison as for the other kinds would do.
+5. **An answer that a method of a class gives** (`socket.on("create", (a, done) => session.create(a, done))`, and `Session.prototype.create = function (a, done) { ... done(null, { ... }) }`). The fields stand there as an object, and still "the code does not show whether a field that is read is sent". Please try the same with `class Session { create(a, done) {} }`.
+6. **A mistyped name is left to a person.** In the look before I gave the reasons for reporting it. Two of the 40 older faults are left to a person, and one of the new ones would be after cause 1 is repaired. In small apps it is every mistyped name. A text that speaks of the old name is no doubt either, when the code itself has no other end: on the new apps a README does that, and people rename in code and forget the page. That is the fault, and not a sign against it.
+
+And from the look at `bea387943`, open in this state:
+
+7. **The one false report:** `data = {"type": "draft"}`, `data["type"] = "paid"`, `send(data)` reports `draft`.
+8. **`pop` and `del` before sending** count as "agrees".
+9. **A second call for all others (`emit("*", m)`) that nothing listens to** takes every message.
+10. **Models from a union** with a `discriminator`, and tables that are put together (`{ ...a, ...b }`, `defaultdict`).
+
+## The nine older apps
+
+18 of 40 aren't certain, and the lines are mostly the ones of round 2: "the code does not show whether a field that is read is sent" for messages by their type, and "a name that is put together at run time could fit". Two things about them:
+
+- **One open place keeps a whole connection open.** One place with a name that can't be read makes ten names of the same namespace "can't tell", though that place gives fields that fit only one of them. When the fields or the number of values at the open place can't be those of the message, it isn't its other end.
+- **A field that no sender gives, and one sender hands on a whole object.** It stays open, rightly. The line should then name that one sender, so that a person has one place to look at and not twelve.
+
+## The difference
+
+Read since `4d15907b9`: the tables of functions and the way for all others, in both languages (`behind.rs`, `onward.rs`, `kinds.rs`), and the lines. The readers for models and queues in Python I tried and did not read. One thing hides a little too much: **every name that a table is asked for by itself needs no sender** (`asked_by_name`). That is right for `*` and `default`. But a plain `export const last = handlers.PAID;` is enough too, and then `PAID` is no longer "received, and nothing sends it". I tried it. It is the way for all others only when that call gets the message of the connection.
+
+`needs_a_sender` is also off for a message that the page gives itself, and the renamed one of the server is still reported beside it. I tried that. A place that is named twice in a line is counted once now, which makes the counts of places smaller than before without losing one.
+
+The author's page says honestly that no number of the own planted faults moved in this round. On my apps it did, by six from marker 2 to here.
+
+**What I would do first:** causes 1, 4 and 6, which are worth 8 of the 27 faults that aren't certain, and then cause 2, because it hides faults.
