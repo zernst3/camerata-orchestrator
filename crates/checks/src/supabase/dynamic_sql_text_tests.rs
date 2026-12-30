@@ -288,3 +288,35 @@ fn what_stands_beside_the_comparison_does_not_undo_it() {
     ];
     each(&fires.each_ref().map(String::as_str), "defect");
 }
+
+/// The first argument of `format()` is the statement itself.
+#[test]
+fn a_template_is_read_like_the_statement_that_it_is() {
+    each(
+        &[
+            "begin execute format(p); end;",
+            "begin execute format(p, 'a'); end;",
+            "begin execute format(lower(p), 'a'); end;",
+            "begin execute format('select ' || p || ' from %I', 'a'); end;",
+            "begin v := 'select ' || p; execute format(v, 'a'); end;",
+            "begin v := format(p, 'a'); execute v; end;",
+            "begin v := 'select %s'; execute format(v, p); end;",
+            "begin v := 'select %I'; v := v || ', %s'; execute format(v, 'a', p); end;",
+        ],
+        "defect",
+    );
+    each(
+        &[
+            "begin execute format('select 1'); end;",
+            "begin v := 'select * from %I where a = %L'; execute format(v, p, c); end;",
+            "begin execute format('select a from ' || '%I', p); end;",
+            "begin v := 'select %s'; execute format(v, 'a'); end;",
+            "begin execute format(case when c = 'a' then 'select %I' else 'drop table %I' end, p); end;",
+        ],
+        "quiet",
+    );
+    each(
+        &["begin select body into v from jobs; execute format(v, 'a'); end;"],
+        "review",
+    );
+}

@@ -43,6 +43,8 @@ pub(super) struct Names {
     fixed: BTreeMap<String, Reason>,
     /// Names that carry text of the caller's, a new row's or the request's.
     outside: BTreeSet<String>,
+    /// Names that some text with a `%s` is put into: as a template they take a value as it is.
+    templates: BTreeSet<String>,
     /// The local variables, whose fields (`r.name`) are no names of their own.
     locals: BTreeSet<String>,
 }
@@ -98,7 +100,13 @@ impl Names {
                 *declared.entry(name.clone()).or_insert(true) &= param.harmless;
             }
         }
+        let has_gap = |v: &Value| {
+            let text = v.expression().map(text_positions);
+            text.is_some_and(|at| at.is_none_or(|at| !at.is_empty()))
+        };
+        let templates = assignments.iter().filter(|(_, v)| v.iter().any(has_gap));
         let mut names = Self {
+            templates: templates.map(|(name, _)| name.clone()).collect(),
             harmless: declared
                 .into_iter()
                 .filter_map(|(name, harmless)| harmless.then_some(name))
@@ -288,7 +296,7 @@ impl Names {
         };
         let name = name.to_lowercase();
         match name.strip_prefix("pg_catalog.").unwrap_or(&name) {
-            "format" => all(put_in_as_text(args)),
+            "format" => all(self.put_in_as_text(args)),
             // It hands back one of its arguments as it is.
             "coalesce" => all(split_top_level(args, ",")),
             name if QUOTING_FUNCTIONS.contains(&name) => Vec::new(),
@@ -306,6 +314,28 @@ impl Names {
         segments.len() > 1 && !segments.iter().all(|s| self.is_quoted(s))
     }
 
+    /// The arguments that `format()` puts in as they are, through `%s`. When the placeholders can't
+    /// be matched to the arguments (a template that is no plain text, a width from an argument, a
+    /// `VARIADIC` list), one `%s` stands for all of them, and the template itself is one of them:
+    /// `format(p)` runs what the caller sends.
+    fn put_in_as_text<'a>(&self, args: &'a str) -> Vec<&'a str> {
+        let args = split_top_level(args, ",");
+        let (template, values) = args.split_first().map_or(("", &args[..]), |(t, v)| (*t, v));
+        let variadic = |value: &&str| value.to_lowercase().starts_with("variadic");
+        let positions =
+            text_positions(template).filter(|_| is_text(template) && !values.iter().any(variadic));
+        match positions {
+            Some(at) => at.iter().filter_map(|&i| values.get(i).copied()).collect(),
+            None if template.contains("%s")
+                || template.contains('*')
+                || self.templates.contains(&template.to_lowercase()) =>
+            {
+                args
+            }
+            None => vec![template],
+        }
+    }
+
     /// Whether `expr` holds a `format()` call, at any depth, that puts an unquoted value in.
     pub(super) fn formats_unquoted(&self, expr: &str) -> bool {
         let mut found = false;
@@ -314,29 +344,13 @@ impl Names {
             let open = after + (expr.len() - after - expr[after..].trim_start().len());
             if word.eq_ignore_ascii_case("format") {
                 found |= closing(expr, open).is_some_and(|close| {
-                    let values = put_in_as_text(&expr[open + 1..close]);
+                    let values = self.put_in_as_text(&expr[open + 1..close]);
                     !values.iter().all(|value| self.is_quoted(value))
                 });
             }
             !found
         });
         found
-    }
-}
-
-/// The arguments that `format()` puts in as they are, through `%s`. When the placeholders can't be
-/// matched to the arguments (a template that is no plain text, a width from an argument, a
-/// `VARIADIC` list), one `%s` stands for all of them.
-fn put_in_as_text(args: &str) -> Vec<&str> {
-    let args = split_top_level(args, ",");
-    let (template, values) = args.split_first().map_or(("", &args[..]), |(t, v)| (*t, v));
-    let variadic = |value: &&str| value.to_lowercase().starts_with("variadic");
-    let positions =
-        text_positions(template).filter(|_| is_text(template) && !values.iter().any(variadic));
-    match positions {
-        Some(at) => at.iter().filter_map(|&i| values.get(i).copied()).collect(),
-        None if template.contains("%s") || template.contains('*') => values.to_vec(),
-        None => Vec::new(),
     }
 }
 
