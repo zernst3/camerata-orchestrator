@@ -93,14 +93,10 @@ impl<'t> Walk<'t> {
     fn given_back_by_call(&self, (at, call): In<'t>, left: usize) -> Shape {
         let known = call.child_by_field_name("function");
         let known = known.filter(|f| matches!(f.kind(), "identifier" | "attribute"));
-        let Some((file, name)) = known.and_then(|f| self.names_in(at, f)) else {
+        let Some((file, function)) = known.and_then(|f| self.function_behind(at, f)) else {
             return Shape::Unknown;
         };
         let of = &self.files[file];
-        let mut all = of.functions_called(name);
-        let (Some(function), None) = (all.next(), all.next()) else {
-            return Shape::Unknown;
-        };
         let is_plain = of
             .up(function)
             .is_none_or(|up| up.kind() != "decorated_definition")
@@ -135,6 +131,9 @@ impl<'t> Walk<'t> {
                 other => other,
             };
         }
+        if let Some(more) = self.named_by_caller((at, node), by, left) {
+            return more;
+        }
         // The helper around the call gets it from its caller.
         let given = by.and_then(|by| {
             let given = self.given_by_callers(at, node)?;
@@ -149,6 +148,55 @@ impl<'t> Walk<'t> {
             let by = by.filter(|by| *by != call);
             self.shape(value, by, left)
         })
+    }
+
+    /// `data` of `def tell(type, **data)`: everything the caller names that has no place of its own.
+    fn named_by_caller(
+        &self,
+        (at, node): In<'t>,
+        by: Option<In<'t>>,
+        left: usize,
+    ) -> Option<Shape> {
+        let file = &self.files[at];
+        let name = file.text(node);
+        let function = file.scopes.around(node, name)?;
+        let all = named_children(function.child_by_field_name("parameters")?);
+        let is_it = |parameter: &Node<'t>| {
+            let kind = parameter.kind();
+            // `**data: Any`
+            let inner = match kind {
+                "typed_parameter" => named_children(*parameter).first().copied(),
+                _ => Some(*parameter),
+            };
+            inner.is_some_and(|inner| {
+                inner.kind() == "dictionary_splat_pattern"
+                    && file.text(inner).trim_start_matches('*').trim() == name
+            })
+        };
+        all.iter().any(is_it).then_some(())?;
+        let calls = self.calls_of(at, function)?.all.into_iter();
+        let by = by?;
+        let mut calls = calls.filter(|call| self.is_on_the_way(*call, by));
+        let (call, None) = (calls.next()?, calls.next()) else {
+            return None;
+        };
+        let own: HashSet<&str> = all
+            .iter()
+            .filter_map(|p| file.name_of_parameter(*p))
+            .collect();
+        let given = Arguments::of(&self.files[call.0], call.1);
+        let mut fields = Fields {
+            open: given.is_open,
+            ..Fields::default()
+        };
+        let by = Some(by).filter(|by| *by != call);
+        for (name, value) in given.named {
+            if !own.contains(name) {
+                let shape = self.shape((call.0, value), by, left);
+                fields.all.insert(name.to_string(), shape);
+            }
+        }
+        Some(Shape::Fields(fields))
     }
 
     /// `data["total"] = 5`, `data.update(...)` after the dictionary was made.
@@ -182,7 +230,8 @@ impl<'t> Walk<'t> {
                     let key = up.child_by_field_name("subscript");
                     match key.and_then(|key| file.plain_text(key)) {
                         Some(key) => {
-                            fields.all.insert(key, Shape::Unknown);
+                            let shape = self.set_beside(at, made, up).unwrap_or(Shape::Unknown);
+                            fields.all.insert(key, shape);
                         }
                         None => fields.open = true,
                     }
@@ -211,6 +260,10 @@ impl<'t> Walk<'t> {
                         "emit"
                             | "send"
                             | "send_json"
+                            | "send_text"
+                            | "send_str"
+                            | "put"
+                            | "put_nowait"
                             | "write_message"
                             | "call"
                             | "dumps"
@@ -231,6 +284,22 @@ impl<'t> Walk<'t> {
             }
         }
         fields
+    }
+
+    /// What `data["order"] = {...}` gives, when it stands beside the line that made `data`, so
+    /// that it always runs. `target` is `data["order"]`, and it is the only one with that key.
+    fn set_beside(&self, at: usize, made: Node<'t>, target: Node<'t>) -> Option<Shape> {
+        let file = &self.files[at];
+        let assignment = file.up(target).filter(|up| up.kind() == "assignment")?;
+        let block = file.up(file.up(assignment)?)?;
+        let maker = file.above(made, &["assignment"])?;
+        let is_beside = file.up(file.up(maker)?) == Some(block);
+        let same = descendants(block)
+            .into_iter()
+            .filter(|node| node.kind() == "subscript" && file.text(*node) == file.text(target));
+        let is_only = same.count() == 1;
+        let value = assignment.child_by_field_name("right")?;
+        (is_beside && is_only).then(|| self.shape((at, value), None, MAX_DEPTH / 2))
     }
 
     fn dictionary(&self, at: usize, node: Node<'t>, by: Option<In<'t>>, left: usize) -> Fields {
@@ -411,13 +480,34 @@ impl<'t> Walk<'t> {
         Some(function)
     }
 
+    /// The one function of the repository that `called` names: `build`, `order.to_dict`.
+    pub(super) fn function_behind(&self, at: usize, called: Node<'t>) -> Option<In<'t>> {
+        if let Some(method) = self.own_method(at, called) {
+            return Some((at, method));
+        }
+        if let Some(method) = self.method_of(at, called) {
+            return Some(method);
+        }
+        let (target, name) = self.names_in(at, called)?;
+        let mut all = self.files[target].functions_called(name);
+        let (function, None) = (all.next()?, all.next()) else {
+            return None;
+        };
+        Some((target, function))
+    }
+
     /// `protocol.command` after `protocol = Protocol(...)`: the method of that class.
     fn method_of(&self, at: usize, node: Node<'t>) -> Option<In<'t>> {
         let file = &self.files[at];
         let object = node.child_by_field_name("object")?;
         let name = file.text(node.child_by_field_name("attribute")?);
-        (object.kind() == "identifier").then_some(())?;
-        let made = match self.local_values(at, object) {
+        matches!(object.kind(), "identifier" | "call").then_some(())?;
+        // `Paid(order).to_dict()`
+        let values = match object.kind() {
+            "call" => Some(vec![object]),
+            _ => self.local_values(at, object),
+        };
+        let made = match values {
             Some(values) => match values.as_slice() {
                 [only] => (at, *only),
                 _ => return None,

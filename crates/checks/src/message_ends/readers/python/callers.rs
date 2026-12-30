@@ -258,6 +258,26 @@ impl<'t> Walk<'t> {
         };
         let name = *named_children(*only).first()?;
         (only.kind() == "list_splat" && name.kind() == "identifier").then_some(())?;
+        let (all, mut complete) = self.out_of_its_queue(at, name)?;
+        let count = all.len();
+        let all = all
+            .into_iter()
+            .filter(|(_, _, item)| item.kind() == "tuple");
+        let all: Vec<_> = all
+            .map(|(at, put, item)| (at, put, named_children(item)))
+            .collect();
+        complete &= all.len() == count;
+        (!all.is_empty()).then_some((all, complete))
+    }
+
+    /// Everything that was put into the queue that `name` comes out of: the file, the call and
+    /// the item. And whether these are all.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn out_of_its_queue(
+        &self,
+        at: usize,
+        name: Node<'t>,
+    ) -> Option<(Vec<(usize, Node<'t>, Node<'t>)>, bool)> {
         let [value] = self.local_values(at, name)?[..] else {
             return None;
         };
@@ -287,10 +307,8 @@ impl<'t> Walk<'t> {
                 // Another file may have another queue of this name, or fill this one.
                 let put = self.put_into(other, method).filter(|_| other == at);
                 match put {
-                    Some((put, item)) if item.kind() == "tuple" => {
-                        found.push((at, put, named_children(item)));
-                    }
-                    _ => complete = false,
+                    Some((put, item)) => found.push((at, put, item)),
+                    None => complete = false,
                 }
             }
         }
@@ -351,8 +369,9 @@ impl<'t> Walk<'t> {
             let first = named_children(function.child_by_field_name("parameters")?);
             let first = first.first().and_then(|p| of.name_of_parameter(*p));
             found.of_object = matches!(first, Some("self" | "cls"));
-        } else if around.is_some() {
-            return None;
+        } else if let Some(around) = around {
+            self.runs_inside(file, function, around, name, &mut found);
+            return (!found.all.is_empty()).then_some(found);
         }
         let is_one_of_many = class.is_some() && self.is_one_of_many(name);
         let importers = self.importers.get(&file).into_iter().flatten().copied();
@@ -400,6 +419,74 @@ impl<'t> Walk<'t> {
             }
         }
         Some(found)
+    }
+
+    /// The calls of a function that stands in another one: by its name, and where it is handed
+    /// to: `await work(tell)` with `async def work(tell): await tell(...)`.
+    fn runs_inside(
+        &self,
+        at: usize,
+        function: Node<'t>,
+        around: Node<'t>,
+        name: &'t str,
+        found: &mut Calls<'t>,
+    ) {
+        let here = &self.files[at];
+        for node in here.names.get(name).into_iter().flatten() {
+            let is_it = here.is_name(*node) && here.scopes.around(*node, name) == Some(around);
+            let Some(up) = here.up(*node).filter(|up| is_it && *up != function) else {
+                continue;
+            };
+            let call = match up.kind() {
+                "call" if up.child_by_field_name("function") == Some(*node) => {
+                    found.all.push((at, up));
+                    continue;
+                }
+                "argument_list" => here.up(up),
+                "keyword_argument" => here.up(up).and_then(|list| here.up(list)),
+                _ => None,
+            };
+            match call.and_then(|call| self.runs_of_a_parameter((at, call), *node)) {
+                Some(runs) => found.all.extend(runs),
+                None => found.complete = false,
+            }
+        }
+    }
+
+    /// The calls of the parameter that `call` gives the value `node`. `None` when the code
+    /// doesn't show all that is done with it.
+    fn runs_of_a_parameter(&self, (at, call): In<'t>, node: Node<'t>) -> Option<Vec<In<'t>>> {
+        let called = call.child_by_field_name("function")?;
+        let (target, function) = self.function_behind(at, called)?;
+        let of = &self.files[target];
+        let parameters = named_children(function.child_by_field_name("parameters")?);
+        let is_object = |p: &Node<'t>| matches!(of.name_of_parameter(*p), Some("self" | "cls"));
+        let first = usize::from(parameters.first().is_some_and(is_object));
+        let given = Arguments::of(&self.files[at], call);
+        let name = match given.plain.iter().position(|one| *one == node) {
+            Some(index) => of.name_of_parameter(*parameters.get(index + first)?)?,
+            None => given.named.iter().find(|(_, one)| *one == node)?.0,
+        };
+        let mut found = Vec::new();
+        for place in of.names.get(name)? {
+            if !of.is_name(*place) || of.scopes.around(*place, name) != Some(function) {
+                continue;
+            }
+            let up = of.up(*place)?;
+            match up.kind() {
+                "call" if up.child_by_field_name("function") == Some(*place) => {
+                    found.push((target, up));
+                }
+                "if_statement" | "comparison_operator" | "not_operator" | "boolean_operator" => {}
+                _ if of.up(up).is_some_and(|list| list == function) || up == function => {}
+                "parameters"
+                | "typed_parameter"
+                | "default_parameter"
+                | "typed_default_parameter" => {}
+                _ => return None,
+            }
+        }
+        (!found.is_empty()).then_some(found)
     }
 
     /// Whether a method can take the values of a call.

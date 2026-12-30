@@ -36,9 +36,15 @@ pub(super) struct Message<'t> {
 }
 
 fn has_one(text: &str) -> bool {
-    ["ebsocket", "ebSocket", "ws_connect(", "WSMsgType"]
-        .iter()
-        .any(|sign| text.contains(sign))
+    [
+        "ebsocket",
+        "ebSocket",
+        "ws_connect(",
+        "WSMsgType",
+        "flask_sock",
+    ]
+    .iter()
+    .any(|sign| text.contains(sign))
 }
 
 /// Adds the ends of the Python files, and says which parts of them were read.
@@ -51,6 +57,7 @@ pub(super) fn read(
         has_one(text)
             && [
                 "send",
+                "broadcast(",
                 "recv",
                 "receive",
                 "write_message",
@@ -387,6 +394,10 @@ impl<'t> Walk<'t> {
                 arguments.get(0, "message")
             }
             "send" if is_socket => arguments.get(0, "text_data"),
+            // `websockets.broadcast(connections, text)`
+            "broadcast" if self.files[at].text(object).starts_with("websockets") => {
+                arguments.get(1, "message")
+            }
             _ => return,
         };
         if let Some(value) = value {
@@ -711,13 +722,32 @@ impl<'t> Walk<'t> {
                         Some((object, _)) => self.messages((at, object), by, left, found),
                         None => found.push(not_shown),
                     },
-                    _ => match called.and_then(|called| self.only_return(at, called)) {
-                        Some(value) => self.messages(value, Some((at, node)), left, found),
+                    _ => match called.and_then(|called| self.returned(at, called)) {
+                        Some(values) => {
+                            for value in values {
+                                self.messages(value, Some((at, node)), left, found);
+                            }
+                        }
                         None => found.push(not_shown),
                     },
                 }
             }
             "identifier" => {
+                if let Some((values, call)) = self.yielded(at, node) {
+                    for value in values {
+                        self.messages(value, Some(call), left, found);
+                    }
+                    return;
+                }
+                if let Some((all, complete)) = self.out_of_its_queue(at, node) {
+                    if !complete {
+                        found.push(not_shown);
+                    }
+                    for (at, put, item) in all {
+                        self.messages((at, item), Some((at, put)), left, found);
+                    }
+                    return;
+                }
                 if let Some(values) = self.local_values(at, node) {
                     let is_one = values.len() == 1;
                     for value in values {
@@ -782,33 +812,36 @@ impl<'t> Walk<'t> {
         (!says_it && inner.kind() == "identifier").then_some(inner)
     }
 
-    /// The value that a function of the repository gives back, when there is only one.
-    fn only_return(&self, at: usize, called: Node<'t>) -> Option<In<'t>> {
-        let (target, function) = match self.own_method(at, called) {
-            Some(method) => (at, method),
-            None => {
-                matches!(called.kind(), "identifier" | "attribute").then_some(())?;
-                let (target, name) = self.names_in(at, called)?;
-                let mut all = self.files[target].functions_called(name);
-                let (function, None) = (all.next()?, all.next()) else {
-                    return None;
-                };
-                (target, function)
-            }
-        };
+    /// The values that a function of the repository gives back. What gives nothing isn't sent.
+    fn returned(&self, at: usize, called: Node<'t>) -> Option<Vec<In<'t>>> {
+        matches!(called.kind(), "identifier" | "attribute").then_some(())?;
+        let (target, function) = self.function_behind(at, called)?;
+        self.values_of(target, function, "return_statement")
+    }
+
+    /// The values of each `return` or `yield` of a function.
+    fn values_of(&self, target: usize, function: Node<'t>, kind: &str) -> Option<Vec<In<'t>>> {
         let of = &self.files[target];
-        let returns = descendants(function).into_iter();
-        let mut returns = returns.filter(|node| {
-            node.kind() == "return_statement"
+        let all = descendants(function).into_iter().filter(|node| {
+            node.kind() == kind
                 && of.above(*node, &["function_definition", "lambda"]) == Some(function)
         });
-        let (only, None) = (returns.next()?, returns.next()) else {
-            return None;
-        };
-        match named_children(only).as_slice() {
-            [value] => Some((target, *value)),
+        let all = all.filter_map(|node| match named_children(node).as_slice() {
+            [value] if value.kind() != "none" => Some((target, *value)),
             _ => None,
-        }
+        });
+        let all: Vec<In<'t>> = all.collect();
+        (!all.is_empty()).then_some(all)
+    }
+
+    /// `m` of `async for m in steps():` with a function of the repository that has `yield`, and
+    /// the call of it.
+    fn yielded(&self, at: usize, node: Node<'t>) -> Option<(Vec<In<'t>>, In<'t>)> {
+        let over = self.looped_over(at, node)?;
+        (over.kind() == "call").then_some(())?;
+        let called = over.child_by_field_name("function")?;
+        let (target, function) = self.function_behind(at, called)?;
+        Some((self.values_of(target, function, "yield")?, (at, over)))
     }
 
     /// The names a message may have, each with the field that holds it.
@@ -1133,6 +1166,7 @@ const SERVER: &[&str] = &[
     "WebsocketConsumer",
     "WebSocketHandler",
     "websockets.serve(",
+    "flask_sock",
     "fastapi",
     "starlette",
 ];

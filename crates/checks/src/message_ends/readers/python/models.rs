@@ -308,7 +308,13 @@ impl<'t> Walk<'t> {
                 continue;
             }
             // Its class says what it is, whatever it is made of.
+            let of_class = (model.kind == Kind::Pydantic)
+                .then(|| self.shape_of_class(field.kind, left))
+                .flatten();
             let shape = match (self.shape_of_kind(field.kind), own) {
+                (Shape::Unknown, Some(_)) if of_class.is_some() => {
+                    of_class.map_or(Shape::Unknown, Shape::Fields)
+                }
                 (Shape::Unknown, Some(own)) => match self.shape((at, *own), by, left) {
                     // A model may turn a dictionary into an object with more.
                     Shape::Fields(fields) if model.kind != Kind::Pydantic => Shape::Fields(fields),
@@ -320,6 +326,32 @@ impl<'t> Walk<'t> {
             fields.all.insert(field.name.to_string(), shape);
         }
         Some(fields)
+    }
+
+    /// The fields of `order: Order`, when `Order` is such a class too.
+    fn shape_of_class(&self, (at, kind): In<'t>, left: usize) -> Option<Fields> {
+        let left = left.checked_sub(1)?;
+        let name = match named_children(kind).as_slice() {
+            [only] if kind.kind() == "type" => *only,
+            _ => kind,
+        };
+        let model = self.model(self.class_named(at, name)?, MAX_BASES)?;
+        // A dictionary may leave out what its type names.
+        if model.kind == Kind::TypedDict {
+            return None;
+        }
+        let shape = |kind| match self.shape_of_kind(kind) {
+            Shape::Unknown => self
+                .shape_of_class(kind, left)
+                .map_or(Shape::Unknown, Shape::Fields),
+            shape => shape,
+        };
+        let all = model.fields.iter();
+        let all = all.map(|field| (field.name.to_string(), shape(field.kind)));
+        Some(Fields {
+            all: all.collect(),
+            open: model.is_open,
+        })
     }
 
     fn shape_of_kind(&self, (at, kind): In<'t>) -> Shape {
