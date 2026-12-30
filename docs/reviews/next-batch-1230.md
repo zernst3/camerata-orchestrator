@@ -40,6 +40,9 @@ only to this branch and to its review branch. The commits can be taken over as t
 | The assistant can look something up in the inspected code | Look up in the code 1b | `b30db7399` | none |
 | Missing tests of the recent parts, and a getter named by a text | Missing tests recent 2 | `329c6da6e` | One: two test modules at the end of `decide_guard.rs`. They are one now, with the tests of both |
 | The test of a deleted project's questions always ends | Cost words 3 | `31113185c` | none. Its ledger row stands here already, with the same text |
+| The look-up in the code: three smaller points of its review | Look up in the code, open points 1 | `9f8470cc6` | none. Only this one commit: the piece below it on its branch, "Depends on a check, open points", has a must-fix |
+| Two tests of the recent parts know the joined group forms | Written for this batch, see below | not reviewed by another session yet | none |
+| A group decision that stopped counting, and how severe a row was shown | Group decision stopped 2 and Row severity seen 2 | `679a30ebf`, `2f6bb5369` | Three, see below |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -71,6 +74,16 @@ review:**
 - **A group check that was cut short** (`crates/server/src/checks/write.rs`). When it is finished, the server asks for the
   group's decision itself and didn't say how severe each row is. The rows whose severity was set on that group would
   have dropped out without a word. It says so now, and a new test holds it.
+
+**"Group decision stopped" and "Row severity seen":** the conflicts are three lists where both sides stay. **Please look at one more
+place in a review**, `crates/server/src/checks/write.rs`: a check on one row first raises the severity and then stores the
+decision. The new rule refuses a decision when the row is more severe than its screen showed, so it would have refused each check that
+raises its own row to high or critical. The severity is compared before the check writes now (`refuse_raised`). A row that somebody else raised
+meanwhile is still refused. Two new tests hold it.
+
+**Two tests of "Missing tests recent"** failed in this batch, because their branch didn't know the joined pieces: a plan commits nothing in its
+first moment, and **E** on a group first asks what is edited. The tests wait and press **E** twice now. What they
+expect is unchanged. The commit with the missing tests was pushed before I saw it.
 
 **The review logs:** the main line has no folder `docs/reviews` so far. This batch brings one, with the author's page of
 the missing tests and this page. A test of the chat fails for every document that is neither given to the chat nor left
@@ -127,18 +140,22 @@ With tracing 9 and the look-up in the code (`70699b972`): 1,891 tests of `camera
 tests, all 2,528 UI tests without a browser and 11 click-throughs pass. None fails. The new test of the interrupted group check passes, and
 fails when I take the repair out: the rows whose severity was set on the group then have no check.
 
-**Still running:** the tests with the missing tests of the recent parts. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
+With the missing tests of the recent parts (`f798bbd33`): 5,399 tests of the checks and the secrets search, 49 guard tests and 1,549 server tests pass. Of
+2,559 UI tests without a browser two failed, the two described above.
+
+With "Row severity seen": clippy is clean and 2,421 server tests around it pass.
+
+**Still running:** the UI tests, the server's test programs and the click-throughs of that last join. **Not run:** the complete server suite. The commits on this branch carry `[skip ci]` at their head,
 so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 02:30 UTC.
+Looked at on December 30, 04:40 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
-| Row severity seen | 1 was CHANGES |
-| Group decision stopped | 2 is approved (`679a30ebf`), but its branch holds "Row severity seen", and the review says it may not land without that repair |
+| Depends on a check, open points | 1 was CHANGES (`depends-on-a-check-6.md`). The approved 2b is in this batch |
 | Messages | 2 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
