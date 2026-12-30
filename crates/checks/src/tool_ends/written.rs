@@ -9,9 +9,11 @@
 //! One thing needs no name: another spelling of all of them (`orderId` for `order_id`). Names
 //! that differ in nothing else go to a person anyway ([`super::compare`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Mutex, PoisonError};
 
 use super::form::{Need, Run, RunBy, ToolEnds, Written};
+use crate::client_server::syntax::in_parallel;
 use crate::client_server::Place;
 use crate::model_calls::skipped;
 
@@ -25,46 +27,118 @@ pub(super) fn find(files: &[(String, String)], ends: &mut ToolEnds) {
         return;
     }
     let names = in_question(ends);
-    let mut found: BTreeMap<String, Vec<Written>> = BTreeMap::new();
-    for (path, source) in files {
-        if skipped(path) || !is_code(path) || !ABOUT_TOOLS.iter().any(|word| source.contains(word))
-        {
-            continue;
-        }
+    let code: Vec<(&str, &str)> = files
+        .iter()
+        .filter(|(path, source)| {
+            let is_about = || ABOUT_TOOLS.iter().any(|word| source.contains(word));
+            !skipped(path) && is_code(path) && is_about()
+        })
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let constants = Mutex::new(HashMap::new());
+    let is_a_key = |constant: &str| {
+        let mut known = constants.lock().unwrap_or_else(PoisonError::into_inner);
+        *known.entry(constant.to_string()).or_insert_with(|| {
+            let key = format!("[{constant}]");
+            let mut code = files.iter().filter(|(path, _)| is_code(path));
+            code.any(|(_, source)| source.contains(&key))
+        })
+    };
+    let of_file = |(path, source): &(&str, &str)| {
         crate::ends_stop::look_now();
-        if ends.required_set.is_none() {
-            ends.required_set = required_set(source).map(|at| place(path, source, at));
-        }
-        for name in &names {
-            if !source.contains(name.as_str()) {
+        let mut found: BTreeMap<&str, Vec<Written>> = BTreeMap::new();
+        let mut known: HashMap<&str, Vec<&Place>> = HashMap::new();
+        let lines = Lines::new(source);
+        for (at, name) in places_of(source, &names) {
+            let line = lines.of(at);
+            let known = known
+                .entry(name)
+                .or_insert_with(|| known_places(ends, path, name));
+            let mut known = known.iter();
+            let kept = found.get(name).map_or(0, Vec::len);
+            if kept == MAX_PLACES || known.any(|one| (one.line..=one.end_line).contains(&line)) {
                 continue;
             }
-            let known = known(ends, path, name);
-            let all = source.match_indices(name.as_str());
-            let all = all.filter_map(|(at, _)| {
-                let place = place(path, source, at);
-                let is_known = known
-                    .iter()
-                    .any(|one| (one.line..=one.end_line).contains(&place.line));
-                let end = at + name.len();
-                let is_field = may_set(files, (path, source), at, end).filter(|_| !is_known)?;
-                let is_of_many = is_of_many(source, at, end);
-                Some(Written {
-                    place,
-                    is_field,
-                    is_of_many,
-                })
+            let end = at + name.len();
+            let Some(is_field) = may_set((path, source), at, end, &is_a_key) else {
+                continue;
+            };
+            found.entry(name).or_default().push(Written {
+                place: Place {
+                    file: (*path).to_string(),
+                    line,
+                    end_line: line,
+                },
+                is_field,
+                is_of_many: is_of_many(source, at, end),
             });
-            let all: Vec<Written> = all.take(MAX_PLACES).collect();
-            if !all.is_empty() {
-                found.entry(name.clone()).or_default().extend(all);
-            }
         }
+        (found, required_set(source).map(|at| lines.of(at)))
+    };
+    let all = in_parallel(&code, of_file);
+    let mut written: BTreeMap<String, Vec<Written>> = BTreeMap::new();
+    let mut set_anew = None;
+    for ((path, _), (found, required)) in code.iter().zip(all) {
+        for (name, places) in found {
+            written.entry(name.to_string()).or_default().extend(places);
+        }
+        set_anew = set_anew.or(required.map(|line| Place {
+            file: (*path).to_string(),
+            line,
+            end_line: line,
+        }));
     }
-    ends.written = found;
+    ends.written = written;
+    ends.required_set = ends.required_set.take().or(set_anew);
 }
 
-fn is_code(path: &str) -> bool {
+/// Where the `names` stand in a file, each on its own and not as a part of another one.
+pub(super) fn places_of<'s, 'n: 's>(
+    source: &'s str,
+    names: &'n BTreeSet<String>,
+) -> impl Iterator<Item = (usize, &'n str)> + 's {
+    let is_whole = |name: &str| name.chars().all(is_part);
+    // A name with other signs in it is searched for as it is.
+    let others = names.iter().filter(move |name| !is_whole(name));
+    let others = others.flat_map(|name| {
+        let places = source.match_indices(name.as_str());
+        places.map(move |(at, _)| (at, name.as_str()))
+    });
+    let words = source.split(|c| !is_part(c)).filter_map(|word| {
+        let name = names.get(word).filter(|name| !name.is_empty())?;
+        Some((
+            word.as_ptr() as usize - source.as_ptr() as usize,
+            name.as_str(),
+        ))
+    });
+    words.chain(others)
+}
+
+/// A sign that names are made of.
+fn is_part(c: char) -> bool {
+    c.is_alphanumeric() || "_-$/".contains(c)
+}
+
+/// The lines of a file, by where they start.
+pub(super) struct Lines {
+    starts: Vec<usize>,
+}
+
+impl Lines {
+    pub(super) fn new(source: &str) -> Self {
+        let ends = source.bytes().enumerate().filter(|(_, b)| *b == b'\n');
+        Lines {
+            starts: ends.map(|(at, _)| at + 1).collect(),
+        }
+    }
+
+    pub(super) fn of(&self, at: usize) -> u32 {
+        let before = self.starts.partition_point(|start| *start <= at);
+        u32::try_from(before + 1).unwrap_or(u32::MAX)
+    }
+}
+
+pub(super) fn is_code(path: &str) -> bool {
     let ending = path.rsplit('.').next().unwrap_or_default();
     matches!(
         ending,
@@ -73,7 +147,7 @@ fn is_code(path: &str) -> bool {
 }
 
 /// The runs that a description holds itself, and those that a name picks.
-fn runs(ends: &ToolEnds) -> impl Iterator<Item = &Run> {
+pub(super) fn runs(ends: &ToolEnds) -> impl Iterator<Item = &Run> {
     let own = ends.described.iter().filter_map(|tool| match &tool.by {
         RunBy::Itself(Some(run)) => Some(run),
         _ => None,
@@ -82,7 +156,7 @@ fn runs(ends: &ToolEnds) -> impl Iterator<Item = &Run> {
 }
 
 /// The names on which the two ends of a tool differ.
-fn in_question(ends: &ToolEnds) -> BTreeSet<String> {
+pub(super) fn in_question(ends: &ToolEnds) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for tool in ends.described.iter().filter(|tool| tool.changed.is_some()) {
         names.insert(tool.name.clone());
@@ -104,7 +178,7 @@ fn in_question(ends: &ToolEnds) -> BTreeSet<String> {
 }
 
 /// Where `name` is known to stand: in descriptions as they are written, and where it is read.
-fn known<'a>(ends: &'a ToolEnds, path: &str, name: &str) -> Vec<&'a Place> {
+pub(super) fn known_places<'a>(ends: &'a ToolEnds, path: &str, name: &str) -> Vec<&'a Place> {
     let described = ends.described.iter().map(|tool| &tool.place);
     let read = runs(ends).flat_map(|run| {
         let read = run.reads.get(name).map(|read| &read.place);
@@ -113,16 +187,6 @@ fn known<'a>(ends: &'a ToolEnds, path: &str, name: &str) -> Vec<&'a Place> {
     });
     let all = described.chain(read);
     all.filter(|place| place.file == path).collect()
-}
-
-fn place(path: &str, source: &str, at: usize) -> Place {
-    let before = source[..at].bytes().filter(|b| *b == b'\n').count();
-    let line = u32::try_from(before + 1).unwrap_or(u32::MAX);
-    Place {
-        file: path.to_string(),
-        line,
-        end_line: line,
-    }
 }
 
 /// Places of one name kept for one file.
@@ -200,10 +264,10 @@ enum Stands<'s> {
 /// Whether code may put the name at `start..end` into a description there, or take it out. `true`:
 /// it stands there with a type.
 fn may_set(
-    files: &[(String, String)],
     (path, source): (&str, &str),
     start: usize,
     end: usize,
+    is_a_key: &impl Fn(&str) -> bool,
 ) -> Option<bool> {
     let is_quoted = source[..start].ends_with(['"', '\'']);
     // A key without quotes is the value of a variable in Python.
@@ -215,32 +279,37 @@ fn may_set(
         Stands::AsAField => return Some(true),
         Stands::Plain => is_about_a_schema(source, start, end),
         Stands::InAConstant(constant) => {
-            let key = format!("[{constant}]");
-            is_about_a_schema(source, start, end)
-                || files
-                    .iter()
-                    .any(|(path, source)| is_code(path) && source.contains(&key))
+            is_about_a_schema(source, start, end) || is_a_key(constant)
         }
     };
     may_be.then_some(false)
 }
 
 /// Whether a word near a place says that a schema is written there, or a tool stands in its line.
-fn is_about_a_schema(source: &str, start: usize, end: usize) -> bool {
+pub(super) fn is_about_a_schema(source: &str, start: usize, end: usize) -> bool {
     let line = {
         let from = source[..start].rfind('\n').map_or(0, |at| at + 1);
         let to = source[end..].find('\n').map_or(source.len(), |at| end + at);
         &source[from..to]
     };
-    let from = floor(source, start.saturating_sub(NEAR));
-    let to = floor(source, (end + NEAR).min(source.len()));
-    let near = &source[from..to];
+    let near = near_of(source, start, end);
     ["propert", "chema", "required"]
         .iter()
         .any(|word| near.contains(word))
         || ["tool", "Tool", "TOOL"]
             .iter()
             .any(|word| line.contains(word))
+}
+
+/// The code around a place.
+pub(super) fn near(source: &str, at: usize) -> &str {
+    near_of(source, at, at)
+}
+
+fn near_of(source: &str, start: usize, end: usize) -> &str {
+    let from = floor(source, start.saturating_sub(NEAR));
+    let to = floor(source, (end + NEAR).min(source.len()));
+    &source[from..to]
 }
 
 fn floor(source: &str, mut at: usize) -> usize {
@@ -253,7 +322,6 @@ fn floor(source: &str, mut at: usize) -> usize {
 /// How the name at `start..end` stands there. `None`: it is only read, or is no name of a field.
 fn stands(source: &str, start: usize, end: usize) -> Option<Stands<'_>> {
     let (before, after) = (&source[..start], &source[end..]);
-    let is_part = |c: char| c.is_alphanumeric() || "_-$/".contains(c);
     let (behind, ahead) = (before.chars().next_back(), after.chars().next());
     if behind.is_some_and(is_part) || ahead.is_some_and(is_part) {
         return None;

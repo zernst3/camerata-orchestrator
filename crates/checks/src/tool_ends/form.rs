@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::names::Names;
+use super::together::Together;
 use crate::client_server::Place;
 
 /// The fields a description names, each with whether the model must give it.
@@ -312,6 +313,12 @@ pub struct ToolEnds {
     /// Names on which the two ends of a tool differ, and where the code may put them into a
     /// description or take them out ([`super::written`]).
     pub(super) written: BTreeMap<String, Vec<Written>>,
+    /// Steps that give every field another name, whatever it is called ([`super::renames`]).
+    pub(super) renamed: Vec<Place>,
+    /// Steps that look the name of a tool up in a list and give it the one found there.
+    pub(super) names_looked_up: Vec<Place>,
+    /// Names in question that stand side by side somewhere. Looked for where there is such a step.
+    pub(super) together: Together,
     /// The first place where the code says anew which fields a model must give.
     pub(super) required_set: Option<Place>,
 }
@@ -336,7 +343,19 @@ impl ToolEnds {
         self.unread.extend(other.unread);
         self.asked.extend(other.asked);
         self.written.extend(other.written);
+        self.renamed.extend(other.renamed);
+        self.names_looked_up.extend(other.names_looked_up);
+        self.together.extend(other.together);
         self.required_set = self.required_set.take().or(other.required_set);
+    }
+
+    /// Whether some list has both names side by side ([`super::together`]).
+    pub(super) fn stand_together(&self, one: &str, other: &str) -> bool {
+        let has = |one: &str, other: &str| {
+            let pair = (one.to_string(), other.to_string());
+            self.together.contains_key(&pair)
+        };
+        has(one, other) || has(other, one)
     }
 
     /// The code that picks by name and does something with the arguments, so it runs tools.

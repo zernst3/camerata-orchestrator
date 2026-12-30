@@ -30,7 +30,9 @@ mod order;
 mod parts;
 mod python;
 mod reasons;
+mod renames;
 mod services;
+mod together;
 mod watching;
 mod words;
 mod written;
@@ -51,5 +53,6 @@ pub fn tool_ends(repo: &RepoView<'_>) -> ToolEnds {
     let is_read = |path: &str| ecma::reads(path) || python::reads(path);
     mentions::find(repo.files, is_read, &mut ends);
     written::find(repo.files, &mut ends);
+    renames::find(repo.files, &mut ends);
     ends
 }

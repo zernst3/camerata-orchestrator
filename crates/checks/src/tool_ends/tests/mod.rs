@@ -17,6 +17,7 @@ mod makers_python;
 mod many;
 mod order;
 mod own_ecma;
+mod renamed;
 mod run_ecma;
 mod run_python;
 mod taken_in;
