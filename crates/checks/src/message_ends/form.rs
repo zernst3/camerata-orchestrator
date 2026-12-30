@@ -131,6 +131,7 @@ impl Road {
             "Celery",
             "Events of the page",
             "BullMQ",
+            "Supabase broadcast",
         ]
         .iter()
         .any(|of| self.name.contains(of))

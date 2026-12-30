@@ -16,7 +16,7 @@ use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::kinds::{kinds_of_value, Others, HOLDERS};
 use crate::message_ends::fields::taken::{changes_first, taken};
-use crate::message_ends::fields::{Body, Shape, What};
+use crate::message_ends::fields::{Body, Given, Shape, What};
 use crate::message_ends::form::{ByType, End, Lists, OtherEnd, Road, Side, NOBODY_KNOWS};
 use crate::message_ends::pattern::{Pattern, Piece};
 use by_name::is_called_a_server;
@@ -734,7 +734,9 @@ impl<'s> Walk<'_, '_, 's> {
         let values: Vec<At> = self.code.arguments(call).into_iter().skip(first).collect();
         let mut given = given(self.code, &values, call, name.by.map(|by| by.call));
         if method == Some("emitWithAck") && !given.open {
-            given.values.push(Shape::One(What::Function));
+            let mut push = |given: &mut Given| given.values.push(Shape::One(What::Function));
+            push(&mut given);
+            given.each_way(&mut push);
         }
         Body::Given(given)
     }

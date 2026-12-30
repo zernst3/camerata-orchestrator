@@ -10,6 +10,8 @@ use crate::message_ends::fields::{Body, Fields, Given, Need, Path, Shape, What};
 
 /// Dictionaries in dictionaries, names for names, functions that give a value back.
 pub(super) const MAX_DEPTH: usize = 12;
+/// Of a function that more places run, the values of its callers aren't looked at.
+const MAX_CALLERS: usize = 40;
 
 impl<'t> Walk<'t> {
     /// What one value is. `by` is the call of the helper around it that is looked at.
@@ -160,7 +162,13 @@ impl<'t> Walk<'t> {
         });
         given.map_or(Shape::Unknown, |(value, call)| {
             let by = by.filter(|by| *by != call);
-            self.shape(value, by, left)
+            match (self.shape(value, by, left), scope) {
+                // `order["at"] = now()` before it is sent
+                (Shape::Fields(fields), Some(function)) => {
+                    Shape::Fields(self.changed(at, node, function, fields))
+                }
+                (other, _) => other,
+            }
         })
     }
 
@@ -271,6 +279,46 @@ impl<'t> Walk<'t> {
             });
         };
         self.about.set(Some(About::Message((at, data), by)));
+        let mut given = self.given_by((at, data), by);
+        if let (None, Some((calls, is_all))) = (by, self.calls_that_give((at, data))) {
+            let each = calls.into_iter();
+            let each = each.map(|by| Body::Given(self.given_by((at, data), Some(by))));
+            given.either = each.collect();
+            if !is_all {
+                let itself = Body::Given(self.given_by((at, data), None));
+                given.either.push(itself);
+            }
+        } else if let ("conditional_expression", [yes, _, no]) =
+            (data.kind(), named_children(data).as_slice())
+        {
+            let each = [yes, no].map(|branch| Body::Given(self.given_by((at, *branch), by)));
+            given.either = each.to_vec();
+        }
+        Body::Given(given)
+    }
+
+    /// The calls of the function around it, when `data` has one of its parameters in it:
+    /// `async def tell(order): await sio.emit("paid", order)`. And whether these are all.
+    fn calls_that_give(&self, (at, data): In<'t>) -> Option<(Vec<In<'t>>, bool)> {
+        let file = &self.files[at];
+        let function = file.above(data, &["function_definition", "lambda"])?;
+        (function.kind() == "function_definition").then_some(())?;
+        let parameters = named_children(function.child_by_field_name("parameters")?);
+        let is_given = |node: &Node<'t>| {
+            let name = file.text(*node);
+            node.kind() == "identifier"
+                && parameters
+                    .iter()
+                    .any(|p| file.name_of_parameter(*p) == Some(name))
+                && file.scopes.around(*node, name) == Some(function)
+        };
+        descendants(data).iter().any(is_given).then_some(())?;
+        let calls = self.calls_of(at, function)?;
+        let is_fit = !calls.all.is_empty() && calls.all.len() <= MAX_CALLERS;
+        is_fit.then_some((calls.all, calls.complete))
+    }
+
+    fn given_by(&self, (at, data): In<'t>, by: Option<In<'t>>) -> Given {
         let mut given = Given::default();
         match self.shape((at, data), by, MAX_DEPTH) {
             Shape::Nothing => {}
@@ -284,7 +332,7 @@ impl<'t> Walk<'t> {
             Shape::Unknown => given.open = true,
             shape => given.values.push(shape),
         }
-        Body::Given(given)
+        given
     }
 
     /// The end that was added last carries this.

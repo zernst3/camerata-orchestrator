@@ -10,12 +10,15 @@ use std::collections::{BTreeMap, HashSet};
 use super::{Library, Use};
 use crate::client_server::app::flow::Act;
 use crate::client_server::syntax::At;
+use crate::message_ends::code::behind::Callers;
 use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Written};
+use crate::message_ends::fields::given::given;
+use crate::message_ends::fields::taken::taken;
 use crate::message_ends::fields::Body;
 use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Pattern, Piece};
 
-const BROADCAST: Road = Road {
+pub(in crate::message_ends) const BROADCAST: Road = Road {
     name: "Supabase broadcast",
     back: None,
     any_case: true,
@@ -69,10 +72,17 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
             "send" => sent(code, call, known.is_some()),
             // Other libraries may have this one, and it has no word of Supabase in it.
             _ if known.is_none() => Vec::new(),
-            _ => match code.argument(call, 0) {
-                Some(name) => on_road(code, Side::Sends, code.names(name), call),
-                None => on_road(code, Side::Sends, vec![Written::open()], call),
-            },
+            _ => {
+                let names = code.argument(call, 0).map(|name| code.names(name));
+                let names = names.unwrap_or_else(|| vec![Written::open()]);
+                let mut found = on_road(code, Side::Sends, names, call);
+                if let Some(payload) = code.argument(call, 1) {
+                    for (by, end) in &mut found {
+                        end.body = Body::Given(given(code, &[payload], call, by.map(|by| by.call)));
+                    }
+                }
+                found
+            }
         };
         for (by, end) in &found {
             let channels = match known {
@@ -81,7 +91,6 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
             };
             for channel in channels {
                 lists.ends.push(End {
-                    body: Body::NotShown,
                     channel,
                     ..end.clone()
                 });
@@ -192,8 +201,15 @@ fn received(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<Given> {
         }
     }
     let handler = code.argument(call, 2).and_then(|h| code.handler(h));
+    // `({ payload }) => ...`
+    let handles = code.argument(call, 2);
+    let body = handles.and_then(|h| taken(code, h, 0, Callers::NotKnown));
+    let body = body.map_or(Body::NotShown, |body| Body::Taken(body.inside("payload")));
     for (_, end) in &mut found {
         end.handler.clone_from(&handler);
+        if end.road.name == BROADCAST.name {
+            end.body.clone_from(&body);
+        }
     }
     found
 }
@@ -220,11 +236,11 @@ fn sent(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<Given> {
     let Some(message) = code.argument(call, 0) else {
         return Vec::new();
     };
-    let mut names = Vec::new();
+    let mut found = Vec::new();
     for item in code.sent(message) {
         let Item::Object(object, by) = item else {
             if is_channel {
-                names.push(Written::open());
+                found.extend(on_road(code, Side::Sends, vec![Written::open()], call));
             }
             continue;
         };
@@ -236,12 +252,19 @@ fn sent(code: &Code<'_, '_>, call: At, is_channel: bool) -> Vec<Given> {
         }
         let events = code.names_of_member(object, "event");
         let events = events.unwrap_or_else(|| vec![Written::open()]);
-        names.extend(events.into_iter().map(|n| Written {
+        let names = events.into_iter().map(|n| Written {
             by: both(n.by, by),
             ..n
-        }));
+        });
+        let payload = code.member_in(object, "payload");
+        for (by, mut end) in on_road(code, Side::Sends, names.collect(), call) {
+            end.body = payload.map_or(Body::NotShown, |payload| {
+                Body::Given(given(code, &[payload], call, by.map(|by| by.call)))
+            });
+            found.push((by, end));
+        }
     }
-    on_road(code, Side::Sends, names, call)
+    found
 }
 
 /// The library takes no notice of capitals, and `*` listens to every event.

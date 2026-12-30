@@ -19,9 +19,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::code::Code;
 use super::constants::{self, By, Climbed};
 use super::fields::kinds::HOLDERS;
+use super::fields::Body;
 use super::form::{End, Gap, Lists, OtherEnd, Road, Side};
 use super::pattern::{Fit, Pattern, Piece};
 use super::readers::apart::BUILT;
+use super::readers::supabase::BROADCAST;
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Value};
@@ -391,6 +393,11 @@ fn wanted(ends: &[End], others: &[Other<'_>]) -> Vec<Wanted> {
         }
     }
     let is_met = |end: &End| {
+        // The database or another program may send the same event with other fields.
+        let is_shown = matches!(end.body, Body::Taken(_)) && end.side == Side::Receives;
+        if end.road.name == BROADCAST.name && is_shown {
+            return false;
+        }
         let others = end
             .name
             .plain()

@@ -314,6 +314,8 @@ impl<'t> Walk<'t> {
                     None => fields.open = true,
                 },
                 "assignment" | "pair" | "subscript" | "comparison_operator" => {}
+                // It is handed to something else after it was sent, or in another branch.
+                "argument_list" if self.runs(at, *place, name) == Runs::After => {}
                 "argument_list" => {
                     let called = outer.and_then(|call| call.child_by_field_name("function"));
                     let called = called.map_or("", |f| file.text(f));
@@ -335,6 +337,11 @@ impl<'t> Walk<'t> {
                             | "jsonable_encoder"
                             | "print"
                             | "len"
+                            | "isinstance"
+                            | "str"
+                            | "repr"
+                            | "bool"
+                            | "type"
                             | "info"
                             | "debug"
                     );

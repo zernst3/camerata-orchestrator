@@ -14,7 +14,7 @@ use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::{changed, given};
 use crate::message_ends::fields::kinds::{kinds, Others, KEYS};
 use crate::message_ends::fields::taken::Wire;
-use crate::message_ends::fields::{Body, Taken};
+use crate::message_ends::fields::{Body, Given, Taken};
 use crate::message_ends::form::{Apart, End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Fit, Pattern};
 use kept::Kept;
@@ -385,9 +385,13 @@ impl<'s> Walk<'_, '_, 's> {
                     let mut end = code.end(Side::Sends, road, &channel, &name, call);
                     let by = name.by.map(|by| by.call);
                     let mut body = given(code, &[object], call, by);
-                    if let Some(shape) = body.values.first_mut() {
-                        used.iter().for_each(|used| changed(code, *used, shape));
-                    }
+                    let mut change = |body: &mut Given| {
+                        if let Some(shape) = body.values.first_mut() {
+                            used.iter().for_each(|used| changed(code, *used, shape));
+                        }
+                    };
+                    change(&mut body);
+                    body.each_way(&mut change);
                     end.body = Body::Given(body);
                     end.proven &= proven;
                     self.add(end, is_elsewhere);

@@ -38,6 +38,9 @@ pub struct Given {
     pub said: Vec<String>,
     /// Whether it may give more than these.
     pub open: bool,
+    /// The same message as each caller of the function around it gives it, or as each branch of
+    /// `paid ? { total } : { why }` does. Empty when there is only one.
+    pub either: Vec<Body>,
 }
 
 /// What one value is.
@@ -149,6 +152,16 @@ impl Given {
         self.open = true;
         let all = self.values.iter_mut().chain(self.named.values_mut());
         all.for_each(Shape::may_have_more);
+        self.each_way(&mut Given::may_have_more);
+    }
+
+    /// The same for each way in which the message is given.
+    pub(super) fn each_way(&mut self, change: &mut dyn FnMut(&mut Given)) {
+        for one in &mut self.either {
+            if let Body::Given(given) = one {
+                change(given);
+            }
+        }
     }
 
     pub(super) fn has_any(&self) -> bool {

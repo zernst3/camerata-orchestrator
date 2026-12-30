@@ -307,6 +307,10 @@ fn arrives(body: &Body, key: Option<&str>) -> Option<Given> {
         known.next().copied()
     });
     let is_named = |fields: &Fields| key.is_some_and(|key| fields.all.contains_key(key));
+    let given = &Given {
+        either: Vec::new(),
+        ..given.clone()
+    };
     match (key, fields, own) {
         // `switch (message.type)` for `send({ type: "paid", id })`
         (Some(_), Some(fields), _) => is_named(fields).then(|| given.clone()),

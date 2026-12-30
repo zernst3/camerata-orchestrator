@@ -12,7 +12,7 @@ pub(super) mod newer;
 mod page_events;
 mod python;
 mod socket_io;
-mod supabase;
+pub(super) mod supabase;
 mod unfollowed;
 pub(super) mod web_socket;
 

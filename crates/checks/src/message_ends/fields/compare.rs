@@ -403,9 +403,81 @@ impl Of<'_> {
         if need == What::Fields && self.may_be_plain(path) {
             return None;
         }
-        // A list and a text have fields that no code here names.
-        (!(need == What::Fields && matches!(given, What::List | What::Function)))
-            .then_some((Wrong::OtherKind(given, need), others))
+        // A list and a function have fields of their own.
+        let has_it = match given {
+            What::List => self.may_be_of_a_list(path),
+            given => given == What::Function,
+        };
+        (!(need == What::Fields && has_it)).then_some((Wrong::OtherKind(given, need), others))
+    }
+
+    /// Whether every list may have one of the fields that are read: `rows.length`, `rows[0]`.
+    fn may_be_of_a_list(&self, path: &Path) -> bool {
+        const OF_LISTS: &[&str] = &[
+            "append",
+            "at",
+            "concat",
+            "copy",
+            "copyWithin",
+            "count",
+            "data",
+            "entries",
+            "every",
+            "extend",
+            "fill",
+            "filter",
+            "find",
+            "findIndex",
+            "findLast",
+            "findLastIndex",
+            "flat",
+            "flatMap",
+            "forEach",
+            "includes",
+            "index",
+            "indexOf",
+            "insert",
+            "items",
+            "iterator",
+            "join",
+            "keys",
+            "lastIndexOf",
+            "length",
+            "map",
+            "pop",
+            "push",
+            "reduce",
+            "reduceRight",
+            "remove",
+            "reverse",
+            "shift",
+            "size",
+            "slice",
+            "some",
+            "sort",
+            "splice",
+            "toReversed",
+            "toSorted",
+            "toSpliced",
+            "toString",
+            "unshift",
+            "values",
+            "with",
+        ];
+        let depth = path.fields.len();
+        let of_it = |read: &&Read| {
+            read.path.value == path.value && read.path.fields.starts_with(&path.fields)
+        };
+        let mut fields = self.taken.reads.iter().filter(of_it);
+        let mut fields = fields
+            .by_ref()
+            .filter_map(|read| read.path.fields.get(depth));
+        let mut is_any = false;
+        let has_one = fields.any(|field| {
+            is_any = true;
+            OF_LISTS.contains(&field.as_str()) || field.starts_with(|c: char| c.is_ascii_digit())
+        });
+        has_one || !is_any
     }
 
     /// `show(e.message || e)`: a text has no such field, that breaks nothing in JavaScript, and

@@ -1,6 +1,8 @@
 //! The values that a sender in JavaScript or TypeScript gives a message.
 
-use super::{Fields, Given, Shape, What};
+use std::cell::Cell;
+
+use super::{Body, Fields, Given, Shape, What};
 use crate::client_server::app::flow::{uses, Act, Reach, Start};
 use crate::client_server::app::kept::is_changed;
 use crate::client_server::syntax::module::is_function;
@@ -10,6 +12,8 @@ use crate::message_ends::code::Code;
 
 /// Objects in objects, names for names, functions that give a value back.
 const MAX_DEPTH: usize = 6;
+/// Of a function that more places run, the values of its callers aren't looked at.
+const MAX_CALLERS: usize = 40;
 const REACH: Reach = Reach {
     everywhere: false,
     copies: false,
@@ -24,12 +28,59 @@ pub(in crate::message_ends) fn given(
     call: At,
     by: Option<At>,
 ) -> Given {
+    let asked = Cell::new(None);
+    let mut found = given_by(code, values, call, by, &asked);
+    // `const tell = (order) => socket.emit("paid", order)`
+    let callers = asked.get().filter(|_| by.is_none());
+    let callers = callers.and_then(|function| code.callers_of(function));
+    if let Some((calls, is_all)) = callers.filter(|(calls, _)| calls.len() <= MAX_CALLERS) {
+        let calls = calls.iter().filter(|by| **by != call);
+        let each = calls.map(|by| given_by(code, values, call, Some(*by), &Cell::new(None)));
+        let mut each: Vec<Body> = each.map(Body::Given).collect();
+        if !is_all {
+            each.push(Body::Given(found.clone()));
+        }
+        found.either = each;
+        return found;
+    }
+    // `paid ? { total } : { why }`
+    let branches = values.iter().enumerate().find_map(|(at, value)| {
+        let Value::Code(made) = code.program.value(*value) else {
+            return None;
+        };
+        let tree = &code.program.module(made.file)?.tree;
+        tree.is(made.node, "ternary_expression").then_some(())?;
+        let of = |field| {
+            let node = tree.child(made.node, field)?;
+            Some(At { node, ..made })
+        };
+        Some((at, of("consequence")?, of("alternative")?))
+    });
+    if let Some((at, one, other)) = branches {
+        let each = [one, other].map(|branch| {
+            let mut values = values.to_vec();
+            values[at] = branch;
+            Body::Given(given_by(code, &values, call, by, &Cell::new(None)))
+        });
+        found.either = each.to_vec();
+    }
+    found
+}
+
+fn given_by(
+    code: &Code<'_, '_>,
+    values: &[At],
+    call: At,
+    by: Option<At>,
+    asked: &Cell<Option<At>>,
+) -> Given {
     let mut found = Given::default();
     let look = Look {
         code,
         call,
         sends: call,
         by,
+        asked,
     };
     for value in values {
         if code.program.kind(*value) == "spread_element" {
@@ -114,6 +165,8 @@ struct Look<'c, 'p, 's> {
     /// The call that sends the message.
     sends: At,
     by: Option<At>,
+    /// The function whose caller gives a value.
+    asked: &'c Cell<Option<At>>,
 }
 
 impl Look<'_, '_, '_> {
@@ -130,6 +183,9 @@ impl Look<'_, '_, '_> {
                     file,
                     node: param.function,
                 };
+                if self.by.is_none() && self.call == self.sends {
+                    self.asked.set(self.asked.get().or(Some(of)));
+                }
                 let given = self
                     .by
                     .filter(|by| *by != self.call && self.is_run_by(of, *by));

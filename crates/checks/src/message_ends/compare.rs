@@ -321,11 +321,17 @@ fn parts(
         let hidden = hides(&lists.gaps, end, false)
             .or_else(|| hides(&lists.gaps, end, true).filter(|_| is_new));
         let is_whole = others.len() == senders.len() && hidden.is_none();
-        let bodies = senders.iter().map(|at| match lists.ends[*at].proven {
-            true => &lists.ends[*at].body,
-            false => &Body::NotShown,
+        // One sender may give a message in more than one way.
+        let ways = senders.iter().flat_map(|at| {
+            let end = &lists.ends[*at];
+            let bodies: Vec<&Body> = match &end.body {
+                _ if !end.proven => vec![&Body::NotShown],
+                Body::Given(given) if !given.either.is_empty() => given.either.iter().collect(),
+                body => vec![body],
+            };
+            bodies.into_iter().map(|body| (*at, body))
         });
-        let bodies: Vec<&Body> = bodies.collect();
+        let (senders, bodies): (Vec<usize>, Vec<&Body>) = ways.unzip();
         let held = hold(taken, &bodies, is_whole);
         let is_type = end.road.is_type_of_an_event();
         for part in held.parts {
@@ -380,7 +386,8 @@ fn parts(
                 });
                 continue;
             }
-            let of = part.senders.iter().map(|at| senders[*at]);
+            let mut of: Vec<usize> = part.senders.iter().map(|at| senders[*at]).collect();
+            of.dedup();
             found.outcomes[at] = Outcome::Differs(found.differences.len());
             found.differences.push(Difference {
                 kind: Kind::OtherParts,
