@@ -10,6 +10,7 @@ pub(super) use super::by_type::of_type;
 use super::clients::{Asked, Clients};
 use super::context;
 use super::listed;
+use super::plugins;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Origin, Param};
 use crate::client_server::syntax::{At, FileId, Outside, Program, Value};
 use crate::client_server::text::{plain, Reader};
@@ -286,7 +287,8 @@ pub(super) fn named<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Optio
                 file: at.file,
                 node: *from,
             };
-            taken(program, from, path, left)
+            let own = taken(program, from, path, left);
+            own.or_else(|| plugins::given(program, from, path, left))
         }
         Some(Binding::Param(param)) => parameter(program, at.file, param, left),
         Some(Binding::Import { specifier, origin }) => match program.value(at) {
@@ -429,6 +431,10 @@ fn member<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> 
         return written
             .and_then(|value| trace(program, value, left))
             .or_else(|| field(program, program.class_of(at)?, key, left));
+    }
+    let given = plugins::member(program, here(object), key, left);
+    if given.is_some() {
+        return given;
     }
     match program.value(here(object)) {
         Value::Instance(class) => field(program, class, key, left),

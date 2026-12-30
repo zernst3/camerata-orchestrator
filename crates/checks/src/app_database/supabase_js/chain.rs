@@ -612,25 +612,23 @@ impl<'s> Follow<'_, 's> {
             callers.known = vec![only];
             callers.not_followed.clear();
         }
-        for call in callers.not_followed {
-            let asks_more = self.program.module(call.file).is_some_and(|module| {
-                let next = module.tree.parent(call.node);
-                let method = module.tree.child(next, "property");
-                method.is_some_and(|m| {
-                    let method = module.tree.text(m);
-                    query::takes_a_column(method) || matches!(method, "select" | "order" | "or")
-                })
-            });
-            if asks_more {
-                let line = self
-                    .program
-                    .module(call.file)
-                    .map_or(0, |m| m.tree.line(call.node));
-                self.found.open.insert(format!(
-                    "a function gives it back, and the call in {} line {line} may add to it",
-                    self.program.path(call.file)
-                ));
-            }
+        let asks_more = callers.not_followed.iter().filter_map(|call| {
+            let module = self.program.module(call.file)?;
+            let next = module.tree.parent(call.node);
+            let method = module.tree.text(module.tree.child(next, "property")?);
+            let adds = query::takes_a_column(method) || matches!(method, "select" | "order" | "or");
+            adds.then(|| (self.program.path(call.file), module.tree.line(call.node)))
+        });
+        let calls: BTreeSet<(&str, _)> = asks_more.collect();
+        if let Some((path, line)) = calls.first() {
+            let first = format!("in {path} line {line}");
+            let calls = match calls.len() - 1 {
+                0 => format!("the call {first}"),
+                more => format!("the call {first} and {more} more"),
+            };
+            self.found.open.insert(format!(
+                "a function gives it back, and {calls} may add to it"
+            ));
         }
         self.go_on(helper, callers.known);
     }

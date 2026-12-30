@@ -67,6 +67,15 @@ fn a_folder_that_only_changes_tables_is_no_database_of_its_own() {
     );
 }
 
+/// The file that makes it once more took it away first.
+#[test]
+fn a_table_that_is_dropped_and_made_anew() {
+    let anew = "do $$ begin drop table if exists papers cascade;
+        create table if not exists papers (id int, prompt text not null); end $$;";
+    let found = compared(&[FIRST, anew], "supabase.from('papers').select('prompt');");
+    assert_eq!((found.differences.len(), found.not_compared.len()), (0, 0));
+}
+
 const DROPS: &str = "alter table papers drop column summary;";
 
 /// It moved the old column to its new place before the migration took it away.

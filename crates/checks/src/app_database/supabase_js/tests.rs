@@ -12,6 +12,7 @@ mod listed;
 mod made_rows;
 mod many_ways;
 mod other_files;
+mod plugins;
 mod put_together;
 mod schemas;
 mod through_helpers;

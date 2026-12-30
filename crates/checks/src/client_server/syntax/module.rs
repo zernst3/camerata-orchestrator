@@ -511,7 +511,12 @@ impl<'s> Module<'s> {
         if !matches!(self.tree.text(function), "require" | "import") {
             return None;
         }
-        let first = self.arguments(node).into_iter().next()?;
+        let mut first = self.arguments(node).into_iter().next()?;
+        // `require(require.resolve("x", { paths }))`
+        let inner = self.tree.child(first, "function");
+        if inner.is_some_and(|f| self.tree.text(f) == "require.resolve") {
+            first = self.arguments(first).into_iter().next()?;
+        }
         self.tree
             .is(first, "string")
             .then(|| unquote(self.tree.text(first)))

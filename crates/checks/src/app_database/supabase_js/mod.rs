@@ -20,6 +20,7 @@ mod listeners;
 mod made;
 mod origin;
 mod other_places;
+mod plugins;
 mod prepared;
 mod query;
 mod rest;

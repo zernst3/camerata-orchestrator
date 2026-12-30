@@ -201,10 +201,14 @@ impl State {
         let is_there = self.tables.get(name).is_some_and(|t| t.made);
         let mut own = self.may_be_gone.iter();
         let took_it = own.any(|r| r.of == *name && r.place.path == place.path);
+        let mut own = self.may_be_gone.iter();
+        let dropped_it =
+            own.any(|r| r.of == *name && r.column.is_none() && r.place.path == place.path);
         if !(self.is_loose && is_there) || took_it {
             self.is_back(name, None, place);
         }
-        self.makes_again = is_there;
+        // `drop table if exists x; create table x (...)` makes it anew.
+        self.makes_again = is_there && !dropped_it;
         self.made_twice(name, columns);
         let table = self.table(name, place);
         if !table.made {

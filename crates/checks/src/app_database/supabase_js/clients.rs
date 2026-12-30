@@ -62,6 +62,7 @@ pub(super) struct Clients<'p, 's> {
     looks: Cell<usize>,
     names_a_schema: OnceCell<bool>,
     contexts: OnceCell<Vec<At>>,
+    provided: OnceCell<Vec<(&'s str, At)>>,
 }
 
 impl<'s> Deref for Clients<'_, 's> {
@@ -85,6 +86,7 @@ impl<'p, 's> Clients<'p, 's> {
             looks: Cell::new(0),
             names_a_schema: OnceCell::new(),
             contexts: OnceCell::new(),
+            provided: OnceCell::new(),
         }
     }
 
@@ -206,6 +208,11 @@ impl<'p, 's> Clients<'p, 's> {
     }
 
     /// The types that the app gives tRPC as its context: `initTRPC.context<Context>().create()`.
+    /// What the plugins of the app give to every file.
+    pub(super) fn provided(&self) -> &[(&'s str, At)] {
+        self.provided.get_or_init(|| super::plugins::all(self))
+    }
+
     pub(super) fn contexts(&self) -> &[At] {
         self.contexts.get_or_init(|| {
             let mut found = Vec::new();
