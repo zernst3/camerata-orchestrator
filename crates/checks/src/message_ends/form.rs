@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::code::Written;
+use super::fields::got::Gets;
 use super::fields::Body;
 use super::pattern::Pattern;
 use crate::client_server::Place;
@@ -229,6 +230,8 @@ pub struct Lists {
     pub(super) added_to: BTreeSet<&'static str>,
     /// Web sockets whose messages are made or taken apart in another file than the connection.
     pub(super) apart: BTreeSet<Apart>,
+    /// The functions that get a message whole, for what they send on.
+    pub(super) gets: BTreeSet<Gets>,
 }
 
 /// A connection in one file and its messages in another.

@@ -207,7 +207,10 @@ pub(super) fn known<'a>(
 /// the call gives is the same.
 fn shown<'e>(end: &'e End, same: impl Iterator<Item = &'e End>) -> &'e Body {
     let is_shown = |body: &Body| match body {
-        Body::Given(given) => given.values.iter().any(|shape| *shape != Shape::Unknown),
+        Body::Given(given) => given
+            .values
+            .iter()
+            .any(|shape| !matches!(shape, Shape::Unknown | Shape::Got(_))),
         _ => false,
     };
     let mut same = same.filter(|other| is_shown(&other.body));
@@ -265,7 +268,7 @@ impl Message<'_> {
     fn paths(&self) -> impl Iterator<Item = &[String]> {
         let reads = self.taken.iter().flat_map(|(_, _, taken)| &taken.reads);
         // What is read before the code looks which message it is needn't be in this one.
-        let is_own = |read: &&Read| read.need != Need::Asked && !read.is_ahead;
+        let is_own = |read: &&Read| read.need > Need::Asked && !read.is_ahead;
         let reads = reads.filter(move |read| is_own(read) && read.path.value == 0);
         let paths = reads.map(|read| read.path.fields.as_slice());
         paths.filter(|fields| !fields.is_empty())

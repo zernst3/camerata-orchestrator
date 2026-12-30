@@ -16,6 +16,21 @@ use crate::client_server::syntax::{plain_key, At};
 
 /// Places that are looked at for one list.
 const MAX_PLACES: usize = 400;
+/// Names for names in what is put in there.
+const MAX_NAMES: usize = 4;
+
+/// What changes the list that it is a method of.
+const CHANGES: &[&str] = &[
+    "copyWithin",
+    "fill",
+    "pop",
+    "push",
+    "reverse",
+    "shift",
+    "sort",
+    "splice",
+    "unshift",
+];
 
 /// What says something of a list and changes nothing.
 const ONLY_READS: &[&str] = &["includes", "indexOf", "join", "lastIndexOf", "length"];
@@ -90,6 +105,19 @@ impl given::Look<'_, '_, '_> {
         for field in kept.fields.into_iter().chain(kept.inside) {
             fields.all.insert(field, Shape::Unknown);
         }
+    }
+
+    /// The fields that are put into the object that a name or a call holds, or out of it. `None`
+    /// when code that isn't followed may do so.
+    pub(super) fn changes_of_a_value(&self, of: At) -> Option<BTreeSet<String>> {
+        let mut kept = Kept::new(self, MAX_NAMES);
+        match self.code.program.kind(of) {
+            "identifier" => kept.other_uses(of, Holds::Row),
+            _ => kept.open.push((of, Holds::Row)),
+        }
+        kept.follow(&mut None);
+        kept.fields.append(&mut kept.inside);
+        (!kept.is_open).then_some(kept.fields)
     }
 
     /// Whether a function gives back the object `made` by its name.
@@ -318,6 +346,8 @@ impl Kept<'_, '_, '_, '_> {
             },
             "return_statement" => self.given_back(at, holds),
             kind if is_function(kind) => self.given_back(at, holds),
+            // `{ ...note, id }` is another object with the same values.
+            "spread_element" if holds == Holds::Row => {}
             "pair" | "object" | "spread_element" | "array" => {
                 let mut node = up;
                 while matches!(
@@ -410,6 +440,28 @@ impl Kept<'_, '_, '_, '_> {
                 "assignment_expression" | "augmented_assignment_expression" if is("left") => break,
                 "update_expression" => break,
                 "unary_expression" if tree.text(up).starts_with("delete") => break,
+                // `note.tags.push(tag)`, `list.push(row)`
+                "call_expression" if is("function") => {
+                    let method = tree.child(node, "property").map_or("", |p| tree.text(p));
+                    if !CHANGES.contains(&method) {
+                        return;
+                    }
+                    self.is_open |= !is_inside;
+                    break;
+                }
+                // `const author = note.author; author.nick = name`
+                "variable_declarator" | "arguments" => {
+                    let mut kept = Kept::new(self.look, self.left.saturating_sub(1));
+                    kept.open.push((At { node, ..member }, Holds::Row));
+                    if self.left > 0 {
+                        kept.follow(&mut None);
+                    }
+                    if kept.fields.is_empty() && kept.inside.is_empty() {
+                        return;
+                    }
+                    is_inside = true;
+                    break;
+                }
                 _ => return,
             }
         }
@@ -444,6 +496,14 @@ impl Kept<'_, '_, '_, '_> {
         let known = function.zip(module).zip(index);
         let known = known.filter(|((f, _), _)| is_function(code.program.kind(*f)));
         let Some(((function, module), index)) = known else {
+            // `Object.assign(note, { at: now() })`, `Object.assign({}, note)`
+            if let Some(more) = index.and_then(|index| self.look.puts_in(call, index)) {
+                self.fields.extend(more);
+                if index == Some(0) {
+                    self.open.push((call, holds));
+                }
+                return;
+            }
             self.is_open |= !self.only_reads(call);
             return;
         };

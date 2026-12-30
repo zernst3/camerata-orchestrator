@@ -513,6 +513,9 @@ impl<'t> Walk<'t> {
             }
             let added = self.ends[from..].to_vec();
             for end in &added {
+                if let Some(handler) = handler {
+                    self.gets(handler, skip, end);
+                }
                 self.types_of(end, about);
                 self.answers(end, handler);
             }
@@ -719,6 +722,7 @@ impl<'t> Walk<'t> {
                     let skip = self.values_before(conn.part);
                     self.carries(self.taken(file, node, skip));
                     if let Some(end) = self.ends.last().filter(|_| self.is_added).cloned() {
+                        self.gets((file, node), skip, &end);
                         self.answers(&end, Some((file, node)));
                     }
                 }

@@ -853,7 +853,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     return self.pattern(at.file, name, &from);
                 }
                 "assignment_expression" if is("left") => {
-                    return self.read(here(node), &from, Need::Asked, None, &around);
+                    return self.read(here(node), &from, Need::Set, None, &around);
                 }
                 // `msg = JSON.parse(msg)`, `let msg; try { msg = JSON.parse(raw); }`
                 "assignment_expression" => {

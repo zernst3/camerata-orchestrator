@@ -6,6 +6,7 @@
 
 pub mod compare;
 pub(super) mod given;
+pub(super) mod got;
 mod kept_rows;
 pub(super) mod kinds;
 mod onward;
@@ -57,6 +58,8 @@ pub enum Shape {
     Is(bool),
     /// `null`, `undefined`, `None`
     Nothing,
+    /// What a function gets with a message, until the senders of that one are known.
+    Got(got::Got),
     Unknown,
 }
 
@@ -68,6 +71,9 @@ pub struct Fields {
     pub open: bool,
     /// Those that something on the way may put in.
     pub may: BTreeSet<String>,
+    /// It has all the fields of these too, until the senders of those are known. A field of its
+    /// own takes the place of theirs.
+    pub(super) from: Vec<got::Got>,
 }
 
 /// A kind of value.
@@ -126,6 +132,8 @@ pub struct Read {
 /// What happens without the field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Need {
+    /// The receiver puts it in itself.
+    Set,
     /// The code asks whether it is there, or has something else for it.
     Asked,
     /// It goes on as nothing.
@@ -152,6 +160,9 @@ impl Shape {
         }
         if let Shape::Rows(row) = self {
             row.may_have_more();
+        }
+        if let Shape::Got(_) = self {
+            *self = Shape::Unknown;
         }
     }
 
@@ -260,7 +271,7 @@ impl Shape {
             Shape::One(what) => Some(*what),
             Shape::Rows(_) => Some(What::List),
             Shape::Is(_) => Some(What::Truth),
-            Shape::Nothing | Shape::Unknown => None,
+            Shape::Nothing | Shape::Got(_) | Shape::Unknown => None,
         }
     }
 
@@ -296,8 +307,10 @@ impl Fields {
         all.extend(other.all.into_keys().map(|name| (name, Shape::Unknown)));
         Fields {
             all,
-            open: self.open || other.open,
+            // `{ ...note }` or `{ id }`
+            open: self.open || other.open || self.from != other.from,
             may: self.may.into_iter().chain(other.may).collect(),
+            from: self.from,
         }
     }
 
@@ -306,10 +319,28 @@ impl Fields {
         match other {
             Shape::Fields(other) => {
                 self.open |= other.open;
+                self.add_from(other.from);
                 self.all.extend(other.all);
             }
             Shape::Nothing => {}
+            Shape::Got(got) => self.add_from(vec![got]),
             Shape::One(_) | Shape::Rows(_) | Shape::Is(_) | Shape::Unknown => self.open = true,
         }
+    }
+
+    /// What was taken out of a message that isn't known yet isn't one of its fields any more.
+    pub(super) fn is_gone(&mut self, key: &str) {
+        if !self.from.is_empty() {
+            self.may.insert(key.to_string());
+        }
+    }
+
+    /// `{ at: 0, ...note }`: `at` may be that of the other one.
+    fn add_from(&mut self, from: Vec<got::Got>) {
+        if !from.is_empty() {
+            let all = self.all.values_mut();
+            all.for_each(|shape| *shape = Shape::Unknown);
+        }
+        self.from.extend(from);
     }
 }

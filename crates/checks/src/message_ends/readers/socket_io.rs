@@ -14,6 +14,7 @@ use crate::client_server::syntax::{At, FileId, Value};
 use crate::message_ends::code::behind::Callers;
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::given;
+use crate::message_ends::fields::got::gets;
 use crate::message_ends::fields::kinds::{kinds_of_value, Others, HOLDERS};
 use crate::message_ends::fields::taken::{changes_first, taken};
 use crate::message_ends::fields::{Body, Given, Shape, What};
@@ -599,6 +600,12 @@ impl<'s> Walk<'_, '_, 's> {
                 end.body = self.given(name, call);
             }
             end.proven &= proven;
+            if side == Side::Receives {
+                let gets = self
+                    .listener(name, function)
+                    .and_then(|f| gets(self.code, f, 0, &end));
+                self.lists.gets.extend(gets);
+            }
             self.by_type(&end, name, function, call);
             match side {
                 _ if name.by.is_some_and(|by| !by.sure) => {}

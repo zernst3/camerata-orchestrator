@@ -191,6 +191,7 @@ pub(in crate::message_ends) fn changed(code: &Code<'_, '_>, used: At, shape: &mu
         match &change.key {
             Some(key) => {
                 fields.all.remove(key);
+                fields.is_gone(key);
             }
             None => fields.all.clear(),
         }
@@ -243,13 +244,15 @@ impl Look<'_, '_, '_> {
                         }
                     }
                     None => {
-                        if by.is_none() {
-                            self.asked.set(self.asked.get().or(Some(of)));
+                        if by.is_some() {
+                            return Shape::Unknown;
                         }
-                        Shape::Unknown
+                        self.asked.set(self.asked.get().or(Some(of)));
+                        self.got(at, (file, &param))
                     }
                 };
             }
+            Value::Param(file, param) => return self.got(at, (file, &param)),
             Value::Global(path) if path == ["undefined"] => return Shape::Nothing,
             _ => return Shape::Unknown,
         };
@@ -323,6 +326,13 @@ impl Look<'_, '_, '_> {
         }
         if let Some(what) = known {
             return Shape::One(what);
+        }
+        let from = self.code.called_from(call);
+        if from.is_some_and(|(package, path)| package.is_empty() && path == ["JSON", "parse"]) {
+            return self.parsed(call, left);
+        }
+        if self.puts_together(call) {
+            return self.together(call, left);
         }
         let Some(function) = program.callee(call) else {
             return Shape::Unknown;
@@ -484,5 +494,47 @@ impl Look<'_, '_, '_> {
                 let name = called.map_or("", |c| module.tree.text(c));
                 name.starts_with("console.") || name == "JSON.stringify"
             })
+    }
+
+    /// `Object.assign({}, note, { at: now() })`
+    fn puts_together(&self, call: At) -> bool {
+        let from = self.code.called_from(call);
+        from.is_some_and(|(package, path)| package.is_empty() && path == ["Object", "assign"])
+    }
+
+    fn together(&self, call: At, left: usize) -> Shape {
+        let look = Look {
+            by: self.by.clone(),
+            call,
+            ..*self
+        };
+        let mut fields = Fields::default();
+        for one in self.code.arguments(call) {
+            match self.code.program.kind(one) {
+                "spread_element" => fields.open = true,
+                _ => fields.spread(look.maybe(one, left)),
+            }
+        }
+        self.kept_object(call, left, &mut fields);
+        Shape::Fields(fields)
+    }
+
+    /// The fields that such a call puts into its value at `index`. `None` when it isn't one, or
+    /// when it doesn't show them.
+    pub(super) fn puts_in(&self, call: At, index: usize) -> Option<Vec<String>> {
+        self.puts_together(call).then_some(())?;
+        let mut found = Vec::new();
+        for more in self.code.arguments(call).into_iter().skip(1) {
+            if index > 0 {
+                break;
+            }
+            match self.shape(more, 2) {
+                Shape::Fields(more) if !more.open && more.from.is_empty() => {
+                    found.extend(more.all.into_keys().chain(more.may));
+                }
+                _ => return None,
+            }
+        }
+        Some(found)
     }
 }

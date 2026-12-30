@@ -350,6 +350,7 @@ impl<'t> Walk<'t> {
             match &key {
                 Some(key) => {
                     fields.all.remove(key);
+                    fields.is_gone(key);
                 }
                 None => fields.all.clear(),
             }

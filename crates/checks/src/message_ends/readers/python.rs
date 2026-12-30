@@ -9,6 +9,7 @@ mod callers;
 mod cases;
 mod changes;
 mod fields;
+mod got;
 mod kinds;
 mod look;
 mod models;
@@ -37,6 +38,7 @@ use crate::extract::ecma_walk::{descendants, line, named_children, text};
 use crate::extract::paths::is_test_path;
 use crate::extract::python;
 use crate::extract::resolver::resolve_python_module;
+use crate::message_ends::fields::got::Gets;
 use crate::message_ends::fields::Body;
 use crate::message_ends::form::{Apart, ByType, End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::near;
@@ -164,6 +166,8 @@ struct Walk<'t> {
     /// Whether the end that was looked at last is one, and no gap.
     is_added: bool,
     gaps: Vec<Gap>,
+    /// The functions that get a message whole.
+    gets: Vec<Gets>,
     /// The ends that are calls of a method of the app, by their place in `ends`.
     own_ways: Vec<usize>,
     /// Connections in one file whose messages stand in another.
@@ -442,6 +446,7 @@ impl<'t> Walk<'t> {
             hidden: Vec::new(),
             ends: Vec::new(),
             gaps: Vec::new(),
+            gets: Vec::new(),
             own_ways: Vec::new(),
             apart: BTreeSet::new(),
             read: vec![Vec::new(); trees.len()],
@@ -461,6 +466,7 @@ impl<'t> Walk<'t> {
         lists.ends.append(ends);
         lists.apart.append(&mut self.apart);
         lists.gaps.append(&mut self.gaps);
+        lists.gets.extend(self.gets);
         lists.by_type.append(&mut self.by_type);
         let read = self.files.iter().zip(self.read);
         read.map(|(file, mut parts)| {

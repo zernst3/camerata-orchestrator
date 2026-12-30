@@ -532,7 +532,7 @@ impl Look<'_, '_, '_> {
         let reads = self.raw.iter().filter(|(read, _)| {
             let is_name = is_on_the_way(&read.path, key);
             let is_one = !read.path.fields.is_empty() && !prepared.contains(&read.path);
-            read.need != Need::Asked && is_one && !is_name
+            read.need > Need::Asked && is_one && !is_name
         });
         let reads = reads.map(|(read, depends_on)| (&read.path, depends_on));
         let went = self.went.iter();

@@ -164,6 +164,9 @@ impl<'t> Walk<'t> {
             };
             Some(only)
         });
+        if given.is_none() {
+            return self.got((at, node)).unwrap_or(Shape::Unknown);
+        }
         given.map_or(Shape::Unknown, |(value, call)| {
             let by = by.filter(|by| *by != call);
             let mut shape = self.shape(value, by, left);

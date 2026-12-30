@@ -600,7 +600,7 @@ fn may_be_two_ends(one: &End, other: &End) -> bool {
 }
 
 /// The ends by road, side and name.
-struct Index<'l> {
+pub(super) struct Index<'l> {
     ends: &'l [End],
     plain: HashMap<(&'static str, Side, &'l str), Vec<usize>>,
     others: HashMap<(&'static str, Side), Vec<usize>>,
@@ -611,7 +611,7 @@ struct Index<'l> {
 }
 
 impl<'l> Index<'l> {
-    fn new(ends: &'l [End]) -> Self {
+    pub(super) fn new(ends: &'l [End]) -> Self {
         let mut index = Index {
             ends,
             plain: HashMap::new(),
@@ -645,7 +645,7 @@ impl<'l> Index<'l> {
     }
 
     /// The ends on the other side of the road that may be the other end, with how sure it is.
-    fn other_ends(&self, end: &End) -> Vec<(usize, Fit)> {
+    pub(super) fn other_ends(&self, end: &End) -> Vec<(usize, Fit)> {
         let road = (end.road.name, end.side.other());
         let near: Vec<usize> = match end.name.plain() {
             Some(name) => {
@@ -748,7 +748,7 @@ impl<'l> Index<'l> {
 }
 
 /// The first gap that may hide the other end, of those a build wrote or of the others.
-fn hides<'g>(gaps: &'g [Gap], end: &End, is_built: bool) -> Option<&'g Gap> {
+pub(super) fn hides<'g>(gaps: &'g [Gap], end: &End, is_built: bool) -> Option<&'g Gap> {
     let mut gaps = gaps.iter().filter(|gap| gap.is_built == is_built);
     gaps.find(|gap| gap.may_hide_other_end_of(end))
 }

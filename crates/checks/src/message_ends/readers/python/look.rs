@@ -288,7 +288,7 @@ impl<'w, 't> Look<'w, 't> {
                             && outer.child_by_field_name("left") == Some(up)
                     });
                     let need = match is_written {
-                        true => Need::Asked,
+                        true => Need::Set,
                         false => self.without_the_key(at, up, function),
                     };
                     self.read((at, up), &from, need, None, &around);

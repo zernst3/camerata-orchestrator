@@ -302,7 +302,7 @@ fn at(given: &Given, taken: &Taken, path: &Path) -> There {
     for field in &path.fields {
         shape = match shape {
             Shape::Fields(_) if field == EACH => return There::NotIn(What::Fields),
-            Shape::Fields(Fields { all, open, may }) => match all.get(field) {
+            Shape::Fields(Fields { all, open, may, .. }) => match all.get(field) {
                 Some(shape) => shape,
                 None if *open || may.contains(field) => return There::Unknown,
                 None => return There::Missing,
@@ -312,7 +312,7 @@ fn at(given: &Given, taken: &Taken, path: &Path) -> There {
             Shape::Rows(_) => return There::NotIn(What::List),
             Shape::One(what) => return There::NotIn(*what),
             Shape::Is(_) => return There::NotIn(What::Truth),
-            Shape::Nothing | Shape::Unknown => return There::Unknown,
+            Shape::Nothing | Shape::Got(_) | Shape::Unknown => return There::Unknown,
         };
     }
     match shape {
@@ -337,7 +337,7 @@ fn is_never_read(given: &Given, taken: &Taken, read: &Read) -> bool {
             Shape::Is(is) => is != is_true,
             Shape::Nothing => *is_true,
             Shape::Fields(_) | Shape::Rows(_) | Shape::One(What::List | What::Function) => !is_true,
-            Shape::One(_) | Shape::Unknown => false,
+            Shape::One(_) | Shape::Got(_) | Shape::Unknown => false,
         }
     })
 }
@@ -367,12 +367,15 @@ impl Of<'_> {
 
     /// Whether something was said of the path, so that nothing more is of its fields.
     fn look(&self, path: &Path, reads: &[&Read], found: &mut Found) -> bool {
-        let is_asked = reads.iter().any(|read| read.need == Need::Asked);
+        let is_asked = reads.iter().any(|read| read.need <= Need::Asked);
         // The place that needs it most.
         let most = reads.iter().max_by_key(|read| (read.need, read.when));
         let Some(most) = most else {
             return false;
         };
+        if most.need == Need::Set {
+            return true;
+        }
         // A row is there when its list is. Only what it is can be wrong.
         if path.is_a_row() {
             let wrong = self.other_kind(path, reads);
@@ -505,7 +508,7 @@ impl Of<'_> {
         // `if (typeof id === "number")`: it sorts them out itself.
         let mut reads = self.taken.reads.iter();
         let sorts_out = reads.any(|read| {
-            read.need == Need::Asked && read.path.fields.is_empty() && read.path.value < last
+            read.need <= Need::Asked && read.path.fields.is_empty() && read.path.value < last
         });
         !sorts_out && !self.given.is_empty() && self.given.iter().all(is_it)
     }
@@ -514,7 +517,7 @@ impl Of<'_> {
     fn other_kind(&self, path: &Path, reads: &[&Read]) -> Option<(Wrong, Vec<usize>)> {
         let needs = reads
             .iter()
-            .filter(|read| read.when == When::Always && read.need != Need::Asked);
+            .filter(|read| read.when == When::Always && read.need > Need::Asked);
         let mut needs: BTreeSet<What> = needs.filter_map(|read| read.what).collect();
         if needs.contains(&What::Text) || needs.contains(&What::List) {
             needs.remove(&What::TextOrList);
@@ -581,7 +584,7 @@ impl Of<'_> {
         let is_asked = |field: &&String| {
             let of = path.with(field);
             all.iter()
-                .any(|read| read.path == of && read.need == Need::Asked)
+                .any(|read| read.path == of && read.need <= Need::Asked)
         };
         is_used_whole
             && !fields.is_empty()

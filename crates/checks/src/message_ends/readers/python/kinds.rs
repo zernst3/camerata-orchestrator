@@ -558,7 +558,7 @@ impl<'t> Walk<'t> {
         let reads = reads.filter(|(read, _)| {
             let is_name = is_on_the_way(&read.path, key);
             let is_one = !read.path.fields.is_empty() && !prepared.contains(&read.path);
-            read.need != Need::Asked && is_one && !is_name
+            read.need > Need::Asked && is_one && !is_name
         });
         let reads = reads.map(|(_, depends_on)| (false, true, depends_on));
         if told.went.iter().any(|w| self.takes_the_rest(told, w, key)) {

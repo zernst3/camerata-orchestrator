@@ -23,6 +23,7 @@ use super::form::{Gap, Lists, Road};
 use super::mentions::{self, own_functions};
 use super::pattern::Pattern;
 use super::reach::{Elsewhere, Unread};
+use super::sent_on;
 use crate::client_server::syntax::{is_ecma, At, Program};
 use crate::client_server::Place;
 use crate::extract::paths::is_test_path;
@@ -165,6 +166,7 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
     for library in &LIBRARIES {
         (library.settle)(&mut lists);
     }
+    sent_on::add(&mut lists);
     lists
 }
 

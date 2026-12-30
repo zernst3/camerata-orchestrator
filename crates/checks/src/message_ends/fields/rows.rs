@@ -48,7 +48,7 @@ impl Shape {
     }
 
     /// The field `field` of an object, or a row of a list.
-    pub(super) fn inside(&self, field: &str) -> Option<&Shape> {
+    pub(in crate::message_ends) fn inside(&self, field: &str) -> Option<&Shape> {
         match self {
             Shape::Fields(fields) => fields.all.get(field),
             Shape::Rows(row) if field == EACH => Some(row),
@@ -63,8 +63,9 @@ impl Shape {
             (one, other) => return one.or(other),
         };
         let mut all = Fields {
-            open: one.open || other.open,
+            open: one.open || other.open || one.from != other.from,
             may: std::mem::take(&mut one.may),
+            from: std::mem::take(&mut one.from),
             ..Fields::default()
         };
         all.may.append(&mut other.may);
@@ -288,7 +289,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     path: from.path.with(key),
                     ..from.clone()
                 };
-                self.read(more, &inner, Need::Asked, None, &[]);
+                self.read(more, &inner, Need::Set, None, &[]);
             }
             if keys.is_none() {
                 self.filled.push(from.path.clone());
