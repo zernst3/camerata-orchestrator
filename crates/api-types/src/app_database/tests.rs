@@ -98,6 +98,7 @@ fn a_repository_comes_back_as_it_was_saved() {
             sql: None,
             conflict: Vec::new(),
             sometimes: Vec::new(),
+            instead_of: Vec::new(),
             asks: Asks::Table {
                 table: Shown::Shown(Name::public("orders")),
                 reads: nothing(),
@@ -122,6 +123,7 @@ fn a_repository_comes_back_as_it_was_saved() {
             sql: None,
             conflict: Vec::new(),
             sometimes: Vec::new(),
+            instead_of: Vec::new(),
             asks: Asks::Function {
                 function: Shown::NotShown {
                     not_shown: "built".to_string(),

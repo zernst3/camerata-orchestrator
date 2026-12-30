@@ -72,6 +72,9 @@ pub(in crate::app_database) mod reasons {
         "the type of the new row does not name it, and the row may hold more than its type says";
     pub(super) const SOMETIMES: &str =
         "only some forms of the row have it, and the code does not show which form goes here";
+    pub(super) const OF_ANOTHER: &str =
+        "the code may ask several tables here, one of the others has the column, and nothing \
+         shows which one it is";
     pub(super) const MAY_BE_ANOTHER: &str =
         "no table of the query has it, and it may be a name that the query itself gives";
     pub(super) const NO_KEY: &str =
@@ -224,6 +227,8 @@ struct Pass<'a> {
     rests_on_measure: bool,
     /// The names that only some forms of the row of the query have.
     sometimes: &'a [String],
+    /// The other tables that the query may ask instead.
+    instead_of: &'a [Name],
     /// Whether a model asks, and not a query.
     by_model: bool,
     used: BTreeSet<Name>,
@@ -252,6 +257,7 @@ impl<'a> Pass<'a> {
             is_said: false,
             rests_on_measure: false,
             sometimes: &[],
+            instead_of: &[],
             by_model: false,
             used: BTreeSet::new(),
             made_by_none: BTreeSet::new(),
@@ -351,6 +357,7 @@ impl<'a> Pass<'a> {
         self.does = &query.does;
         self.sql = query.sql;
         self.sometimes = &query.sometimes;
+        self.instead_of = &query.instead_of;
         let database = (self.look).database_of(self.repo, query.database.as_deref());
         self.database = database;
         for why in &query.open {
@@ -541,10 +548,25 @@ impl<'a> Pass<'a> {
             {
                 self.leave_open(Some(format!("{table}.{name}")), reasons::SOMETIMES);
             }
+            Found::Gone(_) if self.is_of_another(database, name) => {
+                self.leave_open(Some(format!("{table}.{name}")), reasons::OF_ANOTHER);
+            }
             Found::Gone(gone) => {
                 self.missing(What::Column, table, (Some(name), Some(used)), gone);
             }
         }
+    }
+
+    /// Whether another table that the same place may ask has the column.
+    fn is_of_another(&self, database: Database<'_>, name: &str) -> bool {
+        self.instead_of.iter().any(|table| {
+            let seen = self.look.table(database, table);
+            matches!(seen, Seen::Found { .. })
+                && !matches!(
+                    self.look.column(database, &seen, table, name),
+                    Found::Gone(_)
+                )
+        })
     }
 
     /// A new row that leaves out a column it needs is refused.

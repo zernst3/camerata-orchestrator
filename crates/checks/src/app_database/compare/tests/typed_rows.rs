@@ -194,3 +194,32 @@ fn a_name_of_one_form_of_a_row_is_no_certain_fault() {
     let every = both.replace("note: string", "created_by: string");
     assert_eq!(asked(&every).differences.len(), 1);
 }
+
+#[test]
+fn a_column_of_another_table_that_may_be_asked_is_no_certain_fault() {
+    let tables = "create table bills (id uuid primary key, paid boolean);
+                  create table visits (id uuid primary key, day date);";
+    let said = |code: &str| {
+        let found = compared_with(&[tables], code, &[]);
+        let open = found.not_compared.iter().map(|n| n.reason.clone());
+        (found.differences.len(), open.collect::<Vec<_>>())
+    };
+    for code in [
+        "const TABLE_OF = { bill: 'bills', visit: 'visits' };
+         const one = (kind: keyof typeof TABLE_OF) => {
+           if (kind === 'bill') return supabase.from(TABLE_OF[kind]).select('id, paid'); };",
+        "const one = (table: 'bills' | 'visits') => supabase.from(table).select('id, paid');",
+    ] {
+        let (faults, open) = said(code);
+        assert_eq!((faults, open.len()), (0, 1), "{code} {open:?}");
+        assert!(
+            open[0].contains("one of the others has the column"),
+            "{open:?}"
+        );
+        // None of the tables has it.
+        assert_eq!(said(&code.replace("paid')", "payed')")).0, 2, "{code}");
+    }
+    let each =
+        "for (const table of ['bills', 'visits']) await supabase.from(table).select('paid');";
+    assert_eq!(said(each).0, 1);
+}

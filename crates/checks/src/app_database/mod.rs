@@ -14,6 +14,7 @@
 //! A wrong problem costs more than a missed one. A reader never leaves out in silence what it can't
 //! read, and a name that something unread may make is never called missing.
 
+mod aliases;
 mod behind;
 pub mod compare;
 mod coverage;

@@ -4,6 +4,7 @@
 
 use camerata_api_types::app_database::DEFAULT_SCHEMA;
 
+use super::by_framework;
 use super::clients::{Asked, Clients};
 use super::context;
 use crate::client_server::syntax::module::{is_class, is_function, Binding, Module, Origin, Param};
@@ -85,7 +86,7 @@ fn is_maker_of(outside: &Outside<'_>) -> bool {
 
 /// The client that the expression at `at` is, if it is one.
 pub(super) fn client(clients: &Clients<'_, '_>, at: At) -> Option<Client> {
-    trace(clients, at, MAX_STEPS)
+    trace(clients, at, MAX_STEPS).or_else(|| by_framework::handed(clients, at, MAX_STEPS))
 }
 
 pub(super) fn trace(program: &Clients<'_, '_>, at: At, left: usize) -> Option<Client> {

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use camerata_api_types::app_database::RepoDatabase;
 
 use super::other_places::asks_in_text;
+use crate::app_database::aliases;
 use crate::app_database::tag_types::without_tag_types;
 use crate::app_database::WORKSPACE;
 use crate::client_server::syntax::module::Module;
@@ -62,17 +63,22 @@ impl<'f> Prepared<'f> {
             .zip(whole)
             .filter_map(|((path, _), text)| Some((path.as_str(), text?)))
             .collect();
-        if more.is_empty() && whole.is_empty() {
+        let settings = aliases::added(files);
+        if more.is_empty() && whole.is_empty() && settings.is_empty() {
             return found;
         }
         // Of the other files the parser takes the names and what the settings say.
         let is_read =
             |path: &str| is_ecma(path) || path.ends_with(".json") || path.ends_with(WORKSPACE);
-        let read = files.iter().filter(|(path, _)| is_read(path));
+        let is_new = |path: &str| settings.iter().any(|(own, _)| own == path);
+        let read = files
+            .iter()
+            .filter(|(path, _)| is_read(path) && !is_new(path));
         more.extend(read.map(|(path, text)| {
             let text = whole.get(path.as_str()).unwrap_or(text);
             (path.clone(), text.clone())
         }));
+        more.extend(settings);
         found.files = Cow::Owned(more);
         found
     }

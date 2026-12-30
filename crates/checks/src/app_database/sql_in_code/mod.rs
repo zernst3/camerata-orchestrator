@@ -26,6 +26,7 @@ use self::own_tables::{columns_made, looked_for, Own};
 use self::runners::Runners;
 use self::statement::How;
 use self::texts::Texts;
+use super::aliases;
 use super::compare::reasons::PUT_TOGETHER;
 use super::models::drizzle::{makes_tables, tables_made};
 use super::sql_files::is_of_another_store;
@@ -122,12 +123,16 @@ impl Reader for SqlInCode {
         let read = files
             .iter()
             .filter(|(p, _)| is_wanted(p) || p.ends_with(".json") || p.ends_with(WORKSPACE));
-        let read: Vec<(String, String)> = read
+        let mut settings = aliases::added(files);
+        let is_new = |path: &str| settings.iter().any(|(own, _)| own == path);
+        let mut read: Vec<(String, String)> = read
+            .filter(|(path, _)| !is_new(path))
             .map(|(path, text)| {
                 let plain = without_tag_types(text).unwrap_or_else(|| text.clone());
                 (path.clone(), plain)
             })
             .collect();
+        read.append(&mut settings);
         let (program, _) = Program::read(&read, is_wanted);
         let mut own = Own::default();
         for (_, text) in files.iter().filter(|(p, _)| is_ecma(p) && !skipped(p)) {
@@ -451,6 +456,7 @@ impl<'s> Pass<'_, 's> {
                     .collect(),
                 conflict: asked.conflict.into_iter().collect(),
                 sometimes: Vec::new(),
+                instead_of: Vec::new(),
                 sql: Some(goes),
             });
         }

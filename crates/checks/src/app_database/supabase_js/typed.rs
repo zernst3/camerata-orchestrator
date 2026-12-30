@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use super::clients::Clients;
+use super::listed;
 use super::schema;
 use crate::client_server::syntax::module::{Binding, Origin, Param};
 use crate::client_server::syntax::tree::NodeId;
@@ -319,6 +320,9 @@ fn named<'s>(program: &Clients<'_, 's>, at: At, given: &Given<'s>, left: usize) 
 
 /// The texts of a type like `"a" | "b"`.
 fn texts(program: &Clients<'_, '_>, at: At) -> Option<BTreeSet<String>> {
+    if let Some(texts) = listed::of_type(program, at) {
+        return Some(texts);
+    }
     let tree = &program.module(at.file)?.tree;
     if !tree.is(at.node, "union_type") {
         return literal(program, at, &Vec::new()).map(|text| BTreeSet::from([text]));

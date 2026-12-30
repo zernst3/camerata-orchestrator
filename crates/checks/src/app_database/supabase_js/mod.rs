@@ -5,6 +5,7 @@
 //! looks like it and is not traced to it is said ([`NotRead`]).
 
 mod address;
+mod by_framework;
 mod callers;
 mod chain;
 mod checked;
@@ -13,6 +14,7 @@ mod clients;
 mod column;
 mod context;
 mod filter;
+mod listed;
 mod listeners;
 mod made;
 mod origin;
@@ -83,7 +85,9 @@ impl Reader for SupabaseJs {
     fn read(&self, files: &[(String, String)]) -> RepoDatabase {
         let mut found = RepoDatabase::default();
         let prepared = Prepared::new(files);
-        let (program, unread) = Program::read(&prepared.files, |path| !skipped(path));
+        let types = by_framework::types(files);
+        let is_wanted = |path: &str| !skipped(path) || types.contains(path);
+        let (program, unread) = Program::read(&prepared.files, is_wanted);
         let signs = Signs::read(&program, files);
         if signs.any {
             // A file that asks for nothing has nothing to lose. What a query elsewhere takes from
@@ -276,6 +280,7 @@ impl<'s> Asking<'_, 's> {
                 sql: None,
                 conflict: Vec::new(),
                 sometimes: Vec::new(),
+                instead_of: Vec::new(),
                 database: None,
                 place,
                 does: chain.does(method),
@@ -297,7 +302,18 @@ impl<'s> Asking<'_, 's> {
         };
         let names = self.names(*first, client.schema.as_deref());
         let is_one = names.len() == 1;
+        let is_chosen = !is_one && column::is_chosen(self.traced, self.here(*first));
+        let shown = |name: &Shown<Name>| match name {
+            Shown::Shown(name) => Some(name.clone()),
+            Shown::NotShown { .. } => None,
+        };
+        let all: Vec<Name> = names
+            .iter()
+            .filter(|_| is_chosen)
+            .filter_map(shown)
+            .collect();
         for name in names {
+            let own = shown(&name);
             let read = if method == "from" {
                 self.table(name, is_one, &chain)
             } else {
@@ -309,6 +325,11 @@ impl<'s> Asking<'_, 's> {
                 sql: None,
                 conflict: read.conflict,
                 sometimes: read.sometimes,
+                instead_of: all
+                    .iter()
+                    .filter(|n| Some(*n) != own.as_ref())
+                    .cloned()
+                    .collect(),
                 database: database.clone(),
                 place: place.clone(),
                 does: chain.does(method),
@@ -414,10 +435,15 @@ impl<'s> Asking<'_, 's> {
         let not_shown = |why: &str| Shown::NotShown {
             not_shown: why.to_string(),
         };
-        let texts = Texts::new(self.program).read(self.here(at));
+        let read = Texts::new(self.program).read(self.here(at));
+        let mut texts: Vec<Option<String>> = read.iter().map(|text| plain(text)).collect();
+        // `clear("orders")`, `(table: "orders" | "lines") => ...`, `for (const table of TABLES)`
+        if texts.len() == 1 && texts[0].is_none() {
+            texts = column::texts(self.traced, self.here(at), true);
+        }
         texts
-            .iter()
-            .map(|text| match (plain(text), schema) {
+            .into_iter()
+            .map(|text| match (text, schema) {
                 (Some(name), Some(schema)) if !name.is_empty() => {
                     Shown::Shown(Name::new(schema, name))
                 }
