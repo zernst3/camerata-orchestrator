@@ -284,6 +284,12 @@ impl<'p, 's> Code<'p, 's> {
         (!sure.is_empty()).then_some((sure, is_all))
     }
 
+    /// Whether nothing runs a function that the code shows, and nothing gets it that may.
+    pub(in crate::message_ends) fn is_never_called(&self, function: At) -> bool {
+        let callers = self.callers(function);
+        !callers.is_handed_on && callers.calls.is_empty()
+    }
+
     /// Whether `call` is one of the calls of a function.
     pub(in crate::message_ends) fn is_called_by(&self, function: At, call: At) -> bool {
         let callers = self.callers(function);
@@ -330,6 +336,7 @@ impl<'p, 's> Code<'p, 's> {
                 _ => {}
             }
         }
+        let is_handed_on = !complete || lost > 0;
         // `<Live.Provider value={{ send }}>`
         if lost > 0 {
             let through = self.through_contexts(function);
@@ -339,6 +346,7 @@ impl<'p, 's> Code<'p, 's> {
         calls.sort_by_key(|(call, is_sure)| (*call, !is_sure));
         calls.dedup_by_key(|(call, _)| *call);
         let found = Rc::new(Callers {
+            is_handed_on,
             // Nobody calls it: the framework does, or code that isn't here.
             complete: complete
                 && !calls.is_empty()

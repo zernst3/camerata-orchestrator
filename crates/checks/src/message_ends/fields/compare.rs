@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::rows::EACH;
 use super::{Body, Fields, Given, Need, Path, Read, Shape, Taken, What, When};
 use crate::client_server::Place;
 use crate::message_ends::near;
@@ -300,11 +301,15 @@ fn at(given: &Given, taken: &Taken, path: &Path) -> There {
     };
     for field in &path.fields {
         shape = match shape {
+            Shape::Fields(_) if field == EACH => return There::NotIn(What::Fields),
             Shape::Fields(Fields { all, open, may }) => match all.get(field) {
                 Some(shape) => shape,
                 None if *open || may.contains(field) => return There::Unknown,
                 None => return There::Missing,
             },
+            Shape::Rows(row) if field == EACH => row,
+            Shape::One(What::List) if field == EACH => return There::Unknown,
+            Shape::Rows(_) => return There::NotIn(What::List),
             Shape::One(what) => return There::NotIn(*what),
             Shape::Is(_) => return There::NotIn(What::Truth),
             Shape::Nothing | Shape::Unknown => return There::Unknown,
@@ -331,7 +336,7 @@ fn is_never_read(given: &Given, taken: &Taken, read: &Read) -> bool {
         match shape {
             Shape::Is(is) => is != is_true,
             Shape::Nothing => *is_true,
-            Shape::Fields(_) | Shape::One(What::List | What::Function) => !is_true,
+            Shape::Fields(_) | Shape::Rows(_) | Shape::One(What::List | What::Function) => !is_true,
             Shape::One(_) | Shape::Unknown => false,
         }
     })
@@ -340,10 +345,7 @@ fn is_never_read(given: &Given, taken: &Taken, read: &Read) -> bool {
 pub(in crate::message_ends) fn value_at<'g>(given: &'g Given, path: &Path) -> Option<&'g Shape> {
     let mut shape = given.values.get(path.value)?;
     for field in &path.fields {
-        let Shape::Fields(fields) = shape else {
-            return None;
-        };
-        shape = fields.all.get(field)?;
+        shape = shape.inside(field)?;
     }
     Some(shape)
 }
@@ -371,6 +373,21 @@ impl Of<'_> {
         let Some(most) = most else {
             return false;
         };
+        // A row is there when its list is. Only what it is can be wrong.
+        if path.is_a_row() {
+            let wrong = self.other_kind(path, reads);
+            return wrong.is_some_and(|(wrong, senders)| {
+                found.parts.push(Part {
+                    wrong,
+                    path: path.clone(),
+                    name: self.taken.names.get(path.value).cloned(),
+                    read: most.place.clone(),
+                    instead: None,
+                    senders,
+                });
+                true
+            });
+        }
         let missing = self.those(|there| there == There::Missing);
         // A sender that leaves it out and gives something like it that nobody reads.
         let misnamed = missing.iter().copied();
@@ -537,7 +554,9 @@ impl Of<'_> {
         let mut is_any = false;
         let has_one = fields.any(|field| {
             is_any = true;
-            OF_LISTS.contains(&field.as_str()) || field.starts_with(|c: char| c.is_ascii_digit())
+            field == EACH
+                || OF_LISTS.contains(&field.as_str())
+                || field.starts_with(|c: char| c.is_ascii_digit())
         });
         has_one || !is_any
     }
@@ -587,10 +606,7 @@ impl Of<'_> {
         let named = named.and_then(|n| given.named.get(n));
         let mut shape = given.values.get(path.value).or(named)?;
         for field in &outer.fields {
-            let Shape::Fields(fields) = shape else {
-                return None;
-            };
-            shape = fields.all.get(field)?;
+            shape = shape.inside(field)?;
         }
         let Shape::Fields(fields) = shape else {
             return None;

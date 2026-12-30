@@ -4,6 +4,7 @@
 use super::callers::In;
 use super::unions::Taker;
 use super::*;
+use crate::message_ends::fields::rows::EACH;
 use crate::message_ends::fields::{Need, Path, Read as Reads, Taken, What, When};
 
 /// Functions of the repository that a message goes on to, one after the other.
@@ -239,6 +240,22 @@ impl<'w, 't> Look<'w, 't> {
         }
     }
 
+    /// From here on the name holds a part of the message.
+    pub(super) fn is_held(&mut self, (at, scope, name): (usize, Node<'t>, &'t str), from: &From) {
+        let known = self.names.entry((at, scope.start_byte(), name));
+        known.or_insert_with(|| from.path.clone());
+    }
+
+    /// Whether a list that is gone through is a part of the message.
+    fn is_a_part(&self, at: usize, list: Option<Node<'t>>) -> bool {
+        list.is_some_and(|list| {
+            self.is_of_message(Condition {
+                on: Some((at, list)),
+                way: Way::NotKnown,
+            })
+        })
+    }
+
     pub(super) fn place(&mut self, (at, node): In<'t>, function: Node<'t>, from: &From<'t>) {
         let file = &self.walk.files[at];
         let around = self.conditions(at, node, function);
@@ -257,6 +274,11 @@ impl<'w, 't> Look<'w, 't> {
                     let key = up.child_by_field_name("subscript");
                     let key = key.and_then(|key| file.plain_text(key));
                     self.read((at, up), &from, Need::Needed, what(key.is_some()), &around);
+                    if key.is_none() && self.is_a_row_of(at, up) && !from.is_object {
+                        from.path = from.path.with(EACH);
+                        node = up;
+                        continue;
+                    }
                     let Some(key) = key else {
                         return self.goes_on(&from);
                     };
@@ -363,6 +385,18 @@ impl<'w, 't> Look<'w, 't> {
                     node = file.up(up).unwrap_or(up);
                     continue;
                 }
+                "argument_list" if self.same_rows(at, node).is_some() => {
+                    node = self.same_rows(at, node).unwrap_or(up);
+                    continue;
+                }
+                "argument_list" if self.gone_through(at, node).is_some() => {
+                    if let Some((row, whole)) = self.gone_through(at, node) {
+                        if !self.each_row((at, row), whole, function, &from) {
+                            self.goes_on(&from);
+                        }
+                    }
+                    return;
+                }
                 "argument_list" => return self.argument(at, node, up, &from, &around),
                 // `Paid(**data)`
                 "dictionary_splat" => {
@@ -387,8 +421,15 @@ impl<'w, 't> Look<'w, 't> {
                     return;
                 }
                 "for_statement" if is("left") => return,
-                "for_statement" if is("right") => {
-                    self.read((at, node), &from, Need::Needed, None, &around);
+                "for_statement" | "for_in_clause" if is("right") => {
+                    if up.kind() == "for_statement" {
+                        self.read((at, node), &from, Need::Needed, None, &around);
+                    }
+                    if let Some((row, whole)) = self.gone_through(at, node) {
+                        if self.each_row((at, row), whole, function, &from) {
+                            return;
+                        }
+                    }
                     return self.goes_on(&from);
                 }
                 // `match data["type"]:`
@@ -557,7 +598,14 @@ impl<'w, 't> Look<'w, 't> {
                     let way = if is_and { Way::True } else { Way::False };
                     found.push(on(of("left"), way));
                 }
+                // `for order in data["orders"]`: each row of the message gets there.
+                "for_statement" if !is("right") && self.is_a_part(at, of("right")) => {}
                 "for_statement" if !is("right") => found.push(not_known),
+                "list_comprehension" | "generator_expression"
+                    if node.kind() != "for_in_clause" && node.kind() != "if_clause" =>
+                {
+                    found.extend(rows::asked_in_a_comprehension(at, up));
+                }
                 "except_clause" => found.push(not_known),
                 "case_clause" if is("consequence") => {
                     let whole = file.above(up, &["match_statement"]);

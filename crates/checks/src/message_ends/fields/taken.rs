@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::onward::Asked;
+use super::rows::{After, EACH};
 use super::{Need, Path, Read, Taken, What, When};
 use crate::client_server::syntax::module::{is_function, Binding, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
@@ -145,6 +146,8 @@ pub(super) struct From {
     pub(super) is_result: bool,
     /// A schema may have put something else in it: what is read of it says nothing of the sender.
     pub(super) is_filled: bool,
+    /// How many calls led to the function that a list runs for each of its rows.
+    pub(super) rows_at: Option<usize>,
 }
 
 /// The part of the message that a name got, and the calls on the way to it.
@@ -217,6 +220,8 @@ pub(super) struct Look<'c, 'p, 's> {
     pub(super) beside: HashSet<String>,
     /// The calls that hand the message on, and which value of them it is.
     pub(super) handed: Vec<(At, usize)>,
+    /// The parts that something else is put into: `Object.assign(order, more)`.
+    pub(super) filled: Vec<Path>,
     /// Whose functions count, when a caller gives one.
     pub(super) callers: Callers,
     wire: Option<Wire>,
@@ -236,6 +241,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             asked: HashMap::new(),
             fixed: Vec::new(),
             handed: Vec::new(),
+            filled: Vec::new(),
             beside: HashSet::new(),
             callers: Callers::default(),
             wire: None,
@@ -263,6 +269,10 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             };
             let tests = depends_on.iter().flat_map(|c| self.tests_of(c));
             read.under = tests.collect();
+            // A field that may come from there is no more than asked for.
+            if self.filled.iter().any(|of| read.path.is_in(of)) {
+                read.need = Need::Asked;
+            }
             if !self.found.reads.contains(&read) {
                 self.found.reads.push(read);
             }
@@ -344,7 +354,14 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         })
     }
 
-    fn read(&mut self, at: At, from: &From, need: Need, what: Option<What>, around: &[Condition]) {
+    pub(super) fn read(
+        &mut self,
+        at: At,
+        from: &From,
+        need: Need,
+        what: Option<What>,
+        around: &[Condition],
+    ) {
         if from.is_result {
             return;
         }
@@ -409,6 +426,12 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     self.typed(file, inner, from, left + 1);
                 }
             }
+            // `Order[]`
+            "array_type" => {
+                if let Some(row) = tree.children(node).next() {
+                    self.typed(file, row, &from.a_row(), left + 1);
+                }
+            }
             // `Order | null`
             "union_type" => {
                 let text = tree.text(node);
@@ -419,11 +442,14 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     self.typed(file, part, from, left);
                 }
             }
-            // `Job<Mail>` holds the mail in its `data`.
+            // `Job<Mail>` holds the mail in its `data`, `Array<Order>` an order in each row.
             "generic_type" => {
                 let name = tree.child(node, "name").map_or("", |n| tree.text(n));
                 let given = tree.child(node, "type_arguments");
                 let first = given.and_then(|given| tree.children(given).next());
+                if let Some(first) = first.filter(|_| matches!(name, "Array" | "ReadonlyArray")) {
+                    self.typed(file, first, &from.a_row(), left + 1);
+                }
                 if let Some(first) = first.filter(|_| name == "Job") {
                     let inner = From {
                         path: from.path.with("data"),
@@ -718,6 +744,12 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                         let index = tree.child(up, "index")?;
                         tree.is(index, "string").then_some(index)
                     });
+                    if key.is_none() && self.is_a_row_of(here(up)) {
+                        self.read(here(up), &from, need, None, &around);
+                        from = from.a_row();
+                        node = up;
+                        continue;
+                    }
                     let Some(key) = key.map(|key| plain_key(tree.text(key))) else {
                         self.read(here(up), &from, need, None, &around);
                         return self.goes_on(&from);
@@ -744,7 +776,16 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                         if key == "hasOwnProperty" {
                             self.goes_on(&from);
                         }
-                        return;
+                        if !is_called || method_of(key) == Some(Some(What::Text)) {
+                            return;
+                        }
+                        match self.rows_taken(here(outer), key, &from) {
+                            After::SameRows => {}
+                            After::Row => from.path = from.path.with(EACH),
+                            After::Nothing => return,
+                        }
+                        node = outer;
+                        continue;
                     }
                     self.read(here(up), &from, need, Some(What::Fields), &around);
                     from.path = from.path.with(key);
@@ -832,7 +873,13 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                         return self.goes_on(&from);
                     }
                     let what = Some(What::List);
-                    return self.read(here(node), &from, Need::Needed, what, &around);
+                    self.read(here(node), &from, Need::Needed, what, &around);
+                    if let Some(row) = tree.child(up, "left") {
+                        let mut of_it = from.a_row();
+                        of_it.rows_at = from.rows_at;
+                        self.pattern(at.file, row, &of_it);
+                    }
+                    return;
                 }
                 "spread_element" => {
                     let outer = tree.kind(tree.parent(up));
@@ -857,18 +904,23 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     return self.read(here(node), &from, Need::Used, None, &around);
                 }
                 // What a function gives back goes to where it is called.
-                "return_statement" if self.wire.is_some() && !from.by.is_empty() => {
+                "return_statement"
+                    if self.wire.is_some() && !from.by.is_empty() && !from.is_in_rows() =>
+                {
                     return self.given_back(&from);
                 }
                 kind if is_function(kind)
                     && is("body")
+                    && !from.is_in_rows()
                     && self.wire.is_some()
                     && !from.by.is_empty() =>
                 {
                     return self.given_back(&from);
                 }
                 "return_statement" | "object" | "pair" | "array" | "arrow_function"
-                    if from.by.is_empty() && self.given_to_callers(here(node), &from) =>
+                    if from.by.is_empty()
+                        && !from.is_in_rows()
+                        && self.given_to_callers(here(node), &from) =>
                 {
                     return;
                 }
@@ -909,6 +961,9 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             "String" | "Boolean" => return self.read(at, from, Need::Asked, None, around),
             _ => {}
         }
+        if self.fills_up(call, at, from) {
+            return;
+        }
         let index = tree.children(arguments.node).position(|a| a == at.node);
         let before = tree.children(arguments.node).take(index.unwrap_or(0));
         let is_shifted = before.into_iter().any(|a| tree.is(a, "spread_element"));
@@ -942,6 +997,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     by: from.by.iter().copied().chain([call]).collect(),
                     is_result: from.is_result,
                     is_filled: from.is_filled,
+                    rows_at: from.rows_at,
                 };
                 self.parameter(function, parameter, &inner);
             }
@@ -991,6 +1047,11 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             self.parameter(function, *first, &event);
         }
         true
+    }
+
+    fn is_a_part(&self, at: At) -> bool {
+        let bare = self.module(at.file).map(|module| module.bare(at.node));
+        bare.is_some_and(|node| self.parts.contains_key(&At { node, ..at }))
     }
 
     fn is_text(&self, path: &Path) -> bool {
@@ -1207,6 +1268,9 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                         way: Way::Case(here(up)),
                     });
                 }
+                // `for (const row of rows)`: each row of the message gets there.
+                "for_in_statement"
+                    if of("right").is_some_and(|list| self.is_a_part(here(list))) => {}
                 "catch_clause" | "for_statement" | "for_in_statement"
                     if of("right") != Some(node) =>
                 {

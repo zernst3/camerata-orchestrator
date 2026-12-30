@@ -1,13 +1,35 @@
 //! What is wrong with a part of a message, in words.
 
 use super::compare::Wrong;
+use super::rows::EACH;
 use super::{Path, What};
 
 /// `order.id`, or the place of a whole value: `value 2`.
 pub(in crate::message_ends) fn path(path: &Path) -> String {
     match path.fields.as_slice() {
         [] => format!("value {}", path.value + 1),
-        fields => format!("`{}`", fields.join(".")),
+        fields => {
+            // `text` in each of `all`
+            let mut lists = fields.split(|field| field == EACH).rev().peekable();
+            let last = lists.next().unwrap_or_default();
+            let mut words = match last {
+                [] => String::new(),
+                last => format!("`{}`", last.join(".")),
+            };
+            while let Some(list) = lists.next() {
+                words += if words.is_empty() {
+                    "each of "
+                } else {
+                    " in each of "
+                };
+                match (list, lists.peek()) {
+                    ([], None) => words += &format!("value {}", path.value + 1),
+                    ([], Some(_)) => words += "its lists",
+                    (list, _) => words += &format!("`{}`", list.join(".")),
+                }
+            }
+            words
+        }
     }
 }
 

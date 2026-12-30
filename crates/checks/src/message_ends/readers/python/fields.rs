@@ -28,7 +28,8 @@ impl<'t> Walk<'t> {
             "false" => Shape::Is(false),
             "not_operator" | "comparison_operator" => Shape::One(What::Truth),
             "none" => Shape::Nothing,
-            "list" | "tuple" | "set" | "list_comprehension" => Shape::One(What::List),
+            "set" => Shape::One(What::List),
+            "list" | "tuple" | "list_comprehension" => self.list((at, node), by, left),
             "dictionary" => Shape::Fields(self.dictionary(at, node, by, left)),
             // `{...} | {...}`: what stands on the right counts.
             "binary_operator" if field("operator").is_some_and(|o| file.text(o) == "|") => {
@@ -72,7 +73,7 @@ impl<'t> Walk<'t> {
                     "str" => Shape::One(What::Text),
                     "int" | "float" | "len" => Shape::One(What::Number),
                     "bool" => Shape::One(What::Truth),
-                    "list" | "sorted" => Shape::One(What::List),
+                    "list" | "sorted" => self.list((at, node), by, left),
                     _ => self.shape_of_object((at, node), by, left),
                 }
             }
@@ -141,6 +142,9 @@ impl<'t> Walk<'t> {
         let scope = file.scopes.around(node, name);
         let start = scope.map(|scope| scope.start_byte());
         if let Some(value) = file.scopes.value_in(start, name) {
+            if self.is_a_list((at, value)) {
+                return self.list_by_name((at, node), value, by, left);
+            }
             let shape = self.shape((at, value), by, left);
             return match shape {
                 Shape::Fields(fields) => Shape::Fields(self.changed(at, node, value, fields)),
@@ -358,7 +362,7 @@ impl<'t> Walk<'t> {
         let mut given = Given::default();
         match self.shape((at, data), by, MAX_DEPTH) {
             Shape::Nothing => {}
-            Shape::One(What::List) if data.kind() == "tuple" => {
+            Shape::One(What::List) | Shape::Rows(_) if data.kind() == "tuple" => {
                 for value in named_children(data) {
                     given.open |= value.kind() == "list_splat";
                     given.values.push(self.shape((at, value), by, MAX_DEPTH));

@@ -517,7 +517,19 @@ impl<'t> Walk<'t> {
         if model.kind == Kind::TypedDict {
             return None;
         }
-        let shape = |kind| match self.shape_of_kind(kind) {
+        let shape = |kind: In<'t>| match self.shape_of_kind(kind) {
+            Shape::One(What::List) => {
+                let parts = descendants(kind.1).into_iter();
+                let mut rows = parts.filter(|part| part.kind() == "type" && *part != kind.1);
+                let row = rows.next();
+                let row = row.map(|row| match self.shape_of_kind((kind.0, row)) {
+                    Shape::Unknown => self
+                        .shape_of_class((kind.0, row), left)
+                        .map_or(Shape::Unknown, Shape::Fields),
+                    shape => shape,
+                });
+                Shape::rows(row.unwrap_or(Shape::Unknown))
+            }
             Shape::Unknown => self
                 .shape_of_class(kind, left)
                 .map_or(Shape::Unknown, Shape::Fields),

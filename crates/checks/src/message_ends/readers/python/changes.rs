@@ -322,31 +322,7 @@ impl<'t> Walk<'t> {
                     let called = outer.and_then(|call| call.child_by_field_name("function"));
                     let called = called.map_or("", |f| file.text(f));
                     let last = called.rsplit('.').next().unwrap_or(called);
-                    let is_quiet = matches!(
-                        last,
-                        "emit"
-                            | "send"
-                            | "send_json"
-                            | "send_text"
-                            | "send_str"
-                            | "put"
-                            | "put_nowait"
-                            | "write_message"
-                            | "call"
-                            | "dumps"
-                            | "to_json"
-                            | "json_encode"
-                            | "jsonable_encoder"
-                            | "print"
-                            | "len"
-                            | "isinstance"
-                            | "str"
-                            | "repr"
-                            | "bool"
-                            | "type"
-                            | "info"
-                            | "debug"
-                    );
+                    let is_quiet = is_quiet(last);
                     // `safely(socket.send_json, message)`
                     let before = place.prev_named_sibling().map_or("", |b| file.text(b));
                     let is_sent = before.contains(".send");
@@ -575,4 +551,33 @@ fn opened(fields: &mut Fields, way: &[Option<String>]) {
         Some(Shape::Fields(inner)) => inner.open = true,
         _ => {}
     }
+}
+
+/// Functions that leave what they get as it is.
+pub(super) fn is_quiet(name: &str) -> bool {
+    matches!(
+        name,
+        "emit"
+            | "send"
+            | "send_json"
+            | "send_text"
+            | "send_str"
+            | "put"
+            | "put_nowait"
+            | "write_message"
+            | "call"
+            | "dumps"
+            | "to_json"
+            | "json_encode"
+            | "jsonable_encoder"
+            | "print"
+            | "len"
+            | "isinstance"
+            | "str"
+            | "repr"
+            | "bool"
+            | "type"
+            | "info"
+            | "debug"
+    )
 }

@@ -165,6 +165,8 @@ impl Channels {
 struct Callers {
     calls: Vec<By>,
     complete: bool,
+    /// Whether the function goes to code that isn't followed, which may run it.
+    is_handed_on: bool,
 }
 
 /// A `package.json`.

@@ -2,7 +2,6 @@
 
 use std::cell::Cell;
 
-use super::compare::OF_LISTS;
 use super::sorted_out::is_looked_at;
 use super::{Body, Fields, Given, Shape, What};
 use crate::client_server::app::flow::{uses, Act, Reach, Start};
@@ -73,7 +72,7 @@ pub(in crate::message_ends) fn given(
 struct Of<'a, 'p, 's> {
     code: &'a Code<'p, 's>,
     values: &'a [At],
-    call: At,
+    pub(super) call: At,
 }
 
 impl Of<'_, '_, '_> {
@@ -199,20 +198,20 @@ pub(in crate::message_ends) fn changed(code: &Code<'_, '_>, used: At, shape: &mu
     }
 }
 
-struct Look<'c, 'p, 's> {
-    code: &'c Code<'p, 's>,
+pub(super) struct Look<'c, 'p, 's> {
+    pub(super) code: &'c Code<'p, 's>,
     /// The call whose arguments are looked at.
-    call: At,
+    pub(super) call: At,
     /// The call that sends the message.
-    sends: At,
+    pub(super) sends: At,
     /// The calls that lead to it, of the helpers around it.
-    by: Vec<At>,
+    pub(super) by: Vec<At>,
     /// The function whose caller gives a value.
-    asked: &'c Cell<Option<At>>,
+    pub(super) asked: &'c Cell<Option<At>>,
 }
 
 impl Look<'_, '_, '_> {
-    fn shape(&self, at: At, left: usize) -> Shape {
+    pub(super) fn shape(&self, at: At, left: usize) -> Shape {
         let Some(left) = left.checked_sub(1) else {
             return Shape::Unknown;
         };
@@ -269,7 +268,7 @@ impl Look<'_, '_, '_> {
             "true" => Shape::Is(true),
             "false" => Shape::Is(false),
             "null" | "undefined" => Shape::Nothing,
-            "array" => self.list(),
+            "array" => self.list(at, made, left),
             kind if is_function(kind) => Shape::One(What::Function),
             "ternary_expression" => {
                 let of = |field| tree.child(made.node, field).map(here);
@@ -289,7 +288,8 @@ impl Look<'_, '_, '_> {
                     _ => Shape::Unknown,
                 }
             }
-            "call_expression" => self.called(made, left),
+            "call_expression" if self.is_a_list(made) => self.list(at, made, left),
+            "call_expression" => self.called(at, made, left),
             _ => Shape::Unknown,
         }
     }
@@ -303,16 +303,8 @@ impl Look<'_, '_, '_> {
         self.code.is_called_by(function, by)
     }
 
-    /// A list. When the app gives its lists more than the language does, it may have any field.
-    fn list(&self) -> Shape {
-        match self.code.lists_have_more(OF_LISTS) {
-            true => Shape::Unknown,
-            false => Shape::One(What::List),
-        }
-    }
-
     /// What a call gives: a known one, or a function of the repository with one `return`.
-    fn called(&self, call: At, left: usize) -> Shape {
+    fn called(&self, at: At, call: At, left: usize) -> Shape {
         let program = self.code.program;
         let known = program.module(call.file).and_then(|module| {
             let called = module.tree.child(call.node, "function")?;
@@ -327,7 +319,7 @@ impl Look<'_, '_, '_> {
             }
         });
         if known == Some(What::List) {
-            return self.list();
+            return self.list(at, call, left);
         }
         if let Some(what) = known {
             return Shape::One(what);
@@ -348,7 +340,11 @@ impl Look<'_, '_, '_> {
                     call,
                     ..*self
                 };
-                inner.shape(*only, left)
+                let mut shape = inner.shape(*only, left);
+                if let Shape::Fields(fields) = &mut shape {
+                    self.kept_object(call, left, fields);
+                }
+                shape
             }
             _ => Shape::Unknown,
         }
@@ -399,7 +395,9 @@ impl Look<'_, '_, '_> {
             }
         }
         if is_changed(program, at, None) {
-            self.changes(made, &mut fields);
+            self.changes(made, left, &mut fields);
+        } else if self.is_given_back(made) {
+            self.kept_object(made, left, &mut fields);
         }
         fields
     }
@@ -446,7 +444,8 @@ impl Look<'_, '_, '_> {
     }
 
     /// `order.total = 5` after the object was made. Any other change may add every field.
-    fn changes(&self, made: At, fields: &mut Fields) {
+    fn changes(&self, made: At, left: usize, fields: &mut Fields) {
+        let mut leaves = self.is_given_back(made);
         for one in uses(self.code.program, &[Start::Made(made)], REACH).uses {
             match (one.path.as_slice(), one.act) {
                 ([field], Act::Written(_)) if *field != "*" => {
@@ -464,15 +463,19 @@ impl Look<'_, '_, '_> {
                             fields.all.insert(field.to_string(), Shape::Unknown);
                         }
                     }
-                    None => fields.open = true,
+                    None => leaves = true,
                 },
-                _ => fields.open = true,
+                _ => leaves = true,
             }
+        }
+        // It goes to code that this doesn't follow, or to a caller.
+        if leaves && !fields.open {
+            self.kept_object(made, left, fields);
         }
     }
 
     /// Whether a call that gets the object leaves it as it is: the one that sends it.
-    fn only_reads(&self, call: At) -> bool {
+    pub(super) fn only_reads(&self, call: At) -> bool {
         call == self.call
             || call == self.sends
             || self.by.contains(&call)

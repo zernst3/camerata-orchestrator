@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::rows::EACH;
 use super::taken::{Condition, Look, Way, Wire};
 use super::{Need, Path, Read, Taken, When};
 use crate::client_server::syntax::At;
@@ -68,8 +69,8 @@ pub(in crate::message_ends) const HOLDERS: &[&str] = &[
 /// `type`, or `data.type`.
 pub(in crate::message_ends) fn key_of(path: &Path) -> Option<String> {
     let is_key = match path.fields.as_slice() {
-        [_] => true,
-        [_, inner] => KEYS.contains(&inner.as_str()),
+        [only] => only != EACH,
+        [outer, inner] => outer != EACH && KEYS.contains(&inner.as_str()),
         _ => false,
     };
     (is_key && path.value == 0).then(|| path.fields.join("."))

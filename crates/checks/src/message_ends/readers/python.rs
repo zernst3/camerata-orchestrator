@@ -15,6 +15,7 @@ mod models;
 mod names;
 mod onward;
 mod prepared;
+mod rows;
 mod scopes;
 mod sorted_out;
 mod started;
@@ -143,6 +144,8 @@ struct Walk<'t> {
     file_at: HashMap<&'t str, usize>,
     /// The files that whole module names lead to, so that each is looked up once.
     modules: RefCell<HashMap<String, Option<usize>>>,
+    /// The keys that some code puts into a dictionary that is there already.
+    put_in: OnceCell<BTreeSet<String>>,
     /// The files that import something of a file.
     importers: HashMap<usize, BTreeSet<usize>>,
     /// Whether a file names a namespace of its own.
@@ -418,6 +421,7 @@ impl<'t> Walk<'t> {
         let files = files.map(|(p, s, tree)| File::new(p, s, tree));
         let at = trees.iter().enumerate();
         Walk {
+            put_in: OnceCell::new(),
             repo: source.spec,
             texts,
             files: files.collect(),

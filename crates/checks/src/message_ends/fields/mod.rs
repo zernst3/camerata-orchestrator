@@ -6,9 +6,11 @@
 
 pub mod compare;
 pub(super) mod given;
+mod kept_rows;
 pub(super) mod kinds;
 mod onward;
 mod prepared;
+pub(super) mod rows;
 mod sorted_out;
 pub(super) mod switched;
 pub(super) mod taken;
@@ -49,6 +51,8 @@ pub struct Given {
 pub enum Shape {
     Fields(Fields),
     One(What),
+    /// A list, and what each of its rows is.
+    Rows(Box<Shape>),
     /// `true` or `false`, written out.
     Is(bool),
     /// `null`, `undefined`, `None`
@@ -145,6 +149,9 @@ impl Shape {
         if let Shape::Fields(fields) = self {
             fields.open = true;
             fields.all.values_mut().for_each(Shape::may_have_more);
+        }
+        if let Shape::Rows(row) = self {
+            row.may_have_more();
         }
     }
 
@@ -251,6 +258,7 @@ impl Shape {
         match self {
             Shape::Fields(_) => Some(What::Fields),
             Shape::One(what) => Some(*what),
+            Shape::Rows(_) => Some(What::List),
             Shape::Is(_) => Some(What::Truth),
             Shape::Nothing | Shape::Unknown => None,
         }
@@ -261,6 +269,10 @@ impl Shape {
         match (self, other) {
             (Shape::Fields(one), Shape::Fields(other)) => Shape::Fields(one.or(other)),
             (one, other) if one == other => one,
+            (Shape::Rows(one), Shape::Rows(other)) => Shape::rows(one.beside(*other)),
+            (Shape::Rows(_), Shape::One(What::List)) | (Shape::One(What::List), Shape::Rows(_)) => {
+                Shape::One(What::List)
+            }
             (Shape::Is(_), other) | (other, Shape::Is(_))
                 if matches!(other, Shape::Is(_) | Shape::One(What::Truth)) =>
             {
@@ -297,7 +309,7 @@ impl Fields {
                 self.all.extend(other.all);
             }
             Shape::Nothing => {}
-            Shape::One(_) | Shape::Is(_) | Shape::Unknown => self.open = true,
+            Shape::One(_) | Shape::Rows(_) | Shape::Is(_) | Shape::Unknown => self.open = true,
         }
     }
 }

@@ -330,8 +330,21 @@ Not repaired in this round, and said here so that nobody takes it for done:
 
 - Messages of plain web sockets that don't say what they are are not compared. The coverage line names them. 6 of the 63 practice apps have some, mostly with a program at the other end that isn't in the repository.
 - `d === "hi"`, `d + 1`, `d[0]` and `d.length` on something that is sent as an object are passed over without a word. They break nothing by themselves, and the receiver may take both.
-- `rows.forEach((row) => show(row.text))` on a list that is sent with other rows is passed over without a word.
+- `rows.forEach((row) => show(row.text))` on a list that is sent with other rows is passed over without a word. (Repaired in round 14.)
 - A field of the same name on another object in Python keeps a field "can't tell".
+
+**Round 14, on the way to marker 6, while the review of marker 5 is awaited.** It takes the open points of round 13, the most frequent one first.
+
+| Repaired | How |
+|---|---|
+| A field that is read of the rows of a list (`d.forEach((row) => row.text)`, `for (const row of d.rows)`, `d[0].text`, in Python `for row in data["rows"]`) was passed over without a word | The rows are compared too. A sender shows them with a list that is written out, `rows.map(...)`, `push`, `append` or a comprehension. The line says "`text` in each of `rows`". Rows that aren't shown are "can't tell" |
+| A list that the server keeps, searches and goes through (`users.find(...)`) | It is followed under all its names, through helpers that give it or a row of it back. A field that anything may put into a row is one that may be there. Code that isn't followed opens all rows |
+| An object that a helper gives back and its caller changes (`const note = make(1); note.text = 1`) gave a false "no sender gives it" | The change is seen |
+| A receiver that fills up what it got (`Object.assign(d, { open: true })`, `$.extend(d, more)`) gave a false report too | What it puts in is only asked for |
+
+Tried in 11 ways of sending rows in JavaScript, 6 in Python, 13 ways of reading them in JavaScript and 7 in Python, each with a correct form and a fault. About 60 small correct apps were tried against it. They showed four false reports, two of them older than this round, and all four are repaired and have tests.
+
+Own numbers: both sets are as in round 13, because neither has a fault in a list. On the 63 practice apps there is one more line "can't tell" (50 on 36 apps, still 1.4 for each), no new report and none lost, and the time is the same. Few of these apps read rows at the place where they receive them, so the small apps say more here.
 
 ## For the owner
 
