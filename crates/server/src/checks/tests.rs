@@ -825,7 +825,17 @@ async fn a_group_check_covers_the_rows_whose_severity_was_set_on_that_group() {
     };
     let (status, done) = fx.post("edits/group-severity", json!(req)).await;
     assert_eq!(status, StatusCode::OK, "{done}");
-    let checks = fx.check_group(payload_question(), None).await;
+    // The screen says how severe it shows each row.
+    let node = fx.sub_node("SEC-1");
+    let mut body = fx.on_group(node, payload_question(), None, &[]).await;
+    let shown = fx.rows().await;
+    for seen in body["decision"]["seen_members"].as_array_mut().unwrap() {
+        let row = shown.iter().find(|r| seen["key"] == json!(r.site_key));
+        seen["severity"] = json!(row.unwrap().severity);
+    }
+    let (status, done) = fx.post("checks", body).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let checks: Vec<String> = serde_json::from_value(done["checks"].clone()).unwrap();
     assert_eq!(checks.len(), 3);
     assert_eq!(fx.row("src/a.rs").await.severity, "low");
 
