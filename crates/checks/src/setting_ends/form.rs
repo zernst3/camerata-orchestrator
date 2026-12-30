@@ -7,6 +7,10 @@ use crate::ends_notes::{pairs, Note};
 
 /// Why a name that only the example has is worth a note, and no more than that.
 const UNUSED: &str = "an example file names it, and no file we read uses it";
+/// The same for a name that the code has as a word, so it may still mean it.
+const ONLY_WRITTEN: &str =
+    "an example file names it, and the code writes the name, and no line we read asks for it";
+
 /// The same for a name that a program of the app is given.
 const UNUSED_AT_START: &str = "a file that starts the app names it, and no file we read uses it";
 
@@ -142,6 +146,9 @@ pub struct Ends {
     pub own_starts: BTreeMap<(String, u32), Vec<String>>,
     /// Names that stand as a word in any code or any other file that may use them.
     pub used: BTreeSet<SettingName>,
+    /// Those of them that code only writes: as a key, in a text, as a word of its own. No line may take
+    /// the value there.
+    pub only_written: BTreeSet<SettingName>,
     /// Names that only test code uses.
     pub used_by_tests: BTreeSet<SettingName>,
     /// Those of them that a test asks for, and that no test sets.
@@ -347,6 +354,8 @@ pub struct Comparison {
     /// What an example file names and no file that is read uses. No fault by itself: a framework
     /// or a package may read it, as `next start` reads `PORT`.
     pub set_and_not_used: Vec<Set>,
+    /// What an example file names, and the code only writes.
+    pub only_written: Vec<Set>,
     pub not_read: Vec<NotRead>,
 }
 
@@ -380,6 +389,14 @@ impl Comparison {
             };
             (words, s.place.clone(), Vec::new())
         });
-        pairs(open.chain(not_read).chain(unused))
+        // A pair of names says more.
+        let is_similar = |s: &&Set| {
+            let mut pairs = self.not_compared.iter().filter_map(|n| n.similar.as_ref());
+            pairs.any(|o| o.name == s.name)
+        };
+        let written = self.only_written.iter();
+        let written = written.filter(|s| !is_in_pair(s) && !is_similar(s));
+        let written = written.map(|s| (ONLY_WRITTEN, s.place.clone(), Vec::new()));
+        pairs(open.chain(not_read).chain(unused).chain(written))
     }
 }

@@ -91,10 +91,11 @@ fn another_word_on_a_page_with_one_name() {
         assert_eq!(is_certain, !example.contains("DATABASE"), "{said:#?}");
     }
     assert_eq!(of("DATABASE_URL", "DATABASE_URL=a\nSHOP_KEY=a\n"), SILENT);
-    // A page about something else.
+    // Maybe for another program. The page is the app's own, so the name has its line and no more.
+    let other = of("OTHER_TOOL_HOME", "DATABASE_URL=a\nSHOP_KEY=a\n");
     assert_eq!(
-        of("OTHER_TOOL_HOME", "DATABASE_URL=a\nSHOP_KEY=a\n"),
-        SILENT
+        other,
+        ["Worth knowing (1): a page lists it, and no file we read uses it, in README.md:5."]
     );
 }
 
@@ -194,10 +195,15 @@ fn a_name_on_a_page_like_one_that_the_code_uses_is_said() {
         ];
         is_said(&files, "README.md:3")
     };
-    for wrong in ["SHOP_PASSWORD_ADMIN", "SHOP_PASSWORD", "SHOP_ADMIN_PASWORD"] {
+    for wrong in [
+        "SHOP_PASSWORD_ADMIN",
+        "SHOP_PASSWORD",
+        "SHOP_ADMIN_PASWORD",
+        "OTHER_TOOL_HOME",
+    ] {
         assert!(of(wrong), "{wrong}");
     }
-    for right in ["SHOP_ADMIN_PASSWORD", "OTHER_TOOL_HOME", "SHOP_COLOURS"] {
+    for right in ["SHOP_ADMIN_PASSWORD", "SHOP_COLOURS"] {
         assert!(!of(right), "{right}");
     }
 }

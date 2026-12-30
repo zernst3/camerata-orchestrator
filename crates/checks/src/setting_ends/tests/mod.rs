@@ -2,6 +2,7 @@
 
 mod code_shapes;
 mod differences;
+mod eighth_look;
 mod example_files;
 mod fifth_look;
 mod final_run;

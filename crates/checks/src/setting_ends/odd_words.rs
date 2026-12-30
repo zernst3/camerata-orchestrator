@@ -113,7 +113,7 @@ fn is_written_elsewhere(ends: &Ends, path: &str, text: &str, name: &SettingName)
 
 /// Whether the name is one of several in a call or a list: `first_of("A", "B")`. A message or a
 /// variable with the name of the setting asks for nothing.
-fn is_in_list(line: &str, name: &str) -> bool {
+pub(super) fn is_in_list(line: &str, name: &str) -> bool {
     let is_quote = ['"', '\'', '`'];
     let told = ["raise ", "throw ", "print(", "log.", "logger.", "console."];
     let is_told = told.iter().any(|word| line.contains(word));

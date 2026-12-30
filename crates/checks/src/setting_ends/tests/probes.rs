@@ -108,7 +108,7 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
                 [45, 36, 0, 1, 0, 0, 0, 8],
                 [9, 7, 0, 2],
                 [7, 9, 0],
-                [14, 2, 22, 3],
+                [14, 2, 23, 3],
             ),
         ),
         (

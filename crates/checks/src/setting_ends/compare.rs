@@ -49,6 +49,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         names: by_name.len(),
         not_read: ends.not_read.clone(),
         set_and_not_used: look.unused_examples(),
+        only_written: look.only_written(),
         ..Comparison::default()
     };
     for ((unit, name), reads) in &by_name {
@@ -259,6 +260,12 @@ impl<'e> Look<'e> {
                 let is_told = self.ends.may_read.contains_key(&s.name);
                 self.of_the_app.contains(s.place.file.as_str()) && !is_told
             }
+            // One or two names on a page of the app are no list, and still a person sets them.
+            Kind::PageLine => {
+                let is_told = self.ends.may_read.contains_key(&s.name);
+                let may_be_made = self.ends.put_together.contains(&s.name);
+                !is_told && !may_be_made && !is_beside(&s.place)
+            }
             // A package, or a program of the image, may read what it is given at the start.
             Kind::Started | Kind::StartedToo => {
                 let may = self.ends.may_read.get(&s.name);
@@ -294,6 +301,21 @@ impl<'e> Look<'e> {
             found.extend(sure.cloned());
         }
         found
+    }
+
+    /// What an example names and the code only writes.
+    fn only_written(&self) -> Vec<Set> {
+        let ends = self.ends;
+        let read: BTreeSet<&SettingName> = ends.reads.iter().map(|r| &r.name).collect();
+        let is_open = |name: &SettingName| {
+            ends.only_written.contains(name)
+                && !read.contains(name)
+                && !ends.put_together.contains(name)
+                && !ends.may_read.contains_key(name)
+        };
+        let examples = ends.sets.iter();
+        let examples = examples.filter(|s| matches!(s.kind, Kind::Example | Kind::EnvFile));
+        examples.filter(|s| is_open(&s.name)).cloned().collect()
     }
 
     /// Whether the code reads the name in the example as well, and can do without `name`. Then a word

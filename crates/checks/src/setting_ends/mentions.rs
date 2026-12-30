@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::example_file::{is_env_file, is_example};
 use super::form::{Ends, Kind, SettingName};
+use super::odd_words::is_in_list;
 use super::parts::{plain, Parts};
 use super::prose::Prose;
 use crate::client_server::server::packages::Packages;
@@ -306,6 +307,16 @@ fn is_remark(line: &str) -> bool {
         .any(|sign| line.starts_with(sign))
 }
 
+/// Whether `word`, a part of `text`, stands in `import { A, B } from "$env/static/private"`. A module
+/// that is made while the app is built gives the settings so.
+fn is_imported(text: &str, word: &str) -> bool {
+    let before = &text[..word.as_ptr() as usize - text.as_ptr() as usize];
+    let is_open = before
+        .rfind(['{', '}'])
+        .filter(|at| before[*at..].starts_with('{'));
+    is_open.is_some_and(|at| before[..at].trim_end().ends_with("import"))
+}
+
 /// Whether the file names other files and nothing else: `.gitignore`.
 fn is_list_of_files(path: &str) -> bool {
     path.ends_with("ignore") || path.ends_with(".lock")
@@ -403,6 +414,8 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let (mut elsewhere, mut valued) = (BTreeSet::new(), BTreeSet::new());
     let mut set_in: BTreeMap<&str, (&str, u32)> = BTreeMap::new();
     let (mut used, mut used_by_tests) = (BTreeSet::new(), BTreeSet::new());
+    // Names with a place that may take the value, and not only the word.
+    let mut asked: BTreeSet<&str> = BTreeSet::new();
     let (mut asked_by_tests, mut set_by_tests) = (BTreeSet::new(), BTreeSet::new());
     let mut parts = Parts::default();
     for (path, text) in files {
@@ -414,7 +427,9 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
             let made_of = all.flat_map(words).filter(|(word, before, _)| {
                 wanted.contains(word) && (before.ends_with('$') || before.ends_with("${"))
             });
-            used.extend(made_of.map(|(word, _, _)| word));
+            let made_of: Vec<&str> = made_of.map(|(word, _, _)| word).collect();
+            used.extend(made_of.iter().copied());
+            asked.extend(made_of);
         }
         if is_page(path) || is_installed || is_example(path) {
             continue;
@@ -435,7 +450,9 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     // What stands in capitals is looked at below.
                     if word.bytes().any(|b| b.is_ascii_lowercase()) {
                         let word = word.to_ascii_uppercase().replace(['.', '-'], "_");
-                        used.extend(wanted.get(word.as_str()).copied());
+                        let wanted = wanted.get(word.as_str()).copied();
+                        used.extend(wanted);
+                        asked.extend(wanted);
                     }
                 }
             }
@@ -502,6 +519,14 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     }
                 }
                 if uses && matches!(does, Does::Uses | Does::Both) {
+                    let may_take = !is_code
+                        || is_asked_for(before, after)
+                        || before.ends_with("${")
+                        || is_in_list(line, word)
+                        || is_imported(text, word);
+                    if may_take && !is_test {
+                        asked.insert(word);
+                    }
                     match skipped(path) {
                         true => used_by_tests.insert(word),
                         false => used.insert(word),
@@ -538,6 +563,8 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     asked_by_tests.retain(|name| of_tests.contains(name) && !set_by_tests.contains(name));
     ends.asked_by_tests = kept(asked_by_tests);
     ends.used_by_tests = kept(of_tests);
+    let only_written = used.iter().copied().filter(|name| !asked.contains(name));
+    ends.only_written = kept(only_written.collect());
     ends.used = kept(used);
 }
 
