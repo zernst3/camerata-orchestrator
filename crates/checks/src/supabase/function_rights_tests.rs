@@ -92,6 +92,8 @@ fn a_right_that_a_block_takes_away_is_gone_only_for_sure() {
             (&format!("begin {TAKE} rollback; end"), "fault"),
             (&format!("begin {TAKE} exception when others then null; end"), "fault"),
             (&format!("begin raise notice '{TAKE}'; end"), "fault"),
+            (&format!("begin if current_user = 'ci' then return; end if; {TAKE} end"), "fault"),
+            (&format!("begin if true then {TAKE} end if; {TAKE} end"), "held"),
             (&format!("begin execute case when current_user = 'ci' then '{TAKE}' end; end"), "fault"),
             // A comment ends where PostgreSQL ends it.
             (&format!("begin /* one */ {TAKE} end"), "held"),

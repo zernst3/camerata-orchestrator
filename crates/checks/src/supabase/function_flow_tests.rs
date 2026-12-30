@@ -4,6 +4,7 @@
 
 use super::cross_tenant_definer_read_checker::CrossTenantDefinerReadChecker;
 use super::privileged_no_authz_checker::PrivilegedFunctionNoAuthzChecker;
+use super::search_path_checker::SupabaseFnSearchPathChecker;
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade};
 
 const MIGRATION: &str = "supabase/migrations/1_a.sql";
@@ -136,6 +137,8 @@ fn an_error_that_a_handler_swallows_stops_nothing_outside_its_block() {
             (&format!("begin {REFUSE} begin {WIPE} exception when others then null; end; end;"), "quiet"),
             (&format!("begin begin {REFUSE} perform case when true then 1 end; if true then null; end if; exception when others then null; end; {WIPE} end;"), "caller named"),
             (&format!("begin {REFUSE} begin perform 1; exception when others then null; end; {WIPE} end;"), "quiet"),
+            (&format!("begin begin case when true then null; end case; {REFUSE} exception when others then null; end; {WIPE} end;"), "caller named"),
+            (&format!("begin begin for i in 1..2 loop null; end loop; {REFUSE} exception when others then null; end; {WIPE} end;"), "caller named"),
             // What comes before the block stays as well.
             (&format!("begin {WIPE} begin {REFUSE} exception when others then null; end; end;"), "caller named"),
         ],
@@ -217,6 +220,7 @@ fn a_variable_counts_for_what_was_put_into_it() {
             (&with("v uuid;", &format!("select id into strict v from invoices where owner = auth.uid(); {found}")), "quiet"),
             (&with("w text; v uuid;", &format!("select name, id into w, v from invoices where owner = auth.uid(); {found}")), "quiet"),
             (&with("r record;", "for r in select id from invoices where owner = auth.uid() loop delete from lines where invoice = r.id; end loop;"), "quiet"),
+            (&with("r record;", "for r in select id from invoices where owner = auth.uid() loop perform 1; delete from lines where invoice = r.id; end loop;"), "quiet"),
             (&with("v uuid := auth.uid();", &format!("v := p_id; {own}")), "caller named"),
             (&with("v uuid := auth.uid();", &format!("if p_name = 'x' then v := p_id; end if; {own}")), "caller named"),
             (&with("v uuid; w uuid := auth.uid();", &format!("select id into v from invoices where id = p_id; {found}")), "caller named"),
@@ -425,4 +429,91 @@ fn a_function_that_returns_nothing_is_said_to_look_something_up() {
         made("void")
     );
     assert!(made("setof invoices").contains("returns what it finds"));
+}
+
+/// What the row says that the function does, and what it calls it.
+#[test]
+fn a_row_says_what_the_function_does_by_its_name() {
+    let message = |body: &str| {
+        let rows = rows(
+            &PrivilegedFunctionNoAuthzChecker,
+            &[(MIGRATION, &made(body))],
+        );
+        rows.first().expect("a row").message.clone()
+    };
+    for (body, changes) in [
+        (WIPE, true),
+        (
+            "execute 'delete from invoices where id = $1' using p_id;",
+            true,
+        ),
+        ("perform dblink_exec('x', 'delete from invoices');", true),
+        ("perform run_sql('delete from invoices');", false),
+    ] {
+        let message = message(&format!("begin {body} end;"));
+        assert_eq!(message.contains("changes data"), changes, "{message}");
+        assert_eq!(
+            message.contains("in a text that something may run"),
+            !changes,
+            "{message}"
+        );
+        assert!(message.contains("(`f`)"), "{message}");
+    }
+    // In another schema that the API serves, the schema is a part of the name.
+    let config = "[api]\nschemas = [\"public\", \"app\"]\n";
+    let sql = "create function app.f(p_org uuid) returns setof invoices language plpgsql security \
+               definer as $$ begin delete from lines where org_id = p_org; return query select * \
+               from invoices where org_id = p_org; end; $$; \
+               create function app.g(p_org uuid) returns setof invoices language plpgsql security \
+               definer as $$ begin return query select * from invoices where org_id = p_org; end; $$; \
+               grant execute on all functions in schema app to anon;";
+    let files = [(MIGRATION, sql), ("supabase/config.toml", config)];
+    let files = files.map(|(path, text)| (path.to_string(), text.to_string()));
+    let repo = RepoView {
+        spec: "acme/app",
+        files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
+    };
+    let checkers: [(&dyn ArchChecker, &str); 3] = [
+        (&PrivilegedFunctionNoAuthzChecker, "`app.f`"),
+        (&CrossTenantDefinerReadChecker, "`app.g`"),
+        (&SupabaseFnSearchPathChecker, "`app.f`"),
+    ];
+    for (checker, name) in checkers {
+        let found = checker.check(&repo);
+        let named = found.iter().any(|v| v.message.contains(name));
+        assert!(named, "{name}: {found:#?}");
+    }
+}
+
+/// A helper that does not stop everybody is not said to.
+#[test]
+fn a_helper_that_can_be_passed_by_is_hollow() {
+    let with = |params: &str, body: &str, call: &str| {
+        let helper = format!(
+            "create function public.verify_caller({params}) returns void language plpgsql as $$ \
+             begin {body} end; $$;\n"
+        );
+        let used = format!(
+            "begin {call} if {} is null then null; end if; {WIPE} end;",
+            call_of(call)
+        );
+        sql_says(&format!("{helper}{}", made(&used)))
+    };
+    let call = "perform verify_caller(p_name = 'x');";
+    assert_eq!(with("p boolean", REFUSE, call), "helper asks");
+    let strict = "if p and auth.uid() is null then raise exception 'no'; end if;";
+    assert_eq!(with("p boolean", strict, call), "helper is hollow");
+    let picked = "if p then null; elsif auth.uid() is null then raise exception 'no'; end if;";
+    assert_eq!(with("p boolean", picked, call), "helper is hollow");
+    // A loop may run no time at all.
+    let looped = "for i in 1..0 loop perform verify_caller(true); end loop;";
+    assert_ne!(with("p boolean", REFUSE, looped), "helper asks");
+}
+
+/// The call in a statement of its own.
+fn call_of(statement: &str) -> &str {
+    let start = statement.find("verify_caller(").expect("a call");
+    let end = statement[start..].find(')').expect("its end");
+    &statement[start..=start + end]
 }

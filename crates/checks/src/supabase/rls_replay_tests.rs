@@ -254,3 +254,56 @@ fn a_role_in_a_plain_project_keeps_the_fault() {
     assert_eq!(answer(""), "question");
     assert_eq!(answer("create role web;"), "fault");
 }
+
+/// Two rules on one table: the row of the graver one stays, and it is one row.
+#[test]
+fn a_table_has_one_row_when_both_ways_to_judge_it_speak() {
+    // Off in the project, and off again in a file outside of it.
+    let off = "alter table public.notes disable row level security;";
+    let sql = format!("{NOTES}grant all on public.notes to anon;{off}");
+    for more in ["db/migrations/1.sql", "scripts/fix.sql"] {
+        let files = [(MIGRATION, sql.as_str()), (more, sql.as_str())];
+        assert_eq!(
+            rows(&files, RULE_RLS_ENABLED, "public.notes").len(),
+            1,
+            "{more}"
+        );
+    }
+}
+
+/// A table that no file makes: what the files say about its rights counts from there on.
+#[test]
+fn a_table_that_no_file_makes_starts_with_the_rights_of_its_schema() {
+    let config = (
+        "supabase/config.toml",
+        "[api]\nschemas = [\"public\", \"app\"]\n",
+    );
+    let app = |sql: &str| {
+        let sql =
+            format!("alter default privileges in schema app grant all on tables to anon;{sql}");
+        rows(&[(MIGRATION, &sql), config], RULE_RLS_ENABLED, "app.notes")
+    };
+    for sql in [
+        "alter table app.notes disable row level security;",
+        "alter table app.old rename to notes; alter table app.notes disable row level security;",
+        "create policy p on app.notes for select using (true); \
+         alter table app.notes disable row level security;",
+    ] {
+        let rows = app(sql);
+        assert_eq!(word(&rows), "fault", "{sql}");
+        assert!(
+            rows[0]
+                .message
+                .contains("The API roles can reach the table"),
+            "{}",
+            rows[0].message
+        );
+    }
+    let policy = app("create policy p on app.notes for select using (true); \
+                      alter table app.notes disable row level security;");
+    assert!(
+        policy[0].message.contains("explicitly disabled at"),
+        "{}",
+        policy[0].message
+    );
+}
