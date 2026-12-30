@@ -281,8 +281,32 @@ A server in Python was tried in the same way. Of 33 ways of sending, 25 were cer
 
 Own numbers after it: first set 43 certain, 7 "can't tell", 1 without a word. Second set 7, 5 and 0. No false report on the correct look-alikes of either set. The 63 practice apps have 49 lines "can't tell" on the 36 apps that have something to do with messages, 1.4 for each. After round 8 it was 45 lines and 1.25. **No number of planted faults has moved in this round,** because the faults of both sets are not written in these ways. What the round gives on apps the author hasn't seen, only the next review can say. The bar of 8 in 10 is not known to be reached.
 
+**Round 12, the third review, on the way to marker 4.** On four apps new to the check, the reviewer found 9 of 18 faults for certain, and 31 of 58 on all of them, with no false report on 13 real apps. After a look at the commits in between it named two new false reports, both repaired here. Repaired:
+
+| Repaired | How |
+|---|---|
+| A page of a manual (`app.1`) or an example of the settings (`config.json.sample`) kept messages open | They open no connection and count as texts. A file in another language still keeps them open |
+| `done(error)` beside `done(null, answer)` hid the whole answer | Only the answers that give a second value have to give its fields. When the page never looks which answer it got, the report stays and there is a line as well |
+| `emit("resize", cols, rows)` for `(id, cols, rows) => ...` | Certain when the names on both sides say that the first value is the missing one. When only the last one is missing, it is "can't tell" as before |
+| Messages through functions of the app: only their names were compared | Their fields are compared when nearly every field that is read is also given, because then messages arrive as they were sent. A field that some code puts into an object it got, or that several names lack, is "can't tell". Without that evidence the line says that the fields aren't read |
+| A method on a prototype that gives the answer | It is followed like the method of a class |
+| `export const last = handlers.PAID` | Only a function that is run by its fixed name needs no sender |
+| `if (...) { if (away) return; }` in front of the branches | Everything read after it was dropped without a word. It counts now |
+| A receiver without names took every message it could not handle | It is no other end of a message that lacks a field it fails without |
+| A kind that is written twice, `delete`, `pop`, `del`, `??=`, `|=`, `setdefault`, `update`, also on `**data` | What the message holds when it is sent counts, in the order of the code |
+| `emit("*", message)` with no listener, `handlers.get("*")` asked for by itself | The first takes nothing, the second everything |
+| Models made of a union with a `discriminator`, tables made of other tables | Each class is held against its own message |
+| `const view = getView(message.view)` in front of the branches, used only by them | It handles no message by itself, so a wrong name is certain |
+
+Own numbers after it: first set 43 certain, 7 "can't tell", 1 without a word. The one without a word is a field of a message whose name another planted fault changes in the same copy. Planted alone it is "can't tell", because that app has a library file too large to read. Second set 7, 5 and 0. Five more field faults in messages through functions of an app: 4 certain, 1 "can't tell". No false report on the look-alikes. The 63 practice apps have 49 lines "can't tell" on the 36 apps with messages, 1.4 for each, and the same 17 reports as in the round before, each looked at by hand. The app of 1.4 million lines takes as long as before, 6 s.
+
+The first set still says 43 of 51, and the reviewer's apps said 31 of 58. **The own sets are too kind,** because the check has been built with them. The bar of 8 in 10 is not known to be reached.
+
+Not repaired in this round: `defaultdict` as a table of functions, `Envelope(message=raw).message`, and a line that names the one sender that hands on a whole object.
+
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.
 2. **Cloning.** To measure on whole repositories and not on published packages, this environment has to reach `codeload.github.com` for public repositories.
 3. **Long lines.** One line can name twenty files. Two ways: (a) as now, every place is named, and the longest line of the practice apps names 18 files, or (b) the first five files are named and the others counted, which is short but hides places. The text of the lines is not changed until the owner decides.
+4. **Names that differ in a letter or two.** Section 3 says that a person decides then, and the check for calls does the same. The reviewer asks to report them for certain. Two ways: (a) as now, a person decides. This leaves 3 of the reviewer's 58 faults to a person, and in the small apps every mistyped name, 2 of 22. Or (b) the same sentence is certain, and it is only held when one of the two sides is open for another reason. What (b) costs on real apps isn't measured. Nothing is hidden in either, so (a) stays until the owner decides.
