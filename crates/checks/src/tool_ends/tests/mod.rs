@@ -16,6 +16,7 @@ mod described_twice;
 mod given;
 mod insists;
 mod joins;
+mod keys;
 mod library_ecma;
 mod makers_python;
 mod many;

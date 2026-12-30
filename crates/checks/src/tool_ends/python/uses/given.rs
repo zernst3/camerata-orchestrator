@@ -1,6 +1,7 @@
 //! What becomes of a tool call, its name or its arguments as the argument of a call.
 
 use super::super::dicts::{dict, function, is_dict, is_log, members, outside};
+use super::super::mended::searched;
 use super::quiet::is_raised;
 use super::{Fate, Uses};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -29,6 +30,13 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let index = arguments.iter().position(|a| a.value == value.node);
         let name = outside(program, call).unwrap_or_default();
         let has_role = !held && self.flow.roles.of(call).is_some();
+        // `re.search(r"\{.*\}", raw)`, which looks for no field.
+        if matches!(what, What::Whole | What::Said)
+            && !held
+            && searched(program, call) == Some(value)
+        {
+            return Ok((call.node, What::Said));
+        }
         match name.as_str() {
             // The arguments as a text.
             "json.dumps" | "orjson.dumps" | "yaml.dump" | "yaml.safe_dump" | "pprint.pformat"

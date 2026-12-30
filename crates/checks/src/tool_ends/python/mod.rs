@@ -34,6 +34,7 @@ mod held;
 mod insists;
 mod libraries;
 mod makers;
+mod mended;
 mod missing;
 mod needs;
 mod parts;

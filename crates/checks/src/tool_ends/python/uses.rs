@@ -11,9 +11,10 @@ mod quiet;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
-use super::dicts::{bare, is_log, made_texts, members};
+use super::dicts::{bare, is_log, made_texts, members, outside};
 use super::dispatch::called;
 use super::flow::{operator, Flow};
+use super::mended::asks_for_none;
 use super::needs::named_by_callers;
 use super::registered::store_of;
 use super::roles::{operands, Role, Roles};
@@ -24,7 +25,7 @@ use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{
     is_record, What, COMPARED, EVERY_OTHER, KEYS_READ, LOOKED_UP, TESTED,
 };
-use crate::tool_ends::words::may_handle_calls;
+use crate::tool_ends::words::{is_text_method, may_handle_calls};
 
 /// Expressions and names followed from one place.
 const MAX_STEPS: usize = 60;
@@ -335,6 +336,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                         return Understood;
                     }
                     What::Whole if held => up,
+                    What::Whole if self.is_a_cut(here(up), what) => {
+                        what = What::Said;
+                        up
+                    }
                     What::Whole => return self.key(tree, here(up)),
                     What::Calls => return Understood,
                     What::Name | What::OfName => {
@@ -346,6 +351,11 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 "subscript" => match what {
                     What::Name | What::OfName => return self.index(tree, here(up), what),
                     What::Field => up,
+                    // `raw[raw.find("{"):]`.
+                    _ if self.is_a_cut(here(up), what) => {
+                        what = What::Said;
+                        up
+                    }
                     _ => return Loose(what.is_used()),
                 },
                 "slice" => return Understood,
@@ -473,6 +483,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 }
                 "for_statement" | "for_in_clause" => {
                     return match what {
+                        // `any("path" in key for key in args)`.
+                        What::Whole if field == "right" && self.is_only_asked(tree, here(up)) => {
+                            Understood
+                        }
                         What::Whole if field == "right" && !self.is_told(tree, here(up)) => {
                             Loose(KEYS_READ.to_string())
                         }
@@ -531,6 +545,29 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 tree.is(up, "interpolation") || (tree.is(up, "argument_list") && is_log(callee))
             }
         })
+    }
+
+    /// `any(.. for key in args)` and `all(..)`.
+    fn is_only_asked(&self, tree: &Syntax<'s>, clause: At) -> bool {
+        let generator = tree.parent(clause.node);
+        let mut call = tree.parent(generator);
+        if tree.is(call, "argument_list") {
+            call = tree.parent(call);
+        }
+        let name = tree.is(call, "call").then(|| {
+            outside(
+                self.program(),
+                At {
+                    node: call,
+                    ..clause
+                },
+            )
+        });
+        tree.is(clause.node, "for_in_clause")
+            && matches!(
+                name.flatten().as_deref(),
+                Some("builtins.any" | "builtins.all")
+            )
     }
 
     /// The value is what a branch asks for.
@@ -618,6 +655,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
         held: bool,
     ) -> Result<(NodeId, What), Fate> {
         let program = self.program();
+        let here = |node| At { node, ..member };
         let call = tree.parent(member.node);
         let is_called = tree.is(call, "call") && tree.field(member.node) == "function";
         let next = if is_called { call } else { member.node };
@@ -627,6 +665,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let text = tree.text(member.node);
         match what {
             What::Name | What::OfName => return Ok((next, What::OfName)),
+            // `raw.replace("title", "name")` changes a field of the text.
+            What::Said if is_called && self.asks_for_a_field(here(call)) => {
+                return Err(Loose(KEYS_READ.to_string()));
+            }
             What::Said => return Ok((next, what)),
             What::Field => return Ok((next, What::Field)),
             What::Whole if held => {
@@ -682,8 +724,48 @@ impl<'s> Uses<'_, '_, '_, 's> {
             "update" | "setdefault" => Understood,
             _ if self.flow.roles.of(call).is_some() => Understood,
             "copy" => Understood,
+            _ if self.is_of_a_text(call, method) => return Ok((call.node, What::Said)),
             _ => Loose(what.goes_to(text)),
         })
+    }
+
+    /// A method of a text is called on the arguments: see `ecma/uses.rs::of_text`.
+    fn is_of_a_text(&self, call: At, method: &str) -> bool {
+        let program = self.program();
+        let on = program.child(call, "function");
+        let on = on.and_then(|on| program.child(on, "object"));
+        is_text_method(method)
+            && matches!(
+                on.and_then(|on| self.flow.roles.of(on)),
+                Some(Role::Raw | Role::Args(_))
+            )
+            && !self.asks_for_a_field(call)
+    }
+
+    fn asks_for_a_field(&self, call: At) -> bool {
+        let program = self.program();
+        let mut arguments = program.arguments(call).into_iter();
+        arguments.any(|a| {
+            !asks_for_none(
+                program,
+                At {
+                    node: a.value,
+                    ..call
+                },
+            )
+        })
+    }
+
+    /// `raw[raw.find("{"):]` of the arguments as the model wrote them, or `found[0]` of what was
+    /// searched for in them.
+    fn is_a_cut(&self, subscript: At, what: What) -> bool {
+        let program = self.program();
+        let index = program
+            .child(subscript, "subscript")
+            .map(|index| program.kind(index));
+        let on = program.child(subscript, "value");
+        matches!(index, Some("slice" | "integer"))
+            && (what == What::Said || on.and_then(|on| self.flow.roles.of(on)) == Some(Role::Raw))
     }
 
     /// `args[key]`.
@@ -811,6 +893,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
             What::Whole if function.is_some_and(|f| self.flow.roles.is_handed(f)) => Understood,
             What::Whole if held && callers.is_empty() => Loose(what.is_used()),
             What::OfName | What::Said | What::Whole => Fate::of_all(callers.iter().map(|call| {
+                // What a function gives back to itself goes on where it goes on.
+                if what == What::Said && function == program.function_of(*call) {
+                    return Understood;
+                }
                 let tree = program.tree(call.file);
                 tree.map_or(Understood, |tree| {
                     self.fate(tree, *call, what, held, left / 2)

@@ -14,6 +14,8 @@ use std::rc::Rc;
 
 use super::dispatch::called;
 use super::flow::{is_inline, Flow};
+use super::keys::named_elsewhere;
+use super::mended::asks_for_none;
 use super::objects::{constant, members, says_nothing};
 use super::roles::{Role, Roles};
 use crate::client_server::syntax::module::{Binding, Module};
@@ -24,7 +26,7 @@ use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{
     is_record, What, COMPARED, EVERY_OTHER, KEYS_READ, LOOKED_UP, TESTED,
 };
-use crate::tool_ends::words::may_handle_calls;
+use crate::tool_ends::words::{is_text_method, may_handle_calls};
 
 /// Expressions and names followed from one place.
 const MAX_STEPS: usize = 60;
@@ -324,7 +326,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
                         return Understood;
                     }
                     What::Whole if held => {}
-                    What::Whole => return self.key(module, up),
+                    What::Whole => return self.key(module, here(up)),
                     What::Calls => return Understood,
                     What::Name | What::OfName => what = What::OfName,
                     What::Field | What::Said => {}
@@ -332,6 +334,8 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 "subscript_expression" => match what {
                     What::Name | What::OfName => return self.index(module, here(up), what),
                     What::Field => {}
+                    // `raw.match(/\{.*\}/)[0]`.
+                    What::Said if tree.child(up, "index").is_some_and(|i| tree.is(i, "number")) => {}
                     _ => return Loose(what.is_used()),
                 },
                 "variable_declarator" => {
@@ -519,7 +523,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let method = tree.child(member, "property").map_or("", |p| tree.text(p));
         match what {
             What::Name | What::OfName => Ok((if is_called { call } else { member }, What::OfName)),
-            What::Field | What::Said => Ok((if is_called { call } else { member }, what)),
+            What::Field => Ok((if is_called { call } else { member }, what)),
+            // `raw.match(/"title": "(.*)"/)` takes a field out of the text.
+            What::Said if is_called && self.asks_for_a_field(module, At { file, node: call }) => {
+                Err(Loose(KEYS_READ.to_string()))
+            }
+            What::Said => Ok((if is_called { call } else { member }, what)),
             What::Whole if held => {
                 // `job.args` is known by itself. `[args].map(run)` may do anything.
                 let next = if is_called { call } else { member };
@@ -551,20 +560,72 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     && module.arguments(call).first().is_some_and(|node| {
                         constant(self.program(), At { file, node: *node }).is_some()
                     });
-                Err(if asks {
-                    Understood
+                if asks {
+                    Err(Understood)
                 } else {
-                    Loose(What::Whole.goes_to(tree.text(member)))
-                })
+                    self.of_text(module, At { file, node: member }, method)
+                }
             }
         }
     }
 
+    /// A method of a text is called on the arguments. While they are a text as the model wrote it,
+    /// this looks for where they begin or mends them, unless it asks for a field by its name. An
+    /// object has no such method: it is one of its values, in code that walks over all of them.
+    fn of_text(
+        &self,
+        module: &Module<'s>,
+        member: At,
+        method: &str,
+    ) -> Result<(NodeId, What), Fate> {
+        let tree = &module.tree;
+        let call = tree.parent(member.node);
+        let on = tree.child(member.node, "object");
+        let on = on.and_then(|node| self.flow.roles.of(At { node, ..member }));
+        // `if (Array.isArray(value)) return value.map(clean)`: a list among the values.
+        let of_a_list = ["map", "forEach", "some", "every"];
+        if matches!(on, Some(Role::Args(_))) && of_a_list.contains(&method) {
+            return Err(Understood);
+        }
+        let is_text = match on {
+            Some(Role::Raw) => is_text_method(method),
+            Some(Role::Args(_)) => is_text_method(method) && method != "slice",
+            _ => false,
+        };
+        if is_text
+            && !self.asks_for_a_field(
+                module,
+                At {
+                    node: call,
+                    ..member
+                },
+            )
+        {
+            Ok((call, What::Said))
+        } else {
+            Err(Loose(What::Whole.goes_to(tree.text(member.node))))
+        }
+    }
+
+    fn asks_for_a_field(&self, module: &Module<'s>, call: At) -> bool {
+        let mut arguments = module.arguments(call.node).into_iter();
+        arguments.any(|node| !asks_for_none(self.program(), At { node, ..call }))
+    }
+
     /// `args[key]`.
-    fn key(&self, module: &Module<'s>, subscript: NodeId) -> Fate {
+    fn key(&self, module: &Module<'s>, subscript: At) -> Fate {
+        if named_elsewhere(self.program(), self.flow.roles, module, subscript).is_some() {
+            return Understood;
+        }
+        let place = subscript;
+        let subscript = subscript.node;
         let tree = &module.tree;
         let index = tree.child(subscript, "index");
-        if index.is_some_and(|i| matches!(tree.kind(i), "string" | "number")) {
+        let is_constant = |node| {
+            let at = At { node, ..place };
+            matches!(tree.kind(node), "string" | "number") || constant(self.program(), at).is_some()
+        };
+        if index.is_some_and(is_constant) {
             return Understood;
         }
         // `args[key] = value`: any key may be the code's own from then on.
@@ -697,6 +758,16 @@ impl<'s> Uses<'_, '_, '_, 's> {
         }))
     }
 
+    fn is_within(&self, at: At, function: At) -> bool {
+        let module = self.program().module(at.file);
+        at.file == function.file
+            && module.is_some_and(|module| {
+                let (from, to) = module.tree.span(function.node);
+                let (start, end) = module.tree.span(at.node);
+                from <= start && end <= to
+            })
+    }
+
     /// A function gives the value back.
     fn returned(&self, module: &Module<'s>, at: At, what: What, held: bool, left: usize) -> Fate {
         let function = module.function_of(at.node).map(|node| At { node, ..at });
@@ -710,6 +781,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
             What::Whole if function.is_some_and(|f| self.flow.roles.is_handed(f)) => Understood,
             What::Whole if held && callers.is_empty() => Loose(what.is_used()),
             What::OfName | What::Said | What::Whole => Fate::of_all(callers.iter().map(|call| {
+                // What a function gives back to itself goes on where it goes on.
+                if what == What::Said && function.is_some_and(|f| self.is_within(*call, f)) {
+                    return Understood;
+                }
                 let module = self.program().module(call.file);
                 module.map_or(Understood, |module| {
                     self.fate(module, *call, what, held, left / 2)

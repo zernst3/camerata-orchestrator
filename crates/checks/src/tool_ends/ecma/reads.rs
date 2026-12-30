@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::fits::Fits;
 use super::flow::Flow;
+use super::keys::{named_elsewhere, Named};
 use super::missing::instead_of;
 use super::needs::need;
 use super::objects::{constant, members, object};
@@ -75,6 +76,19 @@ struct Found<'n> {
     below: HashSet<At>,
     /// Whether code that runs for this tool and not for every one uses the arguments.
     uses_arguments: bool,
+}
+
+impl Found<'_> {
+    /// A field whose name stands elsewhere than the code that reads it.
+    fn read(&mut self, program: &Program<'_>, named: Named, is_for_it: bool) {
+        let mut read = Read::new(named.need, Place::of(program, named.by));
+        if is_for_it || read.need == Need::Copes {
+            add(&mut self.reads, &named.key, read);
+        } else {
+            read.need = Need::Copes;
+            add(&mut self.shared, &named.key, read);
+        }
+    }
 }
 
 impl<'s> Runner<'_, '_, '_, 's> {
@@ -287,6 +301,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
     /// What one place says. Code that runs for other tools as well can do without the field.
     fn place(&self, module: &Module<'s>, at: At, is_for_it: bool, found: &mut Found<'_>) {
         let program = self.program();
+        let named = named_elsewhere(program, self.flow.roles, module, at);
+        for one in named.into_iter().flatten() {
+            let names = self.flow.names(one.by);
+            if names.has(found.start.name) {
+                let is_for_it = names.listed().is_some();
+                found.read(program, one, is_for_it);
+            }
+        }
         let mut read = |key: &str, need: Need, at: At| {
             let mut read = Read::new(need, Place::of(program, at));
             if is_for_it || need == Need::Copes {
@@ -444,7 +466,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
                     | "shorthand_property_identifier"
                     | "member_expression"
                     | "subscript_expression"
-                    | "object" => self.flow.roles.of(at).is_some(),
+                    | "object" => {
+                        self.flow.roles.of(at).is_some()
+                            || named_elsewhere(self.program(), self.flow.roles, module, at)
+                                .is_some()
+                    }
                     _ => false,
                 };
                 if says {

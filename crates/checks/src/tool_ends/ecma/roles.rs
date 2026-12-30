@@ -13,6 +13,7 @@ mod carriers;
 
 use self::carriers::Carrier;
 use super::held::Held;
+use super::mended::is_mended;
 use super::objects::{at_times, either, members, object, pattern_of_rest, says_nothing};
 use super::protocol::Handlers;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param, Scoped};
@@ -382,9 +383,12 @@ impl<'p, 's> Roles<'p, 's> {
             let on = here(tree.child(callee, "object")?);
             let method = tree.text(tree.child(callee, "property")?);
             if method == "parse" && tree.text(on.node) == "JSON" {
-                return match self.of(first?)? {
-                    Role::Raw => Some(Role::Args(Added::default())),
-                    other => Some(other),
+                return match self.of(first?) {
+                    Some(Role::Raw) => Some(Role::Args(Added::default())),
+                    None if is_mended(self.program, self, first?) => {
+                        Some(Role::Args(Added::default()))
+                    }
+                    other => other,
                 };
             }
             if method == "assign" && tree.text(on.node) == "Object" {
@@ -426,6 +430,15 @@ impl<'p, 's> Roles<'p, 's> {
         }
         // `parseArguments(call.function.arguments)`.
         let function = self.callee(at)?;
+        // `clean(value)` inside of `clean` gets a part of what `clean` was called with.
+        let is_within = function.file == at.file && {
+            let (from, to) = tree.span(function.node);
+            let (start, end) = tree.span(at.node);
+            from <= start && end <= to
+        };
+        if is_within {
+            first.and_then(|first| self.of(first))?;
+        }
         let returns = self.program.returns(function);
         returns.into_iter().find_map(|r| self.of(r))
     }

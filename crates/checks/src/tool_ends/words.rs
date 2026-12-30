@@ -227,6 +227,71 @@ pub(super) fn says_refused(answer: &str) -> bool {
     words.into_iter().any(|word| answer.contains(word))
 }
 
+/// Whether only a text has this method.
+pub(super) fn is_text_method(method: &str) -> bool {
+    let methods = [
+        "trim",
+        "trimStart",
+        "trimEnd",
+        "slice",
+        "substring",
+        "substr",
+        "replace",
+        "replaceAll",
+        "match",
+        "matchAll",
+        "search",
+        "startsWith",
+        "endsWith",
+        "charAt",
+        "toLowerCase",
+        "toUpperCase",
+        "strip",
+        "lstrip",
+        "rstrip",
+        "find",
+        "rfind",
+        "startswith",
+        "endswith",
+        "removeprefix",
+        "removesuffix",
+        "lower",
+        "upper",
+    ];
+    methods.contains(&method)
+}
+
+/// Whether what this method gives back for the arguments as the model wrote them still holds them.
+pub(super) fn keeps_text(method: &str) -> bool {
+    const ASK: &[&str] = &[
+        "search",
+        "startsWith",
+        "endsWith",
+        "find",
+        "rfind",
+        "startswith",
+        "endswith",
+    ];
+    is_text_method(method) && !ASK.contains(&method) || method == "group"
+}
+
+/// Whether what is looked for in the arguments as the model wrote them is a field: `"title"` in
+/// its quotes.
+pub(super) fn names_a_field(pattern: &str) -> bool {
+    let text = pattern.trim_start_matches(['r', 'f', 'b']);
+    let quote = text.chars().next().unwrap_or(' ');
+    let is_text = matches!(quote, '"' | '\'' | '`');
+    let inner = match is_text {
+        true => text.trim_start_matches(quote).trim_end_matches(quote),
+        false => text,
+    };
+    // `raw.replace("ident", "id")` renames a field.
+    let is_word = !inner.is_empty() && inner.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let mut parts = inner.split('"').skip(1);
+    (is_text && is_word && inner != "json")
+        || parts.any(|part| part.chars().next().is_some_and(char::is_alphabetic))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,5 +327,33 @@ mod tests {
         assert_eq!(of_provider("paint_20270101"), Some(OfProvider::NotKnown));
         assert_eq!(of_provider("function"), None);
         assert_eq!(of_provider("a_b"), None);
+    }
+
+    #[test]
+    fn a_pattern_names_a_field_or_none() {
+        for one in [
+            r#""{""#,
+            r#""""#,
+            r#"r"\{.*\}""#,
+            "/\\{[\\s\\S]*\\}/",
+            "/^```json/",
+            r#""```json""#,
+            r#""json""#,
+            "0",
+            "-1",
+            "re.S",
+            "raw.indexOf(\"{\")",
+        ] {
+            assert!(!names_a_field(one), "{one}");
+        }
+        for one in [
+            r#"/"query": "(.*)"/"#,
+            r#"r'"id": "(.*)"'"#,
+            r#""\"id\": ""#,
+            r#""ident""#,
+            "'ident'",
+        ] {
+            assert!(names_a_field(one), "{one}");
+        }
     }
 }

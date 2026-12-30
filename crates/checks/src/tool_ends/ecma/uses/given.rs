@@ -2,6 +2,7 @@
 
 use super::super::dispatch::called;
 use super::super::libraries::{callee_of, library_of, MAX_INNER};
+use super::super::mended::asks_for_none;
 use super::super::needs::is_log;
 use super::super::roles::parameter_name;
 use super::quiet::is_thrown;
@@ -46,7 +47,18 @@ impl<'s> Uses<'_, '_, '_, 's> {
             {
                 Err(Understood)
             }
+            // The same names with other values, or a text of all of them. Where that goes counts.
+            ["Object", "entries"] if what == What::Whole && !held && is_made_anew(tree, call) => {
+                Ok((call, What::Said))
+            }
+            ["Object", "fromEntries"] if what == What::Said => Ok((call, what)),
             ["Number" | "parseInt" | "parseFloat"] => Ok((call, what)),
+            // `/^\s*$/.test(raw)`.
+            _ if matches!(what, What::Whole | What::Said)
+                && self.is_only_tested(module, call, argument) =>
+            {
+                Err(Understood)
+            }
             ["Boolean"] | ["Array", "isArray"] | ["Number", _] | ["isNaN"] => Err(Understood),
             _ => {
                 let text = callee.map_or("", |c| tree.text(module.bare(c.node)));
@@ -73,6 +85,18 @@ impl<'s> Uses<'_, '_, '_, 's> {
                 })
             }
         }
+    }
+
+    /// A pattern that names no field is looked for in the arguments as the model wrote them.
+    fn is_only_tested(&self, module: &Module<'s>, call: NodeId, argument: At) -> bool {
+        let tree = &module.tree;
+        let here = |node| At { node, ..argument };
+        let callee = tree.child(call, "function").map(|c| module.bare(c));
+        callee.is_some_and(|callee| {
+            let method = tree.child(callee, "property").map(|p| tree.text(p));
+            let on = tree.child(callee, "object");
+            method == Some("test") && on.is_some_and(|on| asks_for_none(self.program(), here(on)))
+        })
     }
 
     /// A text made from the name or the arguments goes into a function of the repository.
@@ -381,13 +405,24 @@ fn is_condition(tree: &Syntax<'_>, node: NodeId) -> bool {
     }
 }
 
+/// `Object.entries(args).map(([key, value]) => [key, hidden(value)])`.
+fn is_made_anew(tree: &Syntax<'_>, call: NodeId) -> bool {
+    let up = tree.parent(call);
+    let method = tree.child(up, "property").map(|p| tree.text(p));
+    let all = tree.child(tree.parent(up), "arguments");
+    let callback = all.and_then(|all| tree.children(all).next());
+    let body = callback.and_then(|callback| tree.child(callback, "body"));
+    method == Some("map")
+        && body.is_some_and(|body| matches!(tree.kind(body), "array" | "template_string"))
+}
+
 /// `Object.keys(args).length`, and `Object.values(args).some((v) => v !== undefined)`.
 fn is_counted(tree: &Syntax<'_>, call: NodeId, are_values: bool) -> bool {
     let up = tree.parent(call);
     let key = tree.child(up, "property").filter(|key| *key != call);
     key.is_some_and(|key| match tree.text(key) {
         "length" => true,
-        "some" | "every" => are_values && tree.is(tree.parent(up), "call_expression"),
+        "some" | "every" => tree.is(tree.parent(up), "call_expression"),
         // `.filter((key) => args[key] !== undefined)`: the names of those that are set.
         "filter" => !are_values && tree.text(tree.parent(up)).contains("undefined"),
         _ => false,

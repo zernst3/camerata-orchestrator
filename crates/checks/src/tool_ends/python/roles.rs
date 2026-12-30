@@ -14,6 +14,7 @@ use std::rc::Rc;
 use self::carriers::Carrier;
 use super::dicts::{bare, dict, first_argument, holds_a_value, members, outside};
 use super::held::Held;
+use super::mended::is_mended;
 use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
@@ -404,9 +405,10 @@ impl<'p, 's> Roles<'p, 's> {
                     }
                     Some(Role::Args(added))
                 }
-                name if name.ends_with(".loads") => match self.of(first?)? {
-                    Role::Raw => Some(Role::args()),
-                    other => Some(other),
+                name if name.ends_with(".loads") => match self.of(first?) {
+                    Some(Role::Raw) => Some(Role::args()),
+                    None if is_mended(self.program, self, first?) => Some(Role::args()),
+                    other => other,
                 },
                 _ => None,
             };
@@ -429,6 +431,10 @@ impl<'p, 's> Roles<'p, 's> {
         }
         // `parse_arguments(call)`.
         let function = self.callee(at)?;
+        // `clean(value)` inside of `clean` gets a part of what `clean` was called with.
+        if self.program.function_of(at) == Some(function) {
+            arguments.iter().find_map(|a| self.of(here(a.value)))?;
+        }
         let returns = self.held.returns(self.program, function);
         returns.iter().find_map(|r| self.of(*r))
     }
