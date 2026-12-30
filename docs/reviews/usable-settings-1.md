@@ -107,3 +107,19 @@ No verdict, because nothing is marked as ready. The same eleven apps, the 99 pac
 32. **Fixed names of the system**, when the app has a similar one of its own: `SSL_CERT_FILE` beside `SSL_CERT`, `HTTP_PROXY` beside `HTTP_PROXY_URL`, `PYTHONPATH` beside `PYTHON_PATH`. No package has to be installed for these. Names of installed packages are held back already, and rightly.
 
 **Still open, and worth the most now:** the lines for causes 16 and 28 (5 silent faults), then the certain side. With 24 of 47 the share hasn't moved, so false reports are no longer what stands between this check and "usable". The missing certain reports are.
+
+### Three more apps, at the same commit
+
+Never named or used before, 12 faults and 9 look-alikes, answers written down before the run:
+
+| Planted | For certain | Can't tell, or only a line | Without a word | False reports | Can't tell on the unchanged apps |
+|---|---|---|---|---|---|
+| 12 | 6 | 6 | **0** | 0 | 1 on three apps |
+
+So half are certain here too, on apps that neither of us has worked with. All three wrong names of scripts and spellings that were tried in schedules and compose files are certain. The six others have three causes:
+
+33. **One file that is no text keeps every pair of the app open (new).** A picture of a less common kind can't be read as text and has an ending that isn't in the list (`NO_CODE` in `ends_files.rs`), so "not every file of the repo was looked at". With that one picture under another ending, the fault is certain. A file with zero bytes in it, or one that isn't text at all, is no source file in any language. It can stay in the "not read" line without holding anything open.
+34. **One word instead of another: `X_DB_NAME` for `X_DB_DATABASE`, `X_STATIC_DIR` for `X_STATIC_ROOT`.** Both names get a line of their own, but nothing says that they belong together. The page is right that another word alone is no proof. There is more to go by, though: the block sets **all other** settings of the family, exactly **one** name in it is read by nobody, and exactly **one** setting of the family that the code needs is set nowhere. Each side has one left over. When the code stops without that setting, this is as good as a proof, and without that it is a line that names both.
+35. **An image of the own company below a `COPY . .`** holds the pair open since cause 27, rightly for the start script of that image. When the pair of cause 34 fits with both sides, or the name is one letter off, the image below need not matter.
+
+The rest is cause 16 (two of the six) and a plural on a page.
