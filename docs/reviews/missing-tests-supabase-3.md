@@ -10,9 +10,19 @@ one is a sentence on the page that GitHub has since shown to be wrong. The piece
 few lines in one function, with a test. The second is a correction of the page and a decision about one test of `server`. Whoever reads
 the difference can settle both.
 
-**Added after the review:** while I wrote it, the author pushed `e844cf5c4`. I read its difference, two files, and ran nothing. It
-makes the test wait until the run knows of the stop, explains the third failure on the page and weakens nothing. So it does what
-the second must-fix asks, and only the first one is open. The verdict and everything below are about the commit named at the top.
+**Added after the review: both must-fixes are done, and nothing of mine is open at `df1401503`.** This is no fourth round. I read the
+difference up to that commit and checked my own points:
+
+- *The first must-fix.* `error_codes.rs` compares by the code. All pairs named below have their question again, also the two that were
+  missed before, and `42501` with `raise_exception` alone stays quiet. On the same 18,000 made-up functions 25 more that are
+  open for real have a row, and 8 lost theirs. In those of the lost ones that I read, the question is the wrong way round or never true, and
+  the handler really doesn't get the error.
+- *The second must-fix* (`e844cf5c4`). The test waits until the run knows of the stop, and the page explains the third failure. I did not
+  run that test, and "Changed crate tests" of `df1401503` was still running at 12:02 UTC.
+- *Two points from "Later"* are in as well: the test with an `elsif` and no `else`, and a text that is cut into pieces.
+- All 4,900 unit tests of `checks` pass.
+
+The verdict and everything below are about the commit named at the top.
 
 Read: the difference from `d1c5290ef` to this commit (5 commits, 8 files), the page and all new tests. Paths are in
 `crates/checks/src/supabase/` unless they say otherwise. The examples are short and made-up code. No model was run.
