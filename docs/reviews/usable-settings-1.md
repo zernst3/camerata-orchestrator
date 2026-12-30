@@ -12,8 +12,8 @@ Eleven real apps, each run unchanged, with all faults, and with all look-alikes.
 |---|---|---|---|---|---|
 | Planted | 24 | 24 | 11 | 12 | 47 |
 | Reported for certain | 0 | 8 | 8 | 8 | 24 (51 of 100) |
-| Can't tell, or left to a person | 11 | 12 | 2 | 3 | 17 (2 of them left to a person) |
-| Passed over without a word | 13 | 4 | 1 | 1 | 6 |
+| Can't tell, or left to a person | 11 | 13 | 2 | 3 | 18 (2 of them left to a person) |
+| Passed over without a word | 13 | 3 | 1 | 1 | 5 |
 | False reports, 39 look-alikes and the unchanged apps | 0 | 0 | 0 | 0 | 0 |
 | Can't tell on the unchanged apps, as the program counts | 34 | 10 | 6 | 0 | 16 (1.5 for each app) |
 
@@ -24,7 +24,7 @@ Outside this table: **4 more correct copies of real apps, 1 reported for certain
 | Point | Holds? | |
 |---|---|---|
 | 1. No false report | **No** | None on 99 unchanged packages of real code, and none on the 39 look-alikes. But cause 27 reports a correct and common way of writing |
-| 2. 8 of 10 for certain, none passed over | **No** | 24 of 47, and 6 without a word |
+| 2. 8 of 10 for certain, none passed over | **No** | 24 of 47, and 5 without a word |
 | 3. Fewer than two "can't tell" for each app | Yes | 1.5 on the eleven apps, 27 in all on the 99 packages |
 | 4. What can't be read is said | Mostly | A language that isn't read has its line. A name on a page may be passed over in silence, cause 28 |
 | 5. Time | Yes | 0.05 to 3.1 seconds for settings and up to 0.6 for schedules, as at the looks before |
@@ -51,14 +51,14 @@ The design page says why this was thought to be safe: "such code may set the nam
 
 | Kind of fault | Not certain | Of these without a word |
 |---|---|---|
-| Renamed in the code, and the example keeps the old name (cause 16) | 6 | 4 |
+| Renamed in the code, and the example keeps the old name (cause 16) | 6 | 3 |
 | Another or a shorter name in a compose file or a Dockerfile | 7 | 1 |
 | Another word in an example file | 4 | 0 |
 | An address in a schedule, behind a rule that sends addresses elsewhere (cause 15) | 3 | 0 |
 | Another word in a README | 2 | 1 |
 | A needed setting that only one part of the program loads | 1 | 0 |
 
-- **16 is the largest and hides the most.** The design page gives 27 changes without a word for this kind, and calls many of them no faults. Four of the six here get no line. The old name often still stands somewhere as a constant, a key or a text. The author's choice A ("can't tell" while the old name may still be used) is the right one for *certain*. But it says "these places still have a line", and that isn't so yet. **An example name that no code reads needs its line whenever it isn't surely used, also when the word stands elsewhere.** That alone would take 4 of the 6 silent ones away.
+- **16 is the largest and hides the most.** The design page gives 27 changes without a word for this kind, and calls many of them no faults. Three of the six here get no line. The old name often still stands somewhere as a constant, a key or a text. The author's choice A ("can't tell" while the old name may still be used) is the right one for *certain*. But it says "these places still have a line", and that isn't so yet. **An example name that no code reads needs its line whenever it isn't surely used, also when the word stands elsewhere.** That alone would take 3 of the 5 silent ones away.
 - **28. A name on a page is silent once the example has the right one (new).** With `SHOP_AUTH_SECRET` in the code and in the example, a README that says `export SHOP_AUTH_TOKEN=...` gets no line at all, in a block or in a list. A name that has nothing in common with any other gets none either. In an example file or a compose file the same name gets "names it, and no file we read uses it". The page should say so too, when it is a page of the app. Without an example file it is certain, and rightly.
 - **29. A setting of another program counts as one that sets the app's (new, the reason isn't true).** The example has a wrong name for the password of the database. The right one stands in the compose file, but in the service of the database, with a foreign image. The line says that this place "may set it". It sets nothing for the app. A value for a service with a foreign image, or for a service that isn't the reader's, should not hold a pair open. This is the other side of cause 27: both need to know which service a line belongs to.
 - **24, the open half.** A name with the word of a tool still disappears without a line when it isn't one wrong letter: `URI` for `URL`, a word more or less, another order. The code reads a setting with the same first word, so the name is one of the app's.
@@ -90,8 +90,8 @@ No verdict, because nothing is marked as ready. The same eleven apps, the 99 pac
 | | Marker 1 | `c80712b0f` |
 |---|---|---|
 | Reported for certain, of 47 | 24 | 24 |
-| Can't tell, or left to a person | 17 | 18 (3 left to a person) |
-| Passed over without a word | 6 | 5 |
+| Can't tell, or left to a person | 18 | 19 (3 left to a person) |
+| Passed over without a word | 5 | 4 |
 | False reports on real apps, look-alikes and the 99 packages | 0 | 0 |
 | The 4 further correct copies and the 19 correct small apps | 10 reported | **0 reported** |
 
@@ -106,7 +106,7 @@ No verdict, because nothing is marked as ready. The same eleven apps, the 99 pac
 31. **An image of a language with a program of somebody else.** `FROM python`, `RUN pip install some-relay`, `CMD ["some-relay"]`, no `COPY`. "Nothing is copied, so the code comes in some other way" makes it the app. That needs a sign, such as a mounted folder or a `git clone`. The same with `npm install -g`. Less often: a program of somebody else that is put in front of the app (`COPY --from=company/agent`), and which has settings too.
 32. **Fixed names of the system**, when the app has a similar one of its own: `SSL_CERT_FILE` beside `SSL_CERT`, `HTTP_PROXY` beside `HTTP_PROXY_URL`, `PYTHONPATH` beside `PYTHON_PATH`. No package has to be installed for these. Names of installed packages are held back already, and rightly.
 
-**Still open, and worth the most now:** the lines for causes 16 and 28 (5 silent faults), then the certain side. With 24 of 47 the share hasn't moved, so false reports are no longer what stands between this check and "usable". The missing certain reports are.
+**Still open, and worth the most now:** the lines for causes 16 and 28 (4 silent faults), then the certain side. With 24 of 47 the share hasn't moved, so false reports are no longer what stands between this check and "usable". The missing certain reports are.
 
 ### Three more apps, at the same commit
 
@@ -123,3 +123,13 @@ So half are certain here too, on apps that neither of us has worked with. All th
 35. **An image of the own company below a `COPY . .`** holds the pair open since cause 27, rightly for the start script of that image. When the pair of cause 34 fits with both sides, or the name is one letter off, the image below need not matter.
 
 The rest is cause 16 (two of the six) and a plural on a page.
+
+### `bb7aaea91`, one commit later
+
+**A correction of mine first:** one renamed setting had its line at marker 1 already, and I had counted it as passed over. The tables above are right now: 5 without a word at marker 1, and not 6.
+
+A name on a page has its line now when it stands there alone (cause 28), and so has an example name that the code only writes. So **3 of the 47 are still without a word**, and 1.5 "can't tell" on each unchanged app as before. 24 are certain, no new false report, on the three further apps 6 of 12 as before. The three silent ones are all cause 16, each for another reason:
+
+36. **`environ` is found in the word "environment" (`READS` in `parts.rs`).** A line of any file with the text `"State of environment"` and a `.toUpperCase()` in the same line counts as code that makes every setting name out of small letters. The example name then gets no line at all. In the real app this is a **compiled file of the web page**, where everything stands in one line. Two repairs: `environ` as a whole word, and no compiled browser files here, since they can't read settings of the server. And where code really asks for `os.environ[name.upper()]`, the line "the code puts the name together" should name the example too, as it does for a small app.
+37. **A setting that is commented out in the example** (`# X_DEPLOYMENT_NAME=...`) gets no line when the code reads `X_DEPLOYMENT_ID`. Commented lines are how many examples offer what isn't needed. A person takes the sign away and nothing happens. A line is enough, and it is quiet when some code reads the name.
+38. **The old name is still read by another program of the repository**, here a script that packs the app. That the pair isn't certain is right. But the program that the example belongs to doesn't read it any more, and what is left is a tool. A line that says who still reads it would be true.
