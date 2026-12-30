@@ -60,6 +60,15 @@ pub(super) enum Origin {
     Outside,
 }
 
+/// What a `format()` call puts into a query string without quotes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PutIn<'a> {
+    /// A value, through `%s`.
+    Value,
+    /// Its own template, which is no fixed text.
+    Template(&'a str),
+}
+
 /// Whether every declaration of a variable has a type that can't carry SQL, by its name.
 type Declared = BTreeMap<String, bool>;
 
@@ -86,12 +95,26 @@ impl Value {
 /// Words that name what a request or a new row carries.
 const FROM_OUTSIDE: &[&str] = &["new", "old", "current_setting", "jwt"];
 
+/// Functions whose first argument is still a statement when it was one.
+const STILL_A_STATEMENT: &[&str] = &[
+    "trim",
+    "btrim",
+    "ltrim",
+    "rtrim",
+    "lower",
+    "upper",
+    "replace",
+    "regexp_replace",
+    "nullif",
+    "format",
+];
+
 impl Names {
     /// `params` are the input parameters in order.
     pub(super) fn read(body: &str, params: &[Parameter]) -> Self {
         let (assignments, mut declared) = assignments(body);
         let own: Vec<String> = params.iter().filter_map(|p| p.name.clone()).collect();
-        let fixed = fixed_names(body, &assignments, &own, |name| declared.contains_key(name));
+        let known: BTreeSet<String> = declared.keys().cloned().collect();
         let locals = declared.keys().chain(assignments.keys());
         let locals: BTreeSet<String> = locals.filter(|n| !own.contains(n)).cloned().collect();
         for param in params {
@@ -111,35 +134,9 @@ impl Names {
                 .into_iter()
                 .filter_map(|(name, harmless)| harmless.then_some(name))
                 .collect(),
-            fixed,
             locals,
             ..Self::default()
         };
-        for (index, param) in params.iter().enumerate() {
-            let position = format!("${}", index + 1);
-            if param.harmless {
-                names.harmless.insert(position);
-                continue;
-            }
-            names.caller_sql.insert(position);
-            if let Some(name) = &param.name {
-                if !assignments.contains_key(name) {
-                    names.caller_sql.insert(name.clone());
-                }
-            }
-        }
-        // Grows until nothing is added: a variable set from a variable set from a parameter.
-        loop {
-            let next = assignments.iter().find(|(name, values)| {
-                !names.caller_sql.contains(*name)
-                    && !names.harmless.contains(*name)
-                    && values
-                        .iter()
-                        .all(|v| v.expression().is_some_and(|v| names.is_caller_sql(v)))
-            });
-            let Some((name, _)) = next else { break };
-            names.caller_sql.insert(name.clone());
-        }
         // Starts with every local variable and shrinks: `v := v || ...` refers to itself.
         names.quoted = assignments
             .keys()
@@ -158,6 +155,48 @@ impl Names {
                 .cloned();
             let Some(name) = unsafe_name else { break };
             names.quoted.remove(&name);
+        }
+        let unquoted = |expr: &str| -> Vec<String> {
+            let pieces = names.unquoted_pieces(expr).into_iter();
+            pieces.map(str::to_string).collect()
+        };
+        let declared = |name: &str| known.contains(name);
+        names.fixed = fixed_names(body, &assignments, &own, declared, &unquoted);
+        for (index, param) in params.iter().enumerate() {
+            let position = format!("${}", index + 1);
+            if param.harmless {
+                names.harmless.insert(position);
+                continue;
+            }
+            names.caller_sql.insert(position);
+            names.caller_sql.extend(param.name.clone());
+        }
+        // An empty text is no statement, so what runs is one of the others.
+        let sent = |names: &Self, name: &String| {
+            let empty = |v: &&Value| v.expression().is_some_and(is_empty_text);
+            let mut values = assignments[name].iter().filter(|v| !empty(v)).peekable();
+            values.peek().is_some()
+                && values.all(|v| v.expression().is_some_and(|v| names.is_caller_sql(v)))
+        };
+        // `p := trim(p)` is still what the caller sent, and `p := 'select 1'` is not.
+        loop {
+            let set = own.iter().filter(|name| assignments.contains_key(*name));
+            let mut set = set.filter(|name| names.caller_sql.contains(*name));
+            let Some(name) = set.find(|name| !sent(&names, name)) else {
+                break;
+            };
+            names.caller_sql.remove(name);
+        }
+        // Grows until nothing is added: a variable set from a variable set from a parameter.
+        loop {
+            let next = assignments.keys().find(|name| {
+                !names.caller_sql.contains(*name)
+                    && !names.harmless.contains(*name)
+                    && !own.contains(name)
+                    && sent(&names, name)
+            });
+            let Some(name) = next else { break };
+            names.caller_sql.insert(name.clone());
         }
         names.pass_on(body, &assignments, &own);
         names
@@ -251,9 +290,21 @@ impl Names {
     }
 
     /// Whether `expr` is nothing but the SQL a caller sends: a name of [`Names::caller_sql`],
-    /// alone, in parentheses, cast or written `function.name`.
+    /// alone, in parentheses, cast or written `function.name`, also through a function that hands
+    /// a statement back as one.
     pub(super) fn is_caller_sql(&self, expr: &str) -> bool {
         let expr = unwrap(expr).to_lowercase();
+        if let Some((function, args)) = whole_call(&expr) {
+            let function = function.strip_prefix("pg_catalog.").unwrap_or(function);
+            let args = split_top_level(args, ",");
+            let sent =
+                |arg: &&str| !self.fixed.contains_key(unwrap(arg)) && self.is_caller_sql(arg);
+            return match function {
+                "coalesce" => args.iter().any(sent),
+                name if STILL_A_STATEMENT.contains(&name) => args.first().is_some_and(sent),
+                _ => false,
+            };
+        }
         let name = expr
             .rsplit_once('.')
             .filter(|(function, _)| is_name(function))
@@ -336,19 +387,28 @@ impl Names {
         }
     }
 
-    /// Whether `expr` holds a `format()` call, at any depth, that puts an unquoted value in.
-    pub(super) fn formats_unquoted(&self, expr: &str) -> bool {
-        let mut found = false;
+    /// What a `format()` call in `expr`, at any depth, puts in without quotes.
+    pub(super) fn formats_unquoted<'a>(&self, expr: &'a str) -> Option<PutIn<'a>> {
+        let mut found = None;
         walk(expr, |at, _, word| {
             let after = at + word.len();
             let open = after + (expr.len() - after - expr[after..].trim_start().len());
             if word.eq_ignore_ascii_case("format") {
-                found |= closing(expr, open).is_some_and(|close| {
-                    let values = self.put_in_as_text(&expr[open + 1..close]);
-                    !values.iter().all(|value| self.is_quoted(value))
+                found = closing(expr, open).and_then(|close| {
+                    let args = &expr[open + 1..close];
+                    let template = *split_top_level(args, ",").first()?;
+                    let values = self.put_in_as_text(args);
+                    let mut unquoted = values.iter().filter(|value| !self.is_quoted(value));
+                    let first = *unquoted.next()?;
+                    // The template comes first in a list that holds it.
+                    Some(if first == template {
+                        PutIn::Template(template)
+                    } else {
+                        PutIn::Value
+                    })
                 });
             }
-            !found
+            found.is_none()
         });
         found
     }
@@ -480,6 +540,15 @@ pub(super) fn is_literal(s: &str) -> bool {
         || s.chars()
             .enumerate()
             .all(|(i, c)| c.is_ascii_digit() || matches!(c, '.' | '_') || (i == 0 && c == '-'))
+}
+
+/// `''` or `NULL`: nothing that could run.
+fn is_empty_text(s: &str) -> bool {
+    let s = unwrap(s);
+    s.eq_ignore_ascii_case("null")
+        || s.strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .is_some_and(|s| s.trim().is_empty())
 }
 
 /// The marks PostgreSQL allows directly before a single-quoted text (`E'\n'`, `U&'\0061'`).

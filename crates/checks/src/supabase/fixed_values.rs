@@ -13,10 +13,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::do_block::has_word;
 use super::query_text::{
-    assignment_sign, assignments, closing, is_literal, is_name, is_text, split_top_level, unwrap,
-    walk, whole_call, Assignments, Value,
+    assignment_sign, assignments, closing, is_literal, is_name, is_text, query_expression,
+    split_top_level, unwrap, walk, whole_call, Assignments, Value,
 };
 
 /// Why a name holds only such text, for a finding's text.
@@ -53,12 +52,14 @@ const BLOCKS: &[&str] = &["begin", "if", "loop", "case"];
 const SAME_TEXT: &[&str] = &["lower", "upper"];
 
 /// All of them, as they are written in the body. `params` are the function's own, `declared` its
-/// local variables: a name with a meaning of its own is supplied by nobody.
+/// local variables: a name with a meaning of its own is supplied by nobody. `unquoted` gives the
+/// parts of an expression that get into a query string without quotes.
 pub(super) fn fixed_names(
     body: &str,
     all: &Assignments,
     params: &[String],
     declared: impl Fn(&str) -> bool,
+    unquoted: &dyn Fn(&str) -> Vec<String>,
 ) -> BTreeMap<String, Reason> {
     let taken = |name: &str| declared(name) || params.iter().any(|p| p == name);
     let own = TRIGGER_VARIABLES.iter().filter(|name| !taken(name));
@@ -71,7 +72,9 @@ pub(super) fn fixed_names(
             names.extend(columns.map(|column| (format!("{name}.{column}"), SUPPLIED)));
         }
     }
-    let listed = listed_names(body, all, params).into_iter();
+    let run = reaches_a_statement(body, all, unquoted);
+    let late = |name: &str, before: &str| is_handed_on(name, before, &run, unquoted);
+    let listed = listed_names(body, all, params, &late).into_iter();
     names.extend(listed.map(|name| (name, LISTED)));
     names
 }
@@ -100,7 +103,12 @@ fn reads_events(query: &str) -> bool {
 }
 
 /// The names that only hold a value of a fixed list from the first `EXECUTE` on.
-fn listed_names(body: &str, all: &Assignments, params: &[String]) -> BTreeSet<String> {
+fn listed_names(
+    body: &str,
+    all: &Assignments,
+    params: &[String],
+    late: &dyn Fn(&str, &str) -> bool,
+) -> BTreeSet<String> {
     let words = words(body);
     let handler = (1..words.len())
         .find(|&i| words[i].1 == "when" && words[i - 1].1 == "exception")
@@ -128,7 +136,7 @@ fn listed_names(body: &str, all: &Assignments, params: &[String]) -> BTreeSet<St
                 let statement = split_top_level(&body[words[i].0..], ";")[0];
                 let after = &body[words[i].0 + statement.len()..];
                 found.extend(
-                    kept_by(statement, &body[..words[i].0], all)
+                    kept_by(statement, all, &|name| late(name, &body[..words[i].0]))
                         .into_iter()
                         .filter(|name| {
                             set_once_before(name, all, params) && !set_after(name, after)
@@ -141,9 +149,9 @@ fn listed_names(body: &str, all: &Assignments, params: &[String]) -> BTreeSet<St
     found
 }
 
-/// The names whose other values do not get past `if ... then ...`, a statement without its `;` that
-/// stands behind `before`.
-fn kept_by(statement: &str, before: &str, all: &Assignments) -> Vec<String> {
+/// The names whose other values do not get past `if ... then ...`, a statement without its `;`. A
+/// fixed value for a name comes too `late` when another variable was built from it before.
+fn kept_by(statement: &str, all: &Assignments, late: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut then = None;
     walk(statement, |at, depth, word| {
         if depth == 0 && word.eq_ignore_ascii_case("then") {
@@ -166,19 +174,57 @@ fn kept_by(statement: &str, before: &str, all: &Assignments) -> Vec<String> {
     alternatives(&statement["if".len()..then])
         .into_iter()
         .filter_map(|part| other_than_listed(part, all))
-        .filter(|name| leaves || (sets.as_ref() == Some(name) && !is_handed_on(name, before)))
+        .filter(|name| leaves || (sets.as_ref() == Some(name) && !late(name)))
         .collect()
 }
 
-/// Whether another variable already holds something of what `name` was in `body`: a fixed value
-/// for `name` changes nothing about that one.
-fn is_handed_on(name: &str, body: &str) -> bool {
+/// The names in the parts of `value` that get into a query string without quotes.
+fn unquoted_names(value: &Value, unquoted: &dyn Fn(&str) -> Vec<String>) -> Vec<String> {
+    let parts = match value {
+        Value::Is(text) => unquoted(text),
+        Value::FilledBy(source) => vec![source.clone()],
+    };
+    let names = parts.iter().flat_map(|part| words(part));
+    names.map(|(_, name)| name).collect()
+}
+
+/// The names that get into a statement that `EXECUTE` runs, by themselves or over a variable.
+fn reaches_a_statement(
+    body: &str,
+    all: &Assignments,
+    unquoted: &dyn Fn(&str) -> Vec<String>,
+) -> BTreeSet<String> {
+    let mut open: Vec<String> = Vec::new();
+    for (at, _) in words(body).iter().filter(|(_, word)| word == "execute") {
+        let statement = split_top_level(&body[at + "execute".len()..], ";")[0];
+        let query = Value::Is(query_expression(statement).to_string());
+        open.extend(unquoted_names(&query, unquoted));
+    }
+    let mut found = BTreeSet::new();
+    while let Some(name) = open.pop() {
+        if found.insert(name.clone()) {
+            let values = all.get(&name).into_iter().flatten();
+            open.extend(values.flat_map(|value| unquoted_names(value, unquoted)));
+        }
+    }
+    found
+}
+
+/// Whether another variable that gets into a statement already holds something of what `name` was
+/// in `body`: a fixed value for `name` changes nothing about that one.
+fn is_handed_on(
+    name: &str,
+    body: &str,
+    run: &BTreeSet<String>,
+    unquoted: &dyn Fn(&str) -> Vec<String>,
+) -> bool {
     let (earlier, _) = assignments(body);
-    let mut others = earlier.iter().filter(|(target, _)| *target != name);
+    let mut others = earlier
+        .iter()
+        .filter(|(target, _)| *target != name && run.contains(*target));
     others.any(|(_, values)| {
-        values.iter().any(|value| match value {
-            Value::Is(text) | Value::FilledBy(text) => has_word(&text.to_lowercase(), name),
-        })
+        let mut names = values.iter().flat_map(|v| unquoted_names(v, unquoted));
+        names.any(|word| word == name)
     })
 }
 

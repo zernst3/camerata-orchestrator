@@ -323,3 +323,135 @@ fn a_template_is_read_like_the_statement_that_it_is() {
         "review",
     );
 }
+
+/// What the finding about a function with this body calls the fault.
+fn named(body: &str) -> String {
+    let vs = found(&format!(
+        "create function public.f(p text, c text) returns void language plpgsql security definer \
+         as $body$ declare v text; w text; {body} $body$;"
+    ));
+    let Some(row) = vs.first() else {
+        return "nothing".to_string();
+    };
+    let built = row.message.split_once("`EXECUTE` built with ");
+    let built = built.map(|(_, rest)| rest.split([',', '.']).next().unwrap_or_default());
+    let built = built.map(|rest| rest.split(" rather than").next().unwrap_or_default());
+    match built {
+        Some(built) => built.to_string(),
+        None if row.message.contains("runs any SQL its caller sends") => "caller".to_string(),
+        None => row.message.clone(),
+    }
+}
+
+/// A row that names a `%s` sends the reader to look for one, and says that quoting helps.
+#[test]
+fn a_row_about_a_template_names_what_is_in_the_code() {
+    let percent = "a `format()` call using the non-escaping `%s` placeholder with a non-literal \
+                   argument";
+    let joined = "string concatenation (`||`)";
+    let cases = [
+        ("begin execute format(p); end;", "caller"),
+        ("begin execute format(p, c); end;", "caller"),
+        ("begin execute format((p)::text, 'a'); end;", "caller"),
+        ("begin v := format(p, 'a'); execute v; end;", "caller"),
+        ("begin v := p; execute format(v); end;", "caller"),
+        ("begin execute format('select ' || p || ' from %I', 'a'); end;", joined),
+        ("begin execute format('select ' || p || ' from t where a = %L', c); end;", joined),
+        ("begin v := 'select ' || p; execute format(v, 'a'); end;", joined),
+        ("begin execute 'select 1 ' || format(p); end;", joined),
+        ("begin execute format('select %s', p); end;", percent),
+        ("begin v := 'select %s'; execute format(v, p); end;", percent),
+        ("begin execute format(format('select %s', p)); end;", percent),
+        ("begin select body into v from jobs; execute format(v, 'a'); end;", "a `format()` call"),
+        ("begin if p not in ('a', 'b') then raise exception 'no'; end if; execute format(p); end;", "a `format()` call"),
+    ];
+    let wrong = cases.iter().filter(|(body, says)| named(body) != *says);
+    let wrong: Vec<String> = wrong.map(|(b, _)| format!("{}: {b}", named(b))).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_statement_from_the_caller_stays_one_through_a_function() {
+    let cases = [
+        ("begin execute trim(p); end;", "caller"),
+        ("begin execute rtrim(p, ';'); end;", "caller"),
+        ("begin execute lower(p); end;", "caller"),
+        ("begin execute replace(p, 'a', 'b'); end;", "caller"),
+        ("begin execute coalesce(p, 'select 1'); end;", "caller"),
+        ("begin execute coalesce(nullif(trim(p), ''), 'select 1'); end;", "caller"),
+        ("begin v := ''; v := p; execute v; end;", "caller"),
+        ("begin v := null; v := trim(p); w := v; execute w; end;", "caller"),
+        ("begin p := trim(p); execute p; end;", "caller"),
+        // One of a fixed list, or no longer the caller's.
+        ("begin if p not in ('a', 'b') then raise exception 'no'; end if; execute lower(p); end;", "nothing"),
+        ("begin if p not in ('a', 'b') then raise exception 'no'; end if; v := trim(p); execute v; end;", "nothing"),
+        ("begin p := 'select 1'; execute p; end;", "nothing"),
+        ("begin v := ''; execute v; end;", "nothing"),
+        ("begin v := 'select 1'; execute lower(v); end;", "nothing"),
+        ("begin execute coalesce(v, 'select 1'); end;", "nothing"),
+        ("begin execute md5(p); end;", "nothing"),
+    ];
+    let wrong = cases.iter().filter(|(body, says)| named(body) != *says);
+    let wrong: Vec<String> = wrong.map(|(b, _)| format!("{}: {b}", named(b))).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A fixed value for a parameter comes too late only for what gets into the statement as it was.
+#[test]
+fn a_value_that_reaches_no_statement_changes_nothing() {
+    let list = "if p not in ('asc', 'desc') then p := 'asc'; end if;";
+    let run = "execute 'select a from t order by a ' || p;";
+    let with = |declared: &str, before: &str, run: &str| {
+        let vs = found(&format!(
+            "create function public.f(p text, c text) returns void language plpgsql security \
+             definer as $body$ declare {declared} begin {before} {list} {run} end; $body$;"
+        ));
+        let row = vs.first().expect("a row");
+        row.grade == ViolationGrade::Defect
+    };
+    for (declared, before, run) in [
+        ("n int;", "n := length(p);", run),
+        ("v text;", "v := p;", run),
+        ("v text;", "v := 'x' || p; raise notice '%', v;", run),
+        ("v text; w text;", "v := p; w := v;", run),
+        (
+            "v text;",
+            "v := quote_literal(p);",
+            "execute 'select ' || v || ' order by ' || p;",
+        ),
+        (
+            "v text;",
+            "v := p;",
+            "execute 'select ' || quote_literal(v) || ' order by ' || p;",
+        ),
+        (
+            "v text;",
+            "v := p;",
+            "execute 'select $1 order by ' || p using v;",
+        ),
+        (
+            "n int;",
+            "n := length(p);",
+            "execute 'select ' || n || ' order by ' || p;",
+        ),
+    ] {
+        assert!(!with(declared, before, run), "held: {before} {run}");
+    }
+    for (declared, before, run) in [
+        ("v text;", "v := 'select ' || p;", "execute v;"),
+        (
+            "v text; w text;",
+            "v := p;",
+            "w := v; execute 'select 1 order by ' || w;",
+        ),
+        (
+            "v text; w text;",
+            "v := p; w := 'select ' || v;",
+            "execute w;",
+        ),
+        ("v text;", "select p into v;", "execute 'select ' || v;"),
+        ("v text;", "v := p;", "execute format('select %s', v);"),
+    ] {
+        assert!(with(declared, before, run), "a fault: {before} {run}");
+    }
+}

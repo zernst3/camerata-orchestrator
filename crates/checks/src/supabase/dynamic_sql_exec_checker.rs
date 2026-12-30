@@ -125,7 +125,7 @@ use super::function_access::{
     functions_of, input_parameters, without_repeats, Parameter, Reach, UndoFiles,
     FUNCTION_RULE_GLOBS,
 };
-use super::query_text::{query_expression, Names, Origin};
+use super::query_text::{query_expression, Names, Origin, PutIn};
 use super::splitter::{parse_dollar_tag, SqlStatement};
 use super::sql_quotes::{closing_paren, quoted_end, strip_sql_comments};
 use crate::arch_checker::{
@@ -452,18 +452,33 @@ fn find_statement_end(chars: &[char], from: usize) -> (usize, usize) {
     (chars.len(), chars.len())
 }
 
+/// The channel that each variable last got an unquoted value through (`None` once it was set to
+/// something safe).
+type VarState = std::collections::HashMap<String, Option<&'static str>>;
+
 /// Classify the query expression of an `EXECUTE`, or what a variable is set to: the unquoted
-/// channel it uses, or `None` for every safe shape (see the module doc's safe twins).
-fn classify_expr(expr: &str, names: &Names) -> Option<&'static str> {
-    if names.formats_unquoted(expr) {
-        return Some(
+/// channel it uses and whether a variable did so before, or `None` for every safe shape (see the
+/// module doc's safe twins).
+fn classify_expr(expr: &str, names: &Names, known: &VarState) -> Option<(&'static str, bool)> {
+    let joined = names
+        .concatenates_unquoted(expr)
+        .then_some(("string concatenation (`||`)", false));
+    match names.formats_unquoted(expr) {
+        Some(PutIn::Value) => Some((
             "a `format()` call using the non-escaping `%s` placeholder with a non-literal \
              argument",
-        );
+            false,
+        )),
+        // The row names what made the template, for there may be no `%s` to look for.
+        Some(PutIn::Template(template)) => joined
+            .or_else(|| classify_expr(template, names, known))
+            .or_else(|| {
+                let state = known.get(&template.to_lowercase()).copied().flatten()?;
+                Some((state, true))
+            })
+            .or(Some(("a `format()` call", false))),
+        None => joined,
     }
-    names
-        .concatenates_unquoted(expr)
-        .then_some("string concatenation (`||`)")
 }
 
 /// Parse a bare (unquoted) identifier starting EXACTLY at `lower[pos]`, requiring a real word
@@ -506,9 +521,7 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
     let chars: Vec<char> = stripped.chars().collect();
     let lower: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
 
-    // Variable name -> current classification (`None` once reassigned to something safe).
-    let mut var_state: std::collections::HashMap<String, Option<&'static str>> =
-        std::collections::HashMap::new();
+    let mut var_state = VarState::new();
     let mut worst: Option<(String, Origin)> = None;
 
     let mut pos = 0usize;
@@ -535,13 +548,20 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
                     _ => return Some(Hit::CallerSql),
                 }
             }
-            let inline = classify_expr(expr, &names).map(ToString::to_string);
+            let before = |state: &str| {
+                format!("{state}, assigned to a local variable before being EXECUTEd")
+            };
+            let inline = classify_expr(expr, &names, &var_state).map(|(state, by_variable)| {
+                if by_variable {
+                    before(state)
+                } else {
+                    state.to_string()
+                }
+            });
             let whole = names.is_caller_sql(expr).then(|| "a parameter".to_string());
             let hit = inline.or(whole).or_else(|| {
                 let state = var_state.get(&expr.to_lowercase()).copied().flatten()?;
-                Some(format!(
-                    "{state}, assigned to a local variable before being EXECUTEd"
-                ))
+                Some(before(state))
             });
             let origin = names.origin(expr);
             if let Some(mechanism) = hit {
@@ -560,7 +580,8 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
             let expr_start = skip_ws(&chars, after_ws + 2);
             let (expr_end, next_from) = find_statement_end(&chars, expr_start);
             let expr: String = chars[expr_start..expr_end.max(expr_start)].iter().collect();
-            var_state.insert(ident, classify_expr(&expr, &names));
+            let state = classify_expr(&expr, &names, &var_state).map(|(state, _)| state);
+            var_state.insert(ident, state);
             pos = next_from.max(after_ws + 2);
             continue;
         }
