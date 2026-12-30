@@ -1650,7 +1650,7 @@ mod bridge {
                     bridge.ack_post(&key, disposition, done.decision.id);
                 }
                 BridgeOp::Revoke { key, decision_ids } => {
-                    for id in decision_ids {
+                    for id in &decision_ids {
                         let (status, _) =
                             call(app, "POST", &format!("{uri}/{id}/revoke"), None).await;
                         // Already gone counts as done.
@@ -1662,7 +1662,7 @@ mod bridge {
                             "{status}"
                         );
                     }
-                    bridge.ack_revoke(&key);
+                    bridge.ack_revoke(&key, &decision_ids);
                 }
             }
         }

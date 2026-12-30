@@ -241,6 +241,7 @@ fn an_unknown_state_keeps_the_drafts_queue_untouched() {
                 seen: Some(String::new()),
                 replaces: None,
                 seen_severity: None,
+                leaves: None,
             },
         )]),
         ..DraftQueue::default()

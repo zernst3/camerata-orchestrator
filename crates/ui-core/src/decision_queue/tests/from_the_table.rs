@@ -377,3 +377,40 @@ fn one_pressed_again_after_a_refusal_says_how_severe_the_row_is_shown_now() {
     assert_eq!(sent_with(&store).as_deref(), Some("critical"));
     assert!(queue.is_empty());
 }
+
+/// The decision on a row whose group decision stopped counting was stored and its answer was lost.
+/// Undo takes back that decision only, also after the app was closed: the group's record is there as
+/// it was. Move to Unresolved takes back everything on the row.
+#[test]
+fn an_undo_after_a_lost_answer_leaves_the_decision_that_stopped_counting() {
+    for (closed, whole_row, left) in [
+        (false, false, Some(DecisionState::Confirmed)),
+        (true, false, Some(DecisionState::Confirmed)),
+        (false, true, None),
+    ] {
+        let (mut queue, store) = (DecisionQueue::default(), Store::default());
+        let of_group = store.record_at("a", DecisionState::Confirmed, "", ELSEWHERE);
+        *store.stopped.borrow_mut() = Some(of_group.clone());
+        read(&queue, &store);
+        let req = request("a", DecisionState::TechDebtNow, "", &of_group);
+        store.take(&req).expect("stored");
+        assert!(queue.keep(&req, true));
+        match whole_row {
+            true => queue.unresolve_waiting("a", NOW),
+            false => queue.undo_waiting("a", NOW),
+        }
+        if closed {
+            let on_screen = queue.wanted.borrow().clone();
+            queue = super::opened_again(&store, &queue.draft(&on_screen));
+        }
+        for _ in 0..2 {
+            read(&queue, &store);
+            let out = send(&queue, &store);
+            assert!(out.changed.is_empty(), "nobody else decided it: {out:?}");
+        }
+        let case = format!("closed: {closed}, whole row: {whole_row}");
+        assert_eq!(store.holds("a"), (left, 2), "{case}");
+        assert!(queue.is_empty() && store.posted().is_empty(), "{case}");
+        assert!(!read(&queue, &store).shown.contains_key("a"), "it is open");
+    }
+}

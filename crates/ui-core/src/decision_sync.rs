@@ -325,13 +325,13 @@ where
                 BridgeOp::Revoke { key, decision_ids } => {
                     match sent(bridge, &op, revoke_all(t, decision_ids)).await {
                         Ok(()) => {
-                            bridge.borrow_mut().ack_revoke(key);
+                            bridge.borrow_mut().ack_revoke(key, decision_ids);
                             out.stored_any = true;
                         }
                         // Decided again since, and that stands: the reviewer took back another
                         // decision than the one on the row.
                         Err(OpError::Changed(_)) => {
-                            bridge.borrow_mut().ack_revoke(key);
+                            bridge.borrow_mut().ack_revoke(key, decision_ids);
                             out.stored_any = true;
                             out.changed.push(key.clone());
                         }
