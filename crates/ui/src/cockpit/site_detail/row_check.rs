@@ -184,13 +184,19 @@ pub(super) async fn use_again(
         decision,
     };
     let done = writes.use_check_again(req).await.map_err(|e| e.message)?;
+    let answer_goes = row.stale_check.as_ref().is_some_and(|c| c.answer_goes);
+    let said = if answer_goes {
+        "Confirmed. The check is open again, without its answer.".to_string()
+    } else {
+        format!("{} Its check came with it.", reapply_done_message(row))
+    };
     Ok(Outcome {
         undo: Some((
             UndoAction::Checks(camerata_api_types::checks::wire::ChecksReq {
                 checks: done.checks,
                 answer: false,
             }),
-            format!("{} Its check came with it.", reapply_done_message(row)),
+            said,
         )),
         notice: None,
     })

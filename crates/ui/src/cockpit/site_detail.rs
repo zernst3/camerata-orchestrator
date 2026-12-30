@@ -25,6 +25,7 @@ use camerata_api_types::edits::{Edit, EditField, FindingAdded};
 use camerata_api_types::review::{FpReason, PossibleFalsePositive};
 use camerata_api_types::review_view::SiteRow;
 use camerata_ui_core::depends_on_check::answer::CheckStep;
+use camerata_ui_core::depends_on_check::half_typed::{same_texts, FormOf, HalfTyped, BACK_AGAIN};
 use camerata_ui_core::edits::anchor::{Leaving, PaneMemory};
 use camerata_ui_core::edits::{
     ack_detail, ack_line, ack_state, added_message, added_outcome, chord_hint, chord_letter,
@@ -54,6 +55,7 @@ pub(crate) const DETAIL_FORM_ID: &str = "site-detail-form";
 pub(crate) const EDIT_TEXT: &str = "site-detail-text";
 pub(crate) const EDIT_REASON: &str = "site-detail-reason";
 pub(crate) const EDIT_COMMIT: &str = "site-detail-commit";
+pub(crate) const FORM_CANCEL: &str = "site-detail-cancel";
 
 // ── What the view reports ─────────────────────────────────────────────────────────────────
 
@@ -1112,6 +1114,7 @@ fn FormFooter(
             }
             button {
                 class: "btn-edit-sm queue-prompt-cancel",
+                "data-control": FORM_CANCEL,
                 onclick: move |_| on_event.call(DetailEvent::Cancel),
                 "Cancel"
             }
@@ -1455,6 +1458,16 @@ pub(crate) struct DetailCtl {
     sending: Signal<BTreeSet<String>>,
     /// Counts the changes of site, so a form is told from one that looks the same on another row.
     site_no: Signal<u64>,
+    /// The forms of checks and answers that were left half filled in.
+    half_typed: Signal<HalfTyped>,
+}
+
+/// The form a Save was pressed in, to find it again when the answer comes.
+struct SavedForm {
+    site_no: u64,
+    /// Which form of a check it was, if it was one.
+    of: Option<FormOf>,
+    mode: DetailMode,
 }
 
 /// What a write the detail posted tells the review timer: the row, when the write is a decision
@@ -1501,6 +1514,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let timed_undo = use_signal(|| Option::<(u64, String)>::None);
     let sending = use_signal(BTreeSet::new);
     let site_no = use_signal(|| 0u64);
+    let half_typed = use_signal(HalfTyped::default);
     let mut now_ms = use_signal(|| 0u64);
     // The undo clock: four ticks a second, only while an undo's window is open (the last tick
     // lands after it closes and draws the bar spent).
@@ -1532,6 +1546,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         timed_undo,
         sending,
         site_no,
+        half_typed,
     }
 }
 
@@ -1564,12 +1579,14 @@ impl DetailCtl {
         self.mode.peek().is_form()
     }
 
-    /// Forget the open form and the notice: another site was focused.
+    /// Forget the open form and the notice: another site was focused. A half-filled form of a check
+    /// is kept for its row.
     pub(crate) fn reset(&self) {
         let mut mode = self.mode;
         let mut notice = self.notice;
         let mut site_no = self.site_no;
         site_no += 1;
+        self.half_typed.clone().write().leave(&mode.peek());
         if *mode.peek() != DetailMode::Viewing {
             mode.set(DetailMode::Viewing);
         }
@@ -1634,21 +1651,16 @@ impl DetailCtl {
             }
         }
         let next = reduce(mode.peek().clone(), &action, row, ctx);
+        let mut half_typed = self.half_typed;
+        let (next, back_again) = half_typed.write().turn(&mode.peek(), next, &action, row);
         let opened_snippet = matches!(&next, DetailMode::Add(_));
         mode.set(next);
         let mut notice = self.notice;
-        if matches!(
-            action,
-            DetailAction::BeginAck
-                | DetailAction::BeginAdd
-                | DetailAction::BeginMerge
-                | DetailAction::BeginSplit
-                | DetailAction::BeginEdit(_)
-                | DetailAction::BeginCheck
-                | DetailAction::BeginAnswer
-                | DetailAction::UseNote(_)
-        ) {
-            notice.set(None);
+        if action.opens_a_form() {
+            notice.set(back_again.then(|| DetailNotice {
+                warn: false,
+                text: BACK_AGAIN.to_string(),
+            }));
         }
         if opened_snippet && matches!(action, DetailAction::BeginAdd) {
             self.load_snippet();
@@ -1667,6 +1679,8 @@ impl DetailCtl {
             DetailEvent::Form(action) => self.form(action, row, ctx),
             DetailEvent::Cancel => {
                 let mut mode = self.mode;
+                let mut half_typed = self.half_typed;
+                half_typed.write().cancel();
                 mode.set(DetailMode::Viewing);
                 self.on_closed.call(());
             }
@@ -1710,7 +1724,11 @@ impl DetailCtl {
         let place = format!("{}:{}", row.path, row.line);
         let writes = self.api.peek().writes.clone();
         let sent = write.clone();
-        let saved = (*this.site_no.peek(), current.clone());
+        let saved = SavedForm {
+            site_no: *this.site_no.peek(),
+            of: FormOf::of(&current, row),
+            mode: current.clone(),
+        };
         let about = place.clone();
         let here = move |answer: Result<Posted, String>| {
             this.ended(&before.site_key);
@@ -1730,7 +1748,15 @@ impl DetailCtl {
                     let mut mode = this.mode;
                     let mut undo = this.undo;
                     let mut notice = this.notice;
-                    if this.still_open(&saved) {
+                    let still_open = this.still_open(&saved);
+                    if let Some(of) = &saved.of {
+                        let mut half_typed = this.half_typed;
+                        half_typed.write().saved(of, &saved.mode);
+                        if still_open {
+                            half_typed.write().cancel();
+                        }
+                    }
+                    if still_open {
                         mode.set(DetailMode::Viewing);
                     }
                     let stamped = outcome.stamp(this.now());
@@ -1754,7 +1780,7 @@ impl DetailCtl {
                     }
                     if this.still_open(&saved) {
                         let mut mode = this.mode;
-                        mode.set(saved.1.clone().with_error(message));
+                        mode.set(saved.mode.clone().with_error(message));
                     } else {
                         // Another row, or another form: a line in this pane can be out of sight
                         // and goes with the row, so it is said over the whole page.
@@ -1768,9 +1794,12 @@ impl DetailCtl {
     }
 
     /// Whether the form that was saved is still the open one: the same site and the same texts.
-    /// What was typed since is not lost, and neither is the form of another row.
-    fn still_open(&self, saved: &(u64, DetailMode)) -> bool {
-        *self.site_no.peek() == saved.0 && *self.mode.peek() == saved.1
+    /// What was typed since is not lost, and neither is the form of another row. A check's form that
+    /// was left and opened again is the same one too.
+    fn still_open(&self, saved: &SavedForm) -> bool {
+        let again = || saved.of.is_some() && self.half_typed.peek().open_one() == saved.of.as_ref();
+        same_texts(&self.mode.peek(), &saved.mode)
+            && (*self.site_no.peek() == saved.site_no || again())
     }
 
     /// `false` while the last form or stale line of the row is still being saved.

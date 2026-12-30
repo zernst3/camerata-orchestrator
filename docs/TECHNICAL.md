@@ -10334,6 +10334,15 @@ and `CutShort` says which of the four writes stopped. `Work::undo` reads that, s
 undoes the rest of a check or of an answer. The severities of a group go in one write
 (`EditStore::discard_all`). The screen reads the row again after an undo that was refused.
 
+An answer whose undo was cut short does not come over to a finding whose code changed: `waiting_with`
+finds its check by the False positive or by the Confirmed, `StaleCheckView::answer_goes` says so and
+`Work::use_again` brings the undo to its end before it writes the check on the new row.
+
+**Half typed.** `depends_on_check/half_typed.rs` (`HalfTyped`, held by `DetailCtl`) keeps the form of a
+check for its row and the form of an answer for its check when another row, another form or the question
+for a letter (`E`) takes the pane. A form that nobody typed in is not kept. Cancel, Esc and a Save that
+worked end it. It lives as long as the screen: another screen of the app ends it too.
+
 **The routes** are in `checks/routes.rs`: save, answer, undo, finish and use again, all under
 `/api/projects/:id/checks`. They refuse an earlier inspection as the decision routes do.
 

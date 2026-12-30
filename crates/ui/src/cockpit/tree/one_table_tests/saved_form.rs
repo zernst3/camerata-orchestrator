@@ -3,12 +3,15 @@
 
 use super::*;
 use crate::cockpit::site_detail::check_form::{CHECK_ADD, CHECK_BUTTON, CHECK_WHAT};
+use crate::cockpit::site_detail::row_check::{ANSWER_WHO, RECORD_ANSWER};
 use crate::cockpit::site_detail::undo_slot::DETAIL_UNDO;
-use crate::cockpit::site_detail::{EDIT_COMMIT, EDIT_REASON, EDIT_TEXT};
+use crate::cockpit::site_detail::{EDIT_COMMIT, EDIT_REASON, EDIT_TEXT, FORM_CANCEL};
 use crate::cockpit::tree::TREE_REGION_ID;
 use crate::cockpit::viewer::FOCUS_LOG;
 use crate::toast::{ToastKind, ToastLife};
+use camerata_ui_core::depends_on_check::half_typed::BACK_AGAIN;
 
+const CHECK_FORM: &str = "site-detail-check-form";
 const TYPED: &str = "Can the second row be reached?";
 
 /// Open rows a check can be written on.
@@ -187,7 +190,126 @@ async fn the_table_has_the_keyboard_after_a_check_is_undone() {
     assert!(focused.contains(&TREE_REGION_ID.to_string()), "{focused:?}");
 }
 
+/// Half a question and half an answer wait on their rows while another row is read. Cancel ends them.
+#[tokio::test(flavor = "current_thread")]
+async fn what_is_half_typed_in_a_check_is_there_again_on_its_row() {
+    let ds = dataset_base();
+    let [first, second] = two_rows(&ds);
+    let with_a_check = ds.rows.iter().find(|r| r.check.is_some()).expect("a check");
+    for (row, button, field, typed) in [
+        (&first, CHECK_BUTTON, CHECK_WHAT, TYPED),
+        (with_a_check, RECORD_ANSWER, ANSWER_WHO, "The owner said"),
+    ] {
+        let mut on = Page::on(Some(door_to(row))).await;
+        on.half_type(button, field, typed).await;
+        on.go_to(&second).await;
+        assert!(!on.html().contains(typed), "{field}: not on another row");
+        on.page.click(CHECK_BUTTON);
+        on.page.pump(100).await;
+        assert!(!on.html().contains(typed), "{field}: nor in its form");
+        on.go_to(row).await;
+        on.page.click(button);
+        on.page.pump(100).await;
+        assert!(on.html().contains(typed), "{field}: it is back");
+        assert!(on.html().contains(BACK_AGAIN), "{field}");
+        // Another form of the same row does not end it either.
+        on.page.click("edit-detail");
+        on.page.pump(100).await;
+        assert!(!on.html().contains(typed), "{field}");
+        on.page.click(button);
+        on.page.pump(100).await;
+        assert!(on.html().contains(typed), "{field}: back again");
+        // Nor does `E`, straight away or with the form of the field that its letter opens.
+        on.key("e").await;
+        assert!(!on.html().contains(CHECK_FORM), "{field}: E asks");
+        on.page.click(button);
+        on.page.pump(100).await;
+        assert!(on.html().contains(typed), "{field}: back after E");
+        on.key("e").await;
+        on.key("d").await;
+        assert!(on.html().contains(EDIT_REASON), "{field}: the detail opens");
+        on.page.click(FORM_CANCEL);
+        on.page.pump(100).await;
+        on.page.click(button);
+        on.page.pump(100).await;
+        assert!(on.html().contains(typed), "{field}: back after E and D");
+        on.page.click(FORM_CANCEL);
+        on.page.pump(100).await;
+        on.page.click(button);
+        on.page.pump(100).await;
+        assert!(!on.html().contains(typed), "{field}: cancelled");
+        assert!(!on.html().contains(BACK_AGAIN), "{field}");
+        assert!(on.written().is_empty());
+    }
+}
+
+/// A Save that ends after the reviewer left its row: saved, the form is empty of it; refused, the
+/// texts are there to be saved again.
+#[tokio::test(flavor = "current_thread")]
+async fn a_check_whose_save_is_refused_late_can_be_saved_again() {
+    const FIRST: &str = "Is the first row reached?";
+    for refused in [false, true] {
+        let (mut on, first) = a_save_that_ends_on_the_next_row(refused).await;
+        on.go_to(&first).await;
+        on.page.click(CHECK_BUTTON);
+        on.page.pump(100).await;
+        assert_eq!(on.html().contains(FIRST), refused);
+    }
+}
+
+/// The row was left and its form opened again while the Save was on its way: it closes as saved.
+#[tokio::test(flavor = "current_thread")]
+async fn a_form_opened_again_during_its_save_closes_with_it() {
+    let [first, second] = two_rows(&dataset_base());
+    let mut on = Page::on(Some(door_to(&first))).await;
+    on.type_a_check(TYPED).await;
+    on.writes.held_back.set(true);
+    on.page.click(EDIT_COMMIT);
+    on.page.pump(50).await;
+    on.go_to(&second).await;
+    on.go_to(&first).await;
+    on.page.click(CHECK_BUTTON);
+    on.page.pump(100).await;
+    assert!(on.html().contains(TYPED));
+    on.writes.held_back.set(false);
+    on.page.pump(400).await;
+    assert!(!on.html().contains(CHECK_FORM));
+    assert_eq!(on.written().len(), 1);
+}
+
+/// Refused once, sent again, and the form opened again meanwhile: it closes when that Save works,
+/// though the one that was sent had the refusal in it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_form_sent_again_after_a_refusal_closes_too() {
+    let [first, second] = two_rows(&dataset_base());
+    let mut on = Page::on(Some(door_to(&first))).await;
+    on.type_a_check(TYPED).await;
+    *on.writes.refuse.borrow_mut() = Some("The project is locked.".to_string());
+    on.page.click(EDIT_COMMIT);
+    on.page.pump(400).await;
+    assert!(on.html().contains("The project is locked."));
+    *on.writes.refuse.borrow_mut() = None;
+    on.writes.held_back.set(true);
+    on.page.click(EDIT_COMMIT);
+    on.page.pump(50).await;
+    on.go_to(&second).await;
+    on.go_to(&first).await;
+    on.page.click(CHECK_BUTTON);
+    on.page.pump(100).await;
+    assert!(on.html().contains(TYPED));
+    on.writes.held_back.set(false);
+    on.page.pump(400).await;
+    assert!(!on.html().contains(CHECK_FORM));
+}
+
 impl Page {
+    async fn half_type(&mut self, button: &str, field: &str, typed: &str) {
+        self.page.click(button);
+        self.page.pump(100).await;
+        self.page.type_text(field, typed);
+        self.page.pump(50).await;
+    }
+
     async fn refused_and_read_again(&mut self, control: &str) {
         let read = self.kept(|k| *k.reads.peek());
         *self.writes.refuse.borrow_mut() = Some("Only a part of this could be undone.".into());

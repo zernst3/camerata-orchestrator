@@ -1169,9 +1169,15 @@ pub fn decision_line(row: &SiteRow, ctx: &DetailContext) -> DecisionLine {
         };
     }
     if let Some(stale) = &row.stale_decision {
+        let answer_goes = row.stale_check.as_ref().is_some_and(|c| c.answer_goes);
+        let check = if answer_goes {
+            ANSWER_WAS_TAKEN_BACK
+        } else {
+            ""
+        };
         return DecisionLine {
             text: format!(
-                "{}{}{}",
+                "{}{check}{}{}",
                 stale_decision_text(stale),
                 moved_since_text(row),
                 calls_since_text(row)
@@ -1271,6 +1277,10 @@ fn moved_since_text(row: &SiteRow) -> &'static str {
         false => "",
     }
 }
+
+/// What the stale line says of a check whose answer was being taken back when the code changed.
+pub const ANSWER_WAS_TAKEN_BACK: &str =
+    " \u{b7} its answer was being taken back, so Reapply brings the check back without it";
 
 /// The most calls that the decision line names.
 const MOST_CALLS: usize = 10;
@@ -1798,6 +1808,23 @@ pub enum DetailAction {
     Split(SplitChoice),
     Add(AddField, String),
     Cancel,
+}
+
+impl DetailAction {
+    /// It opens a form in the pane, in the place of the one that is there.
+    pub fn opens_a_form(&self) -> bool {
+        matches!(
+            self,
+            Self::BeginAck
+                | Self::BeginAdd
+                | Self::BeginMerge
+                | Self::BeginSplit
+                | Self::BeginEdit(_)
+                | Self::BeginCheck
+                | Self::BeginAnswer
+                | Self::UseNote(_)
+        )
+    }
 }
 
 /// The form after `action`. Writing and loading are the controller's; this only changes what is

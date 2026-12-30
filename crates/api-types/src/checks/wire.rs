@@ -117,6 +117,9 @@ pub struct AnsweredView {
 pub struct StaleCheckView {
     pub id: String,
     pub what: String,
+    /// Its answer was being taken back, so only the check comes over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answer_goes: bool,
 }
 
 impl RowCheckView {
@@ -130,6 +133,7 @@ impl From<&CheckRecord> for StaleCheckView {
         Self {
             id: c.id.clone(),
             what: c.question.what.clone(),
+            answer_goes: c.cut_short() == Some(CutShort::UndoOfAnswer),
         }
     }
 }

@@ -948,11 +948,17 @@ async fn an_answer_cut_short_is_finished_as_it_was_given() {
 /// What an undo was stopped at: the write of the decision, of the severity or of the check itself.
 /// The last one leaves the file as it was when the undo had begun.
 const STOPPED_AT: [&str; 3] = ["decisions", "edits", "checks"];
+/// As the last one, for an answer that changed no severity.
+const CHECKS_AFTER_DECISIONS: &str = "checks after decisions";
 
 /// Undo `check` and let the write of `store` fail, or the last one of the check, and start again.
 async fn undone_in_part(fx: Fixture, check: &str, answer: bool, store: &str) -> Fixture {
     let ids = [check.to_string()];
-    let blocked = if store == "checks" { "edits" } else { store };
+    let blocked = match store {
+        "checks" => "edits",
+        CHECKS_AFTER_DECISIONS => "decisions",
+        store => store,
+    };
     fx.block(blocked);
     let (status, refused) = fx.undo(&ids, answer).await;
     assert_eq!(
@@ -964,7 +970,7 @@ async fn undone_in_part(fx: Fixture, check: &str, answer: bool, store: &str) -> 
         .unwrap()
         .contains("undo the rest"));
     fx.unblock(blocked);
-    if store == "checks" {
+    if ["checks", CHECKS_AFTER_DECISIONS].contains(&store) {
         let begun = std::fs::read(fx.file("checks")).unwrap();
         let (status, done) = fx.undo(&ids, answer).await;
         assert_eq!(status, StatusCode::OK, "{done}");
@@ -1320,6 +1326,58 @@ async fn a_changed_finding_shows_its_check_waiting_and_use_it_again_brings_all_o
         let row = fx.row("src/a.rs").await;
         assert!(row.check.is_none() && row.decision.is_none(), "{answer}");
         assert_eq!(row.stale_check.as_ref().map(|c| &c.id), Some(&id));
+    }
+}
+
+/// An answer somebody was taking back is not offered as one: its undo comes to its end and the check
+/// comes over open, whichever of its two decisions was still there.
+#[tokio::test]
+async fn a_half_undone_answer_does_not_come_over_to_a_changed_finding() {
+    for (question, answer, store) in [
+        (payload_question(), 1, "edits"),
+        (payload_question(), 1, "checks"),
+        (intended_question(), 0, "decisions"),
+        (intended_question(), 0, CHECKS_AFTER_DECISIONS),
+    ] {
+        let fx = Fixture::new();
+        let id = fx
+            .check("src/a.rs", question.clone(), Some(CheckResult::High))
+            .await;
+        let ids = [id.clone()];
+        fx.answer(&ids, answer).await;
+        let fx = undone_in_part(fx, &id, true, store).await;
+        fx.inspect(moved(), "2026-11-09T10:00:00Z");
+        let row = fx.row("src/a.rs").await;
+        let waits = row.stale_check.as_ref().expect("a check that waits");
+        assert!(waits.answer_goes && waits.id == id, "{store}: {waits:?}");
+        let stale = row.stale_decision.as_ref().expect("a stale decision");
+        let decision = NewDecisionReq {
+            state: stale.state.clone(),
+            reason: stale.reason.clone(),
+            ..fx.shown(confirmed(Scope::Site, &row.site_key)).await
+        };
+        let req = UseCheckAgainReq {
+            check: id.clone(),
+            decision,
+        };
+        let (status, done) = fx.post("checks/use-again", json!(req)).await;
+        assert_eq!(status, StatusCode::OK, "{store}: {done}");
+        let row = fx.row("src/a.rs").await;
+        let check = check_of(&row).clone();
+        assert_eq!(check.standing, CheckStanding::Open, "{store}");
+        assert_eq!(
+            (check.question, check.answered),
+            (question, None),
+            "{store}"
+        );
+        assert_eq!(state_of(&row), Some(DecisionState::Confirmed), "{store}");
+        assert_eq!(row.severity, "high", "{store}");
+        // One undo, and the old check waits again, without its answer.
+        let (status, done) = fx.undo(&[check.id], false).await;
+        assert_eq!(status, StatusCode::OK, "{store}: {done}");
+        let row = fx.row("src/a.rs").await;
+        let waits = row.stale_check.as_ref().expect("it waits again");
+        assert!(waits.id == id && !waits.answer_goes, "{store}: {waits:?}");
     }
 }
 

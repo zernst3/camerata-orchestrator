@@ -339,4 +339,45 @@ fn the_next_rows_form_stays_when_a_save_ends_late() {
         "Half a question"
     );
     assert!(stack.js_bool(&on("check-what")), "the keyboard stays");
+
+    // Half a question waits on its row while another one is read. Cancel ends it.
+    let question = "(document.querySelector('#check-what')?.value ?? '')";
+    let go_to = |place: &str| {
+        stack.click(".site-row .col-loc", place);
+        let where_ = support::js_str(place);
+        stack.wait_for(
+            "the detail of the row",
+            &format!("T.has('.site-detail .site-detail-where', {where_}) && !document.querySelector('#check-what')"),
+        );
+    };
+    go_to(&place_of(&model, "sql-05"));
+    go_to(&next);
+    stack.click(OPEN_CHECK, "");
+    stack.wait_for(
+        "half a question is back",
+        &format!("{question} === 'Half a question'"),
+    );
+    // `E` takes the pane from the table: the question waits then too.
+    stack.click(".site-row .col-loc", &next);
+    stack.key("e");
+    stack.wait_for(
+        "the pane asks for a letter",
+        "!document.querySelector('#check-what')",
+    );
+    stack.click(OPEN_CHECK, "");
+    stack.wait_for(
+        "half a question is back after E",
+        &format!("{question} === 'Half a question'"),
+    );
+    stack.click("[data-control='site-detail-cancel']", "Cancel");
+    stack.wait_for(
+        "the form is closed",
+        "!document.querySelector('#check-what')",
+    );
+    stack.click(OPEN_CHECK, "");
+    stack.wait_for(
+        "the form is open",
+        "!!document.querySelector('#check-what')",
+    );
+    assert_ne!(stack.js_string(question), "Half a question");
 }
