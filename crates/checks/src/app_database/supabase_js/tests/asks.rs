@@ -102,7 +102,7 @@ fn a_row_that_the_code_does_not_show_is_said() {
         ["orders writes[note, *]"]
     );
     assert_eq!(
-        asked("const rows = []; rows.push({ a: 1 }); supabase.from('orders').insert(rows);"),
+        asked("const rows = []; rows.push(body); supabase.from('orders').insert(rows);"),
         ["orders writes[*]"]
     );
 }

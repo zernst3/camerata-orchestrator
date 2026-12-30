@@ -146,8 +146,9 @@ impl<'t> Reader<'t> {
             return Columns::open();
         }
         let is_set = |i: usize| self.is(i, &["union", "intersect", "except"]);
-        // `with ... select ... union ...`: the names count for all parts.
-        if !self.is(start, &["with"]) {
+        // `with ... select ... union ...`: the names count for all parts. An `insert` has its query
+        // inside.
+        if !self.is(start, &["with", "insert", "replace"]) {
             if let Some(at) = self.next(start..end, is_set) {
                 let first = self.query(start..at, named, up);
                 let mut next = at + 1;

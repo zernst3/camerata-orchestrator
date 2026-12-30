@@ -149,3 +149,12 @@ fn a_piece_names_rows_of_the_statement_around_it() {
     let found = compared_with(&[SHOP], "", &[("src/q.ts", code)]);
     assert!(found.not_compared.is_empty(), "{:?}", found.not_compared);
 }
+
+#[test]
+fn the_end_of_an_insert_belongs_to_no_part_of_its_query() {
+    let sql = "insert into orders (id, total) select id, total from orders
+        union all select id, 1 from (select id from orders) o on conflict (id) do nothing";
+    let found = asked(sql);
+    assert!(differences(&found).is_empty(), "{:?}", differences(&found));
+    assert!(found.not_compared.is_empty(), "{:?}", found.not_compared);
+}

@@ -6,14 +6,17 @@ use std::collections::BTreeSet;
 use crate::client_server::syntax::{At, Program, Value};
 use crate::extract::paths::is_test_path;
 
-/// Words in the name of an address that say nothing of what is stored there.
+/// Words in the name of an address that say nothing of what is stored there. A region has the same
+/// tables as the next one.
 const PLAIN_WORDS: &[&str] = &[
     "ACCELERATE",
     "ADDRESS",
     "ADMIN",
     "ADMINISTRATOR",
+    "APAC",
     "API",
     "APP",
+    "ASIA",
     "BASE",
     "BROWSER",
     "CI",
@@ -38,11 +41,14 @@ const PLAIN_WORDS: &[&str] = &[
     "DRIZZLE",
     "DSN",
     "E2E",
+    "EAST",
     "EDGE",
     "ENDPOINT",
     "ENV",
+    "EU",
     "EXPO",
     "GATSBY",
+    "GLOBAL",
     "HOST",
     "HOSTNAME",
     "INTEGRATION",
@@ -99,6 +105,7 @@ const PLAIN_WORDS: &[&str] = &[
     "READ",
     "READER",
     "READONLY",
+    "REGION",
     "REPLICA",
     "RESOLVED",
     "REST",
@@ -122,15 +129,18 @@ const PLAIN_WORDS: &[&str] = &[
     "TIMEOUT",
     "TRANSACTION",
     "TRIMMED",
+    "UK",
     "UNPOOLED",
     "URI",
     "URL",
+    "US",
     "USER",
     "USERNAME",
     "VALUE",
     "VERCEL",
     "VITE",
     "VUE",
+    "WEST",
     "WRITE",
     "WRITER",
 ];

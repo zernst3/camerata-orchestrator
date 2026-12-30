@@ -33,6 +33,10 @@ pub use left_out::{
 
 use camerata_api_types::app_database::RepoDatabase;
 
+/// The file that names the packages of a repository beside its `package.json`. Imports from one
+/// package into another are found only with it.
+const WORKSPACE: &str = "pnpm-workspace.yaml";
+
 /// Reads one client or one schema source of a repository.
 pub trait Reader {
     /// `files` are all files of the repository, each with its path from the top.

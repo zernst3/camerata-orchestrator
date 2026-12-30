@@ -12,6 +12,7 @@ use camerata_api_types::app_database::RepoDatabase;
 
 use super::other_places::asks_in_text;
 use crate::app_database::tag_types::without_tag_types;
+use crate::app_database::WORKSPACE;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::{in_parallel, is_ecma};
 use crate::model_calls::skipped;
@@ -65,7 +66,8 @@ impl<'f> Prepared<'f> {
             return found;
         }
         // Of the other files the parser takes the names and what the settings say.
-        let is_read = |path: &str| is_ecma(path) || path.ends_with(".json");
+        let is_read =
+            |path: &str| is_ecma(path) || path.ends_with(".json") || path.ends_with(WORKSPACE);
         let read = files.iter().filter(|(path, _)| is_read(path));
         more.extend(read.map(|(path, text)| {
             let text = whole.get(path.as_str()).unwrap_or(text);

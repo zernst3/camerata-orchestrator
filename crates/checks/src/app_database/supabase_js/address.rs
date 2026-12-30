@@ -18,7 +18,7 @@ use super::client::{is_maker, Client};
 use crate::app_database::settings::{abouts, addresses, is_beside_the_app, words_of, About};
 use crate::client_server::syntax::module::{Binding, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{is_ecma, At, Program, Value};
+use crate::client_server::syntax::{is_ecma, At, FileId, Program, Value};
 use crate::client_server::text::{plain, ParamRef, Piece, Reader};
 use crate::supabase::config::{project_ids, settings_file};
 use crate::supabase::replay_files::series;
@@ -52,10 +52,11 @@ enum Address {
 /// The addresses of all clients of a repository.
 pub(super) struct Addresses {
     of: HashMap<At, BTreeSet<Address>>,
-    /// Whether a client may ask another project than the one of the files.
-    may_differ: bool,
-    /// The same, without what tests and scripts ask.
-    app_may_differ: bool,
+    /// What the address of each client is about, with its file and whether that is one of the app
+    /// itself.
+    abouts: Vec<(FileId, bool, Option<About>)>,
+    /// The project that the settings name is none of the hosts in the code.
+    is_foreign: bool,
     /// The hosts that are known to be a project of the files, with the folders whose config names
     /// it.
     own: BTreeMap<String, BTreeSet<String>>,
@@ -111,19 +112,16 @@ impl Addresses {
             Address::NotShown(name) => Some(Some(words_of(name)).filter(|about| !about.is_empty())),
             Address::Local => None,
         };
-        let differ = |all: &mut dyn Iterator<Item = &Address>| {
-            let all: BTreeSet<Option<About>> = all.filter_map(about).collect();
-            all.len() > 1 || is_foreign
-        };
-        let may_differ = differ(&mut of.values().flatten());
-        // What only a test or a script asks says nothing of a client in the app.
-        let is_in_the_app = |at: &At| !is_beside_the_app(program.path(at.file));
-        let in_the_app = of.iter().filter(|(at, _)| is_in_the_app(at));
-        let app_may_differ = differ(&mut in_the_app.flat_map(|(_, all)| all));
+        let all = of.iter().flat_map(|(at, all)| {
+            let in_the_app = !is_beside_the_app(program.path(at.file));
+            let all = all.iter().filter_map(about);
+            all.map(move |about| (at.file, in_the_app, about))
+        });
+        let abouts: Vec<(FileId, bool, Option<About>)> = all.collect();
         Addresses {
             of,
-            may_differ,
-            app_may_differ,
+            abouts,
+            is_foreign,
             own,
             folders: folders(files),
         }
@@ -165,19 +163,51 @@ impl Addresses {
         near.max_by_key(|folder| folder.len()).cloned()
     }
 
+    /// Whether the clients that run in one program with `file` have more than one address. Another
+    /// program has clients of its own.
+    fn may_differ(&self, program: &Program<'_>, file: FileId, in_the_app: bool) -> bool {
+        // What only a test or a script asks says nothing of a client in the app.
+        let all = self
+            .abouts
+            .iter()
+            .filter(|(_, is_in, _)| *is_in || !in_the_app);
+        let all: BTreeSet<&Option<About>> = all.map(|(_, _, about)| about).collect();
+        if all.len() < 2 || self.is_foreign {
+            return self.is_foreign;
+        }
+        let beside = self
+            .abouts
+            .iter()
+            .filter(|(at, is_in, _)| (*is_in || !in_the_app) && program.programs().meet(*at, file));
+        beside
+            .map(|(_, _, about)| about)
+            .collect::<BTreeSet<_>>()
+            .len()
+            > 1
+    }
+
     /// Why the files may describe another database than the one this client asks.
-    pub(super) fn elsewhere(&self, client: &Client) -> Option<String> {
-        if !self.may_differ {
+    pub(super) fn elsewhere(
+        &self,
+        program: &Program<'_>,
+        client: &Client,
+        file: FileId,
+    ) -> Option<String> {
+        if !self.may_differ(program, file, false) {
             return None;
         }
         let own = client.made_at.and_then(|at| self.of.get(&at));
         let mut own = own.into_iter().flatten();
         let (Some(address), None) = (own.next(), own.next()) else {
-            return self.app_may_differ.then(|| NOT_SHOWN.to_string());
+            return self
+                .may_differ(program, file, true)
+                .then(|| NOT_SHOWN.to_string());
         };
         match address {
             Address::Local => None,
-            Address::NotShown(_) => self.app_may_differ.then(|| NOT_SHOWN.to_string()),
+            Address::NotShown(_) => self
+                .may_differ(program, file, true)
+                .then(|| NOT_SHOWN.to_string()),
             Address::Named(name) if is_own(&self.own, name) => None,
             Address::Named(name) => Some(format!(
                 "its client has the address `{name}`, which may be another project than the one \
@@ -349,11 +379,15 @@ fn settled(program: &Program<'_>, at: At, found: BTreeSet<Address>) -> BTreeSet<
     }
 }
 
+fn last_of(name: &str) -> String {
+    name.rsplit('.').next().unwrap_or_default().to_string()
+}
+
 /// `src/env.ts:url` is a value of the code that no text shows.
 fn of_a_place(address: Address) -> Address {
     match &address {
         Address::Named(name) if !is_constant(name) => match name.rsplit_once(':') {
-            Some((path, name)) if is_ecma(path) => Address::NotShown(name.to_string()),
+            Some((path, name)) if is_ecma(path) => Address::NotShown(last_of(name)),
             _ => address,
         },
         _ => address,

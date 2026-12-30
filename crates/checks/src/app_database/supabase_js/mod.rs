@@ -13,6 +13,7 @@ mod clients;
 mod column;
 mod filter;
 mod listeners;
+mod made;
 mod origin;
 mod other_places;
 mod prepared;
@@ -237,7 +238,7 @@ impl<'s> Asking<'_, 's> {
             end_line: chain.last as usize,
         };
         // Which columns a query of another project asks for says nothing about these files.
-        if let Some(why) = self.addresses.elsewhere(&client) {
+        if let Some(why) = self.addresses.elsewhere(self.program, &client, self.file) {
             let table = Shown::NotShown { not_shown: why };
             let nothing = Fields {
                 names: Vec::new(),
@@ -484,7 +485,9 @@ impl<'s> Asking<'_, 's> {
                 varies = row.varies;
                 // The compiler checks a type of the live database, but only against its own table.
                 let is_checked = |of: &String| table.get().is_some_and(|t| t.name == *of);
-                let all = row.all && row.of.iter().all(is_checked);
+                // `const rows = []`, filled in a way that was not seen: no row has no name at all.
+                let is_empty = row.names.is_empty() && row.of.is_empty();
+                let all = row.all && !is_empty && row.of.iter().all(is_checked);
                 reading.write(row.names, all);
                 if link.method != "update" && row.of.is_empty() {
                     reading.adds_rows();

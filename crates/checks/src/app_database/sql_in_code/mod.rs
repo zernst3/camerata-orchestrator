@@ -30,7 +30,7 @@ use super::compare::reasons::PUT_TOGETHER;
 use super::models::drizzle::{makes_tables, tables_made};
 use super::sql_files::is_of_another_store;
 use super::tag_types::without_tag_types;
-use super::Reader;
+use super::{Reader, WORKSPACE};
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{is_ecma, At, Program};
@@ -121,7 +121,7 @@ impl Reader for SqlInCode {
         let is_wanted = |path: &str| shows.contains(path) || candidates.contains(path);
         let read = files
             .iter()
-            .filter(|(p, _)| is_wanted(p) || p.ends_with(".json"));
+            .filter(|(p, _)| is_wanted(p) || p.ends_with(".json") || p.ends_with(WORKSPACE));
         let read: Vec<(String, String)> = read
             .map(|(path, text)| {
                 let plain = without_tag_types(text).unwrap_or_else(|| text.clone());

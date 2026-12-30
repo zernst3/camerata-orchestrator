@@ -52,7 +52,7 @@ impl<'s> Asking<'_, 's> {
             }
             let object = tree.child(*member, "object");
             let client = object.and_then(|o| self.client_of_a_channel(o));
-            let elsewhere = client.map(|c| self.addresses.elsewhere(&c));
+            let elsewhere = client.map(|c| self.addresses.elsewhere(self.program, &c, self.file));
             let place = Place {
                 path,
                 line: tree.line(event) as usize,

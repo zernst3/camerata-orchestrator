@@ -4,9 +4,10 @@
 use std::collections::BTreeSet;
 
 use super::clients::Clients;
+use super::made;
 use super::typed;
 use crate::client_server::limits::MAX_USES;
-use crate::client_server::syntax::module::Module;
+use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 
@@ -141,26 +142,42 @@ fn read(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) ->
             open.push(here(tree.child(node, "right")?));
             Some(())
         }
-        // `lines.map((line) => ({ sku: line.sku }))`
         "call_expression" => {
-            let function = tree.child(node, "function")?;
-            if tree.child(function, "property").map(|p| tree.text(p)) != Some("map") {
-                return None;
-            }
-            let each = program.value(here(*module.arguments(node).first()?));
-            let Value::Code(each) = each else {
-                return None;
-            };
-            let returns = program.returns(each);
-            found.varies |= returns.len() > 1;
-            open.extend(returns.iter().copied());
-            (!returns.is_empty()).then_some(())
+            let made = made::by_call(program, here(node))?;
+            found.varies |= made.len() > 1;
+            open.extend(made);
+            Some(())
         }
-        "identifier" => {
-            let added = added_later(module, node)?;
+        // `result.row`, of a function that gives `{ row }` or `{ error }`
+        "member_expression" => match made::field(program, here(node)) {
+            Some(made) => {
+                found.varies |= made.len() > 1;
+                open.extend(made);
+                Some(())
+            }
+            None => behind(program, here(node), open),
+        },
+        "identifier" | "shorthand_property_identifier" => {
+            let (added, rows) = added_later(module, node)?;
+            open.extend(rows.into_iter().map(here));
             found.varies |= !added.is_empty();
             found.names.extend(added);
-            behind(program, here(node), open)
+            // `{ rows }` with `const rows = [...]`
+            if tree.is(node, "shorthand_property_identifier") {
+                if let Some(Binding::Value(value)) = module.binding(tree.text(node), node) {
+                    open.push(here(*value));
+                    return Some(());
+                }
+            }
+            // Before its value: that one says nothing of what a list got later.
+            match made::taken_out(program, here(node)) {
+                Some(made) => {
+                    found.varies |= made.len() > 1;
+                    open.extend(made);
+                    Some(())
+                }
+                None => behind(program, here(node), open),
+            }
         }
         _ => behind(program, here(node), open),
     }
@@ -211,16 +228,23 @@ fn own_name(
 
 /// The names that the code gives the object behind a name after it was made: `row.note = note`.
 /// `None` when something else may have changed what is in it.
-fn added_later(module: &Module<'_>, name: NodeId) -> Option<Vec<String>> {
+///
+/// The second list has the rows that it puts into a list: `rows.push({ id })`.
+fn added_later(module: &Module<'_>, name: NodeId) -> Option<(Vec<String>, Vec<NodeId>)> {
     let tree = &module.tree;
     let (uses, all) = module.uses_of(tree.text(name), name, MAX_USES);
-    let mut names = Vec::new();
+    let (mut names, mut rows) = (Vec::new(), Vec::new());
     for one in uses {
         let parent = tree.parent(one);
         match tree.kind(parent) {
             "member_expression" if tree.field(one) == "object" => {
                 let key = tree.text(tree.child(parent, "property")?);
                 let around = tree.parent(parent);
+                let is_called = tree.is(around, "call_expression");
+                if matches!(key, "push" | "unshift") && is_called {
+                    rows.extend(module.arguments(around));
+                    continue;
+                }
                 let changes_a_list = matches!(key, "push" | "unshift" | "splice" | "fill");
                 if changes_a_list || tree.is(around, "unary_expression") {
                     return None;
@@ -246,5 +270,5 @@ fn added_later(module: &Module<'_>, name: NodeId) -> Option<Vec<String>> {
             _ => {}
         }
     }
-    all.then_some(names)
+    all.then_some((names, rows))
 }
