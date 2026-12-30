@@ -402,3 +402,14 @@ name their own rows, 25 got no word. The time is about 10 percent shorter than i
 belongs to a query, 6 times the files are behind or don't make a table. Twelve of the 13 conditions are one helper in one app: three
 queries with four conditions each. Said once with its places, it would be one point. Counted that way, one for each cause and file,
 the 53 points are 34, which is 2.1 per app, and no fault is hidden by it.
+
+### Added: `718ad117fc2dc8dbc6203f2a2734f0ec0037f663`, one step later
+
+Made before the section above could be read. The same three sets: 67 certain, 14 can't tell, none passed over, 0 of 52 look-alikes, 1 false
+report on the unchanged apps. "Can't tell" goes from 53 to 50, which is 3.1 per app.
+
+- **Cause 3 is mended** (a function that gives several forms). The reason "only some forms of the row have it" is true and good.
+- **Rows that a schema checks hold up well.** Of 21 correct made-up rows (`passthrough`, `omit`, `pick`, `extend`, `merge`, `transform`,
+  `partial`, a union, a record, an array) only one is reported: a field with `z.never()`, which no row ever has. All three faults are certain.
+- **Causes 1 and 2 are still there**, and cause 2 has one form more, which was "can't tell" one step before:
+  `rows.push({ total }); rows[0].shop_id = s;` reports `shop_id` as left out.
