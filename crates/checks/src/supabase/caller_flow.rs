@@ -30,6 +30,7 @@ pub(super) struct Flow<'a> {
     params: &'a [String],
     pieces: Vec<Range<usize>>,
     ifs: Vec<If>,
+    handled: Vec<Handled>,
 }
 
 struct If {
@@ -37,10 +38,17 @@ struct If {
     conditions: Vec<Range<usize>>,
 }
 
+/// A block whose handler goes on after an error that a `raise` in `body` made.
+struct Handled {
+    body: Range<usize>,
+}
+
 /// The words that open a condition, and those that open a value.
 const ASKS: &[&str] = &[
     "where", "if", "when", "elsif", "elseif", "and", "or", "on", "assert", "having",
 ];
+/// The levels of a `raise` that is only a message.
+const MESSAGES: &[&str] = &["notice", "warning", "info", "log", "debug"];
 const GIVES: &[&str] = &["set", "values", "insert"];
 const WRITES: &[&str] = &["update", "delete", "truncate", "merge"];
 
@@ -59,6 +67,7 @@ impl<'a> Flow<'a> {
             params,
             pieces,
             ifs: ifs(code),
+            handled: handled(code),
         }
     }
 
@@ -77,10 +86,15 @@ impl<'a> Flow<'a> {
         let decides = |act: &Range<usize>| {
             self.is_covered(act, marks, &derived)
                 || self.ifs.iter().any(|one| {
-                    self.asks(one, marks, &derived)
-                        && (one.whole.contains(&act.start)
-                            || (self.stops_before(one, act.start)
-                                && !self.is_avoided(one, marks, &derived)))
+                    let Some(asked) = self.asks(one, marks, &derived) else {
+                        return false;
+                    };
+                    if one.whole.contains(&act.start) {
+                        // What stands in a branch before the question is done without it.
+                        return act.start > asked.start;
+                    }
+                    self.stops_before(one, asked.start, act.start)
+                        && !self.is_avoided(one, asked, marks, &derived)
                 })
         };
         if asserted || acts.iter().all(decides) {
@@ -90,10 +104,17 @@ impl<'a> Flow<'a> {
         }
     }
 
-    /// Whether `one` raises an error, or ends the function ahead of `act`, on every way to it.
-    fn stops_before(&self, one: &If, act: usize) -> bool {
-        let ends = one.whole.start < act && self.does(one, "return", &["query", "next"]);
-        (self.raises(one) || ends) && self.around(one).all(|other| other.whole.contains(&act))
+    /// Whether `one` raises an error, or ends the function ahead of `act`, on every way to it. Only
+    /// what stands behind `from` counts, where the question is.
+    fn stops_before(&self, one: &If, from: usize, act: usize) -> bool {
+        let rest = from..one.whole.end;
+        let ends = one.whole.start < act && self.returns(&rest);
+        let swallowed = self
+            .handled
+            .iter()
+            .any(|block| block.body.contains(&from) && !block.body.contains(&act));
+        ((self.raises(&rest) && !swallowed) || ends)
+            && self.around(one).all(|other| other.whole.contains(&act))
     }
 
     /// Every `if` that holds `one`.
@@ -108,24 +129,46 @@ impl<'a> Flow<'a> {
         let derived = self.derived(marks);
         !self.handles_errors()
             && self.ifs.iter().any(|one| {
-                self.raises(one)
-                    && self.around(one).next().is_none()
-                    && self.asks(one, marks, &derived)
-                    && !self.is_avoided(one, marks, &derived)
+                self.around(one).next().is_none()
+                    && self.asks(one, marks, &derived).is_some_and(|asked| {
+                        self.raises(&(asked.start..one.whole.end))
+                            && !self.is_avoided(one, asked, marks, &derived)
+                    })
             })
     }
 
-    /// Whether a condition of `one` holds the caller's id, or what a query about it found.
-    fn asks(&self, one: &If, marks: &[String], derived: &BTreeSet<String>) -> bool {
-        one.conditions.iter().any(|c| {
+    /// The first condition of `one` that holds the caller's id, or what a query about it found.
+    fn asks<'f>(
+        &self,
+        one: &'f If,
+        marks: &[String],
+        derived: &BTreeSet<String>,
+    ) -> Option<&'f Range<usize>> {
+        one.conditions.iter().find(|c| {
+            let c = *c;
             !self.places(c.clone(), marks, derived).is_empty()
                 || self.asks_for_what_was_found(c, marks, derived)
         })
     }
 
-    /// `if p_strict and auth.uid() is null then raise`: whoever sends `false` is never stopped.
-    fn is_avoided(&self, one: &If, marks: &[String], derived: &BTreeSet<String>) -> bool {
-        let asked = &one.conditions[0];
+    /// `if p_strict and auth.uid() is null then raise`: whoever sends `false` is never stopped. Nor
+    /// is anybody who takes a branch of `one` before `asked`, its first condition on the caller.
+    fn is_avoided(
+        &self,
+        one: &If,
+        asked: &Range<usize>,
+        marks: &[String],
+        derived: &BTreeSet<String>,
+    ) -> bool {
+        let goes_on = one.conditions.windows(2).any(|pair| {
+            let branch = pair[0].end..pair[1].start;
+            pair[0].start < asked.start
+                && self.names_a_parameter(&pair[0])
+                && !(self.raises(&branch) || self.returns(&branch))
+        });
+        if goes_on {
+            return true;
+        }
         let mut places = self.places(asked.clone(), marks, derived).into_iter();
         // A condition on `found` holds no such place.
         places.len() > 0 && places.all(|at| self.has_a_way_around(at, asked, "and", marks, derived))
@@ -208,7 +251,11 @@ impl<'a> Flow<'a> {
                 parts.clone().any(|part| passes(&part))
                     && parts.all(|part| passes(&part) || !self.names_a_parameter(&part))
             };
-            asked && acts.iter().all(|act| self.stops_before(one, act.start))
+            let from = one.whole.start;
+            asked
+                && acts
+                    .iter()
+                    .all(|act| self.stops_before(one, from, act.start))
         })
     }
 
@@ -257,20 +304,25 @@ impl<'a> Flow<'a> {
         })
     }
 
-    /// Whether `one` itself, and no `if` inside it, raises an error.
-    fn raises(&self, one: &If) -> bool {
-        self.does(one, "raise", &["notice", "warning", "info", "log", "debug"])
+    /// Whether `part` of an `if`, and no `if` inside it, raises an error.
+    fn raises(&self, part: &Range<usize>) -> bool {
+        self.does(part, "raise", MESSAGES)
     }
 
-    fn does(&self, one: &If, word: &str, but: &[&str]) -> bool {
-        let code = &self.code[one.whole.clone()];
+    /// The same for the end of the function.
+    fn returns(&self, part: &Range<usize>) -> bool {
+        self.does(part, "return", &["query", "next"])
+    }
+
+    fn does(&self, part: &Range<usize>, word: &str, but: &[&str]) -> bool {
+        let code = &self.code[part.clone()];
         find_marks(code, word).any(|at| {
             let next = code[at + word.len()..].split_whitespace().next();
-            let place = one.whole.start + at;
+            let place = part.start + at;
             let inner = self
                 .ifs
                 .iter()
-                .any(|other| other.whole.start > one.whole.start && other.whole.contains(&place));
+                .any(|other| other.whole.start > part.start && other.whole.contains(&place));
             !inner && !next.is_some_and(|next| but.contains(&next))
         })
     }
@@ -509,6 +561,56 @@ fn starts_word(code: &str, at: usize, word: &str) -> bool {
         && code[at..].starts_with(word)
         && find_marks(&code[at..(at + word.len() + 1).min(code.len())], word).next() == Some(0)
         && !code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+}
+
+/// Every `begin ... exception when ...` whose handler catches a plain `raise` and neither raises one
+/// itself nor ends the function.
+fn handled(code: &str) -> Vec<Handled> {
+    let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let words: Vec<(usize, &str)> = code
+        .split(|c| !in_name(c))
+        .filter(|word| !word.is_empty())
+        .map(|word| (word.as_ptr() as usize - code.as_ptr() as usize, word))
+        .collect();
+    let next = |i: usize| words.get(i + 1).map_or("", |(_, word)| *word);
+    // `end if` and not `end; if`.
+    let ends_other = |i: usize, at: usize| {
+        let same = |(place, _): &&(usize, &str)| !code[at..*place].contains(';');
+        words.get(i + 1).filter(same).is_some() && matches!(next(i), "if" | "loop")
+    };
+    // Where each open `begin` stands, and where its handler starts. A `case` has no place.
+    let mut open: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+    let mut found = Vec::new();
+    for (i, &(at, word)) in words.iter().enumerate() {
+        let closes = i > 0 && words[i - 1].1 == "end";
+        match word {
+            "begin" => open.push((Some(at), None)),
+            "case" if !closes => open.push((None, None)),
+            "exception" if next(i) == "when" => {
+                if let Some(block) = open.last_mut() {
+                    block.1 = Some(at);
+                }
+            }
+            "end" if !ends_other(i, at) => {
+                let Some((Some(start), Some(handler))) = open.pop() else {
+                    continue;
+                };
+                let text = &code[handler..at];
+                let catches = ["others", "raise_exception", "insufficient_privilege"];
+                let has = |word: &str| find_marks(text, word).next().is_some();
+                let raises = find_marks(text, "raise").any(|at| {
+                    let level = text[at + "raise".len()..].split_whitespace().next();
+                    !level.is_some_and(|level| MESSAGES.contains(&level))
+                });
+                if catches.iter().any(|name| has(name)) && !raises && !has("return") {
+                    let body = start..handler;
+                    found.push(Handled { body });
+                }
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Every `if ... end if`, the inner ones too.

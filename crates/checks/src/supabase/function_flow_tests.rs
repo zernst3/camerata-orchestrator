@@ -90,7 +90,54 @@ fn an_if_is_a_check_only_when_it_asks_who_calls() {
             (&after("perform log(auth.uid()); if not found then raise exception 'no'; end if;"), "caller named"),
             (&after("if auth.uid() is null then raise notice 'no'; end if;"), "caller named"),
             // Whoever sends the name goes around it.
+            (&after("if p_name = 'x' then null; elsif auth.uid() is null then raise exception 'no'; end if;"), "caller named"),
             (&after("if p_name = 'x' then if auth.uid() is null then raise exception 'no'; end if; end if;"), "caller named"),
+            // The error is swallowed before the row goes.
+            (&after("begin if auth.uid() is null then raise exception 'no'; end if; exception when others then null; end;"), "caller named"),
+        ],
+    );
+}
+
+/// Only what stands behind the question is behind it.
+#[test]
+fn a_branch_before_the_question_is_done_without_it() {
+    let after = |check: &str| format!("begin {check} {WIPE} end;");
+    all(
+        write,
+        &[
+            (&format!("begin if p_name = 'x' then {WIPE} elsif auth.uid() is null then raise exception 'no'; end if; end;"), "caller named"),
+            (&format!("begin if auth.uid() is null then raise exception 'no'; elsif p_name = 'x' then {WIPE} end if; end;"), "quiet"),
+            (&format!("begin if auth.uid() is null then raise exception 'no'; else {WIPE} end if; end;"), "quiet"),
+            // The error is in the branch before it, and whoever has no id goes on.
+            (&after("if p_id is null then raise exception 'no'; elsif auth.uid() is null then null; end if;"), "caller named"),
+            (&after("if p_name = 'x' then return; elsif auth.uid() is null then raise exception 'no'; end if;"), "quiet"),
+            (&after("if p_id is null then null; elsif p_name = 'x' and auth.uid() is null then raise exception 'no'; end if;"), "caller named"),
+            (&after("if p_id is null then raise exception 'no'; elsif p_name = 'x' and auth.uid() is null then raise exception 'no'; end if;"), "caller named"),
+        ],
+    );
+}
+
+#[test]
+fn an_error_that_a_handler_swallows_stops_nothing_outside_its_block() {
+    let inner =
+        |handler: &str| format!("begin begin {REFUSE} exception when {handler} end; {WIPE} end;");
+    all(
+        write,
+        &[
+            (&inner("raise_exception then null;"), "caller named"),
+            (&inner("others then raise notice 'no';"), "caller named"),
+            (&inner("others then raise;"), "quiet"),
+            (&inner("others then return;"), "quiet"),
+            (&inner("others then raise exception 'other';"), "quiet"),
+            // It catches another error.
+            (&inner("no_data_found then null;"), "quiet"),
+            // The write is in the block too, so the error takes it back.
+            (&format!("begin {REFUSE} {WIPE} exception when others then null; end;"), "quiet"),
+            (&format!("begin {REFUSE} begin {WIPE} exception when others then null; end; end;"), "quiet"),
+            (&format!("begin begin {REFUSE} perform case when true then 1 end; if true then null; end if; exception when others then null; end; {WIPE} end;"), "caller named"),
+            (&format!("begin {REFUSE} begin perform 1; exception when others then null; end; {WIPE} end;"), "quiet"),
+            // What comes before the block stays as well.
+            (&format!("begin {WIPE} begin {REFUSE} exception when others then null; end; end;"), "caller named"),
         ],
     );
 }

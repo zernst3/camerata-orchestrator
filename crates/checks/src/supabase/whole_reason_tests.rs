@@ -906,7 +906,6 @@ fn faults_that_no_row_shows() {
         ("a condition that is always true", write("begin delete from public.orders where buyer = auth.uid() or 1 = 1; end")),
         ("an owner from a parameter beside the caller", write("begin insert into public.orders(buyer, made_by) values (p_id, auth.uid()); end")),
         ("the caller's own role", act("p_role text", "void", "begin update public.members set role = p_role where who = auth.uid(); end")),
-        ("an error that is swallowed", write(&format!("begin begin {gate} exception when others then null; end; {last} end"))),
         ("a gate in a loop without rows", write(&format!("declare r record; begin for r in select 1 where false loop {gate} end loop; {last} end"))),
         ("another function deletes", write("begin insert into public.log(who) values (auth.uid()); perform public.really_remove(p_id); end")),
         ("made in a block", format!("do $x$ begin {REMOVE} end $x$;")),
