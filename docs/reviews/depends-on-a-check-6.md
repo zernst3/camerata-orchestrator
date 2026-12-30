@@ -50,5 +50,6 @@ back on their row, but there are two ways left on which the text is gone, and th
   One fails here only because this checkout lies under the folder for temporary files. Clippy is clean.
 - **The author's 5 click-throughs** for the check and **13 of my own** in the running app, with a refused, a lost and a late answer, two windows, groups and the export.
 - **Eight cases of my own** on the server for the undo that stopped half way in a group.
+- **Six faults** put into the code: five are noticed. The sixth, a **Cancel** that doesn't end the kept form, changes nothing a person sees, because the next form drops the text anyway.
 
-Not run: faults put into this difference, macOS, a release build and the reference pictures.
+Not run: macOS, a release build and the reference pictures.

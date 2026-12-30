@@ -18,5 +18,6 @@ Nothing new. What the second review left open (an address with a port, a place w
 
 - Read the difference and its three new tests.
 - **The server tests** around the chat and the look-up pass, and so do all tests of `camerata-ui` and `camerata-ui-core`. Clippy is clean.
+- **Two faults** put into the code, code of another inspection and the sentence for one line: both are noticed.
 
-Not run: faults put into this difference, a real model, macOS and a release build.
+Not run: a real model, macOS and a release build.
