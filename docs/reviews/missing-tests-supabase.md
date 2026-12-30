@@ -39,9 +39,10 @@ Each in its own commit, with a test that failed before. In the first five a faul
 asked for two changes. Both are in, each with a test that failed before.
 
 1. **The row about `format(p)` names what is in the code.** It is "runs any SQL its caller sends" when the template is
-   nothing else, and "string concatenation" when that made the template. `%s` is named only when there is one,
-   but for the joined template with a `*` under "Still open". When the template comes from somewhere unknown (`select body into v ...; execute format(v)`), the row says "built with a
-   `format()` call", which is the present sentence without its second half.
+   nothing else, and "string concatenation" when that made the template. `%s` is named only when there is one, but for the
+   joined template with a `*` under "Still open". When the template comes from somewhere unknown
+   (`select body into v ...; execute format(v)`), the row says "built with a `format()` call", which is the present sentence
+   without its second half.
 2. **Another variable counts only when it gets into a statement that is run, and without quotes.** `n := length(p)` before the
    list, or a `v` that is never used again, leaves the row with the reviewer. The function of repair 5 stays critical.
 
@@ -64,19 +65,56 @@ and about 90,000 made-up functions. These forms had no row, and have one now:
   `if c = 'x' then v := p; else v := 'select 1'; end if; execute v` was quiet. So was a statement that was built in one
   variable and handed to another. Now each branch counts (`last_values`, a new small module).
 
-| Last runs, against `22bd8e754` | Functions | Open for real, row is new | Open for real, row is gone | Open for real, no row |
-| --- | --- | --- | --- | --- |
-| Checks of the caller | 12,000 | 679 | 3 | 418 |
-| SQL that is built from text | 10,000 | 400 | 0 | 1 |
+How often each side was right, on the final code, is under "After the second review".
 
-- *Open and without a row, the three that are gone too:* those that I read have a condition that is the wrong way round
-  (`if auth.uid() is null then delete`), or code that is never reached. No row says so, before or now. The three had one only
-  because something else beside it was not understood. The one about built text puts the parameter into a variable, gives
-  the parameter a fixed value and then compares it with the list a second time.
 - *The price:* a function that repeats the check in every branch of a `case` and writes after it is a question now. With `if`
-  it always was one. A row never became graver than a question there. In built text 321 closed functions are critical
-  now that had no row. Most have a handler around a statement that cannot fail (`v := 'a'`), which the reading does not
-  know. In others the parameter is set again after the list, or `if c = 'x'` lets only that one word through.
+  it always was one.
+
+## After the second review
+
+[The review](https://github.com/zernst3/camerata-orchestrator/blob/claude/friendly-ramanujan-6orphw/docs/reviews/missing-tests-supabase-2.md)
+found two mistakes in what the round before had added. Both are repaired, each with a test that failed before.
+
+1. **A critical row was gone when a query filled the same variable.** `select ... into v` sets `v` in its place now, like an
+   assignment, and with the expression that it gets. That also finds `if v is null then v := p; end if;`, `select p into v`
+   and `select 'select ' || p into v`.
+2. **Correct code was a critical fault:** a fixed statement for each name, and an error for every other name. A branch that ends
+   with `return` or an error leaves nothing now. `return query`, `return next` and `raise notice` go on. After `exit` and
+   `continue` the values count behind the loop, and after an error in the handler.
+
+Its points for later are done too: the start value of a declaration (`v text := 'select ' || p`), `coalesce`, `left` and `case`
+around a statement, a `return` in an earlier branch of the check, a handler that raises only on a condition, the line that no
+test held, and the comment that was out of date.
+
+**Found besides, with PostgreSQL**, all without a row before:
+
+- `foreach v in array p loop execute v`.
+- An error of another kind ahead of the check, which the handler swallows: the check is skipped, and the write is done.
+- A write ahead of a block whose handler returns: the handler takes back only what its own block wrote.
+- `if auth.uid() is null then begin ...; exception when others then raise; end; end if;`: the `raise` of the handler counted as the
+  answer to the question.
+
+A handler is read case by case now, and which case gets an error depends on its code. So
+`raise ... using errcode = '42501'` with a handler for `raise_exception` alone is no question any more.
+
+| Last runs, against `22bd8e754` | Functions | Open for real, row is new | Open for real, row is gone | Open for real, no row | Closed, new question | Closed, new fault |
+| --- | --- | --- | --- | --- | --- | --- |
+| Checks of the caller | 12,000 | 971 | 1 | 229 | 2,084 | 0 |
+| The same, more handlers | 12,000 | 887 | 3 | 185 | 1,944 | 0 |
+| SQL that is built from text | 12,000 | 525 | 0 | 1 | 37 | 367 |
+| The same, more forms | 12,000 | 481 | 0 | 0 | 81 | 607 |
+
+- *Open and without a row, the four that are gone too:* those that I read have a condition that is the wrong way round
+  (`if auth.uid() is null then delete`), or the question stands where nobody gets. No row says so, before or now.
+- *Closed, with a new row:* made-up functions put a check, a list and an error in any order, so many are closed by an accident.
+  Those I read have a check that stands again in the handler that caught it, a handler around a statement that cannot fail, or a
+  number that is put into a text (`format(length(p)::text)`, critical before too when it was assigned). I found no usual form.
+- The 257 SQL files of this repository give the same rows as on `22bd8e754`.
+
+**For the owner: some faults are questions now.** When the check stands only in a branch of a `case`
+(`case when p = 'x' then <check> else null; end case; delete ...`), the row said "never checks who the caller is", which was not true.
+It is a question for a reviewer now, as it always was with `if`. The severity is the same. In the runs above that is 195 functions
+that are closed and 117 that are open. Say so if you want them to be faults.
 
 ## What was not held, and is now
 
@@ -129,6 +167,14 @@ and told the client the wrong thing. Whole functions could be emptied without a 
   | `for ... loop exit; end loop; revoke ...` in a block: `exit` counts as the end of the block | fault | held |
   | `p := trim(p); if p not in ('a', 'b') then raise ...`, then `'order by ' \|\| p`: only `lower` and `upper` may come first | critical | held |
 
+- **Open for real, and still without a row.** Tests write each of them down (`statements_from_the_caller_that_no_row_shows`,
+  `faults_that_no_row_shows`):
+  - the second time through a loop: `loop execute v; v := p; end loop`;
+  - a sum that fails between two assignments, when the handler goes on with the first value;
+  - a parameter that goes through a query inside another one (`select q into v from (select p as q) x`), or through a field of
+    a loop (`for r in select p as q loop execute r.q`);
+  - an error of a query ahead of the check (`select ... into strict`), when the handler goes on behind the block;
+  - the question the wrong way round.
 - **Comments that nest, in a database where they don't.** `/* files under /uploads/* */` opens a second comment, and a `*/` in a
   text further down ends it: what stands between is not read. PostgreSQL refuses such a file, so the rows about Supabase
   are safe. The readers for other databases use the same splitter, and it does not know which database a file is for.
@@ -152,10 +198,9 @@ Each failed on one test of more than 23,000, and neither has to do with the rows
 ## What was run
 
 On the final code: format, clippy with `-D warnings` over the workspace and over `ui` with its two extra features, both
-check scripts and all 4,969 tests of `checks`: all pass. Of the inner tests of `server` the 3,308 around rows, reports, the
+check scripts and all 4,974 tests of `checks`: all pass. Of the inner tests of `server` the 3,308 around rows, reports, the
 release checks and the order of the tools: one failed, because this machine works as root, and it passes as an ordinary
-user. **Each new line switched off:** 39 changes to the code of this round, and tests notice 38. The last one guards a
-loop over `delete ... returning`, where I found no function that shows a difference.
+user. **The new code of the second round, broken in 67 places:** tests notice each. In the first round it was 38 of 39.
 
 Before the first review, on `22bd8e754`: all 11,429 inner tests of `server` with the pinned Semgrep, and the chat tests of `ui`.
 31 failed here for reasons of this machine and pass on their own.
