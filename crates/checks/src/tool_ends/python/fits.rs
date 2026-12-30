@@ -65,7 +65,8 @@ impl<'s> Fits<'_, '_, 's> {
                 how: How::Insists(insists),
             }
         });
-        let refuses = refusals(self.program, at).map(|(texts, first)| FieldUse {
+        let is_field = |at| self.field(at).is_some_and(|other| other == key);
+        let refuses = refusals(self.program, at, &is_field).map(|(texts, first)| FieldUse {
             // It has to come by whatever any field holds, this one included.
             always: self.always(tree, first, NO_FIELD) && !self.is_at_times(tree, first),
             place: place.clone(),

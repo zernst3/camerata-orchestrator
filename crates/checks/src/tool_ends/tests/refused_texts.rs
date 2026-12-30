@@ -86,6 +86,7 @@ fn a_text_the_code_gives_up_at_is_a_fault_in_python() {
         "kind = args.get(\"kind\", \"ship\")\n    if kind == \"ship\":\n        return db.ship(args[\"id\"])\n    elif kind == \"ferry\":\n        return db.ferry(args[\"id\"])\n    else:\n        return f\"Unknown kind: {kind}\"",
         "kind = args.get(\"kind\", \"ship\")\n    if kind == \"ship\":\n        return db.ship(args[\"id\"])\n    if kind == \"ferry\":\n        return db.ferry(args[\"id\"])\n    raise ValueError(\"unknown\")",
         "kind = args.get(\"kind\", \"ship\")\n    match kind:\n        case \"ship\" | \"ferry\":\n            return db.book(args[\"id\"], kind)\n        case _:\n            raise ValueError(\"unknown\")",
+        "if args.get(\"kind\") and args[\"kind\"] != \"ferry\" and args[\"kind\"] != \"ship\":\n        raise ValueError(\"no\")\n    return db.book(args[\"id\"], args.get(\"kind\"))",
         "kind = args.get(\"kind\", \"ship\")\n    assert kind in KINDS\n    return db.book(args[\"id\"], kind)",
     ] {
         let found = py(body);

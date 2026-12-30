@@ -49,13 +49,18 @@ impl<'s> Fits<'_, '_, 's> {
                 how: How::Insists(insists),
             }
         });
-        let refuses = refusals(self.program, module, at).map(|(texts, first)| FieldUse {
-            // It has to come by whatever any field holds, this one included.
-            always: self.always(module, first, NO_FIELD, owner)
-                && !self.is_at_times(module, first, owner),
-            place: place.clone(),
-            how: How::Refuses(texts),
-        });
+        let is_field = |at| match self.roles.of(at) {
+            Some(Role::Field(other, _)) => other == key,
+            _ => false,
+        };
+        let refuses =
+            refusals(self.program, module, at, &is_field).map(|(texts, first)| FieldUse {
+                // It has to come by whatever any field holds, this one included.
+                always: self.always(module, first, NO_FIELD, owner)
+                    && !self.is_at_times(module, first, owner),
+                place: place.clone(),
+                how: How::Refuses(texts),
+            });
         uses.chain(insists).chain(refuses).collect()
     }
 

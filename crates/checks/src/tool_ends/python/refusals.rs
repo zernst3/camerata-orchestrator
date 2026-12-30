@@ -16,7 +16,12 @@ use crate::tool_ends::refused_texts::{
 const MAX_INNER: usize = 12;
 
 /// What is refused for the value that stands at `at`, and the first statement that was walked.
-pub(super) fn refusals(program: &PythonProgram<'_>, at: At) -> Option<(RefusedTexts, At)> {
+/// `is_field` says whether the same field stands at another place.
+pub(super) fn refusals(
+    program: &PythonProgram<'_>,
+    at: At,
+    is_field: &dyn Fn(At) -> bool,
+) -> Option<(RefusedTexts, At)> {
     let tree = program.tree(at.file)?;
     let mut node = at.node;
     let block = loop {
@@ -50,6 +55,7 @@ pub(super) fn refusals(program: &PythonProgram<'_>, at: At) -> Option<(RefusedTe
             tree,
             at,
             value,
+            is_field,
             text,
             met,
         };
@@ -73,6 +79,7 @@ struct Walk<'a, 's> {
     at: At,
     /// How the value is written.
     value: &'s str,
+    is_field: &'a dyn Fn(At) -> bool,
     /// The text it has this time.
     text: &'a str,
     met: &'a mut Met,
@@ -81,6 +88,13 @@ struct Walk<'a, 's> {
 impl Walk<'_, '_> {
     fn here(&self, node: NodeId) -> At {
         At { node, ..self.at }
+    }
+
+    fn is_value(&self, node: NodeId) -> bool {
+        // `args["kind"] and ..` holds the field as well, and is another value.
+        let kinds = ["identifier", "subscript", "call"];
+        self.tree.text(node) == self.value
+            || (kinds.contains(&self.tree.kind(node)) && (self.is_field)(self.here(node)))
     }
 
     fn all(&mut self, statements: &[NodeId]) -> Way {
@@ -252,7 +266,7 @@ impl Walk<'_, '_> {
                 let [of, kind] = arguments.as_slice() else {
                     return None;
                 };
-                let is_it = tree.text(of.value) == self.value;
+                let is_it = self.is_value(of.value);
                 is_it.then_some(tree.text(kind.value) == "str")
             }
             // `TABLE.get(args["kind"])`
@@ -321,7 +335,7 @@ impl Walk<'_, '_> {
         let left = left.checked_sub(1)?;
         let tree = self.tree;
         let node = bare(self.program, self.here(node)).node;
-        if tree.text(node) == self.value {
+        if self.is_value(node) {
             return Some(self.text.to_string());
         }
         match tree.kind(node) {
