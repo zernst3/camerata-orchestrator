@@ -233,3 +233,85 @@ The first four matter for "none passed over without a word". When they aren't co
 
 **What stands between here and 8 of 10.** 12 of the 20 faults that can't be told have one cause, the address of the client.
 If all of them became certain, it would be 71 of 81. On the unchanged apps 241 of the 292 open points have the same cause.
+
+## A second short look, at `efed68edb3e9f7b681689a6755f966adb0443376`, before the second marker
+
+No verdict. Three more steps, the same three sets of apps. This is the largest gain so far.
+
+| | At marker 1 | `8bfdf800b` | Now | What the page asks |
+|---|---|---|---|---|
+| Planted faults, all three sets | 81 | 81 | 81 | |
+| Reported for certain | 53 | 59 | 65 (80 percent) | 80 percent |
+| Can't tell | 20 | 20 | 13 | |
+| Passed over | 8 | 2 | 3 | none |
+| Correct look-alikes reported | 0 of 53 | 0 of 53 | 0 of 53 | none |
+| False reports on the unchanged apps | 32 | 32 | 1 | none |
+| Can't tell for each unchanged app, on average | 19.9 (first ten apps) | 18.3 | 4.1 | fewer than 2 |
+
+**Solved:** the 32 reports in the app whose files are behind its database are now three open points with their true reason
+(must-fix 4). SQL for another kind of database, or for a second address, is no longer held against the files as if it were
+the same one (must-fix 2). The address of the client no longer blocks the third set. Of the five false reports on awkward
+SQL, `grouping` and `json_table` are gone.
+
+### New, and to be mended before the marker
+
+1. **An ordinary fault becomes "can't tell" because its name is a word of SQL.** A column counts as "named in the SQL files"
+   when the word stands anywhere in a statement that also names the table. So these wrong names on `orders` are all held back:
+
+   ```sql
+   create table orders (id uuid primary key, made_on date not null, note text,
+     constraint positive check (total > 0), shop_id uuid references shops (id));
+   create policy see on orders for select to authenticated
+     using (exists (select 1 from shops where shops.id = orders.shop_id and shops.owner = auth.uid()));
+   ```
+
+   `key`, `date`, `text`, `check`, `select`, `policy`, `authenticated`, `positive` and `see` are words of the language, types,
+   and names of rules. `owner` is a column of the other table, and the text even says so (`shops.owner`). With `zz` or `title`
+   the same query is certain. The reason given, "more than one sign says that the database has it", isn't true then.
+   One fault that was certain is lost this way in my sets. A name should count only where the statement uses it as a column
+   of this table: in the list of an index on it, after `orders.`, or in a query that has only this table.
+   The reader of names for SQL in the code can already tell that.
+2. **A small function that takes the client first and the text second is no longer read, and nothing says so.** This was
+   certain in the version before:
+
+   ```ts
+   export const fetchAll = (c: PoolClient, text: string) => c.query(text);
+   fetchAll(await pool.connect(), 'select zz from orders');       // 0 queries, no line in the coverage
+   ```
+
+   It is the usual form for work inside a transaction. The same call written directly (`c.query('select zz ...')`) is certain.
+3. **A new false report on an unchanged app: a needed value "left out".** The app has files for two databases in two folders, one for
+   PostgreSQL and one for SQLite. Only the SQLite folder makes the table. The client in the app is a wrapper of its own
+   with the form of supabase-js, and it adds the key to a new row by itself.
+   Two causes. A client of Supabase is held against a table that only files of another kind of database make. And
+   where the client may be a wrapper of the app, values that the wrapper adds aren't looked for.
+4. **Two settings with "plain" words are taken for one address.** `INTERNAL_SUPABASE_URL`, `MASTER_SUPABASE_URL` and
+   `SUPABASE_URL` in one app are three clients that the code itself keeps apart. A missing table of one of them is now reported for certain;
+   it was "can't tell" before. The word list is good for one client whose name has a word more. When an app makes several
+   clients from several settings, a word like `INTERNAL`, `MASTER`, `ADMIN`, `OWNER`, `SERVICE` or `PRIVATE` is no proof that
+   they are the same. Those that say how one reaches the same database (`POOLED`, `DIRECT`, `REPLICA`, `READONLY`,
+   `NON_POOLING`) are.
+5. **A second SQLite file with a fixed name** (`new Database('cache.db')` beside `new Database(process.env.DATABASE_URL)`) is
+   still taken for the database of the files.
+
+### Still open from the look before
+
+- `with rollup`, `lock in share mode` and an empty text in double quotes (SQLite) are reported for certain.
+- Passed over without a word: a conflict target without a unique rule (all three faults in the table), a name
+  that a `with` or a query in brackets doesn't give, a short name that the query never makes, the names in `merge into`, and
+  an insert with fewer values than names.
+- SQL through `expo-sqlite` isn't read, and no line says so.
+
+### What makes the 65 open points on the 16 unchanged apps
+
+| Reason | Points |
+|---|---|
+| The code does not show all of its names | 30 |
+| The name is put together while the app runs | 16 |
+| A condition decides what belongs to the query | 13 |
+| Files behind the database, or tables that no file makes | 6 |
+
+Four of the 16 apps have 60 of them. The first group is mostly a row that is built step by step or by a function, as in
+`const row = {}; if (a) row.b = a;` or `toRow(input)`. The names that are shown there could be compared, and only the rest be open. The same goes for the conditions:
+each branch names its columns, so each can be compared by itself. Several points in one file with one cause could be
+one point with its places, as is done for the tables that are behind.
