@@ -907,6 +907,8 @@ fn faults_that_no_row_shows() {
         ("an owner from a parameter beside the caller", write("begin insert into public.orders(buyer, made_by) values (p_id, auth.uid()); end")),
         ("the caller's own role", act("p_role text", "void", "begin update public.members set role = p_role where who = auth.uid(); end")),
         ("a gate in a loop without rows", write(&format!("declare r record; begin for r in select 1 where false loop {gate} end loop; {last} end"))),
+        ("the question the wrong way round", write("begin if auth.uid() is null then delete from public.orders where id = p_id; end if; end")),
+        ("an error of a query goes past the gate", write(&format!("declare o uuid; begin begin select buyer into strict o from public.orders where id = p_id and price > 0; {gate} exception when no_data_found then null; end; {last} end"))),
         ("another function deletes", write("begin insert into public.log(who) values (auth.uid()); perform public.really_remove(p_id); end")),
         ("made in a block", format!("do $x$ begin {REMOVE} end $x$;")),
         ("made by a text", format!("do $x$ begin execute '{}'; end $x$;", REMOVE.replace('\'', "''"))),

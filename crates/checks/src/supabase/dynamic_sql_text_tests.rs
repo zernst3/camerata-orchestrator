@@ -729,3 +729,19 @@ fn a_statement_from_the_caller_stays_one_through_a_choice() {
         ),
     ]);
 }
+
+/// Open for real, and without a row. A repair turns its line around.
+#[test]
+fn statements_from_the_caller_that_no_row_shows() {
+    names_all(&[
+        // The second time through the loop.
+        ("begin v := 'select 1'; for i in 1..2 loop execute v; v := p; end loop; end;", "nothing"),
+        // The sum fails, and the handler goes on with the value from before.
+        ("begin begin v := p; n := 1 / length(c); v := 'select 1'; exception when others then null; end; execute v; end;", "nothing"),
+        // A name of a query that stands inside another one.
+        ("begin select q into v from (select p as q) as x; execute v; end;", "nothing"),
+        ("begin select x into v from unnest(array[p]) as x; execute v; end;", "nothing"),
+        ("begin for r in select p as q loop execute r.q; end loop; end;", "nothing"),
+        ("begin execute (select p); end;", "nothing"),
+    ]);
+}
