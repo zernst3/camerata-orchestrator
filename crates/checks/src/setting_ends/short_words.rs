@@ -1,17 +1,25 @@
-//! Two names that differ in a letter of a short word, when the repository has both words: `SHOP_ENV`
-//! and `SHOP_VENV`. Nobody can tell whether that is a slip. A longer word that stands twice may have
-//! the same mistake twice, and so shows nothing.
+//! Two names that differ in a letter of a short word, when both words are meant: `SHOP_ENV` and
+//! `SHOP_VENV`. Nobody can tell whether that is a slip. A word is meant when settings use it
+//! everywhere, or when another name of the repository has it. The letters alone stand in any text.
+//! A longer word that stands twice may have the same mistake twice, and so shows nothing.
 
 use std::collections::BTreeSet;
 
 use super::form::{Ends, Kind, Near, SettingName};
 use super::names::near;
-use super::odd_words::is_word;
 
 /// Letters of the shorter one of two words that may both be meant.
 const SHORT: usize = 4;
 
-/// The two words that differ, in small letters, when nothing else does and one is short.
+/// Short words that many settings have, and that a letter turns into another one here or into a word
+/// of any app.
+const KNOWN: [&str; 32] = [
+    "API", "APP", "BASE", "CASE", "CODE", "DATA", "DATE", "DIR", "ENV", "FILE", "HOST", "ID",
+    "KEY", "LIST", "LOG", "MODE", "NAME", "NODE", "PASS", "PATH", "PORT", "POST", "RATE", "ROLE",
+    "RULE", "SITE", "SIZE", "TIME", "TYPE", "URL", "USER", "VENV",
+];
+
+/// The two words that differ, when nothing else does and one is short.
 fn words(one: &str, other: &str) -> Option<[String; 2]> {
     if one.matches('_').count() != other.matches('_').count() {
         return None;
@@ -20,13 +28,13 @@ fn words(one: &str, other: &str) -> Option<[String; 2]> {
     let (Some((a, b)), None) = (differ.next(), differ.next()) else {
         return None;
     };
-    (a.len().min(b.len()) <= SHORT).then(|| [a, b].map(str::to_ascii_lowercase))
+    (a.len().min(b.len()) <= SHORT).then(|| [a, b].map(str::to_string))
 }
 
 /// A name that the code reads and one that a file sets, with the words that no file had yet.
 struct Pair<'e> {
     names: [&'e SettingName; 2],
-    missing: Vec<(usize, String)>,
+    missing: Vec<String>,
 }
 
 pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
@@ -44,7 +52,10 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             if let Some(words) = words(a, b).filter(|_| near(a, b) == Some(Near::Slip)) {
                 open.push(Pair {
                     names: [*one, *other],
-                    missing: words.into_iter().enumerate().collect(),
+                    missing: words
+                        .into_iter()
+                        .filter(|word| !KNOWN.contains(&word.as_str()))
+                        .collect(),
                 });
             }
         }
@@ -54,16 +65,31 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
     }
     for (_, text) in files {
         crate::ends_stop::look_now();
-        let small = text.to_ascii_lowercase();
         for Pair { names, missing } in &mut open {
-            missing.retain(|(i, word)| {
-                let whole = names[*i].as_str().to_ascii_lowercase();
-                let mut all = small.match_indices(word.as_str());
-                !all.any(|(at, _)| is_word(text, &small, at, word, &whole))
-            });
+            missing.retain(|word| !has_another_name(text, word, *names));
         }
     }
     let both = open.iter().filter(|pair| pair.missing.is_empty());
     let both = both.map(|pair| (pair.names[0].clone(), pair.names[1].clone()));
     ends.two_words = both.collect();
+}
+
+/// Whether a name in capitals has the word, `MAIN_VENV_FOLDER`, and is none of the two.
+fn has_another_name(text: &str, word: &str, names: [&SettingName; 2]) -> bool {
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut all = text.match_indices(word);
+    all.any(|(at, _)| {
+        let start = text[..at].rfind(|c| !is_part(c));
+        let start = start.map_or(0, |i| {
+            i + text[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let end = text[at..]
+            .find(|c| !is_part(c))
+            .map_or(text.len(), |i| at + i);
+        let name = text[start..end].trim_matches('_');
+        name.split('_').filter(|part| !part.is_empty()).count() >= 2
+            && name.split('_').any(|part| part == word)
+            && !name.bytes().any(|b| b.is_ascii_lowercase())
+            && names.iter().all(|own| own.as_str() != name)
+    })
 }

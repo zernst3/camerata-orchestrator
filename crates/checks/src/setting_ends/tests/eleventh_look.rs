@@ -261,12 +261,15 @@ fn short_word(name: &str, text: &str) -> (usize, usize) {
 
 #[test]
 fn two_short_words_that_the_repo_has_are_no_slip() {
-    let text = "uv venv --python 3.12 folder\nexport env=prod\n";
-    assert_eq!(short_word("SHOP_ENV", text), (0, 1));
-    // Nobody writes `vnev` or `vev`.
-    assert_eq!(short_word("SHOP_VNEV", text), (1, 0));
-    assert_eq!(short_word("SHOP_VEV", text), (1, 0));
-    assert_eq!(short_word("SHOP_VENV", text), (0, 0));
+    // Both are words that settings use everywhere.
+    assert_eq!(short_word("SHOP_ENV", "a=1\n"), (0, 1));
+    assert_eq!(short_word("SHOP_VENV", "a=1\n"), (0, 0));
+    // Another name has the word, so the repo means it.
+    assert_eq!(short_word("SHOP_VNEV", "a=1\n"), (1, 0));
+    assert_eq!(short_word("SHOP_VNEV", "MAIN_VNEV_FOLDER=a\n"), (0, 1));
+    // The letters alone stand in any text.
+    assert_eq!(short_word("SHOP_VNEV", "vnev = 1 # a VNEV\n"), (1, 0));
+    assert_eq!(short_word("SHOP_VNEV", "echo $SHOP_VNEV_\n"), (1, 0));
     // A longer word that stands twice may be the same mistake twice.
     let long = |text: &str| {
         let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_SEARCH_KEY']\n";
