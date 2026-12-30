@@ -123,11 +123,13 @@ These have newer code too, and I did not try one change in it, beside the few of
 not name them. **Whether a test would notice a mistake there is not known.** The first review tried 19 changes in some of
 them, and 5 went unnoticed; so gaps like those on this page are to be expected.
 
-- `checks`: `supabase`, `firebase`, `ai_app`, `query_grammar_injection_checker`, `weak_randomness_checker`,
+- `checks`: `firebase`, `ai_app`, `query_grammar_injection_checker`, `weak_randomness_checker`,
   `one_import_path_checker`, `dead_code_checker`, `clone_rules`, `needless_complexity_checker`, `shared_constant_checker`,
   `state_shape_checker`, `resource_lifecycle_checker`, `effect_cleanup_checker`, `handler_no_db_checker`,
   `import_boundary_checker`, `strict_layering_call_checker`, `ai_reviewer_injection_checker`, `react_hooks_lint_checker`,
-  `system_map`, `ui_dates`, `integration`, `database_calls` and the shared parts (`ends_*`, `arch_*`).
+  `system_map`, `ui_dates`, `integration`, `database_calls`, `test_assertion_checker`, `python_testing`, the shared parts
+  (`ends_*`, `arch_*`) and every other module that no list here names. `supabase` came after this page and has
+  [its own](missing-tests-supabase.md).
 - `checks`, with another session: `client_server`, `app_database`, `tool_ends`, `message_ends`, `setting_ends`,
   `schedule_ends`, `stored_ends`.
 - `server`, what decides or changes a row: `ai_audit` (with `agent_finder`), `app_server` and `app_database` (only as
@@ -142,9 +144,10 @@ them, and 5 went unnoticed; so gaps like those on this page are to be expected.
   `site_detail`, `table`, `palette`, `runs`, `live_run`, `export_gate`, `decision_cards`, `remediation`, the settings, the
   list of projects and the smaller screens; in `scan` the rescan, the figures of cost, the choice of repositories and the
   panels before a start.
-- Whole crates: `ui-core`, `api-types`, `cli` (with `prove_rule` and `run_compare`), `rules`, `llm`.
+- Whole crates: `ui-core`, `api-types`, `cli` (with `prove_rule` and `run_compare`), `rules`, `llm` and every small crate
+  that no list here names.
 
-In this order I would go on: `supabase`, then what stops a package, then `ui-core`.
+In this order I would go on: what stops a package, then `ui-core`.
 
 ## Still open
 
