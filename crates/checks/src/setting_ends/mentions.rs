@@ -207,7 +207,12 @@ fn is_asked_for(before: &str, after: &str) -> bool {
     let is_read = ["environ[", "environ.get(", "getenv(", "env[", "env.", "$"];
     let behind = after.trim_start_matches(['"', '\'', '`']).trim_start();
     let behind = behind.strip_prefix("not ").unwrap_or(behind);
-    let is_looked_up = behind.starts_with("in ") && behind.contains("env");
+    // `"A" in os.environ`, and no `A in your .env` or `A in the environment`.
+    let is_looked_up = behind.strip_prefix("in ").is_some_and(|of| {
+        let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.');
+        let of = of.split(|c| !is_part(c)).next().unwrap_or(of);
+        of.contains("env") && !of.starts_with('.') && of != "environment"
+    });
     is_read.iter().any(|sign| start.ends_with(sign)) || is_looked_up
 }
 
@@ -250,7 +255,7 @@ pub(super) fn is_set_there(before: &str, after: &str) -> bool {
         return true;
     }
     // The function whose arguments these are.
-    let Some((callee, arguments)) = before.rsplit_once('(') else {
+    let Some((callee, arguments)) = open_call(before) else {
         return false;
     };
     let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -267,7 +272,70 @@ pub(super) fn is_set_there(before: &str, after: &str) -> bool {
         && ["error", "issue", "missing", "problem", "warning"]
             .iter()
             .any(|word| owner.trim_end_matches('.').contains(word));
-    !arguments.contains(')') && (sets || is_dropped || is_told)
+    let is_only_name = arguments.trim_matches(['"', '\'', '`']).is_empty();
+    // `set_key(str(path), "A", b)` writes a file, and `set_of(a, "A")` may be anything.
+    let is_written = arguments.contains(',') && name.starts_with("set_key");
+    (is_only_name || is_written || !arguments.contains(')')) && (sets || is_dropped || is_told)
+}
+
+/// The text before the last `(` that is still open, and what stands behind it.
+fn open_call(before: &str) -> Option<(&str, &str)> {
+    let mut closed = 0;
+    let at = before.rfind(|c| {
+        match c {
+            ')' => closed += 1,
+            '(' if closed > 0 => closed -= 1,
+            '(' => return true,
+            _ => {}
+        }
+        false
+    })?;
+    Some((&before[..at], &before[at + 1..]))
+}
+
+/// Whether a name in quotes only says what the value beside it is called: `{"A": str(b)}` for
+/// another program, and `("A", self.token)` in a list of what is missing. `{"A": "a"}` and
+/// `{"A": str}` say what the setting `A` is read into.
+fn is_a_label(before: &str, after: &str) -> bool {
+    let Some(behind) = after.strip_prefix(['"', '\'']) else {
+        return false;
+    };
+    let before = before.trim_end_matches(['"', '\'']);
+    let is_first = before.ends_with('(') && {
+        // `lookup("A", b.c)` may read it.
+        let owner = before.trim_end_matches('(').trim_end();
+        before.ends_with("((") || owner.is_empty() || owner.ends_with(['[', ',', '='])
+    };
+    let value = match (behind.strip_prefix(':'), behind.strip_prefix(',')) {
+        (Some(value), _) if before.trim_end().ends_with(['{', ',']) || before.trim().is_empty() => {
+            value
+        }
+        (_, Some(value)) if is_first => value,
+        _ => return false,
+    };
+    let value = value.trim_start();
+    let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.');
+    let end = value.find(|c| !is_part(c)).unwrap_or(value.len());
+    let (word, rest) = value.split_at(end);
+    // `Optional[str]`, `Field(..)` and `str` are types.
+    let last = word.rsplit('.').next().unwrap_or(word);
+    let is_small = last.starts_with(|c: char| c.is_ascii_lowercase() || c == '_');
+    is_small && (rest.starts_with('(') || (word.contains('.') && !rest.starts_with('[')))
+}
+
+/// Whether a line tells a person something: `raise ValueError("A is missing")`.
+fn tells(line: &str) -> bool {
+    let line = line.trim_start();
+    let starts = [
+        "raise ",
+        "throw ",
+        "logger.",
+        "logging.",
+        "log.",
+        "console.",
+        "warnings.",
+    ];
+    starts.iter().any(|start| line.starts_with(start))
 }
 
 /// Whether a name is a field of something that the code made itself: `config.A`, `config["A"]`,
@@ -290,7 +358,8 @@ fn is_of_a_field(before: &str, after: &str) -> bool {
 /// What code does with the name between `before` and `after`. A variable of the code itself says
 /// nothing about a setting with the same name.
 fn in_code(before: &str, after: &str, is_own: bool, is_field: bool) -> Does {
-    if (is_field && is_of_a_field(before, after)) || is_set_there(before, after) {
+    let is_named = is_set_there(before, after) || is_a_label(before, after);
+    if (is_field && is_of_a_field(before, after)) || is_named {
         return Does::Nothing;
     }
     let is_quoted = before.ends_with(['"', '\'', '`']) && after.starts_with(['"', '\'', '`']);
@@ -421,6 +490,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let (mut elsewhere, mut valued) = (BTreeSet::new(), BTreeSet::new());
     let mut set_in: BTreeMap<&str, (&str, u32)> = BTreeMap::new();
     let (mut used, mut used_by_tests) = (BTreeSet::new(), BTreeSet::new());
+    let mut used_beside: BTreeSet<&str> = BTreeSet::new();
     // Names with a place that may take the value, and not only the word.
     let mut asked: BTreeSet<&str> = BTreeSet::new();
     let (mut asked_by_tests, mut set_by_tests) = (BTreeSet::new(), BTreeSet::new());
@@ -467,6 +537,8 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         // What a workflow sets is for its own steps, and no host of the app.
         let (is_workflow, is_code) = (path.starts_with(".github/"), has_reader(path));
         let is_try = is_for_a_try(path);
+        // A script of the shell in such a folder may start the app.
+        let is_apart = is_workflow || (is_code && super::compare::is_file_beside(path));
         let handed: BTreeSet<usize> = given_in.get(path.as_str()).cloned().unwrap_or_default();
         let is_handed = |line: u32| handed.contains(&(line as usize));
         let next = text.lines().skip(1).chain(std::iter::once(""));
@@ -491,11 +563,12 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                             in_code(before, after, own.contains(word), fields.contains(word));
                         let start = word.as_ptr() as usize - text.as_ptr() as usize;
                         let is_python = path.ends_with(".py");
-                        let is_told = does == Does::Uses
-                            && !is_in_command(before, after, is_python)
-                            && prose
-                                .get_or_insert_with(|| Prose::of(text, is_python))
-                                .holds(start);
+                        let is_told = does == Does::Uses && {
+                            let prose = prose.get_or_insert_with(|| Prose::of(text, is_python));
+                            prose.is_never_run(start)
+                                || (prose.holds(start)
+                                    && (tells(line) || !is_in_command(before, after, is_python)))
+                        };
                         match is_told {
                             true => Does::Nothing,
                             false => does,
@@ -539,9 +612,10 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     if may_take && !is_test {
                         asked.insert(word);
                     }
-                    match skipped(path) {
-                        true => used_by_tests.insert(word),
-                        false => used.insert(word),
+                    match (is_test, is_apart) {
+                        (true, _) => used_by_tests.insert(word),
+                        (_, true) => used_beside.insert(word),
+                        _ => used.insert(word),
                     };
                 }
             }
@@ -577,6 +651,8 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     ends.used_by_tests = kept(of_tests);
     let only_written = used.iter().copied().filter(|name| !asked.contains(name));
     ends.only_written = kept(only_written.collect());
+    used_beside.retain(|name| !used.contains(name));
+    ends.used_beside = kept(used_beside);
     ends.used = kept(used);
 }
 

@@ -78,6 +78,14 @@ pub(super) fn is_plural(a: &str, b: &str) -> bool {
     let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
     let start = short.bytes().zip(long.bytes());
     let start = start.take_while(|(x, y)| x == y).count();
+    // `PROXY` and `PROXIES`.
+    let (one, many) = (
+        short[start..].strip_prefix('Y'),
+        long[start..].strip_prefix("IES"),
+    );
+    if one.is_some() && one == many {
+        return one.is_some_and(|rest| rest.is_empty() || rest.starts_with('_'));
+    }
     let rest = long[start..].strip_prefix('S');
     rest.is_some_and(|rest| rest == &short[start..] && (rest.is_empty() || rest.starts_with('_')))
 }
@@ -93,7 +101,12 @@ fn of_words(a: &str, b: &str) -> Option<Near> {
     if SAME_WORDS.iter().any(is_one) {
         return Some(Near::Similar);
     }
-    if a.strip_suffix('S') == Some(b) || b.strip_suffix('S') == Some(a) {
+    let is_many = |many: &str, one: &str| {
+        let stem = many.strip_suffix("IES");
+        many.strip_suffix('S') == Some(one)
+            || (stem.is_some_and(|stem| stem.len() >= 2 && one.strip_suffix('Y') == Some(stem)))
+    };
+    if is_many(a, b) || is_many(b, a) {
         return Some(Near::Similar);
     }
     let shorter = a.len().min(b.len());

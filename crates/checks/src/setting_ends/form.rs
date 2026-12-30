@@ -7,6 +7,10 @@ use crate::ends_notes::{pairs, Note};
 
 /// Why a name that only the example has is worth a note, and no more than that.
 const UNUSED: &str = "an example file names it, and no file we read uses it";
+/// The same for a name that a script, an example or a workflow uses.
+const ONLY_BESIDE: &str =
+    "an example file names it, and only code for tools, examples or workflows uses it";
+
 /// The same for a name that the code has as a word, so it may still mean it.
 const ONLY_WRITTEN: &str =
     "an example file names it, and the code writes the name, and no line we read asks for it";
@@ -136,6 +140,8 @@ pub struct Ends {
     pub described: BTreeSet<String>,
     /// The lines that give a setting to a program of somebody else: the password of a database.
     pub of_others: BTreeSet<(String, u32)>,
+    /// Names of the system that files set, and no code of the app reads.
+    pub of_the_system: Vec<Set>,
     /// The folders of images of other programs, such as a database.
     pub stores: Vec<String>,
     /// What programs get that nothing shows to be the app, or another one.
@@ -159,6 +165,8 @@ pub struct Ends {
     /// Those of them that code only writes: as a key, in a text, as a word of its own. No line may take
     /// the value there.
     pub only_written: BTreeSet<SettingName>,
+    /// Names that only a tool beside the app, a workflow or an example uses.
+    pub used_beside: BTreeSet<SettingName>,
     /// Names that only test code uses.
     pub used_by_tests: BTreeSet<SettingName>,
     /// Those of them that a test asks for, and that no test sets.
@@ -245,6 +253,8 @@ pub struct OtherName {
     pub near: Near,
     /// The code has the name in the example too.
     pub is_written: bool,
+    /// Only a tool beside the app uses the name in the example.
+    pub is_of_a_tool: bool,
     /// What else may read the name in the example file.
     pub may_read: Option<MayRead>,
 }
@@ -270,9 +280,10 @@ impl OtherName {
             Kind::Example | Kind::ExampleComment | Kind::Code => "the example file",
         };
         let may = self.may_read.map_or("", MayRead::words);
-        let who = match self.is_written {
-            true => "nothing we read sets this one",
-            false => "no file we read uses it",
+        let who = match (self.is_written, self.is_of_a_tool) {
+            (_, true) => "only code for tools, examples or workflows uses it",
+            (true, _) => "nothing we read sets this one",
+            _ => "no file we read uses it",
         };
         format!("{what} names {how}, and {who}{may}")
     }
@@ -368,6 +379,8 @@ pub struct Comparison {
     pub only_written: Vec<Set>,
     /// What a file names, and code that puts names together may ask for.
     pub maybe_made: Vec<Set>,
+    /// What an example names and only a tool beside the app uses.
+    pub only_beside: Vec<Set>,
     pub not_read: Vec<NotRead>,
 }
 
@@ -413,11 +426,15 @@ impl Comparison {
         let made = self.maybe_made.iter();
         let made = made.filter(|s| !is_in_pair(s) && !is_similar(s) && !is_said(s));
         let made = made.map(|s| (MAYBE_MADE, s.place.clone(), Vec::new()));
+        let beside = self.only_beside.iter();
+        let beside = beside.filter(|s| !is_in_pair(s) && !is_similar(s));
+        let beside = beside.map(|s| (ONLY_BESIDE, s.place.clone(), Vec::new()));
         pairs(
             open.chain(not_read)
                 .chain(unused)
                 .chain(written)
-                .chain(made),
+                .chain(made)
+                .chain(beside),
         )
     }
 }

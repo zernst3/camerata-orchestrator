@@ -136,7 +136,11 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     workflows::read(repo.files, &packages, &mut ends);
     let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
     let is_of_others = |name: &str| may_read::is_of_the_system(name) && !read.contains(name);
-    ends.sets.retain(|s| !is_of_others(s.name.as_str()));
+    let (of_others, sets) = std::mem::take(&mut ends.sets)
+        .into_iter()
+        .partition(|s| is_of_others(s.name.as_str()));
+    ends.sets = sets;
+    ends.of_the_system = of_others;
     mentions::read(repo.files, &packages, &mut ends);
     whole_ends::read(repo.files, &mut ends);
     longer_names(&mut ends);

@@ -2,18 +2,27 @@
 //! or a sentence such as `"Set MAIL_KEY first"`. Such a place uses no setting.
 
 /// Where a comment or a sentence starts and ends, in the order of the file.
-pub(super) struct Prose(Vec<(usize, usize)>);
+pub(super) struct Prose {
+    all: Vec<(usize, usize)>,
+    /// Those that no program ever gets: a comment, and a text that is a line of its own.
+    for_people: Vec<(usize, usize)>,
+}
 
 impl Prose {
     /// Whether what stands at `at` is for a person.
     pub(super) fn holds(&self, at: usize) -> bool {
-        let next = self.0.partition_point(|(_, end)| *end <= at);
-        self.0.get(next).is_some_and(|(start, _)| *start <= at)
+        is_in(&self.all, at)
+    }
+
+    /// Whether it is a comment, or a text that the program does nothing with. Another text may be a
+    /// command that it runs.
+    pub(super) fn is_never_run(&self, at: usize) -> bool {
+        is_in(&self.for_people, at)
     }
 
     pub(super) fn of(text: &str, is_python: bool) -> Self {
         let bytes = text.as_bytes();
-        let mut found = Vec::new();
+        let (mut found, mut for_people) = (Vec::new(), Vec::new());
         let mut at = 0;
         // The depth of `{` in each open `${ .. }` of a text in backticks.
         let mut inside: Vec<usize> = Vec::new();
@@ -28,16 +37,19 @@ impl Prose {
                 b'#' if is_python => {
                     at = line_end();
                     found.push((start, at));
+                    for_people.push((start, at));
                 }
                 // An address in a text without quotes has the same two signs.
                 b'/' if !is_python && rest.starts_with(b"//") && !text[..start].ends_with(':') => {
                     at = line_end();
                     found.push((start, at));
+                    for_people.push((start, at));
                 }
                 b'/' if !is_python && rest.starts_with(b"/*") => {
                     let end = text[start + 2..].find("*/");
                     at = end.map_or(bytes.len(), |i| start + i + 4);
                     found.push((start, at));
+                    for_people.push((start, at));
                 }
                 sign @ (b'"' | b'\'') => {
                     let three = [sign; 3];
@@ -49,6 +61,9 @@ impl Prose {
                     let (from, to) = (start + if is_long { 3 } else { 1 }, end);
                     if bytes[from..to].iter().any(u8::is_ascii_whitespace) {
                         found.push((from, to));
+                        if is_long && is_a_line(&text[..start]) {
+                            for_people.push((from, to));
+                        }
                     }
                     at = (to + if is_long { 3 } else { 1 }).min(bytes.len());
                 }
@@ -70,8 +85,25 @@ impl Prose {
                 _ => at += 1,
             }
         }
-        Prose(found)
+        Prose {
+            all: found,
+            for_people,
+        }
     }
+}
+
+fn is_in(places: &[(usize, usize)], at: usize) -> bool {
+    let next = places.partition_point(|(_, end)| *end <= at);
+    places.get(next).is_some_and(|(start, _)| *start <= at)
+}
+
+/// Whether a text of many lines behind `before` is a line of its own, as the words about a function
+/// are, and no value and no argument.
+fn is_a_line(before: &str) -> bool {
+    let (above, own) = before.rsplit_once('\n').unwrap_or(("", before));
+    let above = above.trim_end();
+    let is_for_something = above.ends_with(['(', ',', '=', '[', '{', '\\', '+']);
+    own.trim_matches(['r', 'f', 'u', ' ', '\t']).is_empty() && !is_for_something
 }
 
 /// Where the text that starts at `from` ends: before `sign`, or at the end of the line when it may

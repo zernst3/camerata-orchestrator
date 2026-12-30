@@ -185,8 +185,8 @@ struct Stage<'t> {
 }
 
 /// The sources of a `COPY`. What comes from another stage or from the web is none.
-fn copied(rest: &str) -> Vec<&str> {
-    let words = rest.split(|c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']'));
+fn copied<'t>(words: impl Iterator<Item = &'t str>) -> Vec<&'t str> {
+    let words = words.flat_map(|word| word.split([',', '[', ']']));
     let words: Vec<&str> = words
         .map(|word| word.trim_matches(['"', '\'']))
         .filter(|word| !word.is_empty())
@@ -195,7 +195,7 @@ fn copied(rest: &str) -> Vec<&str> {
         return Vec::new();
     }
     let mut words: Vec<&str> = words.into_iter().filter(|w| !w.starts_with("--")).collect();
-    // The last one is the place in the image. When the line goes on, it stands further down.
+    // The last one is the place in the image.
     words.pop();
     words.retain(|w| !w.contains("://") && !w.starts_with("<<"));
     words
@@ -204,13 +204,32 @@ fn copied(rest: &str) -> Vec<&str> {
 fn stages(text: &str) -> Vec<Stage<'_>> {
     let mut stages: Vec<Stage<'_>> = Vec::new();
     let mut goes_on = false;
+    // The words of a `COPY` that goes on in the next line.
+    let mut copy: Option<Vec<&str>> = None;
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
+        if let Some(words) = &mut copy {
+            if !line.starts_with('#') {
+                words.extend(line.trim_end_matches('\\').split_whitespace());
+                if !line.ends_with('\\') {
+                    let words = copy.take().unwrap_or_default();
+                    let all = copied(words.into_iter());
+                    stages
+                        .last_mut()
+                        .iter_mut()
+                        .for_each(|s| s.copies.extend(&all));
+                }
+            }
+            continue;
+        }
         let (first, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let is_env = goes_on || first.eq_ignore_ascii_case("ENV");
         let is_copy = first.eq_ignore_ascii_case("COPY") || first.eq_ignore_ascii_case("ADD");
         if let (true, false, Some(stage)) = (is_copy, goes_on, stages.last_mut()) {
-            stage.copies.extend(copied(rest));
+            match line.ends_with('\\') {
+                true => copy = Some(rest.trim_end_matches('\\').split_whitespace().collect()),
+                false => stage.copies.extend(copied(rest.split_whitespace())),
+            }
         }
         if !goes_on && first.eq_ignore_ascii_case("FROM") {
             let words: Vec<&str> = rest
@@ -258,6 +277,28 @@ pub(super) struct Docker<'t> {
     pub(super) copies: Vec<&'t str>,
     /// The images that a file is copied out of.
     pub(super) from_images: Vec<&'t str>,
+    /// It starts a program that it got from the web: `CMD ["/agent", "python", "a.py"]`.
+    pub(super) starts_from_web: bool,
+}
+
+/// Whether the program that an image starts was loaded from the web while it was built.
+fn starts_from_web(text: &str) -> bool {
+    let is_loaded = |path: &str| {
+        let after = ["-o ", "-O ", "--output "]
+            .iter()
+            .flat_map(|sign| text.split(sign).skip(1));
+        let mut loaded = after.filter_map(|rest| rest.split_whitespace().next());
+        loaded.any(|to| to.trim_matches(['"', '\'', ';', '\\']) == path)
+    };
+    let starts = text.lines().filter_map(|line| {
+        let line = line.trim();
+        line.strip_prefix("CMD").or(line.strip_prefix("ENTRYPOINT"))
+    });
+    let mut first = starts.filter_map(|rest| {
+        let mut words = rest.split([' ', '[', ',', '"', '\'', ']']);
+        words.find(|word| !word.is_empty())
+    });
+    first.any(|program| program.starts_with('/') && is_loaded(program))
 }
 
 /// The images behind `COPY --from=acme/agent`. A plain word is a stage, or an official image.
@@ -292,6 +333,7 @@ pub(super) fn docker(text: &str) -> Docker<'_> {
         of_others: others.iter().flat_map(all).map(|n| n.0).collect(),
         image,
         from_images: from_images(text),
+        starts_from_web: starts_from_web(text),
         copies: stages
             .iter()
             .flat_map(|s| s.copies.iter().copied())

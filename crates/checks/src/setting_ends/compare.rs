@@ -52,6 +52,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         set_and_not_used: look.unused_examples(),
         only_written: look.only_written(),
         maybe_made: look.maybe_made(),
+        only_beside: look.only_beside(),
         ..Comparison::default()
     };
     for ((unit, name), reads) in &by_name {
@@ -69,6 +70,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                 kind: set.kind,
                 near,
                 is_written: look.is_in_code(&set.name),
+                is_of_a_tool: look.is_of_a_tool(&set.name),
                 may_read: ends
                     .may_read
                     .get(&set.name)
@@ -80,7 +82,9 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                     // A sentence is for a person, who takes the name from it.
                     .filter(|may| {
                         let is_turned = is_other_order(name.as_str(), set.name.as_str());
-                        may.by != MayRead::Page || !(near == Near::Slip || is_turned)
+                        // Two names with nothing alike were found by what is left over.
+                        let is_half = self::near(name.as_str(), set.name.as_str()).is_none();
+                        may.by != MayRead::Page || !(near == Near::Slip || is_turned || is_half)
                     })
                     .map(|may| may.by)
                     .or_else(|| look.reads_both(name, set, reads).then_some(MayRead::Code)),
@@ -203,13 +207,17 @@ const BY_HAND: [&str; 9] = [
 ];
 
 fn is_beside(place: &Place) -> bool {
-    let file = place.file.rsplit('/').next().unwrap_or(&place.file);
+    is_file_beside(&place.file)
+}
+
+pub(super) fn is_file_beside(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
     let stem = file.split('.').next().unwrap_or(file);
     let mut words = stem.split(['_', '-']);
     let ends = [words.next(), words.next_back()];
     let is_by_hand = ends.into_iter().flatten().any(|w| BY_HAND.contains(&w));
-    let is_apart = is_folder_beside(directory_of(&place.file));
-    place.file.starts_with(".github/") || is_apart || is_by_hand
+    let is_apart = is_folder_beside(directory_of(path));
+    path.starts_with(".github/") || is_apart || is_by_hand
 }
 
 pub(super) fn is_folder_beside(folder: &str) -> bool {
@@ -285,6 +293,10 @@ impl<'e> Look<'e> {
         };
         let (mut found, others) = (Vec::new(), &mut Vec::new());
         for set in self.unused.iter().chain(&self.commented) {
+            // Another line says who uses it.
+            if self.is_of_a_tool(&set.name) {
+                continue;
+            }
             match is_example(&set) && !is_made(&set.name) {
                 true => found.push((*set).clone()),
                 false => others.push(*set),
@@ -307,6 +319,16 @@ impl<'e> Look<'e> {
             found.extend(sure.cloned());
         }
         found.extend(self.given_and_like_used().cloned());
+        // An example says what to set for the app. Such a name is no other spelling of anything.
+        let of_the_system = self.ends.of_the_system.iter();
+        let in_example = |s: &&Set| matches!(s.kind, Kind::Example | Kind::EnvFile);
+        let is_known = |s: &&Set| self.ends.may_read.contains_key(&s.name);
+        found.extend(
+            of_the_system
+                .filter(in_example)
+                .filter(|s| !is_known(s))
+                .cloned(),
+        );
         found
     }
 
@@ -350,6 +372,39 @@ impl<'e> Look<'e> {
         };
         let examples = self.examples_in_files();
         examples.filter(|s| is_open(&s.name)).cloned().collect()
+    }
+
+    /// What an example names, and only a tool, a workflow or an example beside the app uses.
+    fn only_beside(&self) -> Vec<Set> {
+        let ends = self.ends;
+        let examples = self.examples_in_files();
+        let is_open = |s: &&Set| {
+            self.is_of_a_tool(&s.name)
+                && !ends.put_together.contains(&s.name)
+                && !ends.may_read.contains_key(&s.name)
+        };
+        examples.filter(is_open).cloned().collect()
+    }
+
+    fn is_of_a_tool(&self, name: &SettingName) -> bool {
+        let mut reads = self
+            .ends
+            .reads
+            .iter()
+            .filter(|r| r.name == *name)
+            .peekable();
+        let is_read = reads.peek().is_some();
+        !self.ends.used.contains(name)
+            && (is_read || self.ends.used_beside.contains(name))
+            && reads.all(|r| is_beside(&r.place))
+    }
+
+    /// Whether a name that only a tool uses is too far from `name` to be the same. It may well be
+    /// the tool's own.
+    fn is_only_for_a_tool(&self, name: &SettingName, set: &Set) -> bool {
+        let is_turned = is_other_order(name.as_str(), set.name.as_str());
+        let is_slip = near(name.as_str(), set.name.as_str()) == Some(Near::Slip);
+        !(is_turned || is_slip) && self.is_of_a_tool(&set.name)
     }
 
     /// What the files say that show what to set.
@@ -408,6 +463,8 @@ impl<'e> Look<'e> {
             .map(|s| (s.unit.as_str(), &s.name))
             .collect();
         let read: BTreeSet<&SettingName> = ends.reads.iter().map(|r| &r.name).collect();
+        let by_app = ends.reads.iter().filter(|r| !is_beside(&r.place));
+        let by_app: BTreeSet<&SettingName> = by_app.map(|r| &r.name).collect();
         // `SHOP_MAIL__HOST` is a part of the setting `SHOP_MAIL`.
         let is_part = |name: &SettingName| {
             let mut ends_of = name.as_str().match_indices("__");
@@ -416,7 +473,7 @@ impl<'e> Look<'e> {
             })
         };
         let is_used =
-            |s: &&Set| read.contains(&s.name) || ends.used.contains(&s.name) || is_part(&s.name);
+            |s: &&Set| by_app.contains(&s.name) || ends.used.contains(&s.name) || is_part(&s.name);
         let mut listed: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
         for set in of(Kind::Page) {
             let (all, known) = listed.entry(set.place.file.as_str()).or_default();
@@ -581,6 +638,7 @@ impl<'e> Look<'e> {
                 || ((is_example || is_listed) && near < Near::SameEnds);
             let is_beside = set.unit == unit
                 && !is_for_a_tool(name, set)
+                && !self.is_only_for_a_tool(name, set)
                 && counts
                 && !self.ends.asked_by_tests.contains(&set.name)
                 && (set.kind != Kind::StartedToo || is_other_order)
@@ -777,6 +835,19 @@ impl<'e> Look<'e> {
 
     /// Nothing sets the name, and no example file names one like it.
     fn without_partner(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
+        let half = other_half((unit, name), &self.unused, &self.unset, self.ends);
+        if let Some(set) = half {
+            // `SHOP_LOG_FORMAT` and `SHOP_LOG_LEVEL` may both be left over and mean two things.
+            let is_long = name.as_str().split('_').count() > 3;
+            let stops = reads
+                .iter()
+                .any(|r| (is_long || r.need >= Need::Must) && !is_beside(&r.place));
+            let is_sure = stops && self.files_whole && !self.ends.any_name;
+            return match is_sure {
+                true => Outcome::Other(Near::Similar, set),
+                false => Outcome::Not(Why::SimilarName, Some(set)),
+            };
+        }
         let need = reads.iter().map(|r| r.need).max();
         let need = need.unwrap_or(Need::CanDoWithout);
         if need < Need::Needed {
@@ -786,17 +857,6 @@ impl<'e> Look<'e> {
             return match need {
                 Need::Needed => Outcome::LeftOut(Why::SetElsewhere),
                 _ => Outcome::Not(Why::SetElsewhere, None),
-            };
-        }
-        let half = other_half((unit, name), &self.unused, &self.unset, self.ends);
-        if let Some(set) = half {
-            let stops = reads
-                .iter()
-                .any(|r| r.need >= Need::Must && !is_beside(&r.place));
-            let is_sure = stops && self.files_whole && !self.ends.any_name;
-            return match is_sure {
-                true => Outcome::Other(Near::Similar, set),
-                false => Outcome::Not(Why::SimilarName, Some(set)),
             };
         }
         if !self.ends.described.contains(unit) {
@@ -854,7 +914,7 @@ impl<'e> Look<'e> {
             })
             .filter(|s| !self.ends.asked_by_tests.contains(&s.name))
             // `PIP_NO_CACHE_DIR` is for `pip`, whatever the code calls its own setting.
-            .filter(|s| !is_for_a_tool(name, s))
+            .filter(|s| !is_for_a_tool(name, s) && !self.is_only_for_a_tool(name, s))
         {
             if let Some(near) = is_near(name, &set.name) {
                 fits.entry(&set.name).or_insert((near, set));

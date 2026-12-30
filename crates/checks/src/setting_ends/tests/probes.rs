@@ -171,11 +171,11 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
         ),
         (
             include_str!("probes/final-apps.txt"),
-            expected([0; 8], [1, 1, 0, 0], [1, 8, 0], [0, 0, 10, 2]),
+            expected([0; 8], [1, 1, 0, 0], [1, 8, 0], [0, 0, 11, 2]),
         ),
         (
             include_str!("probes/final-variants.txt"),
-            expected([0; 8], [0; 4], [2, 9, 0], [0, 0, 13, 2]),
+            expected([0; 8], [0; 4], [2, 9, 0], [0, 0, 14, 2]),
         ),
         // Correct apps with several hosts: a setting that one of them may not get is a note.
         (

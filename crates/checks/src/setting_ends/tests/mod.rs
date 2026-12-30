@@ -22,6 +22,7 @@ mod silent;
 mod sixth_look;
 mod slips;
 mod started;
+mod tenth_look;
 mod third_look;
 mod third_review;
 mod values;

@@ -2,12 +2,13 @@
 //! sets `SHOP_DB_NAME`. The words don't show that both are one. That each side has one name left over
 //! does, when all their other settings of the kind have their other end.
 
+use std::collections::BTreeSet;
+
 use super::form::{Ends, Kind, Set, SettingName};
 
-/// All words but the last, when they are two or more.
+/// All words but the last.
 fn family(name: &SettingName) -> Option<&str> {
-    let (family, _) = name.as_str().rsplit_once('_')?;
-    family.contains('_').then_some(family)
+    Some(name.as_str().rsplit_once('_')?.0)
 }
 
 /// The only name of the family of `name` that files set for the app and nobody reads, when `name` is
@@ -52,8 +53,12 @@ pub(super) fn other_half<'e>(
     let is_one = left.iter().all(|s| s.name == set.name) && is_of_it(&set.name);
     // The file gives the app other settings of the same family, and the app reads them.
     let is_read = |n: &SettingName| ends.reads.iter().any(|r| r.name == *n);
-    let mut beside = ends.sets.iter().filter(|s| s.place.file == set.place.file);
-    let is_used_there = beside.any(|s| is_near_it(&s.name) && is_read(&s.name));
+    let beside = ends.sets.iter().filter(|s| s.place.file == set.place.file);
+    let beside: BTreeSet<&SettingName> = beside.map(|s| &s.name).filter(|n| is_read(n)).collect();
+    let first = |n: &SettingName| n.as_str().split('_').next().map(str::to_string);
+    let of_the_app = beside.iter().filter(|n| first(n) == first(name)).count();
+    let is_used_there = own.contains('_') && beside.iter().any(|n| is_near_it(n));
+    let is_used_there = is_used_there || of_the_app >= 2;
     let is_asked = ends.asked_by_tests.contains(&set.name) || ends.put_together.contains(&set.name);
     (is_one && is_used_there && !is_asked && set.unit == unit).then_some(set)
 }

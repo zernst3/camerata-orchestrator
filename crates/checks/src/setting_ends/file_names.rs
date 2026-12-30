@@ -10,7 +10,8 @@ use crate::model_calls::skipped;
 pub(super) const OF_FILE: &str = "_FILE";
 
 /// What asks for the end of a name.
-const ASKS: [&str; 14] = [
+const ASKS: [&str; 15] = [
+    "== ",
     "%_FILE",
     "%%_FILE",
     "*_FILE",

@@ -49,6 +49,16 @@ const LANGUAGES: [&str; 14] = [
     "rust",
 ];
 
+/// The folders that an image with a language alone sees while it runs. They hold the program:
+/// `image: python` with `.:/app`.
+pub(super) fn mounted(folder: &str, service: &Service<'_>) -> Option<Vec<String>> {
+    let name = plain_image(service.image.filter(|image| is_plain(image))?);
+    let is_language = LANGUAGES.contains(&name.rsplit('/').next().unwrap_or(name));
+    let seen = service.mounts.iter().filter_map(|m| joined(folder, m));
+    let seen: Vec<String> = seen.collect();
+    (is_language && service.context.is_none() && !seen.is_empty()).then_some(seen)
+}
+
 /// What a `Dockerfile` says about its image.
 struct Image<'f> {
     /// Something else than a language may be in it.
@@ -80,7 +90,8 @@ impl<'f> Images<'f> {
                     copies.push(".");
                 }
                 let image = Image {
-                    has_more: !is_plain(docker.image)
+                    has_more: docker.starts_from_web
+                        || !is_plain(docker.image)
                         || docker.from_images.iter().any(|i| !is_plain(i)),
                     is_of_somebody: is_of_somebody(docker.image),
                     copies,

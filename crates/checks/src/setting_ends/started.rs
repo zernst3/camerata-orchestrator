@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::deployment::{compose, docker, fly, Named, Service};
 use super::example_file::at;
 use super::form::{Ends, Kind, Near, Set, SettingName};
-use super::images::{build, lies_in, Images};
+use super::images::{build, lies_in, mounted, Images};
 use super::names::{is_other_order, near};
 use super::parts::plain;
 use super::programs::{
@@ -119,7 +119,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             {
                 Some(vec![String::new()])
             }
-            _ => None,
+            _ => mounted(folder, service),
         };
         has.filter(&reads_there)
     };
@@ -195,7 +195,9 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                     Runs::Something
                 },
                 has: of_app.unwrap_or_default(),
-                is_built: service.context.is_some() || service.is_shared,
+                is_built: service.context.is_some()
+                    || service.is_shared
+                    || mounted(folder, service).is_some(),
             });
         }
     }
