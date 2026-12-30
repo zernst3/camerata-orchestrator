@@ -1,8 +1,9 @@
 //! Which project a client talks to. An app may have a second client for another project, and the
 //! files of this one say nothing about the tables there.
 //!
-//! With one address in the whole app every client is the app's own. With more, these are known to
-//! be the project the files describe: the one that the command line tool itself names
+//! With one address in the whole app every client is the app's own, also one whose address the code
+//! does not show. Two settings are two addresses only when their names say so: `SUPABASE_URL` and
+//! `ANALYTICS_SUPABASE_URL`. With more, these are known to be the project the files describe: the one that the command line tool itself names
 //! (`SUPABASE_URL`, with the prefix of any framework), the one on the developer's machine and a
 //! host that the Supabase settings (`config.toml`, `config.jsonc` or `config.json`) name by their
 //! `project_id`.
@@ -14,9 +15,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::checked::behind_a_check;
 use super::client::{is_maker, Client};
+use crate::app_database::settings::{abouts, addresses, is_beside_the_app, words_of, About};
 use crate::client_server::syntax::module::{Binding, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::syntax::{is_ecma, At, Program, Value};
 use crate::client_server::text::{plain, ParamRef, Piece, Reader};
 use crate::supabase::config::{project_ids, settings_file};
 use crate::supabase::replay_files::series;
@@ -43,7 +45,8 @@ enum Address {
     Named(String),
     /// The project on the developer's own machine, which the files make.
     Local,
-    NotShown,
+    /// The code does not show it, and calls it so: `other` of `load().other`.
+    NotShown(String),
 }
 
 /// The addresses of all clients of a repository.
@@ -51,6 +54,8 @@ pub(super) struct Addresses {
     of: HashMap<At, BTreeSet<Address>>,
     /// Whether a client may ask another project than the one of the files.
     may_differ: bool,
+    /// The same, without what tests and scripts ask.
+    app_may_differ: bool,
     /// The hosts that are known to be a project of the files, with the folders whose config names
     /// it.
     own: BTreeMap<String, BTreeSet<String>>,
@@ -88,8 +93,6 @@ impl Addresses {
                 _ => None,
             })
             .collect();
-        let is_open = |all: &&BTreeSet<Address>| all.contains(&Address::NotShown);
-        let not_shown = of.values().filter(is_open).count();
         let projects = projects(files);
         let own: BTreeMap<String, BTreeSet<String>> = named
             .iter()
@@ -102,12 +105,25 @@ impl Addresses {
         let names_another = own.is_empty() && projects.keys().any(|p| is_reference(p));
         let is_foreign = names_another && named.iter().any(|name| project_of(name).is_some());
         // Two names of the project of the files are one address.
-        let is_own = |name: &str| name == STANDARD || own.contains_key(name);
-        let all_own = not_shown == 0 && named.iter().all(|name| is_own(name));
-        let may_differ = (named.len() + not_shown > 1 && !all_own) || is_foreign;
+        let of_one = |name: &String| (!is_own(&own, name)).then(|| of_the_same(name));
+        let about = |address: &Address| match address {
+            Address::Named(name) => Some(of_one(name)),
+            Address::NotShown(name) => Some(Some(words_of(name)).filter(|about| !about.is_empty())),
+            Address::Local => None,
+        };
+        let differ = |all: &mut dyn Iterator<Item = &Address>| {
+            let all: BTreeSet<Option<About>> = all.filter_map(about).collect();
+            all.len() > 1 || is_foreign
+        };
+        let may_differ = differ(&mut of.values().flatten());
+        // What only a test or a script asks says nothing of a client in the app.
+        let is_in_the_app = |at: &At| !is_beside_the_app(program.path(at.file));
+        let in_the_app = of.iter().filter(|(at, _)| is_in_the_app(at));
+        let app_may_differ = differ(&mut in_the_app.flat_map(|(_, all)| all));
         Addresses {
             of,
             may_differ,
+            app_may_differ,
             own,
             folders: folders(files),
         }
@@ -157,17 +173,31 @@ impl Addresses {
         let own = client.made_at.and_then(|at| self.of.get(&at));
         let mut own = own.into_iter().flatten();
         let (Some(address), None) = (own.next(), own.next()) else {
-            return Some(NOT_SHOWN.to_string());
+            return self.app_may_differ.then(|| NOT_SHOWN.to_string());
         };
         match address {
             Address::Local => None,
-            Address::NotShown => Some(NOT_SHOWN.to_string()),
-            Address::Named(name) if name == STANDARD || self.own.contains_key(name) => None,
+            Address::NotShown(_) => self.app_may_differ.then(|| NOT_SHOWN.to_string()),
+            Address::Named(name) if is_own(&self.own, name) => None,
             Address::Named(name) => Some(format!(
                 "its client has the address `{name}`, which may be another project than the one \
                  the files describe"
             )),
         }
+    }
+}
+
+/// Whether an address is the project of the files: a setting that names no other one, or a host
+/// that the config knows.
+fn is_own(own: &BTreeMap<String, BTreeSet<String>>, name: &str) -> bool {
+    own.contains_key(name) || (is_constant(name) && words_of(name).is_empty())
+}
+
+/// What two names of one address have in common.
+fn of_the_same(name: &str) -> About {
+    match is_constant(name) {
+        true => words_of(name),
+        false => About::from([name.to_string()]),
     }
 }
 
@@ -275,16 +305,67 @@ fn address(program: &Program<'_>, module: &Module<'_>, call: At) -> Option<BTree
             match options.find(|value| !matches!(value, Value::Absent)) {
                 None => return Some(standard),
                 Some(Value::Code(at)) => at,
-                Some(_) => return Some(BTreeSet::from([Address::NotShown])),
+                Some(_) => return Some(BTreeSet::from([Address::NotShown(String::new())])),
             }
         }
     };
     let mut found = BTreeSet::new();
     read(program, at, &mut found, 3);
-    if found.is_empty() {
-        found.insert(Address::NotShown);
+    Some(settled(program, at, found))
+}
+
+/// One setting is one address, whatever stands beside it: a default for a missing one, or a step
+/// that takes the spaces away.
+fn settled(program: &Program<'_>, at: At, found: BTreeSet<Address>) -> BTreeSet<Address> {
+    let found: BTreeSet<Address> = found.into_iter().map(of_a_place).collect();
+    let is_setting =
+        |address: &&Address| matches!(address, Address::Named(name) if is_constant(name));
+    if found.len() == 1 && !found.iter().any(|one| matches!(one, Address::NotShown(_))) {
+        return found;
     }
-    Some(found)
+    let mut names: BTreeSet<String> = found
+        .iter()
+        .filter(is_setting)
+        .filter_map(|address| match address {
+            Address::Named(name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    if names.is_empty() {
+        let all = addresses(program, at);
+        names.extend(all.iter().map(|name| variable(name)));
+    }
+    let is_a_choice = matches!(
+        program.value(at),
+        Value::Code(at) if program.kind(at) == "ternary_expression"
+    );
+    match names.first() {
+        Some(name) if !is_a_choice && abouts(&names).len() == 1 => {
+            BTreeSet::from([Address::Named(name.clone())])
+        }
+        Some(_) => found,
+        None if found.is_empty() => BTreeSet::from([Address::NotShown(called(program, at))]),
+        None => found,
+    }
+}
+
+/// `src/env.ts:url` is a value of the code that no text shows.
+fn of_a_place(address: Address) -> Address {
+    match &address {
+        Address::Named(name) if !is_constant(name) => match name.rsplit_once(':') {
+            Some((path, name)) if is_ecma(path) => Address::NotShown(name.to_string()),
+            _ => address,
+        },
+        _ => address,
+    }
+}
+
+/// The last name of an expression: `legacyUrl` of `load().legacyUrl`.
+fn called(program: &Program<'_>, at: At) -> String {
+    let last = program.text(at).rsplit('.').next().unwrap_or_default();
+    let last = last.trim_end_matches(['!', '(', ')']);
+    let is_a_name = last.chars().all(|c| c.is_alphanumeric() || c == '_');
+    is_a_name.then(|| last.to_string()).unwrap_or_default()
 }
 
 /// Every address the expression at `at` may be.
@@ -309,7 +390,7 @@ fn read(program: &Program<'_>, at: At, found: &mut BTreeSet<Address>, left: usiz
                 let is_named = program.text(at).contains('.') && is_constant(last);
                 found.insert(match is_named {
                     true => Address::Named(variable(last)),
-                    false => Address::NotShown,
+                    false => Address::NotShown(called(program, at)),
                 });
             }
             pieces => {
@@ -342,7 +423,7 @@ fn written(pieces: &[Piece<'_>]) -> Option<Address> {
     });
     let whole: Option<String> = parts.collect();
     Some(match whole.as_deref() {
-        None => Address::NotShown,
+        None => Address::NotShown(String::new()),
         // The settings of a project hold its address and its name.
         Some("https://{SUPABASE_PROJECT_ID}.supabase.co") => Address::Named(STANDARD.to_string()),
         Some(whole) => Address::Named(whole.to_string()),
@@ -368,7 +449,7 @@ fn given(program: &Program<'_>, param: &ParamRef<'_>, found: &mut BTreeSet<Addre
             match given.or(param.default) {
                 Some(at) => read(program, at, found, left),
                 None => {
-                    found.insert(Address::NotShown);
+                    found.insert(Address::NotShown(String::new()));
                 }
             }
         }
@@ -376,7 +457,7 @@ fn given(program: &Program<'_>, param: &ParamRef<'_>, found: &mut BTreeSet<Addre
             return;
         }
     }
-    found.insert(Address::NotShown);
+    found.insert(Address::NotShown(String::new()));
 }
 
 fn is_constant(name: &str) -> bool {

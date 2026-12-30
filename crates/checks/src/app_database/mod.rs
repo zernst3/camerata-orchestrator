@@ -21,6 +21,7 @@ mod generated_types;
 mod left_out;
 mod models;
 mod other_sources;
+mod settings;
 mod sql_files;
 mod sql_in_code;
 mod supabase_js;

@@ -186,7 +186,9 @@ fn a_client_of_another_project_is_not_compared() {
             "old ? process.env.LEGACY_URL : process.env.SUPABASE_URL",
             [own, open],
         ),
-        ("process.env.SUPABASE_URL", "load().url", [own, open]),
+        // Nothing points to a second project.
+        ("process.env.SUPABASE_URL", "load().url", [own, own]),
+        ("process.env.SUPABASE_URL", "load().legacyUrl", [own, open]),
         (
             "'http://127.0.0.1:54321'",
             "process.env.SHOP_URL",

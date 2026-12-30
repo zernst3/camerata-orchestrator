@@ -20,6 +20,7 @@ mod models_in_part;
 mod new_rows;
 mod nothing_silent;
 mod old_migrations;
+mod one_address;
 mod own_project;
 mod rows;
 mod second_database;

@@ -5,120 +5,12 @@ use std::collections::BTreeSet;
 
 use super::is_like_a_client;
 use super::origin::{self, Goes, Trace};
+use crate::app_database::settings::{
+    self, addresses, is_a_setting, is_an_address, is_beside_the_app, words_of, About,
+};
 use crate::app_database::sql_files::dialect::{shown, Dialect};
-use crate::client_server::syntax::{At, Program, Value};
-use crate::extract::paths::is_test_path;
+use crate::client_server::syntax::{At, Program};
 use crate::model_calls::skipped;
-
-/// Words in the name of an address that say nothing of what is stored there.
-const PLAIN_WORDS: &[&str] = &[
-    "ACCELERATE",
-    "ADMIN",
-    "ADMINISTRATOR",
-    "APP",
-    "CI",
-    "CONFIG",
-    "CONN",
-    "CONNECTION",
-    "CONNECTIONS",
-    "CONNECTIONSTRING",
-    "DATABASE",
-    "DATABASES",
-    "DATABASEURL",
-    "DB",
-    "DBS",
-    "DBURL",
-    "DEFAULT",
-    "DEV",
-    "DEVELOPMENT",
-    "DIRECT",
-    "DRIZZLE",
-    "DSN",
-    "E2E",
-    "ENV",
-    "HOST",
-    "HOSTNAME",
-    "INTEGRATION",
-    "LOCAL",
-    "MAIN",
-    "MARIADB",
-    "MASTER",
-    "MAX",
-    "MIGRATE",
-    "MIGRATION",
-    "MIGRATIONS",
-    "MY",
-    "MYSQL",
-    "NAME",
-    "NEON",
-    "NEXT",
-    "NO",
-    "NODE",
-    "NON",
-    "NUXT",
-    "OWNER",
-    "PASS",
-    "PASSWORD",
-    "PATH",
-    "PG",
-    "PGDATABASE",
-    "PGHOST",
-    "PGPASSWORD",
-    "PGPORT",
-    "PGUSER",
-    "POOL",
-    "POOLED",
-    "POOLER",
-    "POOLING",
-    "PORT",
-    "POSTGRES",
-    "POSTGRESQL",
-    "PREVIEW",
-    "PRIMARY",
-    "PRISMA",
-    "PRIVATE",
-    "PROCESS",
-    "PROD",
-    "PRODUCTION",
-    "PUBLIC",
-    "READ",
-    "READER",
-    "READONLY",
-    "REPLICA",
-    "ROLE",
-    "SECRET",
-    "SERVER",
-    "SERVICE",
-    "SETTINGS",
-    "SHADOW",
-    "SIZE",
-    "SQL",
-    "SQLITE",
-    "SSL",
-    "STAGING",
-    "STRING",
-    "SUPABASE",
-    "TEST",
-    "TESTS",
-    "TIMEOUT",
-    "TRANSACTION",
-    "UNPOOLED",
-    "URI",
-    "URL",
-    "USER",
-    "USERNAME",
-    "VERCEL",
-    "VITE",
-    "WRITE",
-    "WRITER",
-];
-
-/// What the name of an address says of the database beyond those words: `CRM` of
-/// `CRM_DATABASE_URL`, and nothing of `DATABASE_URL`.
-type About = BTreeSet<String>;
-
-/// How deep one address may stand in what a client is made with.
-const DEEPEST: usize = 5;
 
 #[derive(Default)]
 pub(super) struct Clients {
@@ -175,16 +67,19 @@ impl Clients {
             .is_some_and(|module| is_like_a_client(module, callee.node));
         match trace.goes {
             Goes::ToTheDatabase if !self.fits(trace.dialect) => Goes::Elsewhere,
-            Goes::ToTheDatabase => match about(program, &trace) {
-                Some(about) if !self.is_ours(&about) => Goes::NotShown,
-                Some(_) => Goes::ToTheDatabase,
-                None if trace.is_by_imports && !is_like_one => match self.is_only_one() {
-                    true => Goes::ToTheOnlyOne,
-                    false => Goes::NotShown,
-                },
-                None if self.all.len() < 2 => Goes::ToTheDatabase,
-                None => Goes::NotShown,
-            },
+            Goes::ToTheDatabase => {
+                let about = about(program, &trace);
+                let is_shown = !about.is_empty();
+                let is_ours = match is_shown {
+                    true => about.iter().all(|about| self.is_ours(about)),
+                    false => self.all.len() < 2,
+                };
+                match is_ours {
+                    true if is_shown || !trace.is_by_imports || is_like_one => Goes::ToTheDatabase,
+                    true if self.is_only_one() => Goes::ToTheOnlyOne,
+                    _ => Goes::NotShown,
+                }
+            }
             Goes::NotShown if self.is_only_one() && self.fits(trace.dialect) => Goes::ToTheOnlyOne,
             other => other,
         }
@@ -236,11 +131,6 @@ fn kinds(path: &str, text: &str) -> BTreeSet<Dialect> {
     BTreeSet::new()
 }
 
-fn is_beside_the_app(path: &str) -> bool {
-    let is_beside = |part: &str| matches!(part, "scripts" | "testing" | "testcontainers");
-    is_test_path(path) || path.contains(".integration.") || path.split('/').any(is_beside)
-}
-
 /// Whether the file tells the tool that runs the migrations where the database is.
 fn runs_migrations(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -272,120 +162,21 @@ pub(super) fn holds_addresses(text: &str) -> bool {
         .any(|name| text.contains(name))
 }
 
-/// `CRM_DATABASE_URL`
-fn is_a_setting(word: &str) -> bool {
-    word.len() > 3
-        && word.starts_with(|c: char| c.is_ascii_uppercase())
-        && word
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-}
-
-fn is_an_address(word: &str) -> bool {
-    const ENDS: &[&str] = &["URL", "URI", "DSN", "HOST", "DATABASE", "STRING", "DB"];
-    ENDS.iter().any(|end| word.ends_with(end))
-}
-
-/// The words of `CRM_DATABASE_URL` and of `crmDatabaseUrl` that say something.
-fn words_of(name: &str) -> About {
-    let mut spaced = String::with_capacity(name.len() + 8);
-    let mut was_small = false;
-    for c in name.chars() {
-        if was_small && c.is_ascii_uppercase() {
-            spaced.push('_');
-        }
-        was_small = c.is_ascii_lowercase();
-        spaced.push(c.to_ascii_uppercase());
-    }
-    let words = spaced.split('_').filter(|word| {
-        !word.is_empty() && !PLAIN_WORDS.contains(word) && !word.chars().all(|c| c.is_ascii_digit())
-    });
-    words.map(str::to_string).collect()
-}
-
-/// What the address of a client is about. `None` when nothing shows its address.
-fn about(program: &Program<'_>, trace: &Trace) -> Option<About> {
-    let made = trace.made?;
-    let module = program.module(made.file)?;
+/// What the address of a client is about. Empty when nothing shows its address, and more than one
+/// thing when it may be one of several.
+fn about(program: &Program<'_>, trace: &Trace) -> BTreeSet<About> {
+    let made = trace
+        .made
+        .and_then(|at| Some((at, program.module(at.file)?)));
+    let Some((made, module)) = made else {
+        return BTreeSet::new();
+    };
     let arguments = module.arguments(made.node);
     if arguments.is_empty() {
         // The package takes the usual settings: `PGHOST`, `DATABASE_URL`.
-        return Some(About::new());
+        return BTreeSet::from([About::new()]);
     }
-    let mut names = BTreeSet::new();
-    for node in arguments {
-        addresses(program, At { node, ..made }, DEEPEST, &mut names);
-    }
-    let mut abouts: BTreeSet<About> = names.iter().map(|name| words_of(name)).collect();
-    // `process.env.DATABASE_URL ?? process.env.CRM_DATABASE_URL`: the first one alone would do.
-    match abouts.contains(&About::new()) {
-        true => Some(About::new()),
-        false => abouts.pop_first(),
-    }
-}
-
-/// The settings that a value is made from.
-fn addresses(program: &Program<'_>, at: At, deep: usize, found: &mut BTreeSet<String>) {
-    let Some(module) = program.module(at.file) else {
-        return;
-    };
-    let tree = &module.tree;
-    let mut left = vec![at.node];
-    while let Some(node) = left.pop() {
-        let here = At { node, ..at };
-        let name = match tree.kind(node) {
-            "member_expression" => {
-                let last = tree.child(node, "property").map(|p| tree.text(p));
-                last.unwrap_or_default()
-            }
-            "string" => tree.text(node).trim_matches(['"', '\'']),
-            "identifier" | "shorthand_property_identifier" => tree.text(node),
-            _ => {
-                left.extend(tree.children(node));
-                continue;
-            }
-        };
-        if is_a_setting(name) && is_an_address(name) {
-            found.insert(name.to_string());
-            continue;
-        }
-        match program.value(here) {
-            // `settings.crm`, with `{ crm: process.env.CRM_DATABASE_URL }`
-            Value::Global(path) => {
-                let last = path.last().copied().unwrap_or_default();
-                if is_a_setting(last) && is_an_address(last) {
-                    found.insert(last.to_string());
-                }
-            }
-            Value::Code(value) if value != here && deep > 0 => {
-                addresses(program, value, deep - 1, found);
-            }
-            // `getUrl().crm`
-            _ if tree.is(node, "member_expression") => {
-                left.extend(tree.child(node, "object"));
-            }
-            _ => {}
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_name_of_an_address_says_what_is_stored_there() {
-        let about = |name: &str| words_of(name).into_iter().collect::<Vec<_>>().join(" ");
-        for plain in [
-            "DATABASE_URL",
-            "POSTGRES_URL_NON_POOLING",
-            "TEST_DB_URL",
-            "databaseUrl",
-        ] {
-            assert_eq!(about(plain), "", "{plain}");
-        }
-        assert_eq!(about("CRM_DATABASE_URL"), "CRM");
-        assert_eq!(about("crmDatabaseUrl"), "CRM");
-        assert_eq!(about("ANALYTICS_PG_URL_2"), "ANALYTICS");
-    }
+    let all = arguments.into_iter();
+    let names = all.flat_map(|node| addresses(program, At { node, ..made }));
+    settings::abouts(&names.collect())
 }
