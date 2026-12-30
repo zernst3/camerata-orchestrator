@@ -853,7 +853,7 @@ app. Please take it before anything else.**
 | Correct look-alikes reported | 0 of 8 | 0 of 8 | 0 of 8 |
 | Can't tell on the unchanged apps, in queries | 33 | 33 of 40 | **0** |
 
-### Must be fixed
+### Must be fixed before a marker
 
 1. **A small function that reads a setting.** `function env(name) { const value = process.env[name]; if (!value) throw ...;
    return value; }` and `createClient(env("SUPABASE_URL"), ...)`. The check takes the name of the *parameter* for the
@@ -870,10 +870,37 @@ app. Please take it before anything else.**
    makes it". The first name stands only in a model of another table, and there a migration does make it. The second one differs in its
    spelling, which PostgreSQL doesn't forgive. Ask for the name in the model of *this* table, and compare it letter by letter.
 
+4. **A folder of numbered files that is not called `migrations`.** The files of one app stand in a folder `sql`, as
+   `001-init.sql`, `010-...`, `042-...`, and its own code runs them by their number. Every statement after the first file is then one that
+   "may not have run", so a column that a later file drops, renames or makes needed is never a certain fault, and one unchanged app
+   gets a point for nothing. With the folder called `migrations`, and nothing else changed, 3 more of the 10 faults of this app are certain and the
+   point is gone. A folder where every file begins with a number (or a date), and no two have the same, is a series. For the
+   safe side the check can ask that some code of the app reads this folder.
+
+### Two more new apps, measured after that
+
+One more small app with a hosted database, and one that writes its SQL as text. Together with the two above:
+
+| Four new apps | Start | Now | With causes 1 and 4 taken away by hand |
+|---|---|---|---|
+| Planted faults | 33 | 33 | 33 |
+| Reported for certain | 6 | 14 | **27** (82%) |
+| Can't tell | 17 | 19 | 6 |
+| Passed over | 10 | **0** | 0 |
+| Correct look-alikes reported | 0 of 16 | 0 of 16 | 0 of 16 |
+| Can't tell on the unchanged apps | 33 | 34 | **0** |
+
+The app of the first kind was right in all 6. So the reading of queries and rows is good on apps that nobody has looked at. What
+is missing are two things that stand *before* it: whose client it is, and which files have run.
+
 ### Later
 
-- An upsert on columns without a unique rule stays "can't tell" though the files show every rule of the table. In the four older sets this is four of
-  the 13 open faults. Where nothing in the files is unread for the table, it is certain.
+- An upsert on columns without a unique rule stays "can't tell" though the files show every rule of the table. In the four older
+  sets this is four of the 13 open faults, and 2 of the 6 that are left in the new ones. Where nothing in the files is unread for the table, it is certain.
+- SQL as text by a method of the app's own client with another name (`db.rows(...)`) is "it may go to another database", while
+  `db.query(...)` and `db.one(...)` of the same handed over `db` are reported for certain. The same object is the same database.
+- `create table a as select id, name from b` leaves one point for each column that is asked. Its columns are the ones of the list, and as long as
+  that is not read, it is one cause and one point.
 
 **"One cause is one point"** does what it should: 23 points on the first 16 apps (1.4 per app), 24 on the eight newer ones (3.0 per app).
 All tables are named in the one point. Nothing was lost in the four older sets (93 of 106, 0 passed over, 0 of 63 look-alikes).
