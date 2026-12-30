@@ -198,6 +198,10 @@ model.
   said under "Still open", and the tests that find a button by its number. A new button before those makes them fail, not
   pass; the few buttons without a mark could get one when somebody changes that screen.
 
+Run after these changes: format, both clippy runs, both check scripts, all tests of `checks`, and in `server` and `ui` the
+tests around what changed. Not run again: the other tests of `server` and `ui`, and the click-throughs. Outside the tests
+only the getter changed.
+
 ## For the owner
 
 **Advice that loses its meaning when it is cut to the project** (`server/report_export/fix_fit`). It changes what a
