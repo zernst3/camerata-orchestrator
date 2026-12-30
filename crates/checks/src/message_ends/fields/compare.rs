@@ -377,7 +377,12 @@ impl Of<'_> {
                 is_short && is_said && is_before && given.said[left_out..] == names[left_out + 1..]
             })
         };
-        !self.given.is_empty() && self.given.iter().all(is_it)
+        // `if (typeof id === "number")`: it sorts them out itself.
+        let mut reads = self.taken.reads.iter();
+        let sorts_out = reads.any(|read| {
+            read.need == Need::Asked && read.path.fields.is_empty() && read.path.value < last
+        });
+        !sorts_out && !self.given.is_empty() && self.given.iter().all(is_it)
     }
 
     /// A value of another kind than the receiver takes.

@@ -289,3 +289,31 @@ fn a_name_that_two_files_tell_apart() {
     ]);
     assert_eq!(seen.found.differences.len(), 0, "{:#?}", lines(&seen));
 }
+
+/// A receiver that looks which values it got, and methods that something else may set.
+#[test]
+fn what_the_new_rules_must_not_say() {
+    let page = "export const f = (cols, rows) => socket.emit(\"resize\", cols, rows);";
+    let body = "socket.on(\"resize\", (id, cols, rows) => { if (typeof id === \"number\") return size(id, cols); size(cols, rows); });";
+    check(&app("", body, page, &[]), 0, true);
+    let session = |more: &str, own: &str| {
+        let text = format!("function Session() {{ {own} }}\nSession.prototype.create = function (a, done) {{ done({{ nme: a }}); }};\n{more}\nmodule.exports = Session;\n");
+        app(
+            "const Session = require(\"./session\");",
+            "const session = new Session();\n  socket.on(\"create\", (a, done) => session.create(a, done));",
+            "socket.emit(\"create\", \"a\", (data) => show(data.name.trim()));",
+            &[("session.js", &text)],
+        )
+    };
+    check(&session("", "this.all = [];"), 1, false);
+    check(
+        &session("", "this.create = (a, done) => done({ name: a });"),
+        0,
+        true,
+    );
+    check(
+        &session("Object.assign(Session.prototype, require(\"./more\"));", ""),
+        0,
+        true,
+    );
+}
