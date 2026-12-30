@@ -8,6 +8,7 @@
 
 mod compared;
 mod files;
+mod own_fields;
 pub(super) mod own_functions;
 mod sending;
 mod silent;

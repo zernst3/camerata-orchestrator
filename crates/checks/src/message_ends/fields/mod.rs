@@ -9,6 +9,7 @@ pub(super) mod given;
 pub(super) mod kinds;
 mod onward;
 mod prepared;
+pub(super) mod switched;
 pub(super) mod taken;
 pub(super) mod words;
 
@@ -57,6 +58,8 @@ pub struct Fields {
     pub all: BTreeMap<String, Shape>,
     /// Whether it may have more than these.
     pub open: bool,
+    /// Those that something on the way may put in.
+    pub may: BTreeSet<String>,
 }
 
 /// A kind of value.
@@ -257,6 +260,7 @@ impl Fields {
         Fields {
             all,
             open: self.open || other.open,
+            may: self.may.into_iter().chain(other.may).collect(),
         }
     }
 

@@ -445,7 +445,7 @@ impl Look<'_, '_, '_> {
     }
 
     /// What is read when the message has this name.
-    fn taken_of(&self, key: &str, name: &str) -> Taken {
+    pub(super) fn taken_of(&self, key: &str, name: &str) -> Taken {
         let mut taken = Taken {
             names: vec![String::new()],
             ..Taken::default()
@@ -456,12 +456,15 @@ impl Look<'_, '_, '_> {
                 continue;
             };
             // Another name may be the one that it is read for.
-            if left.iter().any(|c| self.asks_for(c, key)) {
+            let is_passed = |c: &Condition| c.way == Way::Passed;
+            if left.iter().any(|c| !is_passed(c) && self.asks_for(c, key)) {
                 continue;
             }
             let when = match left.is_empty() {
                 true => When::Always,
-                false if left.iter().any(|c| self.is_of_message(c)) => When::ByMessage,
+                false if left.iter().any(|c| !is_passed(c) && self.is_of_message(c)) => {
+                    When::ByMessage
+                }
                 false => When::Sometimes,
             };
             let read = Read {
@@ -612,6 +615,7 @@ impl Look<'_, '_, '_> {
         let on = condition.on?;
         match &condition.way {
             Way::Every => Some(true),
+            Way::Passed => (self.holds(on, key, name) == Some(false)).then_some(true),
             Way::NotKnown | Way::Tried => None,
             Way::True => self.holds(on, key, name),
             Way::False => self.holds(on, key, name).map(|holds| !holds),

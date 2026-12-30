@@ -192,9 +192,9 @@ fn at(given: &Given, taken: &Taken, path: &Path) -> There {
     };
     for field in &path.fields {
         shape = match shape {
-            Shape::Fields(Fields { all, open }) => match all.get(field) {
+            Shape::Fields(Fields { all, open, may }) => match all.get(field) {
                 Some(shape) => shape,
-                None if *open => return There::Unknown,
+                None if *open || may.contains(field) => return There::Unknown,
                 None => return There::Missing,
             },
             Shape::One(what) => return There::NotIn(*what),

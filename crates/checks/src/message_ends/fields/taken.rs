@@ -173,6 +173,8 @@ pub(super) enum Way {
     Rest,
     /// Always: `handlers.get("*")(message)`.
     Every,
+    /// Something in an `if` with this condition may leave before it.
+    Passed,
     NotKnown,
 }
 
@@ -1248,7 +1250,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                             }) && tree.child(before, "alternative").is_none();
                             found.push(Condition {
                                 on: tree.child(before, "condition").map(here),
-                                way: if leaves { Way::False } else { Way::NotKnown },
+                                way: if leaves { Way::False } else { Way::Passed },
                             });
                         }
                     }

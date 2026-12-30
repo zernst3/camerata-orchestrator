@@ -307,7 +307,8 @@ fn parts(
         let senders = others.iter().filter(|(_, fit)| *fit == Fit::Yes);
         let senders: Vec<usize> = senders.map(|(at, _)| *at).collect();
         let bodies = senders.iter().map(|at| &lists.ends[*at].body);
-        let why = match end.road.shows_fields() {
+        let is_shown = matches!(end.body, Body::Taken(_));
+        let why = match end.road.shows_fields() || is_shown {
             true => is_left_out(&end.body, end.road.has_one_receiver(), bodies)
                 .then_some(NameOnly::HandedOn),
             false => Some(NameOnly::Kind),

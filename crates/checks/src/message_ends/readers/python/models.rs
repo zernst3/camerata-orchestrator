@@ -528,6 +528,7 @@ impl<'t> Walk<'t> {
         Some(Fields {
             all: all.collect(),
             open: model.is_open,
+            ..Fields::default()
         })
     }
 

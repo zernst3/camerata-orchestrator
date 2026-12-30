@@ -12,12 +12,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::own_fields::{self, known, Known, Of};
 use super::{Kind, Other};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId, Value};
 use crate::client_server::Place;
 use crate::message_ends::code::{Code, Run};
+use crate::message_ends::fields::switched::Switched;
 use crate::message_ends::fields::Body;
 use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::Pattern;
@@ -41,15 +43,17 @@ pub(in crate::message_ends) struct Names {
     asked: Vec<Asked>,
     /// What the function is called that a line gives a name to, by repository, file and line.
     called: HashMap<(String, String, u32), String>,
+    /// The fields that some code puts into an object it got.
+    put_in: HashSet<String>,
 }
 
 /// One place that asks for several names: a `switch`, or the comparisons of a function.
 #[derive(Debug, Clone)]
-struct Asked {
-    repo: String,
-    names: Vec<(String, Place)>,
+pub(super) struct Asked {
+    pub(super) repo: String,
+    pub(super) names: Vec<(String, Place, Option<Of>)>,
     /// The roads on which its program receives.
-    roads: BTreeSet<&'static str>,
+    pub(super) roads: BTreeSet<&'static str>,
 }
 
 /// Every place of the code that compares one thing with several texts, and every call.
@@ -75,6 +79,7 @@ pub(in crate::message_ends) fn asked(
         let tree = &module.tree;
         let mut of: BTreeMap<(NodeId, &str), (NodeId, Vec<NodeId>)> = BTreeMap::new();
         for node in tree.subtree(tree.root()) {
+            own_fields::put_in(module, node, &mut found.put_in);
             match tree.kind(node) {
                 "call_expression" => {
                     let called = tree.child(node, "function").and_then(|f| {
@@ -137,11 +142,17 @@ pub(in crate::message_ends) fn asked(
             let is_open = !roads.is_empty()
                 && texts.iter().any(|text| is_sent(tree, text))
                 && !has_words_of_its_own(code, At { file, node: what });
+            let what = At { file, node: what };
+            let message = is_open.then(|| Switched::on(code, what)).flatten();
             let read = |node: NodeId| {
                 let text = tree.text(node);
                 let inside = text.get(1..text.len().saturating_sub(1))?;
                 let place = Place::of(code.program, At { file, node });
-                Some((inside.to_string(), place))
+                let of = message.as_ref().map(|message| Of {
+                    key: message.key().map(ToString::to_string),
+                    taken: message.taken(inside),
+                });
+                Some((inside.to_string(), place, of))
             };
             found.asked.push(Asked {
                 repo: repo.to_string(),
@@ -302,7 +313,7 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
         .collect();
     let mut of_asked: HashMap<&str, Vec<(&str, &Place)>> = HashMap::new();
     for one in &asked {
-        for (name, place) in &one.names {
+        for (name, place, _) in &one.names {
             let of = of_asked.entry(name.as_str()).or_default();
             of.push((one.repo.as_str(), place));
         }
@@ -344,7 +355,18 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
     let nowhere: BTreeSet<&str> = nowhere.into_iter().filter(|n| !is_said(n, None)).collect();
     let mut added: Vec<End> = Vec::new();
     let mut read: HashSet<(String, u32)> = HashSet::new();
-    let mut takes = |name: &str, repo: &str, place: &Place| {
+    let mut senders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (at, end) in lists.ends.iter().enumerate() {
+        let name = end.name.plain().and_then(|name| there.get(name));
+        if let Some(name) = name.filter(|name| is_loose(end) && !is_taken_there(end, name)) {
+            senders.entry(name).or_default().push(at);
+        }
+    }
+    let Known {
+        mut given,
+        taken: of_taken,
+    } = known(&lists.ends, &senders, &asked, &names.put_in);
+    let mut takes = |name: &str, repo: &str, place: &Place, body: Body| {
         read.insert((place.file.clone(), place.line));
         added.push(End {
             side: Side::Receives,
@@ -355,25 +377,29 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
             handler: None,
             proven: true,
             not_shown: None,
-            body: Body::NotShown,
+            body,
             repo: repo.to_string(),
             place: place.clone(),
         });
     };
     for name in &there {
-        if let Some((repo, place)) = of_asked[name].last() {
-            takes(name, repo, place);
+        if let Some(all) = of_taken.get(name) {
+            for (repo, place, taken) in all {
+                takes(name, repo, place, Body::Taken(taken.clone()));
+            }
+        } else if let Some((repo, place)) = of_asked[name].last() {
+            takes(name, repo, place, Body::NotShown);
         }
     }
     for one in &asked {
-        let known = one.names.iter().filter(|(n, _)| sent.contains(n.as_str()));
+        let known = one.names.iter().filter(|(n, ..)| sent.contains(n.as_str()));
         if known.count() * 3 < one.names.len() * 2 {
             continue;
         }
-        for (name, place) in &one.names {
+        for (name, place, _) in &one.names {
             let name = name.as_str();
             if !sent.contains(name) && !taken.contains(name) && !is_said(name, Some(place)) {
-                takes(name, &one.repo, place);
+                takes(name, &one.repo, place, Body::NotShown);
             }
         }
     }
@@ -382,7 +408,7 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
         .chain(&nowhere)
         .map(ToString::to_string)
         .collect();
-    for end in &mut lists.ends {
+    for (at, end) in lists.ends.iter_mut().enumerate() {
         let mut name = end.name.plain().into_iter();
         let is_moved = name.any(|name| moved.contains(name) && !is_taken_there(end, name));
         if is_loose(end) && is_moved {
@@ -390,7 +416,7 @@ pub(in crate::message_ends) fn add(lists: &mut Lists, others: &mut Vec<Other<'_>
             end.channel = Pattern::any();
             end.other_end = OtherEnd::InTheCode;
             end.proven = true;
-            end.body = Body::NotShown;
+            end.body = given.remove(&at).unwrap_or_default();
         }
     }
     lists.ends.extend(added);
