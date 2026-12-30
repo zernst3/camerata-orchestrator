@@ -53,10 +53,12 @@ impl Branched {
     }
 }
 
-/// A block whose handler catches the error that a `raise` in `body` made and raises none.
+/// A block with a handler.
 struct Handled {
     body: Range<usize>,
     handler: Range<usize>,
+    /// Whether the handler catches the error that a `raise` in `body` made and raises none.
+    swallows: bool,
     /// Whether the handler ends the function.
     returns: bool,
 }
@@ -75,6 +77,8 @@ const CATCHES: &[&str] = &[
     "insufficient_privilege",
 ];
 const CAUGHT_STATES: &[&str] = &["sqlstate 'p0001'", "sqlstate 'p0000'", "sqlstate '42501'"];
+/// What follows a `return` that only hands over rows and goes on.
+const ROWS: &[&str] = &["query", "next"];
 const GIVES: &[&str] = &["set", "values", "insert"];
 const ACTS: &[&str] = &[
     "insert", "update", "delete", "truncate", "merge", "execute", "from",
@@ -142,12 +146,27 @@ impl<'a> Flow<'a> {
         let raises = self.raises(&rest);
         let swallowed = self.handled.iter().any(|block| {
             let goes_on = !block.returns || block.handler.contains(&act);
-            block.body.contains(&from) && !block.body.contains(&act) && goes_on
+            block.swallows && block.body.contains(&from) && !block.body.contains(&act) && goes_on
         });
+        // An error takes back what was written before it, unless the function was over already.
+        let over = act < one.whole.start && {
+            let between = &self.code[act..one.whole.start];
+            find_marks(between, "return").any(|at| {
+                let next = between[at + "return".len()..].split_whitespace().next();
+                !next.is_some_and(|next| ROWS.contains(&next))
+            })
+        };
+        // Nobody gets to a handler when all goes well.
+        let too_late = self
+            .handled
+            .iter()
+            .any(|block| block.handler.contains(&from) && !block.handler.contains(&act));
         let start = one.whole.start;
         // With one branch that returns the error of the other is swallowed all the same.
         (raises || ends)
             && !(raises && swallowed)
+            && !too_late
+            && !over
             && self
                 .around(one)
                 .all(|other| other.hold_together(start, act))
@@ -428,7 +447,7 @@ impl<'a> Flow<'a> {
 
     /// The same for the end of the function.
     fn returns(&self, part: &Range<usize>) -> bool {
-        self.does(part, "return", &["query", "next"])
+        self.does(part, "return", ROWS)
     }
 
     fn does(&self, part: &Range<usize>, word: &str, but: &[&str]) -> bool {
@@ -700,8 +719,7 @@ fn next_word<'c>(code: &str, words: &[(usize, &'c str)], i: usize) -> &'c str {
         .map_or("", |(_, word)| *word)
 }
 
-/// Every `begin ... exception when ...` whose handler catches a plain `raise` and raises none
-/// itself. `text` holds the quoted texts too.
+/// Every `begin ... exception when ...`. `text` holds the quoted texts too.
 fn handled(text: &str, code: &str) -> Vec<Handled> {
     let words = words(code);
     // Where each open `begin` stands, and where its handler starts. A `case` has no place.
@@ -731,13 +749,12 @@ fn handled(text: &str, code: &str) -> Vec<Handled> {
                     || CAUGHT_STATES
                         .iter()
                         .any(|state| text[handler..at].contains(state));
-                if catches && !raises {
-                    found.push(Handled {
-                        body: start..handler,
-                        handler: handler..at,
-                        returns: has("return"),
-                    });
-                }
+                found.push(Handled {
+                    body: start..handler,
+                    handler: handler..at,
+                    swallows: catches && !raises,
+                    returns: has("return"),
+                });
             }
             _ => {}
         }

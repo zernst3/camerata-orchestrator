@@ -552,6 +552,14 @@ fn a_check_on_one_way_of_several_is_a_question() {
         (caught(REFUSE, "sqlstate 'P0001' then null;"), "caller named"),
         (caught(REFUSE, "plpgsql_error then null;"), "caller named"),
         (caught("if auth.uid() is null then raise exception 'no'; elsif p_name = 'x' then return; end if;", "others then null;"), "caller named"),
+        // An error behind the write takes it back, but not when the function is over before.
+        (format!("begin if p_name = 'x' then {WIPE} return; end if; {REFUSE} end;"), "caller named"),
+        (format!("begin {WIPE} if p_name = 'x' then return; end if; {REFUSE} end;"), "caller named"),
+        (format!("begin {WIPE} {REFUSE} return; end;"), "quiet"),
+        // Nobody gets to a handler when all goes well.
+        (format!("begin {WIPE} exception when others then {REFUSE} raise; end;"), "caller named"),
+        (format!("begin begin {WIPE} exception when no_data_found then {REFUSE} end; end;"), "caller named"),
+        (caught("perform 1;", &format!("others then {REFUSE}")), "caller named"),
         // Every way goes past the check.
         (after(&format!("case when p_name = 'x' then null; else null; end case; {REFUSE}")), "quiet"),
         (format!("begin case when p_name = 'x' then {REFUSE} {WIPE} else null; end case; end;"), "quiet"),
