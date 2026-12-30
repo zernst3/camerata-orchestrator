@@ -273,20 +273,21 @@ fn what_stands_beside_the_comparison_does_not_undo_it() {
         format!("begin {gate} v := c; {run} end;"),
         format!("begin {gate} p := 'a'; {run} end;"),
         format!("begin p := lower(p); {gate} {run} end;"),
-        format!("begin v := p; if v not in ('a', 'b') then return; end if; execute 'select ' || v; end;"),
+        "begin v := p; if v not in ('a', 'b') then return; end if; execute 'select ' || v; end;"
+            .to_string(),
     ];
     each(&held.each_ref().map(String::as_str), "held");
     let fires = [
         // In a branch, behind a `case` and another `if`.
         format!("begin if c = 'x' then v := case when true then 'a' end; if true then null; end if; {gate} end if; {run} end;"),
         // The text was built before the parameter got its fixed value.
-        format!("begin v := 'select ' || p; if p not in ('a', 'b') then p := 'a'; end if; execute v; end;"),
+        "begin v := 'select ' || p; if p not in ('a', 'b') then p := 'a'; end if; execute v; end;".to_string(),
         format!("begin {gate} p := c; {run} end;"),
         format!("begin while c = 'x' loop {gate} end loop; {run} end;"),
         format!("begin if p not in ('a', 'b') then v := 'a'; end if; {run} end;"),
-        format!("begin execute ('select ' || p); end;"),
-        format!("begin v := 'a'; v := p; execute 'select ' || v; end;"),
-        format!("begin execute 'select ' || case when c = 'a' then 'x' else (case when c = 'b' then p end) end; end;"),
+        "begin execute ('select ' || p); end;".to_string(),
+        "begin v := 'a'; v := p; execute 'select ' || v; end;".to_string(),
+        "begin execute 'select ' || case when c = 'a' then 'x' else (case when c = 'b' then p end) end; end;".to_string(),
     ];
     each(&fires.each_ref().map(String::as_str), "defect");
 }
