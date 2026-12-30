@@ -1084,9 +1084,11 @@ impl<'t> Walk<'t> {
 
     // ── receiving ────────────────────────────────────────────────────────────
 
-    /// `await ws.receive_json()`, `json.loads(await ws.receive_text())`, `message.json()`
+    /// `await ws.receive_json()`, `json.loads(await ws.receive_text())`, `message.json()`,
+    /// `Paid.model_validate_json(await ws.receive_text())`
     fn is_received(&mut self, at: usize, call: Node<'t>) {
         let file = &self.files[at];
+        let mut made_of = None;
         let object = match self.method(at, call) {
             Some((object, "receive_json")) => Some(object),
             Some((object, "json")) => self.gives_text(at, object, MAX_DEPTH),
@@ -1094,7 +1096,9 @@ impl<'t> Walk<'t> {
                 let name = call.child_by_field_name("function");
                 let name = name.map_or("", |name| last_key(file.text(name)));
                 let first = Arguments::of(file, call).plain.first().copied();
-                let first = first.filter(|_| name == "loads");
+                let is_made = matches!(name, "validate_json" | "model_validate_json" | "parse_raw");
+                made_of = first.filter(|_| is_made);
+                let first = first.filter(|_| is_made || name == "loads");
                 first.and_then(|text| self.gives_text(at, text, MAX_DEPTH))
             }
         };
@@ -1105,7 +1109,9 @@ impl<'t> Walk<'t> {
             return self.has_no_name(at, call);
         };
         let mut look = Look::new(self);
-        look.place((at, call), function, &From::start());
+        if made_of.is_none() || !look.made_a_model((at, call), function, &From::start()) {
+            look.place((at, call), function, &From::start());
+        }
         let told = Told::of(look, Some((at, call)));
         self.takes(at, call, object, &told);
     }

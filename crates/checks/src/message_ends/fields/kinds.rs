@@ -530,12 +530,17 @@ impl Look<'_, '_, '_> {
         let all = reads
             .chain(went)
             .filter(|(path, _)| path.value == 0)
-            .filter_map(|(_, depends_on)| {
+            .filter_map(|(path, depends_on)| {
                 let left = self.left_of(depends_on, key, NO_NAME)?;
-                Some(match left.iter().any(|c| self.is_of_message(c)) {
-                    true => Others::NotKnown,
-                    false => Others::Every,
-                })
+                // `last = message.id` for all of them may be all that is done with this one, or
+                // something beside it.
+                let is_part = !path.fields.is_empty() && !key.is_empty();
+                Some(
+                    match is_part || left.iter().any(|c| self.is_of_message(c)) {
+                        true => Others::NotKnown,
+                        false => Others::Every,
+                    },
+                )
             });
         let named = match self.name_goes_on(key) {
             true => Others::NotKnown,

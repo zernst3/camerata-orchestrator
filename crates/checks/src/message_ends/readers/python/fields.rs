@@ -494,8 +494,7 @@ impl<'t> Walk<'t> {
             look.found.names.push(name.to_string());
             let from = From {
                 path: Path::of(value),
-                depends_on: Vec::new(),
-                calls: 0,
+                ..From::start()
             };
             value += 1;
             // Python fails without it, whatever the function does with it.

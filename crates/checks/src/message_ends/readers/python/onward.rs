@@ -31,6 +31,41 @@ pub(super) struct Entries<'t> {
 }
 
 impl<'t> Walk<'t> {
+    /// The same, also for one that stands in the function itself.
+    pub(super) fn all_entries(&self, (at, table): In<'t>) -> Option<Entries<'t>> {
+        if let Some(entries) = self.entries((at, table)) {
+            return Some(entries);
+        }
+        let (at, table) = self.written_out((at, table))?;
+        (table.kind() == "dictionary").then_some(())?;
+        let pairs = named_children(table).into_iter();
+        let pairs = pairs.filter(|pair| pair.kind() != "comment").map(|pair| {
+            let name = pair.child_by_field_name("key")?;
+            Some(Entry {
+                key: Key::At((at, name)),
+                value: (at, pair.child_by_field_name("value")?),
+            })
+        });
+        Some(Entries {
+            all: pairs.collect::<Option<Vec<_>>>()?,
+            complete: true,
+        })
+    }
+
+    /// The table and what it is asked for: `ON[kind]`, `ON.get(kind)`.
+    pub(super) fn asks_a_table(&self, (at, node): In<'t>) -> Option<(Node<'t>, Node<'t>)> {
+        let file = &self.files[at];
+        let field = |name: &str| node.child_by_field_name(name);
+        if node.kind() == "subscript" {
+            return Some((field("value")?, field("subscript")?));
+        }
+        let function = field("function").filter(|f| f.kind() == "attribute")?;
+        let method = file.text(function.child_by_field_name("attribute")?);
+        (method == "get").then_some(())?;
+        let first = *Arguments::of(file, node).plain.first()?;
+        Some((function.child_by_field_name("object")?, first))
+    }
+
     /// What stands in a table: written out, or put there line by line.
     pub(super) fn entries(&self, (at, table): In<'t>) -> Option<Entries<'t>> {
         let mut found = Entries {
@@ -433,14 +468,18 @@ impl<'t> Look<'_, 't> {
         }
         let mut inner = from.clone();
         inner.calls += 1;
-        // `Paid.model_validate(message)`
+        // `Paid.model_validate(message)`, `adapter.validate_python(message)`
+        let function = file.above(call, &["function_definition"]);
+        let is_taken = walk.makes(at, call).is_some_and(|(_, of)| of == Some(node));
+        if let Some(function) = function.filter(|_| is_taken) {
+            if self.made_a_model((at, call), function, from) {
+                return true;
+            }
+        }
         let method = called.child_by_field_name("attribute");
         let method = method.map_or("", |m| file.text(m));
         let object = called.child_by_field_name("object");
         if let Some(object) = object {
-            if matches!(method, "model_validate" | "parse_obj") {
-                return self.taken_by_a_model((at, object), (at, call), from);
-            }
             // `queue.put(message)`
             if matches!(method, "put" | "put_nowait") {
                 let name = last_key(file.text(object));
@@ -520,12 +559,12 @@ impl<'t> Look<'_, 't> {
             let mut names = given.named.iter();
             names.any(|(name, _)| fields.first().is_some_and(|field| field == name))
         };
+        let around = self.around_now();
         for (fields, what) in needs.into_iter().filter(|(fields, _)| !is_given(fields)) {
             let mut inner = from.clone();
             for field in &fields {
                 inner.path = inner.path.with(field);
             }
-            let around = self.around_now();
             self.read(place, &inner, Need::Needed, what, &around);
         }
         true

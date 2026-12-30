@@ -3,6 +3,7 @@
 
 use super::callers::In;
 use super::onward::Needs;
+use super::unions::last_word;
 use super::uses::last_key;
 use super::*;
 use crate::message_ends::fields::{Fields, Shape, What};
@@ -22,6 +23,13 @@ struct Field<'t> {
     /// The file of the class, and what stands behind the `:`.
     kind: In<'t>,
     default: Option<In<'t>>,
+}
+
+/// A field that takes only some names.
+pub(super) struct FixedField<'t> {
+    pub(super) name: &'t str,
+    pub(super) names: Vec<In<'t>>,
+    pub(super) default: Option<In<'t>>,
 }
 
 /// What a class says of its objects.
@@ -113,6 +121,11 @@ impl<'t> Walk<'t> {
     /// The one class of the repository that an expression names.
     pub(super) fn class_named(&self, at: usize, node: Node<'t>) -> Option<In<'t>> {
         let (file, name) = self.definition(at, node)?;
+        self.class_called(file, name)
+    }
+
+    /// The one class of a file with this name.
+    pub(super) fn class_called(&self, file: usize, name: &str) -> Option<In<'t>> {
         let of = &self.files[file];
         let mut classes = of.names.get(name)?.iter().filter_map(|n| {
             let class = of.up(*n)?;
@@ -378,9 +391,50 @@ impl<'t> Walk<'t> {
         Some(fields)
     }
 
+    /// Whether objects of a class have exactly the fields that it names.
+    pub(super) fn has_fields(&self, class: In<'t>) -> bool {
+        self.model(class, MAX_BASES).is_some()
+    }
+
+    /// The fields of a class that take only some names, `type: Literal["paid"] = "paid"`: the
+    /// field, the names, and what it has by itself.
+    pub(super) fn fixed_fields(&self, class: In<'t>) -> Vec<FixedField<'t>> {
+        let model = self.model(class, MAX_BASES);
+        let model = model.filter(|model| model.kind == Kind::Pydantic);
+        let fields = model.map(|model| model.fields).unwrap_or_default();
+        let fixed = fields.into_iter().filter_map(|field| {
+            let (at, kind) = field.kind;
+            let inner = named_children(kind);
+            let kind = inner.first().filter(|_| kind.kind() == "type");
+            let parts = named_children(*kind?);
+            let (name, parts) = parts.split_first()?;
+            (last_word(self.files[at].text(*name)) == "Literal").then_some(())?;
+            let mut open: Vec<Node<'t>> = parts.to_vec();
+            let mut names = Vec::new();
+            while let Some(part) = open.pop() {
+                match part.kind() {
+                    "type_parameter" | "type" => open.extend(named_children(part)),
+                    _ => names.push((at, part)),
+                }
+            }
+            names.reverse();
+            Some(FixedField {
+                name: field.name,
+                names,
+                default: field.default,
+            })
+        });
+        fixed.collect()
+    }
+
+    /// The names that a class takes in the field `key`.
+    pub(super) fn names_taken(&self, class: In<'t>, key: &str) -> Option<Vec<In<'t>>> {
+        let mut fields = self.fixed_fields(class).into_iter();
+        fields.find(|field| field.name == key).map(|f| f.names)
+    }
+
     /// The fields that `Paid(**message)` fails without. `None` when the class doesn't say it all.
-    pub(super) fn needs_of(&self, (at, class): In<'t>) -> Option<Needs> {
-        let class = self.class_named(at, class)?;
+    pub(super) fn needs_of(&self, class: In<'t>) -> Option<Needs> {
         let mut found = Needs::new();
         self.add_needs(class, &mut Vec::new(), &mut found)?;
         Some(found)

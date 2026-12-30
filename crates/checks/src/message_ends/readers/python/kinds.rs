@@ -4,6 +4,7 @@
 use super::callers::In;
 use super::look::{Condition, From, Look, Way, Went};
 use super::onward::{Entries, Entry, Key};
+use super::unions::Taker;
 use super::*;
 use crate::message_ends::fields::kinds::{is_at, is_on_the_way, key_of, Others, KEYS};
 use crate::message_ends::fields::{Need, Path, Read as Reads, Taken, When};
@@ -43,6 +44,9 @@ pub(super) struct Told<'t> {
     raw: Vec<(Reads, Vec<Condition<'t>>)>,
     went: Vec<Went<'t>>,
     names: HashMap<(usize, usize, &'t str), Path>,
+    objects: HashSet<(usize, usize, &'t str)>,
+    takers: Vec<Taker<'t>>,
+    named: HashSet<usize>,
     /// The expression that gives the message.
     start: Option<In<'t>>,
 }
@@ -53,6 +57,9 @@ impl<'t> Told<'t> {
             raw: look.raw,
             went: look.went,
             names: look.names,
+            objects: look.objects,
+            takers: look.takers,
+            named: look.named,
             start,
         }
     }
@@ -89,6 +96,9 @@ impl<'t> Walk<'t> {
         }
         let mut all: Vec<Kind<'t>> = Vec::new();
         let of_key = key.as_ref().and_then(|key| tests.remove(key));
+        for taker in &told.takers {
+            self.mark_taker(taker.class);
+        }
         for test in of_key.unwrap_or_default() {
             let names = match test.name {
                 Some(name) => vec![(Pattern::text(&name), None)],
@@ -103,7 +113,9 @@ impl<'t> Walk<'t> {
                     continue;
                 }
                 let mut taken = self.taken_of(told, key.as_deref().unwrap_or_default(), &name);
-                self.of_function(told, test.leads_to, &mut taken);
+                for class in self.of_function(told, test.leads_to, &mut taken) {
+                    self.mark_taker(class);
+                }
                 all.push(Kind {
                     name,
                     at: test.names,
@@ -115,6 +127,30 @@ impl<'t> Walk<'t> {
             }
         }
         Kinds { key, all, others }
+    }
+
+    /// `type: Literal["paid"] = "paid"` of a class that takes a message is no other end.
+    fn mark_taker(&mut self, class: In<'t>) {
+        for field in self.fixed_fields(class) {
+            if KEYS.contains(&field.name) {
+                for (at, name) in field.names.into_iter().chain(field.default) {
+                    self.names_of(at, name);
+                }
+            }
+        }
+    }
+
+    /// Whether an expression is an object that a class made of the message, or a part of one.
+    fn is_object(&self, told: &Told<'t>, (at, node): In<'t>) -> bool {
+        let file = &self.files[at];
+        let mut node = node;
+        while let Some(object) = node.child_by_field_name("object") {
+            node = object;
+        }
+        let name = file.text(node);
+        let scope = file.scopes.around(node, name).map(|s| s.start_byte());
+        node.kind() == "identifier"
+            && scope.is_some_and(|scope| told.objects.contains(&(at, scope, name)))
     }
 
     /// The part of the message that an expression stands for.
@@ -133,6 +169,15 @@ impl<'t> Walk<'t> {
                 let name = file.text(node);
                 let scope = file.scopes.around(node, name)?.start_byte();
                 told.names.get(&(at, scope, name)).cloned()
+            }
+            // `message.type` of an object that a class made of it
+            "attribute" if self.is_object(told, (at, node)) => {
+                let path = self.path_of(told, (at, field("object")?))?;
+                let is_whole = path.fields.is_empty();
+                match (file.text(field("attribute")?), is_whole) {
+                    ("root" | "__root__", true) | ("value", false) => Some(path),
+                    (key, _) => Some(path.with(key)),
+                }
             }
             // `kind := data["type"]`
             "named_expression" => self.path_of(told, (at, field("value")?)),
@@ -227,7 +272,7 @@ impl<'t> Walk<'t> {
                                 let names = self.names_in_case(at, *node, key);
                                 for name in names.unwrap_or_default() {
                                     found.entry(key.to_string()).or_default().push(Test {
-                                        names: (at, name),
+                                        names: name,
                                         leads_to: (at, *node),
                                         is_start: false,
                                         name: None,
@@ -292,6 +337,19 @@ impl<'t> Walk<'t> {
                 }
             }
         }
+        // What is done for a name says more than the class of its message.
+        for taker in &told.takers {
+            for field in self.fixed_fields(taker.class) {
+                let all = found.entry(field.name.to_string()).or_default();
+                all.extend(field.names.into_iter().map(|names| Test {
+                    names,
+                    leads_to: taker.class,
+                    is_start: false,
+                    name: None,
+                    needs_a_sender: true,
+                }));
+            }
+        }
         found
     }
 
@@ -313,46 +371,54 @@ impl<'t> Walk<'t> {
     /// The entries of a table that a field of the message is the key for, and the field.
     fn looked_up(&self, told: &Told<'t>, (at, node): In<'t>) -> Option<(Entries<'t>, String)> {
         let file = &self.files[at];
-        let field = |name: &str| node.child_by_field_name(name);
-        let (table, index) = match node.kind() {
-            "subscript" => (field("value")?, field("subscript")?),
-            _ => {
-                if let Some((all, kind)) = self.by_its_name((at, node)) {
-                    return Some((all, self.key_at(told, (at, kind))?));
-                }
-                let function = field("function").filter(|f| f.kind() == "attribute")?;
-                let method = file.text(function.child_by_field_name("attribute")?);
-                (method == "get").then_some(())?;
-                let first = *Arguments::of(file, node).plain.first()?;
-                (function.child_by_field_name("object")?, first)
+        if node.kind() == "call" {
+            if let Some((all, kind)) = self.by_its_name((at, node)) {
+                return Some((all, self.key_at(told, (at, kind))?));
             }
-        };
-        let key = self.key_at(told, (at, index))?;
-        if let Some(entries) = self.entries((at, table)) {
-            return Some((entries, key));
         }
-        let (at, table) = self.written_out((at, table))?;
-        (table.kind() == "dictionary").then_some(())?;
-        let pairs = named_children(table).into_iter();
-        let pairs = pairs.filter(|pair| pair.kind() != "comment").map(|pair| {
-            let name = pair.child_by_field_name("key")?;
-            Some(Entry {
-                key: Key::At((at, name)),
-                value: (at, pair.child_by_field_name("value")?),
-            })
-        });
-        let all = pairs.collect::<Option<Vec<_>>>()?;
-        Some((
-            Entries {
-                all,
-                complete: true,
-            },
-            key,
-        ))
+        let (table, index) = self.asks_a_table((at, node))?;
+        let called = index.child_by_field_name("function");
+        if called.is_some_and(|called| file.text(called) == "type") {
+            return self.looked_up_by_class(told, (at, table), index);
+        }
+        let key = self.key_at(told, (at, index))?;
+        Some((self.all_entries((at, table))?, key))
+    }
+
+    /// `ON[type(message)]` with `ON = {Paid: on_paid}`: the names stand in the classes.
+    fn looked_up_by_class(
+        &self,
+        told: &Told<'t>,
+        (at, table): In<'t>,
+        index: Node<'t>,
+    ) -> Option<(Entries<'t>, String)> {
+        let object = *Arguments::of(&self.files[at], index).plain.first()?;
+        let is_it = self.is_object(told, (at, object))
+            && self.path_of(told, (at, object)) == Some(Path::of(0));
+        is_it.then_some(())?;
+        let by_class = self.all_entries((at, table))?;
+        let mut found = Entries {
+            all: Vec::new(),
+            complete: by_class.complete,
+        };
+        let mut key = None;
+        for Entry { key: of, value } in by_class.all {
+            let Key::At((at, class)) = of else {
+                return None;
+            };
+            let fields = self.fixed_fields(self.class_named(at, class)?);
+            let field = fields.into_iter().find(|f| KEYS.contains(&f.name))?;
+            (*key.get_or_insert(field.name) == field.name).then_some(())?;
+            found.all.extend(field.names.into_iter().map(|name| Entry {
+                key: Key::At(name),
+                value,
+            }));
+        }
+        Some((found, key?.to_string()))
     }
 
     /// The list or the table that an expression stands for.
-    fn written_out(&self, (at, node): In<'t>) -> Option<In<'t>> {
+    pub(super) fn written_out(&self, (at, node): In<'t>) -> Option<In<'t>> {
         let file = &self.files[at];
         match node.kind() {
             "dictionary" | "list" | "tuple" | "set" => Some((at, node)),
@@ -418,7 +484,7 @@ impl<'t> Walk<'t> {
         for went in &told.went {
             // What the function of a table does is read by itself.
             let is_read = self.of_table(told, went.to).is_some();
-            let is_read = is_read || is_at(&went.path, key);
+            let is_read = is_read || went.is_object || is_at(&went.path, key);
             if !is_read && self.left_of(told, &went.depends_on, key, name).is_some() {
                 taken.goes_on.insert(went.path.clone());
             }
@@ -467,26 +533,42 @@ impl<'t> Walk<'t> {
     fn others(&mut self, told: &Told<'t>, key: &str) -> Others {
         let is_name = |path: &Path| is_at(path, key);
         let mut found = Others::Nothing;
-        let reads = told.raw.iter().filter(|(read, _)| {
+        // That a class of the message has a field does nothing with it.
+        let made: Vec<Place> = told
+            .takers
+            .iter()
+            .map(|taker| self.place(taker.call.0, taker.call.1))
+            .collect();
+        let reads = told.raw.iter().enumerate();
+        let reads = reads.filter(|(index, _)| !told.named.contains(index));
+        let reads = reads.map(|(_, read)| read);
+        let reads = reads.filter(|(read, _)| !made.contains(&read.place));
+        let reads = reads.filter(|(read, _)| {
             let is_name = is_on_the_way(&read.path, key);
             read.need != Need::Asked && !read.path.fields.is_empty() && !is_name
         });
-        let reads = reads.map(|(_, depends_on)| (false, depends_on));
+        let reads = reads.map(|(_, depends_on)| (false, true, depends_on));
         if told.went.iter().any(|w| self.takes_the_rest(told, w, key)) {
             return Others::Every;
         }
         let went = told.went.iter();
         let went = went.filter(|went| self.of_table(told, went.to).is_none());
         let went: Vec<_> = went
-            .map(|went| (is_name(&went.path), &went.depends_on))
+            .map(|went| {
+                let is_part = !went.path.fields.is_empty();
+                (is_name(&went.path), is_part, &went.depends_on)
+            })
             .collect();
         let mut has_table = None;
-        for (is_name, depends_on) in reads.chain(went) {
+        for (is_name, is_part, depends_on) in reads.chain(went) {
             // No name is empty.
             let Some(left) = self.left_of(told, depends_on, key, "") else {
                 continue;
             };
-            let every = !left.iter().any(|condition| self.is_of(told, condition));
+            // `last = message["id"]` for all of them may be all that is done with this one, or
+            // something beside it.
+            let is_part = is_part && !key.is_empty();
+            let every = !is_part && !left.iter().any(|condition| self.is_of(told, condition));
             let of = match (is_name, every) {
                 // A table that is shown tells the names itself.
                 (true, _) if *has_table.get_or_insert_with(|| self.has_table(told)) => {
@@ -577,10 +659,18 @@ impl<'t> Walk<'t> {
     }
 
     /// What the function that a table has for a name takes out of the message.
-    fn of_function(&self, told: &Told<'t>, (at, value): In<'t>, taken: &mut Taken) {
-        let mut calls = told.went.iter().map(|went| self.of_table(told, went.to));
-        let Some(index) = calls.find_map(|index| index) else {
-            return;
+    /// Gives the classes that it makes of the message.
+    fn of_function(&self, told: &Told<'t>, (at, value): In<'t>, taken: &mut Taken) -> Vec<In<'t>> {
+        let mut calls = told.went.iter().map(|went| {
+            let index = self.of_table(told, went.to)?;
+            Some((index, went.is_object))
+        });
+        let Some((index, is_object)) = calls.find_map(|index| index) else {
+            return Vec::new();
+        };
+        let from = From {
+            is_object,
+            ..From::start()
         };
         let known = self.function_at((at, value));
         let known = known.map(|(target, function, skip)| (target, function, index + skip));
@@ -588,16 +678,19 @@ impl<'t> Walk<'t> {
             let list = named_children(function.child_by_field_name("parameters")?);
             let name = self.files[target].name_of_parameter(*list.get(index)?)?;
             let mut look = Look::new(self);
-            look.name(target, function, name, &From::start());
-            Some(look.done())
+            look.name(target, function, name, &from);
+            let classes = look.takers.iter().map(|taker| taker.class).collect();
+            Some((look.done(), classes))
         });
         match read {
-            Some(read) => {
+            Some((read, classes)) => {
                 taken.reads.extend(read.reads);
                 taken.goes_on.extend(read.goes_on);
+                classes
             }
             None => {
                 taken.goes_on.insert(Path::of(0));
+                Vec::new()
             }
         }
     }
@@ -639,6 +732,22 @@ impl<'t> Walk<'t> {
             Way::NotKnown => None,
             Way::True => self.is_so(told, on, key, name),
             Way::False => self.is_so(told, on, key, name).map(|holds| !holds),
+            Way::Is(name_at) => {
+                (self.key_at(told, on)? == key).then_some(())?;
+                self.is_one_of(&[name_at], name)
+            }
+            Way::Member(class) => {
+                let names = self.names_taken(class, key)?;
+                self.is_one_of(&names, name)
+            }
+            Way::Made => {
+                let takers = told.takers.iter().filter(|taker| taker.call == on);
+                let mut names = Vec::new();
+                for taker in takers {
+                    names.extend(self.names_taken(taker.class, key)?);
+                }
+                self.is_one_of(&names, name)
+            }
             Way::Case(case) => {
                 if self.path_of(told, on) == Some(Path::of(0)) {
                     return self.gets_to_case(on.0, case, key, name);
@@ -652,7 +761,7 @@ impl<'t> Walk<'t> {
                     // `case _:`, `case other:`
                     let is_it = match names.is_empty() {
                         true => return Some(other == case),
-                        false => self.is_one_of(on.0, &names, name)?,
+                        false => self.is_one_in(on.0, &names, name)?,
                     };
                     if is_it || other == case {
                         return Some(is_it && other == case);
@@ -664,10 +773,16 @@ impl<'t> Walk<'t> {
     }
 
     /// Whether the name is one that these expressions stand for.
-    pub(super) fn is_one_of(&mut self, at: usize, all: &[Node<'t>], name: &str) -> Option<bool> {
+    fn is_one_in(&mut self, at: usize, all: &[Node<'t>], name: &str) -> Option<bool> {
+        let all: Vec<In<'t>> = all.iter().map(|node| (at, *node)).collect();
+        self.is_one_of(&all, name)
+    }
+
+    /// The same, of any file.
+    pub(super) fn is_one_of(&mut self, all: &[In<'t>], name: &str) -> Option<bool> {
         let mut found = false;
-        for node in all {
-            for (pattern, _) in self.names_of(at, *node) {
+        for (at, node) in all {
+            for (pattern, _) in self.names_of(*at, *node) {
                 found |= pattern.plain()? == name;
             }
         }
@@ -714,7 +829,7 @@ impl<'t> Walk<'t> {
                     let table = names_in_table(&self.files[at], right).into_iter();
                     let mut of_key = table.filter(|(of, _)| of == key);
                     let (_, value) = of_key.next()?;
-                    let is_it = self.is_one_of(at, &[value], name)?;
+                    let is_it = self.is_one_in(at, &[value], name)?;
                     // The other fields have to be the same too.
                     return match sign {
                         "==" => (!is_it).then_some(false),
@@ -736,8 +851,28 @@ impl<'t> Walk<'t> {
                     "in" | "not in" => self.listed(at, other)?,
                     _ => return None,
                 };
-                let is_it = self.is_one_of(at, &names, name)?;
+                let is_it = self.is_one_in(at, &names, name)?;
                 Some(is_it != matches!(sign, "!=" | "not in" | "is not"))
+            }
+            // `isinstance(message, Paid)`
+            "call" if field("function").map(|f| self.files[at].text(f)) == Some("isinstance") => {
+                let arguments = Arguments::of(&self.files[at], node).plain;
+                let [object, classes] = arguments[..] else {
+                    return None;
+                };
+                let is_it = self.is_object(told, (at, object))
+                    && self.path_of(told, (at, object)) == Some(Path::of(0));
+                is_it.then_some(())?;
+                let mut names = Vec::new();
+                let classes = match classes.kind() {
+                    "tuple" | "binary_operator" => named_children(classes),
+                    _ => vec![classes],
+                };
+                for class in classes {
+                    let class = self.class_named(at, class)?;
+                    names.extend(self.names_taken(class, key)?);
+                }
+                self.is_one_of(&names, name)
             }
             "call" => {
                 let function = field("function").filter(|f| f.kind() == "attribute")?;

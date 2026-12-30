@@ -2,6 +2,7 @@
 //! the code gets there.
 
 use super::callers::In;
+use super::unions::Taker;
 use super::*;
 use crate::message_ends::fields::{Need, Path, Read as Reads, Taken, What, When};
 
@@ -24,6 +25,12 @@ pub(super) enum Way<'t> {
     False,
     /// It is what this `case` names.
     Case(Node<'t>),
+    /// It is this name.
+    Is(In<'t>),
+    /// The message has a name that this class takes.
+    Member(In<'t>),
+    /// One of the classes that this call makes takes it.
+    Made,
     NotKnown,
 }
 
@@ -32,6 +39,10 @@ pub(super) struct From<'t> {
     pub(super) path: Path,
     pub(super) depends_on: Vec<Condition<'t>>,
     pub(super) calls: usize,
+    /// It is the object that a class made of the message: `message.id` is a field.
+    pub(super) is_object: bool,
+    /// A class of the object doesn't say all it needs.
+    pub(super) is_open: bool,
 }
 
 /// A part of the message that goes on whole.
@@ -40,6 +51,8 @@ pub(super) struct Went<'t> {
     pub(super) depends_on: Vec<Condition<'t>>,
     /// The call that gets it.
     pub(super) to: Option<In<'t>>,
+    /// The class of the object says what is needed of it.
+    pub(super) is_object: bool,
 }
 
 /// Everything that is done with a message, each with what decides about it.
@@ -50,6 +63,12 @@ pub(super) struct Look<'w, 't> {
     pub(super) names: HashMap<(usize, usize, &'t str), Path>,
     pub(super) raw: Vec<(Reads, Vec<Condition<'t>>)>,
     pub(super) went: Vec<Went<'t>>,
+    /// Those of the names that hold an object of a class.
+    pub(super) objects: HashSet<(usize, usize, &'t str)>,
+    /// The classes that take the whole message.
+    pub(super) takers: Vec<Taker<'t>>,
+    /// The reads that only give a field a name: `order = message["order"]`.
+    pub(super) named: HashSet<usize>,
     around: Vec<Condition<'t>>,
     left: usize,
 }
@@ -60,6 +79,8 @@ impl<'t> From<'t> {
             path: Path::of(0),
             depends_on: Vec::new(),
             calls: 0,
+            is_object: false,
+            is_open: false,
         }
     }
 }
@@ -75,9 +96,16 @@ impl<'w, 't> Look<'w, 't> {
             names: HashMap::new(),
             raw: Vec::new(),
             went: Vec::new(),
+            objects: HashSet::new(),
+            takers: Vec::new(),
+            named: HashSet::new(),
             around: Vec::new(),
             left: MAX_STEPS,
         }
+    }
+
+    pub(super) fn around_is(&mut self, around: &[Condition<'t>]) {
+        self.around = around.to_vec();
     }
 
     /// What decides about the place that is looked at.
@@ -107,6 +135,14 @@ impl<'w, 't> Look<'w, 't> {
     }
 
     pub(super) fn done(mut self) -> Taken {
+        // The only class for a message says no more than that it fits.
+        let is_only = |condition: &Condition<'t>| {
+            let is_it = |taker: &&Taker<'t>| Some(taker.call) == condition.on;
+            matches!(condition.way, Way::Member(_)) && self.takers.iter().filter(is_it).count() == 1
+        };
+        for (_, depends_on) in &mut self.raw {
+            depends_on.retain(|condition| condition.way != Way::Made && !is_only(condition));
+        }
         for (mut read, depends_on) in std::mem::take(&mut self.raw) {
             read.when = match depends_on.is_empty() {
                 true => When::Always,
@@ -138,12 +174,15 @@ impl<'w, 't> Look<'w, 't> {
     }
 
     fn goes_to(&mut self, from: &From<'t>, to: Option<In<'t>>) {
-        self.found.goes_on.insert(from.path.clone());
+        if !from.is_object {
+            self.found.goes_on.insert(from.path.clone());
+        }
         let depends_on = [from.depends_on.as_slice(), &self.around].concat();
         self.went.push(Went {
             path: from.path.clone(),
             depends_on,
             to,
+            is_object: from.is_object,
         });
     }
 
@@ -153,6 +192,9 @@ impl<'w, 't> Look<'w, 't> {
         let scope = function.start_byte();
         self.around.clear();
         let known = self.names.insert((at, scope, name), from.path.clone());
+        if from.is_object {
+            self.objects.insert((at, scope, name));
+        }
         if known.is_some() {
             return self.goes_on(from);
         }
@@ -228,6 +270,14 @@ impl<'w, 't> Look<'w, 't> {
                         false => self.without_the_key(at, up, function),
                     };
                     self.read((at, up), &from, need, None, &around);
+                    let is_named = file.up(up).is_some_and(|outer| {
+                        let left = outer.child_by_field_name("left");
+                        outer.kind() == "assignment"
+                            && left.is_some_and(|left| left.kind() == "identifier")
+                    });
+                    if is_named {
+                        self.named.insert(self.raw.len() - 1);
+                    }
                     if is_written {
                         return;
                     }
@@ -258,6 +308,15 @@ impl<'w, 't> Look<'w, 't> {
                         ("append" | "extend" | "sort", Some(_), _) => {
                             let what = Some(What::List);
                             return self.read((at, up), &from, Need::Needed, what, &around);
+                        }
+                        // `message.root` of a `RootModel`, `message.type.value` of an enum
+                        ("root" | "__root__", None, _) if is_whole_object(&from) => {}
+                        ("value", None, _) if from.is_object && !is_whole_object(&from) => {}
+                        (key, None, _) if from.is_object => {
+                            from.path = from.path.with(key);
+                            if from.is_open {
+                                self.read((at, up), &from, Need::Asked, None, &around);
+                            }
                         }
                         _ => return self.goes_on(&from),
                     }
@@ -308,11 +367,12 @@ impl<'w, 't> Look<'w, 't> {
                 // `Paid(**data)`
                 "dictionary_splat" => {
                     let call = file.up(up).and_then(|list| file.up(list));
-                    let class = call.and_then(|call| call.child_by_field_name("function"));
-                    if let Some((class, call)) = class.zip(call) {
-                        if self.taken_by_a_model((at, class), (at, call), &from) {
-                            return;
-                        }
+                    let call = call.filter(|call| {
+                        let made = self.walk.makes(at, *call);
+                        made.is_some_and(|(_, of)| of.is_none())
+                    });
+                    if call.is_some_and(|call| self.made_a_model((at, call), function, &from)) {
+                        return;
                     }
                     return self.goes_on(&from);
                 }
@@ -405,6 +465,7 @@ impl<'w, 't> Look<'w, 't> {
                     path: from.path.clone(),
                     depends_on: [from.depends_on.as_slice(), around].concat(),
                     calls: from.calls + 1,
+                    ..from.clone()
                 };
                 self.name(target, function, name, &inner);
             }
@@ -561,6 +622,10 @@ impl<'w, 't> Look<'w, 't> {
         }
         found
     }
+}
+
+fn is_whole_object(from: &From<'_>) -> bool {
+    from.is_object && from.path.fields.is_empty()
 }
 
 /// `log.debug(data)`: it is only written down.

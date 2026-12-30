@@ -65,6 +65,46 @@ fn takes_more<'t>(file: &File<'t>, later: &Table<'t>, this: &Table<'t>) -> bool 
     later.fields.len() < this.fields.len() && later.fields.iter().all(fits)
 }
 
+/// `Paid(id=order) as paid` of a `case`.
+struct Class<'t> {
+    name: Node<'t>,
+    alias: Option<Node<'t>>,
+    fields: Vec<(Node<'t>, Node<'t>)>,
+}
+
+/// The classes that a `case` takes, `case Paid() | Left():`. `None` when it takes something else.
+fn classes_of(case: Node<'_>) -> Option<Vec<Class<'_>>> {
+    let mut found = Vec::new();
+    let mut open: Vec<_> = patterns_of(case).into_iter().map(|p| (p, None)).collect();
+    while let Some((node, alias)) = open.pop() {
+        let parts = named_children(node);
+        match (node.kind(), parts.as_slice()) {
+            ("case_pattern" | "union_pattern", _) => {
+                open.extend(parts.into_iter().map(|part| (part, alias)));
+            }
+            ("as_pattern", [inner, name]) => open.push((*inner, Some(*name))),
+            ("class_pattern", [name, fields @ ..]) => {
+                let fields = fields.iter().map(|field| {
+                    let inner = named_children(*field).first().copied()?;
+                    let (key, value) = match named_children(inner)[..] {
+                        [key, value] if inner.kind() == "keyword_pattern" => (key, value),
+                        _ => return None,
+                    };
+                    Some((key, value))
+                });
+                found.push(Class {
+                    name: *name,
+                    alias,
+                    fields: fields.collect::<Option<_>>()?,
+                });
+            }
+            _ => return None,
+        }
+    }
+    found.reverse();
+    (!found.is_empty()).then_some(found)
+}
+
 fn patterns_of(case: Node<'_>) -> Vec<Node<'_>> {
     let of = |name: &str| case.child_by_field_name(name);
     let others = [of("consequence"), of("guard")];
@@ -85,6 +125,21 @@ fn name_in<'t>(file: &File<'t>, pattern: Node<'t>) -> Option<&'t str> {
 }
 
 impl<'t> Walk<'t> {
+    /// The class that `Paid` or `models.Paid` of a `case` names.
+    fn class_named_in_case(&self, at: usize, name: Node<'t>) -> Option<In<'t>> {
+        let parts = named_children(name);
+        if let [only] = parts[..] {
+            return self.class_named(at, only);
+        }
+        // Of another module: the only one in the repository with this name.
+        let name = self.files[at].text(*parts.last()?);
+        let mut all = (0..self.files.len()).filter_map(|file| self.class_called(file, name));
+        let (only, None) = (all.next()?, all.next()) else {
+            return None;
+        };
+        Some(only)
+    }
+
     /// The names that a `case` has for the field `key` of the whole message. `None` when it says
     /// nothing of that field.
     pub(super) fn names_in_case(
@@ -92,8 +147,16 @@ impl<'t> Walk<'t> {
         at: usize,
         case: Node<'t>,
         key: &str,
-    ) -> Option<Vec<Node<'t>>> {
+    ) -> Option<Vec<In<'t>>> {
         let mut names = Vec::new();
+        // `case Paid():`
+        if let Some(classes) = classes_of(case) {
+            for class in classes {
+                let class = self.class_named_in_case(at, class.name)?;
+                names.extend(self.names_taken(class, key)?);
+            }
+            return Some(names);
+        }
         for table in tables_of(case)? {
             let mut fields = table.fields.into_iter();
             let is_it = |(k, _): &(Node<'t>, Node<'t>)| {
@@ -103,11 +166,11 @@ impl<'t> Walk<'t> {
             let mut open = vec![value];
             while let Some(node) = open.pop() {
                 match node.kind() {
-                    "string" => names.push(node),
+                    "string" => names.push((at, node)),
                     "case_pattern" | "union_pattern" => open.extend(named_children(node)),
                     "as_pattern" => open.extend(named_children(node).first().copied()),
                     // `Kind.PAID`
-                    "dotted_name" if named_children(node).len() > 1 => names.push(node),
+                    "dotted_name" if named_children(node).len() > 1 => names.push((at, node)),
                     _ => return None,
                 }
             }
@@ -128,7 +191,7 @@ impl<'t> Walk<'t> {
         let cases = descendants(whole).into_iter();
         for other in cases.filter(|c| c.kind() == "case_clause") {
             let is_it = match self.names_in_case(at, other, key) {
-                Some(names) => self.is_one_of(at, &names, name)?,
+                Some(names) => self.is_one_of(&names, name)?,
                 None if other == case => return self.takes_all(at, case).then_some(true),
                 None => return None,
             };
@@ -139,7 +202,7 @@ impl<'t> Walk<'t> {
                 // It may ask for more fields.
                 let own = self.names_in_case(at, case, key);
                 let may_be = match own {
-                    Some(own) => self.is_one_of(at, &own, name)?,
+                    Some(own) => self.is_one_of(&own, name)?,
                     None => true,
                 };
                 return (!may_be).then_some(false);
@@ -198,6 +261,11 @@ impl<'t> Look<'_, 't> {
                         self.table((at, case), function, &table, (&inside, need), 0);
                     }
                 }
+                None if inside.is_object && classes_of(case).is_some() => {
+                    for class in classes_of(case).into_iter().flatten() {
+                        self.class_in_case((at, case), function, &class, &inside);
+                    }
+                }
                 None => {
                     for name in patterns_of(case)
                         .into_iter()
@@ -207,6 +275,29 @@ impl<'t> Look<'_, 't> {
                         self.bound((at, case), function, name, &inside);
                     }
                 }
+            }
+        }
+    }
+
+    /// `case Paid(id=order) as paid:`
+    fn class_in_case(
+        &mut self,
+        case: In<'t>,
+        function: Node<'t>,
+        class: &Class<'t>,
+        from: &From<'t>,
+    ) {
+        let file = &self.walk.files[case.0];
+        if let Some(name) = class.alias {
+            self.bound(case, function, file.text(name), from);
+        }
+        for (field, value) in &class.fields {
+            let mut inner = from.clone();
+            inner.path = inner.path.with(file.text(*field));
+            match name_in(file, *value) {
+                Some("_") => {}
+                Some(name) => self.bound(case, function, name, &inner),
+                None => self.goes_on(&inner),
             }
         }
     }
@@ -262,6 +353,9 @@ impl<'t> Look<'_, 't> {
             }
             _ => {
                 self.names.insert(known, from.path.clone());
+                if from.is_object {
+                    self.objects.insert(known);
+                }
             }
         }
         let inside = ["consequence", "guard"];

@@ -16,6 +16,7 @@ mod names;
 mod onward;
 mod scopes;
 pub(in crate::message_ends) mod tasks;
+mod unions;
 mod upward;
 mod uses;
 mod web_sockets;
