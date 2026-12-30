@@ -39,6 +39,7 @@ mod dispatch;
 mod fits;
 mod flow;
 mod held;
+mod insists;
 mod libraries;
 mod makers;
 mod missing;

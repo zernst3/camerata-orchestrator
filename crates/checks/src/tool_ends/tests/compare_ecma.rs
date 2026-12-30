@@ -63,13 +63,17 @@ pub(super) fn with(run: &str) -> Compared {
 /// Each difference in one line, with both places. A person decides about the ones of spelling.
 pub(super) fn lines(found: &Compared) -> Vec<String> {
     let certain = found.differences.iter().map(|d| (d, ""));
-    let held = found.held.iter().map(|d| (d, " spelling"));
+    let held = found.held.iter().map(|d| match d.kind {
+        Kind::RefusedWithout { .. } => (d, ""),
+        _ => (d, " spelling"),
+    });
     certain
         .chain(held)
         .map(|(d, spelling)| {
             let what = match &d.kind {
                 Kind::PageWaitsFor { name } => format!("{} is answered as {name}", d.tool),
                 Kind::MayBeMissing { field } => format!("{} may lack {field}", d.tool),
+                Kind::RefusedWithout { field } => format!("{} wants {field}", d.tool),
                 Kind::OtherKind { field, told, does } => {
                     format!("{} {field} is {told}, not {does}", d.tool)
                 }

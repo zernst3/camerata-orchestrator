@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use super::about::texts;
 use super::dicts::bare;
 use super::flow::operator;
+use super::insists::{insists, refuses};
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
@@ -46,14 +47,17 @@ impl<'s> Fits<'_, '_, 's> {
             }
         }
         let place = self.program.place(at);
-        found
-            .into_iter()
-            .map(|how| FieldUse {
-                always: self.always(tree, at, key),
-                place: place.clone(),
-                how,
-            })
-            .collect()
+        let uses = found.into_iter().map(|how| FieldUse {
+            always: self.always(tree, at, key),
+            place: place.clone(),
+            how,
+        });
+        let insists = insists(self.program, at).map(|found| FieldUse {
+            always: self.always(tree, found.place, key),
+            place: place.clone(),
+            how: How::Insists(found.kind),
+        });
+        uses.chain(insists).collect()
     }
 
     /// `args["id"]` itself, which fails without the field.
@@ -154,7 +158,7 @@ impl<'s> Fits<'_, '_, 's> {
     }
 
     /// Whether the place is reached whatever the other fields hold.
-    fn always(&self, tree: &Syntax<'s>, at: At, key: &str) -> bool {
+    pub(super) fn always(&self, tree: &Syntax<'s>, at: At, key: &str) -> bool {
         let asks = |node: Option<NodeId>| {
             node.is_some_and(|node| self.asks_a_field(tree, at, node, MAX_NAMES))
         };
@@ -222,7 +226,10 @@ impl<'s> Fits<'_, '_, 's> {
                                     | "break_statement"
                             )
                         });
-                        tree.is(n, "if_statement") && leaves && asks(tree.child(n, "condition"))
+                        tree.is(n, "if_statement")
+                            && leaves
+                            && asks(tree.child(n, "condition"))
+                            && !self.refuses_another(tree, at, n, key)
                     });
                     if is_left {
                         return false;
@@ -233,6 +240,23 @@ impl<'s> Fits<'_, '_, 's> {
             node = up;
         }
         false
+    }
+
+    /// `if not args.get("other"): raise ..`: whatever comes after it has nothing to do with the
+    /// other field.
+    fn refuses_another(&self, tree: &Syntax<'s>, at: At, branch: NodeId, key: &str) -> bool {
+        let condition = tree.child(branch, "condition");
+        let has_it = condition.is_some_and(|condition| {
+            tree.subtree(condition).any(|node| {
+                let one = At { node, ..at };
+                let is_read = matches!(tree.kind(tree.parent(node)), "attribute" | "subscript");
+                let role = self.roles.of(one);
+                self.field(one).as_deref() == Some(key)
+                    || (!is_read && role.is_some_and(|role| role.is_whole()))
+            })
+        });
+        let then = tree.child(branch, "consequence");
+        !has_it && then.is_some_and(|then| refuses(tree, then))
     }
 
     /// Whether the code in `node` takes something from the same field.

@@ -80,6 +80,8 @@ impl Misfit {
 pub(super) enum Unless {
     /// What a person may want to know, and no more.
     Known(String),
+    /// The model gets to read what was wrong, so somebody may want it so. A person decides.
+    Wanted,
     /// Nobody can tell, for this reason.
     Open(&'static str),
 }
@@ -162,12 +164,38 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
             unless: open.map(|_| Unless::Open(GOES_ON)),
         });
     }
+    let refused_by_hand = uses.iter().find_map(|one| {
+        let How::Insists(Some(kind)) = &one.how else {
+            return None;
+        };
+        let given = about
+            .kind
+            .as_ref()
+            .filter(|given| told(given) != told(kind))?;
+        // To JavaScript a list is an object, too.
+        let is_list = matches!((given, kind), (ValueKind::List, ValueKind::Object(_)));
+        if is_list {
+            return None;
+        }
+        one.always.then(|| (told(given), told(kind), &one.place))
+    });
+    if let Some((told, takes, place)) = refused_by_hand {
+        return certain(Kind::KindRefused { field, told, takes }, place);
+    }
     let takes = |one: &&FieldUse| {
         matches!(
             one.how,
             How::Takes { guarded: false, .. } | How::Checked { needed: true, .. }
         )
     };
+    let mut gives_up = uses.iter().filter(|one| matches!(one.how, How::Insists(_)));
+    if let Some(one) = gives_up.find(|one| one.always && about.may_miss) {
+        return Some(Misfit {
+            kind: Kind::RefusedWithout { field },
+            place: one.place.clone(),
+            unless: Some(Unless::Wanted),
+        });
+    }
     let mut fails = uses.iter().filter(takes);
     if !about.may_miss || copes {
         return None;

@@ -22,6 +22,7 @@ use crate::tool_ends::entered::{Entered, Only};
 use crate::tool_ends::form::{Checks, FieldUse, FieldsOf, Need, Read, Run, Unsure, With};
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, TOO_DEEP};
+use crate::tool_ends::spoken::Spoken;
 
 /// Functions followed into one another from the code that runs a tool.
 pub(super) const MAX_FUNCTIONS: usize = 4;
@@ -69,6 +70,7 @@ struct Found<'n> {
     shared: BTreeMap<String, Read>,
     seen: Entered<At>,
     checked: HashSet<At>,
+    spoken: Spoken,
     /// The functions that are given the tool call on the way down.
     below: HashSet<At>,
     /// Whether code that runs for this tool and not for every one uses the arguments.
@@ -88,6 +90,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             shared: BTreeMap::new(),
             seen: Entered::default(),
             checked: HashSet::new(),
+            spoken: Spoken::default(),
             below: HashSet::new(),
             uses_arguments: false,
             start,
@@ -102,6 +105,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
         for (key, read) in std::mem::take(&mut found.shared) {
             found.reads.entry(key).or_insert(read);
         }
+        found.spoken.settle(&mut found.reads, &mut found.uses);
         let name = found.start.name;
         let is_own = found.start.holds_its_code;
         let by_library = found.start.by_library;
@@ -304,6 +308,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
         match role {
             Role::Field(key, by) => {
                 let tree = &module.tree;
+                let place = Place::of(program, at);
+                found.spoken.stands(key, tree.text(at.node), &place);
                 let up = tree.parent(at.node);
                 let is_method = tree.field(at.node) == "function" && tree.is(up, "call_expression");
                 let is_asked =
@@ -369,7 +375,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
 
     /// What the tool's own code does with a field. A function it shares may expect others.
     fn fits(&self, module: &Module<'s>, at: At, owner: At, found: &mut Found<'_>) {
-        let is_own = found.start.runs.contains(&owner) || found.start.picked_in.contains(&owner);
+        // A function that is called for this tool alone is its own as well.
+        let is_alone = || {
+            let names = self.flow.names(at);
+            names.listed().is_some_and(|names| names.len() == 1)
+        };
+        let is_own = found.start.runs.contains(&owner)
+            || found.start.picked_in.contains(&owner)
+            || is_alone();
         let Some(Role::Field(key, By::Model)) = self.flow.roles.of(at).filter(|_| is_own) else {
             return;
         };
@@ -377,10 +390,36 @@ impl<'s> Runner<'_, '_, '_, 's> {
             program: self.program(),
             roles: self.flow.roles,
         };
-        let uses = fits.uses(module, at, key, owner);
+        let mut uses = fits.uses(module, at, key, owner);
+        if !self.is_always_run(owner, key, found, MAX_FUNCTIONS) {
+            uses.iter_mut().for_each(|one| one.always = false);
+        }
         if !uses.is_empty() {
             found.uses.entry(key.to_string()).or_default().extend(uses);
         }
+    }
+
+    /// Whether the code of the tool runs `function` whatever the other fields hold.
+    fn is_always_run(&self, function: At, key: &str, found: &Found<'_>, left: usize) -> bool {
+        let start = &found.start;
+        if start.runs.contains(&function) || start.picked_in.contains(&function) {
+            return true;
+        }
+        let fits = Fits {
+            program: self.program(),
+            roles: self.flow.roles,
+        };
+        let calls = self.flow.roles.callers_of(function).iter();
+        let mut calls = calls.filter(|call| self.flow.names(**call).has(start.name));
+        let Some(left) = left.checked_sub(1) else {
+            return false;
+        };
+        calls.any(|call| {
+            let around = self.flow.owner(*call);
+            let module = self.program().module(call.file);
+            module.is_some_and(|module| fits.always(module, *call, key, around))
+                && self.is_always_run(around, key, found, left)
+        })
     }
 
     /// `schemas[name]` for one name.

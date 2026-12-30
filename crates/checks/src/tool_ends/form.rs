@@ -95,6 +95,8 @@ pub enum How {
     Is(String),
     /// It asks what kind of value it is.
     AsksKind,
+    /// It gives up when there is none, or when it is of another kind than this one.
+    Insists(Option<ValueKind>),
     /// A schema of the code checks it, and refuses what it does not allow.
     Checked {
         kind: Option<ValueKind>,

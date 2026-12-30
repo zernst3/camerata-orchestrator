@@ -72,7 +72,7 @@ fn may_be_missing(program: &Program<'_>, at: At, key: &str, left: usize) -> bool
 }
 
 /// `const { name = 1 } = from`.
-fn has_default(program: &Program<'_>, file: FileId, from: NodeId, name: &str) -> bool {
+pub(super) fn has_default(program: &Program<'_>, file: FileId, from: NodeId, name: &str) -> bool {
     let Some(tree) = program.module(file).map(|m| &m.tree) else {
         return false;
     };

@@ -48,6 +48,8 @@ pub enum Kind {
     PageWaitsFor { name: String },
     /// The model may leave the field out, and the code uses it as if it were there.
     MayBeMissing { field: String },
+    /// The model may leave the field out, and the code gives up without it.
+    RefusedWithout { field: String },
     /// The code calls a method that a value of the described kind does not have.
     OtherKind {
         field: String,
@@ -106,6 +108,7 @@ pub struct Compared {
     pub differences: Vec<Difference>,
     /// The two names differ only in how they are spelled (`order_id`, `orderId`), so something
     /// between the two ends may convert one into the other. A person decides.
+    /// The same for a field the code refuses to do without, when it says so to the model.
     pub held: Vec<Difference>,
     /// "Can't tell".
     pub not_compared: Vec<NotCompared>,
@@ -458,8 +461,8 @@ impl<'a> Comparison<'a> {
         self.difference(difference, is_spelling);
     }
 
-    fn difference(&mut self, difference: Difference, is_spelling: bool) {
-        if is_spelling {
+    fn difference(&mut self, difference: Difference, is_for_a_person: bool) {
+        if is_for_a_person {
             self.found.held.push(difference);
         } else {
             self.found.differences.push(difference);
@@ -709,12 +712,14 @@ impl<'a> Comparison<'a> {
                 continue;
             }
             is_silent = false;
-            self.found.differences.push(Difference {
+            let is_wanted = matches!(misfit.unless, Some(Unless::Wanted));
+            let difference = Difference {
                 tool: tool.name.clone(),
                 kind: misfit.kind,
                 described: tool.place.clone(),
                 run: misfit.place,
-            });
+            };
+            self.difference(difference, is_wanted);
         }
         // The model must give it, so somebody wanted it. One description that asks for it is enough.
         let needed: BTreeSet<&String> = same_name
@@ -924,6 +929,9 @@ fn sentence(difference: &Difference) -> String {
         Kind::KindRefused { field, told, takes } => format!(
             "`{tool}` checks in {run} that `{field}` is {takes}. Its description in {described} makes `{field}` {told}, so the call is refused."
         ),
+        Kind::RefusedWithout { field } => format!(
+            "`{tool}` refuses the call in {run} when `{field}` is missing. Its description in {described} lets the model leave it out."
+        ),
         Kind::ValueRefused {
             field,
             value,
@@ -967,10 +975,11 @@ impl Compared {
     /// can't be told and what was not read.
     pub fn lines(&self) -> Vec<String> {
         let held = self.held.iter().map(|d| {
-            format!(
-                "For a person to decide: {} The two names differ only in spelling.",
-                sentence(d)
-            )
+            let why = match d.kind {
+                Kind::RefusedWithout { .. } => "",
+                _ => " The two names differ only in spelling.",
+            };
+            format!("For a person to decide: {}{why}", sentence(d))
         });
         let doubts = self.not_compared.iter().chain(&self.unread);
         let likely = doubts.filter(|n| n.is_likely);

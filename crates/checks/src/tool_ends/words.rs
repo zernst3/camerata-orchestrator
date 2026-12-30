@@ -220,6 +220,13 @@ pub(super) fn gives_by_name(path: &str) -> bool {
     package == "ai" || package.starts_with("@ai-sdk/")
 }
 
+/// Whether what code gives back says that a call was refused: `{ error: "body is required" }`.
+pub(super) fn says_refused(answer: &str) -> bool {
+    let answer = answer.to_lowercase();
+    let words = ["error", "required", "missing", "invalid", "must "];
+    words.into_iter().any(|word| answer.contains(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

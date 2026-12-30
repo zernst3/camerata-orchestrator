@@ -34,6 +34,7 @@ mod quick;
 mod reasons;
 mod renames;
 mod services;
+mod spoken;
 mod together;
 mod watching;
 mod words;

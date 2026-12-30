@@ -1,6 +1,7 @@
 //! What the code does with one field at one place, for the comparison with what the description
 //! says about its value: a method it calls, a text it waits for.
 
+use super::insists::{insists, refuses};
 use super::objects::constant;
 use super::roles::{Role, Roles};
 use crate::client_server::syntax::module::{Binding, Module};
@@ -23,14 +24,17 @@ impl<'s> Fits<'_, '_, 's> {
     /// What the code does with the field `key` that it reads at `at`, in the function `owner`.
     pub(super) fn uses(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> Vec<FieldUse> {
         let place = Place::of(self.program, at);
-        self.how(module, at)
-            .into_iter()
-            .map(|how| FieldUse {
-                always: self.always(module, at, key, owner),
-                place: place.clone(),
-                how,
-            })
-            .collect()
+        let uses = self.how(module, at).into_iter().map(|how| FieldUse {
+            always: self.always(module, at, key, owner),
+            place: place.clone(),
+            how,
+        });
+        let insists = insists(self.program, at).map(|found| FieldUse {
+            always: self.always(module, found.place, key, owner),
+            place: place.clone(),
+            how: How::Insists(found.kind),
+        });
+        uses.chain(insists).collect()
     }
 
     fn how(&self, module: &Module<'s>, at: At) -> Vec<How> {
@@ -108,7 +112,7 @@ impl<'s> Fits<'_, '_, 's> {
 
     /// Whether the place is reached whatever the other fields hold, so that nothing says the
     /// field is there.
-    fn always(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> bool {
+    pub(super) fn always(&self, module: &Module<'s>, at: At, key: &str, owner: At) -> bool {
         let tree = &module.tree;
         let mut node = at.node;
         for _ in 0..MAX_UP {
@@ -156,6 +160,7 @@ impl<'s> Fits<'_, '_, 's> {
                             && tree
                                 .child(*n, "consequence")
                                 .is_some_and(|then| self.leaves(module, then))
+                            && !self.refuses_another(module, at, *n, key)
                     });
                     let is_asked = leaves.any(|n| {
                         tree.child(n, "condition")
@@ -170,6 +175,23 @@ impl<'s> Fits<'_, '_, 's> {
             node = up;
         }
         false
+    }
+
+    /// `if (!args.other) throw ..`: whatever comes after it has nothing to do with the other field.
+    fn refuses_another(&self, module: &Module<'s>, at: At, branch: NodeId, key: &str) -> bool {
+        let tree = &module.tree;
+        let condition = tree.child(branch, "condition");
+        let has_it = condition.is_some_and(|condition| {
+            let mut parts = tree.subtree(condition);
+            parts.any(|node| match self.roles.of(At { node, ..at }) {
+                Some(Role::Field(other, _)) => other == key,
+                // All of them at once may be asked for any.
+                Some(role) => role.is_whole() && !tree.is(tree.parent(node), "member_expression"),
+                None => false,
+            })
+        });
+        let then = tree.child(branch, "consequence");
+        !has_it && then.is_some_and(|then| refuses(module, then))
     }
 
     /// Whether a branch ends the function or the round of the loop.
@@ -250,7 +272,7 @@ impl<'s> Fits<'_, '_, 's> {
 }
 
 /// The expression with the wrappers around it that change nothing: `(value as string)!`.
-fn dressed(module: &Module<'_>, node: NodeId) -> NodeId {
+pub(super) fn dressed(module: &Module<'_>, node: NodeId) -> NodeId {
     let tree = &module.tree;
     let mut node = node;
     for _ in 0..MAX_UP {

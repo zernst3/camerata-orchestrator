@@ -31,6 +31,7 @@ use crate::tool_ends::form::{
 };
 use crate::tool_ends::names::Names;
 use crate::tool_ends::reasons::{CHECKED, DAMAGED, DECORATED, KEYS_READ, TOO_DEEP};
+use crate::tool_ends::spoken::Spoken;
 
 /// Functions followed into one another from the code that runs a tool.
 const MAX_FUNCTIONS: usize = 4;
@@ -92,6 +93,9 @@ struct Found<'n> {
     shared: BTreeMap<String, Read>,
     seen: Entered<At>,
     checked: HashSet<At>,
+    spoken: Spoken,
+    /// The calls that were followed, each with the function it runs.
+    entered: Vec<(At, At)>,
     /// The functions that are given the tool call on the way down.
     below: HashSet<At>,
     /// Whether code that runs for this tool and not for every one uses the arguments.
@@ -127,6 +131,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
             shared: BTreeMap::new(),
             seen: Entered::default(),
             checked: HashSet::new(),
+            spoken: Spoken::default(),
+            entered: Vec::new(),
             below: HashSet::new(),
             uses_arguments: false,
             start,
@@ -143,10 +149,45 @@ impl<'s> Runner<'_, '_, '_, 's> {
         }
         let own: Vec<(At, Option<At>)> = found.start.runs.clone();
         let picked = found.start.picked_in.iter().map(|at| (*at, None));
-        for (function, call) in own.into_iter().chain(picked.collect::<Vec<_>>()) {
+        let known: HashSet<At> = own
+            .iter()
+            .map(|(at, _)| *at)
+            .chain(picked.clone().map(|(at, _)| at))
+            .collect();
+        // A function that is called for this tool alone is its own as well.
+        let is_alone = |function: &At| {
+            let body = self.program().child(*function, "body");
+            body.is_some_and(|body| {
+                let names = self.flow.names(body);
+                names.listed().is_some_and(|names| names.len() == 1)
+            })
+        };
+        let entered = std::mem::take(&mut found.entered).into_iter();
+        let mut below: Vec<(At, Option<At>)> = entered
+            .filter(|(function, _)| !known.contains(function) && is_alone(function))
+            .map(|(function, call)| (function, Some(call)))
+            .collect();
+        below.sort_unstable();
+        below.dedup_by_key(|(function, _)| *function);
+        for (function, call) in own
+            .into_iter()
+            .chain(picked.collect::<Vec<_>>())
+            .chain(below)
+        {
             let fields = call.map_or_else(Vec::new, |call| self.fields_of(call, function));
-            self.fits(function, &fields, found.start.name, &mut found.uses);
+            let mut uses = BTreeMap::new();
+            self.fits(function, &fields, found.start.name, &mut uses);
+            for (key, mut uses) in uses {
+                if !known.contains(&function)
+                    && !self.is_always_run(function, &key, &found, MAX_FUNCTIONS)
+                {
+                    uses.iter_mut()
+                        .for_each(|one: &mut FieldUse| one.always = false);
+                }
+                found.uses.entry(key).or_default().extend(uses);
+            }
         }
+        found.spoken.settle(&mut found.reads, &mut found.uses);
         for (key, read) in std::mem::take(&mut found.shared) {
             found.reads.entry(key).or_insert(read);
         }
@@ -195,6 +236,34 @@ impl<'s> Runner<'_, '_, '_, 's> {
             With::Nothing
         };
         (run, with)
+    }
+
+    /// Whether the code of the tool runs `function` whatever the other fields hold. One that is
+    /// picked out of a table by a field is not.
+    fn is_always_run(&self, function: At, key: &str, found: &Found<'_>, left: usize) -> bool {
+        let start = &found.start;
+        let is_run = start.runs.iter().any(|(run, _)| *run == function);
+        if is_run || start.picked_in.contains(&function) {
+            return true;
+        }
+        let Some(left) = left.checked_sub(1) else {
+            return false;
+        };
+        let program = self.program();
+        let calls = self.flow.roles.callers(function).iter();
+        let mut calls = calls.filter(|call| self.flow.names(**call).has(start.name));
+        calls.any(|call| {
+            let around = self.flow.owner(*call);
+            let fits = Fits {
+                program,
+                roles: self.flow.roles,
+                function: around,
+                fields: BTreeSet::new(),
+            };
+            let tree = program.tree(call.file);
+            tree.is_some_and(|tree| fits.always(tree, *call, key))
+                && self.is_always_run(around, key, found, left)
+        })
     }
 
     fn lose(&self, found: &mut Found<'_>, at: At, reason: &str) {
@@ -286,6 +355,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let functions = self.flow.roles.callee(*at).into_iter();
             let functions = functions.chain(self.acts.get(at).into_iter().flatten().copied());
             for function in functions {
+                found.entered.push((function, *at));
                 self.parameters(*at, function, is_for_it, found);
                 found.below.insert(function);
                 let is_whole = self.gives_more_than_a_field(*at);
@@ -383,6 +453,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
         };
         match role {
             Role::Field(key, by) => {
+                let place = program.place(at);
+                found.spoken.stands(&key, program.source(at), &place);
                 if let Some(need) = need(program, self.flow.roles, at, &key, MAX_NAMES) {
                     let mut read = Read::new(given_by(Some(by), need), program.place(at));
                     read.instead_of = instead_of(self.flow, at, &key);
