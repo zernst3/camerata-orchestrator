@@ -97,14 +97,24 @@ test held, and the comment that was out of date.
 A handler is read case by case now, and which case gets an error depends on its code. So
 `raise ... using errcode = '42501'` with a handler for `raise_exception` alone is no question any more.
 
+**After the third review**, which left one repair for whoever lands this
+([its page](https://github.com/zernst3/camerata-orchestrator/blob/claude/friendly-ramanujan-6orphw/docs/reviews/missing-tests-supabase-3.md)):
+
+- Which case of a handler gets an error goes by the code now (`error_codes`, a small new module). `errcode = 'P0001'` and
+  `raise_exception` are the same error, and `plpgsql_error` stands for every code that starts with `P0`. When one side is not known,
+  the handler counts as one that gets it. I ran the 25 names of the list and the 29 cases of the new test in PostgreSQL, and
+  each is what PostgreSQL does.
+- `foreach v in array string_to_array(p, ';') loop execute v`, and the same with `regexp_split_to_array` and `array[p]`.
+- A test holds the line `complete |= last`, and the other ways without a row that the review names are written down.
+
 | Last runs, against `22bd8e754` | Functions | Open for real, row is new | Open for real, row is gone | Open for real, no row | Closed, new question | Closed, new fault |
 | --- | --- | --- | --- | --- | --- | --- |
 | Checks of the caller | 12,000 | 971 | 1 | 229 | 2,084 | 0 |
-| The same, more handlers | 12,000 | 887 | 3 | 185 | 1,944 | 0 |
+| The same, more handlers and codes | 16,000 | 1,147 | 5 | 267 | 2,533 | 0 |
 | SQL that is built from text | 12,000 | 525 | 0 | 1 | 37 | 367 |
-| The same, more forms | 12,000 | 481 | 0 | 0 | 81 | 607 |
+| The same, more forms | 12,000 | 495 | 0 | 1 | 86 | 580 |
 
-- *Open and without a row, the four that are gone too:* those that I read have a condition that is the wrong way round
+- *Open and without a row, the six that are gone too:* those that I read have a condition that is the wrong way round
   (`if auth.uid() is null then delete`), or the question stands where nobody gets. No row says so, before or now.
 - *Closed, with a new row:* made-up functions put a check, a list and an error in any order, so many are closed by an accident.
   Those I read have a check that stands again in the handler that caught it, a handler around a statement that cannot fail, or a
@@ -113,8 +123,12 @@ A handler is read case by case now, and which case gets an error depends on its 
 
 **For the owner: some faults are questions now.** When the check stands only in a branch of a `case`
 (`case when p = 'x' then <check> else null; end case; delete ...`), the row said "never checks who the caller is", which was not true.
-It is a question for a reviewer now, as it always was with `if`. The severity is the same. In the runs above that is 195 functions
-that are closed and 117 that are open. Say so if you want them to be faults.
+It is a question for a reviewer now, as it always was with `if`. The severity is the same. In the runs above that is 206 functions
+that are closed and 142 that are open. Say so if you want them to be faults.
+
+**For the owner: numbers in a start value are critical now.** `declare v text := 'select ... limit ' || least(p::int, 100); begin
+execute v; end;` is correct and had no row. With `v := ...` in the body the same text always was critical, so the check is only
+even now. To know more functions that give a number would help both, and it makes the check catch less.
 
 ## What was not held, and is now
 
@@ -173,6 +187,8 @@ and told the client the wrong thing. Whole functions could be emptied without a 
   - a sum that fails between two assignments, when the handler goes on with the first value;
   - a parameter that goes through a query inside another one (`select q into v from (select p as q) x`), or through a field of
     a loop (`for r in select p as q loop execute r.q`);
+  - a list that a query makes: `for v in select regexp_split_to_table(p, ';') loop execute v`;
+  - a template that is made twice (`select format('select %%s', p) into v; execute format(v, p)`), which was critical before;
   - an error of a query ahead of the check (`select ... into strict`), when the handler goes on behind the block;
   - the question the wrong way round.
 - **Comments that nest, in a database where they don't.** `/* files under /uploads/* */` opens a second comment, and a `*/` in a
@@ -208,7 +224,7 @@ written down, so I left it.
 ## What was run
 
 On the final code: format, clippy with `-D warnings` over the workspace and over `ui` with its two extra features, both
-check scripts and all 4,974 tests of `checks`: all pass. Of the inner tests of `server` the 3,308 around rows, reports, the
+check scripts and all 4,975 tests of `checks`: all pass. Of the inner tests of `server` the 3,308 around rows, reports, the
 release checks and the order of the tools: one failed, because this machine works as root, and it passes as an ordinary
 user. **The new code of the second round, broken in 67 places:** tests notice each. In the first round it was 38 of 39.
 
