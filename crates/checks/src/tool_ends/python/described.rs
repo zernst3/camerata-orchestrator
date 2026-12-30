@@ -300,6 +300,11 @@ impl Reader<'_, '_, '_> {
         let schema = schemas.iter().find_map(|key| parts.get(key));
         let is_tool = schema.map_or(sure, |schema| is_schema(program, schema));
         let name = parts.get("name").filter(|_| is_tool)?;
+        // `to_schema()` of a class that is a tool tells the model what the class says.
+        let class = makers::describes_itself(program, name, schema);
+        if let Some(tool) = class.and_then(|class| self.element(class)) {
+            return Some(tool);
+        }
         let name = self.name(code, name)?;
         let fields = schema.map_or_else(DescribedFields::none, |s| fields(program, s));
         let held =

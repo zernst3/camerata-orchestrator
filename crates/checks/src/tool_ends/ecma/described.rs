@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::class_tool::{describes_itself, of_class};
 use super::makers::{self, Code, Made, Schema};
 use super::objects::{code_of, constant, members, object, Members};
 use super::own::{self, OwnTool};
@@ -9,6 +10,7 @@ use super::parts;
 use super::roles::Roles;
 use super::schema::{fields, is_schema, method};
 use super::sets::Sets;
+use super::spec_tool::of_call;
 use crate::client_server::syntax::module::{is_class, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
@@ -119,6 +121,7 @@ pub(super) fn read<'s>(
                     reader.element(at);
                 }
                 "call_expression" => {
+                    reader.element(at);
                     if matches!(method(program, at), Some((_, "concat"))) {
                         reader.list(at);
                     }
@@ -241,10 +244,22 @@ impl<'s> Reader<'_, 's> {
                 }
                 found => found,
             },
-            kind if is_class(kind) => self.of_its_own(code, own::of_class(self.program, code)),
+            kind if is_class(kind) => self.of_its_own(code, of_class(self.program, code)),
             "call_expression" => match helper(self.program, code) {
                 Some((options, helper)) => self.helped(code, options, helper),
-                None => Element::Other,
+                None => {
+                    let Some((tool, specs)) = of_call(self.program, code) else {
+                        return Element::Other;
+                    };
+                    let element = self.of_its_own(code, Some(tool));
+                    if let Element::Tool(tool) = element {
+                        for spec in specs {
+                            self.known.insert(spec, tool);
+                            self.made.insert(spec);
+                        }
+                    }
+                    element
+                }
             },
             _ => Element::Other,
         }
@@ -357,6 +372,11 @@ impl<'s> Reader<'_, 's> {
         let Some(name) = parts.get("name").filter(|_| is_tool) else {
             return Element::Other;
         };
+        // `toDefinition()` of a class that is a tool tells the model what the class says.
+        let class = describes_itself(self.program, name, schema);
+        if let Some(Element::Tool(tool)) = class.map(|class| self.element(class)) {
+            return Element::Tool(tool);
+        }
         let Some(name) = self.name(code, name) else {
             return Element::NotShown;
         };

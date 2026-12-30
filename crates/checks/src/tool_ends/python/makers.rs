@@ -304,6 +304,18 @@ pub(super) fn beside(
     runs(program, run_by, class).filter(|(runs, _)| *runs != method)
 }
 
+/// The class whose own description is written once more where its name is `name`: `self.name` in
+/// `{"name": self.name, "parameters": self.parameters}`.
+pub(super) fn describes_itself(
+    program: &PythonProgram<'_>,
+    name: At,
+    schema: Option<At>,
+) -> Option<At> {
+    let is_own = |at: At| program.source(at).starts_with("self.");
+    let is_it = program.source(name) == "self.name" && schema.is_none_or(is_own);
+    program.class_of_method(program.function_of(name).filter(|_| is_it)?)
+}
+
 /// The method that runs the tool which a class is.
 fn runs(program: &PythonProgram<'_>, run_by: &RunAs<'_, '_, '_>, class: At) -> Option<(At, Takes)> {
     let method = |name: &str| match program.attribute(class, name) {

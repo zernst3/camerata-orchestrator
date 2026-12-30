@@ -843,7 +843,8 @@ fn unread_instead<'a>(tool: &'a Described, runs: &[&Run], field: &str) -> Option
 }
 
 /// The described field that no code reads, when it is the only one and the code reads exactly one
-/// field that no description has. One that lets the model think aloud is never read.
+/// field that no description has. One that lets the model think aloud is never read. Two that the
+/// model and the code can each do without, with no word in common, may well be two fields.
 fn swapped<'a>(same_name: &[&'a Described], runs: &[&'a Run]) -> Option<&'a str> {
     let described: BTreeSet<&str> = same_name
         .iter()
@@ -857,7 +858,14 @@ fn swapped<'a>(same_name: &[&'a Described], runs: &[&'a Run]) -> Option<&'a str>
     let only = unread.next().filter(|_| unread.next().is_none())?;
     let is_added = same_name.iter().any(|d| d.added.contains::<str>(only));
     let is_thought = words(only).iter().any(|w| THOUGHTS.contains(&w.as_str()));
-    (read.difference(&described).count() == 1 && !is_thought && !is_added).then_some(only)
+    let mut others = read.difference(&described);
+    let other = others.next().filter(|_| others.next().is_none())?;
+    let mut said = same_name.iter();
+    let must_be_given = said.any(|d| d.fields.needed.get(*only) == Some(&true));
+    let mut reads = runs.iter().filter_map(|run| run.reads.get(*other));
+    let is_needed = reads.any(|read| !matches!(read.need, Need::Copes | Need::Compared));
+    let is_akin = words(only).iter().any(|word| words(other).contains(word));
+    ((must_be_given || is_needed || is_akin) && !is_thought && !is_added).then_some(only)
 }
 
 /// Words of a field the model fills to think, or to tell people what it does.

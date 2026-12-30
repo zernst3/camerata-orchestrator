@@ -1,15 +1,14 @@
 //! Tools in a style of the code's own: an object with a name, a description, a schema and the code
 //! that runs it, and a class for each tool.
 
-use super::objects::{code_of, constant, members, object, Members};
+use super::objects::{code_of, constant, members, Members};
 use super::roles::parameter_name;
 use super::schema::fields_shown;
-use crate::client_server::syntax::module::is_function;
-use crate::client_server::syntax::{plain_key, At, Program, Value};
+use crate::client_server::syntax::{plain_key, At, Program};
 use crate::tool_ends::form::DescribedFields;
 
 /// The keys such a tool has its schema under.
-const SCHEMAS: &[&str] = &[
+pub(super) const SCHEMAS: &[&str] = &[
     "inputSchema",
     "input_schema",
     "input",
@@ -19,11 +18,6 @@ const SCHEMAS: &[&str] = &[
     "argsSchema",
     "params",
     "paramsSchema",
-];
-
-/// The methods that run the tool a class is.
-const METHODS: &[&str] = &[
-    "execute", "run", "_call", "call", "invoke", "handle", "handler", "forward",
 ];
 
 /// Names of the parameter that gets the arguments.
@@ -73,7 +67,7 @@ pub(super) fn of_object<'s>(program: &Program<'s>, code: At) -> Option<OwnTool<'
     })
 }
 
-fn schema(program: &Program<'_>, parts: &Members<'_>) -> Option<DescribedFields> {
+pub(super) fn schema(program: &Program<'_>, parts: &Members<'_>) -> Option<DescribedFields> {
     let mut found = SCHEMAS.iter().filter_map(|key| parts.get(key));
     found.find_map(|at| fields_shown(program, at))
 }
@@ -103,52 +97,6 @@ fn name_before(program: &Program<'_>, code: At) -> Option<At> {
         }
     }
     None
-}
-
-/// `class Search extends BaseTool { name = "search"; schema = ..; execute(args) { .. } }`.
-pub(super) fn of_class<'s>(program: &Program<'s>, class: At) -> Option<OwnTool<'s>> {
-    let module = program.module(class.file)?;
-    let own = module.keys_of_class(class.node);
-    let value = |key: &'static str| match program.member_of(Value::Instance(class), key) {
-        Value::Code(at) => Some(at),
-        _ => None,
-    };
-    let method = METHODS.iter().find_map(|key| {
-        let code = value(key).filter(|at| is_function(program.kind(*at)))?;
-        Some((*key, code))
-    })?;
-    let is_own = |key: &str| own.contains(&key);
-    if is_own("name") || SCHEMAS.iter().any(|key| is_own(key)) {
-        let name = value("name").filter(|at| constant(program, *at).is_some());
-        let mut schemas = SCHEMAS.iter().filter_map(|key| value(key));
-        let fields = schemas.find_map(|at| fields_shown(program, at));
-        if let (Some(name), Some(fields)) = (name, fields) {
-            return Some(OwnTool {
-                name,
-                fields,
-                code: method,
-            });
-        }
-    }
-    // `super({ name: "search", description: "..", schema })`.
-    let tree = &module.tree;
-    let mut calls = tree
-        .subtree(class.node)
-        .filter(|node| tree.is(*node, "call_expression"));
-    let call = calls.find(|call| {
-        let callee = tree.child(*call, "function");
-        callee.is_some_and(|callee| tree.is(callee, "super"))
-    })?;
-    let given = At {
-        node: *module.arguments(call).first()?,
-        ..class
-    };
-    let parts = members(program, object(program, given)?);
-    Some(OwnTool {
-        name: parts.get("name")?,
-        fields: schema(program, &parts)?,
-        code: method,
-    })
 }
 
 /// Which parameter of the code of a tool gets the arguments, when no call shows it: one of a
@@ -182,6 +130,13 @@ pub(super) fn gets_arguments(
     };
     // Code that takes nothing, or says that it does not look at it: `(_, context) => ..`.
     let is_left_out = names.first().is_none_or(|name| tree.text(*name) == "_");
+    // Packages call the method of this name with the arguments first.
+    let name = tree
+        .child(function.node, "name")
+        .map(|name| tree.text(name));
+    if name == Some("_call") {
+        return Some(0);
+    }
     let found = names.iter().position(|name| fits(*name));
     found.or(is_left_out.then_some(0))
 }

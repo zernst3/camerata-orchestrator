@@ -36,6 +36,7 @@ mod aside;
 mod asked;
 mod beside;
 mod changed;
+mod class_tool;
 mod described;
 mod dispatch;
 mod fits;
@@ -59,6 +60,7 @@ mod roles;
 mod schema;
 mod sets;
 mod shapes;
+mod spec_tool;
 mod types;
 mod uses;
 
