@@ -837,3 +837,43 @@ the rest is open.
 
 **For the owner:** whether the third point counts per app or per 100 queries is not mine to decide. In
 numbers: the large app has 2.8 for 100 queries, the eight others 6.4, the first 16 apps 1.6.
+
+## An eleventh look, at `df12a2c1d2ed8f45bf45af573e66477cabde5b53`, with two apps that nobody had run
+
+There is no marker yet, but little time is left. So I ran the two new apps with their planted faults now. The
+expected answers were written down before. **They show one cause that decides between "far from usable" and "usable" on a whole
+app. Please take it before anything else.**
+
+| Two new apps | Start | `df12a2c1d` | The same with cause 1 taken away by hand |
+|---|---|---|---|
+| Planted faults | 17 | 17 | 17 |
+| Reported for certain | 0 | 4 | **14** |
+| Can't tell | 17 | 13 | 3 |
+| Passed over | 0 | 0 | 0 |
+| Correct look-alikes reported | 0 of 8 | 0 of 8 | 0 of 8 |
+| Can't tell on the unchanged apps, in queries | 33 | 33 of 40 | **0** |
+
+### Must be fixed
+
+1. **A small function that reads a setting.** `function env(name) { const value = process.env[name]; if (!value) throw ...;
+   return value; }` and `createClient(env("SUPABASE_URL"), ...)`. The check takes the name of the *parameter* for the
+   address: "its client has the address `name`, which may be another project". That is untrue, and it
+   opens every query of the app as soon as another client (in the browser, with `VITE_SUPABASE_URL`) stands beside it. The
+   same with an arrow function, with `Deno.env.get(name)`, and with the url in a `const` first. With `get(process.env, "SUPABASE_URL")`
+   it works already. It has to be the text that the call gives. This is a very common way to write it.
+2. **The same cause gives a false report.** `createClient(env("PARTNER_SUPABASE_URL"))` beside
+   `createClient(env("SUPABASE_URL"))`: both have the address `name`, so they count as one project, and what the partner's client asks for
+   is reported for certain against the own files. Written without the helper it is "can't tell", which is right. So my sentence of the
+   tenth look, that I know of no false report, no longer holds.
+3. **SQL in the code beside a Prisma schema.** A wrong column in `update "A" set "x"` and a table without its
+   quotes (`from UserNote` for `"UserNote"`) are "can't tell" with "a model names it, and no migration was found that
+   makes it". The first name stands only in a model of another table, and there a migration does make it. The second one differs in its
+   spelling, which PostgreSQL doesn't forgive. Ask for the name in the model of *this* table, and compare it letter by letter.
+
+### Later
+
+- An upsert on columns without a unique rule stays "can't tell" though the files show every rule of the table. In the four older sets it is one of
+  the 13 open faults as well. Where nothing in the files is unread for the table, it is certain.
+
+**"One cause is one point"** does what it should: 23 points on the first 16 apps (1.4 per app), 24 on the eight newer ones (3.0 per app).
+All tables are named in the one point. Nothing was lost in the four older sets (93 of 106, 0 passed over, 0 of 63 look-alikes).
