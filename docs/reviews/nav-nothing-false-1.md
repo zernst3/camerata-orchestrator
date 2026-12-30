@@ -33,6 +33,7 @@ more. But two of the new sentences are not true, and that is what this piece is 
    select closes. What was typed stays. I read this in the code and did not try it.
 2. The message for a client name without an answer also comes when there was an answer that nobody could read. "The server did not answer" is then not
    quite right. Trying again is still the right advice.
+3. The three faults no unit test notices, see below. The one in the limits is worth a test, since a typed value is lost there.
 
 ## What I looked for and did not find
 
@@ -51,6 +52,8 @@ more. But two of the new sentences are not true, and that is what this piece is 
 - **All tests** of `camerata-ui` (2,545) and `camerata-ui-core` (1,613) pass.
 - **A probe of my own** for must-fix 2, in the author's test page.
 - **60 click-throughs** around the settings, the limits, the exports, the spend limit and the long texts pass.
-- Whether the tests notice a fault is still running. I add the result here.
+- **Ten faults** put into the code, one run of all unit tests: seven are noticed. These three are not:
+  what is typed in the limits while they are being saved, the message "Could not save the entry." and the settings that are read again after a
+  very slow change. I did not run the click-throughs with the faults.
 
 Not run: macOS, a release build and the reference pictures.
