@@ -54,7 +54,9 @@ sentence on the Queue are done. "The group was decided after it was set" stays o
   click-through repeats the case of must-fix 2 in the whole app.
 - **Not run again:** my random reviews. This commit changes one phrase in what the server answers and no
   server logic. The page's unit tests and the rest of the server's weren't run here.
-- **GitHub:** the checks at this head weren't all finished. At the commit before it all that ran were green.
+- **GitHub:** format, clippy and the small gates are green. "Changed crate tests (light set)" was cancelled
+  half a minute after the next commit was pushed, so "Camerata governs its own code" is red here. No test
+  failed, but GitHub has no full result for this head. The commit before it was green.
 
 ## For the owner
 
