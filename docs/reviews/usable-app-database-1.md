@@ -872,8 +872,8 @@ app. Please take it before anything else.**
 
 ### Later
 
-- An upsert on columns without a unique rule stays "can't tell" though the files show every rule of the table. In the four older sets it is one of
-  the 13 open faults as well. Where nothing in the files is unread for the table, it is certain.
+- An upsert on columns without a unique rule stays "can't tell" though the files show every rule of the table. In the four older sets this is four of
+  the 13 open faults. Where nothing in the files is unread for the table, it is certain.
 
 **"One cause is one point"** does what it should: 23 points on the first 16 apps (1.4 per app), 24 on the eight newer ones (3.0 per app).
 All tables are named in the one point. Nothing was lost in the four older sets (93 of 106, 0 passed over, 0 of 63 look-alikes).
