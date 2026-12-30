@@ -78,6 +78,12 @@ fn a_wrong_name_that_the_code_sets_as_well() {
     let both = format!("{set}{known}");
     assert_eq!(asked("SHOP_PROVDER", "SHOP_PROVIDER", "", &both), (1, 0, 0));
     assert_eq!(asked("SHOP_PROVDER", "SHOP_PROVIDER", "", set), (1, 0, 0));
+    // The word stands elsewhere, so it may be meant: both names have their line.
+    let more = format!("{both}provder = 1\n");
+    assert_eq!(asked("SHOP_PROVDER", "SHOP_PROVIDER", "", &more), (0, 0, 1));
+    // A name that is like no other needs no line.
+    let other = "import os\nos.environ['SHOP_COLOR'] = 'a'\nprint('SHOP_PROVIDER')\n";
+    assert_eq!(asked("SHOP_COLOR", "SHOP_PROVIDER", "", other), (0, 0, 0));
     // The code hands the value of the right one on.
     let handed = "import os\nos.environ['SHOP_PROVDER'] = os.environ['SHOP_PROVIDER']\n";
     assert_eq!(asked("SHOP_PROVDER", "SHOP_PROVIDER", "", handed).0, 0);

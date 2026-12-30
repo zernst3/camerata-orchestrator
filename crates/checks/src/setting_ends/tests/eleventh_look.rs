@@ -270,6 +270,12 @@ fn two_short_words_that_the_repo_has_are_no_slip() {
     // The letters alone stand in any text.
     assert_eq!(short_word("SHOP_VNEV", "vnev = 1 # a VNEV\n"), (1, 0));
     assert_eq!(short_word("SHOP_VNEV", "echo $SHOP_VNEV_\n"), (1, 0));
+    // One letter is no word that is meant.
+    assert_eq!(slip_of("SHOP_DB_NAME", "SHOP_B_NAME", "MAIN_B_NAME=a\n"), 1);
+    assert_eq!(
+        slip_of("SHOP_DB_NAME", "SHOP_CB_NAME", "MAIN_CB_NAME=a\n"),
+        0
+    );
     // A longer word that stands twice may be the same mistake twice.
     let long = |text: &str| {
         let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_SEARCH_KEY']\n";
@@ -282,4 +288,17 @@ fn two_short_words_that_the_repo_has_are_no_slip() {
         compared(&files).other_names.len()
     };
     assert_eq!(long("The seach runs at night, and search is fast.\n"), 1);
+}
+
+/// How many certain pairs there are for code that reads `name` and an example with `wrong`.
+fn slip_of(name: &str, wrong: &str, text: &str) -> usize {
+    let code = format!("import os\na = os.environ['SHOP_URL'], os.environ['{name}']\n");
+    let example = format!("SHOP_URL=a\n{wrong}=a\n");
+    let more = format!("MAIN_DB_URL=a\n{text}");
+    let files = [
+        ("app/a.py", code.as_str()),
+        (".env.example", example.as_str()),
+        ("install.sh", more.as_str()),
+    ];
+    compared(&files).other_names.len()
 }

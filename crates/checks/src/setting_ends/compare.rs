@@ -637,11 +637,15 @@ impl<'e> Look<'e> {
             partner => partner,
         };
         let Some((near, set, is_only)) = partner else {
-            if is_deployed || (by_code && !self.is_odd(name)) {
+            if is_deployed {
                 return Outcome::Agree;
             }
-            if let Some(set) = self.like_a_written_one(unit, name) {
-                let near = near(name.as_str(), set.name.as_str());
+            let near = |set: &Set| near(name.as_str(), set.name.as_str());
+            // What the code sets itself needs nobody else, unless it is a wrong letter.
+            let like = self.like_a_written_one(unit, name);
+            let like = like.filter(|set| !by_code || near(set) == Some(Near::Slip));
+            if let Some(set) = like {
+                let near = near(set);
                 let is_turned = is_other_order(name.as_str(), set.name.as_str());
                 let is_odd = self.is_odd(name);
                 if let Some(near) = near.filter(|n| is_odd && (*n == Near::Slip || is_turned)) {

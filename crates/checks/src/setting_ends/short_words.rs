@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use super::form::{Ends, Kind, Near, SettingName};
 use super::names::near;
 
-/// Letters of the shorter one of two words that may both be meant.
+/// Letters of the shorter one of two words that may both be meant. One letter alone is no word.
 const SHORT: usize = 4;
 
 /// Short words that many settings have, and that a letter turns into another one here or into a word
@@ -43,7 +43,9 @@ fn words(one: &str, other: &str) -> Option<[String; 2]> {
     let (Some((a, b)), None) = (differ.next(), differ.next()) else {
         return None;
     };
-    (a.len().min(b.len()) <= SHORT).then(|| [a, b].map(str::to_string))
+    (2..=SHORT)
+        .contains(&a.len().min(b.len()))
+        .then(|| [a, b].map(str::to_string))
 }
 
 /// A name that the code reads and one that a file sets, with the words that no file had yet.
