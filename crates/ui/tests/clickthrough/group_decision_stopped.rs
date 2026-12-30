@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use super::no_decision_lost::{on, open, save_the_inspection, Row};
 use super::queue_store::{screen_says, NOT_STORED};
 use super::support::{get_json, js_str, Seed, SeededProject, Stack};
-use super::{finish_export, node_path_of, open_subgroup, start_export, token};
+use super::{finish_export, node_path_of, open_subgroup, start_export, token, LIVE_DOCK_UNDO};
 
 /// A rule whose problems are never less than high.
 const NEVER_BELOW_HIGH: &str = "ARCH-FETCH-THEN-AUTHORIZE-1";
@@ -147,12 +147,9 @@ fn a_row_whose_group_decision_stopped_counting_is_covered_by_the_same_decision_a
     stack.assert_no_model_calls();
 }
 
-/// The same decision on the row itself, made while the server is away. The page says that it waits,
-/// it arrives once, and the row counts as decided afterwards.
-#[test]
-fn the_same_decision_on_the_row_waits_for_the_server_and_arrives() {
-    let stack = open(STOPPED);
-    let held = held_rows(&stack);
+/// Open the one row that holds the export. Answers it with the records on it.
+fn open_the_stopped_row(stack: &Stack) -> (Row, Vec<Value>) {
+    let held = held_rows(stack);
     let [held] = held.as_slice() else {
         panic!("one row holds the export: {held:?}")
     };
@@ -165,11 +162,20 @@ fn the_same_decision_on_the_row_waits_for_the_server_and_arrives() {
         place: format!("{path}:{line}"),
     };
     let before = on(&stack.store("decisions"), &row);
-    let (category, rule, group, rows) = node_path_of(&stack, NEVER_BELOW_HIGH, path, line);
-    open_subgroup(&stack, &category, &rule, &group, rows);
+    let (category, rule, group, rows) = node_path_of(stack, NEVER_BELOW_HIGH, path, line);
+    open_subgroup(stack, &category, &rule, &group, rows);
     stack.click(".site-row .col-loc", &row.place);
     stack.wait_text(".site-detail", "needs a decision again");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
+    (row, before)
+}
+
+/// The same decision on the row itself, made while the server is away. The page says that it waits,
+/// it arrives once, and the row counts as decided afterwards.
+#[test]
+fn the_same_decision_on_the_row_waits_for_the_server_and_arrives() {
+    let stack = open(STOPPED);
+    let (row, before) = open_the_stopped_row(&stack);
 
     stack.cut_writes(Some("/decisions"));
     stack.click(".site-detail-actions .pane-dispose", "Confirmed");
@@ -189,5 +195,33 @@ fn the_same_decision_on_the_row_waits_for_the_server_and_arrives() {
         "!T.has('.site-row .dec-carried-note', 'needs a decision again')",
     );
     assert!(held_rows(&stack).is_empty());
+    stack.assert_no_model_calls();
+}
+
+/// The server stored such a decision and its answer was lost. Undo takes back that one only: the
+/// group's record is on the row as it was, and the row still asks for a decision.
+#[test]
+fn an_undo_after_a_lost_answer_leaves_the_group_decision_that_stopped() {
+    let stack = open(STOPPED);
+    let (row, before) = open_the_stopped_row(&stack);
+
+    stack.lose_answer("/decisions");
+    stack.click(".site-detail-actions .pane-dispose", "Confirmed");
+    stack.wait_for("it waits", &screen_says(NOT_STORED));
+    let stored = on(&stack.store("decisions"), &row);
+    assert_eq!(stored.len(), before.len() + 1, "the server has it");
+    stack.click(LIVE_DOCK_UNDO, "Undo");
+    stack.wait_for(
+        "the row without it",
+        "!T.has('.site-row .dec-decided', 'Confirmed')",
+    );
+    stack.server_away(false);
+    stack.wait_for_store("the undo", "decisions", |held| {
+        on(held, &row).len() <= before.len()
+    });
+    stack.wait_for("nothing waits", &format!("!{}", screen_says(NOT_STORED)));
+    assert_eq!(on(&stack.store("decisions"), &row), before, "as it was");
+    stack.wait_text(".site-row .dec-carried-note", "needs a decision again");
+    assert_eq!(held_rows(&stack).len(), 1);
     stack.assert_no_model_calls();
 }

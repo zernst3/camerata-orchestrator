@@ -109,13 +109,23 @@ struct Looked {
     ended: Vec<WaitingAsk>,
 }
 
+/// A row before the last decision on it that waits.
+#[derive(Default)]
+struct Before {
+    shows: Disposition,
+    /// How severe the row was shown when `shows` was decided, when that waited too.
+    severity: Option<String>,
+    /// The record that stays on a row that showed no decision: one that does not count for it. None
+    /// when the row showed no decision because the reviewer took it back.
+    uncounted: Option<String>,
+}
+
 #[derive(Default)]
 pub struct DecisionQueue {
     bridge: RefCell<DecisionBridge>,
     wanted: RefCell<Shown>,
-    /// What each row of the table that waits showed before its last decision, for one Undo, and
-    /// how severe the row was shown when that was decided, when it waited too.
-    before: RefCell<HashMap<String, (Disposition, Option<String>)>>,
+    /// What each row of the table that waits had before its last decision, for one Undo.
+    before: RefCell<HashMap<String, Before>>,
     turn: Mutex<()>,
     /// A read has ended, so the queue holds what waits, also when the store did not answer.
     read_tried: Cell<bool>,
@@ -702,8 +712,14 @@ impl DecisionQueue {
             return false;
         }
         let mut wanted = self.wanted.borrow_mut();
-        let was = wanted.get(&req.key).cloned().unwrap_or_default();
-        let was = (was, bridge.shown_severity(&req.key));
+        let shows = wanted.get(&req.key).cloned().unwrap_or_default();
+        let was = Before {
+            severity: bridge.shown_severity(&req.key),
+            uncounted: (!shows.state.is_decided())
+                .then(|| bridge.left_under(&req.key))
+                .flatten(),
+            shows,
+        };
         self.before.borrow_mut().insert(req.key.clone(), was);
         if sent {
             bridge.decision_unanswered(req, &disposition);
@@ -719,9 +735,13 @@ impl DecisionQueue {
 
     /// Undo on the decision that waits on the row `key`: the row shows what it showed before.
     pub fn undo_waiting(&self, key: &str, now: &str) {
-        let (was, severity) = self.before.borrow_mut().remove(key).unwrap_or_default();
-        self.change(key, was, now);
-        self.bridge.borrow_mut().note_severity(key, severity);
+        let was = self.before.borrow_mut().remove(key).unwrap_or_default();
+        self.change(key, was.shows, now);
+        let mut bridge = self.bridge.borrow_mut();
+        bridge.note_severity(key, was.severity);
+        if let Some(id) = was.uncounted {
+            bridge.note_leaves(key, id);
+        }
     }
 
     /// Back to Unresolved for the row `key`, whose decision waits.

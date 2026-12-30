@@ -219,6 +219,11 @@ pub struct Stamp {
     /// row is critical or high by then and was not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_severity: Option<String>,
+    /// For the undo of a decision that waited: the record that was on the row before it, which the
+    /// row did not count. It stays, with those before it, when the store turns out to have the
+    /// decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaves: Option<String>,
 }
 
 impl Stamp {
@@ -230,6 +235,7 @@ impl Stamp {
             seen: None,
             seen_severity: None,
             replaces: None,
+            leaves: None,
         }
     }
 }
@@ -496,6 +502,7 @@ impl DecisionBridge {
                         seen,
                         replaces,
                         seen_severity: None,
+                        leaves: None,
                     },
                 )
             });
@@ -588,13 +595,43 @@ impl DecisionBridge {
             if self.given_up.contains_key(key) && !desired.contains_key(key) {
                 continue;
             }
+            let decision_ids = self.to_take_back(key, synced);
+            if decision_ids.is_empty() && !synced.ids.is_empty() {
+                continue;
+            }
             ops.push(BridgeOp::Revoke {
                 key: key.clone(),
-                decision_ids: synced.ids.clone(),
+                decision_ids: decision_ids.to_vec(),
             });
         }
         ops.sort_by(|a, b| op_key(a).cmp(op_key(b)));
         ops
+    }
+
+    /// The records on the row that an undo waiting there takes back: all of them, or the ones after
+    /// the record it leaves.
+    fn to_take_back<'a>(&self, key: &str, synced: &'a Synced) -> &'a [String] {
+        let leaves = self.stamps.get(key).and_then(|(_, s)| s.leaves.as_ref());
+        let left = leaves.and_then(|id| synced.ids.iter().position(|there| there == id));
+        &synced.ids[left.map_or(0, |at| at + 1)..]
+    }
+
+    /// The record that stays on a row shown without a decision. When an undo waits there it is the
+    /// one that undo leaves, so none after Move to Unresolved. Otherwise it is the record in force,
+    /// unless that counts as the row's decision.
+    pub(crate) fn left_under(&self, key: &str) -> Option<String> {
+        match self.stamps.get(key) {
+            Some((waits, stamp)) if !waits.state.is_decided() => stamp.leaves.clone(),
+            _ if self.synced.contains_key(key) => None,
+            _ => Some(self.last_live(key)).filter(|id| !id.is_empty()),
+        }
+    }
+
+    /// The undo that waits on the row takes back what was decided after the record `id` only.
+    pub(crate) fn note_leaves(&mut self, key: &str, id: String) {
+        if let Some((_, stamp)) = self.stamps.get_mut(key) {
+            stamp.leaves = Some(id);
+        }
     }
 
     /// The record in force on the row as far as this screen knows, blank for none.
@@ -677,6 +714,7 @@ impl DecisionBridge {
             seen: req.seen_decision.clone().or(last_live),
             replaces: req.replaces.clone(),
             seen_severity: req.seen_severity.clone(),
+            leaves: None,
         };
         self.stamps
             .insert(req.key.clone(), (disposition.clone(), stamp));
@@ -873,14 +911,15 @@ impl DecisionBridge {
             }
             BridgeOp::Revoke { key, decision_ids } => {
                 !desired.get(key).is_some_and(|d| d.state.is_decided())
-                    && self.synced.get(key).is_some_and(|s| &s.ids == decision_ids)
+                    && (self.synced.get(key))
+                        .is_some_and(|s| self.to_take_back(key, s) == decision_ids.as_slice())
             }
         }
     }
 
-    /// The store revoked the site's records (or had already).
-    pub fn ack_revoke(&mut self, key: &str) {
-        let revoked = self.synced.remove(key).map(|s| s.ids).unwrap_or_default();
+    /// The store revoked the records `revoked` of the site (or had already).
+    pub fn ack_revoke(&mut self, key: &str, revoked: &[String]) {
+        self.synced.remove(key);
         if let Some(records) = self.live.as_mut().and_then(|live| live.get_mut(key)) {
             records.retain(|id| !revoked.contains(id));
         }

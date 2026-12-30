@@ -377,3 +377,227 @@ fn one_pressed_again_after_a_refusal_says_how_severe_the_row_is_shown_now() {
     assert_eq!(sent_with(&store).as_deref(), Some("critical"));
     assert!(queue.is_empty());
 }
+
+/// The decision on a row whose group decision stopped counting was stored and its answer was lost.
+/// Undo takes back that decision only, also after the app was closed: the group's record is there as
+/// it was. Move to Unresolved takes back everything on the row.
+#[test]
+fn an_undo_after_a_lost_answer_leaves_the_decision_that_stopped_counting() {
+    for (closed, whole_row, left) in [
+        (false, false, Some(DecisionState::Confirmed)),
+        (true, false, Some(DecisionState::Confirmed)),
+        (false, true, None),
+    ] {
+        let (mut queue, store) = (DecisionQueue::default(), Store::default());
+        let of_group = store.record_at("a", DecisionState::Confirmed, "", ELSEWHERE);
+        *store.stopped.borrow_mut() = Some(of_group.clone());
+        read(&queue, &store);
+        let req = request("a", DecisionState::TechDebtNow, "", &of_group);
+        store.take(&req).expect("stored");
+        assert!(queue.keep(&req, true));
+        match whole_row {
+            true => queue.unresolve_waiting("a", NOW),
+            false => queue.undo_waiting("a", NOW),
+        }
+        if closed {
+            let on_screen = queue.wanted.borrow().clone();
+            queue = super::opened_again(&store, &queue.draft(&on_screen));
+        }
+        for _ in 0..2 {
+            read(&queue, &store);
+            let out = send(&queue, &store);
+            assert!(out.changed.is_empty(), "nobody else decided it: {out:?}");
+        }
+        let case = format!("closed: {closed}, whole row: {whole_row}");
+        assert_eq!(store.holds("a"), (left, 2), "{case}");
+        assert!(queue.is_empty() && store.posted().is_empty(), "{case}");
+        assert!(!read(&queue, &store).shown.contains_key("a"), "it is open");
+    }
+}
+
+/// The app closed and opened again: a new queue over the draft that was saved.
+fn close_and_open(queue: &DecisionQueue, store: &Store) -> DecisionQueue {
+    let on_screen = queue.wanted.borrow().clone();
+    super::opened_again(store, &queue.draft(&on_screen))
+}
+
+/// A decision was moved to Unresolved and that waits. The next decision and its Undo bring back what
+/// the row showed, and the decision that was taken back never comes back.
+#[test]
+fn an_undo_after_move_to_unresolved_brings_back_no_decision_that_was_taken_back() {
+    for answer_lost in [false, true] {
+        for hands_over in [false, true] {
+            let case = format!("answer lost: {answer_lost}, screen hands over: {hands_over}");
+            let (queue, store) = (DecisionQueue::default(), Store::default());
+            let first = store.record("a", DecisionState::FalsePositive, "fine");
+            read(&queue, &store);
+            // What the app does after every press.
+            let screen_after = || {
+                if hands_over {
+                    let on_screen = queue.wanted.borrow().clone();
+                    queue.want(&on_screen, NOW);
+                }
+            };
+            let req = request("a", DecisionState::TechDebtNow, "", &first);
+            if answer_lost {
+                store.take(&req).expect("stored");
+            }
+            assert!(queue.keep(&req, answer_lost));
+            screen_after();
+            queue.unresolve_waiting("a", NOW);
+            screen_after();
+            assert!(queue.keep(&request("a", DecisionState::Confirmed, "", &first), false));
+            screen_after();
+            queue.undo_waiting("a", NOW);
+            screen_after();
+            assert!(queue.shows("a").is_none(), "{case}: the row shows none");
+
+            let gave_way = super::rounds(&queue, &store);
+            assert!(gave_way.is_empty(), "{case}: nobody else touched it");
+            assert_eq!(store.holds("a").0, None, "{case}");
+            assert!(read(&queue, &store).shown.is_empty(), "{case}");
+        }
+    }
+}
+
+/// Move to Unresolved waits on a row that the reviewer decided twice. Both decisions go, and nobody
+/// is told that another window took them back. When another window did decide after them, that
+/// stands and is told.
+#[test]
+fn a_row_decided_twice_goes_back_to_unresolved_without_a_word_of_another_window() {
+    for elsewhere in [false, true] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        store.record("a", DecisionState::FalsePositive, "fine");
+        let last = store.record("a", DecisionState::Confirmed, "");
+        read(&queue, &store);
+        assert!(queue.keep_undo(&last, true).is_some());
+        read(&queue, &store);
+        if elsewhere {
+            store.record("a", DecisionState::TechDebtNow, "");
+        }
+        let changed = send(&queue, &store).changed;
+        match elsewhere {
+            true => assert_eq!(changed, ["a"], "it is told"),
+            false => assert!(changed.is_empty(), "nobody else touched it: {changed:?}"),
+        }
+        let left = elsewhere.then_some(DecisionState::TechDebtNow);
+        assert_eq!(store.holds("a").0, left);
+    }
+}
+
+/// An Undo that leaves the group's record waits, the row is decided again and that is undone too,
+/// also when the app was closed in between: the group's record is still left.
+#[test]
+fn a_second_undo_leaves_the_same_record_as_the_first() {
+    for closed in [false, true] {
+        let (mut queue, store) = (DecisionQueue::default(), Store::default());
+        let of_group = store.record_at("a", DecisionState::Confirmed, "", ELSEWHERE);
+        *store.stopped.borrow_mut() = Some(of_group.clone());
+        read(&queue, &store);
+        let req = request("a", DecisionState::TechDebtNow, "", &of_group);
+        store.take(&req).expect("stored");
+        assert!(queue.keep(&req, true));
+        queue.undo_waiting("a", NOW);
+        if closed {
+            queue = close_and_open(&queue, &store);
+        }
+        assert!(queue.keep(&request("a", DecisionState::Confirmed, "", "dec-2"), false));
+        queue.undo_waiting("a", NOW);
+        super::rounds(&queue, &store);
+        let left = (Some(DecisionState::Confirmed), 2);
+        assert_eq!(store.holds("a"), left, "closed: {closed}");
+        assert!(read(&queue, &store).shown.is_empty(), "it is open");
+    }
+}
+
+/// One row, undecided, decided or with a decision that stopped counting, and then presses, Undo,
+/// Move to Unresolved, closing the app, lost answers and reads in any order: at the end the store
+/// says what the screen showed last.
+#[test]
+fn whatever_is_pressed_the_row_ends_as_it_was_shown() {
+    // A fixed row of numbers, so that a failure comes again.
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut pick = |of: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 32) % of
+    };
+    let states = [
+        (DecisionState::Confirmed, TriageState::Confirmed),
+        (DecisionState::TechDebtNow, TriageState::TechDebt),
+        (DecisionState::FalsePositive, TriageState::FalsePositive),
+    ];
+    for run in 0..RANDOM_RUNS {
+        let store = Store::default();
+        let mut steps = vec![["undecided", "decided", "stopped"][pick(3) as usize].to_string()];
+        if steps[0] != "undecided" {
+            let id = store.record("a", DecisionState::FalsePositive, "");
+            *store.stopped.borrow_mut() = (steps[0] == "stopped").then_some(id);
+        }
+        // Move to Unresolved takes back the whole row.
+        let mut whole_row = false;
+        let mut queue = DecisionQueue::default();
+        read(&queue, &store);
+        let hands_over = pick(2) == 0;
+        for _ in 0..2 + pick(7) {
+            let waits = queue.waits_alone("a");
+            match pick(6) {
+                0 | 1 => {
+                    let state = &states[pick(3) as usize].0;
+                    let seen = latest_on_row(&store.records.borrow(), "a")
+                        .map(|d| d.id.clone())
+                        .unwrap_or_default();
+                    let mut req = request("a", state.clone(), "", &seen);
+                    req.decided_at = format!("2026-07-02T10:00:{:02}Z", steps.len());
+                    let lost = !waits && pick(2) == 0;
+                    if lost {
+                        store.take(&req).expect("stored");
+                    }
+                    steps.push(format!("{state:?}, answer lost: {lost}"));
+                    assert!(queue.keep(&req, lost), "{steps:?}");
+                }
+                // The screen has one Undo for each decision, until it is used or the app is closed.
+                2 if waits && queue.before.borrow().contains_key("a") => {
+                    steps.push("Undo".into());
+                    queue.undo_waiting("a", NOW);
+                }
+                3 if waits => {
+                    steps.push("Move to Unresolved".into());
+                    queue.unresolve_waiting("a", NOW);
+                    whole_row = true;
+                }
+                4 => {
+                    steps.push("closed and opened".into());
+                    queue = close_and_open(&queue, &store);
+                }
+                5 => {
+                    steps.push("one round, the answer is lost".into());
+                    store.lose_the_next_answer();
+                    super::round(&queue, &store);
+                    store.next.set(Fate::Answered);
+                }
+                _ => {}
+            }
+            if hands_over {
+                let on_screen = queue.wanted.borrow().clone();
+                queue.want(&on_screen, NOW);
+            }
+        }
+        let shows = queue.wanted.borrow().get("a").map(|d| d.state);
+        let gave_way = super::rounds(&queue, &store);
+        let counts = match store.stopped_on_a() {
+            Some(_) => None,
+            None => store.holds("a").0,
+        };
+        let ends = counts.map(|held| states.iter().find(|s| s.0 == held).expect("one of them").1);
+        let case = format!("run {run}, screen hands over: {hands_over}: {steps:?}");
+        assert_eq!(ends, shows, "{case}");
+        assert!(gave_way.is_empty(), "nobody else touched it: {case}");
+        if steps[0] == "stopped" && shows.is_none() && !whole_row {
+            assert!(store.stopped_on_a().is_some(), "the group's record: {case}");
+        }
+    }
+}
+
+const RANDOM_RUNS: usize = 20_000;
