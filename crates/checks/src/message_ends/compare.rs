@@ -297,7 +297,10 @@ fn parts(
     let unsent = of_types_nobody_sends(lists, found);
     for (at, end) in lists.ends.iter().enumerate() {
         let is_met = found.outcomes[at] == Outcome::Met && end.side == Side::Receives;
-        if !is_met || !end.proven || end.name.plain().is_none() {
+        // A worker may take every job of a queue.
+        let takes_all = end.road.takes_whole_channels && end.name == Pattern::any();
+        let is_named = end.name.plain().is_some() || takes_all;
+        if !is_met || !end.proven || !is_named {
             continue;
         }
         let others = index.other_ends(end);

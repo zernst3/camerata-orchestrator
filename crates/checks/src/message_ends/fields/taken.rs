@@ -387,6 +387,19 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                     self.typed(file, part, from, left);
                 }
             }
+            // `Job<Mail>` holds the mail in its `data`.
+            "generic_type" => {
+                let name = tree.child(node, "name").map_or("", |n| tree.text(n));
+                let given = tree.child(node, "type_arguments");
+                let first = given.and_then(|given| tree.children(given).next());
+                if let Some(first) = first.filter(|_| name == "Job") {
+                    let inner = From {
+                        path: from.path.with("data"),
+                        ..from.clone()
+                    };
+                    self.typed(file, first, &inner, left + 1);
+                }
+            }
             "type_identifier" => {
                 let name = tree.text(node);
                 let named = self.code.types_called(file, name);

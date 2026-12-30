@@ -164,6 +164,37 @@ impl Given {
     }
 }
 
+impl Taken {
+    /// Only what is taken out of the field `field` of the first value, as if that were the message.
+    pub(super) fn inside(self, field: &str) -> Taken {
+        let inner = |path: &Path| match path.fields.split_first() {
+            _ if path.value != 0 => None,
+            Some((first, rest)) if first == field => Some(Path {
+                fields: rest.to_vec(),
+                ..path.clone()
+            }),
+            None => Some(path.clone()),
+            Some(_) => None,
+        };
+        let reads = self.reads.into_iter().filter_map(|read| {
+            let path = inner(&read.path).filter(|_| !read.path.fields.is_empty())?;
+            let under = read.under.iter();
+            let under = under.filter_map(|(path, is)| Some((inner(path)?, *is)));
+            Some(Read {
+                path,
+                under: under.filter(|(path, _)| !path.fields.is_empty()).collect(),
+                ..read
+            })
+        });
+        Taken {
+            names: vec![String::new()],
+            reads: reads.collect(),
+            goes_on: self.goes_on.iter().filter_map(inner).collect(),
+            ..Taken::default()
+        }
+    }
+}
+
 impl Path {
     pub(super) fn of(value: usize) -> Self {
         Path {

@@ -123,6 +123,17 @@ pub(in crate::message_ends) fn kinds_of_value(code: &Code<'_, '_>, function: At)
     found
 }
 
+/// What a function takes of its first value when the field `key` of it is `name`.
+pub(in crate::message_ends) fn taken_as(
+    code: &Code<'_, '_>,
+    function: At,
+    (key, name): (&str, &str),
+) -> Option<Taken> {
+    let mut look = Look::new(code);
+    look.follow_value(function)
+        .then(|| look.taken_of(key, name))
+}
+
 /// The names it tells apart by a field of the message, or by one of an `inner` object.
 fn told_apart(look: &Look<'_, '_, '_>, inner: bool) -> Option<Kinds> {
     let code = look.code;

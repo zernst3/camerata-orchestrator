@@ -125,6 +125,8 @@ From 2026-12-29 on this check is measured on real open source apps and repaired 
 | 6, events of components and of the page | 10 | 38 | 34 | 4 | 0 | 0 of 19 | 0 | 22 on 10 apps |
 | 7, four more apps, first run | 4 | 13 | 6 | 2 | 5 | 0 of 4 | 0 | 5 on 4 apps |
 | 7, all apps after the repair | 14 | 51 | 41 | 6 | 4, see below | 0 of 23 | 0 | 27 on 14 apps |
+| Review 1, faults of the reviewer | 6 | 27 | 10 | 11 | 6 | 0 of 26, and 24 of 56 small made-up apps | 0 | 15 on 6 apps |
+| 8, own functions, and the repairs of review 1 | 14 | 51 | 43 | 7 | 1, see below | 0 of 23 | 0 | 27 on 14 apps |
 
 From round 1 on the check also reports 7 places in the unchanged apps. Each was checked by hand and is a real fault of the app: a message that only one end has left, a field that no sender gives, an object where a list is needed.
 
@@ -186,9 +188,36 @@ The unchanged apps now have 4 more reports, all listeners for an event that the 
 
 The 63 practice apps now give 13 reports, each checked by hand. 35 of them have something to do with messages, and these have 45 lines "can't tell", 1.3 for each app.
 
-**Time.** The largest practice app has 510,000 lines and takes 6.8 seconds, before all repairs 4.8. That is 1.3 seconds for each 100,000 lines instead of 0.9.
+**Functions of the app around a connection (round 8).** `this.sendSocketNotification("NAME", data)` and handlers that sign up for a name are a road of their own, "Messages through functions of the app". Only names are compared there. The one fault that is counted as "without a word" is a renamed field in a sender whose file is named in a line, but not the field.
+
+**What the first review found, and what became of it.**
+
+1. *Correct components were reported.* A component is now only certain not to send an event when all of it is read. A text with `/*`, a class with `@Emit`, a script in another file, an import that leads elsewhere, a second outermost tag, a listener that is a prop and another name for the sender are either read or "can't tell".
+2. *Correct code of the other readers was reported.* `onJoin.bind(null, socket)`, `startsWith`, a Celery base class that changes the values, a task that is defined twice, and code that adds to each message on its way are known now.
+3. *Pairs counted as "agree" though only their names were compared.* A line "Not read: the fields of messages ..." names them, one for messages that a receiver hands on whole and one for each road whose fields aren't read.
+4. *An app with many translation files took three times as long.* These files are no code and are left out. It takes 1.9 seconds now, at the start 1.5.
+5. *Faults were lost.* Read now:
+   1. A handler that a function of the app makes or wraps: `onJoin(io, socket)`, `safe(async (msg) => ...)`.
+   2. What a schema gives back, `Order.parse(raw)`, when the schema puts nothing else in it.
+   3. `msg = JSON.parse(msg)`, and a callback that is missing inside `try`. In one practice app that found three more real faults: the page sends no callback, and the server calls it.
+   4. Python messages that are objects of a class: a pydantic model, a dataclass, a `TypedDict`. A class that may send more, or under other names, stays open.
+   5. A signature in a Celery chain, with the one value it gets from the task before it, and a decorator that hands the values on.
+   6. A connection in a table, `clients[id].ws.send(...)`, and an object with its own `toJSON`.
+6. *Answers weren't compared.* `done({ ok: true, items })` and what a listener in Python returns are messages of their own, on the roads "Socket.IO, answers to the app" and "to the server". Whether an answer is due is asked where the event is compared. Here only its fields are:
+   1. A field that is read of the answer and that no answer gives is a difference.
+   2. When one of several answers leaves it out, that is "can't tell": it is often the answer to a failure.
+   3. Code under `if (answer.ok)` is only held against the answers that lead there. An answer that says `ok: true` never leads to the `else`, so what is read there is nothing to report.
+
+7. *BullMQ was compared by name only.* The `data` of a job is held against what the worker reads of it now, also when the worker takes every job of its queue. For Inngest, Supabase and the functions of the app one line still says that fields aren't read.
+
+**Still open.** A sender that renames a field of a type while the receiver hands the message on whole gets a line and no difference. An object of a class without `toJSON` and without a model isn't read. A web socket message that the page passes on as an event of its own is compared up to the page and from there by the event's name.
+
+**The practice apps after round 8.** 17 reports, each checked by hand in the code, all real. 36 of the 63 apps have something to do with messages, and these have 45 lines "can't tell", 1.25 for each. On the 14 apps with planted faults it is 1.9.
+
+**Time.** The largest practice app has 510,000 lines and takes 5.5 seconds, before all repairs 4.8. That is 1.1 seconds for each 100,000 lines instead of 0.9. The next largest take 5.0 (4.5 before) and 4.5 (4.8 before), and one that took 5.3 takes 2.4.
 
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.
 2. **Cloning.** To measure on whole repositories and not on published packages, this environment has to reach `codeload.github.com` for public repositories.
+3. **Long lines.** One line can name twenty files. Two ways: (a) as now, every place is named, and the longest line of the practice apps names 18 files, or (b) the first five files are named and the others counted, which is short but hides places. The text of the lines is not changed until the owner decides.

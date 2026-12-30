@@ -11,7 +11,7 @@ use crate::client_server::syntax::{At, Value};
 use crate::message_ends::code::{Code, Maker};
 use crate::message_ends::fields::given::given;
 use crate::message_ends::fields::taken::taken;
-use crate::message_ends::fields::{Body, Fields, Given, Path, Shape, Taken};
+use crate::message_ends::fields::{Body, Fields, Given, Shape};
 use crate::message_ends::form::{Lists, Road, Side};
 use crate::message_ends::pattern::Pattern;
 
@@ -136,7 +136,7 @@ fn listens(
     };
     let handler = code.argument(call, 1);
     let body = handler.and_then(|handler| taken(code, handler, 0));
-    let body = body.map_or(Body::NotShown, |all| Body::Taken(of_detail(all)));
+    let body = body.map_or(Body::NotShown, |all| Body::Taken(all.inside("detail")));
     let is_own = |name: &str| !is_of_the_browser(name) || own.contains(&Pattern::text(name));
     add(code, lists, (Side::Receives, call, name), &body, is_own);
 }
@@ -149,28 +149,6 @@ const OF_OTHERS: &[&str] = &[
     "SharedWorker",
     "Audio",
 ];
-
-/// The listener gets the event, and the message is its `detail`.
-fn of_detail(taken: Taken) -> Taken {
-    let inner = |path: &Path| match path.fields.split_first() {
-        Some((first, rest)) if first == "detail" => Some(Path {
-            fields: rest.to_vec(),
-            ..path.clone()
-        }),
-        None => Some(path.clone()),
-        Some(_) => None,
-    };
-    let reads = taken.reads.into_iter().filter_map(|read| {
-        let path = inner(&read.path).filter(|_| !read.path.fields.is_empty())?;
-        Some(crate::message_ends::fields::Read { path, ..read })
-    });
-    Taken {
-        names: vec![String::new()],
-        reads: reads.collect(),
-        goes_on: taken.goes_on.iter().filter_map(inner).collect(),
-        ..Taken::default()
-    }
-}
 
 fn add(
     code: &Code<'_, '_>,

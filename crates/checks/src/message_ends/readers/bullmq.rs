@@ -8,6 +8,10 @@ use crate::client_server::app::flow::Act;
 use crate::client_server::syntax::{At, Value};
 use crate::message_ends::branches::{takes, Taken, Takes};
 use crate::message_ends::code::{both, By, Channels, Code, Item, Maker, Run, Written};
+use crate::message_ends::fields::given::given;
+use crate::message_ends::fields::kinds::taken_as;
+use crate::message_ends::fields::taken::taken;
+use crate::message_ends::fields::{Body, Fields, Given, Shape};
 use crate::message_ends::form::{End, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Fit, Pattern};
 
@@ -83,9 +87,10 @@ fn read(code: &Code<'_, '_>, lists: &mut Lists) {
     }
     for (call, (method, queues)) in &adding {
         seen.insert(*call);
-        for name in added(code, *call, method).unwrap_or_default() {
+        for (name, body) in added(code, *call, method).unwrap_or_default() {
             for queue in queues.of(code, *call, name.by) {
                 let mut end = code.end(Side::Sends, JOBS, &queue, &name, *call);
+                end.body = body.clone();
                 let is_by_failure = name.by.is_some_and(|by| is_for_failed_jobs(code, by.call));
                 if is_by_failure || is_for_failed_jobs(code, *call) {
                     end.other_end = OtherEnd::Outside(ASIDE);
@@ -152,22 +157,36 @@ fn queue<'s>(code: &Code<'_, 's>, made: At, adding: &mut nest::Adding<'s>, lists
     }
 }
 
-/// The names of the jobs that a call on a queue adds, or `None` when it adds none.
-fn added(code: &Code<'_, '_>, call: At, method: &str) -> Option<Vec<Written>> {
+/// The names of the jobs that a call on a queue adds, each with its data, or `None` when it adds
+/// none.
+fn added(code: &Code<'_, '_>, call: At, method: &str) -> Option<Vec<(Written, Body)>> {
     let first = || code.argument(call, 0).map(|name| code.names(name));
+    let not_shown = || vec![(Written::open(), Body::NotShown)];
+    let plain = |names: Option<Vec<Written>>| {
+        let names = names.unwrap_or_else(self::not_shown).into_iter();
+        let data = |name: &Written| data_of(code, code.argument(call, 1), call, name.by);
+        names.map(|name| (name.clone(), data(&name))).collect()
+    };
     Some(match method {
-        "add" => first().unwrap_or_else(not_shown),
+        "add" => plain(first()),
         "addBulk" => match code.argument(call, 0) {
-            Some(jobs) => of_items(code, jobs, |object| code.names_of_member(object, "name")),
+            Some(jobs) => of_items(code, jobs, call, |object| {
+                code.names_of_member(object, "name")
+            }),
             None => not_shown(),
         },
         // Without a name of its own the job has that of the schedule.
         "upsertJobScheduler" => match code.argument(call, 2) {
-            Some(template) => of_items(code, template, |object| {
+            Some(template) => of_items(code, template, call, |object| {
                 code.names_of_member(object, "name").or_else(first)
             }),
             None if code.arguments(call).len() > 2 => not_shown(),
-            None => first().unwrap_or_else(not_shown),
+            None => {
+                let names = first().unwrap_or_else(self::not_shown).into_iter();
+                names
+                    .map(|name| (name, data_of(code, None, call, None)))
+                    .collect()
+            }
         },
         _ => return None,
     })
@@ -176,18 +195,42 @@ fn added(code: &Code<'_, '_>, call: At, method: &str) -> Option<Vec<Written>> {
 fn of_items(
     code: &Code<'_, '_>,
     at: At,
+    call: At,
     names: impl Fn(At) -> Option<Vec<Written>>,
-) -> Vec<Written> {
-    let items = code.sent(at).into_iter();
-    items
-        .flat_map(|item| match item {
-            Item::Object(object, by) => {
-                let names = names(object).unwrap_or_else(not_shown);
-                given_by(names, by)
-            }
-            Item::Code(..) | Item::NotShown => not_shown(),
-        })
-        .collect()
+) -> Vec<(Written, Body)> {
+    let mut found = Vec::new();
+    for item in code.sent(at) {
+        let Item::Object(object, by) = item else {
+            found.push((Written::open(), Body::NotShown));
+            continue;
+        };
+        for name in given_by(names(object).unwrap_or_else(not_shown), by) {
+            let body = data_in(code, object, call, name.by);
+            found.push((name, body));
+        }
+    }
+    found
+}
+
+/// The `data` of `{ name: "hello", data: { to } }`.
+fn data_in(code: &Code<'_, '_>, object: At, call: At, by: Option<By>) -> Body {
+    match code.program.member_of(Value::Code(object), "data") {
+        Value::Absent => data_of(code, None, call, by),
+        _ => match code.member_in(object, "data") {
+            Some(data) => data_of(code, Some(data), call, by),
+            None => Body::NotShown,
+        },
+    }
+}
+
+/// A job without data gets an empty object.
+fn data_of(code: &Code<'_, '_>, data: Option<At>, call: At, by: Option<By>) -> Body {
+    let empty = || Given {
+        values: vec![Shape::Fields(Fields::default())],
+        ..Given::default()
+    };
+    let data = data.map(|data| given(code, &[data], call, by.map(|by| by.call)));
+    Body::Given(data.unwrap_or_else(empty))
 }
 
 fn given_by(mut names: Vec<Written>, by: Option<By>) -> Vec<Written> {
@@ -296,7 +339,8 @@ fn flow_jobs(code: &Code<'_, '_>, at: At, call: At, left: usize, lists: &mut Lis
         let queues = given_by(queues.unwrap_or_else(not_shown), by);
         for name in given_by(names.unwrap_or_else(not_shown), by) {
             for queue in code.paired(object, &queues, object, name.by) {
-                let end = code.end(Side::Sends, JOBS, &queue, &name, object);
+                let mut end = code.end(Side::Sends, JOBS, &queue, &name, object);
+                end.body = data_in(code, object, call, name.by);
                 lists.ends.push(end);
             }
         }
@@ -349,6 +393,13 @@ pub(super) fn received(
             let mut end = code.end(Side::Receives, JOBS, &queue, name, *at);
             end.handler.clone_from(handler);
             end.not_shown = (name.pattern == Pattern::open()).then_some(TAKES);
+            let whole = || function.and_then(|function| taken(code, function, 0));
+            let data = match name.pattern.plain() {
+                Some(name) => function.and_then(|f| taken_as(code, f, ("name", name))),
+                None => whole(),
+            };
+            let data = data.map(|data| data.inside("data"));
+            end.body = data.map_or(Body::NotShown, Body::Taken);
             lists.ends.push(end);
         }
     }
@@ -371,9 +422,10 @@ fn not_proven(code: &Code<'_, '_>, call: At, is_used: bool, lists: &mut Lists) {
     if !may_be || (method == "add" && code.arguments(call).len() < 2) {
         return;
     }
-    for name in added(code, call, method).unwrap_or_default() {
+    for (name, body) in added(code, call, method).unwrap_or_default() {
         let mut end = code.end(Side::Sends, JOBS, &Pattern::open(), &name, call);
         end.proven = false;
+        end.body = body;
         lists.ends.push(end);
     }
 }

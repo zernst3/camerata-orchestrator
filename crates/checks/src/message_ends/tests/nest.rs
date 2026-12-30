@@ -41,7 +41,7 @@ fn a_queue_that_is_handed_in_and_its_processor_meet() {
     .is_right();
     let every = PROCESSOR.replace(
         "switch (job.name) {\n      case \"welcome\": return send(job.data.to);\n    }",
-        "const user = await load(job.data.id);\n    await send(user.email);",
+        "const user = await load(job.data.to);\n    await send(user.email);",
     );
     app(MODULE, SERVICE, &every).is_right();
 }

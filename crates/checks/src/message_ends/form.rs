@@ -120,9 +120,15 @@ impl Road {
 
     /// Whether the readers of this road read the fields of its messages.
     pub(super) fn shows_fields(&self) -> bool {
-        ["Socket.IO", "Web sockets", "Celery", "Events of the page"]
-            .iter()
-            .any(|of| self.name.contains(of))
+        [
+            "Socket.IO",
+            "Web sockets",
+            "Celery",
+            "Events of the page",
+            "BullMQ",
+        ]
+        .iter()
+        .any(|of| self.name.contains(of))
     }
 
     /// Whether the name of a message is a field of it.
