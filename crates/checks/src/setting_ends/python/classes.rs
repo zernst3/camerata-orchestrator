@@ -17,10 +17,10 @@ pub(super) fn read(reader: &mut Reader<'_, '_>) {
     let classes: Vec<At> = reader.program.all("class_definition").collect();
     let made = made_on_load(reader);
     for class in classes {
-        let (all, reads) = with_bases(reader, class);
-        if !reads {
+        let Some((all, is_new)) = with_bases(reader, class) else {
             continue;
-        }
+        };
+        let is_new = is_new || all.iter().any(|c| has_model_config(reader, *c));
         let of = |key| all.iter().find_map(|c| config(reader, *c, key));
         let prefix = of("env_prefix").and_then(|at| reader.program.text(at));
         let prefix = prefix.unwrap_or_default();
@@ -39,16 +39,23 @@ pub(super) fn read(reader: &mut Reader<'_, '_>) {
         };
         let mut seen = BTreeSet::new();
         for class in all {
-            fields(reader, class, (&prefix, takes_more, most), &mut seen);
+            fields(
+                reader,
+                class,
+                (&prefix, takes_more, most, is_new),
+                &mut seen,
+            );
         }
     }
 }
 
-/// The class and those of the repository it is made from, and whether one of them reads settings.
-fn with_bases(reader: &Reader<'_, '_>, class: At) -> (Vec<At>, bool) {
+/// The class and those of the repository it is made from when one of them reads settings, and
+/// whether it comes from `pydantic_settings`. There a name in `Field(env="..")` counts for nothing,
+/// as it did in `pydantic` before version 2.
+fn with_bases(reader: &Reader<'_, '_>, class: At) -> Option<(Vec<At>, bool)> {
     let program = reader.program;
     let mut all = vec![class];
-    let mut reads = false;
+    let (mut reads, mut is_new) = (false, false);
     let mut next = 0;
     while let Some(class) = all.get(next).copied().filter(|_| all.len() < MAX_BASES) {
         next += 1;
@@ -67,14 +74,27 @@ fn with_bases(reader: &Reader<'_, '_>, class: At) -> (Vec<At>, bool) {
                     }
                 }
                 Value::Outside(name) => {
-                    reads |= name.ends_with("BaseSettings");
+                    let is_it = name.ends_with("BaseSettings");
+                    reads |= is_it;
+                    is_new |= is_it && name.starts_with("pydantic_settings");
                 }
                 // `from .base import *` may hide where it comes from.
                 _ => reads |= tree.text(node).ends_with("BaseSettings"),
             }
         }
     }
-    (all, reads)
+    reads.then_some((all, is_new))
+}
+
+/// Whether the class has the settings of the new form.
+fn has_model_config(reader: &Reader<'_, '_>, class: At) -> bool {
+    let Some(tree) = reader.program.tree(class.file) else {
+        return false;
+    };
+    let mut left = body(reader, class)
+        .into_iter()
+        .filter_map(|n| tree.child(n, "left"));
+    left.any(|name| tree.text(name) == "model_config")
 }
 
 /// The statements of a class.
@@ -165,7 +185,7 @@ fn has_other_source(reader: &Reader<'_, '_>, class: At) -> bool {
 fn fields(
     reader: &mut Reader<'_, '_>,
     class: At,
-    (prefix, takes_more, most): (&str, bool, Need),
+    (prefix, takes_more, most, is_new): (&str, bool, Need, bool),
     seen: &mut BTreeSet<String>,
 ) {
     let program = reader.program;
@@ -196,7 +216,7 @@ fn fields(
                     node: value,
                     ..class
                 };
-                let own = own_names(reader, field);
+                let own = own_names(reader, field, is_new);
                 if !own.is_empty() {
                     for name in own.iter().filter(|_| takes_more) {
                         let longer = format!("{prefix}{name}").to_ascii_uppercase();
@@ -225,16 +245,15 @@ fn is_field(text: &str) -> bool {
 }
 
 /// The names that `Field(..)` gives in place of the field's own.
-fn own_names(reader: &Reader<'_, '_>, field: At) -> Vec<String> {
+fn own_names(reader: &Reader<'_, '_>, field: At, is_new: bool) -> Vec<String> {
     let Some(tree) = reader.program.tree(field.file) else {
         return Vec::new();
     };
     let given = reader.program.arguments(field);
     let named = |name| given.iter().find(|a| a.name == Some(name));
-    let Some(own) = ["validation_alias", "alias", "env"]
-        .into_iter()
-        .find_map(named)
-    else {
+    let old = (!is_new).then_some("env");
+    let mut keys = ["validation_alias", "alias"].into_iter().chain(old);
+    let Some(own) = keys.find_map(named) else {
         return Vec::new();
     };
     tree.subtree(own.value)

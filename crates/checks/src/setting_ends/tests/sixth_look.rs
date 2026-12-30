@@ -22,17 +22,17 @@ fn pair(one: &str, other: &str, reads_both: bool) -> Vec<String> {
 
 #[test]
 fn two_settings_that_differ_in_a_letter() {
-    for (one, other) in [
-        ("SMTP_BCC", "SMTP_CC"),
-        ("TIMEOUT_S", "TIMEOUT_MS"),
-        ("MAIL_KY", "MAIL_KEY"),
-    ] {
+    for (one, other) in [("SMTP_BCC", "SMTP_CC"), ("TIMEOUT_S", "TIMEOUT_MS")] {
         for reads_both in [true, false] {
             assert_eq!(pair(one, other, reads_both), [""; 0], "{one}");
         }
     }
     let both = "held the example file names another spelling, and nothing we read sets this one; the code reads both names, and they may be two settings";
-    for (one, other) in [("MAIL_MODE", "MAIL_MODEL"), ("MAIL_TOKN", "MAIL_TOKEN")] {
+    for (one, other) in [
+        ("MAIL_MODE", "MAIL_MODEL"),
+        ("MAIL_TOKN", "MAIL_TOKEN"),
+        ("MAIL_KY", "MAIL_KEY"),
+    ] {
         assert_eq!(pair(one, other, true), [both], "{one}");
         let said = pair(one, other, false);
         assert!(said[0].starts_with("certain "), "{one}: {said:#?}");

@@ -19,6 +19,21 @@ const KNOWN: [&str; 32] = [
     "RULE", "SITE", "SIZE", "TIME", "TYPE", "URL", "USER", "VENV",
 ];
 
+/// More short words that are meant when they stand in a name only once.
+const MEANT: [&str; 26] = [
+    "AI", "AP", "BCC", "CC", "CI", "DB", "DBS", "DNS", "DS", "EU", "GID", "IDP", "IDS", "IP",
+    "IPS", "IV", "OS", "PID", "PW", "PWD", "TS", "UI", "UID", "URI", "URN", "US",
+];
+
+/// Whether `odd` is no word, and `right` is one that settings use everywhere: `HST` and `HOST`.
+pub(super) fn is_known_and_missed(odd: &str, right: &str) -> bool {
+    odd.len() >= 2
+        && KNOWN.contains(&right)
+        && !KNOWN.contains(&odd)
+        && !MEANT.contains(&odd)
+        && !odd.bytes().any(|b| b.is_ascii_digit())
+}
+
 /// The two words that differ, when nothing else does and one is short.
 fn words(one: &str, other: &str) -> Option<[String; 2]> {
     if one.matches('_').count() != other.matches('_').count() {
@@ -75,7 +90,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
 }
 
 /// Whether a name in capitals has the word, `MAIN_VENV_FOLDER`, and is none of the two.
-fn has_another_name(text: &str, word: &str, names: [&SettingName; 2]) -> bool {
+pub(super) fn has_another_name(text: &str, word: &str, names: [&SettingName; 2]) -> bool {
     let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut all = text.match_indices(word);
     all.any(|(at, _)| {

@@ -246,7 +246,8 @@ fn a_class_of_settings_reads_its_fields() {
             Need::Must,
         ),
         (
-            "    key: str = Field('x', env='MAIL_KEY')",
+            // Only the class of `pydantic` before version 2 takes this name.
+            "    mail_key: str = Field('x', env='KEY')",
             "MAIL_KEY",
             Need::CanDoWithout,
         ),

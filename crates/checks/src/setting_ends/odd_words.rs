@@ -8,16 +8,20 @@ use std::collections::BTreeSet;
 use super::form::{Ends, Kind, Near, SettingName};
 use super::mentions::is_set_there;
 use super::names::{is_other_order, near};
+use super::short_words::{has_another_name, is_known_and_missed};
 use crate::client_server::Place;
 
 /// Lines between two names that the code asks for one after the other, the old one and the new one.
 const BESIDE: usize = 2;
 
-/// Letters of a word that may have a mistake. `CC` and `BCC`, `S` and `MS` are words.
+/// Letters of a word that may have a mistake. `CC` and `BCC`, `S` and `MS` are words. A shorter one
+/// counts when the right word is one that settings use everywhere.
 const MIN_WORD: usize = 4;
 
 pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
-    let set: BTreeSet<&SettingName> = ends.sets.iter().map(|s| &s.name).collect();
+    // What the code sets itself may have the mistake there too.
+    let set = ends.sets.iter().filter(|s| s.kind != Kind::Code);
+    let set: BTreeSet<&SettingName> = set.map(|s| &s.name).collect();
     let examples = ends.sets.iter();
     let examples = examples.filter(|s| matches!(s.kind, Kind::Example | Kind::EnvFile));
     let examples: BTreeSet<&SettingName> = examples.map(|s| &s.name).collect();
@@ -46,7 +50,12 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
             let words: Vec<&str> = right_name.split('_').collect();
             let mut odd = name.split('_').filter(|word| !words.contains(word));
             let is_same_length = name.split('_').count() == words.len();
-            let odd = (odd.next().filter(|word| word.len() >= MIN_WORD), odd.next());
+            let mut missed = words
+                .iter()
+                .filter(|w| !name.split('_').any(|own| own == **w));
+            let missed = missed.next().copied().unwrap_or_default();
+            let is_long = |word: &&str| word.len() >= MIN_WORD || is_known_and_missed(word, missed);
+            let odd = (odd.next().filter(is_long), odd.next());
             if let (true, (Some(odd), None)) = (is_same_length, odd) {
                 open.push((wrong, Some(odd.to_ascii_lowercase()), right));
             }
@@ -60,6 +69,10 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
         let small = text.to_ascii_lowercase();
         open.retain(|(name, odd, right)| {
             let is_elsewhere = match odd {
+                // `for ev in all` says nothing about `SHOP_EV`.
+                Some(odd) if odd.len() < MIN_WORD => {
+                    has_another_name(text, &odd.to_ascii_uppercase(), [*name, *right])
+                }
                 Some(odd) => {
                     let whole = name.as_str().to_ascii_lowercase();
                     let mut all = small.match_indices(odd.as_str());

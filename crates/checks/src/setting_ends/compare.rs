@@ -89,6 +89,8 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                         let is_half = near == Near::LeftOver;
                         may.by != MayRead::Page || !(near == Near::Slip || is_turned || is_half)
                     })
+                    // A package may read the right name, and nobody means the wrong one.
+                    .filter(|_| !(is_slip_behind(near, name, &set.name) && look.is_odd(name)))
                     .map(|may| may.by)
                     .or_else(|| look.reads_both(name, set, reads).then_some(MayRead::Code)),
             }),
@@ -135,7 +137,8 @@ fn is_section(read: &SettingName, set: &Set) -> bool {
 /// reads neither with a mistake in it; `MODAL_ID` beside `MODEL_ID` are the words of two.
 fn is_slip_behind(near: Near, read: &SettingName, set: &SettingName) -> bool {
     let first = |name: &SettingName| name.as_str().split('_').next().map(str::to_string);
-    near == Near::Slip && first(read) == first(set)
+    let is_glued = || read.as_str().replace('_', "") == set.as_str().replace('_', "");
+    near == Near::Slip && (first(read) == first(set) || is_glued())
 }
 
 /// Whether a tool sets the name everywhere the package reads it.
@@ -439,6 +442,11 @@ impl<'e> Look<'e> {
         all.filter(|s| matches!(s.kind, Kind::Example | Kind::EnvFile))
     }
 
+    /// Whether the code asks for a name with a word in it that nobody means.
+    fn is_odd(&self, name: &SettingName) -> bool {
+        self.files_whole && self.ends.odd.contains(name)
+    }
+
     /// Whether the code reads the name in the example as well, and can do without `name`. Then a word
     /// that stands only once may still be meant.
     fn reads_both(&self, name: &SettingName, set: &Set, reads: &[&Read]) -> bool {
@@ -621,17 +629,20 @@ impl<'e> Look<'e> {
             partner => partner,
         };
         let Some((near, set, is_only)) = partner else {
-            if by_code || is_deployed {
+            if is_deployed || (by_code && !self.is_odd(name)) {
                 return Outcome::Agree;
             }
             if let Some(set) = self.like_a_written_one(unit, name) {
                 let near = near(name.as_str(), set.name.as_str());
                 let is_turned = is_other_order(name.as_str(), set.name.as_str());
-                let is_odd = self.files_whole && self.ends.odd.contains(name);
+                let is_odd = self.is_odd(name);
                 if let Some(near) = near.filter(|n| is_odd && (*n == Near::Slip || is_turned)) {
                     return Outcome::Other(near, set);
                 }
                 return Outcome::Not(Why::BothWritten, Some(set));
+            }
+            if by_code {
+                return Outcome::Agree;
             }
             return self.without_partner(unit, name, reads);
         };
