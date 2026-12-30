@@ -6311,7 +6311,8 @@ import.
   **Agents propose, the operator curates:** after a run, the agent's proposed learnings appear here as
   **Proposed** (with a "N to review" badge); the operator uses **Approve**, **Archive** or **Delete** on them, or adds entries of the operator's own.
   A click on an entry opens it to be changed. The form closes when the change is saved, unless something
-  else was typed since: then it stays open and a message says so.
+  else was typed since: then it stays open and a message says so. A change that could not be saved is
+  there with "Not saved yet." when the entry is opened again, also when the form was closed meanwhile.
   Only **Approved** entries (the most recent, capped) feed the agents' grounding.
 
 See `docs/PROJECT_CONTEXT_LAYERS.md` for the design.

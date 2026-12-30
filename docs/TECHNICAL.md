@@ -14471,7 +14471,9 @@ its own comparison, so the form and a page that does not show it always give the
 field when the form was left meanwhile. `save_form` counts the write for its project, so an inspection
 and an export wait for it. `use_unsaved(project, names)` tells a page that does not show a form
 whether it holds something that is not saved; the line "This run" asks it for the forms of the
-settings (`settings_overlay::FORMS`).
+settings (`settings_overlay::FORMS`). The form of a learning opens from a list that can be older than
+what was just sent, so `ui-core/sent_learnings.rs` keeps the changes that the list does not show: on
+their way, stored until the list is read again and refused until they were seen.
 
 *Long texts.* Text that comes from data has no limit, so it is drawn by one component
 (`cockpit/long_text.rs`): `LongText` for a text, `LongList` for a list of texts, `FoldedItems` for

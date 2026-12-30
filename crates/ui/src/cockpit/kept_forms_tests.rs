@@ -532,6 +532,58 @@ async fn a_learning_opened_again_during_its_save_shows_what_was_sent() {
     }
 }
 
+/// Review 1 of "Navigation learnings": the form was closed, then the server refused, and what was
+/// written was gone.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_learning_refused_after_its_form_was_closed_opens_with_what_was_written() {
+    for is_saved_again in [false, true] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(500).set_delay(std::time::Duration::from_millis(300)),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount_app(a_learning);
+        page.click(LEARNING);
+        page.pump(20).await;
+        assert!(!page.html().contains(NOT_SAVED), "{}", page.html());
+        page.type_text(EDITED_LEARNING, "said better");
+        page.pump(20).await;
+        page.click(SAVE_LEARNING);
+        page.click(CANCEL_LEARNING);
+        page.until("the refusal", |h| h.contains("Could not save the entry."))
+            .await;
+        page.click(LEARNING);
+        page.pump(20).await;
+        assert!(holds(&page, "said better"), "{}", page.html());
+        assert!(page.html().contains(NOT_SAVED), "{}", page.html());
+        // Closed once it was seen, or saved after all: from then on the list counts.
+        let now = if is_saved_again {
+            page.click(SAVE_LEARNING);
+            page.until("the form goes", |h| !h.contains(SAVE_LEARNING))
+                .await;
+            page.pump(50).await;
+            "as it is read again"
+        } else {
+            page.click(CANCEL_LEARNING);
+            page.pump(20).await;
+            "as it was"
+        };
+        page.click(LEARNING);
+        page.pump(20).await;
+        assert!(holds(&page, now), "{}", page.html());
+        assert!(!page.html().contains(NOT_SAVED), "{}", page.html());
+    }
+}
+
 /// Review 1 of "Nothing false", later point 3: the refusal was said, and no test noticed it.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]

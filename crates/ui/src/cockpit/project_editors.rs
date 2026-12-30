@@ -1,5 +1,7 @@
 //! Per-project editors: product brief, operating principles, hierarchy schema, memory.
 
+use camerata_ui_core::sent_learnings::{Learning, SentLearnings};
+
 use super::kept_forms::{read_again, save_form, use_field, NotSavedLine};
 use super::*;
 
@@ -358,16 +360,6 @@ pub(super) fn HierarchySchemaEditor(project: ProjectView, refresh: Signal<u32>) 
     }
 }
 
-/// A change of a learning that was sent and that the list does not show yet.
-#[derive(Clone, PartialEq)]
-struct SentLearning {
-    entry: String,
-    text: String,
-    kind: String,
-    /// The server took it. The next list has it.
-    is_stored: bool,
-}
-
 /// Editor for the per-project PROJECT MEMORY (#112, Layer 3): review proposed entries (Approve /
 /// Delete), manage approved/archived ones, and add learnings. Approved entries feed grounding;
 /// everything travels with the project export.
@@ -387,15 +379,19 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
     })
     .text;
     // An entry that is opened again during its save shows what was sent: with the text of before in
-    // it, a second Save would put that back.
-    let mut sent = use_field(&project.id, "sent-learnings", Vec::<SentLearning>::new).text;
+    // it, a second Save would put that back. A refused one opens with what was written, too.
+    let mut sent = use_field(&project.id, "sent-learnings", SentLearnings::default).text;
     let listed = project.memory.clone();
     use_effect(use_reactive!(|listed| {
         let _ = listed;
-        if sent.peek().iter().any(|change| change.is_stored) {
-            sent.write().retain(|change| !change.is_stored);
-        }
+        sent.write().listed();
     }));
+    let mut close = move || {
+        if let Some(entry) = edit_id.peek().as_ref() {
+            sent.write().closed(entry);
+        }
+        edit_id.set(None);
+    };
     let pid = project.id.clone();
     let pid_modal = project.id.clone();
 
@@ -442,11 +438,11 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                                     "data-control": LEARNING,
                                     title: "Click to view / edit",
                                     onclick: move |_| {
-                                        let newer = sent.peek().iter().rfind(|c| c.entry == open_eid).cloned();
-                                        let (text, kind) = newer.map_or_else(
-                                            || (open_text.clone(), open_kind.clone()),
-                                            |change| (change.text, change.kind),
-                                        );
+                                        let newer = sent.peek().opens_with(&open_eid).cloned();
+                                        let Learning { text, kind } = newer.unwrap_or_else(|| Learning {
+                                            text: open_text.clone(),
+                                            kind: open_kind.clone(),
+                                        });
                                         edit_text.set(text);
                                         edit_kind.set(kind);
                                         edit_id.set(Some(open_eid.clone()));
@@ -536,14 +532,14 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
             if let Some(eid) = edit_id() {
                 div {
                     class: "rule-modal-overlay",
-                    onclick: move |_| edit_id.set(None),
+                    onclick: move |_| close(),
                     div {
                         class: "rule-modal mem-edit-modal",
                         onclick: move |e| e.stop_propagation(),
-                        crate::cockpit::esc::EscLayer { on_close: move |()| edit_id.set(None) }
+                        crate::cockpit::esc::EscLayer { on_close: move |()| close() }
                         div { class: "rule-modal-head",
                             span { class: "rule-modal-id", "Edit learning" }
-                            button { class: "rule-modal-close", onclick: move |_| edit_id.set(None), "\u{2715}" }
+                            button { class: "rule-modal-close", onclick: move |_| close(), "\u{2715}" }
                         }
                         select {
                             class: "mem-kind-select",
@@ -572,32 +568,20 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                                     let t = edit_text();
                                     let k = edit_kind();
                                     let (folder, to, of) = (app_folder(), id.clone(), eid.clone());
-                                    let change = SentLearning {
-                                        entry: eid.clone(),
-                                        text: t.clone(),
-                                        kind: k.clone(),
-                                        is_stored: false,
-                                    };
-                                    sent.write().push(change.clone());
+                                    let what = Learning { text: t.clone(), kind: k.clone() };
+                                    let number = sent.write().send(&eid, what.clone());
                                     save_form(
                                         &id,
                                         async move { save_memory_edit(&folder, &to, &of, &k, &t).await },
                                         move |ok| {
                                             let (mut edit_id, mut sent) = (edit_id, sent);
-                                            let at = sent.peek().iter().position(|c| *c == change);
-                                            if let Some(at) = at {
-                                                if *ok {
-                                                    sent.write()[at].is_stored = true;
-                                                } else {
-                                                    sent.write().remove(at);
-                                                }
-                                            }
+                                            sent.write().answered(number, *ok);
                                             if !ok {
                                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the entry.");
                                                 return;
                                             }
-                                            let holds_it = *edit_text.peek() == change.text
-                                                && *edit_kind.peek() == change.kind;
+                                            let holds_it = *edit_text.peek() == what.text
+                                                && *edit_kind.peek() == what.kind;
                                             if edit_id.peek().as_ref() != Some(&eid) {
                                                 // Another entry is open by now, or none.
                                             } else if holds_it {
@@ -615,8 +599,11 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                             button {
                                 class: "mem-btn",
                                 "data-control": CANCEL_LEARNING,
-                                onclick: move |_| edit_id.set(None),
+                                onclick: move |_| close(),
                                 "Cancel"
+                            }
+                            NotSavedLine {
+                                when: edit_id.read().as_ref().is_some_and(|id| sent.read().is_refused(id)),
                             }
                         }
                     }
