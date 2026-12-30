@@ -399,3 +399,44 @@ was so from the start.
 **Still open from the look before:** the time of stored data, a type that differs between two schemas (the third silent fault), and the four
 rename steps that are reported for certain. In the unchanged apps, 32 points come from the registry that is run in another file, 18 from the small
 shared helper that is taken for code that runs for every name, and 14 and 3 from the list that is worked through later. These three make 67 of the 103.
+
+## A short look at `ba741bc9398ae3f7d3ff0e5c801986ffd730d6ac` (a schema that refuses what the model is told)
+
+No verdict, no marker yet. The same three sets and the same unchanged apps.
+
+| | `9c78209af` | `ba741bc93` |
+|---|---|---|
+| **AI tools:** planted faults | 60 | 60 |
+| Reported for certain | 27 | **28** |
+| For a person to decide | 1 | 1 |
+| Can't tell | 29 | 29 |
+| Passed over without a word | 3 | **2** |
+| Correct look-alikes reported | 0 of 38 | 0 of 38 |
+| False reports on 15 unchanged apps | 0 | 0 |
+| Tools found to agree, can't tell on these apps | 142, 103 (6.9 per app) | the same |
+| **Stored data** | 155 agree, 0 of the rest | the same |
+| Time of stored data, worst app | 45 s | **3.2 s** |
+
+**Good:** the time of stored data is mended. A type or a value that the schema in the code refuses is found, in TypeScript and in Python, and in 78
+made-up forms of such a schema (preprocess, union, coerce, transform, default, omit, a value changed before the check, validators) almost all
+correct ones stay quiet. The report names the right line.
+
+### Must be mended
+
+1. **A check whose refusal the code survives counts as a refusal.** Correct made-up tools, "agree" before and now reported falsely for certain:
+   - `const r = S.safeParse(input); const a = r.success ? r.data : input;`
+   - `const r = S.safeParse(input); if (!r.success) console.warn("odd");` and then `input` is used;
+   - `try { S.parse(input) ... } catch { ...the old form of the arguments... }`, in Python `try: Args(**args) except ValidationError:` with a warning or another way;
+   - `z.number().catch(1)` and `z.enum([...]).catch("a")`, which never refuse.
+
+   With `safeParse` the check refuses only where the way without success ends (`throw`, `return`). In a `try` it does only where the `catch` ends or
+   gives an error back. If that isn't clear, "can't tell" is right.
+2. In Python, a validator under another name (`from pydantic import BeforeValidator as Before`) isn't seen, and the tool is reported falsely. Rare, but
+   the imports are read anyway.
+
+**Later:** `z.nativeEnum` and a Python `Enum` class with fewer values than the description are passed over; `S.required()` is "can't tell".
+
+**Still open from the look before, unchanged:** the field that the code insists on by hand (`if (!input.body) throw`, both remaining silent faults), what is
+changed after it was made, and the four rename steps. Most of the way to 80 of 100 is in the 29 "can't tell". On the unchanged apps, three causes make 67 of
+the 103 points: the registry that is run in another file (32), the small shared helper that is taken for code that runs for every name (18), and the list
+that is worked through later (17). **These three would help more than any further form of a schema.**
