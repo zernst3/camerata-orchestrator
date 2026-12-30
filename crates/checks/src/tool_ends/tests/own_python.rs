@@ -114,18 +114,27 @@ fn a_call_that_hands_in_something_else_leaves_the_tool_open() {
             "{given}"
         );
     }
-    for given in [
-        "reshaped(given)",
-        "await approved(given)",
-        "{\"place\": given.berth}",
-    ] {
-        let found = told("args", "args[\"place\"]", "save", &calls(given));
-        // `self.handler(one, two)` stands in the class and hands in what it gets.
-        let expected = if given.starts_with('{') {
-            (0, 1, 0)
-        } else {
-            (0, 0, 1)
-        };
-        assert_eq!(found, expected, "{given}");
+    let own = "{\"place\": given.berth}";
+    for given in ["reshaped(given)", "await approved(given)", own] {
+        assert_eq!(
+            told("args", "args[\"place\"]", "save", &calls(given)),
+            (0, 0, 1),
+            "{given}"
+        );
     }
+    // Beside a call that hands in what it got, one with an object of the code's own says nothing.
+    let both = |given: &str| {
+        let second = calls(given).replace("def run", "def rerun");
+        format!("{}{second}", calls("given"))
+    };
+    let other = both("{\"status\": 1}");
+    assert_eq!(told("args", "args[\"place\"]", "save", &other), (0, 1, 0));
+    assert_eq!(told("args", "args[\"berth\"]", "save", &other), (1, 0, 0));
+    // This one gives the very field the model does not know, so the code may read it for that call.
+    assert_eq!(
+        told("args", "args[\"place\"]", "save", &both(own)),
+        (0, 0, 1)
+    );
+    let remade = both("reshaped(given)");
+    assert_eq!(told("args", "args[\"place\"]", "save", &remade), (0, 0, 1));
 }
