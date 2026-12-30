@@ -33,6 +33,51 @@ Each in its own commit, with a test that failed before. In the first five a faul
    that made a correct function a fault. In a branch it could also make a check count that does not always run. **For the
    review:** a function with such a `case` and a real list was critical and is now held for a reviewer, as without the `case`.
 
+## After the first review
+
+[The review](https://github.com/zernst3/camerata-orchestrator/blob/claude/friendly-ramanujan-6orphw/docs/reviews/missing-tests-supabase-1.md)
+asked for two changes. Both are in, each with a test that failed before.
+
+1. **The row about `format(p)` names what is in the code.** It is "runs any SQL its caller sends" when the template is
+   nothing else, and "string concatenation" when that made the template. `%s` is named only when there is one,
+   but for the joined template with a `*` under "Still open". When the template comes from somewhere unknown (`select body into v ...; execute format(v)`), the row says "built with a
+   `format()` call", which is the present sentence without its second half.
+2. **Another variable counts only when it gets into a statement that is run, and without quotes.** `n := length(p)` before the
+   list, or a `v` that is never used again, leaves the row with the reviewer. The function of repair 5 stays critical.
+
+Its points for later are done too, but for the comments that nest (below):
+
+- **A check on one way of several.** In a branch of a `case`; behind a variable that holds the parameter; a write that is the
+  first statement of the handler; `sqlstate 'P0001'`; a `return` in another branch of the check.
+- **The whole statement from the caller.** `trim(p)`, `rtrim(p, ';')`, `lower(p)`, `replace(p, ...)`, `coalesce(p, ...)`,
+  `nullif(p, ...)` and a variable with a start value.
+- **The four changes that no test noticed** are noticed now.
+
+**What the comparison with PostgreSQL showed besides.** I did what the reviewer did, with a PostgreSQL 16 in this container
+and about 90,000 made-up functions. These forms had no row, and have one now:
+
+- The write in the other branch: `if p_name = 'x' then <check> else delete ...; end if;`.
+- `if p_name = 'x' or auth.uid() = p_id then perform 1; delete ...; end if;`. There was a row only when the write came first.
+- The check in a handler and the write outside of it: nobody gets to a handler when all goes well.
+- `if p_name = 'x' then delete ...; return; end if; <check>`: the function is over before the check.
+- What a variable holds after an `if`, a `case`, a loop or a handler. Only the last assignment in the text counted, so
+  `if c = 'x' then v := p; else v := 'select 1'; end if; execute v` was quiet. So was a statement that was built in one
+  variable and handed to another. Now each branch counts (`last_values`, a new small module).
+
+| Last runs, against `22bd8e754` | Functions | Open for real, row is new | Open for real, row is gone | Open for real, no row |
+| --- | --- | --- | --- | --- |
+| Checks of the caller | 12,000 | 679 | 3 | 418 |
+| SQL that is built from text | 10,000 | 400 | 0 | 1 |
+
+- *Open and without a row, the three that are gone too:* those that I read have a condition that is the wrong way round
+  (`if auth.uid() is null then delete`), or code that is never reached. No row says so, before or now. The three had one only
+  because something else beside it was not understood. The one about built text puts the parameter into a variable, gives
+  the parameter a fixed value and then compares it with the list a second time.
+- *The price:* a function that repeats the check in every branch of a `case` and writes after it is a question now. With `if`
+  it always was one. A row never became graver than a question there. In built text 321 closed functions are critical
+  now that had no row. Most have a handler around a statement that cannot fail (`v := 'a'`), which the reading does not
+  know. In others the parameter is set again after the list, or `if c = 'x'` lets only that one word through.
+
 ## What was not held, and is now
 
 **Who a row says can reach the table** (`table_rights`, `role_members`). A mistake there kept the row and its severity
@@ -82,25 +127,38 @@ and told the client the wrong thing. Whole functions could be emptied without a 
   | `execute format('select * from ' \|\| '%I', p)`: a joined template with a `*` | critical | none |
   | `declare v uuid = auth.uid();` (with `=` and not `:=`), then `where owner = v` | question | none |
   | `for ... loop exit; end loop; revoke ...` in a block: `exit` counts as the end of the block | fault | held |
-  | `v := quote_literal(p);` before a parameter gets its fixed value, both used | critical | held |
+  | `p := trim(p); if p not in ('a', 'b') then raise ...`, then `'order by ' \|\| p`: only `lower` and `upper` may come first | critical | held |
 
-## The failed run of the state before
+- **Comments that nest, in a database where they don't.** `/* files under /uploads/* */` opens a second comment, and a `*/` in a
+  text further down ends it: what stands between is not read. PostgreSQL refuses such a file, so the rows about Supabase
+  are safe. The readers for other databases use the same splitter, and it does not know which database a file is for.
 
-"Changed crate tests" of `329c6da6e` failed on one of 23,094 tests, `live_semgrep_leaves_nothing_out_without_a_word`. It is not
-from this branch: a check of Semgrep has 30 seconds for a file, and the runner was slow. Most of the time went into parsing
-the padding of a test file, 60,000 one-line comments. It is one comment of the same size now, in both tests that use it, and
-takes a twentieth of the time. Without our raised limit Semgrep still leaves the file out, so the test shows what it did.
+## The two failed runs of CI
+
+Each failed on one test of more than 23,000, and neither has to do with the rows about Supabase. Both tests are repaired.
+
+- **`329c6da6e`: `live_semgrep_leaves_nothing_out_without_a_word`.** A check of Semgrep has 30 seconds for a file, and the runner
+  was slow. Most of the time went into parsing the padding of a test file, 60,000 one-line comments. It is one comment of
+  the same size now, in both tests that use it, and takes a twentieth of the time. Without our raised limit Semgrep still
+  leaves the file out, so the test shows what it did.
+- **`22bd8e754`: `the_report_and_the_prompts_are_those_of_the_old_order`.** It resumed an inspection as soon as its report was
+  saved. The job ends a moment later, and until then the app rightly refuses a second start. The test waits for the end of
+  the job now, and so does a second test that did the same. With two more seconds in that gap the old test failed with the
+  message of CI, and both pass now. **The same test is on `feat/audit-report-export`**, so other branches can meet it.
 
 "Supply chain" is red on several other branches because of three new advisories about `zbus` and `zvariant`
 (RUSTSEC-2026-0724, -0740, -0741). This branch's runs skip that check. Whoever lands it will meet it.
 
 ## What was run
 
-Format, clippy with `-D warnings` over the workspace and over `ui` with its two extra features, both check scripts, the
-chat tests of `ui` and all 4,965 tests of `checks`: all pass. Of the 11,429 inner tests
-of `server`, with the pinned Semgrep installed this time, 31 failed here and pass on their own: 28 because this machine
-works as root, where a folder cannot be locked (they pass as an ordinary user), and three because its shell sets
-`GIT_CONFIG_COUNT` (they pass without it).
+On the final code: format, clippy with `-D warnings` over the workspace and over `ui` with its two extra features, both
+check scripts and all 4,969 tests of `checks`: all pass. Of the inner tests of `server` the 3,308 around rows, reports, the
+release checks and the order of the tools: one failed, because this machine works as root, and it passes as an ordinary
+user. **Each new line switched off:** 39 changes to the code of this round, and tests notice 38. The last one guards a
+loop over `delete ... returning`, where I found no function that shows a difference.
+
+Before the first review, on `22bd8e754`: all 11,429 inner tests of `server` with the pinned Semgrep, and the chat tests of `ui`.
+31 failed here for reasons of this machine and pass on their own.
 
 Not run here: the 118 integration tests of `server`, whose programs do not fit on this disk, the click-throughs, and
 anything with a model. CI runs the integration tests.
