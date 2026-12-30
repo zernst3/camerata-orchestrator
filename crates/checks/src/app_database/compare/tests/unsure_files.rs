@@ -86,6 +86,11 @@ fn a_script_that_moves_rows_may_ask_for_what_is_gone() {
     let found = with("scripts/migrate-summaries.ts");
     assert_eq!(differences(&found), Vec::<String>::new());
     assert_eq!(found.not_covered["shop"].len(), 1);
+    // The rest of the same query is compared.
+    let both = script.replace("summary", "summary, nope");
+    let files = [("scripts/migrate-summaries.ts", both.as_str())];
+    let found = compared_with(&[FIRST, DROPS], "", &files);
+    assert_eq!(differences(&found), ["column papers.nope (never made)"]);
     // Any other script, and a name that was never there.
     assert_eq!(
         differences(&with("scripts/report.ts")),

@@ -3,7 +3,8 @@
 //! Every place where the function gives something back counts. One that is not read makes the whole
 //! row one that is not shown.
 
-use crate::client_server::syntax::module::Binding;
+use super::changes;
+use crate::client_server::syntax::module::{is_function, Binding};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, Program, Value};
 
@@ -33,6 +34,12 @@ pub(super) fn by_call(program: &Program<'_>, call: At) -> Option<Vec<At>> {
         return given_back(program, each);
     }
     if method.is_some_and(|method| SAME_ROWS.contains(&method)) {
+        // `rows.filter((row) => { delete row.keep; ... })`
+        let each = module.arguments(call.node).into_iter().next();
+        let each = each.filter(|each| method == Some("filter") && is_function(tree.kind(*each)));
+        if each.is_some_and(|each| !changes::leaves_each(module, each)) {
+            return None;
+        }
         return Some(vec![here(tree.child(function, "object")?)]);
     }
     given_back(program, program.callee(call)?)

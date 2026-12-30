@@ -34,6 +34,11 @@ pub(super) fn tables(differences: &[Difference], known: &Known<'_>) -> Behind {
             places.entry(of).or_default().insert(&one.place);
         }
     }
+    // A name that no other one is near, asked at the same place: the whole row is of a newer table.
+    let far: BTreeSet<(&str, &Name, &Place)> = (places.iter())
+        .filter(|((_, of, name), _)| !has_a_near_one(of, name, known))
+        .flat_map(|((repo, of, _), places)| places.iter().map(|place| (*repo, *of, *place)))
+        .collect();
     let mut found = Behind::new();
     let mut signs = BTreeSet::new();
     for ((repo, of, name), places) in places {
@@ -41,7 +46,8 @@ pub(super) fn tables(differences: &[Difference], known: &Known<'_>) -> Behind {
             .in_sql
             .iter()
             .any(|one| one.of == *of && one.part.as_deref() == Some(name));
-        if !is_in_sql && places.len() == 1 && has_a_near_one(of, name, known) {
+        let is_with_others = places.iter().any(|place| far.contains(&(repo, of, *place)));
+        if !is_in_sql && places.len() == 1 && has_a_near_one(of, name, known) && !is_with_others {
             continue;
         }
         let table = (repo.to_string(), of.clone());

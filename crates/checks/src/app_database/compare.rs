@@ -137,11 +137,14 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
             done.rests_on_measure = false;
             let before = done.differences.len();
             done.query(query);
-            let own = &done.differences[before..];
-            if moves_rows(&query.place.path) && own.iter().any(|one| one.why.is_proven()) {
-                done.differences.truncate(before);
-                (done.elsewhere).insert((repo, reasons::IN_A_SCRIPT, &query.place));
-                continue;
+            if moves_rows(&query.place.path) {
+                let mut own = done.differences.split_off(before);
+                let all = own.len();
+                own.retain(|one| !one.why.is_proven());
+                if own.len() < all {
+                    (done.elsewhere).insert((repo, reasons::IN_A_SCRIPT, &query.place));
+                }
+                done.differences.append(&mut own);
             }
             compared += usize::from(done.whole);
             rest_on_measure += usize::from(done.whole && done.rests_on_measure);

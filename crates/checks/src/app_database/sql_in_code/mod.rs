@@ -207,6 +207,24 @@ fn may_make_a_client(text: &str) -> bool {
     })
 }
 
+/// The tables that the statements of a text ask, each with the columns that they name of it.
+pub(super) fn asked_in(text: &str) -> Vec<(String, BTreeSet<String>)> {
+    let how = How {
+        rows: &BTreeSet::new(),
+        is_part: false,
+        quotes_texts: false,
+    };
+    let asked = statement::read(text, &how).asked.into_iter();
+    asked
+        .map(|one| {
+            (
+                one.table.name,
+                one.reads.into_iter().chain(one.writes).collect(),
+            )
+        })
+        .collect()
+}
+
 /// A database that ends with the program, as the ones that checks fill themselves.
 const IN_MEMORY: &str = "new PGlite()";
 

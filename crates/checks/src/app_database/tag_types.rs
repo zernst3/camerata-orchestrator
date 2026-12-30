@@ -29,7 +29,7 @@ fn opens(until: &[u8]) -> Option<usize> {
             b'>' if at > 0 && until[at - 1] == b'=' => {}
             b'>' => depth += 1,
             b'<' => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     let before = *until.get(at.checked_sub(1)?)?;
                     let is_name = before.is_ascii_alphanumeric() || matches!(before, b'_' | b'$');

@@ -17,6 +17,7 @@ mod extensions;
 mod fills;
 mod in_code;
 pub(super) mod other_dialects;
+mod psql;
 mod risk;
 mod state;
 mod statement;
@@ -197,6 +198,9 @@ fn schema(
     let mut state = State::default();
     state.order_is_clear = sure == Sure::Yes;
     state.triggers.order_is_clear = state.order_is_clear;
+    let all = own.iter().chain(loose);
+    let names = all.filter_map(|f| f.0.rsplit('/').next());
+    state.files = names.map(str::to_string).collect();
     if let Some(first) = own.first().filter(|f| f.0.contains("supabase/")) {
         for name in extensions::ALWAYS_THERE {
             extension(&mut state, name, None, top(&first.0));
@@ -268,8 +272,12 @@ fn extension(state: &mut State, name: &str, schema: Option<&str>, place: Place) 
 }
 
 fn replay(state: &mut State, (path, text): &File, sure: Sure) {
+    let orders = psql::without_orders(text);
+    let text = orders.as_ref().map_or(text, |orders| &orders.text);
     let text = without_escape_sign(text);
     let (plain, unclear_at) = history::plain(path, &text);
+    let orders = orders.unwrap_or_default();
+    say_what_orders_run(state, path, &orders);
     let mut sure = sure;
     let statements = split_statements_strict(&plain).unwrap_or_else(|_| {
         let why = "the file could not be parted into its statements";
@@ -284,9 +292,11 @@ fn replay(state: &mut State, (path, text): &File, sure: Sure) {
             continue;
         }
         // Below a comment that may start the half that takes back, nothing is sure.
-        let unclear = unclear_at.get(statement.line.saturating_sub(1));
+        let line = statement.line.saturating_sub(1);
+        let unclear = unclear_at.get(line);
         let sure = match unclear.copied().flatten() {
             Some(_) => Sure::No,
+            None if orders.sometimes.contains(&line) => Sure::No,
             None => sure,
         };
         let place = Place {
@@ -302,6 +312,34 @@ fn replay(state: &mut State, (path, text): &File, sure: Sure) {
             in_block: false,
         };
         one.apply(state, &mut schema);
+    }
+}
+
+/// A file that is not here, and an answer that is run, may make something that nothing shows.
+fn say_what_orders_run(state: &mut State, path: &str, orders: &psql::Plain) {
+    let at = |line: &usize| Place {
+        line: line + 1,
+        end_line: line + 1,
+        ..top(path)
+    };
+    for (line, file) in &orders.files {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        if !state.files.contains(name) {
+            let why = "it reads another file, which is not there";
+            state.not_read(at(line), why, Hides::TablesAndFunctions);
+        }
+    }
+    // `create role`, `create database` and `grant` make nothing that a query asks for.
+    let makes = ["table", "view", "function", "procedure", "column", "schema"];
+    let built = orders.built.iter().filter(|(_, query)| {
+        let query = query.to_lowercase();
+        makes.iter().any(|kind| query.contains(kind))
+    });
+    for (line, query) in built {
+        let why = "it runs what a query answers";
+        for hides in risk::hides(&format!("execute {query}")) {
+            state.not_read(at(line), why, hides);
+        }
     }
 }
 

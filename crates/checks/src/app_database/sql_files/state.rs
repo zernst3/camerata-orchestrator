@@ -53,6 +53,8 @@ pub(super) struct State {
     pub(super) decrypts: Option<Place>,
     /// Whether the statement that is read now makes a table once more.
     pub(super) makes_again: bool,
+    /// The names of the files that are read, without their folders.
+    pub(super) files: BTreeSet<String>,
 }
 
 /// Finds the line on which a statement writes a name.

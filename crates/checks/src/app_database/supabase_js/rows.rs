@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use super::changes;
 use super::clients::Clients;
 use super::made;
 use super::rest;
@@ -33,7 +34,12 @@ pub(super) struct Names {
     deep: usize,
     /// How often its type may still be read.
     types: usize,
+    /// The values on the way to this one: `row = rest` with `const { id, ...rest } = row`.
+    way: Vec<At>,
 }
+
+/// How many values lead to one another.
+const MAX_WAY: usize = 200;
 
 /// How often the value behind a name is read before its type.
 const MAX_DEEP: usize = 4;
@@ -58,6 +64,7 @@ impl Names {
             made_by: self.made_by.clone(),
             deep: self.deep,
             types: self.types,
+            way: self.way.clone(),
             ..Names::default()
         }
     }
@@ -84,6 +91,12 @@ impl Names {
                 break;
             };
             steps = left;
+            // What leads back to itself has no names that are not on the way already.
+            if self.way.contains(&at) {
+                continue;
+            }
+            self.all &= self.way.len() < MAX_WAY;
+            self.way.push(at);
             // What the value shows is exact, and its type is what is left when it shows too little.
             let can_read = self.types > 0;
             let typed = can_read.then(|| typed::of_value(program, at)).flatten();
@@ -226,6 +239,10 @@ fn read(program: &Clients<'_, '_>, at: At, found: &mut Names, open: &mut Vec<At>
             }
             match made::field(program, here(node)) {
                 Some(made) => {
+                    let later = changes::of_field(module, node)?;
+                    open.extend(later.rows.into_iter().map(here));
+                    found.varies |= !later.names.is_empty();
+                    found.names.extend(later.names);
                     found.one_of(program, made, open);
                     Some(())
                 }
@@ -233,10 +250,11 @@ fn read(program: &Clients<'_, '_>, at: At, found: &mut Names, open: &mut Vec<At>
             }
         }
         "identifier" | "shorthand_property_identifier" => {
-            let (added, rows) = added_later(module, node)?;
-            open.extend(rows.into_iter().map(here));
-            found.varies |= !added.is_empty();
-            found.names.extend(added);
+            let values = changes::values(module, node);
+            let later = changes::of_name(module, node, values.as_ref())?;
+            open.extend(later.rows.into_iter().map(here));
+            found.varies |= !later.names.is_empty();
+            found.names.extend(later.names);
             if let Some((from, taken)) = rest::of(program, here(node)) {
                 let left = match from {
                     rest::From::Value(value) => {
@@ -276,9 +294,10 @@ fn read(program: &Clients<'_, '_>, at: At, found: &mut Names, open: &mut Vec<At>
                     return Some(());
                 }
             }
-            if let Some(given) = given_whole(module, node) {
-                found.varies |= given.len() > 1;
-                open.extend(given.into_iter().map(here));
+            if let Some(values) = values {
+                let given: Vec<At> = values.all.into_iter().map(here).collect();
+                (!given.is_empty()).then_some(())?;
+                found.one_of(program, given, open);
                 return Some(());
             }
             // Before its value: that one says nothing of what a list got later.
@@ -393,140 +412,4 @@ fn own_name(
     };
     names.insert(name.to_string());
     Some(())
-}
-
-/// Each value of a name that the code gives a new one after its declaration:
-/// `let row = {}; if (isNew) row = { id };`.
-fn given_whole(module: &Module<'_>, name: NodeId) -> Option<Vec<NodeId>> {
-    let tree = &module.tree;
-    let key = module.key_of(tree.text(name), name)?;
-    if !matches!(module.binding(key.1, name), Some(Binding::Other)) {
-        return None;
-    }
-    let mut found = Vec::new();
-    let mut is_declared = false;
-    for place in module.places_of(key) {
-        let up = tree.parent(*place);
-        match (tree.kind(up), tree.field(*place)) {
-            ("variable_declarator", "name") => {
-                is_declared = true;
-                found.extend(tree.child(up, "value"));
-            }
-            ("assignment_expression", "left") => found.push(tree.child(up, "right")?),
-            ("augmented_assignment_expression", "left") => return None,
-            _ => {}
-        }
-    }
-    // `row = { ...row, note }` has its own names, and those that the others give.
-    let is_itself = |node: &NodeId| tree.text(*node).contains(key.1) && !tree.is(*node, "object");
-    (is_declared && found.len() > 1 && !found.iter().any(is_itself)).then_some(found)
-}
-
-/// The names that the code gives the object behind a name after it was made: `row.note = note`.
-/// `None` when something else may have changed what is in it.
-///
-/// The second list has the rows that it puts into a list: `rows.push({ id })`.
-fn added_later(module: &Module<'_>, name: NodeId) -> Option<(Vec<String>, Vec<NodeId>)> {
-    let tree = &module.tree;
-    let (uses, all) = module.uses_of(tree.text(name), name, MAX_USES);
-    let (mut names, mut rows) = (Vec::new(), Vec::new());
-    for one in uses {
-        let parent = tree.parent(one);
-        match tree.kind(parent) {
-            "member_expression" if tree.field(one) == "object" => {
-                let key = tree.text(tree.child(parent, "property")?);
-                let around = tree.parent(parent);
-                let is_called = tree.is(around, "call_expression");
-                if matches!(key, "push" | "unshift") && is_called {
-                    rows.extend(module.arguments(around));
-                    continue;
-                }
-                let changes_a_list = matches!(key, "push" | "unshift" | "splice" | "fill");
-                if changes_a_list || tree.is(around, "unary_expression") {
-                    return None;
-                }
-                if tree.is(around, "assignment_expression") && tree.field(parent) == "left" {
-                    names.push(key.to_string());
-                }
-            }
-            // The query itself, or code that gets the object and is not read here.
-            "arguments" => {
-                let call = tree.parent(parent);
-                let function = tree.child(call, "function")?;
-                let method = tree.child(function, "property").map(|p| tree.text(p));
-                let only_reads = [
-                    "Object.keys",
-                    "Object.entries",
-                    "Object.values",
-                    "JSON.stringify",
-                ];
-                let written = tree.text(function);
-                if only_reads.contains(&written) || written.starts_with("console.") {
-                    continue;
-                }
-                let is_query = matches!(
-                    method,
-                    Some("insert" | "update" | "upsert" | "match" | "rpc")
-                );
-                if !is_query {
-                    return None;
-                }
-            }
-            // `row[key]` is only read, and `row[key] = null` changes a name that it has.
-            "subscript_expression"
-                if tree.field(one) == "object" && keeps_its_names(module, parent, one) => {}
-            "subscript_expression" | "augmented_assignment_expression" => return None,
-            _ => {}
-        }
-    }
-    all.then_some((names, rows))
-}
-
-/// Whether `row[key]` gives the row no name that it does not have: it is read, or the key is one of
-/// its own, `Object.keys(row).forEach((key) => { row[key] = null; })`.
-fn keeps_its_names(module: &Module<'_>, place: NodeId, row: NodeId) -> bool {
-    let tree = &module.tree;
-    let around = tree.parent(place);
-    let is_written = match tree.kind(around) {
-        "assignment_expression" => tree.field(place) == "left",
-        "augmented_assignment_expression" | "update_expression" | "unary_expression" => true,
-        _ => false,
-    };
-    if !is_written {
-        return true;
-    }
-    if !tree.is(around, "assignment_expression") {
-        return false;
-    }
-    let Some(index) = tree.child(place, "index").map(|index| module.bare(index)) else {
-        return false;
-    };
-    let (key, row) = (tree.text(index), tree.text(row));
-    let mut at = around;
-    while tree.parent(at) != at {
-        at = tree.parent(at);
-        let head = match tree.kind(at) {
-            "call_expression" => format!("Object.keys({row}).forEach(({key}"),
-            "for_in_statement" => {
-                let sides = ["left", "right"].map(|side| tree.child(at, side));
-                let [Some(left), Some(right)] = sides.map(|s| s.map(|s| tree.text(s))) else {
-                    continue;
-                };
-                let is_own = right == row || right == format!("Object.keys({row})");
-                if left == key && is_own {
-                    return true;
-                }
-                continue;
-            }
-            _ => continue,
-        };
-        let is_it = |text: &str| {
-            let next = text.strip_prefix(head.as_str());
-            next.is_some_and(|n| n.starts_with([')', ':', ',']))
-        };
-        if is_it(tree.text(at)) || is_it(&tree.text(at).replacen("forEach(", "forEach((", 1)) {
-            return true;
-        }
-    }
-    false
 }
