@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use super::{Library, Use};
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{plain_key, At, FileId, Value};
+use crate::message_ends::code::written::Runs;
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
-use crate::message_ends::fields::given::given;
+use crate::message_ends::fields::given::{changed, given};
 use crate::message_ends::fields::kinds::{kinds, Others, KEYS};
 use crate::message_ends::fields::taken::Wire;
 use crate::message_ends::fields::Body;
@@ -372,7 +373,9 @@ impl<'s> Walk<'_, '_, 's> {
                         continue;
                     }
                 };
-                let names = names_in(code, object, by);
+                let used = used_by(code, message, object, by);
+                code.mark_used(&used);
+                let names = set_later(code, names_in(code, object, by), &used);
                 if names.is_empty() {
                     self.no_name(call);
                 }
@@ -381,7 +384,11 @@ impl<'s> Walk<'_, '_, 's> {
                     let channel = key.map_or_else(Pattern::open, Pattern::text);
                     let mut end = code.end(Side::Sends, road, &channel, &name, call);
                     let by = name.by.map(|by| by.call);
-                    end.body = Body::Given(given(code, &[object], call, by));
+                    let mut body = given(code, &[object], call, by);
+                    if let Some(shape) = body.values.first_mut() {
+                        used.iter().for_each(|used| changed(code, *used, shape));
+                    }
+                    end.body = Body::Given(body);
                     end.proven &= proven;
                     self.add(end, is_elsewhere);
                 }
@@ -592,6 +599,47 @@ pub(in crate::message_ends) fn received_out_of_sight(gap: &Gap) -> Option<&'stat
 fn is_text_of(code: &Code<'_, '_>, call: At) -> bool {
     let of = code.called_from(call);
     of.is_some_and(|(package, path)| package.is_empty() && path == ["JSON", "stringify"])
+}
+
+/// The names by which an object is handed on until it is sent: `data` of `tell(ws, data)`, and
+/// `message` of `JSON.stringify(message)` in that function.
+fn used_by(code: &Code<'_, '_>, message: At, object: At, by: Option<By>) -> Vec<At> {
+    let mut found: Vec<At> = Vec::new();
+    let is_it = |at: &At| {
+        *at != object && matches!(code.program.value(*at), Value::Code(made) if made == object)
+    };
+    if let Some(by) = by {
+        found.extend(code.arguments(by.call).into_iter().filter(is_it));
+    }
+    if message != object {
+        found.push(message);
+    }
+    found
+}
+
+/// The names of a message after everything that is done to it on the way: `data.type = "paid"`.
+fn set_later(
+    code: &Code<'_, '_>,
+    names: Vec<(Option<&'static str>, Written)>,
+    used: &[At],
+) -> Vec<(Option<&'static str>, Written)> {
+    let mut names = names;
+    for change in used.iter().flat_map(|used| code.changes_of(*used)) {
+        let key = change.key.as_deref();
+        let key = key.and_then(|key| KEYS.iter().find(|known| **known == key));
+        let (Some(key), Some(value)) = (key, change.value) else {
+            continue;
+        };
+        if change.when == Runs::After {
+            continue;
+        }
+        if change.when == Runs::Always {
+            names.retain(|(of, _)| of.is_some_and(|of| of != *key));
+        }
+        let more = code.names(value).into_iter();
+        names.extend(more.map(|name| (Some(*key), name)));
+    }
+    names
 }
 
 /// The names an object may have, each with the field that holds it.

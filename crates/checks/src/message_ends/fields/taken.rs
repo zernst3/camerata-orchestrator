@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::onward::Asked;
 use super::{Need, Path, Read, Taken, What, When};
-use crate::client_server::syntax::module::{is_function, Module, Scoped};
+use crate::client_server::syntax::module::{is_function, Binding, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Value};
 use crate::message_ends::branches::LOGS;
@@ -147,6 +147,9 @@ pub(super) struct From {
     pub(super) is_filled: bool,
 }
 
+/// The part of the message that a name got, and the calls on the way to it.
+type Entered = (Path, Vec<At>);
+
 /// What decides whether a place is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Condition {
@@ -205,13 +208,16 @@ pub(super) struct Look<'c, 'p, 's> {
     pub(super) asked: HashMap<At, Asked>,
     /// Names that a table is asked for beside those of the messages: `*` of `emit("*", message)`.
     pub(super) fixed: Vec<(At, String)>,
+    /// Texts that stand beside the message in a second call of a function that got it already:
+    /// `emit("*", message)`. They are no names of messages either.
+    pub(super) beside: HashSet<String>,
     /// The calls that hand the message on, and which value of them it is.
     pub(super) handed: Vec<(At, usize)>,
     /// Whose functions count, when a caller gives one.
     pub(super) callers: Callers,
     wire: Option<Wire>,
     /// Every name that holds the message or a part of it.
-    names: HashSet<(FileId, Scoped<'s>)>,
+    names: HashMap<(FileId, Scoped<'s>), Vec<Entered>>,
     left: usize,
 }
 
@@ -226,9 +232,10 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             asked: HashMap::new(),
             fixed: Vec::new(),
             handed: Vec::new(),
+            beside: HashSet::new(),
             callers: Callers::default(),
             wire: None,
-            names: HashSet::new(),
+            names: HashMap::new(),
             left: MAX_STEPS,
         }
     }
@@ -329,7 +336,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
             );
             let key = is_name.then(|| module.key_of(tree.text(node), node));
             key.flatten()
-                .is_some_and(|key| self.names.contains(&(at.file, key)))
+                .is_some_and(|key| self.names.contains_key(&(at.file, key)))
         })
     }
 
@@ -548,14 +555,80 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         }
     }
 
+    fn enter(&mut self, file: FileId, name: Scoped<'s>, from: &From) {
+        let known = self.names.entry((file, name)).or_default();
+        known.push((from.path.clone(), from.by.clone()));
+    }
+
+    /// Whether a function that got the message can be read once more for a second call:
+    /// `emit(message.type, message); emit("*", message)`. Only when the other values say nothing
+    /// but what a table is asked for, because they are read as those of the first call.
+    fn may_run_again(
+        &self,
+        file: FileId,
+        name: Scoped<'s>,
+        known: &[Entered],
+        from: &From,
+    ) -> bool {
+        const MOST: usize = 4;
+        let Some((call, around)) = from.by.split_last() else {
+            return false;
+        };
+        let is_like_it = |(path, by): &Entered| {
+            let last = by.split_last();
+            *path == from.path && last.is_some_and(|(last, of)| last != call && of == around)
+        };
+        if known.len() >= MOST || around.contains(call) || !known.iter().all(is_like_it) {
+            return false;
+        }
+        let Some(module) = self.module(file) else {
+            return false;
+        };
+        let Some(Binding::Param(param)) = module.binding_at(name) else {
+            return false;
+        };
+        let text = |call: At, index: usize| {
+            let given = self.code.argument(call, index);
+            given.map(|given| self.code.program.text(given))
+        };
+        let first = known.first().and_then(|(_, by)| by.last());
+        let all = parameters(module, param.function).into_iter().enumerate();
+        let mut others = all.filter(|(index, _)| {
+            *index != param.index
+                && first.is_none_or(|first| text(*first, *index) != text(*call, *index))
+        });
+        others.all(|(_, other)| {
+            let tree = &module.tree;
+            let other = tree.child(other, "pattern").unwrap_or(other);
+            let key = module.key_of(tree.text(other), other);
+            tree.is(other, "identifier")
+                && key.is_some_and(|key| {
+                    let places = module.places_of(key).iter().copied();
+                    let mut places = places.filter(|place| !declares(module, *place));
+                    places.all(|place| is_a_key(module, place))
+                })
+        })
+    }
+
     /// Every use of a name that holds the message or a part of it.
     pub(super) fn name(&mut self, file: FileId, name: Scoped<'s>, from: &From) {
         let Some(module) = self.module(file) else {
             return self.goes_on(from);
         };
-        if !self.names.insert((file, name)) && from.calls > 0 {
+        let known = self.names.get(&(file, name));
+        if known.is_some_and(|known| from.calls > 0 && !self.may_run_again(file, name, known, from))
+        {
+            if let Some(call) = from.by.last() {
+                for given in self.code.arguments(*call) {
+                    if self.code.program.kind(given) == "string" {
+                        let text = plain_key(self.code.program.text(given));
+                        self.beside.insert(text.to_string());
+                    }
+                }
+            }
             return self.goes_on(from);
         }
+        self.enter(file, name, from);
         let places = module.places_of(name);
         // `order = JSON.parse(order)`: from here on it holds something else.
         let last = places
@@ -587,7 +660,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         let Some(module) = self.module(file) else {
             return self.goes_on(from);
         };
-        self.names.insert((file, name));
+        self.enter(file, name, from);
         let tree = &module.tree;
         let places = module.places_of(name).iter().copied();
         let places = places.filter(|p| *p > set && !tree.holds(set, *p));
@@ -1186,7 +1259,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
 
     /// Whether a function is one whose parameters hold the message.
     fn is_followed(&self, module: &Module<'s>, function: NodeId) -> bool {
-        self.names.iter().any(|(file, (scope, _))| {
+        self.names.keys().any(|(file, (scope, _))| {
             *scope == function
                 && self
                     .module(*file)
@@ -1260,4 +1333,16 @@ fn method_of(name: &str) -> Option<Option<What>> {
         _ => return None,
     };
     Some(what)
+}
+
+/// `type` of `handlers[type]`, `handlers.get(type)` and `handlers.has(type)`.
+fn is_a_key(module: &Module<'_>, place: NodeId) -> bool {
+    let tree = &module.tree;
+    let up = tree.parent(place);
+    if tree.is(up, "arguments") {
+        let called = tree.child(tree.parent(up), "function");
+        let method = called.and_then(|called| tree.child(called, "property"));
+        return method.is_some_and(|m| matches!(tree.text(m), "get" | "has"));
+    }
+    tree.child(up, "index") == Some(place)
 }

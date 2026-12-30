@@ -5,6 +5,7 @@ use crate::client_server::app::flow::{uses, Act, Reach, Start};
 use crate::client_server::app::kept::is_changed;
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::{plain_key, At, Value};
+use crate::message_ends::code::written::Runs;
 use crate::message_ends::code::Code;
 
 /// Objects in objects, names for names, functions that give a value back.
@@ -56,9 +57,40 @@ pub(in crate::message_ends) fn given(
             }
             break;
         }
-        found.values.push(look.shape(*value, MAX_DEPTH));
+        let mut shape = look.shape(*value, MAX_DEPTH);
+        changed(code, *value, &mut shape);
+        found.values.push(shape);
     }
     found
+}
+
+/// What is left of an object after the changes by the name at `used`: `delete data.nick`.
+pub(in crate::message_ends) fn changed(code: &Code<'_, '_>, used: At, shape: &mut Shape) {
+    let Shape::Fields(fields) = shape else {
+        return;
+    };
+    let changes = code.changes_of(used);
+    for (at, change) in changes.iter().enumerate() {
+        if change.value.is_some() || change.when == Runs::After {
+            continue;
+        }
+        let again = changes.iter().skip(at + 1);
+        let again = again.filter(|c| c.key == change.key && c.value.is_some());
+        let again: Vec<Runs> = again
+            .map(|c| c.when)
+            .filter(|w| *w != Runs::After)
+            .collect();
+        if again.contains(&Runs::Always) {
+            continue;
+        }
+        match &change.key {
+            Some(key) => {
+                fields.all.remove(key);
+            }
+            None => fields.all.clear(),
+        }
+        fields.open |= change.key.is_none() || change.when == Runs::Maybe || !again.is_empty();
+    }
 }
 
 struct Look<'c, 'p, 's> {

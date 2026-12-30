@@ -22,6 +22,9 @@ pub(in crate::message_ends) struct Behind {
     pub(in crate::message_ends) is_other: bool,
 }
 
+/// Tables in one table: `{ ...paid, ...left }`.
+const MAX_TABLES: usize = 24;
+
 /// A table of functions, and whether the code shows all of it.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::message_ends) struct Table {
@@ -171,10 +174,13 @@ impl<'p, 's> Code<'p, 's> {
         ) {
             up = tree.parent(up);
         }
-        let name = tree
-            .child(up, "name")
-            .filter(|name| tree.is(*name, "identifier"))?;
-        let here = table_places(home, name)?.into_iter();
+        let here = match tree.child(up, "name") {
+            Some(name) if tree.is(name, "identifier") => table_places(home, name)?,
+            // `export default { paid: f }`
+            None if tree.is(up, "export_statement") => vec![made.node],
+            _ => return None,
+        };
+        let here = here.into_iter();
         let mut found: Vec<(FileId, NodeId)> = here.map(|node| (made.file, node)).collect();
         for (file, module) in self.program.files().filter(|(file, _)| *file != made.file) {
             for (name, binding) in module.bindings() {
@@ -371,7 +377,9 @@ impl<'p, 's> Code<'p, 's> {
             complete: true,
             ..AllBehind::default()
         };
-        for (file, place) in places {
+        let mut places = places;
+        let mut tables = 0;
+        while let Some((file, place)) = places.pop() {
             let Some(module) = self.program.module(file) else {
                 continue;
             };
@@ -379,7 +387,17 @@ impl<'p, 's> Code<'p, 's> {
             inner.complete &= fills(module, place, &mut filled).is_some();
             for (key, value) in filled {
                 let there = |node| At { file, node };
-                self.add_pair(there(key), there(value), left, &mut inner);
+                if !module.tree.is(value, "spread_element") {
+                    self.add_pair(there(key), there(value), left, &mut inner);
+                    continue;
+                }
+                tables += 1;
+                let table = module.tree.children(value).next().map(there);
+                let more = table.and_then(|table| self.places_of_table(table));
+                match more.filter(|more| tables <= MAX_TABLES && !more.is_empty()) {
+                    Some(more) => places.extend(more),
+                    None => inner.complete = false,
+                }
             }
         }
         let all = inner.found.into_iter().map(|one| Behind {
@@ -573,6 +591,10 @@ fn fills(module: &Module<'_>, place: NodeId, found: &mut Vec<(NodeId, NodeId)>) 
     let tree = &module.tree;
     let up = tree.parent(place);
     let is = |field: &str| tree.child(up, field) == Some(place);
+    // `export default { paid: f }`
+    if tree.is(up, "export_statement") && !tree.is(place, "identifier") {
+        return made_with(module, place, found);
+    }
     match tree.kind(up) {
         "variable_declarator" if is("name") => match tree.child(up, "value") {
             Some(made) => made_with(module, made, found),
@@ -629,7 +651,11 @@ fn fills(module: &Module<'_>, place: NodeId, found: &mut Vec<(NodeId, NodeId)>) 
                 || called.starts_with("console."))
             .then_some(())
         }
-        "binary_expression"
+        // `{ ...handlers, left: f }` copies it.
+        "spread_element"
+        | "export_statement"
+        | "export_specifier"
+        | "binary_expression"
         | "unary_expression"
         | "if_statement"
         | "expression_statement"
@@ -654,6 +680,8 @@ fn made_with(module: &Module<'_>, made: NodeId, found: &mut Vec<(NodeId, NodeId)
                     }
                     "method_definition" => found.push((tree.child(entry, "name")?, entry)),
                     "shorthand_property_identifier" => found.push((entry, entry)),
+                    // `{ ...paid, ...left }`: the table behind it.
+                    "spread_element" => found.push((entry, entry)),
                     _ => return None,
                 }
             }

@@ -17,6 +17,7 @@ mod supabase;
 mod usable_alias;
 mod usable_answers;
 mod usable_by_name_only;
+mod usable_changed;
 mod usable_components;
 mod usable_components_open;
 mod usable_connections;

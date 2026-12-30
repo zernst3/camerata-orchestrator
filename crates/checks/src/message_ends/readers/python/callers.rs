@@ -207,8 +207,13 @@ impl<'t> Walk<'t> {
                 }
                 continue;
             }
-            match (arguments.get(place, name), default) {
-                (Some(argument), _) if !arguments.is_open => {
+            // `tell("paid", **parts)` with `parts` written out in place.
+            let given = arguments.get(place, name).or_else(|| {
+                let mut spread = arguments.spread.iter();
+                spread.find_map(|parts| self.value_in((at, *parts), name))
+            });
+            match (given, default) {
+                (Some(argument), _) if !arguments.has_list => {
                     found.all.push(((at, argument), (at, call)));
                 }
                 (None, Some(default)) if !arguments.is_open => {
@@ -401,6 +406,13 @@ impl<'t> Walk<'t> {
                 if !is_key && (!here.is_name(*node) || up.kind() == "function_definition") {
                     continue;
                 }
+                // `line.send("paid")` after `line = Line(ws)`.
+                let known = class
+                    .filter(|_| is_key && (is_one_of_many || COMMON.contains(&name)))
+                    .and_then(|_| self.method_of(at, whole));
+                if known.is_some_and(|known| known != (file, function)) {
+                    continue;
+                }
                 let is_it = match class {
                     None => self.names_in(at, whole) == Some((file, name)),
                     Some(class) => {
@@ -409,7 +421,8 @@ impl<'t> Walk<'t> {
                         let is_own = matches!(object, Some("self" | "cls"))
                             && at == file
                             && here.above(whole, &["class_definition"]) == Some(class);
-                        is_own || is_key && !is_one_of_many && !COMMON.contains(&name)
+                        let is_rare = !is_one_of_many && !COMMON.contains(&name);
+                        is_own || known.is_some() || is_key && is_rare
                     }
                 };
                 if !is_it {

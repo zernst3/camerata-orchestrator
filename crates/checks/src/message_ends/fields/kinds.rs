@@ -199,7 +199,9 @@ fn told_apart(look: &Look<'_, '_, '_>, inner: bool) -> Option<Kinds> {
                 at: test.at,
                 handler: look.start_of(test.leads_to),
                 taken: look.taken_of(&key, &text),
-                needs_a_sender: !test.is_fixed && !look.is_given_here(&key, &text),
+                needs_a_sender: !test.is_fixed
+                    && !look.beside.contains(&text)
+                    && !look.is_given_here(&key, &text),
             });
         }
     }

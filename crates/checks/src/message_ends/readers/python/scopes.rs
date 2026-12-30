@@ -74,6 +74,9 @@ impl<'t> Scopes<'t> {
                 }
                 names.extend(field("left"));
             }
+            // `data |= {"at": now()}` is the same dictionary, with more in it.
+            "augmented_assignment"
+                if field("right").is_some_and(|right| right.kind() == "dictionary") => {}
             "augmented_assignment" | "for_statement" => names.extend(field("left")),
             "named_expression" => names.extend(field("name")),
             "as_pattern" | "except_clause" => names.extend(field("alias")),

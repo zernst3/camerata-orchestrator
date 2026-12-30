@@ -3,6 +3,7 @@
 //! JSON. The roads and the rest of it are those of `readers::web_socket`.
 
 use super::callers::In;
+use super::changes::Runs;
 use super::kinds::Told;
 use super::look::{From, Look};
 use super::*;
@@ -751,6 +752,18 @@ impl<'t> Walk<'t> {
                 [inner] => self.messages((at, *inner), by, left, found),
                 _ => found.push(not_shown),
             },
+            "binary_operator"
+                if node
+                    .child_by_field_name("operator")
+                    .is_some_and(|o| file.text(o) == "|") =>
+            {
+                found.push(Message {
+                    object: Some((at, node)),
+                    whole: (at, node),
+                    by,
+                    on_the_way: Vec::new(),
+                })
+            }
             "conditional_expression" => match named_children(node).as_slice() {
                 [yes, _, no] => {
                     self.messages((at, *yes), by, left, found);
@@ -965,36 +978,12 @@ impl<'t> Walk<'t> {
     ) -> Vec<(Option<&'static str>, Pattern, Option<In<'t>>)> {
         let mut found = Vec::new();
         for key in KEYS {
-            found.extend(self.names_put_under(message, key));
-            if object.kind() == "identifier" {
-                continue;
+            let (later, is_set_again) = self.names_put_under(message, key);
+            if !is_set_again {
+                let own = self.names_written((at, object), key).into_iter();
+                found.extend(own.map(|(name, by)| (Some(*key), name, by)));
             }
-            if let Some(value) = self.value_in_model((at, object), key) {
-                let names = match value {
-                    Some((at, value)) => self.names_of(at, value),
-                    None => vec![(Pattern::open(), None)],
-                };
-                let names = names.into_iter();
-                found.extend(names.map(|(name, by)| (Some(*key), name, by)));
-                continue;
-            }
-            let file = &self.files[at];
-            let value = match object.kind() {
-                "dictionary" => named_children(object).into_iter().find_map(|pair| {
-                    let name = pair.child_by_field_name("key")?;
-                    (file.plain_text(name)?.as_str() == *key).then_some(())?;
-                    pair.child_by_field_name("value")
-                }),
-                _ => {
-                    let named = Arguments::of(file, object).named;
-                    let named = named.into_iter().find(|(name, _)| name == key);
-                    named.map(|(_, value)| value)
-                }
-            };
-            if let Some(value) = value.filter(|v| !matches!(v.kind(), "integer" | "dictionary")) {
-                let names = self.names_of(at, value).into_iter();
-                found.extend(names.map(|(name, by)| (Some(*key), name, by)));
-            }
+            found.extend(later);
         }
         if found.is_empty() {
             let is_open = match self.shape(message.whole, message.by, fields::MAX_DEPTH) {
@@ -1010,21 +999,35 @@ impl<'t> Walk<'t> {
         found
     }
 
+    /// The names that stand under `key` where the message is made.
+    #[allow(clippy::type_complexity)]
+    fn names_written(&mut self, (at, object): In<'t>, key: &str) -> Vec<(Pattern, Option<In<'t>>)> {
+        if object.kind() == "identifier" {
+            return Vec::new();
+        }
+        if let Some(value) = self.value_in_model((at, object), key) {
+            return match value {
+                Some((at, value)) => self.names_of(at, value),
+                None => vec![(Pattern::open(), None)],
+            };
+        }
+        let value = self.value_in((at, object), key);
+        match value.filter(|v| !matches!(v.kind(), "integer" | "dictionary")) {
+            Some(value) => self.names_of(at, value),
+            None => Vec::new(),
+        }
+    }
+
     /// The names that a message gets after it was made, `data["type"] = type`, or from the caller of
-    /// `def tell(ws, **data)`.
+    /// `def tell(ws, **data)`. And whether one of them always takes the place of the first name.
     #[allow(clippy::type_complexity)]
     fn names_put_under(
         &mut self,
         message: &Message<'t>,
         key: &'static str,
-    ) -> Vec<(Option<&'static str>, Pattern, Option<In<'t>>)> {
-        let mut places = vec![message.whole];
-        places.extend(message.on_the_way.iter().copied());
-        places.dedup();
-        let mut values = Vec::new();
-        for place in places {
-            values.extend(self.put_under(place, key));
-        }
+    ) -> (Vec<(Option<&'static str>, Pattern, Option<In<'t>>)>, bool) {
+        let mut values: Vec<In<'t>> = Vec::new();
+        let mut is_set_again = false;
         let is_all_names = message
             .object
             .is_some_and(|(_, object)| object.kind() == "identifier");
@@ -1038,6 +1041,21 @@ impl<'t> Walk<'t> {
             let given = named.into_iter();
             let given = given.filter(|(name, _)| *name == key && !is_taken(name));
             values.extend(given.map(|(_, value)| (at, value)));
+        }
+        let mut places = vec![message.whole];
+        places.extend(message.on_the_way.iter().copied());
+        places.dedup();
+        for place in places {
+            for (value, when) in self.put_under(place, key) {
+                match when {
+                    Runs::After => {}
+                    Runs::Maybe => values.push(value),
+                    Runs::Always => {
+                        is_set_again = true;
+                        values = vec![value];
+                    }
+                }
+            }
         }
         let mut found = Vec::new();
         for (at, value) in values {
@@ -1053,7 +1071,7 @@ impl<'t> Walk<'t> {
                 }
             }
         }
-        found
+        (found, is_set_again)
     }
 
     /// Whether what is sent is some text and no object.

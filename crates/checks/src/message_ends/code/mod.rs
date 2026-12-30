@@ -8,6 +8,7 @@ mod makers;
 mod names;
 mod stored;
 mod uses;
+pub(super) mod written;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};

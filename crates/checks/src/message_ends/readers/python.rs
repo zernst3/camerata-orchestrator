@@ -7,6 +7,7 @@
 mod by_type;
 mod callers;
 mod cases;
+mod changes;
 mod fields;
 mod kinds;
 mod look;
@@ -362,6 +363,10 @@ struct Arguments<'t> {
     named: Vec<(&'t str, Node<'t>)>,
     /// `*args`, `**options`
     is_open: bool,
+    /// `*args`: nobody knows the places of the others.
+    has_list: bool,
+    /// `options` of `**options`
+    spread: Vec<Node<'t>>,
 }
 
 impl<'t> Arguments<'t> {
@@ -370,6 +375,8 @@ impl<'t> Arguments<'t> {
             plain: Vec::new(),
             named: Vec::new(),
             is_open: false,
+            has_list: false,
+            spread: Vec::new(),
         };
         let list = call.child_by_field_name("arguments");
         for part in list.into_iter().flat_map(named_children) {
@@ -379,7 +386,11 @@ impl<'t> Arguments<'t> {
                     let value = part.child_by_field_name("value");
                     found.named.extend(name.zip(value));
                 }
-                "list_splat" | "dictionary_splat" => found.is_open = true,
+                "list_splat" | "dictionary_splat" => {
+                    found.is_open = true;
+                    found.has_list |= part.kind() == "list_splat";
+                    found.spread.extend(named_children(part));
+                }
                 "comment" => {}
                 _ => found.plain.push(part),
             }

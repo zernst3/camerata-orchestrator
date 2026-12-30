@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use super::taken::{parameters, Condition, From, Look, Way};
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At};
+use crate::client_server::syntax::{plain_key, At, Value};
 
 /// Places that something is handed on to, one after the other.
 const MAX_ONWARD: usize = 6;
@@ -111,11 +111,21 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
     /// The name that a table is asked for when it is none of the message: `handlers.get("*")`,
     /// or `emit("*", message)` with `emit = (type, data) => ...handlers[type]...`.
     fn fixed_name(&self, asked: At, from: &From) -> Option<String> {
+        let mut asked = asked;
+        for call in from.by.iter().rev() {
+            let Value::Param(file, param) = self.code.program.value(asked) else {
+                break;
+            };
+            let function = At {
+                file,
+                node: param.function,
+            };
+            if param.path.is_empty() && self.code.is_called_by(function, *call) {
+                asked = self.code.argument(*call, param.index)?;
+            }
+        }
         let names = self.code.names(asked);
-        let mut here = names
-            .iter()
-            .filter(|name| name.by.is_none_or(|by| from.by.contains(&by.call)));
-        let (only, None) = (here.next()?, here.next()) else {
+        let [only] = names.as_slice() else {
             return None;
         };
         only.pattern.plain().map(ToString::to_string)

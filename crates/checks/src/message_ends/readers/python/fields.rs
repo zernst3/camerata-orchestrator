@@ -28,6 +28,21 @@ impl<'t> Walk<'t> {
             "none" => Shape::Nothing,
             "list" | "tuple" | "set" | "list_comprehension" => Shape::One(What::List),
             "dictionary" => Shape::Fields(self.dictionary(at, node, by, left)),
+            // `{...} | {...}`: what stands on the right counts.
+            "binary_operator" if field("operator").is_some_and(|o| file.text(o) == "|") => {
+                let side = |name: &str| field(name).map(|side| self.shape((at, side), by, left));
+                match (side("left"), side("right")) {
+                    (Some(Shape::Fields(mut fields)), Some(other)) => {
+                        fields.spread(other);
+                        Shape::Fields(fields)
+                    }
+                    (_, Some(Shape::Fields(fields))) => Shape::Fields(Fields {
+                        open: true,
+                        ..fields
+                    }),
+                    _ => Shape::Unknown,
+                }
+            }
             "parenthesized_expression" => match named_children(node).as_slice() {
                 [inner] => self.shape((at, *inner), by, left),
                 _ => Shape::Unknown,
@@ -170,10 +185,14 @@ impl<'t> Walk<'t> {
             .collect();
         let given = Arguments::of(&self.files[call.0], call.1);
         let mut fields = Fields {
-            open: given.is_open,
+            open: given.has_list,
             ..Fields::default()
         };
         let by = Some(by).filter(|by| *by != call);
+        for parts in given.spread.iter().filter(|_| !given.has_list) {
+            fields.spread(self.shape((call.0, *parts), by, left));
+        }
+        fields.all.retain(|name, _| !own.contains(name.as_str()));
         for (name, value) in given.named {
             if !own.contains(name) {
                 let shape = self.shape((call.0, value), by, left);
@@ -203,214 +222,6 @@ impl<'t> Walk<'t> {
         };
         let is_it = all.iter().any(is_it);
         is_it.then_some((function, all))
-    }
-
-    /// What is put under `key` after the message was made: `type` of `data["type"] = type`.
-    pub(super) fn put_under(&self, (at, name): In<'t>, key: &str) -> Vec<In<'t>> {
-        let file = &self.files[at];
-        if name.kind() != "identifier" {
-            return Vec::new();
-        }
-        let of = file.text(name);
-        let scope = file.scopes.around(name, of);
-        let places = file.names.get(of).into_iter().flatten();
-        let found = places.filter_map(|place| {
-            let up = file.up(*place).filter(|up| up.kind() == "subscript")?;
-            let set = file.up(up).filter(|set| set.kind() == "assignment")?;
-            let is_it = up.child_by_field_name("value") == Some(*place)
-                && set.child_by_field_name("left") == Some(up)
-                && file.scopes.around(*place, of) == scope
-                && file.plain_text(up.child_by_field_name("subscript")?)? == key;
-            is_it.then_some((at, set.child_by_field_name("right")?))
-        });
-        found.collect()
-    }
-
-    /// `data["total"] = 5`, `data.update(...)` after the dictionary was made.
-    pub(super) fn changed(
-        &self,
-        at: usize,
-        name: Node<'t>,
-        made: Node<'t>,
-        mut fields: Fields,
-    ) -> Fields {
-        let file = &self.files[at];
-        let of = file.text(name);
-        let scope = file.scopes.around(name, of);
-        for place in file.names.get(of).into_iter().flatten() {
-            if !file.is_name(*place) || file.scopes.around(*place, of) != scope {
-                continue;
-            }
-            let Some(up) = file.up(*place) else {
-                continue;
-            };
-            let outer = file.up(up);
-            let is_outer = |kind: &str, field: &str| {
-                outer.is_some_and(|o| o.kind() == kind && o.child_by_field_name(field) == Some(up))
-            };
-            match up.kind() {
-                "subscript" if self.is_changed_inside(at, up) => {
-                    let mut way = Vec::new();
-                    let mut part = up;
-                    while let Some(key) = part
-                        .child_by_field_name("subscript")
-                        .filter(|_| part.kind() == "subscript")
-                    {
-                        way.push(file.plain_text(key));
-                        match file.up(part) {
-                            Some(up) => part = up,
-                            None => break,
-                        }
-                    }
-                    opened(&mut fields, &way);
-                }
-                "subscript" if up.child_by_field_name("value") == Some(*place) => {
-                    if !is_outer("assignment", "left") && !is_outer("augmented_assignment", "left")
-                    {
-                        continue;
-                    }
-                    let key = up.child_by_field_name("subscript");
-                    match key.and_then(|key| file.plain_text(key)) {
-                        Some(key) => {
-                            let shape = self.set_beside(at, made, up).unwrap_or(Shape::Unknown);
-                            fields.all.insert(key, shape);
-                        }
-                        None => fields.open = true,
-                    }
-                }
-                "attribute" => {
-                    let key = up.child_by_field_name("attribute");
-                    let key = key.map_or("", |k| file.text(k));
-                    let is_set =
-                        is_outer("assignment", "left") || is_outer("augmented_assignment", "left");
-                    if self.is_a_model(at, made) {
-                        // A class says itself which fields there are.
-                        if is_set {
-                            fields.all.insert(key.to_string(), Shape::Unknown);
-                        }
-                    } else if let Some(more) = outer
-                        .filter(|call| key == "update" && call.kind() == "call")
-                        .and_then(|call| self.put_in_by(at, call))
-                    {
-                        let more = more.into_iter().map(|key| (key, Shape::Unknown));
-                        fields.all.extend(more);
-                    } else if !matches!(key, "get" | "items" | "keys" | "values" | "copy") {
-                        fields.open = true;
-                    }
-                }
-                "assignment" | "pair" | "subscript" | "comparison_operator" => {}
-                "argument_list" => {
-                    let called = outer.and_then(|call| call.child_by_field_name("function"));
-                    let called = called.map_or("", |f| file.text(f));
-                    let last = called.rsplit('.').next().unwrap_or(called);
-                    let is_quiet = matches!(
-                        last,
-                        "emit"
-                            | "send"
-                            | "send_json"
-                            | "send_text"
-                            | "send_str"
-                            | "put"
-                            | "put_nowait"
-                            | "write_message"
-                            | "call"
-                            | "dumps"
-                            | "to_json"
-                            | "json_encode"
-                            | "jsonable_encoder"
-                            | "print"
-                            | "len"
-                            | "info"
-                            | "debug"
-                    );
-                    // `safely(socket.send_json, message)`
-                    let before = place.prev_named_sibling().map_or("", |b| file.text(b));
-                    let is_sent = before.contains(".send");
-                    fields.open |= !is_quiet && !is_sent;
-                }
-                _ => {}
-            }
-        }
-        fields
-    }
-
-    /// Whether a part of `data["order"]` is set or put in: `data["order"]["nick"] = name`,
-    /// `data["order"].update(more)`, `order = data["order"]` and then `order["nick"] = name`.
-    fn is_changed_inside(&self, at: usize, part: Node<'t>) -> bool {
-        let file = &self.files[at];
-        let mut part = part;
-        let mut is_inside = false;
-        while let Some(up) = file.up(part) {
-            let is = |field: &str| up.child_by_field_name(field) == Some(part);
-            match up.kind() {
-                "subscript" if is("value") => is_inside = true,
-                "assignment" | "augmented_assignment" if is("left") => return is_inside,
-                "attribute" if is("object") => {
-                    let method = up.child_by_field_name("attribute");
-                    let method = method.map_or("", |m| file.text(m));
-                    return matches!(method, "update" | "setdefault" | "pop" | "clear");
-                }
-                "assignment" if is("right") => {
-                    let name = up.child_by_field_name("left");
-                    let name = name.filter(|name| name.kind() == "identifier");
-                    return name.is_some_and(|name| {
-                        let same = file.names.get(file.text(name)).into_iter().flatten();
-                        let around = |n: Node<'t>| file.scopes.around(n, file.text(n));
-                        let mut same = same.filter(|other| around(**other) == around(name));
-                        same.any(|other| {
-                            let up = file.up(*other);
-                            up.is_some_and(|up| match up.kind() {
-                                "subscript" => file.up(up).is_some_and(|outer| {
-                                    outer.kind() == "assignment"
-                                        && outer.child_by_field_name("left") == Some(up)
-                                }),
-                                "attribute" => {
-                                    let method = up.child_by_field_name("attribute");
-                                    let method = method.map_or("", |m| file.text(m));
-                                    matches!(method, "update" | "setdefault" | "pop" | "clear")
-                                }
-                                _ => false,
-                            })
-                        })
-                    });
-                }
-                _ => return false,
-            }
-            part = up;
-        }
-        false
-    }
-
-    /// The fields of `data.update({"at": now()})` and `data.update(at=now())`. `None` when the
-    /// code doesn't show them.
-    fn put_in_by(&self, at: usize, call: Node<'t>) -> Option<Vec<String>> {
-        let file = &self.files[at];
-        let given = Arguments::of(file, call);
-        let mut found: Vec<String> = Vec::new();
-        found.extend(given.named.iter().map(|(name, _)| name.to_string()));
-        for table in &given.plain {
-            (table.kind() == "dictionary").then_some(())?;
-            for pair in named_children(*table) {
-                found.push(file.plain_text(pair.child_by_field_name("key")?)?);
-            }
-        }
-        (!given.is_open).then_some(found)
-    }
-
-    /// What `data["order"] = {...}` gives, when it stands beside the line that made `data`, so
-    /// that it always runs. `target` is `data["order"]`, and it is the only one with that key.
-    fn set_beside(&self, at: usize, made: Node<'t>, target: Node<'t>) -> Option<Shape> {
-        let file = &self.files[at];
-        let assignment = file.up(target).filter(|up| up.kind() == "assignment")?;
-        let block = file.up(file.up(assignment)?)?;
-        let maker = file.above(made, &["assignment"])?;
-        let is_beside = file.up(file.up(maker)?) == Some(block);
-        let same = descendants(block)
-            .into_iter()
-            .filter(|node| node.kind() == "subscript" && file.text(*node) == file.text(target));
-        let is_only = same.count() == 1;
-        let value = assignment.child_by_field_name("right")?;
-        (is_beside && is_only).then(|| self.shape((at, value), None, MAX_DEPTH / 2))
     }
 
     fn dictionary(&self, at: usize, node: Node<'t>, by: Option<In<'t>>, left: usize) -> Fields {
@@ -699,22 +510,5 @@ impl<'t> Walk<'t> {
             look.found.most = Some(most.unwrap_or(value));
         }
         Body::Taken(look.done())
-    }
-}
-
-/// Something may be put in at the end of the way: the last field on it that is known is open.
-fn opened(fields: &mut Fields, way: &[Option<String>]) {
-    let [first, rest @ ..] = way else {
-        fields.open = true;
-        return;
-    };
-    let Some(first) = first else {
-        fields.open = true;
-        return;
-    };
-    match fields.all.get_mut(first) {
-        Some(Shape::Fields(inner)) if rest.len() > 1 => opened(inner, rest),
-        Some(Shape::Fields(inner)) => inner.open = true,
-        _ => {}
     }
 }
