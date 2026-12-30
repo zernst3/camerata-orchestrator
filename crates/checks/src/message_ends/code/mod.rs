@@ -6,6 +6,7 @@ mod handed;
 mod loops;
 mod makers;
 mod names;
+mod prototypes;
 mod stored;
 mod uses;
 pub(super) mod written;
@@ -207,6 +208,8 @@ pub(super) struct Code<'p, 's> {
     reached: RefCell<HashMap<(FileId, &'s str, &'s str), bool>>,
     /// Every place of a table of functions, by what makes it.
     tables: RefCell<HashMap<At, Places>>,
+    /// The methods that stand on a prototype.
+    methods: OnceCell<prototypes::Methods>,
 }
 
 /// Every place of a name. `None` when the code doesn't show them all.
@@ -249,6 +252,7 @@ impl<'p, 's> Code<'p, 's> {
             storing: RefCell::default(),
             reached: RefCell::default(),
             tables: RefCell::default(),
+            methods: OnceCell::new(),
         }
     }
 

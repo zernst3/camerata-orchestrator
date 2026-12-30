@@ -121,6 +121,11 @@ impl<'p, 's> Code<'p, 's> {
             } else {
                 up
             };
+            // `ON.PAID(message)`
+            let is_called = whole == over && asked(module, whole).is_none();
+            if !is_called && !runs_it(module, whole) {
+                continue;
+            }
             match asked(module, whole).or_else(|| asked(module, up)) {
                 Some((_, key)) => {
                     let is_text = matches!(
@@ -582,6 +587,48 @@ fn table_places(module: &Module<'_>, table: NodeId) -> Option<Vec<NodeId>> {
             )
         }
         _ => None,
+    }
+}
+
+/// Whether what a table gives is run or may be: `ON["*"](message)`, `ON[kind] ?? ON.other`. Not
+/// `export const last = ON.PAID`.
+fn runs_it(module: &Module<'_>, given: NodeId) -> bool {
+    let tree = &module.tree;
+    let mut node = given;
+    loop {
+        let up = tree.parent(node);
+        if up == node {
+            return false;
+        }
+        match tree.kind(up) {
+            "parenthesized_expression"
+            | "await_expression"
+            | "non_null_expression"
+            | "as_expression" => node = up,
+            // `ON[kind] ?? ON.other`, `ON.other && ON.other(message)`
+            "binary_expression" | "ternary_expression" => return true,
+            "variable_declarator" => {
+                let name = tree.child(up, "name").filter(|n| tree.is(*n, "identifier"));
+                let key = name.and_then(|name| module.key_of(tree.text(name), name));
+                let mut places = key.map_or(&[][..], |key| module.places_of(key)).iter();
+                return places.any(|place| Some(*place) != name && is_run(module, *place));
+            }
+            _ => return is_run(module, node),
+        }
+    }
+}
+
+/// `f(message)`, `all.forEach((f) => f(message))`, `for (const f of all)`, `[...all]`
+fn is_run(module: &Module<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    let up = tree.parent(node);
+    let is = |field: &str| tree.child(up, field) == Some(node);
+    match tree.kind(up) {
+        "call_expression" => is("function"),
+        "member_expression" => is("object"),
+        "arguments" | "spread_element" | "binary_expression" | "ternary_expression" => true,
+        "for_in_statement" => is("right"),
+        _ => false,
     }
 }
 

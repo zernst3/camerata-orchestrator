@@ -60,8 +60,22 @@ pub(in crate::message_ends) fn given(
         let mut shape = look.shape(*value, MAX_DEPTH);
         changed(code, *value, &mut shape);
         found.values.push(shape);
+        found.said.push(said(code, *value));
     }
     found
+}
+
+/// `cols` of `cols` and of `size.cols`.
+fn said(code: &Code<'_, '_>, value: At) -> String {
+    let Some(module) = code.program.module(value.file) else {
+        return String::new();
+    };
+    let tree = &module.tree;
+    let name = match tree.kind(value.node) {
+        "identifier" => Some(value.node),
+        _ => tree.child(value.node, "property"),
+    };
+    name.map_or(String::new(), |name| tree.text(name).to_string())
 }
 
 /// What is left of an object after the changes by the name at `used`: `delete data.nick`.

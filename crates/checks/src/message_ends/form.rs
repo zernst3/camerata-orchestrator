@@ -118,6 +118,11 @@ impl Road {
         self.name == "Celery tasks"
     }
 
+    /// Whether its messages go through a socket, where each receiver gets those of its name only.
+    pub(super) fn is_of_sockets(&self) -> bool {
+        self.name.starts_with("Web sockets") || self.name.starts_with("Socket.IO")
+    }
+
     /// Whether the readers of this road read the fields of its messages.
     pub(super) fn shows_fields(&self) -> bool {
         [

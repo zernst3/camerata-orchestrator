@@ -37,6 +37,8 @@ pub(in crate::message_ends) struct Kinds {
     pub(in crate::message_ends) key: Option<String>,
     pub(in crate::message_ends) all: Vec<Kind>,
     pub(in crate::message_ends) others: Others,
+    /// What it takes of every message, when it tells no names apart.
+    pub(in crate::message_ends) of_every: Option<Taken>,
 }
 
 /// One name it knows.
@@ -170,6 +172,7 @@ fn told_apart(look: &Look<'_, '_, '_>, inner: bool) -> Option<Kinds> {
             key: None,
             all: Vec::new(),
             others,
+            of_every: Some(look.taken_of("", "")),
         });
     };
     let mut others = look.others(&key);
@@ -209,6 +212,7 @@ fn told_apart(look: &Look<'_, '_, '_>, inner: bool) -> Option<Kinds> {
         key: Some(key),
         all,
         others,
+        of_every: None,
     })
 }
 

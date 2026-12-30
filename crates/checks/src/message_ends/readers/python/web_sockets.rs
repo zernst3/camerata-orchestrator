@@ -1274,6 +1274,11 @@ impl<'t> Walk<'t> {
                     (at, node),
                     proven,
                 );
+                if let (Some(end), Some(taken)) = (self.ends.last_mut(), found.of_every) {
+                    // Messages without names: that none fits says nothing.
+                    end.other_end = OtherEnd::NotNeeded;
+                    end.body = Body::Taken(taken);
+                }
             }
             return;
         };

@@ -31,6 +31,9 @@ pub struct Given {
     pub values: Vec<Shape>,
     /// Those that are given by name.
     pub named: BTreeMap<String, Shape>,
+    /// What the values are called where they are given, `cols` of `emit("resize", cols)`. Empty
+    /// for one without a name.
+    pub said: Vec<String>,
     /// Whether it may give more than these.
     pub open: bool,
 }

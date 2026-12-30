@@ -13,7 +13,8 @@ pub(in crate::message_ends) fn of_file<'t>(
     let is_prose = [".md", ".txt", ".rst", ".adoc"]
         .iter()
         .any(|end| path.ends_with(end))
-        || !name.contains('.') && name.to_uppercase().starts_with("CHANGE");
+        || !name.contains('.') && name.to_uppercase().starts_with("CHANGE")
+        || only_tells(path);
     let other = |line: u32, text: &'t str, read: Vec<(usize, usize)>| Other {
         kind: if is_prose { Kind::Prose } else { Kind::File },
         repo,
@@ -31,6 +32,21 @@ pub(in crate::message_ends) fn of_file<'t>(
             .collect();
     }
     vec![other(1, text, read)]
+}
+
+/// A page of the manual (`app.1`) or an example of a file (`config.json.sample`). Nothing runs it.
+pub(in crate::message_ends) fn only_tells(path: &str) -> bool {
+    const EXAMPLES: &[&str] = &["example", "sample", "dist", "template", "tmpl"];
+    const PAGES: &[&str] = &["man", "org", "tex", "texi", "pod", "rdoc", "textile"];
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some((_, end)) = name.rsplit_once('.') else {
+        return false;
+    };
+    // `.1` and `.3x`
+    let mut signs = end.chars();
+    let is_section = signs.next().is_some_and(|c| ('1'..='9').contains(&c));
+    let is_page = is_section && end.len() <= 2 && signs.all(|c| c.is_ascii_lowercase());
+    is_page || EXAMPLES.contains(&end) || PAGES.contains(&end)
 }
 
 fn line_at(text: &str, at: usize) -> u32 {

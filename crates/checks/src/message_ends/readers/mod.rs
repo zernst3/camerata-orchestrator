@@ -300,6 +300,7 @@ fn may_be_code(path: &str) -> bool {
     !is_installed(path)
         && !is_test_path(path)
         && !is_translation(path)
+        && !mentions::only_tells(path)
         && !NO_CODE.iter().any(|end| path.ends_with(end))
 }
 

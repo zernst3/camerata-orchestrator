@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
-use super::fields::compare::{hold, value_at, Part, Unclear, Wrong};
+use super::fields::compare::{hold, may_be_for, value_at, Part, Unclear, Wrong};
 use super::fields::{Body, Need, Path, Taken};
 use super::form::{End, Gap, Lists, OtherEnd, Side};
 use super::near;
@@ -512,6 +512,23 @@ fn of_types_nobody_sends<'l>(
     unsent
 }
 
+/// Whether two ends of which only one shows its name can be of one message: what the receiver
+/// can't do without is given.
+fn may_be_two_ends(one: &End, other: &End) -> bool {
+    let is_known = |end: &End| end.name.plain().is_some();
+    let says_nothing = |end: &End| end.name == Pattern::any() || end.name == Pattern::open();
+    let is_one = is_known(one) && says_nothing(other) || is_known(other) && says_nothing(one);
+    if !is_one || !one.road.is_of_sockets() {
+        return true;
+    }
+    match (&one.body, &other.body) {
+        (Body::Taken(taken), Body::Given(given)) | (Body::Given(given), Body::Taken(taken)) => {
+            may_be_for(taken, given)
+        }
+        _ => true,
+    }
+}
+
 /// The ends by road, side and name.
 struct Index<'l> {
     ends: &'l [End],
@@ -579,7 +596,7 @@ impl<'l> Index<'l> {
                 };
                 (at, end.name.fits(&other.name).min(channel))
             })
-            .filter(|(_, fit)| *fit != Fit::No)
+            .filter(|(at, fit)| *fit != Fit::No && may_be_two_ends(end, &self.ends[*at]))
             .collect()
     }
 

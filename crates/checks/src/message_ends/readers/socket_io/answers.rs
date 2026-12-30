@@ -184,7 +184,7 @@ impl Walk<'_, '_, '_> {
             "arguments" => {
                 let call = here(tree.parent(up));
                 let index = self.code.arguments(call).iter().position(|a| *a == at);
-                let next = self.code.program.callee(call).zip(index);
+                let next = self.code.callee(call).zip(index);
                 next.is_some_and(|(function, index)| {
                     self.answered_in(function, Some(index), left, calls)
                 })

@@ -14,7 +14,7 @@ use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::{changed, given};
 use crate::message_ends::fields::kinds::{kinds, Others, KEYS};
 use crate::message_ends::fields::taken::Wire;
-use crate::message_ends::fields::Body;
+use crate::message_ends::fields::{Body, Taken};
 use crate::message_ends::form::{Apart, End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::pattern::{Fit, Pattern};
 use kept::Kept;
@@ -534,7 +534,7 @@ impl<'s> Walk<'_, '_, 's> {
         let Some(key) = found.key else {
             if found.others != Others::Nothing {
                 self.no_name(at);
-                self.every(at, road, is_elsewhere);
+                self.every(at, road, found.of_every, is_elsewhere);
             }
             return;
         };
@@ -559,15 +559,20 @@ impl<'s> Walk<'_, '_, 's> {
                 let gap = code.gap(Some(Side::Receives), road, at, SEES_EVERY);
                 self.lists.gaps.push(gap);
             }
-            Others::Every => self.every(at, road, is_elsewhere),
+            Others::Every => self.every(at, road, None, is_elsewhere),
         }
     }
 
-    fn every(&mut self, at: At, road: Road, is_elsewhere: bool) {
+    fn every(&mut self, at: At, road: Road, taken: Option<Taken>, is_elsewhere: bool) {
         let every = Written::of(Pattern::any());
-        let end = self
+        let mut end = self
             .code
             .end(Side::Receives, road, &Pattern::any(), &every, at);
+        if let Some(taken) = taken {
+            // Messages without names: that none fits says nothing.
+            end.other_end = OtherEnd::NotNeeded;
+            end.body = Body::Taken(taken);
+        }
         self.add(end, is_elsewhere);
     }
 }

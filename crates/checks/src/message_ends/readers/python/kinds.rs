@@ -15,6 +15,8 @@ pub(super) struct Kinds<'t> {
     pub(super) key: Option<String>,
     pub(super) all: Vec<Kind<'t>>,
     pub(super) others: Others,
+    /// What it takes of every message, when it tells no names apart.
+    pub(super) of_every: Option<Taken>,
 }
 
 /// One name it knows.
@@ -126,7 +128,13 @@ impl<'t> Walk<'t> {
                 });
             }
         }
-        Kinds { key, all, others }
+        let of_every = key.is_none().then(|| self.taken_of(told, "", ""));
+        Kinds {
+            key,
+            all,
+            others,
+            of_every,
+        }
     }
 
     /// `type: Literal["paid"] = "paid"` of a class that takes a message is no other end.

@@ -26,7 +26,7 @@ use crate::client_server::syntax::{At, Value};
 use crate::client_server::Place;
 use compared::is_only_compared;
 use files::is_in_comment;
-pub(super) use files::of_file;
+pub(super) use files::{of_file, only_tells};
 use sending::{may_send, MaySend, Senders};
 use silent::{is_a_table, is_given_to_a_log, is_log, is_table_in_sql, logs};
 

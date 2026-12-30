@@ -110,6 +110,8 @@ pub fn hold(taken: &Taken, senders: &[&Body], all_known: bool) -> Found {
         all.entry(&read.path).or_default().push(read);
     }
     let mut settled: BTreeSet<&Path> = BTreeSet::new();
+    // The senders that leave out an object. Nothing more is said of the fields in it.
+    let mut without: Vec<(&Path, Vec<usize>)> = Vec::new();
     for (path, reads) in &all {
         // What is said of an object holds for its fields.
         let is_in =
@@ -117,9 +119,15 @@ pub fn hold(taken: &Taken, senders: &[&Body], all_known: bool) -> Found {
         if settled.iter().any(|outer| is_in(&outer)) {
             continue;
         }
+        let has_no_outer = |sender: usize| {
+            let mut all = without.iter();
+            all.any(|(outer, senders)| is_in(&outer) && senders.contains(&sender))
+        };
         let there: Vec<There> = given
             .iter()
-            .map(|given| match given {
+            .enumerate()
+            .map(|(sender, given)| match given {
+                _ if has_no_outer(sender) => There::NeverRead,
                 Some(given) if reads.iter().all(|read| is_never_read(given, taken, read)) => {
                     There::NeverRead
                 }
@@ -127,19 +135,42 @@ pub fn hold(taken: &Taken, senders: &[&Body], all_known: bool) -> Found {
                 None => There::Unknown,
             })
             .collect();
+        let missing = there.iter().enumerate();
+        let missing = missing.filter(|(_, there)| **there == There::Missing);
+        let missing: Vec<usize> = missing.map(|(sender, _)| sender).collect();
+        let is_there = |there: &There| matches!(there, There::Is(_) | There::Something);
+        // When the message itself decides, its other kinds have other fields.
+        let is_of_all = reads.iter().all(|read| read.when != When::ByMessage);
+        let some_have_it = is_of_all && !missing.is_empty() && there.iter().any(is_there);
         let of = Of {
             taken,
             given: &given,
             there,
             all_known: all_known && !given.is_empty(),
         };
-        if of.look(path, reads, &mut found) {
+        let is_settled = of.look(path, reads, &mut found);
+        if some_have_it {
+            without.push((path, missing));
+        } else if is_settled {
             settled.insert(path);
         }
     }
     count(taken, &given, &mut found);
     unknown_names(taken, &given, &mut found);
     found
+}
+
+/// Whether a message may be for this receiver, when one of them doesn't show its name. Not when
+/// the receiver fails on every message without something that this one doesn't give.
+pub(in crate::message_ends) fn may_be_for(taken: &Taken, given: &Given) -> bool {
+    let is_sure = |read: &&Read| {
+        read.need == Need::Needed
+            && read.when == When::Always
+            && read.under.is_empty()
+            && !read.path.fields.is_empty()
+    };
+    let mut needed = taken.reads.iter().filter(is_sure);
+    !needed.any(|read| at(given, taken, &read.path) == There::Missing)
 }
 
 /// The function that waits for an answer is no value for a receiver that answers by returning.
@@ -183,6 +214,12 @@ fn is_never_read(given: &Given, taken: &Taken, read: &Read) -> bool {
         let Some(shape) = value_at(given, path) else {
             return *is_true && at(given, taken, path) == There::Missing;
         };
+        // `done(error)` beside `done(null, order)`: alone it says that it failed.
+        let is_alone =
+            path.fields.is_empty() && !given.open && given.values.len() == path.value + 1;
+        if is_alone && !is_true && !matches!(shape, Shape::Is(_) | Shape::Nothing) {
+            return true;
+        }
         match shape {
             Shape::Is(is) => is != is_true,
             Shape::Nothing => *is_true,
@@ -265,6 +302,9 @@ impl Of<'_> {
         // Of the senders that are known none gives it.
         let none = has == 0 && unknown.is_empty();
         let nobody = none && self.all_known;
+        if nobody && path.fields.is_empty() && self.is_one_left_out_before(path.value) {
+            return say(Wrong::NotGiven, missing);
+        }
         if is_asked {
             if !misnamed.is_empty() {
                 let senders = misnamed.iter().map(|(at, _)| *at).collect();
@@ -321,6 +361,23 @@ impl Of<'_> {
             found.unclear.push((why, path.clone(), most.place.clone()));
         }
         true
+    }
+
+    /// `emit("resize", cols, rows)` for `(id, cols, rows) => ...`: the names say that it isn't the
+    /// last value that is missing. Then all behind it come at the wrong place.
+    fn is_one_left_out_before(&self, last: usize) -> bool {
+        let names = &self.taken.names;
+        let is_it = |given: &Option<Given>| {
+            given.as_ref().is_some_and(|given| {
+                let is_short = given.said.len() == last && names.len() == last + 1;
+                let is_said = given.said.iter().all(|name| !name.is_empty());
+                let same = given.said.iter().zip(names).take_while(|(a, b)| a == b);
+                let left_out = same.count();
+                let is_before = left_out < last;
+                is_short && is_said && is_before && given.said[left_out..] == names[left_out + 1..]
+            })
+        };
+        !self.given.is_empty() && self.given.iter().all(is_it)
     }
 
     /// A value of another kind than the receiver takes.

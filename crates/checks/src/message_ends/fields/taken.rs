@@ -909,7 +909,7 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
         let before = tree.children(arguments.node).take(index.unwrap_or(0));
         let is_shifted = before.into_iter().any(|a| tree.is(a, "spread_element"));
         self.handed.extend(index.map(|index| (call, index)));
-        let function = self.code.program.callee(call).filter(|_| !is_shifted);
+        let function = self.code.callee(call).filter(|_| !is_shifted);
         if let (None, Some(index), Some(called), false) = (function, index, called, is_shifted) {
             let called = At {
                 file: at.file,
