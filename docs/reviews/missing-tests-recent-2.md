@@ -57,6 +57,17 @@ the project's own it stays a question.
 dependencies and `two_ends`) and 1,841 of `ui` (the cockpit). The new test about the second start passed in all eight
 runs without its change on.
 
-**Not run:** the other tests of `server`, the click-throughs, Semgrep's live tests and everything with a model. On GitHub the
-format, Clippy and the other gates of this commit are green. "Changed crate tests" was still running at 01:58 UTC, so wait
-for it before this lands.
+**Not run:** the other tests of `server`, the click-throughs, Semgrep's live tests and everything with a model.
+
+**On GitHub** the format, Clippy and the other gates of this commit are green. "Changed crate tests" ended at 03:42 UTC with
+one failure: 23,093 of 23,094 tests passed. Failed: `live_semgrep_leaves_nothing_out_without_a_word` in
+`server/src/release_gate/semgrep_skips_tests.rs`, line 163.
+
+- *Why.* The real Semgrep ran out of time on `src/between.js`, the file of about a megabyte that the test writes, for two
+  checks. The row of that file was missing, and the inspection said so in its notes, as it should.
+- *Not from this piece.* Nothing here touches Semgrep, its rules or the release gate, and the same test passed on GitHub for
+  the commit of the first round. There it took 29 seconds, this time 51. So the approval stands.
+- *What it needs.* The job counts as failed, and its doctests were skipped because of that. Somebody who may do so has to
+  start it again before this lands. I started nothing.
+- *Later, for another piece.* That test depends on how fast the machine is, so it will fail again now and then. It could give
+  Semgrep more time for that one file. Switching it off would lose what it holds.
