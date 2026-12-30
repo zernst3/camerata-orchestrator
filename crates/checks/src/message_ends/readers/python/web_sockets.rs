@@ -323,21 +323,7 @@ impl<'t> Walk<'t> {
                 .up(with)
                 .and_then(|up| file.above(up, &["with_statement"]));
         }
-        // `ws = Line(ws)`: from there on it is the app's own.
-        let scope = file.scopes.around(object, name);
-        let is_put_around = |place: &Node<'t>| {
-            let up = file.up(*place).filter(|up| up.kind() == "assignment");
-            let value = up.and_then(|up| up.child_by_field_name("right"));
-            value.is_some_and(|value| self.is_made_of_the_app(file.text(value)))
-                && file.scopes.around(*place, name) == scope
-        };
-        if file
-            .names
-            .get(name)
-            .into_iter()
-            .flatten()
-            .any(is_put_around)
-        {
+        if self.is_put_around(at, object) {
             return None;
         }
         if let Some(values) = self.local_values(at, object) {
@@ -524,7 +510,92 @@ impl<'t> Walk<'t> {
         let around = file.above(object, &["function_definition"]);
         let around = around.and_then(|function| function.child_by_field_name("name"));
         let is_inside = around.is_some_and(|name| file.text(name) == method);
-        has_own && !is_inside && self.made_as(at, object, MAX_DEPTH).is_none()
+        has_own
+            && !is_inside
+            && self.made_as(at, object, MAX_DEPTH).is_none()
+            && self.is_of_the_app(at, object, MAX_DEPTH) != Some(false)
+    }
+
+    /// `ws = Line(ws)`: from there on it is the app's own.
+    fn is_put_around(&self, at: usize, object: Node<'t>) -> bool {
+        let file = &self.files[at];
+        let name = file.text(object);
+        let scope = file.scopes.around(object, name);
+        let mut all = file.names.get(name).into_iter().flatten();
+        all.any(|place| {
+            let up = file.up(*place).filter(|up| up.kind() == "assignment");
+            let value = up.and_then(|up| up.child_by_field_name("right"));
+            value.is_some_and(|value| self.is_made_of_the_app(file.text(value)))
+                && file.scopes.around(*place, name) == scope
+        })
+    }
+
+    /// Whether an object is one of a class of the app that sends. `None` when the code doesn't show
+    /// it.
+    fn is_of_the_app(&self, at: usize, object: Node<'t>, left: usize) -> Option<bool> {
+        let left = left.checked_sub(1)?;
+        let file = &self.files[at];
+        let values: Vec<In<'t>> = if object.kind() == "identifier" {
+            let name = file.text(object);
+            if self.is_put_around(at, object) {
+                return Some(true);
+            }
+            match self.local_values(at, object) {
+                Some(values) => values.into_iter().map(|value| (at, value)).collect(),
+                None => {
+                    let function = file.scopes.around(object, name)?;
+                    let parameters = function.child_by_field_name("parameters")?;
+                    let mut parameters = named_children(parameters).into_iter();
+                    let own = parameters.find(|p| file.name_of_parameter(*p) == Some(name))?;
+                    if let Some(kind) = own.child_by_field_name("type") {
+                        return Some(self.is_made_of_the_app(file.text(kind)));
+                    }
+                    let given = self.given_by_callers(at, object)?;
+                    given.all.into_iter().map(|(value, _)| value).collect()
+                }
+            }
+        } else {
+            let all = file.names.get(last_key(file.text(object)));
+            let values = all.into_iter().flatten().filter_map(|name| {
+                let up = file.up(*name).filter(|up| up.kind() == "attribute")?;
+                let of = file.up(up).filter(|of| of.kind() == "assignment")?;
+                (of.child_by_field_name("left") == Some(up)).then_some(())?;
+                of.child_by_field_name("right")
+            });
+            values.map(|value| (at, value)).collect()
+        };
+        let mut found = None;
+        for (at, value) in values {
+            let is_own = match value.kind() {
+                "none" => continue,
+                "identifier" => self.is_of_the_app(at, value, left),
+                _ if self.is_made_of_the_app(self.files[at].text(value)) => Some(true),
+                // `make_line(ws)` may give one back.
+                "call" if self.is_called_here(at, value) => None,
+                _ => Some(false),
+            };
+            match is_own {
+                Some(false) => found = Some(false),
+                other => return other,
+            }
+        }
+        found
+    }
+
+    /// Whether the app has a function or a class of the name that is called.
+    fn is_called_here(&self, at: usize, call: Node<'t>) -> bool {
+        let called = call.child_by_field_name("function");
+        let name = called.map_or("", |called| last_key(self.files[at].text(called)));
+        self.files.iter().any(|file| {
+            let mut all = file.names.get(name).into_iter().flatten();
+            all.any(|place| {
+                let up = file.up(*place);
+                up.is_some_and(|up| {
+                    matches!(up.kind(), "function_definition" | "class_definition")
+                        && up.child_by_field_name("name") == Some(*place)
+                })
+            })
+        })
     }
 
     /// Leaves out each end by a method of the app whose own send was found with this place.

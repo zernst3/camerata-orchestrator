@@ -248,6 +248,8 @@ These times are of my own lister. It left one app out of this list: there the li
 | A function around the handler of a job, `traced(async (job) => ...)`, that sets a field first | The fields count only when that function hands the job on as it got it |
 | Settings of a Pydantic model that stand elsewhere, `model_config = CAMEL`, and `computed_field` under another name | The model is open unless its settings are written out in place, and unless a decorator is known to add nothing |
 | `onSaved` as a value anywhere in the repository | It counts only in the component itself and in the scripts that it imports. So an event that nobody sends is found again |
+| Both packages of Socket.IO on one line of a `package.json` | What stands between a key and the library has to be one value, so the package beside it is no other name for it |
+| A task name that is put together and only compared, `f"app.{name}" in KNOWN` | It isn't named as a place that may start the task |
 
 After the first four: first set 43 certain, 7 "can't tell", 1 without a word; second set 6, 5 and 1. No number is better yet: these four remove false reports and silent ways, they don't make a fault certain. The one without a word in the second set is another one than before. The rows from the alias on change no number of planted faults: the practice apps with faults are not written like that. In three unchanged apps five more messages are open, because a text that can't be read is sent there too, which was not said before. In one app the server is read for the first time, and 36 of its messages agree instead of 22. After all of them: first set unchanged, second set 7 certain, 5 "can't tell", none without a word, no false report. The 63 practice apps have 47 lines "can't tell" (45 before).
 

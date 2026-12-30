@@ -24,7 +24,7 @@ impl Aliases {
         let mut asked: BTreeMap<&str, bool> = BTreeMap::new();
         for (path, text) in files {
             if is_settings(path) && text.contains(LIBRARY) {
-                all.extend(text.lines().filter_map(named_in_settings));
+                all.extend(text.lines().flat_map(named_in_settings));
             }
             if is_ecma(path) || path.ends_with(".vue") || path.ends_with(".svelte") {
                 for name in text.lines().filter_map(gives_io) {
@@ -83,25 +83,47 @@ fn is_settings(path: &str) -> bool {
 }
 
 /// `live: path.resolve("node_modules/socket.io-client")`, `{ find: "live", replacement: ... }`
-fn named_in_settings(line: &str) -> Option<String> {
-    let at = line.find(LIBRARY)?;
-    let before = &line[..at];
+fn named_in_settings(line: &str) -> impl Iterator<Item = String> + '_ {
+    let all = line.match_indices(LIBRARY);
+    all.filter_map(|(at, _)| named_before(&line[..at]))
+}
+
+/// Whether what stands between a key and the library belongs to that key: a quote, a path or a
+/// call. In `"socket.io": "4", "` another key follows.
+fn is_one_value(between: &str) -> bool {
+    let mut depth = 0usize;
+    let mut is_one = true;
+    for sign in between.chars() {
+        match sign {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' | '{' | '}' if depth == 0 => is_one = false,
+            _ => {}
+        }
+    }
+    is_one
+}
+
+fn named_before(before: &str) -> Option<String> {
     let key = match before.rfind("find") {
         Some(find) => before[find..].split_once(':')?.1,
         // The key that stands last before the library.
         None => {
-            let (keys, _) = before.rsplit_once(':').map(|(keys, rest)| match rest {
+            let (keys, rest) = before.rsplit_once(':').map(|(keys, rest)| match rest {
                 // `npm:socket.io-client`
                 _ if keys.ends_with("npm") => keys.rsplit_once(':').unwrap_or((keys, rest)),
                 _ => (keys, rest),
             })?;
+            is_one_value(rest).then_some(())?;
             keys.rsplit(['{', ',']).next()?
         }
     };
     let key = key.split(',').next()?.trim();
     let key = key.trim_matches(['"', '\'', '`']).trim_end_matches('$');
     let is_name = |c: char| c.is_alphanumeric() || "-_./@".contains(c);
-    (!key.is_empty() && key.chars().all(is_name) && !key.contains(LIBRARY)).then(|| key.to_string())
+    // The library's other package is itself.
+    let is_other = !key.is_empty() && key != "socket.io" && !key.contains(LIBRARY);
+    (is_other && key.chars().all(is_name)).then(|| key.to_string())
 }
 
 /// The package that `import { io } from "x"` names.

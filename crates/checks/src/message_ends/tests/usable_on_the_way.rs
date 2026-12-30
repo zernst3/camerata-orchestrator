@@ -208,3 +208,50 @@ fn a_handler_that_is_a_value_counts_for_its_own_component() {
         assert!(seen.found.differences.is_empty(), "{:#?}", lines(&seen));
     }
 }
+
+/// A name that is put together and only compared starts nothing.
+#[test]
+fn a_task_name_that_is_only_compared() {
+    let of = |uses: &str| {
+        let go = format!("from .tasks import app\n\nKNOWN = [\"app.tasks.mail\"]\n\n\ndef start():\n    app.send_task(\"app.tasks.mial\", args=[1])\n    app.send_task(\"app.tasks.mail\", args=[1])\n\n\ndef is_known(name):\n{uses}\n\n\ndef other(full):\n    run(full)\n");
+        repo(&[
+            ("app/__init__.py", ""),
+            ("app/tasks.py", "from celery import Celery\n\napp = Celery(\"app\")\n\n\n@app.task(name=\"app.tasks.mail\")\ndef mail(to):\n    print(to)\n"),
+            ("app/go.py", &go),
+        ])
+    };
+    for uses in [
+        "    return f\"app.tasks.{name}\" in KNOWN",
+        "    return name.key == f\"app.tasks.{name}\"",
+        "    full = f\"app.tasks.{name}\"\n    if full in KNOWN or full.startswith(\"b\"):\n        return True",
+    ] {
+        let seen = of(uses);
+        assert_eq!(seen.found.differences.len(), 1, "{uses} {:#?}", lines(&seen));
+        assert!(lines(&seen).concat().contains("app/go.py:7"), "{:#?}", lines(&seen));
+    }
+    for uses in [
+        "    return find(f\"app.tasks.{name}\")",
+        "    full = f\"app.tasks.{name}\"\n    if full in KNOWN:\n        find(full)",
+        "    full = f\"app.tasks.{name}\"\n    return full",
+    ] {
+        let seen = of(uses);
+        assert!(
+            seen.found.differences.is_empty(),
+            "{uses} {:#?}",
+            lines(&seen)
+        );
+    }
+}
+
+/// A class of the app with a method `send` says nothing of a connection that the library gave.
+#[test]
+fn a_method_of_the_same_name_in_another_class() {
+    let class = "class Mail:\n    def send(self, data):\n        post(data)\n\n\nclass Feed:\n    def __init__(self, link):\n        self.link = link\n        self.ws = None\n\n    async def start(self, message):\n        self.ws = await self.link.__aenter__()\n        await self.ws.send(json.dumps({\"type\": \"paid\", \"order\": 1}))\n        await self.ws.send(json.dumps({\"type\": \"sent\", \"id\": 1}))\n";
+    let seen = python(class, "", "    await Feed(ws).start(1)\n", PAGE);
+    assert_eq!(seen.found.differences.len(), 1, "{:#?}", lines(&seen));
+    assert!(
+        lines(&seen).concat().contains("`at` is read"),
+        "{:#?}",
+        lines(&seen)
+    );
+}

@@ -86,3 +86,31 @@ fn what_is_no_alias() {
         assert_eq!(of(from, settings), Vec::<String>::new(), "{from}");
     }
 }
+
+/// Both packages of the library on one line, and other lines that name it beside others.
+#[test]
+fn packages_beside_each_other_are_no_alias() {
+    for settings in [
+        ("web/package.json", "{ \"dependencies\": { \"socket.io\": \"^4\", \"socket.io-client\": \"^4\" } }\n"),
+        ("web/package.json", "{\"dependencies\":{\"live\":\"^1\",\"socket.io-client\":\"^4\",\"zod\":\"3\"}}"),
+        ("rollup.config.js", "export default { output: { globals: { \"socket.io\": \"io\", \"socket.io-client\": \"io\" } } };\n"),
+        ("vite.config.ts", "export default { optimizeDeps: { include: [\"socket.io\", \"socket.io-client\"] } };\n"),
+    ] {
+        println!("{settings:?}");
+        let right = app(&page("socket.io-client"), settings);
+        right.is_right();
+        assert_eq!(lines(&right).len(), 1, "{:#?}", lines(&right));
+        let wrong = page("socket.io-client").replace("{ id: \"a\" }", "{ room: \"a\" }");
+        let wrong = app(&wrong, settings);
+        assert_eq!(wrong.found.differences.len(), 1, "{:#?}", lines(&wrong));
+    }
+    // The alias stands behind another package on the same line, and in a call with two values.
+    for settings in [
+        ("web/package.json", "{\"dependencies\":{\"zod\":\"3\",\"socket.io-client\":\"^4\",\"live\":\"npm:socket.io-client@^4\"}}"),
+        ("vite.config.ts", "export default { resolve: { alias: { zod: \"z\", live: path.resolve(__dirname, \"node_modules/socket.io-client\") } } };\n"),
+    ] {
+        let wrong = page("live").replace("{ id: \"a\" }", "{ room: \"a\" }");
+        let wrong = app(&wrong, settings);
+        assert_eq!(wrong.found.differences.len(), 1, "{:#?}", lines(&wrong));
+    }
+}

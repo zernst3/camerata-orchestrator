@@ -6,6 +6,7 @@
 //! A comment or a document runs nothing, so it hides nothing: the difference stands, and a person
 //! decides it with the line in front of them.
 
+mod compared;
 mod files;
 pub(super) mod own_functions;
 mod sending;
@@ -23,6 +24,7 @@ use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, Value};
 use crate::client_server::Place;
+use compared::is_only_compared;
 use files::is_in_comment;
 pub(super) use files::of_file;
 use sending::{may_send, MaySend, Senders};
@@ -531,8 +533,11 @@ impl<'w> Search<'w> {
         let end = start + one.text.len();
         // The library is followed in Python, down to the place that puts a name together.
         let is_followed = other.is_followed && one.ends.iter().all(|road| road.names_say_enough);
-        let is_built =
-            kind == Kind::File && !one.is_channel && !is_followed && starts_built(text, start, one);
+        let is_built = kind == Kind::File
+            && !one.is_channel
+            && !is_followed
+            && starts_built(text, start, one)
+            && !(other.path.ends_with(".py") && is_only_compared(text, start));
         let Some(here) = text.get(start..end) else {
             return is_built;
         };
