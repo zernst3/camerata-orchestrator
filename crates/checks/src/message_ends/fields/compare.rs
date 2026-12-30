@@ -259,7 +259,7 @@ impl Of<'_> {
                 return true;
             }
             return self
-                .other_kind(reads)
+                .other_kind(path, reads)
                 .is_some_and(|(wrong, senders)| say(wrong, senders));
         }
         // Of the senders that are known none gives it.
@@ -277,12 +277,13 @@ impl Of<'_> {
                     senders,
                 );
             }
-            if !nobody || path.fields.is_empty() {
-                return true;
+            let why = match self.all_known {
+                true => Unclear::OnlyAsked,
+                false => Unclear::MayBeGiven,
+            };
+            if none && !path.fields.is_empty() {
+                found.unclear.push((why, path.clone(), most.place.clone()));
             }
-            found
-                .unclear
-                .push((Unclear::OnlyAsked, path.clone(), most.place.clone()));
             return true;
         }
         if nobody && path.fields.is_empty() && most.need == Need::Used {
@@ -315,14 +316,15 @@ impl Of<'_> {
             0 => Unclear::MayBeGiven,
             _ => Unclear::SomeLeaveOut,
         };
-        if most.when != When::ByMessage {
+        // Another kind of this message has it, unless none does.
+        if most.when != When::ByMessage || has == 0 {
             found.unclear.push((why, path.clone(), most.place.clone()));
         }
         true
     }
 
     /// A value of another kind than the receiver takes.
-    fn other_kind(&self, reads: &[&Read]) -> Option<(Wrong, Vec<usize>)> {
+    fn other_kind(&self, path: &Path, reads: &[&Read]) -> Option<(Wrong, Vec<usize>)> {
         let needs = reads
             .iter()
             .filter(|read| read.when == When::Always && read.need != Need::Asked);
@@ -336,9 +338,40 @@ impl Of<'_> {
         let There::Is(given) = *self.there.get(*others.first()?)? else {
             return None;
         };
+        if need == What::Fields && self.may_be_plain(path) {
+            return None;
+        }
         // A list and a text have fields that no code here names.
         (!(need == What::Fields && matches!(given, What::List | What::Function)))
             .then_some((Wrong::OtherKind(given, need), others))
+    }
+
+    /// `show(e.message || e)`: a text has no such field, that breaks nothing in JavaScript, and
+    /// then the text itself is used. Every field has to be asked for.
+    fn may_be_plain(&self, path: &Path) -> bool {
+        let all = &self.taken.reads;
+        let is_python = |read: &Read| read.place.file.ends_with(".py");
+        let of_it = |read: &&Read| read.path == *path;
+        let is_used_whole = all
+            .iter()
+            .filter(of_it)
+            .any(|read| read.need == Need::Used && read.what.is_none());
+        let depth = path.fields.len();
+        let fields = all.iter().filter(|read| {
+            read.path.value == path.value
+                && read.path.fields.len() > depth
+                && read.path.fields.starts_with(&path.fields)
+        });
+        let fields: BTreeSet<&String> = fields.map(|read| &read.path.fields[depth]).collect();
+        let is_asked = |field: &&String| {
+            let of = path.with(field);
+            all.iter()
+                .any(|read| read.path == of && read.need == Need::Asked)
+        };
+        is_used_whole
+            && !fields.is_empty()
+            && fields.iter().all(is_asked)
+            && !all.iter().filter(of_it).any(is_python)
     }
 
     /// A field beside it that `sender` gives and that is not read here, when it looks like this

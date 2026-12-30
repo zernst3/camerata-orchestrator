@@ -5,7 +5,7 @@ use crate::client_server::app::flow::{uses, Act, Reach, Start};
 use crate::client_server::app::kept::is_changed;
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::{plain_key, At, Value};
-use crate::message_ends::code::Code;
+use crate::message_ends::code::{Code, Run};
 
 /// Objects in objects, names for names, functions that give a value back.
 const MAX_DEPTH: usize = 6;
@@ -79,8 +79,14 @@ impl Look<'_, '_, '_> {
         let made = match program.value(at) {
             Value::Code(made) => made,
             // The helper around the call gets it from its caller.
-            Value::Param(_, param) if param.path.is_empty() && param.default.is_none() => {
-                let given = self.by.filter(|by| *by != self.call);
+            Value::Param(file, param) if param.path.is_empty() && param.default.is_none() => {
+                let of = At {
+                    file,
+                    node: param.function,
+                };
+                let given = self
+                    .by
+                    .filter(|by| *by != self.call && self.is_run_by(of, *by));
                 let given = given.and_then(|by| self.code.argument(by, param.index));
                 let is_it = given.is_some_and(|given| given != at);
                 return match given.filter(|_| is_it) {
@@ -134,6 +140,17 @@ impl Look<'_, '_, '_> {
             "call_expression" => self.called(made, left),
             _ => Shape::Unknown,
         }
+    }
+
+    /// Whether `by` is a call of `function`, and not of another one around it:
+    /// `(name) => new Promise((resolve) => socket.emit(name, resolve))`.
+    fn is_run_by(&self, function: At, by: At) -> bool {
+        if let Some(called) = self.code.program.callee(by) {
+            return called == function;
+        }
+        let runs = self.code.runs_of(function);
+        runs.iter()
+            .any(|run| matches!(run, Run::Called(call) if *call == by))
     }
 
     /// What a call gives: a known one, or a function of the repository with one `return`.

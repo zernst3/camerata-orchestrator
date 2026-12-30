@@ -224,6 +224,17 @@ These times are of my own lister. It left one app out of this list: there the li
 - *Two older tests were changed.* In `nest.rs` a worker read `id` where the sender gives `to`; it reads `to` now. In `last_look.rs` app G11 has one more line "can't tell", in place of the line that the fields of BullMQ jobs aren't read.
 - *A lost fault that round 8 had brought in.* What a listener of the page reads only when another field of the message is true was passed over without a word. The change for BullMQ repaired it by the way. It has a test now (`usable_page_events.rs`), which fails on the state before. One practice app names 7 more places in a line "can't tell" because of it.
 
+**Round 10, after the second review.** The second review found 16 of 40 faults for certain on nine apps that the author hadn't seen, against 43 of 51 on the author's own. A new set of the author's says the same: 12 faults and 7 look-alikes in five practice apps in which nothing had been planted before gave 6 certain, 5 "can't tell", 1 without a word and no false report. **So the number of the first set overstates the check, and the bar of 8 in 10 isn't reached.** From here on both sets are given.
+
+| Repaired | How |
+|---|---|
+| A text that is shown as it is when it has no such field, `show(e.message \|\| e)` | No report when every field is asked for and the whole value is used after that. Not for Python, where a text has no `get` |
+| `new Promise((resolve) => socket.emit(name, data, resolve))` | A parameter gets its value from a call of its own function only |
+| A field that nobody known gives, that is only asked for or read under a condition, while one more sender may exist | It gets the line "the code does not show whether a field that is read is sent" |
+| A server that only plays one for tests, in a folder of the app | A Python file that loads `pytest` is code for tests, like the files in `tests/` |
+
+After it: first set 43 certain, 7 "can't tell", 1 without a word; second set 6, 5 and 1. No number is better yet: these four remove false reports and silent ways, they don't make a fault certain. The one without a word in the second set is another one than before. The 63 practice apps have 46 lines "can't tell" (45 before).
+
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.

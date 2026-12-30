@@ -30,6 +30,45 @@ const LETTERS_PER_LINE: usize = 400;
 /// Smaller files with the number of a version are the app's own.
 const LIBRARY_SIZE: usize = 10_000;
 
+/// Whether a file loads a tool for tests when it is loaded itself. Such a file holds a test, or
+/// what tests need, also when nothing in its path says so: a server that only plays one takes
+/// every message, and every wrong name would fit it.
+fn is_for_tests(path: &str, text: &str) -> bool {
+    path.ends_with(".py") && text.contains("pytest") && {
+        let mut lines = text.lines();
+        // The quotes of the text that a line stands in: an example in it loads nothing.
+        let mut inside: Option<&str> = None;
+        lines.any(|line| {
+            let loads = inside.is_none() && loads_pytest(line);
+            let mut rest = line;
+            loop {
+                let next = match inside {
+                    Some(quotes) => rest.find(quotes).map(|at| (at, None)),
+                    None => {
+                        let starts = ["\"\"\"", "'''"].into_iter();
+                        let starts = starts.filter_map(|q| Some((rest.find(q)?, Some(q))));
+                        starts.min_by_key(|(at, _)| *at)
+                    }
+                };
+                let Some((at, now)) = next else { break };
+                inside = now;
+                rest = &rest[at + 3..];
+            }
+            loads
+        })
+    }
+}
+
+fn loads_pytest(line: &str) -> bool {
+    let rest = line.strip_prefix("import pytest");
+    let is_it = rest.is_some_and(|rest| !rest.starts_with(is_of_a_name));
+    is_it || line.starts_with("from pytest import ")
+}
+
+fn is_of_a_name(letter: char) -> bool {
+    letter.is_alphanumeric() || letter == '_'
+}
+
 /// The files as the readers get them. The built ones stand last.
 pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
     let written = source.files.iter().map(|(path, _)| path.as_str());
@@ -42,6 +81,9 @@ pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
         if path.ends_with(".min.js") {
             return Part::Plain;
         }
+        if is_for_tests(path, text) {
+            return Part::NotOfTheApp;
+        }
         if is_copy && (is_script(path) || path.ends_with(".html")) {
             return Part::Built;
         }
@@ -52,7 +94,7 @@ pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
             return kind.map_or(Part::Plain, Part::Component);
         }
         if is_library(path, text) {
-            Part::Library
+            Part::NotOfTheApp
         } else if is_built(text) {
             Part::Built
         } else {
@@ -77,7 +119,7 @@ pub(super) fn apart<'a>(source: &Source<'a>) -> Cow<'a, [(String, String)]> {
                 let newer = readable(path, text).filter(|_| !skipped(path));
                 found.push((path.clone(), newer.unwrap_or_else(|| text.clone())));
             }
-            Part::Library => found.push((path.clone(), String::new())),
+            Part::NotOfTheApp => found.push((path.clone(), String::new())),
             Part::Built => {
                 found.push((path.clone(), String::new()));
                 built.push((format!("{path}{BUILT}"), text.clone()));
@@ -135,8 +177,8 @@ pub(super) fn is_not_written_by_hand(path: &str, why: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Plain,
-    /// Somebody else's code.
-    Library,
+    /// Somebody else's code, or code for tests.
+    NotOfTheApp,
     Built,
     Component(Kind),
 }
