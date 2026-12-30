@@ -621,6 +621,10 @@ fn ifs(code: &str) -> Vec<If> {
     let mut skip_to = 0;
     let mut start = None;
     for (at, c) in code.char_indices().chain([(code.len(), ' ')]) {
+        if c == ';' && start.is_none() {
+            // `end; if` closes a block and opens an `if`.
+            previous = "";
+        }
         if c.is_ascii_alphanumeric() || c == '_' {
             start.get_or_insert(at);
             continue;
@@ -630,7 +634,7 @@ fn ifs(code: &str) -> Vec<If> {
         };
         let word = &code[from..at];
         if from < skip_to {
-            previous = word;
+            previous = if c == ';' { "" } else { word };
             continue;
         }
         let condition = || {
@@ -662,7 +666,7 @@ fn ifs(code: &str) -> Vec<If> {
             }
             _ => {}
         }
-        previous = word;
+        previous = if c == ';' { "" } else { word };
     }
     found.extend(open);
     found

@@ -117,7 +117,9 @@ fn listed_names(body: &str, all: &Assignments, params: &[String]) -> BTreeSet<St
         if word == "execute" {
             break;
         }
-        let closes = i > 0 && words[i - 1].1 == "end";
+        // `end if`, and not `end; if` behind a block or a `case`.
+        let closes =
+            i > 0 && words[i - 1].1 == "end" && !body[words[i - 1].0..words[i].0].contains(';');
         if word == "end" {
             depth -= 1;
         } else if BLOCKS.contains(&word) && !closes {

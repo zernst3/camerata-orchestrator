@@ -260,3 +260,31 @@ fn a_value_that_the_body_shows_to_be_the_callers_is_not_called_unknown() {
         "defect",
     );
 }
+
+/// The comparison ends the function on every way to the statement, whatever stands beside it.
+#[test]
+fn what_stands_beside_the_comparison_does_not_undo_it() {
+    let gate = "if p not in ('a', 'b') then raise exception 'no'; end if;";
+    let run = "execute 'select ' || p;";
+    let held = [
+        format!("begin if c = 'x' then null; end if; {gate} {run} end;"),
+        format!("begin for r in select 1 loop null; end loop; {gate} {run} end;"),
+        format!("begin perform case when c = 'x' then 1 else 2 end; {gate} {run} end;"),
+        format!("begin {gate} v := c; {run} end;"),
+        format!("begin {gate} p := 'a'; {run} end;"),
+        format!("begin p := lower(p); {gate} {run} end;"),
+        format!("begin v := p; if v not in ('a', 'b') then return; end if; execute 'select ' || v; end;"),
+    ];
+    each(&held.each_ref().map(String::as_str), "held");
+    let fires = [
+        // In a branch, behind a `case` and another `if`.
+        format!("begin if c = 'x' then v := case when true then 'a' end; if true then null; end if; {gate} end if; {run} end;"),
+        format!("begin {gate} p := c; {run} end;"),
+        format!("begin while c = 'x' loop {gate} end loop; {run} end;"),
+        format!("begin if p not in ('a', 'b') then v := 'a'; end if; {run} end;"),
+        format!("begin execute ('select ' || p); end;"),
+        format!("begin v := 'a'; v := p; execute 'select ' || v; end;"),
+        format!("begin execute 'select ' || case when c = 'a' then 'x' else (case when c = 'b' then p end) end; end;"),
+    ];
+    each(&fires.each_ref().map(String::as_str), "defect");
+}

@@ -142,6 +142,22 @@ fn an_error_that_a_handler_swallows_stops_nothing_outside_its_block() {
     );
 }
 
+/// `end; if` closes a block or a `case` and opens an `if`. It is no `end if`.
+#[test]
+fn an_if_behind_the_end_of_something_else_is_an_if() {
+    let case = "p_name := case when p_id is null then 'a' else 'b' end;";
+    all(
+        write,
+        &[
+            (&format!("begin {case} {REFUSE} {WIPE} end;"), "quiet"),
+            (&format!("begin begin null; end; {REFUSE} {WIPE} end;"), "quiet"),
+            // The check stands in a branch, as it does without the `case`.
+            (&format!("begin if p_name = 'x' then {case} if true then null; end if; {REFUSE} end if; {WIPE} end;"), "caller named"),
+            (&format!("begin if p_name = 'x' then if true then null; end if; {REFUSE} end if; {WIPE} end;"), "caller named"),
+        ],
+    );
+}
+
 /// PostgreSQL lets comments nest. What stands behind the inner one is still a comment.
 #[test]
 fn a_check_in_a_comment_that_holds_a_comment_is_none() {
