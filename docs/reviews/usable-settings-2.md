@@ -64,3 +64,16 @@ Read since `bb7aaea91`, and the commits before that in the looks between. `_FILE
 The numbers of the author's page fit mine in the direction: 82 of 100 in example files when one name is changed by a rule, and 39 of 100 for a name changed in the code. My faults are the ones people make, another word or a word more, so they lie between.
 
 **What I would do first:** 30 to 32 for point 1, then 33 and 39, then 16 with the way between, and then 34.
+
+## A look ahead: `31127a427`, one commit later
+
+**This is the repair that point 1 needed.** Of the 11 small correct apps, 10 are quiet now, and a fault that a mere remark had hidden is certain. The real apps give the same faults, still no false report, and 99 further packages have no certain report. Built and run on all my apps, the tests not repeated here.
+
+12 new small correct apps that hand over secrets in files (a loop, a list in a file, `awk`, a constant for `_FILE`, `k[-5:]`, `format`, an f-string, an image of the own company and so on): 11 are quiet or open with a true line.
+
+What is left of it, all small:
+
+1. **Two false reports.** `name, _, end = k.rpartition("_")` with `if end == "FILE"`, which is rare. And a program that the image gets with `RUN curl ... -o /agent` and starts in front of the app (`CMD ["/agent", "python", ...]`). When the program that is started isn't the one of the language, something else gets the settings too.
+2. **`COPY` over more than one line** isn't read (`COPY \`, then the folders, each on its own line). The image then seems to have no code, and a fault that was certain before is open now. A line that ends with `\` goes on, here as in `RUN` and `ENV`.
+3. **Names of the system vanish without a line (`OF_THE_SYSTEM`).** That `HTTP_PROXY` is no other spelling is right. But an example with `LANGUAGE=` for a code that reads `LANGUAGES`, or `USER=` for `APP_USER`, says nothing at all now, and `HOSTNAME` for `HOST_NAME` isn't certain any more. A name in the **example file of the app** that nobody reads needs its line, whoever else may know it. In a compose file or an image I would leave it out, as now.
+4. **An image of a language with the code mounted** (`image: python`, `volumes: .:/app`, a wrong name in `environment`) gives no line for the wrong name. With `build:` instead of `image:` the same mistake is certain. The mounted folder shows whose program it is.
