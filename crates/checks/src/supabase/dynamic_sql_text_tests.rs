@@ -421,6 +421,7 @@ fn a_statement_from_the_caller_stays_one_through_a_function() {
         ("begin p := trim(p); if p not in ('a', 'b') then raise exception 'no'; end if; execute p; end;", "nothing"),
         ("begin p := trim(p); if p not in ('a', 'b') then p := 'a'; end if; v := p; execute v; end;", "nothing"),
         ("begin p := 'select 1'; execute p; end;", "nothing"),
+        ("n int; begin n := p; execute n; end;", "nothing"),
         ("begin v := ''; execute v; end;", "nothing"),
         ("begin v := 'select 1'; execute lower(v); end;", "nothing"),
         ("begin execute coalesce(v, 'select 1'); end;", "nothing"),
