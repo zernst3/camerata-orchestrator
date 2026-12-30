@@ -231,7 +231,7 @@ fn gets_a_value(after: &str) -> bool {
 
 /// Whether the code only gives the name a value there, or takes it away: `env["A"] = b`,
 /// `monkeypatch.setenv("A", b)`, `setVar("A", b)`, `delete process.env.A`.
-fn is_set_there(before: &str, after: &str) -> bool {
+pub(super) fn is_set_there(before: &str, after: &str) -> bool {
     let behind = after.trim_start_matches(['"', '\'', '`']);
     let is_quoted = behind.len() < after.len();
     let is_given = |text: &str| {

@@ -448,9 +448,11 @@ impl<'e> Look<'e> {
                 return Outcome::Agree;
             }
             if let Some(set) = self.like_a_written_one(unit, name) {
-                let is_slip = near(name.as_str(), set.name.as_str()) == Some(Near::Slip);
-                if is_slip && self.files_whole && self.ends.odd.contains(name) {
-                    return Outcome::Other(Near::Slip, set);
+                let near = near(name.as_str(), set.name.as_str());
+                let is_turned = is_other_order(name.as_str(), set.name.as_str());
+                let is_odd = self.files_whole && self.ends.odd.contains(name);
+                if let Some(near) = near.filter(|n| is_odd && (*n == Near::Slip || is_turned)) {
+                    return Outcome::Other(near, set);
                 }
                 return Outcome::Not(Why::BothWritten, Some(set));
             }

@@ -169,3 +169,53 @@ fn a_sentence_on_a_page_reads_no_wrong_letter() {
     }
     assert_eq!(of("QUEUE_MAIN_HOST"), [true]);
 }
+
+/// Whether the wrong `name` is certain, for `code` beside an example with `QUEUE_HOST`.
+fn is_certain(name: &str, code: &str) -> bool {
+    let code = format!(
+        "import os\n{}\n\n\n\nLOOKED_AT = {{'QUEUE_HOST': 1}}\n",
+        code.replace("$NAME", name)
+    );
+    let found = compared(&[("app/a.py", &code), (".env.example", "QUEUE_HOST=a\n")]);
+    let others: Vec<bool> = found.other_names.iter().map(|o| !o.is_held()).collect();
+    match others.as_slice() {
+        [] => {
+            assert_eq!(found.not_compared.len(), 1, "{found:#?}");
+            false
+        }
+        all => all == [true],
+    }
+}
+
+#[test]
+fn the_right_name_beside_a_wrong_one_in_a_text() {
+    for name in ["QUEU_HOST", "QUEUEHOST", "HOST_QUEUE"] {
+        for code in [
+            "QUEUE_HOST = os.environ.get('$NAME', 'a')",
+            "a = os.environ.get('$NAME', 'a')\nsource = 'QUEUE_HOST'",
+            "a = os.environ.get('$NAME', 'a')\nif not a:\n    missing.append('QUEUE_HOST')",
+            "a = os.environ.get('$NAME', 'a')\nif not a: raise ValueError('QUEUE_HOST')",
+        ] {
+            assert!(is_certain(name, code), "{name}: {code}");
+        }
+        for code in [
+            "a = first_of('QUEUE_HOST', '$NAME') or os.environ.get('$NAME', 'a')",
+            "a = take('QUEUE_HOST', os.environ.get('$NAME', 'a'))",
+            "a = os.environ.get('$NAME', 'a')\nNAMES = [\n    'QUEUE_HOST',\n]",
+        ] {
+            assert!(!is_certain(name, code), "{name}: {code}");
+        }
+    }
+}
+
+#[test]
+fn another_order_that_somebody_means() {
+    // The name stands in a second place, so somebody writes it on purpose.
+    for name in ["QUEUEHOST", "HOST_QUEUE"] {
+        let code = "a = os.environ.get('$NAME', 'a')\n\n\n\nOLD = {'$NAME': 'QUEUE_HOSTS'}";
+        assert!(!is_certain(name, code), "{name}");
+        // A variable in the code is no setting.
+        let code = "queueHost = os.environ.get('$NAME', 'a')";
+        assert!(is_certain(name, code), "{name}");
+    }
+}
