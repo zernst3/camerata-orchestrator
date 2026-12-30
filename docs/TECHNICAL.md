@@ -10412,7 +10412,10 @@ A request that does not match is refused as a whole with 409 (`decision_changed`
 the reviewer can decide again. A row that is critical or high now and was shown less severe is refused
 with `members_changed` in the same way (`raised_since_shown`, for a single row
 `row_raised_since_shown`). A sender that says no severity is not compared: the Queue's own list does not
-send one. A decision that waited keeps what it was shown (`Stamp::seen_severity`). A row whose hold went away because it was ruled on elsewhere is named
+send one. A decision that waited keeps what it was shown (`Stamp::seen_severity`), also one that was
+changed while it waited (`DecisionBridge::note_shown`), and an undo gives the earlier one back with its
+own. A row that was decided elsewhere as well is answered with `decision_changed`, so a decision that
+waited gives way to the newer one. A row whose hold went away because it was ruled on elsewhere is named
 in the same way. The same decision sent twice (same state, reason and `decided_at`) is answered with
 the record that is there. One that was taken back since is not stored again: the answer is 409
 `already_taken_back`. Decided again by the reviewer it has a moment of its own and stands; the app

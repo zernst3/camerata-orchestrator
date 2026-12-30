@@ -318,3 +318,62 @@ fn a_decision_that_stops_counting_is_not_sent_again_by_itself() {
     assert!(store.posted().is_empty() && queue.is_empty());
     assert_eq!(store.holds("a"), (Some(DecisionState::Ignored), 1));
 }
+
+/// `state` on the row `a`, whose screen shows it as severe as `severity` says.
+fn shown_as(severity: &str, state: DecisionState) -> NewDecisionReq {
+    let mut req = request("a", state, "", &waiting_id("a"));
+    req.seen_severity = Some(severity.to_string());
+    req
+}
+
+/// The severity the last decision was sent with.
+fn sent_with(store: &Store) -> Option<String> {
+    store.posts.borrow().last()?.seen_severity.clone()
+}
+
+/// The reviewer changed the decision while it waited, or took the change back. What is sent says how
+/// severe the row was shown when that decision was made, also after the app was closed.
+#[test]
+fn one_changed_while_it_waited_says_how_severe_the_row_was_shown() {
+    for (undone, closed, says) in [
+        (false, false, "high"),
+        (false, true, "high"),
+        (true, false, "medium"),
+        (true, true, "medium"),
+    ] {
+        let (mut queue, store) = (DecisionQueue::default(), Store::default());
+        read(&queue, &store);
+        store.gone.set(true);
+        assert!(queue.keep(&shown_as("medium", DecisionState::Confirmed), true));
+        assert!(queue.keep(&shown_as("high", DecisionState::TechDebtNow), false));
+        if undone {
+            queue.undo_waiting("a", NOW);
+        }
+        if closed {
+            let on_screen = queue.wanted.borrow().clone();
+            queue = super::opened_again(&store, &queue.draft(&on_screen));
+        }
+        store.gone.set(false);
+        read(&queue, &store);
+        send(&queue, &store);
+        let case = format!("undone: {undone}, closed: {closed}");
+        assert_eq!(sent_with(&store).as_deref(), Some(says), "{case}");
+    }
+}
+
+/// Refused because the row is more severe by now, and pressed again on the row as it is.
+#[test]
+fn one_pressed_again_after_a_refusal_says_how_severe_the_row_is_shown_now() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    assert!(queue.keep(&shown_as("medium", DecisionState::Confirmed), true));
+    store.refuses.set(Some("a is critical now and was medium"));
+    read(&queue, &store);
+    send(&queue, &store);
+    assert_eq!(sent_with(&store).as_deref(), Some("medium"));
+    store.refuses.set(None);
+    assert!(queue.keep(&shown_as("critical", DecisionState::Confirmed), false));
+    send(&queue, &store);
+    assert_eq!(sent_with(&store).as_deref(), Some("critical"));
+    assert!(queue.is_empty());
+}

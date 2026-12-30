@@ -716,3 +716,28 @@ async fn a_row_is_not_decided_on_a_screen_that_showed_it_less_severe() {
     let again = t.post("/decisions", rule_out(&b.site_key, "medium")).await;
     assert_eq!(again["decision"]["id"], stored["decision"]["id"]);
 }
+
+/// The row was decided by someone else and became critical, and then a decision arrives from a
+/// screen that saw neither. The answer says that the row is decided, so the late one gives way.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_row_that_was_decided_and_raised_elsewhere_is_answered_as_decided() {
+    let t = triaged(vec![row(PLAIN_RULE, "src/a.rs", 4, "medium")]);
+    let key = t.row_at("src/a.rs").await.site_key;
+    let worse = json!({ "key": key, "field": "severity", "new": "critical",
+                        "reason": "Anyone can call it.", "by": "reviewer" });
+    t.post("/edits", worse).await;
+    let theirs = json!({ "scope": "site", "key": key, "state": "confirmed",
+                         "seen_severity": "critical", "decided_at": "2026-12-29T10:05:00Z" });
+    t.post("/decisions", theirs).await;
+
+    let before = t.get("/decisions").await;
+    let late = json!({ "scope": "site", "key": key, "state": "false_positive",
+                       "reason": "test code", "seen_severity": "medium",
+                       "seen_decision": "", "decided_at": "2026-12-29T10:00:00Z" });
+    let (status, said) = t.bytes("POST", "/decisions", Some(late)).await;
+    let said: Value = serde_json::from_slice(&said).unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert_eq!(said["code"], "decision_changed", "{said}");
+    assert_eq!(t.get("/decisions").await, before, "nothing was written");
+}

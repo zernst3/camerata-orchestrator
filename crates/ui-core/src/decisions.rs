@@ -831,11 +831,25 @@ impl DecisionBridge {
         }
     }
 
-    /// What the change that waits on the row says about the stale decision there: the table that
-    /// made it showed it.
-    pub(crate) fn note_replaces(&mut self, key: &str, replaces: Option<&str>) {
+    /// What the change that waits on the row says about what its reviewer saw there: the stale
+    /// decision and how severe the row was. The table that made `req` showed both.
+    pub(crate) fn note_shown(&mut self, req: &NewDecisionReq) {
+        if let Some((_, stamp)) = self.stamps.get_mut(&req.key) {
+            stamp.replaces = req.replaces.clone();
+            stamp.seen_severity = req.seen_severity.clone();
+        }
+    }
+
+    /// How severe the row was shown when the change that waits on it was made.
+    pub(crate) fn shown_severity(&self, key: &str) -> Option<String> {
+        self.stamps.get(key)?.1.seen_severity.clone()
+    }
+
+    /// The change that waits on the row is an earlier one again, made when the row was shown with
+    /// this severity.
+    pub(crate) fn note_severity(&mut self, key: &str, severity: Option<String>) {
         if let Some((_, stamp)) = self.stamps.get_mut(key) {
-            stamp.replaces = replaces.map(str::to_string);
+            stamp.seen_severity = severity;
         }
     }
 

@@ -599,3 +599,36 @@ fn a_decision_on_a_row_that_became_critical_elsewhere_says_so() {
     });
     stack.assert_no_model_calls();
 }
+
+/// The same with the server away and the decision changed while it waits. The second one was made on
+/// the same screen as the first, so it isn't taken either.
+#[test]
+fn a_waiting_decision_that_was_changed_is_not_taken_on_a_row_that_became_critical() {
+    let stack = open(SAVED);
+    let row = row_in(&stack, COVERED);
+    let (path, line) = row.place.rsplit_once(':').expect("a place");
+    let line = line.parse().expect("a line");
+    let (category, rule, sub, rows) = node_path_of(&stack, RULE, path, line);
+    open_subgroup(&stack, &category, &rule, &sub, rows);
+    stack.click(".site-row .col-loc", &row.place);
+    stack.wait_text(".site-detail .site-detail-where", path);
+
+    stack.cut_writes(Some("/decisions"));
+    decide(&stack, "Confirmed");
+    stack.wait_for("it waits", &screen_says(NOT_STORED));
+    stack.click(".site-row .col-loc", &row.place);
+    stack.wait_text(".site-detail .site-detail-where", path);
+    decide(&stack, "Tech debt");
+    stack.wait_for(
+        "the second one on the row",
+        "T.has('.site-row .dec-decided', 'Tech debt')",
+    );
+    let worse = json!({ "key": row.key, "field": "severity", "new": "critical",
+                        "reason": "Anyone can call it.", "by": "reviewer" });
+    elsewhere(&stack, "edits", &worse);
+    stack.cut_writes(None);
+    let said = format!("{} is critical now and was ", row.place);
+    stack.wait_for("what changed", &screen_says(&said));
+    assert!(on(&stack.try_store("decisions").unwrap_or_default(), &row).is_empty());
+    stack.assert_no_model_calls();
+}

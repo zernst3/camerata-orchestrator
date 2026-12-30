@@ -791,6 +791,23 @@ impl DecisionStore {
         })
     }
 
+    /// The row `key` as it is now, when the decision on it is not the one that the sender of `req`
+    /// saw there.
+    pub(crate) fn unseen_row(
+        &self,
+        project_id: &str,
+        key: &str,
+        req: &NewDecisionReq,
+    ) -> Option<RowNow> {
+        let guard = self.lock();
+        let pd = guard.get(project_id)?;
+        unseen_on(
+            &pd.decisions,
+            key,
+            req.seen_decision.as_deref().unwrap_or_default(),
+        )
+    }
+
     /// The rows an apply of the group decision `node` to its kept rows would still change, with
     /// the decision each has: what the offer sends back.
     pub(crate) fn kept_rows(&self, project_id: &str, node: &Decision) -> Vec<KeptRow> {

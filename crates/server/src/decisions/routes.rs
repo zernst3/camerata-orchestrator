@@ -257,7 +257,11 @@ pub(crate) fn write_site(
     // Sent again after its first answer was lost, or taken back since: the store says so itself.
     if !state.decisions.has_seen_request(id, key, req) {
         if let Some(refused) = row_raised_since_shown(state, id, latest, key, req) {
-            return Err(refused);
+            // Decided by someone else as well: that is said, and the decision gives way to it.
+            return Err(match state.decisions.unseen_row(id, key, req) {
+                Some(now) => refusal_of(state, id, &DecisionStoreError::DecisionChanged(vec![now])),
+                None => refused,
+            });
         }
     }
     let when = now();
