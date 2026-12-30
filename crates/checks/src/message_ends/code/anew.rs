@@ -44,10 +44,17 @@ impl Code<'_, '_> {
         for (file, module) in self.program.files() {
             let tree = &module.tree;
             for node in tree.subtree(tree.root()) {
+                for given in handed_to_a_package(module, node) {
+                    if !self.is_of_a_package(At { file, node }) {
+                        continue;
+                    }
+                    if let Value::Code(at) = self.program.value(At { file, node: given }) {
+                        found.entry(at).or_default().insert(None);
+                    }
+                }
                 let Some((object, method)) = set_at(module, node) else {
                     continue;
                 };
-                // `Session.prototype.create = ...` is where it is written.
                 let (of, is_prototype) = match tree.child(object, "object") {
                     Some(of) if ends_with_prototype(module, object) => (of, true),
                     _ => (object, false),
@@ -70,8 +77,16 @@ impl Code<'_, '_> {
                             }
                         }
                     }
-                    Some(_) if !is_prototype => {
-                        if let Value::Code(at) = self.program.value(At { file, node: of }) {
+                    Some(_) => {
+                        let Value::Code(at) = self.program.value(At { file, node: of }) else {
+                            continue;
+                        };
+                        // `Session.prototype.create = ...` beside `function Session() {}` is where
+                        // it is written. With `[key]`, or in another file, it is not.
+                        let is_function = is_function(self.program.kind(at));
+                        let is_written =
+                            is_prototype && is_function && at.file == file && method.is_some();
+                        if !is_written {
                             found.entry(at).or_default().insert(method);
                         }
                     }
@@ -79,8 +94,85 @@ impl Code<'_, '_> {
                 }
             }
         }
+        self.set_by_what_a_file_gives(&mut found);
         found
     }
+
+    /// `require("./watch")(Session)`: nothing holds the function that sets the methods.
+    fn set_by_what_a_file_gives(&self, found: &mut Anew) {
+        for call in self.calls() {
+            let Some(module) = self.program.module(call.file) else {
+                continue;
+            };
+            let called = module.tree.child(call.node, "function");
+            if !called.is_some_and(|called| module.tree.is(called, "call_expression")) {
+                continue;
+            }
+            let Some(function) = self.program.callee(call) else {
+                continue;
+            };
+            let Some(of) = self.program.module(function.file) else {
+                continue;
+            };
+            for node in of.tree.subtree(function.node) {
+                let Some((object, method)) = set_at(of, node) else {
+                    continue;
+                };
+                let object = match of.tree.child(object, "object") {
+                    Some(maker) if ends_with_prototype(of, object) => maker,
+                    _ => object,
+                };
+                let binding = of.binding(of.tree.text(object), object);
+                let Some(Binding::Param(param)) = binding else {
+                    continue;
+                };
+                if param.function != function.node || !param.path.is_empty() {
+                    continue;
+                }
+                let given = self.argument(call, param.index);
+                let value = given.map(|given| self.program.value(given));
+                if let Some(Value::Code(at) | Value::Instance(at)) = value {
+                    found.entry(at).or_default().insert(method);
+                }
+            }
+        }
+    }
+
+    /// Whether a package that isn't read runs the call.
+    fn is_of_a_package(&self, call: At) -> bool {
+        let module = self.program.module(call.file);
+        let called = module.and_then(|m| m.tree.child(call.node, "function"));
+        called.is_some_and(|node| {
+            let value = self.program.value(At { node, ..call });
+            matches!(value, Value::Outside(_) | Value::Unknown)
+        })
+    }
+}
+
+/// What a line hands to a function that may change it, and whose answer nobody takes:
+/// `wrap(Session.prototype, "create", more)`, `trace(Session)`.
+fn handed_to_a_package(module: &Module<'_>, node: NodeId) -> Vec<NodeId> {
+    let tree = &module.tree;
+    if !tree.is(node, "call_expression") {
+        return Vec::new();
+    }
+    let called = tree.child(node, "function");
+    let name = called.map_or("", |called| tree.text(called));
+    let is_left = tree.is(tree.parent(node), "expression_statement");
+    // They set nothing, or only what a class takes from another one.
+    if name.ends_with("inherits") || name.starts_with("console.") || name.starts_with("Object.") {
+        return Vec::new();
+    }
+    let is_plain = called.is_some_and(|called| tree.is(called, "identifier"));
+    let given = module.arguments(node).into_iter().filter_map(|given| {
+        if ends_with_prototype(module, given) {
+            return tree.child(given, "object");
+        }
+        (is_left && is_plain && tree.is(given, "identifier")).then_some(given)
+    });
+    given
+        .filter(|given| tree.is(*given, "identifier"))
+        .collect()
 }
 
 fn ends_with_prototype(module: &Module<'_>, node: NodeId) -> bool {

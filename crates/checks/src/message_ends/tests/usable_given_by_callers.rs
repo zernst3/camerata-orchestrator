@@ -188,3 +188,41 @@ fn the_fields_of_a_broadcast() {
         );
     }
 }
+
+/// `notify(order)` calls `tell("note", order)`, and that calls `io.emit(name, data)`.
+#[test]
+fn a_function_that_calls_the_one_that_sends() {
+    let tell =
+        "const tell = (name, data) => io.emit(name, data);\nconst make = (a) => ({ ...a, at: 2 });";
+    for notify in [
+        "const notify = (order) => tell(\"note\", order);",
+        "const notify = (order) => tell(\"note\", make(order));",
+        "const up = (order) => tell(\"note\", order);\nconst notify = (order) => up(order);",
+    ] {
+        let run = |gives: &str| {
+            js(
+                &format!("{tell}\n{notify}\nnotify({gives});"),
+                "show(d.text)",
+            )
+        };
+        assert_eq!(run("{ text: 1 }"), (0, false), "{notify}");
+        assert_eq!(run("{ body: 1 }"), (1, false), "{notify}");
+        assert_eq!(run("find()"), (0, true), "{notify}");
+    }
+    let adds = "const notify = (order) => { order.text = 1; tell(\"note\", order); };";
+    let adds = format!("{tell}\n{adds}\nnotify({{ body: 1 }});");
+    assert_eq!(js(&adds, "show(d.text)").0, 0);
+    let run = |up: &str, gives: &str| {
+        let text = format!("async def tell(name, note):\n    await sio.emit(name, note)\nasync def up(n):\n    {up}\nasync def run():\n    await up({gives})\n");
+        py(&text, "show(d.text)")
+    };
+    for up in [
+        "await tell(\"note\", n)",
+        "await tell(\"note\", {**n, \"at\": 1})",
+    ] {
+        assert_eq!(run(up, "{\"text\": 1}"), (0, false), "{up}");
+        assert_eq!(run(up, "{\"body\": 1}"), (1, false), "{up}");
+    }
+    let adds = "n[\"text\"] = 1\n    await tell(\"note\", n)";
+    assert_eq!(run(adds, "{\"body\": 1}").0, 0);
+}

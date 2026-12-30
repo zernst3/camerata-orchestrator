@@ -280,14 +280,11 @@ impl<'t> Walk<'t> {
         };
         self.about.set(Some(About::Message((at, data), by)));
         let mut given = self.given_by((at, data), by);
-        if let (None, Some((calls, is_all))) = (by, self.calls_that_give((at, data))) {
-            let each = calls.into_iter();
-            let each = each.map(|by| Body::Given(self.given_by((at, data), Some(by))));
-            given.either = each.collect();
-            if !is_all {
-                let itself = Body::Given(self.given_by((at, data), None));
-                given.either.push(itself);
-            }
+        let mut each = Vec::new();
+        // The callers of a helper, and those who call them.
+        let is_split = self.each_caller((at, data), by.unwrap_or((at, call)), by, 3, &mut each);
+        if is_split {
+            given.either = each;
         } else if let ("conditional_expression", [yes, _, no]) =
             (data.kind(), named_children(data).as_slice())
         {
@@ -295,6 +292,39 @@ impl<'t> Walk<'t> {
             given.either = each.to_vec();
         }
         Body::Given(given)
+    }
+
+    /// The message as every caller gives it that leads to `from`, a call or the place that sends.
+    fn each_caller(
+        &self,
+        data: In<'t>,
+        from: In<'t>,
+        by: Option<In<'t>>,
+        left: usize,
+        each: &mut Vec<Body>,
+    ) -> bool {
+        let left = left.checked_sub(1);
+        // What stands in the call decides: `emit("paid", order)`, and then `tell(order)`.
+        let looked = if by.is_none() { data } else { from };
+        let Some((calls, is_all)) = left.and_then(|_| self.calls_that_give(looked)) else {
+            return false;
+        };
+        if each.len() + calls.len() > MAX_CALLERS {
+            return false;
+        }
+        for call in calls {
+            if call == from {
+                continue;
+            }
+            let next = Some(self.through(call, by));
+            if !self.each_caller(data, call, next, left.unwrap_or(0), each) {
+                each.push(Body::Given(self.given_by(data, next)));
+            }
+        }
+        if !is_all {
+            each.push(Body::Given(self.given_by(data, by)));
+        }
+        !each.is_empty()
     }
 
     /// The calls of the function around it, when `data` has one of its parameters in it:

@@ -300,7 +300,13 @@ fn parts(
         // A worker may take every job of a queue.
         let takes_all = end.road.takes_whole_channels && end.name == Pattern::any();
         let is_named = end.name.plain().is_some() || takes_all;
-        if !is_met || !end.proven || !is_named {
+        if !is_met || !is_named {
+            continue;
+        }
+        if let Some(doubts) = may_not_fit(lists, index, (at, end)) {
+            found.doubts.extend(doubts);
+        }
+        if !end.proven {
             continue;
         }
         let others = index.other_ends(end);
@@ -417,6 +423,48 @@ fn parts(
         let of = (end.repo.as_str(), doubt.path.clone(), doubt.place.clone());
         end.road.is_type_of_an_event() || !of_types.contains(&of)
     });
+}
+
+/// What doesn't fit where the code doesn't show that one side is of the library:
+/// `this.line.emit("resize", cols, rows)` for `(id, cols, rows) => ...`. Something else may have
+/// events of this name too, so nothing is said while one end that is proven or one that fits is
+/// there.
+fn may_not_fit(lists: &Lists, index: &Index<'_>, (at, end): (usize, &End)) -> Option<Vec<Doubt>> {
+    let Body::Taken(taken) = &end.body else {
+        return None;
+    };
+    let met = |end: &End| -> Vec<&End> {
+        let all = index.other_ends(end).into_iter();
+        let all = all.filter(|(_, fit)| *fit == Fit::Yes);
+        all.map(|(at, _)| &lists.ends[at]).collect()
+    };
+    let senders = met(end);
+    let is_open = match end.proven {
+        true => !senders.iter().any(|sender| sender.proven),
+        false => {
+            let mut others = senders.iter().flat_map(|sender| met(sender));
+            senders.iter().any(|sender| sender.proven) && !others.any(|other| other.proven)
+        }
+    };
+    if !is_open || !end.road.is_of_sockets() {
+        return None;
+    }
+    let bodies = senders.iter().filter(|sender| end.proven || sender.proven);
+    let bodies: Vec<&Body> = bodies
+        .flat_map(|sender| match &sender.body {
+            Body::Given(given) if !given.either.is_empty() => given.either.iter().collect(),
+            body => vec![body],
+        })
+        .collect();
+    let parts = hold(taken, &bodies, true).parts.into_iter();
+    let parts = parts.filter(|part| part.senders.len() == bodies.len());
+    let doubt = parts.map(|part| Doubt {
+        why: Unclear::NotProven,
+        path: part.path,
+        end: at,
+        place: part.read,
+    });
+    Some(doubt.collect())
 }
 
 /// Whether a field that is only looked up before the code knows which message it is belongs to

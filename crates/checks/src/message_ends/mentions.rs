@@ -232,7 +232,10 @@ fn text_of<'s>(code: &Code<'_, 's>, module: &Module<'s>, at: At) -> Option<(Kind
                 "method_definition" if tree.is(tree.parent(up), "object") => Some(up),
                 "member_expression" => {
                     let set = tree.parent(up);
+                    // `Session.prototype.create = ...` is a method, as in a class.
+                    let of = tree.child(up, "object").map_or("", |of| tree.text(of));
                     let is_set = tree.is(set, "assignment_expression")
+                        && !of.ends_with(".prototype")
                         && tree.child(set, "left") == Some(up);
                     is_set.then(|| tree.child(set, "right")).flatten()
                 }

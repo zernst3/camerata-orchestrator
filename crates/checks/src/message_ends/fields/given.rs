@@ -14,6 +14,8 @@ use crate::message_ends::code::Code;
 const MAX_DEPTH: usize = 6;
 /// Of a function that more places run, the values of its callers aren't looked at.
 const MAX_CALLERS: usize = 40;
+/// A service that calls a gateway that sends.
+const MAX_HOPS: usize = 3;
 const REACH: Reach = Reach {
     everywhere: false,
     copies: false,
@@ -29,19 +31,17 @@ pub(in crate::message_ends) fn given(
     by: Option<At>,
 ) -> Given {
     let asked = Cell::new(None);
-    let mut found = given_by(code, values, call, by, &asked);
-    // `const tell = (order) => socket.emit("paid", order)`
-    let callers = asked.get().filter(|_| by.is_none());
-    let callers = callers.and_then(|function| code.callers_of(function));
-    if let Some((calls, is_all)) = callers.filter(|(calls, _)| calls.len() <= MAX_CALLERS) {
-        let calls = calls.iter().filter(|by| **by != call);
-        let each = calls.map(|by| given_by(code, values, call, Some(*by), &Cell::new(None)));
-        let mut each: Vec<Body> = each.map(Body::Given).collect();
-        if !is_all {
-            each.push(Body::Given(found.clone()));
+    let mut way: Vec<At> = by.into_iter().collect();
+    let mut found = given_by(code, values, call, &way, &asked);
+    // `const tell = (order) => socket.emit("paid", order)`, and those who call the caller.
+    if let Some(function) = asked.get() {
+        let mut each = Vec::new();
+        way.truncate(1);
+        let of = Of { code, values, call };
+        if of.each_caller(function, &way, MAX_HOPS, &mut each) {
+            found.either = each;
+            return found;
         }
-        found.either = each;
-        return found;
     }
     // `paid ? { total } : { why }`
     let branches = values.iter().enumerate().find_map(|(at, value)| {
@@ -60,18 +60,59 @@ pub(in crate::message_ends) fn given(
         let each = [one, other].map(|branch| {
             let mut values = values.to_vec();
             values[at] = branch;
-            Body::Given(given_by(code, &values, call, by, &Cell::new(None)))
+            Body::Given(given_by(code, &values, call, &way, &Cell::new(None)))
         });
         found.either = each.to_vec();
     }
     found
 }
 
+/// A message whose values the callers of the function around it give.
+struct Of<'a, 'p, 's> {
+    code: &'a Code<'p, 's>,
+    values: &'a [At],
+    call: At,
+}
+
+impl Of<'_, '_, '_> {
+    /// The message as every caller of `function` gives it. `false` when nobody is seen to call it.
+    fn each_caller(&self, function: At, way: &[At], left: usize, each: &mut Vec<Body>) -> bool {
+        let left = left.checked_sub(1);
+        let callers = left.and_then(|_| self.code.callers_of(function));
+        let Some((calls, is_all)) = callers else {
+            return false;
+        };
+        if each.len() + calls.len() > MAX_CALLERS {
+            return false;
+        }
+        for by in calls.iter().filter(|by| **by != self.call) {
+            if way.contains(by) {
+                continue;
+            }
+            let mut way = way.to_vec();
+            way.push(*by);
+            let asked = Cell::new(None);
+            let given = given_by(self.code, self.values, self.call, &way, &asked);
+            let next = asked.get().filter(|next| *next != function);
+            let is_split =
+                next.is_some_and(|next| self.each_caller(next, &way, left.unwrap_or(0), each));
+            if !is_split {
+                each.push(Body::Given(given));
+            }
+        }
+        if !is_all {
+            let given = given_by(self.code, self.values, self.call, way, &Cell::new(None));
+            each.push(Body::Given(given));
+        }
+        !each.is_empty()
+    }
+}
+
 fn given_by(
     code: &Code<'_, '_>,
     values: &[At],
     call: At,
-    by: Option<At>,
+    by: &[At],
     asked: &Cell<Option<At>>,
 ) -> Given {
     let mut found = Given::default();
@@ -79,16 +120,14 @@ fn given_by(
         code,
         call,
         sends: call,
-        by,
+        by: by.to_vec(),
         asked,
     };
     for value in values {
         if code.program.kind(*value) == "spread_element" {
             // `(name, ...rest) => socket.emit(name, ...rest)`
-            let rest = code
-                .program
-                .rest_of(*value)
-                .zip(by.filter(|by| *by != call));
+            let first = by.first().copied().filter(|by| *by != call);
+            let rest = code.program.rest_of(*value).zip(first);
             let Some((rest, by)) = rest else {
                 found.open = true;
                 break;
@@ -96,7 +135,7 @@ fn given_by(
             let more = code.arguments(by).into_iter().skip(rest.index);
             let look = Look {
                 call: by,
-                by: None,
+                by: Vec::new(),
                 ..look
             };
             for value in more {
@@ -164,7 +203,8 @@ struct Look<'c, 'p, 's> {
     call: At,
     /// The call that sends the message.
     sends: At,
-    by: Option<At>,
+    /// The calls that lead to it, of the helpers around it.
+    by: Vec<At>,
     /// The function whose caller gives a value.
     asked: &'c Cell<Option<At>>,
 }
@@ -183,22 +223,26 @@ impl Look<'_, '_, '_> {
                     file,
                     node: param.function,
                 };
-                if self.by.is_none() && self.call == self.sends {
-                    self.asked.set(self.asked.get().or(Some(of)));
-                }
-                let given = self
-                    .by
-                    .filter(|by| *by != self.call && self.is_run_by(of, *by));
-                let given = given.and_then(|by| self.code.argument(by, param.index));
-                let is_it = given.is_some_and(|given| given != at);
-                return match given.filter(|_| is_it) {
-                    Some(given) => Look {
-                        by: None,
-                        call: self.by.unwrap_or(self.call),
-                        ..*self
+                let by = self.by.iter().copied();
+                let mut by = by.filter(|by| *by != self.sends && self.is_run_by(of, *by));
+                let by = by.next();
+                let given = by.and_then(|by| Some((by, self.code.argument(by, param.index)?)));
+                return match given.filter(|(_, given)| *given != at) {
+                    Some((by, given)) => {
+                        let rest = self.by.iter().copied().filter(|other| *other != by);
+                        Look {
+                            by: rest.collect(),
+                            call: by,
+                            ..*self
+                        }
+                        .shape(given, left)
                     }
-                    .shape(given, left),
-                    None => Shape::Unknown,
+                    None => {
+                        if by.is_none() {
+                            self.asked.set(self.asked.get().or(Some(of)));
+                        }
+                        Shape::Unknown
+                    }
                 };
             }
             Value::Global(path) if path == ["undefined"] => return Shape::Nothing,
@@ -280,8 +324,10 @@ impl Look<'_, '_, '_> {
         });
         match program.returns(function).as_slice() {
             [only] if is_plain => {
+                // `build(order)` that gives back `{ order }`
+                let by = std::iter::once(call).chain(self.by.iter().copied());
                 let inner = Look {
-                    by: None,
+                    by: by.collect(),
                     call,
                     ..*self
                 };
@@ -358,7 +404,8 @@ impl Look<'_, '_, '_> {
                 file,
                 node: param.function,
             };
-            let by = self.by.filter(|by| self.is_run_by(of, *by));
+            let mut by = self.by.iter().copied();
+            let by = by.find(|by| self.is_run_by(of, *by));
             let given = by.map(|by| self.code.arguments(by));
             let is_nothing = given.is_some_and(|given| {
                 let is_spread = |at: &At| self.code.program.kind(*at) == "spread_element";
@@ -411,7 +458,7 @@ impl Look<'_, '_, '_> {
     fn only_reads(&self, call: At) -> bool {
         call == self.call
             || call == self.sends
-            || Some(call) == self.by
+            || self.by.contains(&call)
             || self.code.program.module(call.file).is_some_and(|module| {
                 let called = module.tree.child(call.node, "function");
                 let name = called.map_or("", |c| module.tree.text(c));

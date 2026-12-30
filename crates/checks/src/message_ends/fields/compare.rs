@@ -54,6 +54,8 @@ pub enum Unclear {
     OneOfSeveral,
     /// One of several answers doesn't have it, and nothing shows that the code looks which it is.
     OtherAnswer,
+    /// Nothing that is sent under the name fits, and one side may belong to something else.
+    NotProven,
 }
 
 impl Unclear {
@@ -67,6 +69,9 @@ impl Unclear {
             }
             Unclear::OtherAnswer => {
                 "a field is read that one of several answers leaves out, and nothing shows a look at which answer it is"
+            }
+            Unclear::NotProven => {
+                "what is sent doesn't fit what is read, and the code does not show that both belong to one connection"
             }
             Unclear::MayBeGiven => "the code does not show whether a field that is read is sent",
         }

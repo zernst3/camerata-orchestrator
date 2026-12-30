@@ -315,6 +315,8 @@ impl<'t> Walk<'t> {
                 },
                 "assignment" | "pair" | "subscript" | "comparison_operator" => {}
                 // It is handed to something else after it was sent, or in another branch.
+                // The helper that sends it is looked at by itself.
+                "argument_list" if *place == name => {}
                 "argument_list" if self.runs(at, *place, name) == Runs::After => {}
                 "argument_list" => {
                     let called = outer.and_then(|call| call.child_by_field_name("function"));
