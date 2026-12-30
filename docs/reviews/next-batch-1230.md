@@ -83,7 +83,7 @@ At `1ca6bebd1`, after the first three commits of the table:
 | All tests of `camerata-checks` | 4,935 pass |
 | 516 server tests: tools first, rescan, units, the app and server comparison, Firebase | pass |
 
-Format and clippy, as above, are clean at `60e2a8c9b`.
+Format and clippy, as above, are clean with every commit of the table.
 
 At `7d5302836`, before the two "next round" commits:
 
