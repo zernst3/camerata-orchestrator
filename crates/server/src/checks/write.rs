@@ -886,14 +886,15 @@ impl Work<'_> {
 
     /// "Use it again" on a stale decision that has a check: the decision, the severity that came
     /// with it and the check, on the row the code is on now. An answer comes along with the
-    /// inspection it was recorded on.
+    /// inspection it was recorded on, unless somebody was taking it back: that is brought to its end
+    /// first, and the check comes over open.
     pub(super) fn use_again(&self, req: &UseCheckAgainReq) -> Result<CheckRecorded, Response> {
         let all = self.state.checks.active(self.id);
-        let decision = NewDecisionReq {
+        let mut decision = NewDecisionReq {
             decided_at: self.now.clone(),
             ..req.decision.clone()
         };
-        let old = decision
+        let mut old = decision
             .replaces
             .as_deref()
             .and_then(|stale| waiting_with(&all, stale))
@@ -903,6 +904,18 @@ impl Work<'_> {
         let review = self.review()?;
         let key = decision.key.trim().to_string();
         self.may_have_a_check(&review, &key)?;
+        if old.cut_short() == Some(CutShort::UndoOfAnswer) {
+            self.undo_answer(std::slice::from_ref(&old.id))?;
+            old = self.named(std::slice::from_ref(&old.id))?.remove(0);
+            let decisions = self.state.decisions.active(self.id);
+            let confirmed = decisions
+                .iter()
+                .find(|d| Some(d.id.as_str()) == old.decision())
+                .ok_or_else(changed)?;
+            decision.state = confirmed.state.clone();
+            decision.reason.clone_from(&confirmed.reason);
+            decision.replaces = Some(confirmed.id.clone());
+        }
         let Some((sealed, row)) = rows_of(review.sealed(), review.reviewed(), &key) else {
             return Err(changed());
         };

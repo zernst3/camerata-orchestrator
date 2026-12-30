@@ -2326,7 +2326,12 @@ answer goes to all of its rows that are still open; you can limit it to this row
 **A check that was cut short.** If the app stops in the middle of a save, the row says **Check cut
 short** and what is missing, and nothing is exported until you press **Finish it** or **Undo it**. An
 undo that stops half way says so too. A part is gone by then, so the row offers only **Undo it**, which
-takes back the rest.
+takes back the rest. If the code changes before you press it and you were taking back an answer, the
+stale line offers the check without that answer.
+
+**Half a question.** What you typed in the form of a check, or in **Record the answer**, waits on its row
+while you look at another one. The form opens with it again. **Cancel** throws it away and so does closing
+the app.
 
 **What the client reads.** An open check never holds the export. Above **Export product** a line says
 how many findings go out with one, and **Show them in the table** lists them. The severity you chose
