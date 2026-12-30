@@ -12,9 +12,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use self::carriers::Carrier;
+use super::aside::keeps_calls;
 use super::dicts::{bare, dict, first_argument, holds_a_value, members, outside};
 use super::held::Held;
 use super::mended::is_mended;
+use super::passed::given;
 use super::protocol::Handlers;
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::{At, FileId};
@@ -173,7 +175,7 @@ impl<'p, 's> Roles<'p, 's> {
 
     /// The roles a call gives to the parameters of the function it runs.
     fn given(&self, call: At, function: At) -> Vec<(usize, Role)> {
-        let given = self.program.given(call, function);
+        let given = given(self.program, call, function);
         let mut roles: Vec<(usize, Role)> = given
             .iter()
             .filter_map(|(index, at)| Some((*index, self.of(*at)?)))
@@ -556,7 +558,9 @@ impl<'p, 's> Roles<'p, 's> {
             _ => Before::Always,
         };
         let role = |bound: &Bound<'s>| match bound {
-            Bound::Value(node) => self.of(here(*node)),
+            Bound::Value(node) => self.of(here(*node)).or_else(|| {
+                keeps_calls(self.program, self, name, here(*node)).then_some(Role::Calls)
+            }),
             Bound::Other(node) => self.target(tree, here(*node)),
             Bound::Param { function, index } => self.param(here(*function), *index, name.1),
             Bound::Import { .. } => match self.program.value(at) {
@@ -716,7 +720,7 @@ impl<'p, 's> Roles<'p, 's> {
             return keys;
         };
         let parameters = self.program.parameters(function);
-        let given = self.program.given(call, function);
+        let given = given(self.program, call, function);
         let index = given.iter().find(|(_, g)| g.node == argument);
         let parameter = index.and_then(|(index, _)| parameters.get(*index));
         if let (Some(parameter), Some(tree)) = (parameter, self.program.tree(function.file)) {

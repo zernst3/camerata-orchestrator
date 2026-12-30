@@ -2,6 +2,8 @@
 
 use super::super::dicts::{dict, function, is_dict, is_log, members, outside};
 use super::super::mended::searched;
+use super::super::passed::given;
+use super::super::roles::Role;
 use super::quiet::is_raised;
 use super::{Fate, Uses};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -184,7 +186,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
     pub(super) fn text_into(&self, call: At, value: At, what: What, left: usize) -> Fate {
         let program = self.program();
         let into = self.flow.roles.callee(call).and_then(|function| {
-            let given = program.given(call, function);
+            let given = given(program, call, function);
             let (index, _) = given.into_iter().find(|(_, at)| *at == value)?;
             let name = program.parameters(function).get(index)?.name;
             Some((program.tree(function.file)?, function, name))
@@ -273,6 +275,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
         if is_log(text) || is_raised(tree, call.node) {
             return Understood;
         }
+        // `later.append(call)`: what runs from that list later is looked at there.
+        let list = callee.filter(|_| text.ends_with(".append"));
+        let list = list.and_then(|callee| program.child(callee, "object"));
+        if list.is_some_and(|list| self.flow.roles.of(list) == Some(Role::Calls)) {
+            return Understood;
+        }
         if !held && self.flow.roles.of(call).is_some() {
             return Understood;
         }
@@ -338,7 +346,7 @@ impl<'s> Uses<'_, '_, '_, 's> {
             // Its parameters are the fields.
             return Understood;
         }
-        let given = program.given(call, function);
+        let given = given(program, call, function);
         let parameters = program.parameters(function);
         let Some((index, _)) = given.into_iter().find(|(_, at)| *at == value) else {
             let takes_more = parameters.iter().any(|p| p.star != Star::None);

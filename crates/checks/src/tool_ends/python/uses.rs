@@ -692,6 +692,10 @@ impl<'s> Uses<'_, '_, '_, 's> {
             What::Whole if matches!(method, "model_dump_json" | "to_json") => {
                 return Ok((next, What::Said));
             }
+            // What is put into the list was looked at there.
+            What::Calls if matches!(method, "append" | "extend" | "insert" | "clear" | "sort") => {
+                return Err(Understood);
+            }
             What::Calls | What::Whole => {}
         }
         let call = At {

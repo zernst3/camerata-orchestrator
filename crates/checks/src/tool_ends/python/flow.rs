@@ -27,6 +27,8 @@ pub(super) struct Flow<'a, 'p, 's> {
     tables: RefCell<HashMap<At, Names>>,
     /// The one tool a model gets in a function.
     only: RefCell<HashMap<At, Names>>,
+    /// The functions inside others that see a tool call there.
+    inner: RefCell<HashMap<At, bool>>,
     kept: Kept,
     calls: Cell<usize>,
     /// Whether the question at hand went through more functions than are followed.
@@ -49,6 +51,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             roles,
             tables: RefCell::default(),
             only: RefCell::default(),
+            inner: RefCell::default(),
             kept: Kept::default(),
             calls: Cell::new(0),
             is_cut: Cell::new(false),
@@ -61,6 +64,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let all = known.as_ref().map_or(names.clone(), |k| k.or(names));
         self.tables.borrow_mut().insert(function, all);
         self.kept.clear();
+        self.inner.borrow_mut().clear();
     }
 
     /// Say that the code of `function` gives its model no tool but this one.
@@ -68,6 +72,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let names = Names::only([name.to_string()]);
         self.only.borrow_mut().insert(function, names);
         self.kept.clear();
+        self.inner.borrow_mut().clear();
     }
 
     /// The function a place belongs to, or the root of its file.
@@ -95,6 +100,33 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             || (self.program.function_of(function).is_some()
                 && self.program.class_of_method(function).is_none()
                 && self.roles.callers(function).is_empty())
+    }
+
+    /// Whether a function stands inside another one and uses the tool call that it sees there,
+    /// whatever its callers give it.
+    pub(super) fn is_inner(&self, function: At) -> bool {
+        let is_inner = self.program.function_of(function).is_some()
+            && self.program.class_of_method(function).is_none();
+        let Some(tree) = self.program.tree(function.file).filter(|_| is_inner) else {
+            return false;
+        };
+        if let Some(known) = self.inner.borrow().get(&function) {
+            return *known;
+        }
+        let mut names = tree
+            .subtree(function.node)
+            .filter(|node| tree.is(*node, "identifier"));
+        let (start, end) = tree.span(function.node);
+        let sees = names.any(|node| {
+            let at = At { node, ..function };
+            let is_from_around = self.program.name_at(at).is_some_and(|(scope, _)| {
+                let (from, to) = tree.span(scope);
+                from <= start && end <= to && scope != function.node
+            });
+            is_from_around && self.roles.of(at).is_some()
+        });
+        self.inner.borrow_mut().insert(function, sees);
+        sees
     }
 
     /// The names the code at `at` can run for.
@@ -134,14 +166,16 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let is_cut = self.is_cut.replace(false);
         self.calls.set(self.calls.get() + 1);
         let mut found = self.tables.borrow().get(&function).cloned();
+        let is_inner = self.is_inner(function);
         for call in self.roles.callers(function) {
-            let gives = self.program.arguments(*call).iter().any(|a| {
-                let value = At {
-                    node: a.value,
-                    ..*call
-                };
-                self.roles.of(value).is_some()
-            });
+            let gives = is_inner
+                || self.program.arguments(*call).iter().any(|a| {
+                    let value = At {
+                        node: a.value,
+                        ..*call
+                    };
+                    self.roles.of(value).is_some()
+                });
             // One that calls itself brings no new name.
             if gives && self.owner(*call) != function {
                 let names = self.names(*call);
@@ -592,7 +626,10 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             "subscript" => {
                 let index = tree.child(at.node, "subscript").map(here)?;
                 let table = tree.child(at.node, "value").map(here)?;
-                self.is_name(index).then(|| of_table(table, None))
+                match self.name_in_tuple(tree, index) {
+                    Some(position) => Some(self.by_tuple(table, position, None)),
+                    None => self.is_name(index).then(|| of_table(table, None)),
+                }
             }
             "call" => {
                 let arguments = program.arguments(at);
@@ -614,11 +651,42 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
                 let callee = tree.child(at.node, "function").map(here)?;
                 let method = program.child(callee, "attribute")?;
                 let on = program.child(callee, "object")?;
-                (program.source(method) == "get" && self.is_name(first))
-                    .then(|| of_table(on, other))
+                if program.source(method) != "get" {
+                    return None;
+                }
+                match self.name_in_tuple(tree, first) {
+                    Some(position) => Some(self.by_tuple(on, position, other)),
+                    None => self.is_name(first).then(|| of_table(on, other)),
+                }
             }
             _ => None,
         }
+    }
+
+    /// Where the name stands in `(name, shape)`.
+    fn name_in_tuple(&self, tree: &Syntax<'s>, at: At) -> Option<usize> {
+        let is_tuple = tree.is(at.node, "tuple");
+        let mut parts = tree.children(at.node).filter(|_| is_tuple);
+        parts.position(|node| self.is_name(At { node, ..at }))
+    }
+
+    /// What a table holds under keys such as `("patch", Shape.TEXT)`. What else is in the key
+    /// decides as well, so nothing may be there for a name that has an entry.
+    fn by_tuple(&self, table: At, position: usize, other: Option<At>) -> Option<Taken> {
+        let table = dict(self.program, table)?;
+        let tree = self.program.tree(table.file)?;
+        let here = |node| At { node, ..table };
+        let entries = tree.children(table.node).map(|entry| {
+            let key = tree.child(entry, "key").filter(|k| tree.is(*k, "tuple"))?;
+            let name = tree.children(key).nth(position)?;
+            let name = self.program.text(here(name))?;
+            Some((name, here(tree.child(entry, "value")?)))
+        });
+        Some(Taken {
+            list: entries.collect::<Option<_>>()?,
+            whole: false,
+            other,
+        })
     }
 }
 

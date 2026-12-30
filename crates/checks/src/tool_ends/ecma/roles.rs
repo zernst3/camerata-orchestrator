@@ -5,13 +5,14 @@
 //! arguments are followed through names, patterns and the parameters of the repository's own
 //! functions. An expression that is not reached from such a place has no role.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 mod carriers;
 
 use self::carriers::Carrier;
+use super::aside::{keeps_calls, list_of, Lists};
 use super::held::Held;
 use super::mended::is_mended;
 use super::objects::{at_times, either, members, object, pattern_of_rest, says_nothing};
@@ -97,6 +98,7 @@ pub(super) struct Roles<'p, 's> {
     /// The forms of an object that keeps a tool call.
     carriers: RefCell<Option<Rc<Vec<Carrier<'s>>>>>,
     held: Held<'s>,
+    lists: OnceCell<Lists>,
     handlers: Handlers,
     depth: Cell<usize>,
 }
@@ -117,6 +119,7 @@ impl<'p, 's> Roles<'p, 's> {
             writes: RefCell::default(),
             carriers: RefCell::default(),
             held: Held::default(),
+            lists: OnceCell::default(),
             handlers: Handlers::new(program),
             depth: Cell::new(0),
         }
@@ -422,7 +425,9 @@ impl<'p, 's> Roles<'p, 's> {
                 "at" | "shift" | "pop" if self.of(on) == Some(Role::Calls) => {
                     return Some(Role::Call);
                 }
-                "slice" | "toReversed" | "concat" if self.of(on) == Some(Role::Calls) => {
+                "slice" | "splice" | "toReversed" | "concat"
+                    if self.of(on) == Some(Role::Calls) =>
+                {
                     return Some(Role::Calls);
                 }
                 _ => {}
@@ -486,7 +491,9 @@ impl<'p, 's> Roles<'p, 's> {
         };
         let binding = module.binding_at(key)?;
         let declared = match binding {
-            Binding::Value(node) => self.of(here(*node)),
+            Binding::Value(node) => self
+                .of(here(*node))
+                .or_else(|| keeps_calls(self, module, key, here(*node)).then_some(Role::Calls)),
             Binding::Taken { from, path } => match path.last() {
                 Some(key) if is_list(key) => Some(Role::Calls),
                 _ => self
@@ -769,7 +776,8 @@ impl<'p, 's> Roles<'p, 's> {
                 role
             });
         }
-        let is_call = self.has_type_of_call(module, param)
+        let is_call = (param.index == 0 && !self.goes_through(function).is_empty())
+            || self.has_type_of_call(module, param)
             || (param.path.is_empty() && self.compares_type(module, param.function, Some(name)));
         if is_call {
             along(Role::Call)
@@ -892,6 +900,29 @@ impl<'p, 's> Roles<'p, 's> {
     /// Every call of a function of the repository.
     pub(super) fn callers_of(&self, function: At) -> &[At] {
         self.held.callers_of(self.program, function)
+    }
+
+    /// The calls that give `function` the tool calls of a list one by one: `calls.map(run)`.
+    pub(super) fn goes_through(&self, function: At) -> Vec<At> {
+        let calls = self.lists().of(function).iter();
+        let calls = calls.filter(|call| self.is_list_of_calls(**call));
+        calls.copied().collect()
+    }
+
+    /// The function that gets each tool call of a list at `call`.
+    pub(super) fn gets_each(&self, call: At) -> Option<At> {
+        let function = self.lists().function(call)?;
+        self.is_list_of_calls(call).then_some(function)
+    }
+
+    fn lists(&self) -> &Lists {
+        self.lists.get_or_init(|| Lists::read(self.program))
+    }
+
+    fn is_list_of_calls(&self, call: At) -> bool {
+        let module = self.program.module(call.file);
+        let list = module.and_then(|module| list_of(module, call));
+        list.is_some_and(|list| self.of(list) == Some(Role::Calls))
     }
 
     fn has_type_of_call(&self, module: &Module<'s>, param: &Param<'s>) -> bool {

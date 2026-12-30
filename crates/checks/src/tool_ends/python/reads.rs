@@ -14,6 +14,7 @@ use super::flow::Flow;
 use super::makers::filled_by_the_model;
 use super::missing::instead_of;
 use super::needs::{asked_for, named_by_callers, need, MAX_NAMES};
+use super::passed::{first_given, given};
 use super::refused::Refused;
 use super::registered::held_as;
 use super::roles::{Role, Roles};
@@ -36,9 +37,9 @@ use crate::tool_ends::reasons::{
 use crate::tool_ends::spoken::Spoken;
 
 /// Functions followed into one another from the code that runs a tool.
-const MAX_FUNCTIONS: usize = 4;
+const MAX_FUNCTIONS: usize = 12;
 /// Functions that call one another, up from the code that picks a tool.
-const MAX_CALLERS: usize = 6;
+const MAX_CALLERS: usize = 16;
 
 /// Decorators that give the function what its caller gives.
 const PLAIN_DECORATORS: &[&str] = &[
@@ -286,7 +287,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
             return;
         };
         for call in self.flow.roles.callers(owner) {
-            if self.gives(*call) && self.flow.names(*call).has(found.start.name) {
+            let gives = self.gives(*call) || self.flow.is_inner(owner);
+            if gives && self.flow.names(*call).has(found.start.name) {
                 if is_wrapped(self.program(), owner) {
                     self.lose(found, owner, DECORATED);
                 }
@@ -351,16 +353,20 @@ impl<'s> Runner<'_, '_, '_, 's> {
                 continue;
             }
             self.place(tree, *at, is_for_it, found);
-            if !tree.is(at.node, "call") || !self.gives(*at) {
+            if !tree.is(at.node, "call") {
                 continue;
             }
-            let functions = self.flow.roles.callee(*at).into_iter();
+            let gives = self.gives(*at);
+            let function = self.flow.roles.callee(*at);
+            let function = function.filter(|function| gives || self.flow.is_inner(*function));
+            let functions = function.into_iter();
             let functions = functions.chain(self.acts.get(at).into_iter().flatten().copied());
             for function in functions {
                 found.entered.push((function, *at));
                 self.parameters(*at, function, is_for_it, found);
                 found.below.insert(function);
-                let is_whole = self.gives_more_than_a_field(*at);
+                // One inside this function sees all that this one sees.
+                let is_whole = self.gives_more_than_a_field(*at) || self.flow.is_inner(function);
                 match left.checked_sub(1) {
                     Some(left) if is_whole => {
                         let before = found.seen.only.take();
@@ -417,9 +423,9 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let Some(Role::Args(added)) = self.flow.roles.spread_into(call) else {
             return;
         };
-        let given = program.given(call, function);
+        let given = given(program, call, function);
         let given: HashSet<usize> = given.into_iter().map(|(index, _)| index).collect();
-        let bound = program.first_given(call, function);
+        let bound = first_given(program, call, function);
         for (index, parameter) in program.parameters(function).iter().enumerate() {
             let is_field = parameter.star == Star::None
                 && index >= bound
@@ -534,8 +540,8 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let Some(Role::Args(added)) = self.flow.roles.spread_into(call) else {
             return Vec::new();
         };
-        let given = program.given(call, function);
-        let bound = program.first_given(call, function);
+        let given = given(program, call, function);
+        let bound = first_given(program, call, function);
         let parameters = program.parameters(function).into_iter().enumerate();
         parameters
             .filter(|(index, p)| {

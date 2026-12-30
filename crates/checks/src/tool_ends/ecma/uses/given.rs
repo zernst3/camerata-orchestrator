@@ -4,7 +4,7 @@ use super::super::dispatch::called;
 use super::super::libraries::{callee_of, library_of, MAX_INNER};
 use super::super::mended::asks_for_none;
 use super::super::needs::is_log;
-use super::super::roles::parameter_name;
+use super::super::roles::{parameter_name, Role};
 use super::quiet::is_thrown;
 use super::{Fate, Uses};
 use crate::client_server::syntax::module::Module;
@@ -224,6 +224,16 @@ impl<'s> Uses<'_, '_, '_, 's> {
         let text = callee.map_or("", |c| tree.text(c));
         let first = tree.children(list).next() == Some(argument.node);
         if is_log(text) || is_thrown(module, call.node) {
+            return Understood;
+        }
+        // `later.push(call)`: what runs from that list later is looked at there.
+        let puts_aside = |callee| {
+            let is_push = |key| matches!(tree.text(key), "push" | "unshift");
+            tree.child(callee, "property").is_some_and(is_push)
+        };
+        let into = callee.filter(|callee| puts_aside(*callee));
+        let into = into.and_then(|callee| tree.child(callee, "object"));
+        if into.is_some_and(|list| self.flow.roles.of(here(list)) == Some(Role::Calls)) {
             return Understood;
         }
         if text == "import" || text == "require" {

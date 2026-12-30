@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::dicts::members;
 use super::makers::fields_in_order;
+use super::passed::function_in;
 use crate::client_server::syntax::{At, FileId};
 use crate::extract::python_program::{is_function, PythonProgram, Star, Value};
 use crate::tool_ends::quick::ByPlace;
@@ -80,6 +81,8 @@ impl Known {
             }
             let mut functions = Vec::new();
             let mut left = MAX_STEPS;
+            // `asyncio.to_thread(run, call)` runs `run`.
+            let callee = function_in(program, call).unwrap_or(callee);
             let is_all = functions_of((program, &outside), callee, &[], &mut left, &mut functions);
             if is_all && !functions.is_empty() {
                 known.functions.insert(call, functions);

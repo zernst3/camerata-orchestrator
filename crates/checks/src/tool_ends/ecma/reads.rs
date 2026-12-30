@@ -26,9 +26,9 @@ use crate::tool_ends::reasons::{AT_TIMES, CHECKED, DAMAGED, GOES_ON, TOO_DEEP};
 use crate::tool_ends::spoken::Spoken;
 
 /// Functions followed into one another from the code that runs a tool.
-pub(super) const MAX_FUNCTIONS: usize = 4;
+pub(super) const MAX_FUNCTIONS: usize = 12;
 /// Functions that call one another, up from the code that picks a tool.
-const MAX_CALLERS: usize = 6;
+const MAX_CALLERS: usize = 16;
 
 /// Where the code of one tool begins.
 pub(super) struct Start<'n> {
@@ -199,8 +199,14 @@ impl<'s> Runner<'_, '_, '_, 's> {
             return;
         };
         for call in self.flow.roles.callers_of(owner) {
-            if self.gives(*call) && self.flow.names(*call).has(found.start.name) {
+            let gives = self.gives(*call) || self.flow.is_inner(owner);
+            if gives && self.flow.names(*call).has(found.start.name) {
                 self.up(self.flow.owner(*call), left, found);
+            }
+        }
+        for call in self.flow.roles.goes_through(owner) {
+            if self.flow.names(call).has(found.start.name) {
+                self.up(self.flow.owner(call), left, found);
             }
         }
     }
@@ -248,14 +254,21 @@ impl<'s> Runner<'_, '_, '_, 's> {
             if is_for_it {
                 self.fits(module, *at, owner, found);
             }
-            if !module.tree.is(at.node, "call_expression") || !self.gives(*at) {
+            if !module.tree.is(at.node, "call_expression") {
                 continue;
             }
-            if let Some(function) = self.flow.roles.callee(*at) {
+            let gives = self.gives(*at);
+            let function = self.flow.roles.callee(*at);
+            let function = function.filter(|function| gives || self.flow.is_inner(*function));
+            let each = self.flow.roles.gets_each(*at);
+            let function = function.or(each);
+            if let Some(function) = function {
                 found.below.insert(function);
                 match left.checked_sub(1) {
                     Some(left) => {
-                        let only = self.only(module, *at);
+                        // One inside this function sees all that this one sees.
+                        let is_inner = each.is_some() || self.flow.is_inner(function);
+                        let only = (!is_inner).then(|| self.only(module, *at)).flatten();
                         let before = std::mem::replace(&mut found.seen.only, only);
                         self.down(function, left, found);
                         found.seen.only = before;

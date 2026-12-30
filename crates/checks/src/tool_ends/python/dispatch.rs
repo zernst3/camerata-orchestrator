@@ -12,6 +12,7 @@ use super::dicts::{code_of, dict, function, made_texts, may_be_function, members
 use super::flow::{operator, Flow};
 use super::held::given_to_class;
 use super::makers::Takes;
+use super::passed::function_in;
 use super::passed_on::is_passed_on;
 use super::reads::{call_of_own, Runner, Start};
 use super::roles::{operands, Role, Roles};
@@ -670,6 +671,12 @@ fn called_in(
                     key,
                     others,
                 });
+            }
+            // `pool.submit(TABLE[name], **args)`.
+            "argument_list" => {
+                let call = here(tree.parent(up));
+                let is_it = function_in(program, call) == Some(here(node));
+                return is_it.then_some(Called { call, key, others });
             }
             "assignment" if field == "right" => {
                 name = Some(

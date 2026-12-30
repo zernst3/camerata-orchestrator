@@ -25,6 +25,7 @@
 
 mod about;
 mod acts;
+mod aside;
 mod beside;
 mod described;
 mod dicts;
@@ -39,6 +40,7 @@ mod mended;
 mod missing;
 mod needs;
 mod parts;
+mod passed;
 mod passed_on;
 mod protocol;
 mod reads;

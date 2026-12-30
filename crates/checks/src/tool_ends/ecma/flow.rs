@@ -28,6 +28,8 @@ pub(super) struct Flow<'a, 'p, 's> {
     tables: RefCell<HashMap<At, Names>>,
     /// The one tool a model gets in a function.
     only: RefCell<HashMap<At, Names>>,
+    /// The functions inside others that see a tool call there.
+    inner: RefCell<HashMap<At, bool>>,
     kept: Kept,
     calls: Cell<usize>,
     /// Whether the question at hand went through more functions than are followed.
@@ -48,6 +50,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
             roles,
             tables: RefCell::default(),
             only: RefCell::default(),
+            inner: RefCell::default(),
             kept: Kept::default(),
             calls: Cell::new(0),
             is_cut: Cell::new(false),
@@ -60,6 +63,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let all = known.as_ref().map_or(names.clone(), |k| k.or(names));
         self.tables.borrow_mut().insert(function, all);
         self.kept.clear();
+        self.inner.borrow_mut().clear();
     }
 
     /// Say that the code of `function` gives its model no tool but this one.
@@ -67,6 +71,7 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let names = Names::only([name.to_string()]);
         self.only.borrow_mut().insert(function, names);
         self.kept.clear();
+        self.inner.borrow_mut().clear();
     }
 
     /// The function a place belongs to, or the root of its file.
@@ -95,6 +100,39 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let up = module.tree.parent(function.node);
         is_inline(&module.tree, function.node)
             || (module.function_of(up).is_some() && self.roles.callers_of(function).is_empty())
+    }
+
+    /// Whether a function stands inside another one and uses the tool call that it sees there,
+    /// whatever its callers give it.
+    pub(super) fn is_inner(&self, function: At) -> bool {
+        let Some(module) = self.program.module(function.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        if module.function_of(tree.parent(function.node)).is_none() {
+            return false;
+        }
+        if let Some(known) = self.inner.borrow().get(&function) {
+            return *known;
+        }
+        let mut names = tree.subtree(function.node).filter(|node| {
+            matches!(
+                tree.kind(*node),
+                "identifier" | "shorthand_property_identifier"
+            )
+        });
+        let (start, end) = tree.span(function.node);
+        let is_from_around = |node| {
+            let key = module.key_of(tree.text(node), node);
+            key.is_some_and(|(scope, _)| {
+                let (from, to) = tree.span(scope);
+                from <= start && end <= to && scope != function.node
+            })
+        };
+        let sees = names
+            .any(|node| is_from_around(node) && self.roles.of(At { node, ..function }).is_some());
+        self.inner.borrow_mut().insert(function, sees);
+        sees
     }
 
     /// The names the code at `at` can run for.
@@ -134,16 +172,22 @@ impl<'a, 'p, 's> Flow<'a, 'p, 's> {
         let is_cut = self.is_cut.replace(false);
         self.calls.set(self.calls.get() + 1);
         let mut found = self.tables.borrow().get(&function).cloned();
+        let is_inner = self.is_inner(function);
         for call in self.roles.callers_of(function) {
-            let gives = self.program.module(call.file).is_some_and(|m| {
-                let mut arguments = m.arguments(call.node).into_iter();
-                arguments.any(|node| self.roles.of(At { node, ..*call }).is_some())
-            });
+            let gives = is_inner
+                || self.program.module(call.file).is_some_and(|m| {
+                    let mut arguments = m.arguments(call.node).into_iter();
+                    arguments.any(|node| self.roles.of(At { node, ..*call }).is_some())
+                });
             // One that calls itself brings no new name.
             if gives && self.owner(*call) != function {
                 let names = self.names(*call);
                 found = Some(found.map_or_else(|| Names::clone(&names), |found| found.or(&names)));
             }
+        }
+        for call in self.roles.goes_through(function) {
+            let names = self.names(call);
+            found = Some(found.map_or_else(|| Names::clone(&names), |found| found.or(&names)));
         }
         self.calls.set(self.calls.get() - 1);
         let found = Rc::new(found.unwrap_or_else(Names::all));

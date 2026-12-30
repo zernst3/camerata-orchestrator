@@ -548,8 +548,12 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     .arguments(call)
                     .first()
                     .is_some_and(|a| is_inline(tree, *a) && tree.child(*a, "body").is_some());
-                let is_followed = self.flow.roles.of(At { file, node: call });
-                Err(if runs_here || is_followed.is_some() {
+                let at = At { file, node: call };
+                let is_followed = self.flow.roles.of(at).is_some()
+                    || self.flow.roles.gets_each(at).is_some()
+                    // What is put into it was looked at there.
+                    || matches!(method, "push" | "unshift" | "splice" | "reverse");
+                Err(if runs_here || is_followed {
                     Understood
                 } else {
                     Loose(what.goes_to(tree.text(member)))

@@ -3,6 +3,7 @@
 
 mod apps;
 mod as_written;
+mod aside;
 mod ask;
 mod beside;
 mod changed;
@@ -15,6 +16,7 @@ mod described_ecma;
 mod described_python;
 mod described_twice;
 mod given;
+mod inner;
 mod insists;
 mod joins;
 mod keys;
@@ -23,6 +25,7 @@ mod makers_python;
 mod many;
 mod order;
 mod own_ecma;
+mod passed;
 mod protocol;
 mod renamed;
 mod run_ecma;

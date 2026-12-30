@@ -2,6 +2,7 @@
 
 use super::dicts::bare;
 use super::flow::{operator, Flow};
+use super::passed::given;
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
@@ -62,7 +63,7 @@ pub(super) fn named_by_callers(
     let default = program.parameters(function).get(index)?.default;
     let default = default.and_then(|node| program.text(At { node, ..function }));
     let callers = program.callers(function).iter().map(|call| {
-        let given = program.given(*call, function).into_iter();
+        let given = given(program, *call, function).into_iter();
         let key = match given.into_iter().find(|(i, _)| *i == index) {
             Some((_, at)) => program.text(at),
             None => default.clone(),
