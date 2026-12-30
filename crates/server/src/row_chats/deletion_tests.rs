@@ -146,6 +146,8 @@ fn no_question_brings_the_file_of_a_deleted_project_back() {
                 threads.spawn(|| {
                     while !stop.load(Ordering::Relaxed) {
                         let _ = ask(&store, &project, REPO);
+                        // Four threads that never pause can keep the deletion from its turn.
+                        std::thread::sleep(std::time::Duration::from_micros(100));
                     }
                 });
             }
