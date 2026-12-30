@@ -1300,3 +1300,71 @@ fn a_saved_router_choice_is_the_selected_chat_option_and_no_model_stands_in_for_
     // The word is offered once, as the router: never again as a "current" model.
     assert_eq!(chat.matches("value=\"router\"").count(), 1, "{chat}");
 }
+
+// ── A change that is still on its way when the settings open ────────────────────────────
+
+thread_local! {
+    /// What ends the change that is on its way in [`a_slow_change`].
+    static STORED: RefCell<Option<tokio::sync::oneshot::Receiver<()>>> = const { RefCell::new(None) };
+}
+
+/// The settings, opened while a change of their project is on its way to the server.
+fn a_slow_change() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(WritesOut::default);
+    let fake = FAKE.with(|f| f.borrow().clone().expect("the test set the fake").0);
+    let of_the_server = fake.clone();
+    use_hook(move || {
+        let stored = STORED.with(|s| s.borrow_mut().take().expect("the test set the end"));
+        run_to_the_end_of(
+            "p-1",
+            async move {
+                stored.await.unwrap();
+                let mut project = of_the_server.project.borrow_mut();
+                project["backend"] = json!("cli");
+                project["client_engagement"] = json!(false);
+                apply_step(&mut project, "finder_model", "claude-sonnet-5-5");
+            },
+            |()| {},
+            |()| {},
+        );
+    });
+    rsx! {
+        InspectionSettingsHost { project_id: "p-1".to_string(), api: InspectionApi(fake) }
+    }
+}
+
+/// Review 1 of "Nothing false", later point 3: a control holds the value it was built with, so the
+/// old one would have stood there as the one in use for as long as the settings were open.
+#[tokio::test(flavor = "current_thread")]
+async fn settings_opened_during_a_very_slow_change_show_the_new_values_once_it_is_stored() {
+    let (store, stored) = tokio::sync::oneshot::channel();
+    STORED.with(|s| *s.borrow_mut() = Some(stored));
+    FAKE.with(|f| *f.borrow_mut() = Some((Fake::new(), false)));
+    let mut screen = Screen::mount(a_slow_change);
+    screen.pump(2 * WRITES_WAIT.as_millis() as u64).await;
+    let is_cli = |html: &str| {
+        let button = tag_of(
+            html,
+            &format!("{}CLI", crate::cockpit::rules::BACKEND_SEG_ID_PREFIX),
+        );
+        button.contains("backend-seg-active")
+    };
+    let is_for_a_client =
+        |html: &str| tag_of(html, crate::cockpit::rules::CLIENT_ENGAGEMENT_ID).contains("checked");
+    let html = screen.html();
+    assert!(html.contains(STILL_SAVING), "{html}");
+    assert!(!is_cli(&html) && is_for_a_client(&html), "{html}");
+
+    store.send(()).unwrap();
+    screen.pump(2 * WRITES_WAIT.as_millis() as u64).await;
+    let html = screen.html();
+    assert!(!html.contains(STILL_SAVING), "{html}");
+    assert!(is_cli(&html), "{html}");
+    assert!(!is_for_a_client(&html), "{html}");
+    let finder = select_of(&html, "is-model-finder_model");
+    assert!(
+        finder.contains("value=\"claude-sonnet-5-5\" selected"),
+        "{html}"
+    );
+}

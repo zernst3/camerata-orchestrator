@@ -6,7 +6,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::click_harness::Mounted;
-use crate::cockpit::project_editors::{BRIEF, SAVE_BRIEF};
+use crate::cockpit::project_editors::{
+    BRIEF, EDITED_LEARNING, LEARNING, SAVE_BRIEF, SAVE_LEARNING, TYPED_SINCE,
+};
 use crate::cockpit::rules::{ImportRulesetForm, IMPORT_RULESET, RULESET_TO_IMPORT};
 use crate::cockpit::scan_exclusions::{
     ScanExclusionsEditor, CHANGED_ELSEWHERE, EXCLUSIONS_SAVE_ID, EXCLUSIONS_TEXT_ID,
@@ -427,6 +429,79 @@ async fn a_form_that_is_left_before_the_answer_is_saved_all_the_same() {
             page.html()
         );
     }
+}
+
+/// A learning of a project, and the messages of the window.
+fn a_learning() -> Element {
+    use_context_provider(FormSessions::default);
+    use_context_provider(crate::cockpit::tree::WritesOut::default);
+    let toasts = use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    let refresh = use_signal(|| 0_u32);
+    let project: crate::cockpit::ProjectView = serde_json::from_value(json!({
+        "id": "p1", "name": "Hearth", "repos": [],
+        "memory": [{ "id": "m1", "kind": "decision", "text": "as it was", "status": "approved" }],
+    }))
+    .unwrap();
+    rsx! {
+        crate::cockpit::MemoryEditor { project, refresh }
+        for toast in toasts.read().iter() {
+            p { "Toast: {toast.message}" }
+        }
+    }
+}
+
+/// Opens the learning, saves `text` and types `since` before the server has answered.
+async fn change_the_learning(is_taken: bool, text: &str, since: Option<&str>) -> Mounted {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p1/memory/m1"))
+        .respond_with(
+            ResponseTemplate::new(if is_taken { 200 } else { 500 })
+                .set_body_json(json!({ "ok": is_taken }))
+                .set_delay(std::time::Duration::from_millis(300)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount_app(a_learning);
+    page.click(LEARNING);
+    page.pump(20).await;
+    page.type_text(EDITED_LEARNING, text);
+    page.pump(20).await;
+    page.click(SAVE_LEARNING);
+    page.pump(50).await;
+    if let Some(since) = since {
+        page.type_text(EDITED_LEARNING, since);
+    }
+    page.pump(600).await;
+    page
+}
+
+/// Review 1 of "Nothing false", later point 3: the refusal was said, and no test noticed it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_learning_that_was_not_saved_stays_in_its_form_and_says_so() {
+    let page = change_the_learning(false, "said better", None).await;
+    let html = page.html();
+    assert!(html.contains("Toast: Could not save the entry."), "{html}");
+    assert!(holds(&page, "said better"), "{html}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_saved_learning_closes_its_form_only_when_nothing_was_typed_since() {
+    let page = change_the_learning(true, "said better", None).await;
+    assert!(!page.html().contains(SAVE_LEARNING), "{}", page.html());
+    assert!(!page.html().contains("Toast:"), "{}", page.html());
+
+    let page = change_the_learning(true, "said better", Some("said better still")).await;
+    let html = page.html();
+    assert!(holds(&page, "said better still"), "{html}");
+    assert!(
+        html.contains(&format!("Toast: {TYPED_SINCE}")),
+        "the form that stays open says why: {html}"
+    );
 }
 
 /// How far two colours (`#rrggbb`) are apart, as WCAG counts it: 1 to 21.

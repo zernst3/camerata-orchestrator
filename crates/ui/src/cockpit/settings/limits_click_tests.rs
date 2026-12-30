@@ -836,3 +836,34 @@ async fn a_typed_limit_says_that_it_is_not_saved_until_it_is() {
     m.until("the line goes", |h| !h.contains(NOT_SAVED)).await;
     assert!(m.html().contains("value=\"7\""), "the 7 is in use now");
 }
+
+/// Review 1 of "Nothing false", later point 3: what is typed during the save is no part of it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_limit_typed_while_another_is_being_saved_stays_and_says_so() {
+    use crate::cockpit::kept_forms::{NOT_SAVED, NOT_SAVED_MARK};
+    let (server, held) = stub(project()).await;
+    held.lock().unwrap().save_delay = Duration::from_millis(600);
+    let (mut m, _env) = open_limits(&server).await;
+    m.type_into("limit-input-agents_at_once", "7").await;
+    m.click("limits-save").await;
+    m.type_into("limit-input-agents_at_once", "9").await;
+    assert!(m.toasts().is_empty(), "the save is still on its way");
+    m.until("the save answered", |h| {
+        !tag_of(h, "limits-save").contains("disabled")
+    })
+    .await;
+    assert_eq!(m.toasts().last().map(String::as_str), Some(SAVED_MESSAGE));
+    assert_eq!(posts(&held)[0]["run"]["agents_at_once"], 7);
+    assert!(
+        tag_of(&m.html(), "limit-input-agents_at_once").contains("value=\"9\""),
+        "{}",
+        m.html()
+    );
+    assert_eq!(text_of(&m.html(), NOT_SAVED_MARK), NOT_SAVED);
+
+    held.lock().unwrap().save_delay = Duration::ZERO;
+    m.click("limits-save").await;
+    m.until("the line goes", |h| !h.contains(NOT_SAVED)).await;
+    assert_eq!(posts(&held)[1]["run"]["agents_at_once"], 9);
+}

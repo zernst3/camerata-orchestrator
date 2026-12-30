@@ -6,6 +6,13 @@ use super::*;
 /// The `data-control` marks of the product brief.
 pub(super) const BRIEF: &str = "product-brief";
 pub(super) const SAVE_BRIEF: &str = "product-brief-save";
+/// The marks of a learning in the list and of the form that changes it.
+pub(super) const LEARNING: &str = "learning";
+pub(super) const EDITED_LEARNING: &str = "learning-edited";
+pub(super) const SAVE_LEARNING: &str = "learning-save";
+/// The form of a learning stays open after **Save** when it holds something newer.
+pub(super) const TYPED_SINCE: &str =
+    "The entry is saved. What stands in the form now is not saved yet.";
 
 /// Editor for the per-project PRODUCT BRIEF (#112): a scaffolded free-text area + Save. The brief
 /// feeds agent grounding (the "why / for-whom / quality bar") and travels with the project export.
@@ -411,6 +418,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                             div { key: "{m.id}", class: "mem-row mem-{m.status}",
                                 div {
                                     class: "mem-row-main mem-clickable",
+                                    "data-control": LEARNING,
                                     title: "Click to view / edit",
                                     onclick: move |_| {
                                         edit_text.set(open_text.clone());
@@ -522,6 +530,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                         }
                         textarea {
                             class: "mem-edit-text",
+                            "data-control": EDITED_LEARNING,
                             rows: 8,
                             value: "{edit_text}",
                             oninput: move |e| edit_text.set(e.value()),
@@ -529,6 +538,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                         div { class: "mem-edit-actions",
                             button {
                                 class: "btn-run",
+                                "data-control": SAVE_LEARNING,
                                 disabled: edit_text().trim().is_empty(),
                                 onclick: move |_| {
                                     let id = pid_modal.clone();
@@ -536,6 +546,7 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                                     let t = edit_text();
                                     let k = edit_kind();
                                     let (folder, to, of) = (app_folder(), id.clone(), eid.clone());
+                                    let was_sent = (t.clone(), k.clone());
                                     save_form(
                                         &id,
                                         async move { save_memory_edit(&folder, &to, &of, &k, &t).await },
@@ -545,8 +556,13 @@ pub(super) fn MemoryEditor(project: ProjectView, refresh: Signal<u32>) -> Elemen
                                                 crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not save the entry.");
                                                 return;
                                             }
-                                            if edit_id.peek().as_ref() == Some(&eid) {
+                                            let holds = (edit_text.peek().clone(), edit_kind.peek().clone());
+                                            if edit_id.peek().as_ref() != Some(&eid) {
+                                                // Another entry is open by now, or none.
+                                            } else if holds == was_sent {
                                                 edit_id.set(None);
+                                            } else {
+                                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, TYPED_SINCE);
                                             }
                                             read_again(refresh);
                                         },

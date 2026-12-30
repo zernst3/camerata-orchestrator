@@ -49,6 +49,7 @@ The later points of the reviews that hid, lost or falsified something. All of th
 |---|---|
 | A form that was left between **Save** and the answer said "Not saved yet." on a saved value. An imported ruleset stayed in its field, ready to be imported twice | The answer reaches the form above the page, and the message about it comes on whichever screen you are |
 | A saved change of a learning that the server refused said nothing | "Could not save the entry." |
+| What was typed into a learning while its **Save** was on its way went with the form, which closed when the answer came | The form stays open with the newer text, and a message says "The entry is saved. What stands in the form now is not saved yet." |
 | A summary for the client was thrown away when the server never said which inspection it was written for, or when that inspection already had another one | It stands in the export panel under "You wrote this for an earlier inspection", with **Copy** |
 | After **Change the client name** the old refusal stayed under the export button | It goes when the new name is stored. Every other refusal stays |
 | Settings that opened again during a very slow change showed the old value as the one in use | "A change is still being saved" stands above them, and they show the new value once it is stored |
