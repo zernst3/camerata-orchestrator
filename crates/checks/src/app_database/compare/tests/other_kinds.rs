@@ -54,3 +54,20 @@ const db = new Database('cache.db'); db.prepare('select k from cache_items').all
     let found = compared_with(&[made], "", &[("src/a.ts", &own)]);
     assert_eq!(differences(&found), ["column orders.zz (never made)"]);
 }
+
+/// The files of a small store on the device have a folder of their own.
+#[test]
+fn a_table_that_only_the_other_store_has() {
+    let lite = "CREATE TABLE `tags` (`id` text PRIMARY KEY NOT NULL, `key` text NOT NULL);
+CREATE TABLE `n` (`id` integer PRIMARY KEY AUTOINCREMENT);";
+    let store = [("local/migrations/0001_a.sql", lite)];
+    let code = "supabase.from('tags').insert({ id });";
+    let found = compared_with(&[ORDERS], code, &store);
+    assert_eq!(differences(&found), Vec::<String>::new());
+    assert!(found.not_compared[0]
+        .reason
+        .contains("another kind of database"));
+    // Without other files they are the ones of the app.
+    let found = compared_with(&[], code, &store);
+    assert_eq!(differences(&found), ["left out tags.key (needed)"]);
+}

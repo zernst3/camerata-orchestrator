@@ -16,11 +16,13 @@
 
 mod aliases;
 mod behind;
+mod built;
 pub mod compare;
 mod coverage;
 mod generated_types;
 mod left_out;
 mod models;
+mod other_kind;
 mod other_sources;
 mod settings;
 mod sql_files;
@@ -68,9 +70,13 @@ pub fn readers() -> Vec<Box<dyn Reader>> {
 /// What `readers` find in a repository, put together.
 pub fn read(files: &[(String, String)], readers: &[Box<dyn Reader>]) -> RepoDatabase {
     let mut found = RepoDatabase::default();
+    built::say(files, &mut found);
+    let without = built::without(files);
+    let files = without.as_deref().unwrap_or(files);
     for reader in readers {
         found.add(reader.read(files));
     }
+    other_kind::leave_open(files, &mut found);
     found.queries_not_read = one_cause_once(std::mem::take(&mut found.queries_not_read));
     supabase_js::settle(&mut found);
     found.named_in_sql = behind::named_in_sql(files, &found);
