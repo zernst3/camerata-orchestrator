@@ -82,3 +82,28 @@ The two choices on the design page are put fairly. For the second one, A seems r
 ## Not checked
 
 No app was started. Whether a report is true was read in the code. The 1,502 apps of the author were not run again here, only the 99 packages. The compiled folder of one app was moved so that it is read. The small apps show what the check does with a way of writing, and not how often it occurs.
+
+## A look between, `c80712b0f`
+
+No verdict, because nothing is marked as ready. The same eleven apps, the 99 packages, and all small apps.
+
+| | Marker 1 | `c80712b0f` |
+|---|---|---|
+| Reported for certain, of 47 | 24 | 24 |
+| Can't tell, or left to a person | 17 | 18 (3 left to a person) |
+| Passed over without a word | 6 | 5 |
+| False reports on real apps, look-alikes and the 99 packages | 0 | 0 |
+| The 4 further correct copies and the 19 correct small apps | 10 reported | **0 reported** |
+
+**Cause 27 is repaired in all five ways, and no fault got lost for it.** The six controls are still certain. A service is now compared only with the code that its image has, and that also settles a good part of cause 29. Names with the word of a tool have their line or a report (cause 24, open half). The time is the same. The tests were not run here for this look.
+
+**32 new correct small apps for the new rules: 9 are reported.** Three causes, the first is the one to repair:
+
+30. **`_FILE` is looked for as the text `_FILE` alone, and in every file (`stands_alone` in `whole_ends.rs`).** That goes wrong in both directions.
+    - *Correct, and reported:* `local f="$1_FILE"` in a start script, because the `1` counts as a letter of the name; `if k.lower().endswith("_file")`; `k.endswith("FILE")`; and a package that does it by itself. `environ.FileAwareEnv()` of `django-environ` reads `NAME_FILE` for every `NAME` (checked in the code of 0.14.0, `fileaware_mapping.py`).
+    - *Wrong, and now silent:* the word in a **comment** of any file is enough, and `MAIL_API_KEY_FILE` that nothing reads gets no line. At marker 1 it was certain. It is the same when the start script of the **database image** in the repository has the loop, and when the app's own script does it for named settings only (`file_env MYSQL_PASSWORD`) and this one isn't among them. The last two are likely mistakes in real apps: the secret is handed over as a file, and nobody opens it.
+    - What would hold: code and not comments; code of the same program (that is known now, `Images`); for a function that gets a name, the name has to be among its calls. When it isn't sure, a line, and never nothing.
+31. **An image of a language with a program of somebody else.** `FROM python`, `RUN pip install some-relay`, `CMD ["some-relay"]`, no `COPY`. "Nothing is copied, so the code comes in some other way" makes it the app. That needs a sign, such as a mounted folder or a `git clone`. The same with `npm install -g`. Less often: a program of somebody else that is put in front of the app (`COPY --from=company/agent`), and which has settings too.
+32. **Fixed names of the system**, when the app has a similar one of its own: `SSL_CERT_FILE` beside `SSL_CERT`, `HTTP_PROXY` beside `HTTP_PROXY_URL`, `PYTHONPATH` beside `PYTHON_PATH`. No package has to be installed for these. Names of installed packages are held back already, and rightly.
+
+**Still open, and worth the most now:** the lines for causes 16 and 28 (5 silent faults), then the certain side. With 24 of 47 the share hasn't moved, so false reports are no longer what stands between this check and "usable". The missing certain reports are.

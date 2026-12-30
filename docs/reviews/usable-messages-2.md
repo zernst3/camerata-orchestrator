@@ -133,3 +133,39 @@ No verdict, because nothing is marked as ready.
 ### `7917333bc`, one commit later
 
 21 of 40 are certain now. The mistake with two packages on one line of `package.json` is repaired in all four ways that were tried. A task name that nothing has is certain, because a name that is only compared no longer stands for a start. No small app and no real app changed otherwise. **Still to repair before the marker:** the field that is read before the kind is looked at (2 false reports on one real app), and the time (10 seconds for the app that took 3).
+
+## A third look between, `5ba655d69`
+
+No verdict, because nothing is marked as ready.
+
+| | `7917333bc` | `5ba655d69` |
+|---|---|---|
+| Reported for certain, of 40 | 21 | 21 |
+| False reports on real apps | 2, on one app | **0** |
+| Time of the app that takes longest for its size | 10 s | **3 s** |
+| Certain reports on 99 unchanged packages | 21 | 19, the two false ones are gone |
+
+**Both points of the last look are repaired:** the field that is read before the kind is looked at (all three ways of writing it, and the controls are still found), and the time. A receiver that hands the message on is followed now, and on small apps this works very well: a table of handlers, a reducer, a state, a hook, a function that a component gets. All seven faults of this kind are certain, where none was before. On the real apps here it changes nothing yet.
+
+**But it brings a new and frequent false report, please repair it before the marker.** Of 32 correct small apps for receivers, 7 are reported, and none of them before this commit. Each has **a way for all other messages**:
+
+```js
+(handlers[msg.type] ?? other)(msg);                         // "sent, and nothing receives it"
+(handlers[msg.type] || handlers.default)(msg);              // "`default` is received, and nothing sends it"
+const f = handlers.get(msg.type); if (f) f(msg); else log(msg);
+handlers.get(msg.type)?.(msg); handlers.get("*")?.(msg);    // "`*` is received, and nothing sends it"
+this.emit(m.type, m); this.emit("*", m);
+```
+
+`or_nothing` in `behind.rs` keeps the left side of `||` and `??` and forgets the right one, and it is used for the function that is called as well as for lists. When the right side is a function, or the table under a fixed name, every message reaches it. Then nothing is "sent, and nothing receives it" any more, and a fixed name that the table is asked with is no name of a message. The same goes for a second call beside the first, and for `else`. The road "a function that sees every message may handle it" exists already.
+
+**Faults without a line:** in a class whose table is also changed in a way that isn't read (`off` with `filter`), a message that nobody handles counts as "agrees". The table isn't complete, so "can't tell" with that reason belongs there. A wrong name in the same table is certain, and rightly.
+
+**Python, 20 correct small apps, 4 reported.** Nested models, functions that `yield`, and parts set after the message is made are compared now, and most of the hard cases are quiet (an alias, a computed field, a serializer of the inner model, two returns). Reported are
+
+- a message whose **inner part** is changed on the way: `m["order"]["nick"] = ...` in the function that sends it, in a helper, or in the loop over what is yielded. One of the three was reported before too. A change of the message itself is known already, a change one level below isn't;
+- `@field_serializer("order")` in the outer model. It replaces what the inner model gives.
+
+**Can't tell, with a reason that isn't true:** `data["type"] = type; send_json(data)` with `**data`, and `send_json(await q.get())` without a name between. Both say "a name that is put together at run time". With a name between, the queue is followed.
+
+**Small:** in one report the same place is named twice (`x.js:389, x.js:389`), and the pair is counted twice. A message that the page itself hands to its reducer (`dispatch({ type: "RESET" })`) is "can't tell", though its sender stands there.
