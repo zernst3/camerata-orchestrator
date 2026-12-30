@@ -313,7 +313,15 @@ impl DecisionTransport for Store {
         for d in self.records.borrow_mut().iter_mut().filter(|d| of_it(d)) {
             d.revoked_at = Some(NOW.into());
         }
+        // The server names the row when it was decided after the record.
+        let records = self.records.borrow();
+        let since = |d: &&Decision| row.as_ref().is_some_and(|r| r.key == d.key);
+        let after = records.iter().skip_while(|d| d.id != id).skip(1);
+        let decided_since = after.filter(|d| d.is_active()).find(since);
         match self.next.take() {
+            Fate::Answered if decided_since.is_some() => {
+                Err(OpError::Changed("Decided again since: a.".into()))
+            }
             Fate::Answered => Ok(()),
             _ => Err(OpError::Unreachable("the answer was lost".into())),
         }

@@ -115,7 +115,8 @@ struct Before {
     shows: Disposition,
     /// How severe the row was shown when `shows` was decided, when that waited too.
     severity: Option<String>,
-    /// The record in force on a row that showed no decision: one that does not count for it.
+    /// The record that stays on a row that showed no decision: one that does not count for it. None
+    /// when the row showed no decision because the reviewer took it back.
     uncounted: Option<String>,
 }
 
@@ -714,8 +715,9 @@ impl DecisionQueue {
         let shows = wanted.get(&req.key).cloned().unwrap_or_default();
         let was = Before {
             severity: bridge.shown_severity(&req.key),
-            uncounted: Some(bridge.last_live(&req.key))
-                .filter(|id| !shows.state.is_decided() && !id.is_empty()),
+            uncounted: (!shows.state.is_decided())
+                .then(|| bridge.left_under(&req.key))
+                .flatten(),
             shows,
         };
         self.before.borrow_mut().insert(req.key.clone(), was);

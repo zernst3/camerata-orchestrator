@@ -616,6 +616,17 @@ impl DecisionBridge {
         &synced.ids[left.map_or(0, |at| at + 1)..]
     }
 
+    /// The record that stays on a row shown without a decision. When an undo waits there it is the
+    /// one that undo leaves, so none after Move to Unresolved. Otherwise it is the record in force,
+    /// unless that counts as the row's decision.
+    pub(crate) fn left_under(&self, key: &str) -> Option<String> {
+        match self.stamps.get(key) {
+            Some((waits, stamp)) if !waits.state.is_decided() => stamp.leaves.clone(),
+            _ if self.synced.contains_key(key) => None,
+            _ => Some(self.last_live(key)).filter(|id| !id.is_empty()),
+        }
+    }
+
     /// The undo that waits on the row takes back what was decided after the record `id` only.
     pub(crate) fn note_leaves(&mut self, key: &str, id: String) {
         if let Some((_, stamp)) = self.stamps.get_mut(key) {

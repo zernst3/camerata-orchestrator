@@ -384,15 +384,19 @@ async fn sent<R>(
     answer
 }
 
+/// Take back `decision_ids`, the records of one row, oldest first. Until the last one is through,
+/// the row still has a later decision, and that is the reviewer's own: only what the server says
+/// about the last one it took back tells of a decision made elsewhere.
 async fn revoke_all<T: DecisionTransport>(t: &T, decision_ids: &[String]) -> Result<(), OpError> {
     let mut changed = Ok(());
     for id in decision_ids {
         match t.revoke(id, false).await {
             // The others of the row are to be taken back all the same.
             Err(OpError::Changed(message)) => changed = Err(OpError::Changed(message)),
+            // Nothing was decided after this one.
+            Ok(()) => changed = Ok(()),
             // Already gone, or already revoked: as good as revoked.
-            Ok(())
-            | Err(OpError::Refused {
+            Err(OpError::Refused {
                 status: 404 | 409, ..
             }) => {}
             Err(e) => return Err(e),

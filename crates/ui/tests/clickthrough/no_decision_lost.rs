@@ -25,6 +25,7 @@ const SAVED: Seed = Seed::Base.then(save_the_inspection);
 /// Every row that holds an export is decided, and the row in `COVERED` is not.
 pub(super) const ALMOST_DECIDED: Seed = Seed::Clean.then(save_with_one_row_undecided);
 const MERGED: Seed = Seed::Base.then(save_with_the_row_merged);
+const RULED_OUT: Seed = Seed::Base.then(save_with_the_row_ruled_out);
 
 pub(super) fn save_the_inspection(project: &SeededProject) {
     let report = latest_inspection(project);
@@ -68,6 +69,19 @@ fn save_with_the_row_merged(project: &SeededProject) {
     project.post(
         &format!("/api/projects/{}/decisions", project.project),
         &merge,
+    );
+}
+
+fn save_with_the_row_ruled_out(project: &SeededProject) {
+    save_the_inspection(project);
+    let report = latest_inspection(project);
+    let findings = report["findings"].as_array().expect("findings");
+    let on_the_row = |f: &&Value| f["path"] == FILE && f["line"] == LINE;
+    let row = findings.iter().find(on_the_row).expect("the row");
+    project.post(
+        &format!("/api/projects/{}/decisions", project.project),
+        &json!({ "scope": "site", "key": row["site_key"], "state": "false_positive",
+                 "reason": "called by reflection" }),
     );
 }
 
@@ -630,5 +644,52 @@ fn a_waiting_decision_that_was_changed_is_not_taken_on_a_row_that_became_critica
     let said = format!("{} is critical now and was ", row.place);
     stack.wait_for("what changed", &screen_says(&said));
     assert!(on(&stack.try_store("decisions").unwrap_or_default(), &row).is_empty());
+    stack.assert_no_model_calls();
+}
+
+/// A row stored as False positive gets another decision whose answer is lost, goes to Unresolved, is
+/// decided again and that is undone. The row shows Unresolved, and the decision that was taken back
+/// does not come back with the server.
+#[test]
+fn an_undo_after_move_to_unresolved_brings_back_no_decision_that_was_taken_back() {
+    let stack = open(RULED_OUT);
+    let row = row_in(&stack, FILE);
+    let shows = |state: &str| {
+        format!(
+            "T.find('.site-row', {}).querySelector('.col-dec').textContent.includes({})",
+            js_str(&row.place),
+            js_str(state)
+        )
+    };
+    let look = || {
+        stack.click(".site-row .col-loc", &row.place);
+        stack.wait_text(".site-detail .site-detail-where", FILE);
+    };
+    go_to_the_row(&stack);
+    stack.wait_for("ruled out", &shows("False positive"));
+
+    stack.lose_answer("/decisions");
+    decide(&stack, "Tech debt");
+    stack.wait_for("it waits", &screen_says(NOT_STORED));
+    stack.wait_for("the second one", &shows("Tech debt"));
+    let stored = on(&stack.store("decisions"), &row);
+    assert_eq!(stored.len(), 2, "the server has it");
+    look();
+    stack.click(".site-detail button", "Move to Unresolved");
+    stack.wait_for("Unresolved", &shows("Unresolved"));
+    look();
+    decide(&stack, "Confirmed");
+    stack.wait_for("the third one", &shows("Confirmed"));
+    stack.click(LIVE_DOCK_UNDO, "Undo");
+    stack.wait_for("Unresolved again", &shows("Unresolved"));
+
+    stack.server_away(false);
+    stack.wait_for("nothing waits", &format!("!{}", screen_says(NOT_STORED)));
+    let left = on(&stack.store("decisions"), &row);
+    assert!(left.is_empty(), "every one was taken back: {left:?}");
+    stack.wait_for("the row is open", &shows("Unresolved"));
+    // Both of the reviewer's own decisions went, and no other window is named.
+    let elsewhere = screen_says("taken back elsewhere");
+    stack.wait_for("no other window is named", &format!("!{elsewhere}"));
     stack.assert_no_model_calls();
 }
