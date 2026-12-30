@@ -1,6 +1,6 @@
 # Navigation screens: what is built
 
-**Status:** built. The groups B and C, D1, D8 and E2, the long texts and the join with the landing branch of December 29 are reviewed and approved. The part "Nothing hidden, lost or false" is approved too, except for its last addition: the form of a learning that stays open, with four tests for faults that no test noticed and one for a **Start** that waits. It does not land before the owner has tried it. Branch `claude/nav-screens`.
+**Status:** built. The groups B and C, D1, D8 and E2, the long texts and the join with the landing branch of December 29 are reviewed and approved. The part "Nothing hidden, lost or false" is approved too, except for its last addition: a learning that is opened again during its save, and a test for a **Start** that waits. It does not land before the owner has tried it. Branch `claude/nav-screens`.
 **Plan:** [navigation plan of December 25, 2026](2026-12-25_navigation-plan.md). The names B1 to C4 are its stories.
 **For:** the owner, the engineering manager and the reviewer.
 
@@ -50,6 +50,7 @@ The later points of the reviews that hid, lost or falsified something. All of th
 | A form that was left between **Save** and the answer said "Not saved yet." on a saved value. An imported ruleset stayed in its field, ready to be imported twice | The answer reaches the form above the page, and the message about it comes on whichever screen you are |
 | A saved change of a learning that the server refused said nothing | "Could not save the entry." |
 | What was typed into a learning while its **Save** was on its way went with the form, which closed when the answer came | The form stays open with the newer text, and a message says "The entry is saved. What stands in the form now is not saved yet." |
+| A learning that was opened again while its **Save** was on its way showed the old text, and a second **Save** would have put that back | It shows what was sent, until the server has answered and the list is read again |
 | A summary for the client was thrown away when the server never said which inspection it was written for, or when that inspection already had another one | It stands in the export panel under "You wrote this for an earlier inspection", with **Copy** |
 | After **Change the client name** the old refusal stayed under the export button | It goes when the new name is stored. Every other refusal stays |
 | Settings that opened again during a very slow change showed the old value as the one in use | "A change is still being saved" stands above them, and they show the new value once it is stored |

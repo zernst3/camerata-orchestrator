@@ -7,7 +7,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 use crate::click_harness::Mounted;
 use crate::cockpit::project_editors::{
-    BRIEF, EDITED_LEARNING, LEARNING, SAVE_BRIEF, SAVE_LEARNING, TYPED_SINCE,
+    BRIEF, CANCEL_LEARNING, EDITED_LEARNING, LEARNING, SAVE_BRIEF, SAVE_LEARNING, TYPED_SINCE,
 };
 use crate::cockpit::rules::{ImportRulesetForm, IMPORT_RULESET, RULESET_TO_IMPORT};
 use crate::cockpit::scan_exclusions::{
@@ -431,15 +431,21 @@ async fn a_form_that_is_left_before_the_answer_is_saved_all_the_same() {
     }
 }
 
-/// A learning of a project, and the messages of the window.
+/// A learning of a project, which the page reads again once it is saved, and the messages of the
+/// window.
 fn a_learning() -> Element {
     use_context_provider(FormSessions::default);
     use_context_provider(crate::cockpit::tree::WritesOut::default);
     let toasts = use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     let refresh = use_signal(|| 0_u32);
+    let text = if refresh() == 0 {
+        "as it was"
+    } else {
+        "as it is read again"
+    };
     let project: crate::cockpit::ProjectView = serde_json::from_value(json!({
         "id": "p1", "name": "Hearth", "repos": [],
-        "memory": [{ "id": "m1", "kind": "decision", "text": "as it was", "status": "approved" }],
+        "memory": [{ "id": "m1", "kind": "decision", "text": text, "status": "approved" }],
     }))
     .unwrap();
     rsx! {
@@ -476,6 +482,54 @@ async fn change_the_learning(is_taken: bool, text: &str, since: Option<&str>) ->
     }
     page.pump(600).await;
     page
+}
+
+/// Review 3 of "Nothing false": the entry was opened again before the answer and showed the text of
+/// before. A second **Save** would have put that back over the new one.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_learning_opened_again_during_its_save_shows_what_was_sent() {
+    for is_taken in [true, false] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(if is_taken { 200 } else { 500 })
+                    .set_body_json(json!({ "ok": is_taken }))
+                    .set_delay(std::time::Duration::from_millis(300)),
+            )
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount_app(a_learning);
+        page.click(LEARNING);
+        page.pump(20).await;
+        page.type_text(EDITED_LEARNING, "said better");
+        page.pump(20).await;
+        page.click(SAVE_LEARNING);
+        page.click(CANCEL_LEARNING);
+        page.pump(20).await;
+        assert!(!page.html().contains(SAVE_LEARNING), "{}", page.html());
+        page.click(LEARNING);
+        page.pump(20).await;
+        assert!(holds(&page, "said better"), "{}", page.html());
+
+        page.pump(600).await;
+        let html = page.html();
+        if is_taken {
+            assert!(!html.contains(SAVE_LEARNING), "{html}");
+            assert!(!html.contains("Toast:"), "{html}");
+        } else {
+            assert!(holds(&page, "said better"), "{html}");
+            assert!(html.contains("Toast: Could not save the entry."), "{html}");
+            page.click(CANCEL_LEARNING);
+            page.pump(20).await;
+        }
+        // What was sent stands in for the list only until the answer is known and read.
+        page.click(LEARNING);
+        page.pump(20).await;
+        let now = ["as it was", "as it is read again"][usize::from(is_taken)];
+        assert!(holds(&page, now), "{}", page.html());
+    }
 }
 
 /// Review 1 of "Nothing false", later point 3: the refusal was said, and no test noticed it.
