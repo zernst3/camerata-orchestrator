@@ -38,6 +38,7 @@ pub mod compare;
 mod crontab;
 pub mod form;
 mod frameworks;
+mod hidden_starts;
 mod hosts;
 mod image;
 mod in_front;

@@ -62,7 +62,7 @@ pub(super) fn read(repo: &RepoView<'_>, ends: &Ends) -> Vec<App> {
 fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &Ends) -> App {
     let is_next = service.frameworks.contains(&Framework::NextJs);
     let only_next = is_next && service.frameworks.len() == 1;
-    let settings = is_next.then(|| next_settings::read(files, &service.folder));
+    let mut settings = is_next.then(|| next_settings::read(files, &service.folder));
     let mut routes: Vec<Route> = service
         .routes
         .iter()
@@ -99,6 +99,15 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
     }
     opens.extend(unread_servers::read(files, &service.folder, folders, None));
     opens.extend(pages::opens(files, &service.folder, is_next));
+    let hidden = settings.as_mut().and_then(|s| s.hidden.take());
+    if let Some((file, _)) = &hidden {
+        // Every rule of the settings is known now, as far as it matters.
+        let is_of_settings = |o: &Open| {
+            let place = o.place.as_ref();
+            o.why == Why::MayBeRewritten && place.is_some_and(|p| p.file == *file)
+        };
+        opens.retain(|o| !is_of_settings(o));
+    }
     let mut rules: Vec<Rule> = service
         .rewrites
         .iter()
@@ -115,6 +124,7 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
             }
         })
         .collect();
+    rules.extend(hidden.into_iter().flat_map(|(_, rules)| rules));
     // `client_server` knows what Next.js itself runs in front, and nothing of the host.
     let mut fronts = in_front::of_host(files, &service.folder, is_next);
     opens.extend(in_front::opens(&fronts));

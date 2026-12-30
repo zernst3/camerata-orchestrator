@@ -7,6 +7,7 @@ mod crontab;
 mod differences;
 mod doubt;
 mod final_run;
+mod hidden_starts;
 mod hosts;
 mod last_look;
 mod named_tests;

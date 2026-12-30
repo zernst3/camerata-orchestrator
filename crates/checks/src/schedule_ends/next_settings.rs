@@ -4,7 +4,7 @@
 //! Without a setting, Next.js redirects an address with a slash to the one without
 //! (<https://nextjs.org/docs/app/api-reference/config/next-config-js/trailingSlash>).
 
-use super::form::{Does, Ending};
+use super::form::{Does, Ending, Rule};
 use crate::client_server::app::slot::{slot, Slot};
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::server::next::{is_named, object_of};
@@ -18,6 +18,8 @@ pub(super) struct Settings {
     /// The lines of the functions that list the redirects and the rewrites.
     redirects: Option<Place>,
     rewrites: Option<Place>,
+    /// The file, and its rules when every one of them is read as far as it matters.
+    pub(super) hidden: Option<(String, Vec<Rule>)>,
 }
 
 impl Settings {
@@ -55,6 +57,7 @@ pub(super) fn read(files: &[(String, String)], folder: &str) -> Settings {
             },
             redirects: None,
             rewrites: None,
+            hidden: None,
         };
     };
     let Some(config) = object_of(&program, program.exported(file, "default"), MAX_FOLLOW) else {
@@ -62,6 +65,7 @@ pub(super) fn read(files: &[(String, String)], folder: &str) -> Settings {
             ending: Ending::NotShown,
             redirects: None,
             rewrites: None,
+            hidden: None,
         };
     };
     let list = |key| match program.member_of(Value::Code(config), key) {
@@ -72,6 +76,8 @@ pub(super) fn read(files: &[(String, String)], folder: &str) -> Settings {
     };
     Settings {
         ending: ending(&program, config),
+        hidden: super::hidden_starts::read(&program, config)
+            .map(|rules| (program.path(file).to_string(), rules)),
         redirects: list("redirects"),
         rewrites: list("rewrites"),
     }
