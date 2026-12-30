@@ -137,8 +137,9 @@ async fn live_semgrep_leaves_nothing_out_without_a_word() {
     for name in read {
         write(root, name, FAULT);
     }
-    // Over Semgrep's size limit and under ours.
-    let padding = "// one more line\n".repeat(60_000);
+    // Over Semgrep's size limit and under ours. One comment and not 60,000 of them: those alone take
+    // Semgrep 7 seconds to parse, and more than the 30 that a check has on a busy machine.
+    let padding = format!("/*{}*/\n", "one more word\n".repeat(73_000));
     write(root, "src/between.js", &format!("{FAULT}{padding}"));
     // The client's own ignore files decide nothing.
     write(root, ".semgrepignore", "*\n");

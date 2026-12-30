@@ -518,7 +518,9 @@ async fn live_semgrep_reads_what_our_lists_admit() {
     for name in &planted {
         write(client.path(), name, FAULT);
     }
-    let padding = "// one more line\n".repeat(60_000);
+    // One comment: 60,000 of them take Semgrep 7 seconds to parse, and on a busy machine the check
+    // runs out of its 30.
+    let padding = format!("/*{}*/\n", "one more word\n".repeat(73_000));
     assert!((1_000_001..MAX_FILE_BYTES - FAULT.len()).contains(&padding.len()));
     write(
         client.path(),
