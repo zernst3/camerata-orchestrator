@@ -140,3 +140,21 @@ On the three further apps, with 11 other faults: 7 certain (5 before), 3 can't t
 18. **A name in a file that starts the app, with another word (4 faults)** gets "names it, and no file we read uses it" and stays "can't tell". When the code reads exactly one similar name that nothing sets, both together are as good a proof as the example file, where the same case is certain.
 19. **The first word is the name of the app itself (1 fault, passed over).** The rest of cause 12: the setting is read by a helper of the app with `required=True`, and the compose file has a shorter name. The word is the name of the project and of a package of its family. No line.
 20. **A README with one or two names** (cause 13) still gets no line for another word on the small app.
+
+### A fifth look, `4ad0bf49b`
+
+Still no verdict. A small step, and one that hides nothing.
+
+| | Start | `47a894028` | `4ad0bf49b` |
+|---|---|---|---|
+| Reported for certain, of 24 | 0 | 7 | 7 |
+| Can't tell, or left to a person | 11 | 13 | 14 |
+| Passed over without a word | 13 | 4 | 3 |
+| False reports | 0 | 0 | 0 |
+| Can't tell on the 5 unchanged apps, as the program counts | 34 | 9 | 9 |
+
+The three further apps are as before: 7 of 11 certain, 3 can't tell, 1 passed over, no false report. The time is as before.
+
+**Repaired:** 19 (a name whose first word is the name of the app) and 20 (a README with one or two names) now get a line. All 29 new correct cases stay without a report. A README that speaks of a setting of another tool gets a line under "worth knowing" now when the name is like one of the app. That is a fair price for cause 20.
+
+**Open:** 15, 16, 17 and 18 as they are described above. All 3 faults that are still passed over are cause 16, and 15, 17 and 18 stand behind 9 of those that are only "can't tell". So no step on lines alone will reach point 2 any more. These four causes decide it, 15 and 18 first.
