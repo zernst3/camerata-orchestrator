@@ -158,7 +158,8 @@ container. One asks that the repository doesn't lie under `/tmp`. Two of the del
 With the last join, "Depends on a check, open points" (`34881fb6a`): clippy is clean, and 1,900 tests of `camerata-api-types` and
 `camerata-ui-core`, 1,467 server tests around it, 79 tests of six server programs, all 2,564 UI tests without a browser and 7 click-throughs pass. None fails.
 
-**Still running:** the tests of "Undo after a lost answer". Clippy is clean with it.
+With "Undo after a lost answer" (`3d3ca4e90`): clippy is clean, and 1,905 tests of `camerata-api-types` and `camerata-ui-core`, 300 server
+tests of the decisions and the checks, 79 tests of six server programs, all 2,564 UI tests without a browser and 33 click-throughs pass. None fails.
 
 **The repair in the check of one row** (`refuse_raised`): without it the new test fails.
 
@@ -167,12 +168,12 @@ so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 09:10 UTC.
+Looked at on December 30, 10:05 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
-| Missing tests Supabase | 1 was CHANGES |
+| Missing tests Supabase | 2 was CHANGES |
 | Usable settings | 2 was CHANGES |
 | Messages | 3 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
