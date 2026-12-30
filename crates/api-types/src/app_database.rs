@@ -192,6 +192,9 @@ pub struct Query {
     /// queries too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sometimes: Vec<String>,
+    /// A name it selects that stands for the number of rows where no column has it, as `count`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<String>,
     /// Set when the code writes the query as SQL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<SqlGoes>,
@@ -422,6 +425,10 @@ pub struct Removed {
     pub column: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renamed_to: Option<String>,
+    /// Nothing took it away: only a second statement that makes the table names it, and that one
+    /// does nothing where the first ran.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made_again: bool,
     #[serde(flatten)]
     pub place: Place,
 }

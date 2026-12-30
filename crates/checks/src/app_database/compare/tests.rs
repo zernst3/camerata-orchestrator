@@ -35,6 +35,7 @@ mod sqlite;
 mod triggers;
 mod two_databases;
 mod typed_rows;
+mod unsure_files;
 
 const CLIENT: &str = "import { createClient } from '@supabase/supabase-js';
 const supabase = createClient(url, key);

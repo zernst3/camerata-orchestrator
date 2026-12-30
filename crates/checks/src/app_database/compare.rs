@@ -53,6 +53,8 @@ pub(in crate::app_database) mod reasons {
         "SQL queries that are put together while the app runs";
     pub(super) const IN_A_MIGRATION: &str =
         "queries in migrations, which ran on the tables of their time,";
+    pub(super) const IN_A_SCRIPT: &str =
+        "queries of scripts that move rows, for a name that a later migration takes away,";
     pub(super) const LOOKED_FOR: &str = "queries on tables that the code looks for first";
     pub(super) const NOT_IN_MODEL: &str =
         "no migration makes the table, and its model does not have the column";
@@ -135,6 +137,12 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
             done.rests_on_measure = false;
             let before = done.differences.len();
             done.query(query);
+            let own = &done.differences[before..];
+            if moves_rows(&query.place.path) && own.iter().any(|one| one.why.is_proven()) {
+                done.differences.truncate(before);
+                (done.elsewhere).insert((repo, reasons::IN_A_SCRIPT, &query.place));
+                continue;
+            }
             compared += usize::from(done.whole);
             rest_on_measure += usize::from(done.whole && done.rests_on_measure);
             if done.whole && !done.rests_on_measure && done.differences.len() > before {
@@ -154,6 +162,15 @@ pub fn compare(repos: &BTreeMap<String, RepoDatabase>) -> Comparison {
     comparison.not_covered = not_covered(repos, elsewhere);
     claims::add(&mut comparison, repos);
     comparison
+}
+
+/// Whether the file is a script that moves the rows for a migration, `scripts/migrate-users.ts`. It
+/// may ask for what the migration takes away afterwards.
+fn moves_rows(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or_default();
+    let is_a_move = ["migrate-", "migrate_", "backfill-", "backfill_"];
+    is_a_move.iter().any(|start| name.starts_with(start)) && parts.any(|part| part == "scripts")
 }
 
 /// What was not read at all, for each repository.
@@ -395,6 +412,11 @@ impl<'a> Pass<'a> {
             } => {
                 let seen = self.table(database, table, None);
                 self.columns(database, &seen, table, [reads, writes]);
+                let old = query.total.as_deref();
+                let old = old.filter(|n| self.look.is_removed(database, table, n));
+                if let Some(name) = old {
+                    self.column(database, &seen, table, (name, Used::Read));
+                }
                 if !query.conflict.is_empty() {
                     self.conflict(&seen, table, &query.conflict);
                 }

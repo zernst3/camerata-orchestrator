@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
-    Claim, Claimed, Column, Comparison, ForeignKey, Name, NotCompared, RepoDatabase, Rule, Schema,
-    Table, What, Why,
+    Claim, Claimed, Column, Comparison, Difference, ForeignKey, Name, NotCompared, RepoDatabase,
+    Rule, Schema, Table, What, Why,
 };
 
 use crate::app_database::models::NAMED_BY_A_MODEL;
@@ -119,13 +119,18 @@ fn model<'a>(pass: &mut Pass<'a>, folder: &str, tables: &Claims<'a>) -> usize {
                 let table = tables.iter().find(|(_, t)| t.made).map(|(_, t)| *t);
                 // One thing that is not clear is said once, with every column it is about.
                 let mut open: BTreeMap<String, Vec<&'a Claim>> = BTreeMap::new();
+                let from = pass.differences.len();
                 for claim in claims {
-                    if let Some(why) = column(pass, database, (&seen, table), claim) {
+                    let why = column(pass, database, (&seen, table), claim);
+                    if let Some(why) = why {
                         let of = open.entry(why).or_default();
                         if of.last().is_none_or(|last| last.column != claim.column) {
                             of.push(claim);
                         }
                     }
+                }
+                if !is_described {
+                    made_by_hand(pass, name, from);
                 }
                 for (why, of) in open {
                     pass.place = of.first().map(|claim| &claim.place);
@@ -156,6 +161,29 @@ fn model<'a>(pass: &mut Pass<'a>, folder: &str, tables: &Claims<'a>) -> usize {
         }
     }
     compared
+}
+
+/// Several columns of one table that no migration makes, in an app with several such tables: the
+/// models fill this database and not the migrations, so the columns are one open point. One column
+/// alone may as well be forgotten, and stays a difference.
+fn made_by_hand(pass: &mut Pass<'_>, table: &Name, from: usize) {
+    let is_new = |one: &Difference| {
+        one.of == *table && one.what == What::Column && matches!(one.why, Why::NeverMade)
+    };
+    let own = pass.differences.split_off(from);
+    let (new, other): (Vec<Difference>, Vec<Difference>) = own.into_iter().partition(is_new);
+    if new.len() < super::SEVERAL {
+        pass.differences.extend(new);
+        pass.differences.extend(other);
+        return;
+    }
+    pass.differences.extend(other);
+    let names: Vec<&str> = new.iter().filter_map(|one| one.name.as_deref()).collect();
+    let name = format!("{table}.{}", names.join(", "));
+    if let Some(first) = new.first() {
+        let open = pass.open(&first.place, Some(name), reasons::NOT_DESCRIBED);
+        pass.not_compared.insert(open);
+    }
 }
 
 /// The schema that makes the most of the tables, when it makes half of them or more. Of two that
@@ -215,8 +243,10 @@ fn column<'a>(
         Claimed::Unique => Rule::Unique,
         Claimed::ForeignKey(to) => Rule::ForeignKey(to.clone()),
     };
-    // A rule on a column that is not there is no difference of its own.
-    let table = table?;
+    // A rule on a column that is not there is no difference of its own, and none on one that may not
+    // be there.
+    let may_be_gone_itself = look.may_be_gone(database, &claim.table, Some(&claim.column));
+    let table = table.filter(|_| may_be_gone_itself.is_none())?;
     let there = table.columns.iter().find(|c| c.name == claim.column)?;
     if has(table, there, &rule) {
         return may_be_gone(table, there, &rule).map(str::to_string);

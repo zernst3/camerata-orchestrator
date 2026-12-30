@@ -5,6 +5,8 @@
 //! or, in an app that uses [`SEVERAL`] tables made by no file, when more than one place or name
 //! points to it. A name that stands in one place beside a near one that others use is a mistake
 //! there too, and so is one that the types of the live database lack.
+//!
+//! What a new row of such a table leaves out is told with it, not for certain.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,9 +71,18 @@ fn never_made(one: &Difference) -> Option<&str> {
     one.name.as_deref().filter(|_| is_one)
 }
 
+/// Whether a new row leaves out a column that it needs by the files. Where they are behind, the
+/// database may need another one by now.
+fn is_left_out(one: &Difference) -> bool {
+    one.what == What::ColumnLeftOut && !one.by_model && matches!(one.why, Why::Needed)
+}
+
 /// Whether the difference is one that such a table explains.
 pub(super) fn explains(behind: &Behind, one: &Difference) -> bool {
     let table = (one.repo.clone(), one.of.clone());
+    if is_left_out(one) {
+        return behind.contains_key(&table);
+    }
     let name = never_made(one);
     name.is_some_and(|name| behind.get(&table).is_some_and(|names| names.contains(name)))
 }
@@ -80,21 +91,34 @@ pub(super) fn explains(behind: &Behind, one: &Difference) -> bool {
 pub(super) fn said(behind: &Behind, differences: &[Difference]) -> Vec<NotCompared> {
     let mut all = Vec::new();
     for ((repo, of), names) in behind {
-        let of_it = differences
-            .iter()
-            .filter(|one| one.repo == *repo && one.of == *of && explains(behind, one));
-        let places: BTreeSet<&Place> = of_it.map(|one| &one.place).collect();
+        let of_it = || {
+            let own = differences
+                .iter()
+                .filter(|one| one.repo == *repo && one.of == *of);
+            own.filter(|one| explains(behind, one))
+        };
+        let places: BTreeSet<&Place> = of_it().map(|one| &one.place).collect();
         let Some(first) = places.first() else {
             continue;
         };
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let left_out = of_it().filter(|one| is_left_out(one));
+        let left_out: BTreeSet<&str> = left_out.filter_map(|one| one.name.as_deref()).collect();
+        let left_out: Vec<&str> = left_out.into_iter().collect();
+        let also = match left_out.is_empty() {
+            true => String::new(),
+            false => format!(
+                ". New rows leave out {}, which the files need",
+                left_out.join(", ")
+            ),
+        };
         all.push(NotCompared {
             repo: repo.clone(),
             place: (*first).clone(),
             name: Some(of.to_string()),
             reason: format!(
                 "the schema files are behind the database for this table: no file makes {}, and \
-                 more than one sign says that the database has it",
+                 more than one sign says that the database has it{also}",
                 names.join(", ")
             ),
             more: places.len() - 1,

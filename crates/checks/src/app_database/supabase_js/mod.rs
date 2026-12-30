@@ -373,6 +373,7 @@ impl<'s> Asking<'_, 's> {
                 sql: None,
                 conflict: Vec::new(),
                 sometimes: Vec::new(),
+                total: None,
                 instead_of: Vec::new(),
                 database: None,
                 place,
@@ -418,6 +419,7 @@ impl<'s> Asking<'_, 's> {
                 sql: None,
                 conflict: read.conflict,
                 sometimes: read.sometimes,
+                total: read.total,
                 instead_of: all
                     .iter()
                     .filter(|n| Some(*n) != own.as_ref())
@@ -624,6 +626,7 @@ impl<'s> Asking<'_, 's> {
         let rows_may_hold_more = reading.holds_more();
         let conflict = reading.conflict_columns();
         let sometimes = reading.only_sometimes();
+        let total = reading.total();
         let (reads, writes, related) = reading.into_parts();
         Read {
             asks: Asks::Table {
@@ -637,6 +640,7 @@ impl<'s> Asking<'_, 's> {
             all_columns,
             conflict,
             sometimes,
+            total,
             under,
             open: (is_mixed || (varies && !is_one)).then_some(reasons::MIXED),
         }
@@ -811,6 +815,7 @@ impl<'s> Asking<'_, 's> {
             all_columns: false,
             conflict: Vec::new(),
             sometimes,
+            total: None,
             under,
             open,
         }
@@ -824,6 +829,7 @@ struct Read {
     /// The columns of `onConflict`.
     conflict: Vec<String>,
     sometimes: Vec<String>,
+    total: Option<String>,
     /// Calls that a condition in a helper decides on and whose names are not all shown.
     under: Vec<String>,
     /// Why more names may be asked for.

@@ -493,9 +493,28 @@ fn parameter<'s>(
             by_type.or_else(|| {
                 let is_open = context::says_nothing(tree.text(node))
                     || by_type::leaves_open(program, file, param);
-                is_open.then(|| context::by_callers(program, file, param, left))?
+                let by_callers =
+                    is_open.then(|| context::by_callers(program, file, param, left))?;
+                by_callers.or_else(|| by_its_name(program, file, param))
             })
         }
-        None => context::parameter(program, file, param, left),
+        None => context::parameter(program, file, param, left)
+            .or_else(|| by_its_name(program, file, param)),
     }
+}
+
+/// `async function limits(supabase: any)`, which nobody calls: only its name says what it gets.
+fn by_its_name(program: &Clients<'_, '_>, file: FileId, param: &Param<'_>) -> Option<Client> {
+    let tree = &program.module(file)?.tree;
+    let own = || {
+        let list = tree.child(param.function, "parameters")?;
+        let one = tree.children(list).nth(param.index)?;
+        Some(tree.text(tree.child(one, "pattern").unwrap_or(one)))
+    };
+    let name = param.path.last().copied().or_else(own)?;
+    let is_it = matches!(
+        name,
+        "supabase" | "supabaseClient" | "supabaseAdmin" | "adminSupabase"
+    );
+    is_it.then(Client::of_default)
 }

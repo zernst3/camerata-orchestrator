@@ -51,6 +51,8 @@ pub(super) struct State {
     pub(super) is_loose: bool,
     /// Where the extension comes that puts a view `decrypted_orders` beside a table.
     pub(super) decrypts: Option<Place>,
+    /// Whether the statement that is read now makes a table once more.
+    pub(super) makes_again: bool,
 }
 
 /// Finds the line on which a statement writes a name.
@@ -174,7 +176,27 @@ impl State {
         })
     }
 
-    pub(super) fn make_table(&mut self, name: &Name, place: &Place, not_whole: Option<&str>) {
+    /// Which of two statements made the table is not known for sure, so a column that only the first
+    /// one needs may not be needed.
+    fn made_twice(&mut self, name: &Name, columns: &BTreeSet<String>) {
+        if !self.makes_again || self.is_loose {
+            return;
+        }
+        let known = self.tables.get_mut(name);
+        let known = known.into_iter().flat_map(|table| &mut table.columns);
+        for column in known.filter(|column| !columns.contains(&column.name)) {
+            column.may_be_required |= column.required;
+            column.required = false;
+        }
+    }
+
+    pub(super) fn make_table(
+        &mut self,
+        name: &Name,
+        place: &Place,
+        not_whole: Option<&str>,
+        columns: &BTreeSet<String>,
+    ) {
         // A copy beside the migrations says nothing new of a table that they make.
         let is_there = self.tables.get(name).is_some_and(|t| t.made);
         let mut own = self.may_be_gone.iter();
@@ -182,6 +204,8 @@ impl State {
         if !(self.is_loose && is_there) || took_it {
             self.is_back(name, None, place);
         }
+        self.makes_again = is_there;
+        self.made_twice(name, columns);
         let table = self.table(name, place);
         if !table.made {
             // What an earlier statement changed was in the table of somewhere else.
@@ -359,6 +383,10 @@ impl State {
         }
         let of_type = new.of_type.as_ref();
         let default = new.default || of_type.is_some_and(|t| self.types_with_default.contains(t));
+        // `create table if not exists` does nothing where the table is there already.
+        let again = self.makes_again;
+        let of = table;
+        let mut only_here = None;
         let columns = &mut self.table(table, place).columns;
         if let Some(known) = columns.iter_mut().find(|c| c.name == new.name) {
             // Either of the two may be the one that ran.
@@ -366,17 +394,27 @@ impl State {
             known.required &= new.required;
             known.default |= default;
         } else {
+            only_here = again.then(|| Removed {
+                of: of.clone(),
+                column: Some(new.name.clone()),
+                renamed_to: None,
+                made_again: true,
+                place: at.clone(),
+            });
             columns.push(Column {
                 name: new.name,
                 place: at,
-                required: new.required,
+                required: new.required && !again,
                 default,
                 may_be_filled: None,
-                may_be_required: false,
+                may_be_required: new.required && again,
                 unique: false,
                 unique_may_be_gone: false,
             });
         }
+        // A file beside the migrations may be a newer copy of them.
+        self.may_be_gone
+            .extend(only_here.filter(|_| !self.is_loose));
     }
 
     fn add_key(&mut self, table: &Name, key: NewKey, place: &Place) {
@@ -407,6 +445,7 @@ impl State {
                 of: table.clone(),
                 column: Some(column.to_string()),
                 renamed_to: to,
+                made_again: false,
                 place,
             });
         }
@@ -424,6 +463,7 @@ impl State {
             of: table.clone(),
             column: Some(column.to_string()),
             renamed_to: to,
+            made_again: false,
             place,
         });
     }
@@ -623,6 +663,7 @@ impl State {
             of,
             column: None,
             renamed_to,
+            made_again: false,
             place,
         });
     }
@@ -632,6 +673,7 @@ impl State {
             of,
             column: None,
             renamed_to,
+            made_again: false,
             place,
         });
     }

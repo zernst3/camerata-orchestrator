@@ -207,6 +207,9 @@ fn may_make_a_client(text: &str) -> bool {
     })
 }
 
+/// A database that ends with the program, as the ones that checks fill themselves.
+const IN_MEMORY: &str = "new PGlite()";
+
 /// The tables that a tool for migrations makes for itself, and how the coverage line calls them.
 const KEEPS_THE_LIST: &[&str] = &[
     "__drizzle_migrations",
@@ -417,6 +420,8 @@ impl<'s> Pass<'_, 's> {
                 SqlGoes::ToRowsOfAStatement
             } else if is_a_piece && !is_run && given.goes == Goes::ToTheDatabase {
                 SqlGoes::ToTheOnlyOne
+            } else if given.file.contains(IN_MEMORY) {
+                SqlGoes::NotShown
             } else {
                 match given.goes {
                     Goes::ToTheDatabase => SqlGoes::ToTheDatabase,
@@ -456,6 +461,7 @@ impl<'s> Pass<'_, 's> {
                     .collect(),
                 conflict: asked.conflict.into_iter().collect(),
                 sometimes: Vec::new(),
+                total: None,
                 instead_of: Vec::new(),
                 sql: Some(goes),
             });

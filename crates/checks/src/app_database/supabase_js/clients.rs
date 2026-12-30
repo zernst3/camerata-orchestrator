@@ -56,6 +56,8 @@ pub(super) struct Clients<'p, 's> {
     given: RefCell<HashMap<ParamOf<'s>, Option<Client>>>,
     /// What a function of this name gives back everywhere in the code.
     named: RefCell<HashMap<&'s str, Option<Client>>>,
+    /// The class of what stands behind a name of a file.
+    classes: RefCell<HashMap<(FileId, &'s str), Option<At>>>,
     fields: RefCell<HashMap<At, Rc<Fields<'s>>>>,
     looks: Cell<usize>,
     names_a_schema: OnceCell<bool>,
@@ -78,6 +80,7 @@ impl<'p, 's> Clients<'p, 's> {
             known: RefCell::default(),
             given: RefCell::default(),
             named: RefCell::default(),
+            classes: RefCell::default(),
             fields: RefCell::default(),
             looks: Cell::new(0),
             names_a_schema: OnceCell::new(),
@@ -127,6 +130,20 @@ impl<'p, 's> Clients<'p, 's> {
         self.given.borrow_mut().insert(param.clone(), None);
         let found = look();
         self.given.borrow_mut().insert(param, found.clone());
+        found
+    }
+
+    pub(super) fn once_class(
+        &self,
+        name: (FileId, &'s str),
+        look: impl FnOnce() -> Option<At>,
+    ) -> Option<At> {
+        if let Some(known) = self.classes.borrow().get(&name) {
+            return *known;
+        }
+        self.classes.borrow_mut().insert(name, None);
+        let found = look();
+        self.classes.borrow_mut().insert(name, found);
         found
     }
 

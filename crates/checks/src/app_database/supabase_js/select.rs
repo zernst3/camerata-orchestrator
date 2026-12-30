@@ -2,12 +2,17 @@
 //! their own. The grammar is the one of PostgREST:
 //! `id, total:amount::text, meta->>tier, customer:customers!orders_customer_fkey(name)`.
 
+/// The number of rows, unless a column has this name.
+pub(super) const TOTAL: &str = "count";
+
 /// The columns and tables that a text names.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Selected {
     pub(super) columns: Vec<String>,
     /// It asks for every column (`*`), so the names are not in the text.
     pub(super) every: bool,
+    /// It asks for the number of rows in the way of older versions: `count`, without brackets.
+    pub(super) total: bool,
     pub(super) tables: Vec<Reached>,
 }
 
@@ -126,7 +131,7 @@ impl Reader {
             }
         }
         if self.take("(") {
-            if name == "count" && self.take(")") {
+            if name == TOTAL && self.take(")") {
                 return self.cast();
             }
             let selected = self.list()?;
@@ -158,8 +163,9 @@ impl Reader {
             }
         }
         self.cast()?;
-        // The number of rows, in the way of older versions.
-        if name != "count" {
+        if name == TOTAL {
+            found.total = true;
+        } else {
             found.columns.push(name);
         }
         Some(())

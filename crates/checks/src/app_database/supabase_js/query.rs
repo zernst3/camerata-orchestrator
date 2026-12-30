@@ -53,12 +53,15 @@ struct Asked {
     /// It asks for every column, so it names none.
     every: bool,
     tables: Vec<Asked>,
+    /// It selects `count`.
+    total: bool,
 }
 
 impl Asked {
     fn select(&mut self, selected: Selected) {
         self.columns.extend(selected.columns);
         self.every |= selected.every;
+        self.total |= selected.total;
         for Reached {
             alias,
             name,
@@ -169,6 +172,10 @@ impl Reading {
             }
         }
         true
+    }
+
+    pub(super) fn total(&self) -> Option<String> {
+        self.table.total.then(|| select::TOTAL.to_string())
     }
 
     pub(super) fn only_sometimes(&self) -> Vec<String> {

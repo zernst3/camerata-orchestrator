@@ -137,7 +137,7 @@ pub(super) fn leaves_open(program: &Clients<'_, '_>, file: FileId, param: &Param
 }
 
 /// The class of an object: by its type, or by what the code puts under its name.
-pub(super) fn class_of(program: &Clients<'_, '_>, at: At, left: usize) -> Option<At> {
+pub(super) fn class_of<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<At> {
     let left = left.checked_sub(1)?;
     let module = program.module(at.file)?;
     let tree = &module.tree;
@@ -168,11 +168,14 @@ pub(super) fn class_of(program: &Clients<'_, '_>, at: At, left: usize) -> Option
     if !tree.is(node, "identifier") {
         return None;
     }
-    let names = program.names(at.file)?;
-    let mut given = names.given.get(tree.text(node))?.iter();
-    given.find_map(|one| {
-        let by_type = one.typed.and_then(|typed| class_at(program, here(typed)));
-        by_type.or_else(|| class_of(program, here(one.value.filter(|v| *v != node)?), left))
+    let name = tree.text(node);
+    program.once_class((at.file, name), || {
+        let names = program.names(at.file)?;
+        let mut given = names.given.get(name)?.iter();
+        given.find_map(|one| {
+            let by_type = one.typed.and_then(|typed| class_at(program, here(typed)));
+            by_type.or_else(|| class_of(program, here(one.value.filter(|v| *v != node)?), left))
+        })
     })
 }
 

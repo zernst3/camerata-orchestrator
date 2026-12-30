@@ -241,6 +241,10 @@ impl<'a> Look<'a> {
         })
     }
 
+    pub(super) fn is_removed(&self, database: Database<'_>, of: &Name, column: &str) -> bool {
+        self.removed(database, of, Some(column)).is_some()
+    }
+
     /// The name that a column of the table has now.
     pub(super) fn renamed_to(
         &self,
@@ -524,7 +528,14 @@ impl<'a> Look<'a> {
                 found.get_or_insert(one);
             }
         }
-        let Place { path, line, .. } = &found?.place;
+        let found = found?;
+        let Place { path, line, .. } = &found.place;
+        if found.made_again {
+            return Some(format!(
+                "it may not be there: only a statement that makes the table once more names it \
+                 ({path})"
+            ));
+        }
         Some(format!(
             "it may be gone: a statement takes it away, and nothing shows whether that ran last \
              ({path} line {line})"

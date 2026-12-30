@@ -64,12 +64,14 @@ fn a_repository_comes_back_as_it_was_saved() {
             of: Name::public("orders"),
             column: Some(id()),
             renamed_to: None,
+            made_again: false,
             place: place(),
         }],
         may_be_gone: vec![Removed {
             of: Name::public("orders"),
             column: None,
             renamed_to: Some("sales".to_string()),
+            made_again: false,
             place: place(),
         }],
         not_read: vec![
@@ -102,6 +104,7 @@ fn a_repository_comes_back_as_it_was_saved() {
             sql: None,
             conflict: Vec::new(),
             sometimes: Vec::new(),
+            total: None,
             instead_of: Vec::new(),
             asks: Asks::Table {
                 table: Shown::Shown(Name::public("orders")),
@@ -127,6 +130,7 @@ fn a_repository_comes_back_as_it_was_saved() {
             sql: None,
             conflict: Vec::new(),
             sometimes: Vec::new(),
+            total: None,
             instead_of: Vec::new(),
             asks: Asks::Function {
                 function: Shown::NotShown {

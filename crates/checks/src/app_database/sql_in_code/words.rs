@@ -169,7 +169,7 @@ pub(super) const UNITS: &[&str] = &[
 
 /// Columns that every table has.
 pub(super) const ALWAYS_THERE: &[&str] = &[
-    "ctid", "oid", "rowid", "tableoid", "xmin", "xmax", "cmin", "cmax", "rank", "_rowid_",
+    "ctid", "oid", "rowid", "tableoid", "xmin", "xmax", "cmin", "cmax", "_rowid_",
 ];
 
 /// Words that stand between two sources of rows.

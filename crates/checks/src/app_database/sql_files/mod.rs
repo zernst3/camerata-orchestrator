@@ -33,7 +33,7 @@ use std::collections::BTreeSet;
 use camerata_api_types::app_database::{Hides, Name, Place, RepoDatabase, Schema};
 
 use self::state::{State, Sure};
-use self::statement::Change;
+use self::statement::{Change, Part};
 use self::triggers::Take;
 use super::{words, Reader};
 use crate::model_calls::skipped;
@@ -72,11 +72,11 @@ impl Reader for SqlFiles {
         let mut folders: Vec<String> = sql.iter().filter_map(|f| series(&f.0)).collect();
         folders.sort();
         folders.dedup();
-        let mut loose: Vec<&File> = sql
-            .iter()
-            .filter(|f| series(&f.0).is_none())
-            .copied()
-            .collect();
+        let only_changes = without_a_table(&folders, &sql);
+        folders.retain(|folder| !only_changes.contains(folder));
+        let is_loose =
+            |path: &str| series(path).is_none_or(|folder| only_changes.contains(&folder));
+        let mut loose: Vec<&File> = sql.iter().filter(|f| is_loose(&f.0)).copied().collect();
         loose.sort_by(|a, b| run_order(&a.0, &b.0));
         let loose_rewritten = other_dialects::rewritten(&loose);
         let loose = loose_rewritten
@@ -104,6 +104,30 @@ impl Reader for SqlFiles {
             schemas,
             ..RepoDatabase::default()
         }
+    }
+}
+
+/// The folders that make nothing and only change tables, where another folder makes some: they are
+/// about the database of that one.
+fn without_a_table(folders: &[String], sql: &[&File]) -> BTreeSet<String> {
+    let has = |folder: &str, words: [&str; 2]| {
+        let own = sql
+            .iter()
+            .filter(|f| series(&f.0).as_deref() == Some(folder));
+        let mut texts = own.map(|f| f.1.to_lowercase());
+        texts.any(|text| {
+            let words_of = |line: &str| line.split_whitespace().map(str::to_string).collect();
+            let said: Vec<String> = words_of(&text);
+            said.windows(2)
+                .any(|two| two[0] == words[0] && two[1] == words[1])
+        })
+    };
+    let (making, other): (Vec<&String>, Vec<&String>) =
+        folders.iter().partition(|f| has(f, ["create", "table"]));
+    let changes = other.into_iter().filter(|f| has(f, ["alter", "table"]));
+    match making.is_empty() {
+        true => BTreeSet::new(),
+        false => changes.cloned().collect(),
     }
 }
 
@@ -319,8 +343,13 @@ impl One<'_> {
             } => {
                 let parts = state.without_removed(&name, parts);
                 let Some(parts) = parts else { return };
-                state.make_table(&name, place, not_whole);
+                let columns = parts.iter().filter_map(|part| match part {
+                    Part::Column(new) => Some(new.name.clone()),
+                    _ => None,
+                });
+                state.make_table(&name, place, not_whole, &columns.collect());
                 state.change(&name, parts, place, self.sure, &mut line_of);
+                state.makes_again = false;
             }
             Change::AlterTable { name, parts } => {
                 state.change(&name, parts, place, self.sure, &mut line_of);
