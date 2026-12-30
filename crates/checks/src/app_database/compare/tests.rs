@@ -3,6 +3,7 @@ use camerata_api_types::app_database::{Hides, NotRead, Rule};
 use super::*;
 use crate::app_database::{read, readers, Reader};
 
+mod addresses;
 mod another_client;
 mod behind;
 mod casts;

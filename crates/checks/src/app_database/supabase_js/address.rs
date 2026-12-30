@@ -261,9 +261,17 @@ impl Addresses {
     }
 }
 
+const OF_THE_ADDRESS: &str = "its client has the address `";
+
+/// Whether the reason is the address of a client, which is one thing to look at for all of its
+/// queries.
+pub(in crate::app_database) fn is_of_the_address(reason: &str) -> bool {
+    reason == NOT_SHOWN || reason.starts_with(OF_THE_ADDRESS)
+}
+
 fn another(name: &str) -> String {
     format!(
-        "its client has the address `{name}`, which may be another project than the one the files \
+        "{OF_THE_ADDRESS}{name}`, which may be another project than the one the files \
          describe"
     )
 }
@@ -309,6 +317,7 @@ pub(in crate::app_database) fn settle(found: &mut RepoDatabase) {
         };
         if is_open {
             let not_shown = another(&address);
+            query.instead_of = table_of(query).cloned().into_iter().collect();
             match &mut query.asks {
                 Asks::Table { table, .. } => *table = Shown::NotShown { not_shown },
                 Asks::Function { function, .. } => *function = Shown::NotShown { not_shown },
@@ -643,6 +652,15 @@ fn by_a_helper(program: &Program<'_>, at: At, found: &mut BTreeSet<Address>) -> 
     true
 }
 
+/// A host that no project on the internet can have: `http://shop.local`, of a client whose requests
+/// stay on the computer or in a test.
+fn is_reserved(host: &str) -> bool {
+    const ENDS: [&str; 5] = [".local", ".localhost", ".test", ".example", ".invalid"];
+    // `api.shop.svc.cluster.local` is a service that runs somewhere.
+    let is_a_service = host.ends_with(".cluster.local");
+    !is_a_service && ENDS.iter().any(|end| host.ends_with(end))
+}
+
 /// An address that is put together from texts and variables. `None` for an empty one.
 fn written(pieces: &[Piece<'_>]) -> Option<Address> {
     if let Some(text) = plain(pieces) {
@@ -652,12 +670,18 @@ fn written(pieces: &[Piece<'_>]) -> Option<Address> {
         let is_local = matches!(
             name,
             "localhost" | "127.0.0.1" | "0.0.0.0" | "host.docker.internal" | "kong"
-        );
+        ) || is_reserved(name);
         return match name {
             "" => None,
             _ if is_local => Some(Address::Local),
             _ => Some(Address::Named(host.to_string())),
         };
+    }
+    // `${SUPABASE_URL}/rest/v1`: a path of the same project.
+    if let [Piece::Setting { name, .. }, Piece::Text(path)] = pieces {
+        if path.starts_with('/') {
+            return Some(Address::Named(variable(name)));
+        }
     }
     let parts = pieces.iter().map(|piece| match piece {
         Piece::Text(text) => Some(text.clone()),

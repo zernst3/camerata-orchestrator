@@ -184,7 +184,8 @@ pub struct Query {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflict: Vec<String>,
     /// The other tables that the same place may ask instead, when a type or a map allows several
-    /// and the code may look which one it is.
+    /// and the code may look which one it is. With an address that may be the one of another
+    /// database, the tables that it names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instead_of: Vec<Name>,
     /// Names it writes that only some forms of the row have, when the code does not show which form

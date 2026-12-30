@@ -394,7 +394,16 @@ impl<'a> Pass<'a> {
             | Asks::Function {
                 function: Shown::NotShown { not_shown },
                 ..
-            } => self.leave_open(None, not_shown),
+            } => {
+                let tables = query.instead_of.iter().map(|table| Some(table.to_string()));
+                let mut tables: Vec<Option<String>> = tables.collect();
+                if tables.is_empty() {
+                    tables.push(None);
+                }
+                for table in tables {
+                    self.leave_open(table, not_shown);
+                }
+            }
             Asks::Table {
                 table: Shown::Shown(table),
                 reads,

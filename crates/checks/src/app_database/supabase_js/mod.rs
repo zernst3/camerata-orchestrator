@@ -43,7 +43,7 @@ use camerata_api_types::app_database::{
     Asks, Fields, Hides, InSome, Name, NotRead, OfRows, Place, Query, RepoDatabase, Shown,
 };
 
-pub(super) use self::address::settle;
+pub(super) use self::address::{is_of_the_address, settle};
 use self::address::{Addresses, Project};
 use self::callers::Callers;
 use self::chain::{chain, Argument, Chain, Link};
@@ -259,7 +259,12 @@ impl<'s> Asking<'_, 's> {
         let call = tree.parent(whole);
         let is_called = tree.is(call, "call_expression") && tree.field(whole) == "function";
         if !is_called {
-            if self.client(object).is_some() {
+            // `typeof client.from === "function"`, `!client.rpc`: only a look whether it is there.
+            let is_a_look = tree.is(call, "unary_expression")
+                && ["typeof", "!"]
+                    .iter()
+                    .any(|sign| tree.text(call).starts_with(sign));
+            if !is_a_look && self.client(object).is_some() {
                 found
                     .queries_not_read
                     .push(self.not_read(member, reasons::TAKEN_OUT));
@@ -353,6 +358,7 @@ impl<'s> Asking<'_, 's> {
         // Which columns a query of another project asks for says nothing about these files.
         if let Some(why) = self.addresses.elsewhere(self.program, client, self.file) {
             let table = Shown::NotShown { not_shown: why };
+            let named = names.iter().filter_map(|name| name.get().cloned());
             let nothing = Fields {
                 names: Vec::new(),
                 all: true,
@@ -380,7 +386,7 @@ impl<'s> Asking<'_, 's> {
                 in_some: Vec::new(),
                 total: None,
                 perhaps: None,
-                instead_of: Vec::new(),
+                instead_of: named.collect(),
                 database: None,
                 place,
                 does: chain.does(method),

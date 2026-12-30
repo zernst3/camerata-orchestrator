@@ -241,14 +241,53 @@ Review 2 counted 119 of 139 planted faults as certain (86 of 100) on its own app
 
 **Measured again after the three repairs:** sets 4, 5 and 6 are at 162 of 190, 111 of 169 and 151 of 173, none passed over and no look-alike reported. The first eleven apps are at 31 of 33. The reports and the open points on the unchanged apps are the same as in round 2. The numbered folder changes nothing in these sets, because none of their apps has one. Its effect can only be seen on the reviewer's apps.
 
-**State:** Usable app-database 3: ready for review. What stands against the bar is point 2 on set 5 and point 3 on the new sets (see "For the owner", numbers 6 and 7). The switch is off.
+**State after round 3:** Usable app-database 3: ready for review. What stands against the bar is point 2 on set 5 and point 3 on the new sets (see "For the owner", numbers 6 and 7). The switch is off.
 
 **After the marker:** a table that only a model describes has its primary key and its unique rules over several columns now, for Drizzle and Prisma. Before, an upsert on the primary key was "can't tell" with the reason "the files show none", which was untrue. Two of the seven such places on the unchanged apps were of this kind.
+
+## Round 4, before review 3 came
+
+Review 3 had not come, so I went on with my own open points. All of it is about reports or open points that real apps showed.
+
+**A false report that nobody had seen.** A type like `{ title: string; author?: Profile }` says what a query with a join gives back. When a function takes such a row, or `Partial<Post>`, the check called `author` a column that nobody made. **That was a certain report on correct code.** I found it while reading the types of a practice app, and an example confirmed it. A field that the type only allows is open now. It is certain when every row has it, or when the code writes it.
+
+**Repaired, by cause:**
+
+1. **One odd number among the migrations.** `00201_` among `001_` to `109_`, or one date without a time among 195, made the order of the whole folder unclear, and with it every dropped column. Now a file is unclear only when it has other files before it in one order than in another. Together with a correction of the planting (below) eight more planted faults are certain in sets 5 and 6.
+2. **`row as never`** hid the type of the row. A cast to `never`, `any` or `unknown` says nothing, so the type below it counts. An interface that extends another one is read with it.
+3. **A loop over a list that the code writes:** `for (const option of options) insert(option)`. This found two real faults in one app that were open before: a column that a migration dropped and one that was never made. A condition in the loop keeps a name that only some of the rows have open.
+4. **Addresses:** a host that ends in `.local`, `.test`, `.example`, `.invalid` or `.localhost` is no other project, and `${SUPABASE_URL}/rest/v1` is the own one.
+5. **`typeof db.from === "function"`** only looks whether the method is there.
+6. **One cause is one point,** in two more places: the fields that one type leaves open for a table, and all queries of a client whose address is not known. The names stand in the point. One app had 243 points for one such client.
+
+**A new set of apps.** Set 7 has 23 open source apps that nobody had looked at, 20 of them with queries. On the unchanged apps the check made seven reports. I read all of them, and the files show each to be right. In 13 of the apps 306 faults were planted:
+
+| Set | Faults | For certain | Can't tell | Without a word | Look-alikes reported |
+|---|---|---|---|---|---|
+| 7, first planting | 306 | 279 (91%) | 27 | 0 | 0 of 32 |
+| 4, again | 190 | 162 (85%) | 28 | 0 | 0 of 22 |
+| 5, again | 169 | 114 (67%) | 55 | 0 | 0 of 22 |
+| 6, again | 173 | 156 (90%) | 17 | 0 | 0 of 14 |
+
+Two things to know about the first row. Causes 4 and 5 and the second half of 6 came from the unchanged apps of this set, and they were repaired before the planting. And the planting program was wrong in two places. It named a new migration `99999999`, which is no date and stood in front of the others in one order. It also added two look-alike columns to `public` for tables of another schema, and the check rightly reported these. With both corrected the run gives the numbers above.
+
+**"Can't tell" on unchanged apps** (all apps with queries, before and after this round):
+
+| Set | Points per app | Median | Points per 100 queries |
+|---|---|---|---|
+| 4 | 10.9, now 10.5 | 2 | 3.2, now 3.1 |
+| 5 | 7.3, now 7.2 | 3 | 2.3 |
+| 6 | 11.6, now 10.5 | 3 | 9.0, now 8.2 |
+| 7 | 19.4, now 4.8 | 1 | 11.7, now 2.9 |
+
+The fall in set 7 is mostly the merging of number 6: one app went from 250 points to 5.
+
+**State:** Usable app-database 4: ready for review. On set 7 points 1, 2 and 4 of the bar hold, and by the median also point 3. By the average point 3 doesn't hold on sets 4 to 7, and point 2 doesn't hold on set 5. The switch is off.
 
 ## For the owner
 
 1. **The rule text and hand-made tables.** It says that with several tables that no file makes "no single column is reported". The check now reports a column of a table that the files do make. Proposal: change the sentence.
-2. **Names that only the types of the live database have.** The rule calls them correct. When a migration drops a column and nobody writes the types again, the app breaks and the check gives a note. All six planted faults that are not certain come from such old types. Option A, as now: 47 of 53 for certain, and no report on a column made by hand. Option B: report it when a migration drops or renames the name and no later one makes it. That would fit 5 of the 6 (counted by hand, not built). The price is a wrong report where somebody put the name back by hand. My choice is A, because the rule says so. I would prefer B.
+2. **Names that only the types of the live database have.** The rule calls them correct. When a migration drops a column and nobody writes the types again, the app breaks and the check gives a note. All six planted faults that are not certain come from such old types. Option A, as now: 47 of 53 for certain, and no report on a column made by hand. Option B: report it when a migration drops or renames the name and no later one makes it. That would fit 5 of the 6 (counted by hand, not built). The price is a wrong report where somebody put the name back by hand. My choice is A, because the rule says so. I would prefer B. **Counted again in round 4:** at least 31 of the 127 open faults in sets 4 to 7 are of this kind. With B the four sets would be at 176 of 190, 119 of 169, 158 of 173 and 289 of 306 (counted, not built).
 3. **Keys that a migration drops and the model keeps.** Option A, as now: one open point for all. Option B: a report for each, 28 in one unseen app, most of them wanted. My choice is A.
 4. **Packages stand in the coverage line and not under "can't tell".** Counted as open points they would be more than 900 on the eleven practice apps.
 5. **New sentences** for the rules that only a model claims, and for SQL that names what is not there, need the owner's look before the switch goes on.

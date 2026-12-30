@@ -9,6 +9,7 @@ use camerata_api_types::app_database::{NotCompared, Place};
 use super::reasons;
 use crate::app_database::models::NAMED_BY_A_MODEL;
 use crate::app_database::sql_files::OTHER_KIND;
+use crate::app_database::supabase_js::is_of_the_address;
 
 /// Whether the reason is one thing to look at, whatever tables it leaves open. They stand in one
 /// point, and all of them are named in it.
@@ -39,14 +40,15 @@ pub(super) fn each_once(mut all: Vec<NotCompared>) -> Vec<NotCompared> {
     for one in all {
         let is_of_all = is_of_all_tables(&one.reason);
         let is_of_type = is_of_a_type(&one.reason);
+        let is_of_address = is_of_the_address(&one.reason);
         let is_one_cause = one.reason == reasons::KEY_REMOVED
             || one.reason.starts_with(reasons::NOTHING_IN_SCHEMA);
         let name = match &one.name {
-            Some(_) if is_one_cause || is_of_all => String::new(),
+            Some(_) if is_one_cause || is_of_all || is_of_address => String::new(),
             Some(name) if is_of_type => table_of(name).to_string(),
             Some(name) => name.clone(),
             // A repository without schema files is one open question too.
-            None if one.reason == reasons::NO_SCHEMA => String::new(),
+            None if one.reason == reasons::NO_SCHEMA || is_of_address => String::new(),
             // So is one function that many queries go through.
             None if one.reason.starts_with("it is handed to `") => String::new(),
             None => {
@@ -54,7 +56,10 @@ pub(super) fn each_once(mut all: Vec<NotCompared>) -> Vec<NotCompared> {
                 continue;
             }
         };
-        let of = one.name.clone().filter(|_| is_of_all || is_of_type);
+        let of = {
+            let has_more = is_of_all || is_of_type || is_of_address;
+            one.name.clone().filter(|_| has_more)
+        };
         // `it may exist: ... (schema.ts line 22)`: the place is another one each time.
         let reason = match is_of_all && one.reason.contains(NAMED_BY_A_MODEL) {
             true => NAMED_BY_A_MODEL.to_string(),
@@ -63,8 +68,9 @@ pub(super) fn each_once(mut all: Vec<NotCompared>) -> Vec<NotCompared> {
         let place = one.place.clone();
         let at = match known.entry((one.repo.clone(), name, reason)) {
             Entry::Occupied(at) => {
-                // Two fields that one row may lack stand at one place.
-                let is_new = !is_of_type || !places.contains(&(*at.get(), place.clone()));
+                // Two fields of one row, or two tables of one query, stand at one place.
+                let is_new =
+                    !(is_of_type || is_of_address) || !places.contains(&(*at.get(), place.clone()));
                 found[*at.get()].more += if is_new { 1 + one.more } else { 0 };
                 *at.get()
             }
@@ -73,7 +79,7 @@ pub(super) fn each_once(mut all: Vec<NotCompared>) -> Vec<NotCompared> {
                 *at.insert(found.len() - 1)
             }
         };
-        if is_of_type {
+        if is_of_type || is_of_address {
             places.insert((at, place));
         }
         if let Some(of) = of {
