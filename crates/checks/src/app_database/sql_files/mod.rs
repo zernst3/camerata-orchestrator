@@ -16,6 +16,7 @@ mod empty_table;
 mod extensions;
 mod fills;
 mod in_code;
+mod numbered;
 pub(super) mod other_dialects;
 mod psql;
 mod risk;
@@ -73,10 +74,20 @@ impl Reader for SqlFiles {
         let mut folders: Vec<String> = sql.iter().filter_map(|f| series(&f.0)).collect();
         folders.sort();
         folders.dedup();
+        let numbered = match folders.is_empty() {
+            true => numbered::folder(files, &sql),
+            false => None,
+        };
+        let is_numbered = |path: &str| {
+            let mut folder = numbered.iter();
+            folder.any(|folder| numbered::is_in(path, folder))
+        };
+        folders.extend(numbered.clone());
         let only_changes = without_a_table(&folders, &sql);
         folders.retain(|folder| !only_changes.contains(folder));
-        let is_loose =
-            |path: &str| series(path).is_none_or(|folder| only_changes.contains(&folder));
+        let is_loose = |path: &str| {
+            !is_numbered(path) && series(path).is_none_or(|folder| only_changes.contains(&folder))
+        };
         let mut loose: Vec<&File> = sql.iter().filter(|f| is_loose(&f.0)).copied().collect();
         loose.sort_by(|a, b| run_order(&a.0, &b.0));
         let loose_rewritten = other_dialects::rewritten(&loose);
@@ -87,7 +98,9 @@ impl Reader for SqlFiles {
         let named = folders.iter().map(String::as_str).collect();
         let scripts = in_code::scripts(files, &named);
         for folder in &folders {
-            let is_in = |path: &str| in_code::folder_of(path).as_deref() == Some(folder);
+            let is_in = |path: &str| {
+                in_code::folder_of(path).as_deref() == Some(folder) || is_numbered(path)
+            };
             let mut own: Vec<&File> = sql.iter().filter(|f| is_in(&f.0)).copied().collect();
             own.extend(scripts.iter().map(|s| &s.file).filter(|f| is_in(&f.0)));
             let rewritten = other_dialects::rewritten(&own);

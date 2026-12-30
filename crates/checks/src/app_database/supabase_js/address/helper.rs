@@ -2,7 +2,7 @@
 
 use crate::client_server::syntax::module::{is_function, Module};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At, Program};
+use crate::client_server::syntax::{plain_key, At, Program, Value};
 
 /// What a call with the name of a setting gives.
 pub(super) enum Helped {
@@ -47,6 +47,9 @@ fn gives_the_setting(program: &Program<'_>, module: &Module<'_>, function: At) -
     let Some(body) = tree.child(function.node, "body") else {
         return false;
     };
+    if takes_a_line(program, module, function, (key, body)) {
+        return true;
+    }
     let is_read = |node: NodeId| reads(module, node).is_some_and(|by| tree.text(by) == key);
     let nodes: Vec<NodeId> = tree
         .subtree(body)
@@ -87,6 +90,61 @@ fn gives_the_setting(program: &Program<'_>, module: &Module<'_>, function: At) -
         && nodes.iter().any(|node| is_read(*node))
         && nodes.iter().all(is_known)
         && !program.returns(function).is_empty()
+}
+
+/// `text.match(new RegExp(`^${name}=(.*)$`, "m"))?.[1]`, where the text is the app's own `.env` file
+/// or what the command line tool says of the project on this machine.
+fn takes_a_line(
+    program: &Program<'_>,
+    module: &Module<'_>,
+    function: At,
+    (key, body): (&str, NodeId),
+) -> bool {
+    let tree = &module.tree;
+    let all = || tree.subtree(body);
+    let of_kind = |kind: &'static str| all().filter(move |node| tree.is(*node, kind));
+    let texts: Vec<NodeId> = of_kind("template_string").collect();
+    let [line] = texts[..] else {
+        return false;
+    };
+    let (before, whole_name) = (format!("`^${{{key}}}="), format!("`^${{{key}}}=\""));
+    let line = tree.text(line);
+    let is_the_line = line.starts_with(&before) || line.starts_with(&whole_name);
+    let is_used_once = of_kind("identifier")
+        .filter(|n| tree.text(*n) == key)
+        .count()
+        == 1;
+    // No other text, setting or choice stands beside it.
+    let has_more = of_kind("string").any(|text| !matches!(plain_key(tree.text(text)), "" | "m"))
+        || of_kind("binary_expression").next().is_some()
+        || of_kind("ternary_expression").next().is_some()
+        || tree.text(body).contains(".env");
+    let mut calls = of_kind("call_expression").filter_map(|call| {
+        let called = tree.child(call, "function")?;
+        let is_match = tree.child(called, "property").map(|p| tree.text(p)) == Some("match");
+        tree.child(called, "object").filter(|_| is_match)
+    });
+    let (Some(of), None) = (calls.next(), calls.next()) else {
+        return false;
+    };
+    let of = At {
+        file: function.file,
+        node: module.bare(of),
+    };
+    let is_its_own = match program.value(of) {
+        Value::Code(made) => {
+            let text = program.text(made);
+            let files = [".env", ".env.local", ".env.development", ".env.test"];
+            let is_a_file = |name: &&str| {
+                ["'", "\"", "`"]
+                    .iter()
+                    .any(|q| text.contains(&format!("{name}{q}")))
+            };
+            files.iter().any(is_a_file) || text.contains("supabase status")
+        }
+        _ => false,
+    };
+    is_the_line && is_used_once && !has_more && is_its_own
 }
 
 /// The name of the first parameter, when nothing stands in for a missing one.

@@ -77,6 +77,9 @@ pub(in crate::app_database) mod reasons {
         "the type of the new row does not name it, and the row may hold more than its type says";
     pub(super) const SOMETIMES: &str =
         "only some forms of the row have it, and the code does not show which form goes here";
+    pub(super) const WITH_A_JOIN: &str =
+        "the text of the query has a second table only sometimes, and nothing shows whether it has \
+         it whenever it asks for this name";
     pub(super) const UNDER_A_CONDITION: &str =
         "a condition in a function that serves several queries decides whether this one asks for \
          it";
@@ -561,6 +564,7 @@ impl<'a> Pass<'a> {
             Found::Gone(_) if self.sometimes.iter().any(|one| one == name) => {
                 let why = match used {
                     Used::Written => reasons::SOMETIMES,
+                    _ if self.sql.is_some() => reasons::WITH_A_JOIN,
                     _ => reasons::UNDER_A_CONDITION,
                 };
                 self.leave_open(Some(format!("{table}.{name}")), why);

@@ -383,15 +383,20 @@ impl<'s> Pass<'_, 's> {
     fn texts(&mut self, given: &Given<'_>) {
         let mut queries: Vec<Query> = Vec::new();
         let (mut is_open, mut has_open_table) = (false, false);
+        let mut wider = BTreeSet::new();
         for text in given.texts {
             has_open_table |= !given.is_part && statement::has_open_table(text);
             let (new, has_open_parts) = self.text(given, text);
             is_open |= has_open_parts;
+            wider.extend(from_a_second_table(&new));
             for query in new {
                 if !queries.contains(&query) {
                     queries.push(query);
                 }
             }
+        }
+        for query in &mut queries {
+            only_with_the_join(query, &wider);
         }
         if has_open_table {
             self.found.leave_out(PUT_TOGETHER, &given.place);
@@ -509,6 +514,34 @@ impl<'s> Pass<'_, 's> {
         }
         (queries, read.has_open_parts)
     }
+}
+
+/// The names without a table that may come from more than one, each with every table it may be from.
+fn from_a_second_table(queries: &[Query]) -> Vec<(Name, String)> {
+    let all = queries.iter().flat_map(|query| &query.one_of);
+    let wide = all.filter(|one| one.tables.len() > 1 || one.may_be_another);
+    wide.flat_map(|one| {
+        let of = one.tables.iter().cloned();
+        of.map(|table| (table, one.name.clone()))
+    })
+    .collect()
+}
+
+/// `select country from events ${isJoined ? "join sessions ..." : ""}`: the text without the join
+/// has one table for the name, and nothing shows that it runs with the name.
+fn only_with_the_join(query: &mut Query, wider: &BTreeSet<(Name, String)>) {
+    let Asks::Table {
+        table: Shown::Shown(table),
+        reads,
+        adds_rows: false,
+        ..
+    } = &query.asks
+    else {
+        return;
+    };
+    let names = reads.names.iter();
+    let sometimes = names.filter(|name| wider.contains(&(table.clone(), name.to_string())));
+    query.sometimes.extend(sometimes.cloned());
 }
 
 /// The name with its schema, unless that is the usual one.

@@ -167,3 +167,24 @@ fn a_function_that_gives_something_else_than_the_setting_it_is_asked_for() {
         assert!(!found.not_compared.is_empty(), "{code}");
     }
 }
+
+/// A line of the app's own `.env` file is the setting of its name, and one of another file is not.
+#[test]
+fn a_line_of_the_file_of_settings() {
+    let with = |file: &str| {
+        let code = format!(
+            "const env = readFileSync('{file}', 'utf8');
+             const get = (k) => env.match(new RegExp(`^${{k}}=(.*)$`, 'm'))?.[1]?.trim();
+             createClient(get('SUPABASE_URL'), k).from('orders').select('zz');
+             createClient(process.env.SUPABASE_URL, k).from('orders').select('id');"
+        );
+        asked(&[("src/a.ts", &code)])
+    };
+    assert_eq!(
+        differences(&with(".env.local")),
+        ["column orders.zz (never made)"]
+    );
+    let partner = with(".env.partner");
+    assert_eq!(partner.differences, []);
+    assert!(!partner.not_compared.is_empty());
+}
