@@ -168,15 +168,17 @@ so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 10:05 UTC.
+Looked at for the last time on December 30, 12:00 UTC. The time for joining is over, and no approval is left open but the
+ones named here.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
-| Missing tests Supabase | 2 was CHANGES |
+| Missing tests Supabase | 3 was CHANGES (`90bac03f5`). Two small points are left |
 | Usable settings | 2 was CHANGES |
 | Messages | 3 was CHANGES |
-| App against database | 1 was CHANGES (`94d423f24`) |
+| App against database | 2 was CHANGES (`2854cd320`) |
+| AI tools and stored data | Not approved, see `usable-where-it-stands.md` (`4812da268`) |
 
 Navigation stays out: the owner tries it first. Its join with the landing branch is approved (`394fea3a4`), and so is the next round (`2715b5e09`).
 
