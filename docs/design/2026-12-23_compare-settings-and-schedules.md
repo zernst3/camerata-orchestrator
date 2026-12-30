@@ -426,6 +426,51 @@ the tests hold the correct look-alikes, written by hand. Eighteen more small cor
 
 Time is as before. Two groups together, 445 apps: settings 69.5 seconds (73.5 before), schedules 10.4 (10.4).
 
+### Usable, round three: what the review of the second marker showed
+
+The review of the second marker planted 74 faults in 16 real apps: 36 were certain, 4 had no word, and nothing was reported on the
+unchanged apps and on 57 look-alikes. Small correct apps were reported by causes 30 to 32. Schedules were found to be where they should be. Two looks ahead at the commits
+after the marker named seven more points.
+
+**Repaired**
+
+- **Who opens the file, and whose program it is (30, 31, 32).** Names with `_FILE` at the end that a function takes apart, an image without any copy of
+  the code, and names of the system in a compose file. After the look ahead also: a name taken apart from its end, a program from the
+  web in front of the app, a copy over several lines, and an image of a language that gets the code by a mounted folder.
+- **Which places still take the value (16).** An old name kept a pair open wherever it stood. A comment, a message, a log line,
+  a label beside a value and a call that writes a file use no setting any more. Code for tools, examples and workflows
+  no longer holds a wrong letter open, and a line says that it still uses the name (38).
+- **One name left over on each side (34).** The code needs one setting of a family that no file sets, and a file sets one of
+  the family that nobody uses. The first words for this named a cause that may be wrong: a stale line that has nothing to do with it. Now each half is said by itself, and the words
+  are true when the two are not one. It is certain when the code stops without the setting, or when three words or more are the same.
+- **Data that kept pairs open (33).** A file with an empty byte holds data, however large it is. A file of code or settings
+  with one is named as not read, never passed over. For schedules, a line of a hundred thousand letters in a `.json` holds data too.
+- **Words.** `PROXY` and `PROXIES` (39). A setting of PostgreSQL with a wrong letter has its line. So has a
+  name of the system in an example that the code doesn't read, and a name that is commented out (37, 40).
+- **The first places of a line** are those with something like them on the other side. The rest is counted, as before (16).
+- **A rewrite with a known target** is followed for schedules.
+
+| Changes, the same draws before and after | Changes | Round two | Round three |
+|---|---|---|---|
+| A name changed in the app's own code, two groups | 272 | 106 certain, 10 without a word | 120 certain (44 of 100), 9 without a word |
+| A name in a compose file, a Dockerfile or a README, two groups | 591 | 456 certain | 456 certain (77 of 100), 33 without a word |
+
+The first row is a new and fairer measure than in round two: every use of the name in the app's own code is changed, comments and
+messages keep the old one, and tools and tests are left alone. Of the 272 changes 60 put another word in place of the last one. Of these 7 are
+certain, and most others are open because two real settings are possible. Of the 212 others 113 are certain.
+
+The own planted faults are where they were: 15 of 20 for settings and 12 of 12 for schedules, nothing on their correct twins, and
+nothing on 18 small correct apps. **The 1,502 unchanged apps** stand at 0.18 to 0.51 "can't tell" for each, by group. Two certain rows
+are new. In one the code asks for megabytes and the example names bytes, and in the other the code asks for the name of a deployment and the example names a
+model: nobody reads the line in the example, and no file sets what the code reads. One row for a person is new as well.
+
+**Tests changed on purpose.** A name that is commented out has its line. Two counts of lines in the probes went up by one,
+because a name that only a tool uses has a line now.
+
+**Still open.** An image of the own company under the copied code (35): one wrong letter is certain there, another word is not. An old name
+that a list, a helper or a second name in the code may still read stays open. On a page, a remark and a name in the
+middle of a sentence have no line.
+
 ### For the owner
 
 1. Settings reach 75 to 85 of 100 on random changes, by group. What is left are mostly names where two real settings are
@@ -437,7 +482,9 @@ Time is as before. Two groups together, 445 apps: settings 69.5 seconds (73.5 be
    that may use it. **B:** certain whenever no line that we know reads the old name. Tried on the same draws: 48 of 100, and 29 new certain rows on
    the 1,502 unchanged apps. Most are false, such as settings of one family where the example names only some of
    them. The author chose A. Since round two an example name that the code only writes has a
-   line, so A hides nothing that is known here. The review agrees with A, and says that renamed settings then won't reach 8 of 10.
+   line, so A hides nothing that is known here. The review agrees with A, and says that renamed settings then won't reach 8 of 10. Round three moved part of the way: places that
+   can't take the value keep nothing open, and nothing new was wrong for it. On the fairer measure A stands at 44 of 100. So
+   point 2 of the bar (8 of 10) is not reached for names changed only in the code, and A can't reach it.
 3. The apps are published packages. Practice on full checkouts needs access to a few public repositories
    for the session.
 

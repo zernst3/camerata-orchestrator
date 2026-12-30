@@ -53,7 +53,7 @@ const OF_POSTGRES: [&str; 10] = [
 fn is_misspelled(name: &str) -> bool {
     let is_known = OF_POSTGRES.contains(&name);
     let is_wrong = |known: &&str| known.len() > 7 && is_slip(known, name);
-    !is_known && OF_POSTGRES.iter().any(|known| is_wrong(&known))
+    !is_known && OF_POSTGRES.iter().any(is_wrong)
 }
 
 /// Words in the names of packages that settings of any app begin with too.

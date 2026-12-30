@@ -19,7 +19,7 @@ use crate::setting_ends::installed;
 /// Decorators that make a function a task, by their last word.
 const MAKES_TASK: [&str; 3] = ["task", "shared_task", "periodic_task"];
 /// The parts of `crontab(..)` and `CronTrigger(..)`, by their names.
-static PARTS: [(&str, &Field); 7] = [
+static PARTS: [(&str, &Field); 8] = [
     ("minute", &MINUTE),
     ("hour", &HOUR),
     ("day_of_month", &DAY),
@@ -27,15 +27,23 @@ static PARTS: [(&str, &Field); 7] = [
     ("month_of_year", &MONTH),
     ("month", &MONTH),
     ("day_of_week", &WEEKDAY),
+    ("weekday", &WEEKDAY),
 ];
 /// What stands in a file that has a schedule of one of these forms.
-const SIGNS: [&str; 6] = [
+const SIGNS: [&str; 13] = [
     "\"schedule\"",
     "'schedule'",
     "crontab(",
     "CronTrigger(",
     "add_periodic_task",
     "CRONJOBS",
+    ".add_job(",
+    ".scheduled_job(",
+    "arq",
+    ".at(\"",
+    ".at('",
+    ".run_daily(",
+    ".run_monthly(",
 ];
 
 pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
@@ -128,25 +136,136 @@ impl Reader<'_, '_> {
         };
         let source = self.program.source(function);
         match source.rsplit('.').next().unwrap_or(source) {
-            "crontab" | "CronTrigger" => self.time(call),
+            "crontab" | "CronTrigger" => self.time(call, true),
+            "add_job" | "scheduled_job" if self.is_given(call, "trigger", "cron") => {
+                self.time(call, false);
+            }
+            "cron" => self.time(call, false),
+            "at" if source.contains("every(") => self.clock(call, source),
+            "time" if self.is_of_a_day(call) => self.time_of_day(call),
             "add_periodic_task" => self.periodic(call),
             _ => {}
         }
     }
 
-    /// `crontab(minute=0, hour="*/3")`. A part that isn't written there takes every value.
-    fn time(&mut self, call: At) {
+    /// Whether the call has `text` as a value of its own, or under `name`.
+    fn is_given(&self, call: At, name: &str, text: &str) -> bool {
+        let given = self.program.arguments(call);
+        let mut given = given.iter().filter(|g| g.name.is_none_or(|n| n == name));
+        given.any(|g| {
+            let at = At {
+                node: g.value,
+                ..call
+            };
+            self.program.kind(at) == "string" && self.program.text(at).as_deref() == Some(text)
+        })
+    }
+
+    /// `schedule.every().day.at("24:00")`. After an hour stands the minute: `every().hour.at(":30")`.
+    fn clock(&mut self, call: At, source: &str) {
+        let given = self.program.arguments(call);
+        let Some(first) = given.first().filter(|g| g.star == Star::None) else {
+            return;
+        };
+        let at = At {
+            node: first.value,
+            ..call
+        };
+        let Some(text) = self.program.text(at) else {
+            return;
+        };
+        let fields: &[&Field] = if source.contains(".minute") {
+            &[&MINUTE]
+        } else if source.contains(".hour") {
+            &[&MINUTE, &MINUTE]
+        } else {
+            &[&HOUR, &MINUTE, &MINUTE]
+        };
+        // `:30` leaves out what the hour or the minute says already.
+        let parts: Vec<&str> = text.trim_start_matches(':').split(':').collect();
+        let is_number =
+            |part: &&str| (1..=2).contains(&part.len()) && part.chars().all(|c| c.is_ascii_digit());
+        if parts.len() > fields.len() || !parts.iter().all(is_number) {
+            return;
+        }
+        let all: Vec<(&Field, &str)> = fields.iter().copied().zip(parts).collect();
+        self.judge(call, &all);
+    }
+
+    /// Whether `time(24, 0)` is given to a call that starts something each day.
+    fn is_of_a_day(&self, call: At) -> bool {
+        let Some(tree) = self.program.tree(call.file) else {
+            return false;
+        };
+        let around = std::iter::successors(Some(call.node), |node| Some(tree.parent(*node)));
+        let mut calls = around.skip(1).take(4).filter(|n| tree.is(*n, "call"));
+        calls.any(|node| {
+            let function = tree.child(node, "function").map_or("", |f| tree.text(f));
+            let last = function.rsplit('.').next().unwrap_or(function);
+            matches!(last, "run_daily" | "run_monthly")
+        })
+    }
+
+    /// `datetime.time(hour=24)`.
+    fn time_of_day(&mut self, call: At) {
+        let order = ["hour", "minute"];
+        let given = self.program.arguments(call);
+        let parts = given.iter().enumerate().filter_map(|(i, given)| {
+            let name = given.name.or(order.get(i).copied())?;
+            let source = self.program.source(At {
+                node: given.value,
+                ..call
+            });
+            let is_number = !source.is_empty() && source.chars().all(|c| c.is_ascii_digit());
+            let (_, field) = PARTS
+                .iter()
+                .find(|(n, _)| *n == name && order.contains(n))?;
+            is_number.then_some((*field, source))
+        });
+        let parts: Vec<(&Field, &str)> = parts.collect();
+        self.judge(call, &parts);
+    }
+
+    fn judge(&mut self, call: At, parts: &[(&Field, &str)]) {
+        let Some(fault) = times::judge(parts) else {
+            return;
+        };
+        let written: String = self.program.source(call).split_whitespace().collect();
+        self.ends.times.push(Time {
+            written: written.chars().take(120).collect(),
+            fault,
+            place: self.program.place(call),
+        });
+    }
+
+    /// `crontab(minute=0, hour="*/3")`. A part that isn't written there takes every value. The first
+    /// words of `add_job(send, "cron", hour=3)` and `cron(send, hour={3, 15})` are no parts.
+    fn time(&mut self, call: At, in_order: bool) {
         let mut parts: Vec<(&Field, String)> = Vec::new();
         for (i, given) in self.program.arguments(call).iter().enumerate() {
             let at = At {
                 node: given.value,
                 ..call
             };
+            if given.name.is_none() && !in_order {
+                continue;
+            }
             let source = self.program.source(at);
+            if source == "None" {
+                continue;
+            }
+            // `{9, 21}`
+            let inner = source.strip_prefix('{').and_then(|s| s.strip_suffix('}'));
+            let is_of_a_set = |c: char| c.is_ascii_digit() || matches!(c, ',' | ' ');
+            let set = inner.filter(|s| s.contains(|c: char| c.is_ascii_digit()));
+            let set = set.filter(|s| s.chars().all(is_of_a_set));
             let is_number = source.chars().all(|c| c.is_ascii_digit());
             let written = match is_number {
                 true => Some(source.to_string()),
-                false => self.program.text(at),
+                false => match set {
+                    Some(set) => Some(set.trim_end_matches([',', ' ']).replace(' ', "")),
+                    None => self.program.text(at),
+                },
             };
             let order = [
                 "minute",
@@ -166,21 +285,16 @@ impl Reader<'_, '_> {
                 _ => return,
             }
         }
+        if parts.is_empty() && !in_order {
+            return;
+        }
         for field in [&DAY, &MONTH] {
             if !parts.iter().any(|(f, _)| std::ptr::eq(*f, field)) {
                 parts.push((field, "*".to_string()));
             }
         }
         let all: Vec<(&Field, &str)> = parts.iter().map(|(f, t)| (*f, t.as_str())).collect();
-        let Some(fault) = times::judge(&all) else {
-            return;
-        };
-        let written: String = self.program.source(call).split_whitespace().collect();
-        self.ends.times.push(Time {
-            written: written.chars().take(120).collect(),
-            fault,
-            place: self.program.place(call),
-        });
+        self.judge(call, &all);
     }
 
     /// `app.add_periodic_task(crontab(), send.s())`.

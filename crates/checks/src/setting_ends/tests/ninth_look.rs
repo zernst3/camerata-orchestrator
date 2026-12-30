@@ -227,18 +227,15 @@ fn one_word_instead_of_another() {
 }
 
 #[test]
-fn a_long_name_with_another_word_at_its_end() {
-    let of = |start: &str| {
+fn a_name_left_over_where_nothing_stops() {
+    // However long the names are, both may be left over and mean two things.
+    for start in ["SHOP_LOG", "SHOP_MAIL_SMTP", "SHOP_MAX_IMAGE_OF_USER"] {
         let code = format!("import os\na = os.getenv('{start}_WIDTH', 1), os.getenv('{start}_BYTES', 1)\nb = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\n");
         let example = format!("SHOP_URL=a\nSHOP_KEY=a\n{start}_WIDTH=a\n{start}_MB=a\n");
-        let files = [("app/a.py", code.as_str()), (".env.example", &example)];
-        let found = compared(&files);
+        let found = compared(&[("app/a.py", code.as_str()), (".env.example", &example)]);
         let open = found.not_compared.iter().filter(|n| n.similar.is_some());
-        [found.other_names.len(), open.count()]
-    };
-    assert_eq!(of("SHOP_MAX_IMAGE"), [1, 0]);
-    // Two words that are the same say less, when the code goes on without the setting.
-    assert_eq!(of("SHOP_LOG"), [0, 1]);
+        assert_eq!((found.other_names.len(), open.count()), (0, 1), "{start}");
+    }
 }
 
 #[test]

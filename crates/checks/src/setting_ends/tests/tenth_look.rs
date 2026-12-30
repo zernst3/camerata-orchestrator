@@ -208,15 +208,6 @@ fn a_name_left_over_is_said_to_be_no_more_than_that() {
                     second, so it may be another name for the first";
         assert_eq!(words, [said], "{old}");
     }
-    let code = "import os\na = os.environ['SHOP_IMAGE_MAX_SIDE'], os.environ['SHOP_URL']\nb = os.getenv('SHOP_IMAGE_MAX_BYTES', 1)\n";
-    let words = left_over(
-        code,
-        "SHOP_URL=a\nSHOP_IMAGE_MAX_SIDE=a\nSHOP_IMAGE_MAX_MB=a\n",
-    );
-    assert!(
-        words[0].starts_with("no file sets the first; "),
-        "{words:?}"
-    );
 }
 
 #[test]
@@ -272,4 +263,31 @@ fn a_setting_of_a_package_with_a_wrong_letter_has_its_line() {
     assert_eq!(of("PGPASWORD"), 1);
     assert_eq!(of("PGPASSWORD"), 0);
     assert_eq!(of("PGTZ"), 0);
+}
+
+#[test]
+fn a_table_that_code_goes_through_holds_no_labels() {
+    let table = "{'SHOP_RELAY_HOSTS': users(), 'SHOP_RELAY_PORT': '25'}";
+    let ask = "{k: os.environ.get(k, v) for k, v in DEFAULTS.items()}";
+    let certain = |files: &[(&str, &str)]| {
+        let first = ("app/a.py", "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.environ['SHOP_RELAY_HOST']\n");
+        let example = (
+            ".env.example",
+            "SHOP_URL=a\nSHOP_KEY=a\nSHOP_RELAY_HOSTS=a\n",
+        );
+        let found = compared(&[&[first, example], files].concat());
+        found.other_names.iter().filter(|o| !o.is_held()).count()
+    };
+    let one = format!("import os\nDEFAULTS = {table}\nconf = {ask}\n");
+    assert_eq!(certain(&[("app/b.py", &one)]), 0);
+    // The table stands in another file.
+    let there = format!("DEFAULTS = {table}\n");
+    let here = format!("import os\nfrom .b import DEFAULTS\nconf = {ask}\n");
+    assert_eq!(certain(&[("app/b.py", &there), ("app/c.py", &here)]), 0);
+    let pairs = "import os\nfor name, of in (('SHOP_RELAY_HOSTS', conf.mail), ('SHOP_RELAY_PORT', conf.mail)):\n    setattr(of, name, os.environ.get(name))\n";
+    assert_eq!(certain(&[("app/b.py", pairs)]), 0);
+    let script = "const spec = { \"SHOP_RELAY_HOSTS\": words(), \"SHOP_RELAY_PORT\": words() };\nexport const conf = Object.entries(spec).map(([k, take]) => [k, take(process.env[k])]);\n";
+    assert_eq!(certain(&[("app/b.ts", script)]), 0);
+    // Nobody goes through this one.
+    assert_eq!(certain(&[("app/b.py", &there)]), 1);
 }

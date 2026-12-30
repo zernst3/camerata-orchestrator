@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::example_file::{is_env_file, is_example};
-use super::form::{Ends, Kind, Read, SettingName};
+use super::form::{Ends, Kind, Read, SettingName, Why};
 use super::images::lies_in;
 use super::odd_words::is_in_list;
 use super::parts::{plain, Parts};
@@ -358,8 +358,7 @@ fn is_of_a_field(before: &str, after: &str) -> bool {
 /// What code does with the name between `before` and `after`. A variable of the code itself says
 /// nothing about a setting with the same name.
 fn in_code(before: &str, after: &str, is_own: bool, is_field: bool) -> Does {
-    let is_named = is_set_there(before, after) || is_a_label(before, after);
-    if (is_field && is_of_a_field(before, after)) || is_named {
+    if (is_field && is_of_a_field(before, after)) || is_set_there(before, after) {
         return Does::Nothing;
     }
     let is_quoted = before.ends_with(['"', '\'', '`']) && after.starts_with(['"', '\'', '`']);
@@ -491,6 +490,9 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let mut set_in: BTreeMap<&str, (&str, u32)> = BTreeMap::new();
     let (mut used, mut used_by_tests) = (BTreeSet::new(), BTreeSet::new());
     let mut used_beside: BTreeSet<&str> = BTreeSet::new();
+    // Code that asks for settings by names it doesn't show may go through a table of them, which may
+    // stand in another file: `{k: os.environ.get(k, v) for k, v in DEFAULTS.items()}`.
+    let is_gone_through = ends.not_read.iter().any(|n| n.why == Why::NameNotShown);
     // Names with a place that may take the value, and not only the word.
     let mut asked: BTreeSet<&str> = BTreeSet::new();
     let (mut asked_by_tests, mut set_by_tests) = (BTreeSet::new(), BTreeSet::new());
@@ -564,8 +566,10 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                         let start = word.as_ptr() as usize - text.as_ptr() as usize;
                         let is_python = path.ends_with(".py");
                         let is_told = does == Does::Uses && {
+                            let is_a_label = !is_gone_through && is_a_label(before, after);
                             let prose = prose.get_or_insert_with(|| Prose::of(text, is_python));
-                            prose.is_never_run(start)
+                            is_a_label
+                                || prose.is_never_run(start)
                                 || (prose.holds(start)
                                     && (tells(line) || !is_in_command(before, after, is_python)))
                         };

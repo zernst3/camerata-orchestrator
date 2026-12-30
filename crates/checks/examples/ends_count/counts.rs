@@ -219,7 +219,10 @@ fn schedules(view: &RepoView<'_>, folder: &Folder) -> Counts {
     }
     let rows = found.differences.len() + found.starts.rows();
     counts.lines(found.lines().into_iter().skip(1), rows);
-    add_missing(&mut counts, folder, schedule_ends::may_hold_an_end);
+    // Also one that holds data for sure: it was not read all the same.
+    add_missing(&mut counts, folder, |path, _| {
+        schedule_ends::may_hold_an_end(path, "")
+    });
     counts
 }
 

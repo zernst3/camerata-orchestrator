@@ -2,6 +2,7 @@
 
 mod base_path;
 mod called_workflows;
+mod calls_with_parts;
 mod checkouts;
 mod crontab;
 mod differences;

@@ -840,11 +840,9 @@ impl<'e> Look<'e> {
     fn without_partner(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
         let half = other_half((unit, name), &self.unused, &self.unset, self.ends);
         if let Some(set) = half {
-            // `SHOP_LOG_FORMAT` and `SHOP_LOG_LEVEL` may both be left over and mean two things.
-            let is_long = name.as_str().split('_').count() > 3;
             let stops = reads
                 .iter()
-                .any(|r| (is_long || r.need >= Need::Must) && !is_beside(&r.place));
+                .any(|r| r.need >= Need::Must && !is_beside(&r.place));
             let is_sure = stops && self.files_whole && !self.ends.any_name;
             return match is_sure {
                 true => Outcome::Other(Near::LeftOver, set),

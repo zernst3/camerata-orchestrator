@@ -223,6 +223,45 @@ const IN_SETTINGS: [&str; 6] = [
     "\"cronSchedule\":",
 ];
 
+/// Calls that take the parts of a time as an object.
+const WITH_PARTS: [&str; 5] = [
+    "scheduleJob(",
+    "crons.hourly(",
+    "crons.daily(",
+    "crons.weekly(",
+    "crons.monthly(",
+];
+
+/// `scheduleJob({ hour: 24, minute: 0 }, send)`, by the text behind the bracket. A month counts from 0
+/// there, so it isn't judged. The outer `None` stands for a call without such numbers.
+fn of_parts(text: &str) -> Option<(String, Option<Fault>)> {
+    let (before, inner) = text.split_once('{')?;
+    // The object is the first value, or stands behind the name of the job.
+    if before.contains([')', ';', '>']) {
+        return None;
+    }
+    let (inner, _) = inner.split_once('}')?;
+    let parts = inner.split(',').filter_map(|part| {
+        let (key, value) = part.split_once(':')?;
+        let field = match key.trim() {
+            "hour" | "hourUTC" => &HOUR,
+            "minute" | "minuteUTC" => &MINUTE,
+            "second" => &SECOND,
+            "date" | "day" => &DAY,
+            _ => return None,
+        };
+        let value = value.trim();
+        let is_number = !value.is_empty() && value.chars().all(|c| c.is_ascii_digit());
+        is_number.then_some((field, value))
+    });
+    let parts: Vec<(&Field, &str)> = parts.collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let written = inner.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some((written.chars().take(120).collect(), judge(&parts)?))
+}
+
 /// Every time that stands in code and in the settings of a host. Those of `vercel.json`, workflows,
 /// SQL and Python's own forms come from their readers.
 pub(super) fn read((path, text): &(String, String)) -> Vec<Time> {
@@ -258,6 +297,23 @@ pub(super) fn read((path, text): &(String, String)) -> Vec<Time> {
             let from_zero = matches!(*sign, "CronJob(" | "cronTime:");
             let one = time(written, form, path, line);
             found.extend(one.filter(|t| !(from_zero && t.fault == Some(Fault::NeverComes))));
+        }
+    }
+    if crate::client_server::syntax::is_ecma(path) {
+        for (i, sign) in WITH_PARTS.iter().flat_map(|sign| text.match_indices(sign)) {
+            let line = 1 + text[..i].matches('\n').count();
+            let start = text[..i].rfind('\n').map_or(0, |i| i + 1);
+            let start = text[start..].trim_start();
+            if ["//", "*"].iter().any(|s| start.starts_with(s)) {
+                continue;
+            }
+            found.extend(
+                of_parts(&text[i + sign.len()..]).map(|(written, fault)| Time {
+                    written,
+                    fault,
+                    place: at(path, line),
+                }),
+            );
         }
     }
     found.sort_by_key(|t| t.place.line);
