@@ -3,6 +3,7 @@
 //! it is counts as the channel.
 
 mod kept;
+mod sent_on;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -12,10 +13,12 @@ use crate::client_server::syntax::{plain_key, At, FileId, Value};
 use crate::message_ends::code::written::Runs;
 use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
 use crate::message_ends::fields::given::{changed, given};
+use crate::message_ends::fields::got::gets_text;
 use crate::message_ends::fields::kinds::{kinds, Others, KEYS};
 use crate::message_ends::fields::taken::Wire;
-use crate::message_ends::fields::{Body, Given, Taken};
+use crate::message_ends::fields::{Body, Given, Shape, Taken};
 use crate::message_ends::form::{Apart, End, Gap, Lists, OtherEnd, Road, Side};
+use crate::message_ends::nameless::NAMELESS;
 use crate::message_ends::pattern::{Fit, Pattern};
 use kept::Kept;
 
@@ -163,6 +166,7 @@ impl<'s> Walk<'_, '_, 's> {
         };
         let handler = code.argument(call, index);
         if let Some(function) = handler.and_then(|h| code.function(h)) {
+            self.count(Part::Server, function);
             self.follow(Start::Param(function, 0), function, Part::Server, false);
         }
     }
@@ -182,6 +186,9 @@ impl<'s> Walk<'_, '_, 's> {
             let place = self.code.gap(Some(side), road, call, "").place;
             let gap = self.code.gap_elsewhere(Some(side), road, call);
             self.lists.gaps.extend(gap.map(|gap| Gap { place, ..gap }));
+        }
+        if !is_elsewhere {
+            self.count(Part::App, call);
         }
         let address = self.code.argument(call, 0);
         let is_given = |a: At| matches!(self.code.program.value(a), Value::Param(..));
@@ -205,6 +212,9 @@ impl<'s> Walk<'_, '_, 's> {
             let handler = self.code.argument(used, handler);
             match handler.and_then(|h| self.code.function(h)) {
                 Some(function) => {
+                    if path != ["clients", "forEach"] {
+                        self.count(Part::Server, function);
+                    }
                     let start = Start::Param(function, 0);
                     self.follow(start, function, Part::Server, false);
                 }
@@ -224,6 +234,12 @@ impl<'s> Walk<'_, '_, 's> {
             .argument(call, 0)
             .map(|name| self.code.names(name));
         names.is_some_and(|names| names.iter().any(|n| n.pattern.plain() == Some(event)))
+    }
+
+    /// One more connection of the repository, or one more place where a server takes them.
+    fn count(&mut self, part: Part, at: At) {
+        let repo = self.code.gap(None, TO_APP, at, "").repo;
+        self.lists.sockets.push((repo, part == Part::App));
     }
 
     fn follow(&mut self, start: Start<'s>, at: At, part: Part, is_elsewhere: bool) {
@@ -350,7 +366,7 @@ impl<'s> Walk<'_, '_, 's> {
         if messages.is_empty() {
             // Plain text and bytes have no name.
             match self.may_be_an_object(text) {
-                true => self.not_shown(call, road, is_elsewhere),
+                true => self.handed_on(call, road, is_elsewhere, (text, true)),
                 false => self.no_name(call),
             }
             return;
@@ -369,15 +385,17 @@ impl<'s> Walk<'_, '_, 's> {
                 let (object, by) = match item {
                     Item::Object(object, by) => (object, both(by, outer)),
                     Item::Code(..) | Item::NotShown => {
-                        self.not_shown(call, road, is_elsewhere);
+                        self.handed_on(call, road, is_elsewhere, (message, false));
                         continue;
                     }
                 };
                 let used = used_by(code, message, object, by);
                 code.mark_used(&used);
-                let names = set_later(code, names_in(code, object, by), &used);
-                if names.is_empty() {
+                let mut names = set_later(code, names_in(code, object, by), &used);
+                let is_nameless = names.is_empty();
+                if is_nameless {
                     self.no_name(call);
+                    names.push((Some(""), Written::of(Pattern::text(NAMELESS))));
                 }
                 for (key, mut name) in names {
                     name.by = both(name.by, by);
@@ -394,7 +412,10 @@ impl<'s> Walk<'_, '_, 's> {
                     body.each_way(&mut change);
                     end.body = Body::Given(body);
                     end.proven &= proven;
-                    self.add(end, is_elsewhere);
+                    match is_nameless {
+                        true => self.add_nameless(end, is_elsewhere),
+                        false => self.add(end, is_elsewhere),
+                    }
                 }
             }
         }
@@ -414,12 +435,50 @@ impl<'s> Walk<'_, '_, 's> {
         }
     }
 
+    /// `client.send(data)`: what comes in goes out again. `value` is the message, or its text.
+    fn handed_on(
+        &mut self,
+        call: At,
+        road: Road,
+        is_elsewhere: bool,
+        (value, is_text): (At, bool),
+    ) {
+        self.not_shown(call, road, is_elsewhere);
+        let mut body = given(self.code, &[value], call, None);
+        let mut parse =
+            |given: &mut Given| given.values.iter_mut().for_each(Shape::is_sent_as_text);
+        if is_text {
+            parse(&mut body);
+            body.each_way(&mut parse);
+        }
+        if let Some(end) = self
+            .lists
+            .ends
+            .iter_mut()
+            .rev()
+            .find(|end| end.name.is_open())
+        {
+            if end.place == self.code.place(call) {
+                end.body = Body::Given(body);
+            }
+        }
+    }
+
     fn not_shown(&mut self, call: At, road: Road, is_elsewhere: bool) {
         let open = Written::open();
         let end = self
             .code
             .end(Side::Sends, road, &Pattern::open(), &open, call);
         self.add(end, is_elsewhere);
+    }
+
+    /// A message that doesn't say what it is needs no receiver of its own.
+    fn add_nameless(&mut self, mut end: End, is_elsewhere: bool) {
+        end.other_end = match is_elsewhere {
+            true => OtherEnd::Outside(ELSEWHERE),
+            false => OtherEnd::NotNeeded,
+        };
+        self.lists.nameless.push(end);
     }
 
     fn add(&mut self, mut end: End, is_elsewhere: bool) {
@@ -491,6 +550,7 @@ impl<'s> Walk<'_, '_, 's> {
                     continue;
                 }
                 let method = At { file, node };
+                self.count(Part::Server, method);
                 self.follow(Start::Param(method, 0), method, Part::Server, false);
                 self.receives_as(method, method, Part::Server, ("", 1), false);
             }
@@ -523,6 +583,9 @@ impl<'s> Walk<'_, '_, 's> {
             return;
         }
         let road = part.receives_on();
+        let place = code.gap(None, road, at, "").place;
+        let gets = gets_text(code, handler, index, text, (road, place));
+        self.lists.gets.extend(gets);
         let wire = Wire {
             text: Some(text.to_string())
                 .into_iter()
@@ -530,6 +593,16 @@ impl<'s> Walk<'_, '_, 's> {
                 .collect(),
             at: index,
         };
+        if sent_on::is_only_sent_on(code, handler, (text, index)) {
+            // It takes whatever comes, and nothing has to.
+            self.every(at, road, None, is_elsewhere);
+            if let Some(end) = self.lists.ends.last_mut() {
+                if !is_elsewhere {
+                    end.other_end = OtherEnd::NotNeeded;
+                }
+            }
+            return;
+        }
         let Some(found) = kinds(code, handler, wire) else {
             let gap = code.gap(Some(Side::Receives), road, at, NOT_FOLLOWED);
             self.lists.gaps.push(gap);
@@ -834,7 +907,7 @@ fn end_of(end: &End) -> (String, String, bool) {
 }
 
 /// Names of messages that many programs have.
-const COMMON: &[&str] = &[
+pub(in crate::message_ends) const COMMON: &[&str] = &[
     "error",
     "ping",
     "pong",

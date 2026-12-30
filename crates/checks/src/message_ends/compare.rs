@@ -756,7 +756,10 @@ pub(super) fn hides<'g>(gaps: &'g [Gap], end: &End, is_built: bool) -> Option<&'
 /// The sides of roads whose other ends may stand in what a build wrote: most of their names have
 /// no other end in the written code. When only a few have none, the build was made of that code,
 /// and these few are what is wrong.
-fn built_that_says_new(index: &Index<'_>, lists: &Lists) -> HashSet<(&'static str, Side)> {
+pub(super) fn built_that_says_new(
+    index: &Index<'_>,
+    lists: &Lists,
+) -> HashSet<(&'static str, Side)> {
     if !lists.gaps.iter().any(|gap| gap.is_built) {
         return HashSet::new();
     }

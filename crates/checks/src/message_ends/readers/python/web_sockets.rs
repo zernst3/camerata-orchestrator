@@ -9,6 +9,7 @@ use super::look::{From, Look};
 use super::*;
 use crate::message_ends::fields::kinds::{Others, KEYS};
 use crate::message_ends::fields::{Given, Shape};
+use crate::message_ends::nameless::NAMELESS;
 use crate::message_ends::readers::web_socket::{no_name, NOT_COMPARED, TO_APP, TO_SERVER};
 
 /// Names for names, helpers around helpers.
@@ -21,7 +22,7 @@ const SEES_EVERY: &str = "a function that sees every message may handle it";
 
 /// Which end of a connection it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum At {
+pub(super) enum At {
     App,
     Server,
 }
@@ -297,7 +298,7 @@ impl<'t> Walk<'t> {
         }
     }
 
-    fn method(&self, at: usize, call: Node<'t>) -> Option<(Node<'t>, &'t str)> {
+    pub(super) fn method(&self, at: usize, call: Node<'t>) -> Option<(Node<'t>, &'t str)> {
         let function = call.child_by_field_name("function")?;
         (function.kind() == "attribute").then_some(())?;
         let method = function.child_by_field_name("attribute")?;
@@ -308,7 +309,7 @@ impl<'t> Walk<'t> {
     // ── which end it is ──────────────────────────────────────────────────────
 
     /// Whether an expression is called as a web socket is.
-    fn is_socket(&self, at: usize, object: Node<'t>) -> bool {
+    pub(super) fn is_socket(&self, at: usize, object: Node<'t>) -> bool {
         let file = &self.files[at];
         let name = last_key(file.text(object)).trim_matches('_').to_lowercase();
         if name == "self" {
@@ -327,7 +328,7 @@ impl<'t> Walk<'t> {
     }
 
     /// The end that a connection is, and whether the code shows that.
-    fn end_of(&self, at: usize, object: Node<'t>) -> (At, bool) {
+    pub(super) fn end_of(&self, at: usize, object: Node<'t>) -> (At, bool) {
         if let Some(end) = self.made_as(at, object, MAX_DEPTH) {
             return (end, true);
         }
@@ -498,6 +499,9 @@ impl<'t> Walk<'t> {
                 return;
             }
         }
+        let not_shown = messages.iter().filter(|m| m.object.is_none());
+        let not_shown = not_shown.filter(|m| !self.is_text(m.whole));
+        let ways: Vec<Option<In<'t>>> = not_shown.map(|m| m.by).collect();
         // Several ways lead to the same message.
         let mut known = HashSet::new();
         messages.retain(|message| {
@@ -527,12 +531,15 @@ impl<'t> Walk<'t> {
                         (at, call),
                         proven,
                     );
+                    self.hands_on((at, value), &ways, method != "send_json");
                 }
                 continue;
             };
-            let names = self.names_in_message(&message, object);
-            if names.is_empty() {
+            let mut names = self.names_in_message(&message, object);
+            let is_nameless = names.is_empty();
+            if is_nameless {
                 self.has_no_name(at, call);
+                names.push((Some(""), Pattern::text(NAMELESS), None));
             }
             for (key, name, by) in names {
                 let by = by.or(message.by);
@@ -572,6 +579,12 @@ impl<'t> Walk<'t> {
                     values: vec![shape],
                     ..Given::default()
                 }));
+                if let Some(end) = self.ends.pop_if(|_| is_nameless) {
+                    self.nameless.push(End {
+                        other_end: OtherEnd::NotNeeded,
+                        ..end
+                    });
+                }
             }
         }
         self.own_ways.extend(by_own_way);
@@ -1087,6 +1100,8 @@ impl<'t> Walk<'t> {
     /// `await ws.receive_json()`, `json.loads(await ws.receive_text())`, `message.json()`,
     /// `Paid.model_validate_json(await ws.receive_text())`
     fn is_received(&mut self, at: usize, call: Node<'t>) {
+        self.gets_text((at, call));
+        self.relays((at, call));
         let file = &self.files[at];
         let mut made_of = None;
         let object = match self.method(at, call) {
@@ -1190,6 +1205,10 @@ impl<'t> Walk<'t> {
 
     /// `async for message in ws.iter_json():`
     fn loops(&mut self, at: usize, node: Node<'t>) {
+        if let Some(over) = node.child_by_field_name("right") {
+            self.gets_text((at, over));
+            self.relays((at, over));
+        }
         let file = &self.files[at];
         let left = node.child_by_field_name("left");
         let right = node.child_by_field_name("right");
@@ -1316,7 +1335,7 @@ impl<'t> Walk<'t> {
 
     // ── ends ─────────────────────────────────────────────────────────────────
 
-    fn add(
+    pub(super) fn add(
         &mut self,
         (side, road): (Side, Road),
         channel: Pattern,

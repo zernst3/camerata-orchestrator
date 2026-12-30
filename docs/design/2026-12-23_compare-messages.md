@@ -157,7 +157,7 @@ Everything else gets one of two lines: a sender leaves the field out and the cod
 **Plain web sockets (round 4).** Without a library the name of a message is one of its fields: `type`, `event`, `action`, `op`, `kind`, `cmd` and a few more. A sender is `socket.send(JSON.stringify({ type: "paid", ... }))`, or `send_json` in FastAPI, Starlette, aiohttp, Channels, Tornado and `websockets`. A receiver is a branch on that field: `switch`, `if`, `match`, a list, a table of handlers. Both are followed through helpers, and in Python through a queue (`put_nowait` here, `get` there). Fields are compared for each name on its own. What it says and what it doesn't:
 
 1. A name without its other end, and a field that is missing or has another name, are differences as with Socket.IO.
-2. Messages without such a field aren't compared. One line names their files.
+2. Messages without such a field aren't compared. One line names their files. (Since round 14 they are where the repository has one connection at each end.)
 3. An app can have connections to several programs. When the other side of a file has none of its names, the code doesn't show the program at the other end, and one line says so.
 4. A connection that code out of sight may use stays open, but only that one and not every connection of the app.
 
@@ -328,7 +328,7 @@ About 80 small apps, most of them correct, were tried against the new rules just
 
 Not repaired in this round, and said here so that nobody takes it for done:
 
-- Messages of plain web sockets that don't say what they are are not compared. The coverage line names them. 6 of the 63 practice apps have some, mostly with a program at the other end that isn't in the repository.
+- Messages of plain web sockets that don't say what they are are not compared. The coverage line names them. 6 of the 63 practice apps have some, mostly with a program at the other end that isn't in the repository. (Partly repaired in round 14.)
 - `d === "hi"`, `d + 1`, `d[0]` and `d.length` on something that is sent as an object are passed over without a word. They break nothing by themselves, and the receiver may take both.
 - `rows.forEach((row) => show(row.text))` on a list that is sent with other rows is passed over without a word. (Repaired in round 14.)
 - A field of the same name on another object in Python keeps a field "can't tell".
@@ -345,6 +345,21 @@ Not repaired in this round, and said here so that nobody takes it for done:
 Tried in 11 ways of sending rows in JavaScript, 6 in Python, 13 ways of reading them in JavaScript and 7 in Python, each with a correct form and a fault. About 60 small correct apps were tried against it. They showed four false reports, two of them older than this round, and all four are repaired and have tests.
 
 Own numbers: both sets are as in round 13, because neither has a fault in a list. On the 63 practice apps there is one more line "can't tell" (50 on 36 apps, still 1.4 for each), no new report and none lost, and the time is the same. Few of these apps read rows at the place where they receive them, so the small apps say more here.
+
+**Round 14, second part: a server that sends on what it got.** This is the usual chat: the page sends `say`, the server sends the same object to everybody as `said`, and the page reads it. The fields of the second message were never known, so a field that is read under a wrong name was "can't tell" or had no word at all.
+
+| Repaired | How |
+|---|---|
+| Socket.IO in JavaScript, TypeScript and Python: `socket.on("say", (m) => io.emit("said", m))`, also with `{ ...m, at: 1 }`, `Object.assign`, `m.at = 1` or through helpers | The second message has the fields that the senders of the first one give, and what the server adds or takes out. When one of those senders isn't shown, or code that isn't followed gets the object on the way, it stays "can't tell" |
+| A field that the server only puts in (`m.at = 1`) was "can't tell" for the first message | It asks for nothing |
+| Plain web sockets: `ws.on("message", (data) => client.send(data))`, also parsed and written again, and in Python `receive_text`, `receive_json`, `iter_text` with a class that keeps the connections | The server sends each type that the page sends, with its fields. That works only when all senders of the page are shown |
+| Messages without a type | They are compared when the repository has one connection at each end, all messages on it are shown, and both sides share a field that isn't a word of every program (`id`, `name`, `error`). In every other case the coverage line stays |
+
+Tried with 53 correct Socket.IO servers that change something on the way, and with 34 plain web socket servers. They showed six false reports of these rules before the push. All six are repaired.
+
+Own numbers: both sets are as before (43 certain, 7 "can't tell", 1 without a word, and 7, 5 and 0). The 63 practice apps have the same 17 reports and 50 lines "can't tell" on 36 apps. **None of them gained or lost anything**: the ones with a plain web socket talk to a program outside the repository, or hand the message to code that isn't followed. Only the small apps show what these rules find.
+
+Still open: a message that is stored or cleaned before it goes out (`m = clean(m)`, `await save(m)`), a text put together around it, and two connections in one page without a type.
 
 ## For the owner
 

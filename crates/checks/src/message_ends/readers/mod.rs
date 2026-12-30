@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use super::code::{Code, Package};
 use super::form::{Gap, Lists, Road};
 use super::mentions::{self, own_functions};
+use super::nameless;
 use super::pattern::Pattern;
 use super::reach::{Elsewhere, Unread};
 use super::sent_on;
@@ -163,6 +164,8 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
     own_functions::add(&mut lists, &mut others, &names);
     lists.add_on_the_way();
     mentions::add(&mut lists, &others);
+    sent_on::add_kinds(&mut lists);
+    nameless::add(&mut lists);
     for library in &LIBRARIES {
         (library.settle)(&mut lists);
     }

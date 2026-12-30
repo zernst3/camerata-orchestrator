@@ -16,6 +16,7 @@ mod models;
 mod names;
 mod onward;
 mod prepared;
+mod relays;
 mod rows;
 mod scopes;
 mod sorted_out;
@@ -168,6 +169,8 @@ struct Walk<'t> {
     gaps: Vec<Gap>,
     /// The functions that get a message whole.
     gets: Vec<Gets>,
+    /// Senders on web sockets whose messages don't say what they are.
+    nameless: Vec<End>,
     /// The ends that are calls of a method of the app, by their place in `ends`.
     own_ways: Vec<usize>,
     /// Connections in one file whose messages stand in another.
@@ -447,6 +450,7 @@ impl<'t> Walk<'t> {
             ends: Vec::new(),
             gaps: Vec::new(),
             gets: Vec::new(),
+            nameless: Vec::new(),
             own_ways: Vec::new(),
             apart: BTreeSet::new(),
             read: vec![Vec::new(); trees.len()],
@@ -466,7 +470,9 @@ impl<'t> Walk<'t> {
         lists.ends.append(ends);
         lists.apart.append(&mut self.apart);
         lists.gaps.append(&mut self.gaps);
+        lists.sockets.extend(self.sockets());
         lists.gets.extend(self.gets);
+        lists.nameless.extend(self.nameless);
         lists.by_type.append(&mut self.by_type);
         let read = self.files.iter().zip(self.read);
         read.map(|(file, mut parts)| {

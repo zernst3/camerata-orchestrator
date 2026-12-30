@@ -6,6 +6,7 @@ use super::look::{From, Look};
 use super::models::Dump;
 use super::tasks::leaves_the_message;
 use super::*;
+use crate::message_ends::fields::got::Form;
 use crate::message_ends::fields::{Body, Fields, Given, Need, Path, Shape, What};
 
 /// Dictionaries in dictionaries, names for names, functions that give a value back.
@@ -57,7 +58,14 @@ impl<'t> Walk<'t> {
                 }
                 _ => Shape::Unknown,
             },
+            "await" => match named_children(node).as_slice() {
+                [call] => self.received((at, *call), left).unwrap_or(Shape::Unknown),
+                _ => Shape::Unknown,
+            },
             "call" => {
+                if let Some(got) = self.received((at, node), left) {
+                    return got;
+                }
                 let called = field("function").map_or("", |f| file.text(f));
                 match called {
                     "dict" => {
@@ -148,8 +156,14 @@ impl<'t> Walk<'t> {
             let shape = self.shape((at, value), by, left);
             return match shape {
                 Shape::Fields(fields) => Shape::Fields(self.changed(at, node, value, fields)),
+                Shape::Got(got) if got.form == Form::Parsed => self.after((at, node), value, got),
                 other => other,
             };
+        }
+        if let Some(over) = self.looped_over(at, node) {
+            if let Some(got) = self.received((at, over), left) {
+                return got;
+            }
         }
         if let Some(more) = self.named_by_caller((at, node), by, left) {
             return more;

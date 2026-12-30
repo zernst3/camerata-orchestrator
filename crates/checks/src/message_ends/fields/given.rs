@@ -309,6 +309,9 @@ impl Look<'_, '_, '_> {
     /// What a call gives: a known one, or a function of the repository with one `return`.
     fn called(&self, at: At, call: At, left: usize) -> Shape {
         let program = self.code.program;
+        if let Some(text) = self.text_of_got(call, left) {
+            return text;
+        }
         let known = program.module(call.file).and_then(|module| {
             let called = module.tree.child(call.node, "function")?;
             match module.tree.text(called) {

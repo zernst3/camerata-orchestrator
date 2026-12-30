@@ -136,11 +136,12 @@ fn what_nobody_can_tell() {
         app(SENDS, &format!("{TAKES}\n{foreign}")),
         "does not show the program",
     );
-    // Messages without a type are named as not read.
+    // Messages without a type are named as not read where a page has two connections.
+    let second = "const other = new WebSocket(`wss://${location.host}/b`);\nother.onmessage = (event) => draw(JSON.parse(event.data).line);";
     none(
         app(
             "  socket.send(JSON.stringify({ price: 1 }));",
-            "socket.onmessage = (event) => show(JSON.parse(event.data).price);",
+            &format!("socket.onmessage = (event) => show(JSON.parse(event.data).price);\n{second}"),
         ),
         "messages without a type",
     );

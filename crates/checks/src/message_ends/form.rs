@@ -230,6 +230,12 @@ pub struct Lists {
     pub(super) added_to: BTreeSet<&'static str>,
     /// Web sockets whose messages are made or taken apart in another file than the connection.
     pub(super) apart: BTreeSet<Apart>,
+    /// Senders on web sockets whose messages don't say what they are.
+    pub(super) nameless: Vec<End>,
+    /// Where a message is received that only goes out again.
+    pub(super) sent_on: Vec<(String, Place)>,
+    /// The connections without a library: the repository, and whether it is the end of the app.
+    pub(super) sockets: Vec<(String, bool)>,
     /// The functions that get a message whole, for what they send on.
     pub(super) gets: BTreeSet<Gets>,
 }

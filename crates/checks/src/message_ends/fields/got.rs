@@ -6,13 +6,11 @@ use super::given;
 use super::taken::parameters;
 use super::{Fields, Shape};
 use crate::client_server::syntax::module::Param;
-use crate::client_server::syntax::{At, FileId, Value};
+use crate::client_server::syntax::{At, FileId};
 use crate::client_server::Place;
 use crate::message_ends::code::{Code, Run};
-use crate::message_ends::form::End;
+use crate::message_ends::form::{End, Road};
 
-/// Names for names.
-const MAX_NAMES: usize = 4;
 /// Places of the name of one function.
 const MAX_USES: usize = 100;
 
@@ -24,10 +22,27 @@ pub struct Got {
     /// Which of its parameters it is.
     pub(in crate::message_ends) parameter: usize,
     pub(in crate::message_ends) fields: Vec<String>,
-    /// Whether it is taken apart: `JSON.parse(text)`.
-    pub(in crate::message_ends) is_parsed: bool,
+    pub(in crate::message_ends) form: Form,
+    /// Whether code that isn't followed may change it, unless it is text.
+    pub(in crate::message_ends) is_open: bool,
     /// How many places hand the function to something that may run it.
     pub(in crate::message_ends) runs: usize,
+}
+
+/// What became of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Form {
+    AsItCame,
+    /// `data.toString()`
+    Text,
+    /// `JSON.parse(data)`
+    Parsed,
+}
+
+/// Where the text of a message is in the values that a handler gets: `event.data`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Wired {
+    pub(in crate::message_ends) fields: Vec<String>,
 }
 
 /// A function that something runs with each message that is received at a place.
@@ -38,6 +53,8 @@ pub struct Gets {
     pub(in crate::message_ends) of: (String, &'static str, Place),
     /// How many values of its own the function gets before those of the message.
     pub(in crate::message_ends) own: usize,
+    /// For a road where a message is text.
+    pub(in crate::message_ends) text: Option<Wired>,
 }
 
 impl given::Look<'_, '_, '_> {
@@ -61,7 +78,8 @@ impl given::Look<'_, '_, '_> {
             function,
             parameter: param.index,
             fields: param.path.iter().map(ToString::to_string).collect(),
-            is_parsed: false,
+            form: Form::AsItCame,
+            is_open: false,
             runs: runs.len(),
         };
         // Its own names lead to each other: `const note = message`.
@@ -79,7 +97,10 @@ impl given::Look<'_, '_, '_> {
                     ..got.clone()
                 },
             ) {
-                Shape::Got(_) => Shape::Got(got),
+                Shape::Got(other) => Shape::Got(Got {
+                    is_open: other.is_open,
+                    ..got
+                }),
                 Shape::Fields(fields) => Shape::Fields(Fields {
                     from: vec![got],
                     ..fields
@@ -135,7 +156,10 @@ impl given::Look<'_, '_, '_> {
     /// The same after what the function does with it: `note.at = now()`.
     fn after(&self, from: At, got: Got) -> Shape {
         match self.changes_of_a_value(from) {
-            None => Shape::Unknown,
+            None => Shape::Got(Got {
+                is_open: true,
+                ..got
+            }),
             Some(fields) if fields.is_empty() => Shape::Got(got),
             Some(fields) => match got.fields.first() {
                 Some(first) if fields.contains(first) => Shape::Unknown,
@@ -152,15 +176,36 @@ impl given::Look<'_, '_, '_> {
         }
     }
 
+    /// `data.toString()` and `String(data)` of one that comes as bytes or as text.
+    pub(super) fn text_of_got(&self, call: At, left: usize) -> Option<Shape> {
+        let from = self.code.called_from(call);
+        let is_string =
+            from.is_some_and(|(package, path)| package.is_empty() && path == ["String"]);
+        let of = match self.code.method(call) {
+            Some((object, "toString")) => object,
+            _ if is_string => self.code.argument(call, 0)?,
+            _ => return None,
+        };
+        match self.shape(of, left) {
+            Shape::Got(got) if got.form != Form::Parsed => Some(Shape::Got(Got {
+                form: Form::Text,
+                is_open: false,
+                ..got
+            })),
+            _ => None,
+        }
+    }
+
     /// `JSON.parse(text)` of a message that comes as text.
     pub(super) fn parsed(&self, call: At, left: usize) -> Shape {
         let Some(text) = self.code.argument(call, 0) else {
             return Shape::Unknown;
         };
-        match self.shape(text_of(self.code, text), left) {
-            Shape::Got(got) if !got.is_parsed => {
+        match self.shape(text, left) {
+            Shape::Got(got) if got.form != Form::Parsed => {
                 let got = Got {
-                    is_parsed: true,
+                    form: Form::Parsed,
+                    is_open: false,
                     ..got
                 };
                 self.after(call, got)
@@ -180,29 +225,6 @@ fn program_parameter(code: &Code<'_, '_>, function: At, index: usize) -> Option<
         .then_some(At { node, ..function })
 }
 
-/// `data` of `data.toString()` and of `String(data)`, also under another name.
-pub(in crate::message_ends) fn text_of(code: &Code<'_, '_>, at: At) -> At {
-    let mut at = at;
-    for _ in 0..MAX_NAMES {
-        let Value::Code(made) = code.program.value(at) else {
-            return at;
-        };
-        let is_string = code
-            .called_from(made)
-            .is_some_and(|(package, path)| package.is_empty() && path == ["String"]);
-        let of = match code.method(made) {
-            Some((object, "toString")) => Some(object),
-            _ if is_string => code.argument(made, 0),
-            _ => None,
-        };
-        match of {
-            Some(of) => at = of,
-            None => return at,
-        }
-    }
-    at
-}
-
 /// That `handler` gets the message that the end `of` receives. `own` of its values are none of the
 /// message.
 pub(in crate::message_ends) fn gets(
@@ -215,5 +237,40 @@ pub(in crate::message_ends) fn gets(
         function: code.handler(handler)?,
         of: (of.repo.clone(), of.road.name, of.place.clone()),
         own: own + code.bound(handler)?,
+        text: None,
     })
+}
+
+/// The same on a road where a message is text: the value at `own`, or its field `field`.
+pub(in crate::message_ends) fn gets_text(
+    code: &Code<'_, '_>,
+    handler: At,
+    own: usize,
+    field: &str,
+    (road, place): (Road, Place),
+) -> Option<Gets> {
+    let fields = Some(field.to_string()).filter(|field| !field.is_empty());
+    let repo = code.gap(None, road, handler, "").repo;
+    Some(Gets {
+        function: code.handler(handler)?,
+        of: (repo, road.name, place),
+        own: own + code.bound(handler)?,
+        text: Some(Wired {
+            fields: fields.into_iter().collect(),
+        }),
+    })
+}
+
+impl Shape {
+    /// It goes out as the text of an object, so what came in as text is that object.
+    pub(in crate::message_ends) fn is_sent_as_text(&mut self) {
+        *self = match std::mem::replace(self, Shape::Unknown) {
+            Shape::Got(got) if got.form != Form::Parsed => Shape::Got(Got {
+                form: Form::Parsed,
+                is_open: false,
+                ..got
+            }),
+            _ => Shape::Unknown,
+        };
+    }
 }

@@ -1,13 +1,16 @@
 //! Messages that a receiver sends on, whole or in part: `socket.on("say", (note) =>
 //! io.emit("said", note))`. What is in them is what the senders of the first message give.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod by_kind;
 
-use super::compare::{hides, Index};
-use super::fields::got::{Gets, Got};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use super::compare::{built_that_says_new, hides, Index};
+use super::fields::got::{Form, Gets, Got};
 use super::fields::{Body, Fields, Given, Shape};
 use super::form::{End, Lists, OtherEnd, Side};
 use super::pattern::Fit;
+pub(super) use by_kind::add_kinds;
 
 /// A message that is sent on, and that one too, and so on.
 const MAX_HOPS: usize = 3;
@@ -33,6 +36,8 @@ struct Known<'l> {
     lists: &'l Lists,
     index: Index<'l>,
     gets: BTreeMap<&'l str, Vec<&'l Gets>>,
+    /// The sides of roads whose other ends may stand in what a build wrote.
+    says_new: HashSet<(&'static str, Side)>,
 }
 
 impl<'l> Known<'l> {
@@ -41,9 +46,11 @@ impl<'l> Known<'l> {
         for one in &lists.gets {
             gets.entry(&one.function).or_default().push(one);
         }
+        let index = Index::new(&lists.ends);
         Known {
+            says_new: built_that_says_new(&index, lists),
             lists,
-            index: Index::new(&lists.ends),
+            index,
             gets,
         }
     }
@@ -88,9 +95,9 @@ impl<'l> Known<'l> {
             return open();
         };
         let mut found: Vec<Given> = Vec::new();
-        for (own, message) in &first {
+        for (gets, message) in &first {
             let one = filled(given, &|got| match got.function == function {
-                true => part_of(message, *own, got),
+                true => part_of(message, gets, got),
                 false => Shape::Unknown,
             });
             if !found.contains(&one) {
@@ -103,7 +110,7 @@ impl<'l> Known<'l> {
         }
     }
 
-    /// All messages that a function gets, each with the count of its own values before them.
+    /// All messages that a function gets, each with where it gets it.
     /// `None` when the code doesn't show all of them.
     fn first_messages(
         &self,
@@ -111,10 +118,10 @@ impl<'l> Known<'l> {
         function: &str,
         runs: usize,
         left: usize,
-    ) -> Option<Vec<(usize, Given)>> {
+    ) -> Option<Vec<(&'l Gets, Given)>> {
         let left = left.checked_sub(1)?;
         let gets = self.gets.get(function)?.iter();
-        let gets: Vec<&&Gets> = gets.filter(|gets| gets.of.0 == repo).collect();
+        let gets: Vec<&'l Gets> = gets.copied().filter(|gets| gets.of.0 == repo).collect();
         let places: BTreeSet<_> = gets.iter().map(|gets| &gets.of.2).collect();
         // Something else runs it too.
         (!places.is_empty() && places.len() >= runs).then_some(())?;
@@ -130,12 +137,19 @@ impl<'l> Known<'l> {
             for end in ends {
                 for given in self.sent_to(end)? {
                     let ways = self.ways(&given.1, &given.0, left);
-                    found.extend(ways.into_iter().map(|way| (gets.own, way)));
+                    found.extend(ways.into_iter().map(|way| (gets, way)));
                 }
                 (found.len() <= MAX_WAYS).then_some(())?;
             }
         }
         Some(found)
+    }
+
+    /// Whether a sender for a receiver may stand in something that isn't read.
+    fn is_hidden(&self, end: &End) -> bool {
+        hides(&self.lists.gaps, end, false).is_some()
+            || self.says_new.contains(&(end.road.name, end.side))
+                && hides(&self.lists.gaps, end, true).is_some()
     }
 
     /// What every sender of a message gives, with its repository. `None` when the code doesn't
@@ -144,8 +158,7 @@ impl<'l> Known<'l> {
         let is_shown = end.proven
             && end.name.plain().is_some()
             && end.other_end == OtherEnd::InTheCode
-            && hides(&self.lists.gaps, end, false).is_none()
-            && hides(&self.lists.gaps, end, true).is_none();
+            && !self.is_hidden(end);
         is_shown.then_some(())?;
         let mut found = Vec::new();
         for (at, fit) in self.index.other_ends(end) {
@@ -179,15 +192,26 @@ fn ways_of(given: &Given) -> Vec<Given> {
 }
 
 /// What a function gets of a message.
-fn part_of(message: &Given, own: usize, got: &Got) -> Shape {
-    let Some(value) = got.parameter.checked_sub(own).filter(|_| !got.is_parsed) else {
+fn part_of(message: &Given, gets: &Gets, got: &Got) -> Shape {
+    let Some(value) = got.parameter.checked_sub(gets.own) else {
         return Shape::Unknown;
     };
-    let mut shape = match message.values.get(value) {
-        Some(shape) => shape,
-        None => return Shape::Unknown,
+    if got.is_open {
+        return Shape::Unknown;
+    }
+    let (value, fields) = match (&gets.text, got.form) {
+        (None, Form::AsItCame) => (value, got.fields.as_slice()),
+        // The message is the text at that place.
+        (Some(text), Form::Parsed) if value == 0 => match got.fields.strip_prefix(&*text.fields) {
+            Some(rest) => (0, rest),
+            None => return Shape::Unknown,
+        },
+        _ => return Shape::Unknown,
     };
-    for field in &got.fields {
+    let Some(mut shape) = message.values.get(value) else {
+        return Shape::Unknown;
+    };
+    for field in fields {
         match shape.inside(field) {
             Some(inner) => shape = inner,
             None => return Shape::Unknown,

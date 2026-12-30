@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use super::compare::{Comparison, Difference, Kind, Like};
 use super::fields::words;
 use super::form::{End, Lists, Side};
+use super::nameless::NAMELESS;
 use super::notes::notes;
 use crate::client_server::Place;
 use crate::ends_notes::listed;
@@ -94,6 +95,7 @@ fn sentence(difference: &Difference, ends: &[End]) -> String {
     let what = difference.ends.first().map_or_else(String::new, |at| {
         let end = &ends[*at];
         match end.channel.to_string().as_str() {
+            _ if end.name.plain() == Some(NAMELESS) => format!("{NAMELESS} ({})", end.road.name),
             "" | "*" => format!("`{}` ({})", end.name, end.road.name),
             channel => format!("`{}` on `{channel}` ({})", end.name, end.road.name),
         }
