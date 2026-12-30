@@ -45,6 +45,30 @@ fn is_like_a_client(program: &Clients<'_, '_>, at: At) -> bool {
     of_tables || (has_member(tree, at.node, "from") && has_member(tree, at.node, "rpc"))
 }
 
+/// Whether the type is a shape that the code writes itself, and no type of a package.
+pub(super) fn is_by_hand(program: &Clients<'_, '_>, typed: At) -> bool {
+    let mut at = typed;
+    for _ in 0..MAX_TYPES {
+        let Some(module) = program.module(at.file) else {
+            return false;
+        };
+        let tree = &module.tree;
+        let next = match tree.kind(at.node) {
+            "type_annotation" | "parenthesized_type" => {
+                let node = tree.children(at.node).next();
+                node.map(|node| At { node, ..at })
+            }
+            "type_identifier" => context::declared(program, at),
+            _ => return has_member(tree, at.node, "from"),
+        };
+        match next {
+            Some(next) if next != at => at = next,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Whether an object type itself names this member.
 fn has_member(tree: &Syntax<'_>, of: NodeId, key: &str) -> bool {
     let mut members = tree.children(of).filter(|member| {

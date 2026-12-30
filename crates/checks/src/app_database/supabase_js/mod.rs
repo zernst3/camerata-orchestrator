@@ -42,6 +42,7 @@ use camerata_api_types::app_database::{
     Asks, Fields, Hides, Name, NotRead, OfRows, Place, Query, RepoDatabase, Shown,
 };
 
+pub(super) use self::address::settle;
 use self::address::{Addresses, Project};
 use self::callers::Callers;
 use self::chain::{chain, Argument, Chain, Link};
@@ -376,6 +377,7 @@ impl<'s> Asking<'_, 's> {
                 conflict: Vec::new(),
                 sometimes: Vec::new(),
                 total: None,
+                perhaps: None,
                 instead_of: Vec::new(),
                 database: None,
                 place,
@@ -397,7 +399,10 @@ impl<'s> Asking<'_, 's> {
             }
         };
         let is_one = names.len() == 1;
-        let is_chosen = !is_one && column::is_chosen(self.traced, self.here(*first));
+        let first_at = self.here(*first);
+        let is_chosen = !is_one
+            && (column::is_chosen(self.traced, first_at)
+                || column::is_looked_at(self.traced, first_at));
         let shown = |name: &Shown<Name>| match name {
             Shown::Shown(name) => Some(name.clone()),
             Shown::NotShown { .. } => None,
@@ -422,6 +427,7 @@ impl<'s> Asking<'_, 's> {
                 conflict: read.conflict,
                 sometimes: read.sometimes,
                 total: read.total,
+                perhaps: self.addresses.perhaps(client),
                 instead_of: all
                     .iter()
                     .filter(|n| Some(*n) != own.as_ref())

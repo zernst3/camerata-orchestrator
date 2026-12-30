@@ -12,6 +12,7 @@ use super::context;
 use super::listed;
 use super::plugins;
 use crate::client_server::syntax::module::{is_function, Binding, Module, Origin, Param};
+use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Outside, Program, Value};
 use crate::client_server::text::{plain, Reader};
 
@@ -288,7 +289,12 @@ pub(super) fn named<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Optio
                 node: *from,
             };
             let own = taken(program, from, path, left);
-            own.or_else(|| plugins::given(program, from, path, left))
+            let own = own.or_else(|| plugins::given(program, from, path, left));
+            // `const { db } = c.var` after `c.set("db", client)`
+            own.or_else(|| match path.as_slice() {
+                [key] if is_var(module, from.node) => context::put_in(program, key, left),
+                _ => None,
+            })
         }
         Some(Binding::Param(param)) => parameter(program, at.file, param, left),
         Some(Binding::Import { specifier, origin }) => match program.value(at) {
@@ -324,10 +330,44 @@ fn given_in<'s>(
             // What makes it says more than its type.
             let here = |node| At { file, node };
             let made = one.value.and_then(|v| trace(program, here(v), left));
-            made.or_else(|| of_type(program, here(one.typed?), &[], left))
+            made.or_else(|| {
+                // `const box: Box = open()` of another package is what the package makes.
+                let is_another = one
+                    .value
+                    .is_some_and(|v| is_of_another_package(program, here(v)));
+                let typed = here(one.typed?);
+                let by_hand = by_type::is_by_hand(program, typed);
+                (!(is_another && by_hand)).then(|| of_type(program, typed, &[], left))?
+            })
         });
         Client::one_of(given)
     })
+}
+
+/// `c.var` of a handler, which holds what `c.set` put there.
+fn is_var(module: &Module<'_>, node: NodeId) -> bool {
+    let tree = &module.tree;
+    let node = module.bare(node);
+    tree.is(node, "member_expression")
+        && tree
+            .child(node, "property")
+            .is_some_and(|p| tree.text(p) == "var")
+        && (tree.child(node, "object")).is_some_and(|o| tree.is(o, "identifier"))
+}
+
+/// Whether a value comes from a package that makes no client of Supabase.
+fn is_of_another_package(program: &Clients<'_, '_>, at: At) -> bool {
+    let Some(module) = program.module(at.file) else {
+        return false;
+    };
+    let node = module.bare(at.node);
+    let called = module.tree.child(node, "function");
+    let called = called.or_else(|| module.tree.child(node, "constructor"));
+    let node = called.unwrap_or(node);
+    match program.value(At { node, ..at }) {
+        Value::Outside(outside) => !is_supabase(outside.specifier),
+        _ => false,
+    }
 }
 
 /// `const { supabase } = useSession()`, `const { data: { client } } = ...`
@@ -421,6 +461,11 @@ fn member<'s>(program: &Clients<'_, 's>, at: At, left: usize) -> Option<Client> 
     };
     let key = tree.text(tree.child(at.node, "property")?);
     let object = module.bare(tree.child(at.node, "object")?);
+    if is_var(module, object) {
+        if let Some(client) = context::put_in(program, key, left) {
+            return Some(client);
+        }
+    }
     match program.value(at) {
         Value::Code(value) if value != at => return trace(program, value, left),
         Value::Param(file, param) => return parameter(program, file, &param, left),

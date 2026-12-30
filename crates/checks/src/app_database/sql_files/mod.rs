@@ -31,7 +31,7 @@ mod tests;
 
 use std::collections::BTreeSet;
 
-use camerata_api_types::app_database::{Hides, Name, Place, RepoDatabase, Schema};
+use camerata_api_types::app_database::{Hides, Name, NotRead, Place, RepoDatabase, Schema};
 
 use self::state::{State, Sure};
 use self::statement::{Change, Part};
@@ -95,8 +95,18 @@ impl Reader for SqlFiles {
                 .as_ref()
                 .map_or(own, |files| files.iter().collect());
             let beside = loose.iter().filter(|f| is_beside(&f.0, folder, &folders));
-            let beside: Vec<&File> = beside.copied().collect();
-            schemas.push(schema(folder.clone(), own, &scripts, &beside));
+            let (beside, other): (Vec<&File>, Vec<&File>) =
+                beside.copied().partition(|f| !is_of_another_kind(f, &own));
+            let mut made = schema(folder.clone(), own, &scripts, &beside);
+            for file in other {
+                made.not_read.push(NotRead {
+                    place: top(&file.0),
+                    reason: "a file for another kind of database makes it".to_string(),
+                    hides: Hides::Tables(tables_made(&file.1)),
+                    more: 0,
+                });
+            }
+            schemas.push(made);
         }
         if let ([], Some(first)) = (folders.as_slice(), loose.first()) {
             schemas.push(schema(first.0.clone(), Vec::new(), &[], &loose));
@@ -130,6 +140,39 @@ fn without_a_table(folders: &[String], sql: &[&File]) -> BTreeSet<String> {
         true => BTreeSet::new(),
         false => changes.cloned().collect(),
     }
+}
+
+/// Whether a file beside the migrations is written for another kind of database, as an old dump.
+/// Its tables have the columns of that one.
+fn is_of_another_kind(file: &File, own: &[&File]) -> bool {
+    let shown = |text: &str| {
+        let mut kinds = dialect::shown(text);
+        if kinds.is_empty() && other_dialects::is_other(text) {
+            kinds.insert(dialect::Dialect::MySql);
+        }
+        kinds
+    };
+    let kinds = shown(&file.1);
+    if kinds.is_empty() {
+        return false;
+    }
+    let all = own.iter().map(|f| dialect::shown(&f.1));
+    let all: BTreeSet<_> = all.flatten().collect();
+    !all.is_empty() && all.is_disjoint(&kinds)
+}
+
+/// The names behind `create table`.
+fn tables_made(text: &str) -> Vec<String> {
+    let all = tokens::tokens(&dialect::without_comments(text));
+    let mut names = BTreeSet::new();
+    for at in 0..all.len() {
+        let mut one = tokens::Cursor::new(&all[at..]);
+        if one.take(&["create", "table"]) {
+            one.take(&["if", "not", "exists"]);
+            names.extend(one.qualified("public").map(|name| name.name));
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// Whether a file that stands in no folder of migrations is about the database of this one: no other

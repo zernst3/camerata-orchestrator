@@ -225,6 +225,11 @@ fn fields(program: &Program<'_>, at: At, left: usize) -> Found {
                 if tree.is(key, "computed_property_name") {
                     return None;
                 }
+                // `z.never().optional()`: no row has it.
+                let value = tree.child(member, "value").map(|value| tree.text(value));
+                if value.is_some_and(|value| value.contains(".never()")) {
+                    continue;
+                }
                 found.names.insert(plain_key(tree.text(key)).to_string());
             }
             "shorthand_property_identifier" => {

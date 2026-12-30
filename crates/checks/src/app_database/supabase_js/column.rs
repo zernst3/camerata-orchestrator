@@ -8,7 +8,9 @@ use super::client::text;
 use super::clients::Clients;
 use super::listed;
 use super::typed;
-use crate::client_server::syntax::module::Param;
+use crate::client_server::limits::MAX_USES;
+use crate::client_server::syntax::module::{is_function, Param};
+use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::text::{plain, Piece, Reader};
 
@@ -125,6 +127,54 @@ fn object_of(program: &Program<'_>, at: At, method: &str) -> Option<At> {
         .is_some_and(|p| tree.text(p) == method);
     let node = tree.child(function, "object").filter(|_| is_it)?;
     Some(At { node, ..at })
+}
+
+/// Whether a condition around the expression at `at`, or one that may leave the function before it,
+/// looks at the parameter that it is: `if (table === "shops") await db.from(table)...`.
+pub(super) fn is_looked_at(program: &Clients<'_, '_>, at: At) -> bool {
+    let Some(module) = program.module(at.file) else {
+        return false;
+    };
+    let tree = &module.tree;
+    let node = module.bare(at.node);
+    if !tree.is(node, "identifier") {
+        return false;
+    }
+    let (uses, _) = module.uses_of(tree.text(node), node, MAX_USES);
+    let looks = |condition: Option<NodeId>| {
+        condition.is_some_and(|condition| uses.iter().any(|one| tree.holds(condition, *one)))
+    };
+    let mut inside = node;
+    while tree.parent(inside) != inside {
+        let up = tree.parent(inside);
+        if is_function(tree.kind(up)) {
+            return false;
+        }
+        let is_one = match tree.kind(up) {
+            "if_statement" | "ternary_expression" | "while_statement" => {
+                tree.field(inside) != "condition" && looks(tree.child(up, "condition"))
+            }
+            "switch_statement" => looks(tree.child(up, "value")),
+            "binary_expression" => tree.field(inside) == "right" && looks(tree.child(up, "left")),
+            // `if (table === "orders") return;` before it
+            "statement_block" => {
+                let before = tree.children(up).take_while(|one| *one != inside);
+                let mut leaves = before.filter(|one| {
+                    tree.is(*one, "if_statement") && {
+                        let then = tree.child(*one, "consequence").map(|c| tree.text(c));
+                        then.is_some_and(|text| text.contains("return") || text.contains("throw"))
+                    }
+                });
+                leaves.any(|one| looks(tree.child(one, "condition")))
+            }
+            _ => false,
+        };
+        if is_one {
+            return true;
+        }
+        inside = up;
+    }
+    false
 }
 
 /// Whether a type or a map says which texts the expression at `at` may be. The code around it may

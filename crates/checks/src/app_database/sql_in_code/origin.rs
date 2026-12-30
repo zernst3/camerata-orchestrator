@@ -3,9 +3,9 @@
 
 use super::last_name;
 use crate::app_database::sql_files::dialect::Dialect;
-use crate::client_server::syntax::module::{Binding, Module};
+use crate::client_server::syntax::module::{Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, Program, Value};
+use crate::client_server::syntax::{At, FileId, Program, Value};
 
 use crate::app_database::supabase_js::bare;
 
@@ -229,8 +229,27 @@ fn follow(program: &Program<'_>, at: At, left: usize) -> Trace {
         }
         Some(Binding::Value(value)) if *value != at.node => follow(program, here(*value), left),
         Some(Binding::Taken { from, .. }) => follow(program, here(*from), left),
+        Some(Binding::Param(param)) => by_type(program, at.file, param),
         _ => Trace::NOTHING,
     }
+}
+
+/// `(client: PoolClient, text: string) => client.query(text)`: the package that the type is from.
+fn by_type(program: &Program<'_>, file: FileId, param: &Param<'_>) -> Trace {
+    let typed = || {
+        let module = program.module(file)?;
+        let tree = &module.tree;
+        let list = tree.child(param.function, "parameters")?;
+        let one = tree.children(list).nth(param.index)?;
+        let typed = tree.child(one, "type").filter(|_| param.path.is_empty())?;
+        let name = tree.children(typed).next()?;
+        let name = tree.is(name, "type_identifier").then_some(name)?;
+        match module.binding(tree.text(name), name)? {
+            Binding::Import { specifier, .. } => Some(Trace::package(specifier, None)),
+            _ => None,
+        }
+    };
+    typed().unwrap_or(Trace::NOTHING)
 }
 
 /// The call that makes the client: `new Pool(...)` of `(await new Pool(...).connect()).query`.

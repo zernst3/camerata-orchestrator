@@ -137,6 +137,7 @@ impl<'a> Look<'a> {
             }
             Hides::Rules(names) => names.is_empty() || names.iter().any(|name| name == column),
             Hides::Nothing
+            | Hides::Tables(_)
             | Hides::Functions(_)
             | Hides::AllFunctions
             | Hides::TablesAndFunctions
@@ -186,6 +187,7 @@ impl<'a> Look<'a> {
                 Hides::TablesAndFunctions => kind != Kind::Column,
                 Hides::AllFunctions => kind == Kind::Function,
                 Hides::InSchema(only) => kind != Kind::Column && only == schema,
+                Hides::Tables(names) => kind == Kind::Table && names.iter().any(|one| one == name),
                 Hides::Functions(names) => {
                     kind == Kind::Function && names.iter().any(|n| n == name)
                 }

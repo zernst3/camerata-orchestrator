@@ -13,9 +13,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use camerata_api_types::app_database::{Asks, Name, Query, RepoDatabase, Shown};
+
 use super::checked::behind_a_check;
 use super::client::{is_maker, Client};
-use crate::app_database::settings::{abouts, addresses, is_beside_the_app, words_of, About};
+use crate::app_database::settings::{
+    abouts, addresses, is_beside_the_app, is_doubtful, words_of, About,
+};
 use crate::client_server::syntax::module::{Binding, Module, Origin};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{is_ecma, At, FileId, Program, Value};
@@ -43,6 +47,8 @@ const PREFIXES: &[&str] = &[
 enum Address {
     /// A variable or a host.
     Named(String),
+    /// The app's own project stands in reserve: `PARTNER_SUPABASE_URL ?? SUPABASE_URL`.
+    OrOwn(String),
     /// The project on the developer's own machine, which the files make.
     Local,
     /// The code does not show it, and calls it so: `other` of `load().other`.
@@ -110,6 +116,7 @@ impl Addresses {
         let about = |address: &Address| match address {
             Address::Named(name) => Some(of_one(name)),
             Address::NotShown(name) => Some(Some(words_of(name)).filter(|about| !about.is_empty())),
+            Address::OrOwn(_) => Some(None),
             Address::Local => None,
         };
         let all = of.iter().flat_map(|(at, all)| {
@@ -186,6 +193,32 @@ impl Addresses {
             > 1
     }
 
+    /// The address of a client that may be the one of the app's own project or of another one.
+    pub(super) fn perhaps(&self, client: &Client) -> Option<String> {
+        let own = client.made_at.and_then(|at| self.of.get(&at));
+        let mut own = own.into_iter().flatten();
+        match (own.next(), own.next()) {
+            (Some(Address::OrOwn(name)), None) => Some(name.clone()),
+            (Some(Address::Named(name)), None)
+                if is_doubtful(name) && !self.own.contains_key(name) =>
+            {
+                let is_plain = |address: &Address| {
+                    matches!(address, Address::Named(other)
+                        if is_constant(other) && words_of(other).is_empty() && !is_doubtful(other))
+                };
+                let mut all = self.of.values().flatten();
+                all.any(is_plain).then(|| name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether another app of the repository asks the project of the files.
+    fn has_its_own_elsewhere(&self, in_the_app: bool) -> bool {
+        let mut all = self.abouts.iter();
+        in_the_app && all.any(|(_, is_in, about)| *is_in && about.is_none())
+    }
+
     /// Why the files may describe another database than the one this client asks.
     pub(super) fn elsewhere(
         &self,
@@ -193,10 +226,20 @@ impl Addresses {
         client: &Client,
         file: FileId,
     ) -> Option<String> {
+        let own = client.made_at.and_then(|at| self.of.get(&at));
+        // An app with a setting of its own name, beside one with the usual name.
+        if let Some([Address::Named(name)]) =
+            own.map(|own| own.iter().collect::<Vec<_>>()).as_deref()
+        {
+            let in_the_app = !is_beside_the_app(program.path(file));
+            let is_its_own = is_constant(name) && !is_own(&self.own, name);
+            if is_its_own && self.has_its_own_elsewhere(in_the_app) {
+                return Some(another(name));
+            }
+        }
         if !self.may_differ(program, file, false) {
             return None;
         }
-        let own = client.made_at.and_then(|at| self.of.get(&at));
         let mut own = own.into_iter().flatten();
         let (Some(address), None) = (own.next(), own.next()) else {
             return self
@@ -204,16 +247,80 @@ impl Addresses {
                 .then(|| NOT_SHOWN.to_string());
         };
         match address {
-            Address::Local => None,
+            Address::Local | Address::OrOwn(_) => None,
             Address::NotShown(_) => self
                 .may_differ(program, file, true)
                 .then(|| NOT_SHOWN.to_string()),
             Address::Named(name) if is_own(&self.own, name) => None,
-            Address::Named(name) => Some(format!(
-                "its client has the address `{name}`, which may be another project than the one \
-                 the files describe"
-            )),
+            Address::Named(name) => Some(another(name)),
         }
+    }
+}
+
+fn another(name: &str) -> String {
+    format!(
+        "its client has the address `{name}`, which may be another project than the one the files \
+         describe"
+    )
+}
+
+/// What a client asks for whose address may be the one of another project: with most of its tables
+/// in the files it is the own one, and a table that is missing stays open. With fewer, nothing that
+/// it asks for is compared.
+pub(in crate::app_database) fn settle(found: &mut RepoDatabase) {
+    let made = |table: &Name| {
+        let mut schemas = found.schemas.iter();
+        schemas.any(|schema| {
+            schema.tables.iter().any(|t| t.name == *table)
+                || schema.views.iter().any(|v| v.name == *table)
+        })
+    };
+    let mut asked: BTreeMap<&str, BTreeSet<&Name>> = BTreeMap::new();
+    for query in &found.queries {
+        if let (Some(address), Some(table)) = (&query.perhaps, table_of(query)) {
+            asked.entry(address).or_default().insert(table);
+        }
+    }
+    let known = asked.iter().map(|(address, tables)| {
+        let there: BTreeSet<Name> = tables
+            .iter()
+            .filter(|t| made(t))
+            .map(|t| (*t).clone())
+            .collect();
+        let is_own = there.len() == tables.len()
+            || (there.len() >= 4 && there.len() * 4 >= tables.len() * 3);
+        (address.to_string(), is_own.then_some(there))
+    });
+    let known: BTreeMap<String, Option<BTreeSet<Name>>> = known.collect();
+    for query in &mut found.queries {
+        let Some(address) = query.perhaps.clone() else {
+            continue;
+        };
+        let there = known.get(&address).cloned().flatten();
+        let is_open = match (table_of(query), &there) {
+            (Some(table), Some(there)) => !there.contains(table),
+            // A function: the tables say whose client it is.
+            (None, Some(_)) => false,
+            (_, None) => true,
+        };
+        if is_open {
+            let not_shown = another(&address);
+            match &mut query.asks {
+                Asks::Table { table, .. } => *table = Shown::NotShown { not_shown },
+                Asks::Function { function, .. } => *function = Shown::NotShown { not_shown },
+            }
+            query.one_of.clear();
+        }
+    }
+}
+
+fn table_of(query: &Query) -> Option<&Name> {
+    match &query.asks {
+        Asks::Table {
+            table: Shown::Shown(table),
+            ..
+        } => Some(table),
+        _ => None,
     }
 }
 
@@ -365,10 +472,13 @@ fn settled(program: &Program<'_>, at: At, found: BTreeSet<Address>) -> BTreeSet<
         let all = addresses(program, at);
         names.extend(all.iter().map(|name| variable(name)));
     }
-    // `process.env.AUTH_SUPABASE_URL || process.env.SUPABASE_URL` works with the app's own project,
-    // so that one has every name of the queries.
+    // `process.env.AUTH_SUPABASE_URL || process.env.SUPABASE_URL` may work with the app's own
+    // project. The tables that it asks for say whether it does.
     if let Some(own) = with_own_in_reserve(program, at, 4) {
-        return BTreeSet::from([Address::Named(own)]);
+        let other = names.iter().find(|name| !words_of(name).is_empty());
+        return BTreeSet::from([
+            other.map_or(Address::Named(own), |other| Address::OrOwn(other.clone()))
+        ]);
     }
     let is_a_choice = matches!(
         program.value(at),

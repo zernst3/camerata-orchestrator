@@ -1,0 +1,117 @@
+//! Clients that may ask another project than the one of the files.
+
+use super::*;
+
+const FILES: &str = "create table orders (id int, total int);
+create table shops (id int); create table lines (id int); create table bills (id int);";
+const PACKAGE: &str = "import { createClient } from '@supabase/supabase-js';\n";
+
+fn asked(files: &[(&str, &str)]) -> Comparison {
+    let mut all = vec![(
+        "supabase/migrations/0001_a.sql".to_string(),
+        FILES.to_string(),
+    )];
+    let of_code = files.iter().map(|(path, code)| {
+        let package = if path.ends_with(".ts") { PACKAGE } else { "" };
+        (path.to_string(), format!("{package}{code}"))
+    });
+    all.extend(of_code);
+    let repo = read(&all, &readers());
+    compare(&BTreeMap::from([("shop".to_string(), repo)]))
+}
+
+fn is_another(found: &Comparison, address: &str) -> bool {
+    let words = format!("the address `{address}`, which may be another project");
+    differences(found).is_empty() && found.not_compared.iter().any(|n| n.reason.contains(&words))
+}
+
+const WEB: &str = "createClient(process.env.SUPABASE_URL!, k).from('orders').select('id');";
+
+#[test]
+fn a_second_app_with_an_address_of_its_own() {
+    let apps = |code: &str| {
+        asked(&[
+            ("package.json", "{\"workspaces\":[\"apps/*\"]}"),
+            ("apps/web/package.json", "{\"name\":\"web\"}"),
+            ("apps/web/src/a.ts", WEB),
+            ("apps/partner/package.json", "{\"name\":\"partner\"}"),
+            ("apps/partner/src/a.ts", code),
+        ])
+    };
+    let partner = "createClient(process.env.PARTNER_SUPABASE_URL!, k).from('orders').select('zz');";
+    assert!(is_another(&apps(partner), "PARTNER_SUPABASE_URL"));
+    // The usual name with the prefix of a framework is the same project.
+    let same = partner.replace("PARTNER_", "NEXT_PUBLIC_");
+    assert_eq!(differences(&apps(&same)), ["column orders.zz (never made)"]);
+}
+
+/// The tables that it asks for say whose client it is.
+#[test]
+fn an_address_with_the_own_one_in_reserve() {
+    let code = |tables: &[&str]| {
+        let all = tables
+            .iter()
+            .map(|t| format!("p.from('{t}').select('id');"));
+        let all: String = all.collect();
+        format!("const p = createClient(process.env.PARTNER_SUPABASE_URL ?? process.env.SUPABASE_URL!, k); {all}")
+    };
+    let partner = asked(&[("src/p.ts", &code(&["orders", "partners", "deals"]))]);
+    assert!(is_another(&partner, "PARTNER_SUPABASE_URL"));
+    let own = code(&["orders"]).replace("select('id')", "select('zz')");
+    let own = asked(&[("src/p.ts", &own)]);
+    assert_eq!(differences(&own), ["column orders.zz (never made)"]);
+    // Most of its tables are there, so only the one that is missing stays open.
+    let most = code(&["orders", "shops", "lines", "bills", "deals"]).replacen("'id'", "'zz'", 1);
+    let most = asked(&[("src/p.ts", &most)]);
+    assert_eq!(differences(&most), ["column orders.zz (never made)"]);
+    assert_eq!(most.not_compared.len(), 1);
+}
+
+#[test]
+fn a_word_that_may_name_a_second_project() {
+    let inside =
+        "createClient(process.env.INTERNAL_SUPABASE_URL!, k).from('secrets').select('id');";
+    let both = asked(&[("src/a.ts", WEB), ("src/i.ts", inside)]);
+    assert!(is_another(&both, "INTERNAL_SUPABASE_URL"));
+    // Alone it is the only one that the app has.
+    let alone = asked(&[("src/i.ts", inside)]);
+    assert_eq!(differences(&alone), ["table secrets (never made)"]);
+}
+
+/// The package decides what the value is, not the shape that the code writes for it.
+#[test]
+fn a_shape_by_hand_for_a_value_of_another_package() {
+    let shape = "type Box = { from(table: string): any; rpc(name: string): any };";
+    let other = format!("import {{ open }} from 'boxes'; {shape} const b: Box = open(); b.from('things').select('id');");
+    assert_eq!(
+        differences(&asked(&[("src/b.ts", &other)])),
+        Vec::<String>::new()
+    );
+    let own = format!(
+        "{shape} export async function f(b: Box) {{ await b.from('things').select('id'); }}
+        f(createClient(process.env.SUPABASE_URL!, k));"
+    );
+    assert_eq!(
+        differences(&asked(&[("src/b.ts", &own)])),
+        ["table things (never made)"]
+    );
+}
+
+/// `c.set("db", client)` in a step before.
+#[test]
+fn a_client_in_what_a_request_carries() {
+    let set = "const db = createClient(process.env.SUPABASE_URL!, k);
+        app.use(async (c, next) => { c.set('db', db); await next(); });";
+    for ask in [
+        "await c.var.db.from('orders').select('zz');",
+        "const { db } = c.var; await db.from('orders').select('zz');",
+    ] {
+        let code = format!("{set} app.get('/', async (c) => {{ {ask} }});");
+        let found = asked(&[("src/a.ts", &code)]);
+        assert_eq!(
+            differences(&found),
+            ["column orders.zz (never made)"],
+            "{ask}"
+        );
+    }
+}

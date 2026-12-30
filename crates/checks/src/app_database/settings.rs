@@ -145,6 +145,15 @@ const PLAIN_WORDS: &[&str] = &[
     "WRITER",
 ];
 
+/// Plain words that an app uses for its own database and, beside the usual name, also for a second
+/// one: `INTERNAL_SUPABASE_URL` and `SUPABASE_URL`.
+const DOUBTFUL_WORDS: &[&str] = &["ADMIN", "INTERNAL", "MASTER", "OWNER", "PRIVATE", "SERVICE"];
+
+/// Whether the name has one of these words.
+pub(super) fn is_doubtful(name: &str) -> bool {
+    name.split('_').any(|word| DOUBTFUL_WORDS.contains(&word))
+}
+
 /// What the name of an address says of the database beyond those words: `CRM` of
 /// `CRM_DATABASE_URL`, and nothing of `DATABASE_URL`.
 pub(super) type About = BTreeSet<String>;

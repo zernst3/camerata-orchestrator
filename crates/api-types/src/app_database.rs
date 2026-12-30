@@ -195,6 +195,9 @@ pub struct Query {
     /// A name it selects that stands for the number of rows where no column has it, as `count`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<String>,
+    /// An address of its client that may be the one of this database or of another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perhaps: Option<String>,
     /// Set when the code writes the query as SQL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<SqlGoes>,
@@ -490,6 +493,8 @@ pub enum Hides {
     Nothing,
     /// Any table, column or function with one of these names.
     Names(Vec<String>),
+    /// Tables with one of these names, and no column of another table.
+    Tables(Vec<String>),
     /// Functions with one of these names.
     Functions(Vec<String>),
     /// Any function, and no table.

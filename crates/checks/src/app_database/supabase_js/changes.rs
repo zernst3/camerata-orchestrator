@@ -210,6 +210,41 @@ pub(super) fn of_field(module: &Module<'_>, member: NodeId) -> Option<Changes> {
     all.then_some(found)
 }
 
+/// Whether the code puts something into the list behind a name, or takes something out of it.
+pub(super) fn of_a_list(module: &Module<'_>, name: NodeId) -> bool {
+    let tree = &module.tree;
+    let (uses, all) = module.uses_of(tree.text(name), name, MAX_USES);
+    let is_change = |one: NodeId| {
+        let parent = tree.parent(one);
+        let around = tree.parent(parent);
+        let is_set = tree.is(around, "assignment_expression") && tree.field(parent) == "left";
+        match tree.kind(parent) {
+            "member_expression" if tree.field(one) == "object" => {
+                let key = tree.child(parent, "property").map(|p| tree.text(p));
+                let changes = ["push", "unshift", "pop", "shift", "splice", "fill"];
+                is_set || key.is_some_and(|key| changes.contains(&key))
+            }
+            "subscript_expression" => is_set && tree.field(one) == "object",
+            _ => false,
+        }
+    };
+    !all || uses.into_iter().any(is_change) || is_given_anew(module, name)
+}
+
+/// Whether the code gives the name another value after its declaration.
+pub(super) fn is_given_anew(module: &Module<'_>, name: NodeId) -> bool {
+    let tree = &module.tree;
+    let (uses, _) = module.uses_of(tree.text(name), name, MAX_USES);
+    uses.into_iter().any(|one| {
+        let kind = tree.kind(tree.parent(one));
+        tree.field(one) == "left"
+            && matches!(
+                kind,
+                "assignment_expression" | "augmented_assignment_expression"
+            )
+    })
+}
+
 /// Whether a function that gets each row of a list leaves it as it is.
 pub(super) fn leaves_each(module: &Module<'_>, function: NodeId) -> bool {
     let mut found = Changes::default();

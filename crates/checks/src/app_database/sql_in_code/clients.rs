@@ -184,6 +184,20 @@ fn about(program: &Program<'_>, trace: &Trace) -> BTreeSet<About> {
         // The package takes the usual settings: `PGHOST`, `DATABASE_URL`.
         return BTreeSet::from([About::new()]);
     }
+    // `new Database("cache.db")`: a file of its own, by its name.
+    let first = arguments.first().map(|first| module.tree.text(*first));
+    let file = first.and_then(|first| {
+        let name = first.trim_matches(['"', '\'', '`']);
+        let name = name.rsplit('/').next()?.strip_suffix(".db").or_else(|| {
+            let ends = [".sqlite", ".sqlite3"];
+            ends.iter()
+                .find_map(|end| name.rsplit('/').next()?.strip_suffix(end))
+        })?;
+        (first.len() > name.len() && !name.contains(['$', '{'])).then(|| words_of(name))
+    });
+    if let Some(about) = file {
+        return BTreeSet::from([about]);
+    }
     let all = arguments.into_iter();
     let names = all.flat_map(|node| addresses(program, At { node, ..made }));
     settings::abouts(&names.collect())

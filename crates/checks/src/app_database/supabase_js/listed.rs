@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use super::changes;
 use super::client::text;
 use super::clients::Clients;
 use crate::client_server::syntax::module::{Binding, Module};
@@ -93,6 +94,10 @@ fn in_a_pair(program: &Clients<'_, '_>, at: At) -> Option<Option<Vec<String>>> {
         let Some((index, value)) = found else {
             continue;
         };
+        // `by = "total"` afterwards
+        if changes::is_given_anew(module, at.node) {
+            return Some(None);
+        }
         let value = module.bare(value);
         let sides = match tree.kind(value) {
             "ternary_expression" => vec![
@@ -180,6 +185,9 @@ fn items_in(program: &Clients<'_, '_>, at: At, left: usize) -> Option<Vec<At>> {
             "Object.values" => items_in(program, At { node: of, ..at }, left),
             _ => None,
         };
+    }
+    if module.tree.is(node, "identifier") && changes::of_a_list(module, node) {
+        return None;
     }
     let Value::Code(list) = program.value(At { node, ..at }) else {
         return None;

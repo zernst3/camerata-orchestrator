@@ -179,6 +179,7 @@ fn queries(heard: Heard, place: &Place) -> Vec<Query> {
         conflict: Vec::new(),
         sometimes: Vec::new(),
         total: None,
+        perhaps: None,
         instead_of: Vec::new(),
         database: None,
         place: place.clone(),

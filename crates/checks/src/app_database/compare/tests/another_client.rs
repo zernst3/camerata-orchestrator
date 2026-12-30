@@ -16,6 +16,7 @@ impl Reader for Lines {
                     conflict: Vec::new(),
                     sometimes: Vec::new(),
                     total: None,
+                    perhaps: None,
                     instead_of: Vec::new(),
                     database: None,
                     place: Place {

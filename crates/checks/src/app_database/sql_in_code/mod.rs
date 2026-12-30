@@ -480,6 +480,7 @@ impl<'s> Pass<'_, 's> {
                 conflict: asked.conflict.into_iter().collect(),
                 sometimes: Vec::new(),
                 total: None,
+                perhaps: None,
                 instead_of: Vec::new(),
                 sql: Some(goes),
             });

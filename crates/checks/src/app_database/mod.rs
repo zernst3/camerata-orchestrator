@@ -72,6 +72,7 @@ pub fn read(files: &[(String, String)], readers: &[Box<dyn Reader>]) -> RepoData
         found.add(reader.read(files));
     }
     found.queries_not_read = one_cause_once(std::mem::take(&mut found.queries_not_read));
+    supabase_js::settle(&mut found);
     found.named_in_sql = behind::named_in_sql(files, &found);
     found
 }

@@ -27,6 +27,8 @@ mod nothing_silent;
 mod old_migrations;
 mod one_address;
 mod orders_of_psql;
+mod other_kinds;
+mod other_projects;
 mod own_project;
 mod rows;
 mod second_database;
@@ -39,6 +41,7 @@ mod triggers;
 mod two_databases;
 mod typed_rows;
 mod unsure_files;
+mod variable_tables;
 
 const CLIENT: &str = "import { createClient } from '@supabase/supabase-js';
 const supabase = createClient(url, key);
