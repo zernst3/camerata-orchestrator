@@ -4,7 +4,7 @@ use super::super::dicts::{dict, is_dict, is_log, members, outside, Members};
 use super::{Uses, MAX_STEPS};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
-use crate::extract::python_program::Value;
+use crate::extract::python_program::{Bound, Value};
 use crate::tool_ends::words::{is_answer_type, is_call_type};
 
 /// Functions of the language that run no other code.
@@ -115,7 +115,29 @@ impl<'s> Uses<'_, '_, '_, 's> {
                     node: a.value,
                     ..call
                 };
-                dict(program, value).is_some_and(|d| self.is_message(&members(program, d)))
+                self.is_message_at(value)
+            })
+    }
+
+    /// The same for a name, which may get more keys after it was made:
+    /// `message = {"role": ..}`, `message["output"] = ..`.
+    fn is_message_at(&self, at: At) -> bool {
+        let program = self.program();
+        if let Some(whole) = dict(program, at) {
+            return self.is_message(&members(program, whole));
+        }
+        let name = program.name_at(at);
+        let mut made = name
+            .into_iter()
+            .flat_map(|name| program.bound(at.file, name))
+            .filter_map(|bound| match bound {
+                Bound::Value(node) => Some(At { node: *node, ..at }),
+                _ => None,
+            })
+            .peekable();
+        made.peek().is_some()
+            && made.all(|made| {
+                program.kind(made) == "dictionary" && self.is_message(&members(program, made))
             })
     }
 

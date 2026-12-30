@@ -797,7 +797,12 @@ impl<'a> Comparison<'a> {
             let is_told = same_name
                 .iter()
                 .all(|d| d.fields.needed.get(field) == Some(&true));
-            if !is_read && (is_told || is_silent) && !taken.contains(field.as_str()) {
+            let is_handed_on = runs.iter().any(|run| run.answers_all);
+            if !is_read
+                && !is_handed_on
+                && (is_told || is_silent)
+                && !taken.contains(field.as_str())
+            {
                 is_silent = false;
                 lost.push(format!("`{field}`"));
                 may_be_gone = may_be_gone.or(places.get(field.as_str()));

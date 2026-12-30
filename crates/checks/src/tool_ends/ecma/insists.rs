@@ -27,7 +27,7 @@ pub(super) fn insists(program: &Program<'_>, at: At) -> Option<Found> {
 
 /// Whether something else stands in when there is no value: `const body = args.body ?? "none"`,
 /// `const { body = "none" } = args`.
-fn is_filled(program: &Program<'_>, at: At) -> bool {
+pub(super) fn is_filled(program: &Program<'_>, at: At) -> bool {
     let Some(module) = program.module(at.file) else {
         return false;
     };
@@ -36,6 +36,7 @@ fn is_filled(program: &Program<'_>, at: At) -> bool {
     let key = module.key_of(name, at.node);
     match key.and_then(|key| module.binding_at(key)) {
         Some(Binding::Taken { from, .. }) => has_default(program, at.file, *from, name),
+        Some(Binding::Param(param)) => param.default.is_some(),
         Some(Binding::Value(value)) => {
             let mut value = module.bare(*value);
             // `args.body ?? known.body ?? null`: one of them is enough.
@@ -61,6 +62,7 @@ pub(super) fn insists_on_key(program: &Program<'_>, at: At) -> Option<Found> {
         kind: None,
         missing: true,
         no: false,
+        at_times: false,
     };
     climb(program, at, insists, false, "")
 }
@@ -75,6 +77,7 @@ fn look(program: &Program<'_>, at: At, left: usize) -> Option<Found> {
         kind: Some(kind),
         missing: true,
         no: false,
+        at_times: false,
     };
     let up = tree.parent(node);
     if tree.is(up, "arguments") {
@@ -118,6 +121,7 @@ fn look(program: &Program<'_>, at: At, left: usize) -> Option<Found> {
         kind: None,
         missing: true,
         no: true,
+        at_times: false,
     };
     climb(program, here(node), insists, false, value)
 }

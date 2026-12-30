@@ -136,7 +136,7 @@ impl<'s> Reader<'s> {
                     "arrow_function" | "return_statement" | "parenthesized_expression" | "array"
                 );
                 let is_moved = || self.moved(at, node.named_child(0), node.named_child(1));
-                is_given.then(is_moved)?
+                (is_given && self.may_map(around)).then(is_moved)?
             }
             "call" | "call_expression" => {
                 let callee = node.child_by_field_name("function");
@@ -149,6 +149,28 @@ impl<'s> Reader<'s> {
             }
             _ => None,
         }
+    }
+
+    /// Whether the function around a place may make entries: `row(key, (m) => [a(m), b(m)])` does
+    /// not, `.map(([key, value]) => [new(key), value])` does.
+    fn may_map(&self, around: &[Node<'_>]) -> bool {
+        let is_function = |node: &Node<'_>| {
+            matches!(
+                node.kind(),
+                "arrow_function" | "function_expression" | "function_declaration"
+            )
+        };
+        let mut up = around.iter().rev().skip_while(|node| !is_function(node));
+        let (_, given, call) = (up.next(), up.next(), up.next());
+        let call = call.filter(|_| given.is_some_and(|given| given.kind() == "arguments"));
+        let Some(callee) = call.and_then(|call| call.child_by_field_name("function")) else {
+            return true;
+        };
+        let name = self.text(callee).to_lowercase();
+        let name = name.rsplit('.').next().unwrap_or(&name);
+        ["map", "entries", "from", "pairs", "reduce", "transform"]
+            .iter()
+            .any(|word| name.contains(word))
     }
 
     fn moved(

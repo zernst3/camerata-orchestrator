@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::acts::Acts;
+use super::answers::answers_all;
 use super::fits::Fits;
 use super::flow::Flow;
 use super::insists::insists_on_key;
@@ -232,7 +233,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
             place: self.program().place(one.at),
             reason: one.reason.clone(),
         };
+        let mut runs = found.below.iter();
+        let answers_all =
+            runs.any(|function| answers_all(self.program(), self.flow.roles, *function));
         let run = Run {
+            answers_all,
             name: name.to_string(),
             reads: found.reads,
             uses: found.uses,
@@ -729,6 +734,7 @@ impl<'s> Runner<'_, '_, '_, 's> {
             uses: BTreeMap::new(),
             lost: None,
             other_way: None,
+            answers_all: false,
             place: program.place(program.child(function, "name").unwrap_or(function)),
         };
         let mut lost = is_wrapped(program, function).then_some(DECORATED);

@@ -354,3 +354,30 @@ fn an_inner_function_is_not_called_from_another_file() {
     assert_eq!(python("berth", send, &[("app/names.py", step)]), (0, 1));
     assert_eq!(python("berth", send, &[("app/names.py", &inner)]), (1, 0));
 }
+
+/// `row(key, (port) => [now[key], before[key]])` makes two columns of a table and no names, though
+/// the code about tools has a function of the same name.
+#[test]
+fn a_pair_that_is_no_entry_renames_nothing() {
+    let main = SCRIPT.replace("READ", "harbour");
+    let main = main.replace("ready(tools)", "ready(row(tools))");
+    let send = "export const ready = (tools) => tools.map((tool) => ({ ...tool }));\n";
+    let table = |call: &str| {
+        format!("export function row(props) {{\n  const out = [];\n  for (const key of Object.keys(props)) out.push({call});\n  return out;\n}}\n")
+    };
+    let counts = |call: &str| {
+        let table = table(call);
+        counted(&[
+            ("src/main.js", main.as_str()),
+            ("src/send.js", send),
+            ("src/tools/row.js", table.as_str()),
+        ])
+    };
+    let columns = counts("line(key, (m) => [get(m, now[key]), get(m, props[key])])");
+    let entries = counts(
+        "Object.fromEntries(Object.entries(props).map(([key, value]) => [`p_${key}`, value]))",
+    );
+    println!("{columns:?} {entries:?}");
+    assert_eq!(entries.0, 0);
+    assert_eq!(columns, (1, 0));
+}

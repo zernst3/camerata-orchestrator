@@ -5,6 +5,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use super::answers::answers_all;
 use super::fits::Fits;
 use super::flow::Flow;
 use super::insists::insists_on_key;
@@ -173,7 +174,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
             let read = || Read::new(Need::Copes, Place::of(self.program(), at));
             found.reads.entry(key).or_insert_with(read);
         }
+        let mut runs = found.below.iter();
+        let answers_all =
+            runs.any(|function| answers_all(self.program(), self.flow.roles, *function));
         let run = Run {
+            answers_all,
             name: name.to_string(),
             reads: found.reads,
             uses: found.uses,

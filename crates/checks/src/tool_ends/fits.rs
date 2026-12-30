@@ -154,6 +154,27 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
             }
         }
     }
+    // A list of what is left out does no harm with one text more, as long as it has a known one.
+    let left_out = uses.iter().filter_map(|one| match &one.how {
+        How::LeavesOut(text) => Some((text, &one.place)),
+        _ => None,
+    });
+    let mut unknown = None;
+    if let Some(values) = &about.values {
+        let (known, others): (Vec<_>, Vec<_>) =
+            left_out.partition(|(text, _)| values.contains(*text));
+        match others.first() {
+            Some((value, place)) if known.is_empty() => {
+                let kind = Kind::NoSuchValue {
+                    field,
+                    value: (*value).clone(),
+                    allowed: values.clone(),
+                };
+                return certain(kind, place);
+            }
+            other => unknown = other.copied(),
+        }
+    }
     let goes_on = |one: &FieldUse| match one.how {
         How::Checked { goes_on, .. } => goes_on,
         _ => None,
@@ -193,14 +214,29 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
             How::Takes { guarded: false, .. } | How::Checked { needed: true, .. }
         )
     };
-    let mut gives_up = uses
+    let gives_up = uses
         .iter()
         .filter(|one| matches!(&one.how, How::Insists(at) if at.missing));
-    if let Some(one) = gives_up.find(|one| one.always && about.may_miss) {
+    let is_at_times =
+        |one: &FieldUse| matches!(&one.how, How::Insists(insists) if insists.at_times);
+    let mut without = gives_up.filter(|one| one.always && about.may_miss);
+    if let Some(first) = without.next() {
+        let every_time = std::iter::once(first)
+            .chain(without)
+            .find(|one| !is_at_times(one));
+        // A schema cannot say what holds beside the arguments.
+        let unless = every_time.map_or_else(
+            || {
+                Unless::Known(format!(
+                    "at times the code refuses the call without `{field}`, which the model may leave out"
+                ))
+            },
+            |_| Unless::Wanted,
+        );
         return Some(Misfit {
             kind: Kind::RefusedWithout { field },
-            place: one.place.clone(),
-            unless: Some(Unless::Wanted),
+            place: every_time.unwrap_or(first).place.clone(),
+            unless: Some(unless),
         });
     }
     // `if (!args.sure) throw ..`: often meant so, and the model can hardly know.
@@ -217,10 +253,21 @@ fn misfit(field: &str, about: &About, uses: &[FieldUse], copes: bool) -> Option<
         });
     }
     let mut fails = uses.iter().filter(takes);
-    if !about.may_miss || copes {
-        return None;
-    }
-    let first = fails.clone().next()?;
+    let first = fails.clone().next().filter(|_| about.may_miss && !copes);
+    let Some(first) = first else {
+        let (value, place) = unknown?;
+        return Some(Misfit {
+            unless: Some(Unless::Known(format!(
+                "the code leaves out `{value}` in `{field}`, which the description does not allow"
+            ))),
+            kind: Kind::NoSuchValue {
+                field,
+                value: value.clone(),
+                allowed: about.values.clone().unwrap_or_default(),
+            },
+            place: place.clone(),
+        });
+    };
     let always = fails
         .clone()
         .find(|one| one.always && goes_on(one).is_none());

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use super::about::texts;
 use super::dicts::bare;
 use super::flow::operator;
-use super::insists::{insists, insists_on_key, refuses};
+use super::insists::{insists, insists_on_key, is_filled, refuses};
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::client_server::syntax::At;
@@ -52,22 +52,95 @@ impl<'s> Fits<'_, '_, 's> {
             place: place.clone(),
             how,
         });
-        let insists = insists(self.program, at).map(|(insists, by)| FieldUse {
-            always: self.always(tree, by, key),
-            place: place.clone(),
-            how: How::Insists(insists),
+        let insists = insists(self.program, at).filter(|_| !self.is_filled_before(at, MAX_NAMES));
+        let insists = insists.map(|(mut insists, by)| {
+            insists.at_times = self.is_at_times(tree, by);
+            FieldUse {
+                always: self.always(tree, by, key),
+                place: place.clone(),
+                how: How::Insists(insists),
+            }
         });
         uses.chain(insists).collect()
     }
 
+    /// Whether a parameter always gets something: `placed(args.get("place", "."))`.
+    fn is_filled_before(&self, at: At, left: usize) -> bool {
+        let (Value::Param { function, index }, Some(left)) =
+            (self.program.value(at), left.checked_sub(1))
+        else {
+            return false;
+        };
+        let calls = self.roles.callers(function);
+        let is_filled = |call: &At| {
+            let given = self.program.given(*call, function).into_iter();
+            let mut given = given.filter(|(own, _)| *own == index);
+            given.next().is_some_and(|(_, given)| {
+                is_filled(self.program, given) || self.is_filled_before(given, left)
+            })
+        };
+        !calls.is_empty() && calls.iter().all(is_filled)
+    }
+
     /// What it does where it asks for the key alone, at `at`: `if "tag" not in args: raise ..`.
     pub(super) fn asks_key(&self, tree: &Syntax<'s>, at: At, key: &str) -> Option<FieldUse> {
-        let (insists, by) = insists_on_key(self.program, at)?;
+        let (mut insists, by) = insists_on_key(self.program, at)?;
+        insists.at_times = self.is_at_times(tree, by);
         Some(FieldUse {
             always: self.always(tree, by, key),
             place: self.program.place(at),
             how: How::Insists(insists),
         })
+    }
+
+    /// Whether the comparison `node` of `value` stands beside another one of the same value:
+    /// `kind != "a" and kind != "b"`.
+    fn is_one_of_several(&self, tree: &Syntax<'s>, node: NodeId, value: NodeId) -> bool {
+        let is_and = |node| {
+            let operator = tree.child(node, "operator").map(|o| tree.text(o));
+            operator == Some("and")
+        };
+        let mut top = node;
+        loop {
+            let up = tree.parent(top);
+            if up == top || !(is_and(up) || tree.is(up, "parenthesized_expression")) {
+                break;
+            }
+            top = up;
+        }
+        tree.subtree(top).any(|other| {
+            other != node
+                && tree.is(other, "comparison_operator")
+                && operator(tree, other) == "!="
+                && operands(tree, other)
+                    .iter()
+                    .any(|side| tree.text(*side) == tree.text(value))
+        })
+    }
+
+    /// Whether the place is only reached where something holds that has nothing to do with the
+    /// tool call.
+    fn is_at_times(&self, tree: &Syntax<'s>, at: At) -> bool {
+        let mut node = at.node;
+        for _ in 0..MAX_UP {
+            let up = tree.parent(node);
+            if up == node || node == self.function.node {
+                return false;
+            }
+            let is_branch = tree.field(node) == "consequence"
+                || matches!(tree.kind(node), "elif_clause" | "else_clause");
+            let condition = tree.child(up, "condition").filter(|_| is_branch);
+            let is_beside = condition.is_some_and(|condition| {
+                let mut parts = tree.subtree(condition);
+                !parts.any(|node| self.roles.of(At { node, ..at }).is_some())
+                    && !self.asks_a_field(tree, at, condition, MAX_NAMES)
+            });
+            if is_beside {
+                return true;
+            }
+            node = up;
+        }
+        false
     }
 
     /// `args["id"]` itself, which fails without the field.
@@ -105,6 +178,10 @@ impl<'s> Fits<'_, '_, 's> {
                 };
                 let other = if *left == node { *right } else { *left };
                 match operator(tree, up).as_str() {
+                    "!=" if self.is_one_of_several(tree, up, node) => {
+                        let found = self.program.text(here(other));
+                        found.map(How::LeavesOut).into_iter().collect()
+                    }
                     "==" | "!=" => texts_of(vec![other]),
                     "in" | "not in" if *left == node => {
                         let list = bare(self.program, here(*right));

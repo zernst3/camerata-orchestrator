@@ -93,6 +93,8 @@ pub enum How {
     },
     /// It holds the value against this text.
     Is(String),
+    /// One of several texts it leaves out: `kind !== "a" && kind !== "b"`.
+    LeavesOut(String),
     /// It asks what kind of value it is.
     AsksKind,
     /// It gives up at some values.
@@ -118,6 +120,9 @@ pub struct Insists {
     pub missing: bool,
     /// `false`, `0` and an empty text, as in `if (!args.sure) throw ..`.
     pub no: bool,
+    /// It is only asked where something beside the arguments holds:
+    /// `if (path.isFolder) { if (!args.sure) throw .. }`.
+    pub at_times: bool,
 }
 
 /// How a schema of the code checks a field, beside what it says about the value.
@@ -324,6 +329,8 @@ pub struct Run {
     /// The same in an arm that never runs together with the code found here:
     /// `tool.uri ? remote(args) : local(args)`. It may read a field that is not read here.
     pub other_way: Option<Unsure>,
+    /// The code hands all arguments back in its answer: `return { plan: { ...args } }`.
+    pub answers_all: bool,
     pub place: Place,
 }
 

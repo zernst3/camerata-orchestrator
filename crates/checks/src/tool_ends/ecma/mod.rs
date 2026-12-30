@@ -32,6 +32,7 @@
 //! - [`libraries`]: which files belong together, and which tools are not read.
 
 mod about;
+mod answers;
 mod aside;
 mod asked;
 mod beside;

@@ -28,7 +28,7 @@ pub(super) fn insists(program: &PythonProgram<'_>, at: At) -> Option<Found> {
 
 /// Whether something else stands in when there is no value: `args.get("body", "none")`,
 /// `args.get("body") or "none"`, by itself or under the name that is read here.
-fn is_filled(program: &PythonProgram<'_>, at: At) -> bool {
+pub(super) fn is_filled(program: &PythonProgram<'_>, at: At) -> bool {
     let mut from = at;
     if let Some(name) = program.name_at(at) {
         if let [Bound::Value(node)] = program.bound(at.file, name) {
@@ -64,6 +64,7 @@ pub(super) fn insists_on_key(program: &PythonProgram<'_>, at: At) -> Option<Foun
         kind: None,
         missing: true,
         no: false,
+        at_times: false,
     };
     climb(program, at, insists, is_not, "")
 }
@@ -99,6 +100,7 @@ fn look(program: &PythonProgram<'_>, at: At, left: usize) -> Option<Found> {
             kind: Some(kind),
             missing: true,
             no: false,
+            at_times: false,
         };
         return climb(program, call, insists, false, value);
     }
@@ -106,6 +108,7 @@ fn look(program: &PythonProgram<'_>, at: At, left: usize) -> Option<Found> {
         kind: None,
         missing: true,
         no: true,
+        at_times: false,
     };
     climb(program, at, insists, false, value)
 }
