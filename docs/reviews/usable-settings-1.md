@@ -23,9 +23,9 @@ Outside this table: **4 more correct copies of real apps, 1 reported for certain
 
 | Point | Holds? | |
 |---|---|---|
-| 1. No false report | **No** | None on 125 unchanged folders of real code, and none on the 39 look-alikes. But cause 27 reports a correct and common way of writing |
+| 1. No false report | **No** | None on 99 unchanged packages of real code, and none on the 39 look-alikes. But cause 27 reports a correct and common way of writing |
 | 2. 8 of 10 for certain, none passed over | **No** | 24 of 47, and 6 without a word |
-| 3. Fewer than two "can't tell" for each app | Yes | 1.5 on the eleven apps, 45 on all 125 folders |
+| 3. Fewer than two "can't tell" for each app | Yes | 1.5 on the eleven apps, 27 in all on the 99 packages |
 | 4. What can't be read is said | Mostly | A language that isn't read has its line. A name on a page may be passed over in silence, cause 28 |
 | 5. Time | Yes | 0.05 to 3.1 seconds for settings and up to 0.6 for schedules, as at the looks before |
 
@@ -81,4 +81,4 @@ The two choices on the design page are put fairly. For the second one, A seems r
 
 ## Not checked
 
-No app was started. Whether a report is true was read in the code. The 1,502 apps of the author were not run again here, only the 125 folders. The compiled folder of one app was moved so that it is read. The small apps show what the check does with a way of writing, and not how often it occurs.
+No app was started. Whether a report is true was read in the code. The 1,502 apps of the author were not run again here, only the 99 packages. The compiled folder of one app was moved so that it is read. The small apps show what the check does with a way of writing, and not how often it occurs.

@@ -129,3 +129,7 @@ No verdict, because nothing is marked as ready.
 - **Cause 4 is half repaired.** A text that is kept in a variable or in `this.waiting` is followed. Kept in a field of another object, `app.waiting = json`, it still counts as "put together at run time" and keeps every message to the server open. `Keeper::Field` takes only `this`. This way of writing holds the most messages in the real app that has it.
 - **A wrapper around the connection in Python that adds a field makes the whole message open.** After `data["at"] = now()` in a class of the app, a field that neither the sender nor the wrapper gives was certain before. Now it is "can't tell". What the wrapper adds is known here, so the rest could still be compared. That is the careful side, and no correct app is reported any more.
 - One more line on one real app: a message whose name also stands in another file is open now where it agreed before.
+
+### `7917333bc`, one commit later
+
+21 of 40 are certain now. The mistake with two packages on one line of `package.json` is repaired in all four ways that were tried. A task name that nothing has is certain, because a name that is only compared no longer stands for a start. No small app and no real app changed otherwise. **Still to repair before the marker:** the field that is read before the kind is looked at (2 false reports on one real app), and the time (10 seconds for the app that took 3).
