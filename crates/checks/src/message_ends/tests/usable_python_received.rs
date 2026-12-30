@@ -113,6 +113,58 @@ fn a_table_that_fills_up_line_by_line() {
     ));
 }
 
+/// The table stands in a file of its own, and the functions in others.
+#[test]
+fn a_table_in_a_file_of_its_own() {
+    let keep = "ON = {}\ndef on(kind):\n    def keep(f):\n        ON[kind] = f\n        return f\n    return keep\n";
+    let live = format!(
+        "{HEAD}from app.table import ON\nimport app.pay\nimport app.leave\n{}",
+        route("m = await ws.receive_json()\nawait ON[m[\"type\"]](m)")
+    );
+    let pay = "from app.table import on\n\n@on(\"paid\")\nasync def on_paid(m):\n    pay(m[\"order\"][\"total\"], m[\"id\"])\n";
+    let leave =
+        "from app.table import on\n\n@on(\"left\")\nasync def on_left(m):\n    leave(m[\"id\"])\n";
+    let of = |web: &str, pay: &str, leave: &str| {
+        repo(&[
+            ("app/__init__.py", ""),
+            ("app/table.py", keep),
+            ("app/pay.py", pay),
+            ("app/leave.py", leave),
+            ("app/live.py", &live),
+            ("web/live.js", web),
+        ])
+    };
+    let lines_of = |text: &str| {
+        let text = text.replace("import on\n", "import ON\n");
+        let name = if text.contains("on_paid") {
+            "paid"
+        } else {
+            "left"
+        };
+        let text = text.replace(&format!("@on(\"{name}\")\n"), "");
+        format!("{text}ON[\"{name}\"] = on_{name}\n")
+    };
+    for (pay, leave) in [
+        (pay.to_string(), leave.to_string()),
+        (lines_of(pay), lines_of(leave)),
+    ] {
+        let right = of(WEB, &pay, &leave);
+        assert_eq!(lines(&right).len(), 1, "{pay} {:#?}", lines(&right));
+        let wrong = of(&WEB.replace("\"paid\"", "\"payed\""), &pay, &leave);
+        assert_eq!(wrong.found.differences.len(), 2, "{:#?}", lines(&wrong));
+        let wrong = of(&WEB.replace("total", "sum"), &pay, &leave);
+        assert_eq!(wrong.found.differences.len(), 1, "{:#?}", lines(&wrong));
+        // Something else is put there that the code doesn't show.
+        let more = format!("{pay}\nimport more_kit\nfrom app.table import ON\nmore_kit.fill(ON)\n");
+        let seen = of(&WEB.replace("\"paid\"", "\"payed\""), &more, &leave);
+        assert!(
+            !lines(&seen).concat().contains("nothing receives"),
+            "{:#?}",
+            lines(&seen)
+        );
+    }
+}
+
 #[test]
 fn a_name_that_nobody_sends_beside_one_in_the_same_line() {
     let take = route("m = await ws.receive_json()\nawait ON[m[\"type\"]](m)");

@@ -72,6 +72,21 @@ impl<'t> Walk<'t> {
             };
             self.fills((home, place), &mut found);
         }
+        // `from app.table import ON` and `ON["paid"] = on_paid` in another file.
+        let others = self.importers.get(&home).into_iter().flatten().copied();
+        for other in others.filter(|other| class.is_none() && *other != home) {
+            let of = &self.files[other];
+            for node in of.names.get(name).into_iter().flatten() {
+                let is_member = of.up(*node).filter(|up| {
+                    up.kind() == "attribute" && up.child_by_field_name("attribute") == Some(*node)
+                });
+                let place = is_member.unwrap_or(*node);
+                let is_it = is_member.is_some() || of.is_name(*node);
+                if is_it && self.names_in(other, place) == Some((home, name)) {
+                    self.fills((other, place), &mut found);
+                }
+            }
+        }
         (!found.all.is_empty()).then_some(found)
     }
 

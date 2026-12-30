@@ -96,10 +96,16 @@ pub(super) fn read(
                 modules.extend(imported_by(path, text, tree));
             }
         }
+        let from = done;
         done = trees.len();
         for module in modules {
             if let Some(path) = resolve_python_module(&module, &paths) {
                 add(files, &path, &mut chosen, &mut trees);
+            }
+        }
+        for (path, text) in files_that_register(files, &trees[from..]) {
+            if !chosen.contains(path.as_str()) && !text.is_empty() {
+                add(files, path, &mut chosen, &mut trees);
             }
         }
         for (path, text) in files {
@@ -133,6 +139,73 @@ fn add<'f>(
         let tree = python::parse(text);
         trees.extend(tree.map(|tree| (path.as_str(), text.as_str(), tree)));
     }
+}
+
+/// The files that put something into a table of one of `trees`: `@on("paid")` after
+/// `from app.table import on`, `ON["paid"] = on_paid` after `from app.table import ON`.
+fn files_that_register<'f>(
+    files: &[&'f (String, String)],
+    trees: &[(&str, &str, Tree)],
+) -> Vec<&'f (String, String)> {
+    let mut signs: Vec<(&str, String)> = Vec::new();
+    for (path, text, tree) in trees {
+        let module = path.strip_suffix(".py").unwrap_or(path);
+        let module = module.strip_suffix("/__init__").unwrap_or(module);
+        let module = module.rsplit('/').next().unwrap_or(module);
+        for name in fills_a_table(text, tree) {
+            signs.push((module, format!("{name}(")));
+            signs.push((module, format!("{name}[")));
+            signs.push((module, format!("{name}.")));
+        }
+    }
+    let registers = |text: &str| {
+        let mut signs = signs.iter();
+        signs.any(|(module, sign)| text.contains(module) && text.contains(sign.as_str()))
+    };
+    let files = files.iter().copied();
+    files.filter(|(_, text)| registers(text)).collect()
+}
+
+/// The tables of a file that are asked with something that isn't written out, and the functions
+/// that put what they get into one: `def on(kind): def keep(f): ON[kind] = f`.
+fn fills_a_table<'t>(source: &'t str, tree: &Tree) -> BTreeSet<&'t str> {
+    let mut found = BTreeSet::new();
+    for node in descendants(tree.root_node()) {
+        let key = node.child_by_field_name("subscript");
+        let table = node.child_by_field_name("value");
+        let (Some(key), Some(table)) = (key, table.filter(|_| node.kind() == "subscript")) else {
+            continue;
+        };
+        if matches!(
+            key.kind(),
+            "string" | "integer" | "slice" | "unary_operator"
+        ) || table.kind() != "identifier"
+        {
+            continue;
+        }
+        let (mut around, mut function) = (node.parent(), None);
+        while let Some(up) = around {
+            function = Some(up)
+                .filter(|up| up.kind() == "function_definition")
+                .or(function);
+            around = up.parent();
+        }
+        let name = function.and_then(|function| function.child_by_field_name("name"));
+        let mut is_put = node.parent();
+        if is_put.is_some_and(|up| up.kind() == "attribute") {
+            is_put = is_put.and_then(|up| up.parent());
+        }
+        let is_put = is_put.is_some_and(|up| match up.kind() {
+            "assignment" => up.child_by_field_name("left") == Some(node),
+            "call" => ["append(", "add("]
+                .iter()
+                .any(|m| text(up, source).contains(m)),
+            _ => false,
+        });
+        found.extend(name.filter(|_| is_put).map(|name| text(name, source)));
+        found.insert(text(table, source));
+    }
+    found
 }
 
 /// What sends a message.
@@ -488,6 +561,7 @@ impl<'t> Walk<'t> {
                 let channel = key.map_or_else(Pattern::open, Pattern::text);
                 let place = by.unwrap_or((at, call));
                 self.add((Side::Sends, road), channel, name, place, proven);
+                self.stands_apart(at, place.0, end);
                 if is_own_way {
                     self.carries(Body::NotShown);
                     by_own_way.extend(self.ends.len().checked_sub(1).filter(|_| self.is_added));
@@ -1106,6 +1180,7 @@ impl<'t> Walk<'t> {
             let name = kind.pattern();
             let channel = Pattern::text(&key);
             self.add((Side::Receives, road), channel, name, kind.at, proven);
+            self.stands_apart(at, kind.at.0, end);
             // Two names of a table in one line are two pieces of work.
             let (file, work) = self.reads_its_function(kind.leads_to);
             let handler = format!("{}:{}", self.files[file].path, work.start_byte());
@@ -1157,6 +1232,20 @@ impl<'t> Walk<'t> {
             repo: self.repo.to_string(),
             place: self.place(at, node),
         });
+    }
+
+    /// The connection is in one file and the message in another. A server is one program, and a
+    /// client may get its address from elsewhere.
+    fn stands_apart(&mut self, connection: usize, messages: usize, end: At) {
+        if connection != messages {
+            self.apart.insert(Apart {
+                repo: self.repo.to_string(),
+                connection: self.files[connection].path.to_string(),
+                messages: self.files[messages].path.to_string(),
+                is_app: matches!(end, At::App),
+                is_one: matches!(end, At::Server),
+            });
+        }
     }
 
     fn gap(&self, (side, road): (Side, Road), (at, node): In<'t>, why: &str) -> Gap {

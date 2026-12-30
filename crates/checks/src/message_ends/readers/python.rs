@@ -32,7 +32,7 @@ use crate::extract::paths::is_test_path;
 use crate::extract::python;
 use crate::extract::resolver::resolve_python_module;
 use crate::message_ends::fields::Body;
-use crate::message_ends::form::{ByType, End, Gap, Lists, OtherEnd, Road, Side};
+use crate::message_ends::form::{Apart, ByType, End, Gap, Lists, OtherEnd, Road, Side};
 use crate::message_ends::near;
 use crate::message_ends::pattern::Pattern;
 use scopes::{Import, Scope, Scopes};
@@ -158,6 +158,8 @@ struct Walk<'t> {
     gaps: Vec<Gap>,
     /// The ends that are calls of a method of the app, by their place in `ends`.
     own_ways: Vec<usize>,
+    /// Connections in one file whose messages stand in another.
+    apart: BTreeSet<Apart>,
     /// What messages say of themselves.
     by_type: Vec<ByType>,
     /// The message or the handler that was looked at last.
@@ -422,6 +424,7 @@ impl<'t> Walk<'t> {
             ends: Vec::new(),
             gaps: Vec::new(),
             own_ways: Vec::new(),
+            apart: BTreeSet::new(),
             read: vec![Vec::new(); trees.len()],
             is_added: false,
             by_type: Vec::new(),
@@ -437,6 +440,7 @@ impl<'t> Walk<'t> {
         let ends = &mut self.ends;
         ends.sort_by(|a, b| (&a.place.file, a.place.line).cmp(&(&b.place.file, b.place.line)));
         lists.ends.append(ends);
+        lists.apart.append(&mut self.apart);
         lists.gaps.append(&mut self.gaps);
         lists.by_type.append(&mut self.by_type);
         let read = self.files.iter().zip(self.read);
