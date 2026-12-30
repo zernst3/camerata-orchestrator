@@ -197,6 +197,17 @@ fn fields<'f>(
     found
 }
 
+/// Whether code gets the value there: `os.environ["A"]`, `getenv("A")`, `env.A`, and
+/// `"A" in os.environ`.
+fn is_asked_for(before: &str, after: &str) -> bool {
+    let start = before.trim_end_matches(['"', '\'', '`', '\\']);
+    let is_read = ["environ[", "environ.get(", "getenv(", "env[", "env.", "$"];
+    let behind = after.trim_start_matches(['"', '\'', '`']).trim_start();
+    let behind = behind.strip_prefix("not ").unwrap_or(behind);
+    let is_looked_up = behind.starts_with("in ") && behind.contains("env");
+    is_read.iter().any(|sign| start.ends_with(sign)) || is_looked_up
+}
+
 /// Whether a text asks for the setting, or sets it, with a command: `echo $QUEUE_HOST`,
 /// `docker run -e QUEUE_HOST` and `QUEUE_HOST=a` at the start of a line.
 fn is_in_command(before: &str, after: &str, is_python: bool) -> bool {
@@ -207,10 +218,8 @@ fn is_in_command(before: &str, after: &str, is_python: bool) -> bool {
     // In a text of Python the sign is for the eyes only.
     let is_quote = |c: char| matches!(c, '"' | '\'' | '\\') || (c == '`' && !is_python);
     let before = before.trim_end_matches(is_quote);
-    let is_read = ["environ[", "environ.get(", "getenv(", "env["];
-    let is_read = is_read.iter().any(|sign| before.ends_with(sign));
     let is_start = before.trim().is_empty() || before.len() < quoted.len();
-    is_asked || is_read || (is_start && after.starts_with('='))
+    is_asked || is_asked_for(before, after) || (is_start && after.starts_with('='))
 }
 
 /// Whether what stands behind a name gives it a value: `=`, `:`, `": ` and `"] = `.
@@ -365,6 +374,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let (mut elsewhere, mut valued) = (BTreeSet::new(), BTreeSet::new());
     let mut set_in: BTreeMap<&str, (&str, u32)> = BTreeMap::new();
     let (mut used, mut used_by_tests) = (BTreeSet::new(), BTreeSet::new());
+    let (mut asked_by_tests, mut set_by_tests) = (BTreeSet::new(), BTreeSet::new());
     let mut parts = Parts::default();
     for (path, text) in files {
         crate::ends_stop::look_now();
@@ -412,6 +422,11 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         let is_of_a_host = text.contains("mcpServers");
         for ((line, at), next) in text.lines().zip(1..).zip(next) {
             for (word, before, after) in words(line).filter(|(w, _, _)| wanted.contains(w)) {
+                if is_test && (is_set_there(before, after) || gets_a_value(after)) {
+                    set_by_tests.insert(word);
+                } else if is_test && (is_asked_for(before, after) || !is_code) {
+                    asked_by_tests.insert(word);
+                }
                 let does = match (is_code, sets || path.ends_with(".ini")) {
                     (true, _) if written.contains(&(path.as_str(), at, word)) => Does::Nothing,
                     // A test gives the app `{"A": "a"}`.
@@ -448,10 +463,9 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     elsewhere.insert(word);
                     set_in.entry(word).or_insert((path, at));
                     let is_env = is_env_file(path);
-                    if !is_try && (is_env || has_value(word, before, after, next)) {
-                        if valued.insert(word) {
-                            set_in.insert(word, (path, at));
-                        }
+                    let gets_one = !is_try && (is_env || has_value(word, before, after, next));
+                    if gets_one && valued.insert(word) {
+                        set_in.insert(word, (path, at));
                     }
                 }
                 if uses && matches!(does, Does::Uses | Does::Both) {
@@ -488,6 +502,8 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         .filter(|name| !used.contains(name));
     let (for_tests, of_tests) = of_tests.partition::<BTreeSet<_>, _>(is_for_tests);
     used.extend(for_tests);
+    asked_by_tests.retain(|name| of_tests.contains(name) && !set_by_tests.contains(name));
+    ends.asked_by_tests = kept(asked_by_tests);
     ends.used_by_tests = kept(of_tests);
     ends.used = kept(used);
 }

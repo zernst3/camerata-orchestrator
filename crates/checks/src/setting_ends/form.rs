@@ -143,6 +143,8 @@ pub struct Ends {
     pub used: BTreeSet<SettingName>,
     /// Names that only test code uses.
     pub used_by_tests: BTreeSet<SettingName>,
+    /// Those of them that a test asks for, and that no test sets.
+    pub asked_by_tests: BTreeSet<SettingName>,
     /// Names that some code may put together out of parts: `f"MAIL_{key}"`.
     pub put_together: BTreeSet<SettingName>,
     /// Those of them whose other part stands in no file, so only a value from outside makes them.

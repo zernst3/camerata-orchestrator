@@ -228,6 +228,15 @@ fn has_same_start(a: &SettingName, b: &SettingName) -> bool {
     a.as_str().split('_').next() == b.as_str().split('_').next()
 }
 
+/// Whether a page names the setting with two words more or less. A page tells of what was planned
+/// too, and `MAIL_BOX` is no name for `MAIL_BOX_CACHE_DIR`.
+fn is_far_on_a_page(near: Near, name: &SettingName, set: &Set) -> bool {
+    let words = |name: &SettingName| name.as_str().split('_').count();
+    near == Near::Similar
+        && matches!(set.kind, Kind::Page | Kind::PageLine)
+        && words(name).abs_diff(words(&set.name)) >= 2
+}
+
 /// `PIP_NO_CACHE_DIR` beside a setting `NO_CACHE_DIR` of the app.
 fn is_for_a_tool(name: &SettingName, set: &Set) -> bool {
     starts_the_app(set) && has_more_in_front(name, &set.name) && is_of_a_tool(set.name.as_str())
@@ -439,7 +448,10 @@ impl<'e> Look<'e> {
         let is_of_another = matches!(set.kind, Kind::Started | Kind::Deployment)
             && near > Near::Spelling
             && !self.is_start_of(name, set, reads);
-        let is_doubtful = is_for_a_tool || is_of_another || self.has_foreign_start(name, set);
+        let is_doubtful = is_for_a_tool
+            || is_of_another
+            || is_far_on_a_page(near, name, set)
+            || self.has_foreign_start(name, set);
         let doubt = if !is_only || is_doubtful || is_section(name, set) {
             Some(Why::SimilarName)
         } else if near == Near::Slip {
@@ -488,7 +500,7 @@ impl<'e> Look<'e> {
             let is_beside = set.unit == unit
                 && !is_for_a_tool(name, set)
                 && counts
-                && !self.ends.used_by_tests.contains(&set.name)
+                && !self.ends.asked_by_tests.contains(&set.name)
                 && (set.kind != Kind::StartedToo || is_other_order)
                 && (set.kind != Kind::PageLine
                     || near == Near::Slip
@@ -565,6 +577,7 @@ impl<'e> Look<'e> {
                 && s.name != set.name
                 && has_same_start(&s.name, &set.name)
         });
+        let is_alike = is_alike && !is_far_on_a_page(near, name, set);
         let is_one_more = is_alike && !is_plural(one, other) && family.next().is_none();
         let is_beside = reads.iter().all(|r| is_beside(&r.place));
         is_for_the_app
@@ -711,7 +724,7 @@ impl<'e> Look<'e> {
                 Kind::PageLine => !self.ends.on_pages.contains(name),
                 kind => kind != Kind::StartedToo,
             })
-            .filter(|s| !self.ends.used_by_tests.contains(&s.name))
+            .filter(|s| !self.ends.asked_by_tests.contains(&s.name))
             // `PIP_NO_CACHE_DIR` is for `pip`, whatever the code calls its own setting.
             .filter(|s| !is_for_a_tool(name, s))
         {

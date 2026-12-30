@@ -522,3 +522,30 @@ fn letters_of_other_languages_beside_a_name() {
         }
     }
 }
+
+#[test]
+fn a_test_that_only_gives_a_name_keeps_no_pair_apart() {
+    let code = "import os\na = os.environ.get('QUEUE_MAIN_HOST', 'a')\n";
+    let example = (".env.example", "QUEUE_HOST=a\n");
+    let of = |test: &str| {
+        let said = found(&[("app/a.py", code), ("tests/test_a.py", test), example]);
+        said.iter()
+            .any(|l| l.starts_with("other name: QUEUE_MAIN_HOST"))
+    };
+    for test in [
+        "def test_a(m):\n    run(env={'QUEUE_HOST': 'a'})\n",
+        "NAMES = ['QUEUE_HOST']\n",
+        "def test_a():\n    with pytest.raises(E, match='QUEUE_HOST'):\n        go()\n",
+        "import os\ndef test_a(m):\n    m.setenv('QUEUE_HOST', 'a')\n    assert os.environ['QUEUE_HOST'] == 'a'\n",
+    ] {
+        assert!(of(test), "{test}");
+    }
+    // The test runs with what a person sets for it.
+    for test in [
+        "import os\nHOST = os.environ['QUEUE_HOST']\n",
+        "import os\nHOST = os.getenv('QUEUE_HOST')\n",
+        "import os\nif 'QUEUE_HOST' not in os.environ:\n    skip()\n",
+    ] {
+        assert!(!of(test), "{test}");
+    }
+}

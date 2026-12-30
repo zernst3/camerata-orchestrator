@@ -112,7 +112,7 @@ fn a_variable_with_the_name_uses_no_setting() {
 fn a_name_that_only_tests_use_is_said_and_is_no_other_spelling() {
     let test = (
         "tests/test_run.py",
-        "env = {'REDIS_URI': 'x', 'TEST_REDIS_URI': 'x'}\n",
+        "import os\na = os.environ['REDIS_URI'], os.environ['TEST_REDIS_URI']\n",
     );
     let whole = compared(&[
         CODE,

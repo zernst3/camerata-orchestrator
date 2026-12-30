@@ -267,6 +267,14 @@ fn another_word_in_the_list_of_a_page() {
         let both = format!("{}| `MAIL_AUTH_TOKEN` | a |\n", page(name));
         assert_eq!(given("README.md", &both, true), SILENT);
     }
+    // Two words more say something else.
+    for is_named in [true, false] {
+        let said = given("README.md", &page("MAIL_AUTH_TOKEN_CACHE_DIR"), is_named);
+        assert!(
+            !said.iter().any(|l| l.starts_with("other name")),
+            "{said:#?}"
+        );
+    }
     // A page about other programs.
     let other = "| Name |\n|---|\n| `MAIL_TOKEN` |\n| `MAIL_BOX` |\n| `MAIL_CITY` |\n";
     let said = given("README.md", other, true);
