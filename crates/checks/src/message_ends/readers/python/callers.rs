@@ -332,7 +332,7 @@ impl<'t> Walk<'t> {
     }
 
     /// `messages` of `await self.messages.get()`.
-    fn queue_of(&self, at: usize, value: Node<'t>) -> Option<&'t str> {
+    pub(super) fn queue_of(&self, at: usize, value: Node<'t>) -> Option<&'t str> {
         let file = &self.files[at];
         if value.kind() == "await" || value.kind() == "parenthesized_expression" {
             return self.queue_of(at, *named_children(value).first()?);

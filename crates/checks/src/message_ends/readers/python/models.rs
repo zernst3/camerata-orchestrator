@@ -2,6 +2,7 @@
 //! pydantic model, `asdict(Paid(1))` of a dataclass, `Paid(type="paid")` of a `TypedDict`.
 
 use super::callers::In;
+use super::onward::Needs;
 use super::uses::last_key;
 use super::*;
 use crate::message_ends::fields::{Fields, Shape, What};
@@ -82,8 +83,31 @@ impl<'t> Walk<'t> {
         self.model(class, MAX_BASES)
     }
 
+    /// `Config(...)` of `self.config = Config(...)`, the only one that the class keeps there.
+    pub(super) fn kept_model(&self, at: usize, node: Node<'t>) -> Option<Node<'t>> {
+        let file = &self.files[at];
+        let object = node.child_by_field_name("object")?;
+        (file.text(object) == "self").then_some(())?;
+        let class = file.above(node, &["class_definition"])?;
+        let places = file
+            .names
+            .get(file.text(node.child_by_field_name("attribute")?))?;
+        let mut values = places.iter().filter_map(|place| {
+            let member = file.up(*place)?;
+            let set = file.up(member)?;
+            let is_set = file.text(member) == file.text(node)
+                && set.child_by_field_name("left") == Some(member)
+                && file.above(member, &["class_definition"]) == Some(class);
+            is_set.then(|| set.child_by_field_name("right"))
+        });
+        let (Some(Some(value)), None) = (values.next(), values.next()) else {
+            return None;
+        };
+        self.is_a_model(at, value).then_some(value)
+    }
+
     /// The one class of the repository that an expression names.
-    fn class_named(&self, at: usize, node: Node<'t>) -> Option<In<'t>> {
+    pub(super) fn class_named(&self, at: usize, node: Node<'t>) -> Option<In<'t>> {
         let (file, name) = self.definition(at, node)?;
         let of = &self.files[file];
         let mut classes = of.names.get(name)?.iter().filter_map(|n| {
@@ -326,6 +350,60 @@ impl<'t> Walk<'t> {
             fields.all.insert(field.name.to_string(), shape);
         }
         Some(fields)
+    }
+
+    /// The fields that `Paid(**message)` fails without. `None` when the class doesn't say it all.
+    pub(super) fn needs_of(&self, (at, class): In<'t>) -> Option<Needs> {
+        let class = self.class_named(at, class)?;
+        let mut found = Needs::new();
+        self.add_needs(class, &mut Vec::new(), &mut found)?;
+        Some(found)
+    }
+
+    fn add_needs(&self, class: In<'t>, way: &mut Vec<String>, found: &mut Needs) -> Option<()> {
+        let model = self.model(class, MAX_BASES)?;
+        if model.is_open || model.kind == Kind::TypedDict || way.len() > MAX_BASES {
+            return None;
+        }
+        for field in model.fields.iter().filter(|field| self.is_needed(field)) {
+            way.push(field.name.to_string());
+            let inner = self
+                .class_of_kind(field.kind)
+                .filter(|_| model.kind == Kind::Pydantic);
+            let what = inner.map(|_| What::Fields);
+            found.push((way.clone(), what));
+            if let Some(inner) = inner {
+                // What it can't read there it just doesn't name.
+                let _ = self.add_needs(inner, way, found);
+            }
+            way.pop();
+        }
+        Some(())
+    }
+
+    /// Whether an object can't be made without the field: `id: str`, `id: str = Field(...)`.
+    fn is_needed(&self, field: &Field<'t>) -> bool {
+        let Some((at, value)) = field.default else {
+            return true;
+        };
+        let file = &self.files[at];
+        let called = value.child_by_field_name("function");
+        let is_field = called.is_some_and(|f| matches!(file.text(f), "Field" | "field"));
+        let has_own = || {
+            let named = Arguments::of(file, value).named;
+            named.iter().any(|(name, _)| name.starts_with("default"))
+        };
+        value.kind() == "ellipsis" || is_field && !has_own()
+    }
+
+    /// `Order` of `order: Order`.
+    fn class_of_kind(&self, (at, kind): In<'t>) -> Option<In<'t>> {
+        let name = match named_children(kind).as_slice() {
+            [only] if kind.kind() == "type" => *only,
+            _ => kind,
+        };
+        let class = self.class_named(at, name)?;
+        self.model(class, MAX_BASES).map(|_| class)
     }
 
     /// The fields of `order: Order`, when `Order` is such a class too.

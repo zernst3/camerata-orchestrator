@@ -1,8 +1,9 @@
 //! What messages of Socket.IO say of themselves in Python: `{"type": "paid", ...}`.
 
 use super::callers::In;
-use super::fields::{From, Look, MAX_DEPTH};
+use super::fields::MAX_DEPTH;
 use super::kinds::Told;
+use super::look::{From, Look};
 use super::web_sockets::Message;
 use super::*;
 use crate::message_ends::fields::kinds::{Others, HOLDERS};

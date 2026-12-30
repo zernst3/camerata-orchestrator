@@ -2,7 +2,8 @@
 //! and which fields it reads for each of them. The same as `fields::kinds` for JavaScript.
 
 use super::callers::In;
-use super::fields::{Condition, From, Look, Way, Went};
+use super::look::{Condition, From, Look, Way, Went};
+use super::onward::{Entries, Entry, Key};
 use super::*;
 use crate::message_ends::fields::kinds::{is_at, is_on_the_way, key_of, Others, KEYS};
 use crate::message_ends::fields::{Need, Path, Read as Reads, Taken, When};
@@ -57,6 +58,8 @@ impl<'t> Told<'t> {
 /// One comparison with the name.
 struct Test<'t> {
     names: In<'t>,
+    /// The name itself, when no expression gives it.
+    name: Option<String>,
     leads_to: In<'t>,
     /// `data["type"].startswith("order.")`
     is_start: bool,
@@ -77,10 +80,17 @@ impl<'t> Walk<'t> {
             best.filter(|(key, tests)| inner || KEYS.contains(&key.as_str()) || tests.len() > 1);
         let key = best.map(|(key, _)| key.clone());
         let mut others = self.others(told, key.as_deref().unwrap_or_default());
+        if key.as_ref().is_some_and(|key| self.has_more(told, key)) {
+            others = others.max(Others::NotKnown);
+        }
         let mut all: Vec<Kind<'t>> = Vec::new();
         let of_key = key.as_ref().and_then(|key| tests.remove(key));
         for test in of_key.unwrap_or_default() {
-            for (name, _) in self.names_of(test.names.0, test.names.1) {
+            let names = match test.name {
+                Some(name) => vec![(Pattern::text(&name), None)],
+                None => self.names_of(test.names.0, test.names.1),
+            };
+            for (name, _) in names {
                 let Some(name) = name.plain().map(ToString::to_string) else {
                     others = others.max(Others::NotKnown);
                     continue;
@@ -126,7 +136,12 @@ impl<'t> Walk<'t> {
                 Some(path.with(&file.plain_text(field("subscript")?)?))
             }
             "call" => {
-                let function = field("function").filter(|f| f.kind() == "attribute")?;
+                let called = field("function")?;
+                if self.is_an_enum(at, called) {
+                    let first = *Arguments::of(file, node).plain.first()?;
+                    return self.path_of(told, (at, first));
+                }
+                let function = Some(called).filter(|f| f.kind() == "attribute")?;
                 let method = file.text(function.child_by_field_name("attribute")?);
                 matches!(method, "get" | "pop").then_some(())?;
                 let object = function.child_by_field_name("object")?;
@@ -167,6 +182,7 @@ impl<'t> Walk<'t> {
                                     names: (at, name),
                                     leads_to: (at, *node),
                                     is_start: false,
+                                    name: None,
                                 });
                             }
                             continue;
@@ -179,6 +195,8 @@ impl<'t> Walk<'t> {
                         };
                         let names = match sign {
                             "==" | "!=" => vec![other],
+                            "is" | "is not" if other.kind() == "attribute" => vec![other],
+                            "in" | "not in" if self.is_a_table(at, other) => continue,
                             "in" | "not in" => {
                                 self.listed(at, other).unwrap_or_else(|| vec![other])
                             }
@@ -189,12 +207,28 @@ impl<'t> Walk<'t> {
                                 names: (at, name),
                                 leads_to: (at, *node),
                                 is_start: false,
+                                name: None,
                             });
                         }
                     }
                     "case_clause" => {
                         let whole = file.above(*node, &["match_statement"]);
                         let subject = whole.and_then(|w| w.child_by_field_name("subject"));
+                        // `match message:` with `case {"type": "paid"}:`
+                        if subject.and_then(|s| self.path_of(told, (at, s))) == Some(Path::of(0)) {
+                            for key in KEYS {
+                                let names = self.names_in_case(at, *node, key);
+                                for name in names.unwrap_or_default() {
+                                    found.entry(key.to_string()).or_default().push(Test {
+                                        names: (at, name),
+                                        leads_to: (at, *node),
+                                        is_start: false,
+                                        name: None,
+                                    });
+                                }
+                            }
+                            continue;
+                        }
                         let key = subject.and_then(|s| self.key_at(told, (at, s)));
                         let Some(key) = key else {
                             continue;
@@ -204,6 +238,7 @@ impl<'t> Walk<'t> {
                                 names: (at, name),
                                 leads_to: (at, *node),
                                 is_start: false,
+                                name: None,
                             });
                         }
                     }
@@ -215,15 +250,21 @@ impl<'t> Walk<'t> {
                                 names: (at, start),
                                 leads_to: (at, *node),
                                 is_start: true,
+                                name: None,
                             }));
                             continue;
                         }
                         let Some((table, key)) = self.looked_up(told, (at, *node)) else {
                             continue;
                         };
-                        for (name, value) in table {
+                        for Entry { key: of, value } in table.all {
+                            let (names, name) = match of {
+                                Key::At(names) => (names, None),
+                                Key::Name(name) => (value, Some(name)),
+                            };
                             found.entry(key.clone()).or_default().push(Test {
-                                names: name,
+                                names,
+                                name,
                                 leads_to: value,
                                 is_start: false,
                             });
@@ -252,17 +293,15 @@ impl<'t> Walk<'t> {
     }
 
     /// The entries of a table that a field of the message is the key for, and the field.
-    #[allow(clippy::type_complexity)]
-    fn looked_up(
-        &self,
-        told: &Told<'t>,
-        (at, node): In<'t>,
-    ) -> Option<(Vec<(In<'t>, In<'t>)>, String)> {
+    fn looked_up(&self, told: &Told<'t>, (at, node): In<'t>) -> Option<(Entries<'t>, String)> {
         let file = &self.files[at];
         let field = |name: &str| node.child_by_field_name(name);
         let (table, index) = match node.kind() {
             "subscript" => (field("value")?, field("subscript")?),
             _ => {
+                if let Some((all, kind)) = self.by_its_name((at, node)) {
+                    return Some((all, self.key_at(told, (at, kind))?));
+                }
                 let function = field("function").filter(|f| f.kind() == "attribute")?;
                 let method = file.text(function.child_by_field_name("attribute")?);
                 (method == "get").then_some(())?;
@@ -271,14 +310,27 @@ impl<'t> Walk<'t> {
             }
         };
         let key = self.key_at(told, (at, index))?;
+        if let Some(entries) = self.entries((at, table)) {
+            return Some((entries, key));
+        }
         let (at, table) = self.written_out((at, table))?;
         (table.kind() == "dictionary").then_some(())?;
         let pairs = named_children(table).into_iter();
         let pairs = pairs.filter(|pair| pair.kind() != "comment").map(|pair| {
             let name = pair.child_by_field_name("key")?;
-            Some(((at, name), (at, pair.child_by_field_name("value")?)))
+            Some(Entry {
+                key: Key::At((at, name)),
+                value: (at, pair.child_by_field_name("value")?),
+            })
         });
-        Some((pairs.collect::<Option<Vec<_>>>()?, key))
+        let all = pairs.collect::<Option<Vec<_>>>()?;
+        Some((
+            Entries {
+                all,
+                complete: true,
+            },
+            key,
+        ))
     }
 
     /// The list or the table that an expression stands for.
@@ -302,6 +354,11 @@ impl<'t> Walk<'t> {
             }
             _ => None,
         }
+    }
+
+    /// `if kind in ON:` beside `ON[kind]`: the table says the names itself.
+    fn is_a_table(&self, at: usize, node: Node<'t>) -> bool {
+        self.entries((at, node)).is_some_and(|all| all.complete)
     }
 
     fn listed(&self, at: usize, node: Node<'t>) -> Option<Vec<Node<'t>>> {
@@ -343,6 +400,7 @@ impl<'t> Walk<'t> {
         for went in &told.went {
             // What the function of a table does is read by itself.
             let is_read = self.of_table(told, went.to).is_some();
+            let is_read = is_read || is_at(&went.path, key);
             if !is_read && self.left_of(told, &went.depends_on, key, name).is_some() {
                 taken.goes_on.insert(went.path.clone());
             }
@@ -427,6 +485,11 @@ impl<'t> Walk<'t> {
         let file = &self.files[at];
         let called = call.child_by_field_name("function")?;
         let is_it = match called.kind() {
+            // `for f in ON[data["type"]]: await f(data)`
+            "identifier" if self.looped_over(at, called).is_some() => {
+                let over = self.looped_over(at, called)?;
+                self.looked_up(told, (at, over)).is_some()
+            }
             "identifier" => {
                 let values = self.local_values(at, called)?;
                 let mut values = values.into_iter();
@@ -446,6 +509,13 @@ impl<'t> Walk<'t> {
             return;
         };
         let known = match value.kind() {
+            "function_definition" => {
+                let list = value.child_by_field_name("parameters").map(named_children);
+                let first = list.and_then(|list| list.first().copied());
+                let first = first.and_then(|p| self.files[at].name_of_parameter(p));
+                let is_method = matches!(first, Some("self" | "cls"));
+                Some((at, value, index + usize::from(is_method)))
+            }
             "identifier" => self.names_in(at, value).and_then(|(target, name)| {
                 let mut all = self.files[target].functions_called(name);
                 let (function, None) = (all.next()?, all.next()) else {
@@ -476,12 +546,26 @@ impl<'t> Walk<'t> {
         }
     }
 
+    /// Whether a table for this field has entries that the code doesn't show.
+    fn has_more(&self, told: &Told<'t>, key: &str) -> bool {
+        Self::files_of(told).into_iter().any(|at| {
+            let mut nodes = self.files[at].nodes.iter();
+            nodes.any(|node| {
+                let is_it = matches!(node.kind(), "subscript" | "call");
+                let table = is_it.then(|| self.looked_up(told, (at, *node))).flatten();
+                table.is_some_and(|(entries, of)| of == key && !entries.complete)
+            })
+        })
+    }
+
     fn has_table(&self, told: &Told<'t>) -> bool {
         Self::files_of(told).into_iter().any(|at| {
             let mut nodes = self.files[at].nodes.iter();
             nodes.any(|node| {
                 matches!(node.kind(), "subscript" | "call")
-                    && self.looked_up(told, (at, *node)).is_some()
+                    && self
+                        .looked_up(told, (at, *node))
+                        .is_some_and(|(entries, _)| entries.complete)
             })
         })
     }
@@ -500,6 +584,9 @@ impl<'t> Walk<'t> {
             Way::True => self.is_so(told, on, key, name),
             Way::False => self.is_so(told, on, key, name).map(|holds| !holds),
             Way::Case(case) => {
+                if self.path_of(told, on) == Some(Path::of(0)) {
+                    return self.gets_to_case(on.0, case, key, name);
+                }
                 (self.key_at(told, on)? == key).then_some(())?;
                 let whole = self.files[on.0].above(case, &["match_statement"])?;
                 let cases = descendants(whole).into_iter();
@@ -521,7 +608,7 @@ impl<'t> Walk<'t> {
     }
 
     /// Whether the name is one that these expressions stand for.
-    fn is_one_of(&mut self, at: usize, all: &[Node<'t>], name: &str) -> Option<bool> {
+    pub(super) fn is_one_of(&mut self, at: usize, all: &[Node<'t>], name: &str) -> Option<bool> {
         let mut found = false;
         for node in all {
             for (pattern, _) in self.names_of(at, *node) {
@@ -589,11 +676,12 @@ impl<'t> Walk<'t> {
                 }
                 let names = match sign {
                     "==" | "!=" => vec![other],
+                    "is" | "is not" if other.kind() == "attribute" => vec![other],
                     "in" | "not in" => self.listed(at, other)?,
                     _ => return None,
                 };
                 let is_it = self.is_one_of(at, &names, name)?;
-                Some(is_it != matches!(sign, "!=" | "not in"))
+                Some(is_it != matches!(sign, "!=" | "not in" | "is not"))
             }
             "call" => {
                 let function = field("function").filter(|f| f.kind() == "attribute")?;

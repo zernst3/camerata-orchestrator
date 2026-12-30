@@ -3,8 +3,8 @@
 //! JSON. The roads and the rest of it are those of `readers::web_socket`.
 
 use super::callers::In;
-use super::fields::{From, Look};
 use super::kinds::Told;
+use super::look::{From, Look};
 use super::*;
 use crate::message_ends::fields::kinds::{Others, KEYS};
 use crate::message_ends::fields::{Given, Shape};
@@ -63,6 +63,8 @@ pub(super) fn read(
                 "write_message",
                 "on_message",
                 "iter_json",
+                "iter_text",
+                "async for",
             ]
             .iter()
             .any(|word| text.contains(word))
@@ -987,7 +989,7 @@ impl<'t> Walk<'t> {
     }
 
     /// What the loop goes over that gives this name its value.
-    fn looped_over(&self, at: usize, node: Node<'t>) -> Option<Node<'t>> {
+    pub(super) fn looped_over(&self, at: usize, node: Node<'t>) -> Option<Node<'t>> {
         let file = &self.files[at];
         let mut around = file.above(node, &["for_statement"]);
         while let Some(loop_) = around {
@@ -1051,6 +1053,26 @@ impl<'t> Walk<'t> {
         self.takes(at, name, object, &told);
     }
 
+    /// The function that is done for a name, or the place that decides it. `on_paid` of
+    /// `{"paid": on_paid}` is no other place of the name.
+    fn reads_its_function(&mut self, (at, value): In<'t>) -> In<'t> {
+        let known = match value.kind() {
+            "function_definition" => Some((at, value)),
+            "identifier" | "attribute" => {
+                self.mark_read(at, value);
+                self.function_behind(at, value)
+            }
+            _ => None,
+        };
+        let Some((at, function)) = known else {
+            return (at, value);
+        };
+        if let Some(name) = function.child_by_field_name("name") {
+            self.mark_read(at, name);
+        }
+        (at, function)
+    }
+
     fn takes(&mut self, at: usize, node: Node<'t>, object: Node<'t>, told: &Told<'t>) {
         let (end, proven) = self.end_of(at, object);
         let road = match end {
@@ -1075,8 +1097,9 @@ impl<'t> Walk<'t> {
             let name = kind.pattern();
             let channel = Pattern::text(&key);
             self.add((Side::Receives, road), channel, name, kind.at, proven);
-            let handler = self.place(kind.leads_to.0, kind.leads_to.1);
-            let handler = format!("{}:{}", handler.file, handler.line);
+            // Two names of a table in one line are two pieces of work.
+            let (file, work) = self.reads_its_function(kind.leads_to);
+            let handler = format!("{}:{}", self.files[file].path, work.start_byte());
             if let Some(end) = self.ends.last_mut() {
                 end.handler = Some(handler);
                 end.body = Body::Taken(kind.taken);
