@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use super::sorted_out::is_looked_at;
 use super::{Body, Fields, Given, Shape, What};
 use crate::client_server::app::flow::{uses, Act, Reach, Start};
 use crate::client_server::app::kept::is_changed;
@@ -230,12 +231,16 @@ impl Look<'_, '_, '_> {
                 return match given.filter(|(_, given)| *given != at) {
                     Some((by, given)) => {
                         let rest = self.by.iter().copied().filter(|other| *other != by);
-                        Look {
+                        let look = Look {
                             by: rest.collect(),
                             call: by,
                             ..*self
+                        };
+                        let shape = look.shape(given, left);
+                        match is_looked_at(self.code, at, of) {
+                            true => shape.or_not_sent(),
+                            false => shape,
                         }
-                        .shape(given, left)
                     }
                     None => {
                         if by.is_none() {

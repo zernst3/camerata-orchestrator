@@ -162,11 +162,17 @@ impl<'t> Walk<'t> {
         });
         given.map_or(Shape::Unknown, |(value, call)| {
             let by = by.filter(|by| *by != call);
-            match (self.shape(value, by, left), scope) {
+            let mut shape = self.shape(value, by, left);
+            if self.is_looked_at(at, node) {
+                shape = shape.or_not_sent();
+            }
+            match (shape, scope) {
                 // `order["at"] = now()` before it is sent
                 (Shape::Fields(fields), Some(function)) => {
                     Shape::Fields(self.changed(at, node, function, fields))
                 }
+                // `order = order or {}`, `if isinstance(order, str): order = {...}`
+                (_, Some(_)) if self.is_set_before(at, node) => Shape::Unknown,
                 (other, _) => other,
             }
         })

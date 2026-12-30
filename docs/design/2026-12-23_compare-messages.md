@@ -313,7 +313,7 @@ Not repaired in this round: `defaultdict` as a table of functions, `Envelope(mes
 | A message that the receiving side makes anew (`Object.assign(data, { nick })`, `{ id, nick }`, a `Map` of the entries) gave a false "no sender gives it" | Only the very value that came in, or a plain copy of it, keeps its fields. Anything else opens them |
 | A method that another file, a package or a loop sets anew on an object or its class was still taken for the old one | Such a method is not followed, and the line says so |
 | A Celery task that is no plain name (`pick(late).delay(1)`, `JOBS[kind]`, `chain([...])`, a generator in `group(...)`) had no line | It is followed when the code shows which task it is, and named as a gap when it doesn't. A task that its module doesn't have is a difference |
-| `const tell = (order) => io.emit("paid", order)` | The message is held against each caller by itself, over up to three helpers, in all three languages. Before, that was "can't tell" |
+| `const tell = (order) => io.emit("paid", order)` | The message is held against each caller by itself, over up to three helpers, in all three languages. Before, that was "can't tell". A helper that looks at the message before it sends it (`if (!order.text) return`), or that makes another one of it, leaves it "can't tell" |
 | `ready ? { text } : { why }` | Two messages, and each is compared |
 | A list, or an object where a text or a list is read | A difference, unless the receiver can live with both |
 | The fields of Supabase broadcasts | They are compared |
@@ -323,6 +323,8 @@ Not repaired in this round: `defaultdict` as a table of functions, `Envelope(mes
 | A comment for a linter counted as a text that speaks of the message | It says nothing now |
 
 Own numbers after it: first set 43 certain, 7 "can't tell", 1 without a word (the one of round 12, hidden by another fault in the same copy). Second set 7, 5 and 0. No false report on the look-alikes. The 63 practice apps have 49 lines "can't tell" on the 36 apps with messages, 1.4 for each, and the same 17 reports as before. **None of these numbers moved in this round.** What moved are the small apps built after the causes of the review, so only the reviewer's apps can tell what the round is worth.
+
+About 80 small apps, most of them correct, were tried against the new rules just before the marker. Three kinds gave a false report of their own (a helper that sorts messages out, one that has a default, one that wraps a text). They are repaired and have tests.
 
 Not repaired in this round, and said here so that nobody takes it for done:
 

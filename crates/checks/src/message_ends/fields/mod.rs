@@ -9,6 +9,7 @@ pub(super) mod given;
 pub(super) mod kinds;
 mod onward;
 mod prepared;
+mod sorted_out;
 pub(super) mod switched;
 pub(super) mod taken;
 pub(super) mod words;
@@ -144,6 +145,15 @@ impl Shape {
         if let Shape::Fields(fields) = self {
             fields.open = true;
             fields.all.values_mut().for_each(Shape::may_have_more);
+        }
+    }
+
+    /// The same for what may never be sent as it is.
+    pub(in crate::message_ends) fn or_not_sent(mut self) -> Shape {
+        self.may_have_more();
+        match self {
+            Shape::Fields(_) => self,
+            _ => Shape::Unknown,
         }
     }
 }

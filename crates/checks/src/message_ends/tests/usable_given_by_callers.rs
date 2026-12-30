@@ -226,3 +226,65 @@ fn a_function_that_calls_the_one_that_sends() {
     let adds = "n[\"text\"] = 1\n    await tell(\"note\", n)";
     assert_eq!(run(adds, "{\"body\": 1}").0, 0);
 }
+
+/// The helper asks for a part of the message before it sends it, so it may keep back what one
+/// caller gives.
+#[test]
+fn a_helper_that_may_keep_a_message_back() {
+    let run = |helper: &str, gives: &str| {
+        let text = format!("const tell = (o) => {{ {helper} }};\ntell({gives});");
+        js(&text, "show(d.text)").0
+    };
+    let send = "io.emit(\"note\", o);";
+    for helper in [
+        "if (!o.text) return; SEND",
+        "if (!(\"text\" in o)) return; SEND",
+        "if (o.text) { SEND }",
+        "o.text && SEND",
+        "switch (o.kind) { case \"a\": SEND break; default: log(o); }",
+    ] {
+        let helper = helper.replace("SEND", send);
+        assert_eq!(run(&helper, "{ kind: \"b\", body: 1 }"), 0, "{helper}");
+    }
+    for helper in ["if (!o) return; SEND", "if (busy) return; SEND"] {
+        let helper = helper.replace("SEND", send);
+        assert_eq!(run(&helper, "{ body: 1 }"), 1, "{helper}");
+    }
+    let up = "const tell = (o) => io.emit(\"note\", o);\nconst up = (o) => { if (o.text) tell(o); };\nup({ body: 1 });";
+    assert_eq!(js(up, "show(d.text)").0, 0);
+}
+
+#[test]
+fn a_helper_in_python_that_may_keep_a_message_back() {
+    let run = |helper: &str, gives: &str| {
+        let text = format!(
+            "async def tell(m=None):\n    {helper}\nasync def run():\n    await tell({gives})\n"
+        );
+        py(&text, "show(d.text)").0
+    };
+    let send = "await sio.emit(\"note\", m)";
+    for helper in [
+        "if not m.get(\"text\"):\n        return\n    SEND",
+        "if \"text\" not in m:\n        return\n    SEND",
+        "if m[\"kind\"] == \"a\":\n        SEND",
+        "match m[\"kind\"]:\n        case \"a\":\n            SEND",
+    ] {
+        let helper = helper.replace("SEND", send);
+        let gives = "{\"kind\": \"b\", \"body\": 1}";
+        assert_eq!(run(&helper, gives), 0, "{helper}");
+    }
+    for helper in [
+        "if not m:\n        return\n    SEND",
+        "if busy:\n        return\n    SEND",
+        "SEND\n    if m.get(\"text\"):\n        show(m)",
+    ] {
+        let helper = helper.replace("SEND", send);
+        assert_eq!(run(&helper, "{\"body\": 1}"), 1, "{helper}");
+    }
+    // It makes the message itself when it got none, or a text.
+    let none = format!("m = m or {{\"text\": 1}}\n    {send}");
+    assert_eq!(run(&none, ""), 0);
+    let text = format!("if isinstance(m, str):\n        m = {{\"text\": m}}\n    {send}");
+    assert_eq!(run(&text, "\"a\""), 0);
+    assert_eq!(run(send, "\"a\""), 1);
+}
