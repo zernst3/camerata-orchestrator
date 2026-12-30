@@ -80,6 +80,8 @@ mod dynamic_sql_text_tests;
 #[cfg(test)]
 mod function_flow_tests;
 #[cfg(test)]
+mod function_rights_tests;
+#[cfg(test)]
 mod function_rules_tests;
 #[cfg(test)]
 mod read_in_full_tests;
