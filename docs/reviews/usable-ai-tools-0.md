@@ -504,3 +504,37 @@ through later (17). All the work since then went into rare forms and into false 
 page, and it is nearly done. **Now these three causes are the way to fewer than two per app.** They also decide about the
 second point: 16 of the 29 planted faults that are open stand behind one single call in each app, where the arguments of every tool go
 to something "which is not read". One such place that gets read wins all faults of that app at once.
+
+## The same step `fc21c8832e511a08006eb813045cba96b778819d` on new apps that nobody had run
+
+There is no newer step, so I ran the planted faults of my newest apps now, to have the causes with you in time. The expected
+answers were written down before. Two apps are for the tools, two for the stored data.
+
+| New apps | AI tools | Stored data |
+|---|---|---|
+| Planted faults | 14 | 7 |
+| Reported for certain | 8 | 4 |
+| For a person | 1 | 0 |
+| Can't tell, or a note that names the place | 5 | 3 |
+| Passed over | 0 | 0 |
+| Correct look-alikes reported | 0 of 8 | 0 of 6 |
+| Unchanged: agree / can't tell | 56 / 13 | nothing false |
+
+One of the two apps for the tools is right everywhere: 41 tools agree, nothing is open, and of its 6 faults 5 are certain and 1 is a note, which is right,
+because the code can do without the field. The other app has all 13 open points, and **12 of them are one cause**:
+
+1. **A tool that hands out its own description.** A class has `name`, `description`, `parameters` and `execute`, and beside them
+   a method like `toToolDefinition() { return { type: "function", function: { name: this.name, description: this.description, parameters: this.parameters } } }`.
+   The tool itself is compared and agrees, and then the method counts as a *second* tool, whose "description goes on in a way that is not
+   followed". It is the same one: `this.parameters` is the field above it. With an object in place of the class it works already, and with
+   the method in a base class as well. A certain fault is then reported and called "can't tell" at the same time.
+2. **The fields set in the constructor.** `readonly parameters;` and `this.parameters = { ... }` in the constructor: the description isn't found
+   at all, only the point of cause 1 stands there. Two of the planted faults are open for this reason.
+3. **A getter:** `get parameters() { return { ... }; }`. Nothing is said about this tool, neither compared nor "can't tell". A tool with
+   a name, a description and code that runs it has to stand in one of the two.
+4. **A function that makes a tool from a small spec:** `make({ name: "read_file", description: "..." })` returns the object with `name: spec.name`. The
+   name stands in the call. Now it is "the name of a tool is made while the app runs". One planted fault is behind it.
+
+Causes 1 and 2 alone would bring this app from 13 open points to 1, and the class form is common in agents that people write themselves. Together with the
+three causes of my last look (a registry in another file, a shared helper that calls the tool, a list that is worked through later) this is what stands
+between the check and point 3.
