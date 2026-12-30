@@ -142,6 +142,8 @@ struct Walk<'t> {
     importers: HashMap<usize, BTreeSet<usize>>,
     /// Whether a file names a namespace of its own.
     has_namespaces: bool,
+    /// Whether the packages of the app name a `pydantic` before version 2.
+    is_old_pydantic: bool,
     open: Vec<Holder>,
     seen: HashSet<Holder>,
     held: HashSet<By>,
@@ -408,6 +410,10 @@ impl<'t> Walk<'t> {
             modules: RefCell::default(),
             importers: HashMap::new(),
             has_namespaces: false,
+            is_old_pydantic: source
+                .files
+                .iter()
+                .any(|(path, text)| models::asks_for_old_pydantic(path, text)),
             open: Vec::new(),
             seen: HashSet::new(),
             held: HashSet::new(),

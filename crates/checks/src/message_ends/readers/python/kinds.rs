@@ -22,6 +22,9 @@ pub(super) struct Kind<'t> {
     pub(super) at: In<'t>,
     pub(super) leads_to: In<'t>,
     pub(super) taken: Taken,
+    /// Whether something is wrong when nobody sends it. Not for a method that begins like the
+    /// others, or for the name of everything else in a table.
+    pub(super) needs_a_sender: bool,
     /// Whether each name that begins like it is meant.
     is_start: bool,
 }
@@ -61,6 +64,7 @@ struct Test<'t> {
     /// The name itself, when no expression gives it.
     name: Option<String>,
     leads_to: In<'t>,
+    needs_a_sender: bool,
     /// `data["type"].startswith("order.")`
     is_start: bool,
 }
@@ -104,6 +108,7 @@ impl<'t> Walk<'t> {
                     name,
                     at: test.names,
                     leads_to: test.leads_to,
+                    needs_a_sender: test.needs_a_sender,
                     taken,
                     is_start: test.is_start,
                 });
@@ -183,6 +188,7 @@ impl<'t> Walk<'t> {
                                     leads_to: (at, *node),
                                     is_start: false,
                                     name: None,
+                                    needs_a_sender: true,
                                 });
                             }
                             continue;
@@ -208,6 +214,7 @@ impl<'t> Walk<'t> {
                                 leads_to: (at, *node),
                                 is_start: false,
                                 name: None,
+                                needs_a_sender: true,
                             });
                         }
                     }
@@ -224,6 +231,7 @@ impl<'t> Walk<'t> {
                                         leads_to: (at, *node),
                                         is_start: false,
                                         name: None,
+                                        needs_a_sender: true,
                                     });
                                 }
                             }
@@ -239,6 +247,7 @@ impl<'t> Walk<'t> {
                                 leads_to: (at, *node),
                                 is_start: false,
                                 name: None,
+                                needs_a_sender: true,
                             });
                         }
                     }
@@ -251,19 +260,28 @@ impl<'t> Walk<'t> {
                                 leads_to: (at, *node),
                                 is_start: true,
                                 name: None,
+                                needs_a_sender: true,
                             }));
                             continue;
                         }
                         let Some((table, key)) = self.looked_up(told, (at, *node)) else {
                             continue;
                         };
+                        let of = node.child_by_field_name("value").or_else(|| {
+                            let called = node.child_by_field_name("function")?;
+                            called.child_by_field_name("object")
+                        });
+                        let fixed = of.map(|of| self.asked_by_name(at, of)).unwrap_or_default();
                         for Entry { key: of, value } in table.all {
                             let (names, name) = match of {
                                 Key::At(names) => (names, None),
                                 Key::Name(name) => (value, Some(name)),
                             };
+                            let written = self.files[names.0].plain_text(names.1);
+                            let is_other = written.is_some_and(|name| fixed.contains(&name));
                             found.entry(key.clone()).or_default().push(Test {
                                 names,
+                                needs_a_sender: name.is_none() && !is_other,
                                 name,
                                 leads_to: value,
                                 is_start: false,
@@ -454,6 +472,9 @@ impl<'t> Walk<'t> {
             read.need != Need::Asked && !read.path.fields.is_empty() && !is_name
         });
         let reads = reads.map(|(_, depends_on)| (false, depends_on));
+        if told.went.iter().any(|w| self.takes_the_rest(told, w, key)) {
+            return Others::Every;
+        }
         let went = told.went.iter();
         let went = went.filter(|went| self.of_table(told, went.to).is_none());
         let went: Vec<_> = went
@@ -481,25 +502,78 @@ impl<'t> Walk<'t> {
 
     /// Where the message stands in a call of what a table holds: `HANDLERS[data["type"]](data)`.
     fn of_table(&self, told: &Told<'t>, call: Option<In<'t>>) -> Option<usize> {
+        self.table_called(told, call).map(|(index, _)| index)
+    }
+
+    /// The same, and what is called for a name that the table doesn't have.
+    fn table_called(
+        &self,
+        told: &Told<'t>,
+        call: Option<In<'t>>,
+    ) -> Option<(usize, Vec<Node<'t>>)> {
         let (at, call) = call?;
         let file = &self.files[at];
         let called = call.child_by_field_name("function")?;
-        let is_it = match called.kind() {
+        let is_it = |node: Node<'t>| self.looked_up(told, (at, node)).is_some();
+        let mut others = Vec::new();
+        match called.kind() {
             // `for f in ON[data["type"]]: await f(data)`
             "identifier" if self.looped_over(at, called).is_some() => {
                 let over = self.looped_over(at, called)?;
-                self.looked_up(told, (at, over)).is_some()
+                others.extend(self.asked(at, over, &is_it)?);
             }
             "identifier" => {
                 let values = self.local_values(at, called)?;
-                let mut values = values.into_iter();
-                values.all(|value| self.looked_up(told, (at, value)).is_some())
+                let mut is_asked = false;
+                for value in values {
+                    match self.asked(at, value, &is_it) {
+                        Some(more) => {
+                            is_asked = true;
+                            others.extend(more);
+                        }
+                        // `if f is None: f = other`
+                        None => others.push(value),
+                    }
+                }
+                is_asked.then_some(())?;
             }
-            _ => self.looked_up(told, (at, called)).is_some(),
-        };
+            _ => others.extend(self.asked(at, called, &is_it)?),
+        }
+        others.retain(|other| {
+            let is_empty =
+                matches!(other.kind(), "list" | "tuple") && named_children(*other).is_empty();
+            other.kind() != "none" && !is_empty
+        });
         let mut plain = Arguments::of(file, call).plain.into_iter();
-        let index = plain.position(|a| self.path_of(told, (at, a)) == Some(Path::of(0)));
-        index.filter(|_| is_it)
+        let index = plain.position(|a| self.path_of(told, (at, a)) == Some(Path::of(0)))?;
+        Some((index, others))
+    }
+
+    /// Whether the function for all other names does something with the message. One that only
+    /// logs it doesn't.
+    fn takes_the_rest(&self, told: &Told<'t>, went: &Went<'t>, key: &str) -> bool {
+        let Some((index, others)) = self.table_called(told, went.to) else {
+            return false;
+        };
+        let at = went.to.map_or(0, |(at, _)| at);
+        others.into_iter().any(|other| {
+            let known = self
+                .function_at((at, other))
+                .and_then(|(at, function, skip)| {
+                    let list = named_children(function.child_by_field_name("parameters")?);
+                    let name = self.files[at].name_of_parameter(*list.get(index + skip)?)?;
+                    let mut look = Look::new(self);
+                    look.name(at, function, name, &From::start());
+                    Some(look.done())
+                });
+            known.is_none_or(|taken| {
+                let is_of_name = |path: &Path| {
+                    path.fields.is_empty() || is_on_the_way(path, key) || is_at(path, key)
+                };
+                let mut reads = taken.reads.iter();
+                !taken.goes_on.is_empty() || reads.any(|read| !is_of_name(&read.path))
+            })
+        })
     }
 
     /// What the function that a table has for a name takes out of the message.
@@ -508,26 +582,8 @@ impl<'t> Walk<'t> {
         let Some(index) = calls.find_map(|index| index) else {
             return;
         };
-        let known = match value.kind() {
-            "function_definition" => {
-                let list = value.child_by_field_name("parameters").map(named_children);
-                let first = list.and_then(|list| list.first().copied());
-                let first = first.and_then(|p| self.files[at].name_of_parameter(p));
-                let is_method = matches!(first, Some("self" | "cls"));
-                Some((at, value, index + usize::from(is_method)))
-            }
-            "identifier" => self.names_in(at, value).and_then(|(target, name)| {
-                let mut all = self.files[target].functions_called(name);
-                let (function, None) = (all.next()?, all.next()) else {
-                    return None;
-                };
-                Some((target, function, index))
-            }),
-            _ => {
-                let method = self.own_method(at, value);
-                method.map(|method| (at, method, index + 1))
-            }
-        };
+        let known = self.function_at((at, value));
+        let known = known.map(|(target, function, skip)| (target, function, index + skip));
         let read = known.and_then(|(target, function, index)| {
             let list = named_children(function.child_by_field_name("parameters")?);
             let name = self.files[target].name_of_parameter(*list.get(index)?)?;

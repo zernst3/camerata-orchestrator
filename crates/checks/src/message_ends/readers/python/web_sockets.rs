@@ -736,8 +736,13 @@ impl<'t> Walk<'t> {
             }
             "identifier" => {
                 if let Some((values, call)) = self.yielded(at, node) {
+                    let from = found.len();
                     for value in values {
                         self.messages(value, Some(call), left, found);
+                    }
+                    // `message["at"] = now()` in the loop.
+                    for message in &mut found[from..] {
+                        message.on_the_way.push((at, node));
                     }
                     return;
                 }
@@ -745,8 +750,12 @@ impl<'t> Walk<'t> {
                     if !complete {
                         found.push(not_shown);
                     }
+                    let from = found.len();
                     for (at, put, item) in all {
                         self.messages((at, item), Some((at, put)), left, found);
+                    }
+                    for message in &mut found[from..] {
+                        message.on_the_way.push((at, node));
                     }
                     return;
                 }
@@ -1103,6 +1112,9 @@ impl<'t> Walk<'t> {
             if let Some(end) = self.ends.last_mut() {
                 end.handler = Some(handler);
                 end.body = Body::Taken(kind.taken);
+                if !kind.needs_a_sender {
+                    end.other_end = OtherEnd::NotNeeded;
+                }
             }
         }
         match found.others {

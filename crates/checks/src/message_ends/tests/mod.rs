@@ -31,6 +31,7 @@ mod usable_on_the_way;
 mod usable_page;
 mod usable_page_events;
 mod usable_python_received;
+mod usable_python_rest;
 mod usable_python_ways;
 mod usable_received;
 mod usable_review_1;

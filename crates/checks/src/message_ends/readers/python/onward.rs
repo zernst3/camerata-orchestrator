@@ -231,6 +231,100 @@ impl<'t> Walk<'t> {
         Some((at, whole.child_by_field_name("definition")?))
     }
 
+    /// `ON.get(kind, other)`, `ON.get(kind) or other`, `ON[kind] if kind in ON else other`: what
+    /// is taken when the table has nothing. `is_it` says which part asks the table.
+    pub(super) fn asked(
+        &self,
+        at: usize,
+        node: Node<'t>,
+        is_it: &dyn Fn(Node<'t>) -> bool,
+    ) -> Option<Vec<Node<'t>>> {
+        let file = &self.files[at];
+        let parts = named_children(node);
+        match node.kind() {
+            "parenthesized_expression" | "await" => self.asked(at, *parts.first()?, is_it),
+            "boolean_operator" | "conditional_expression" => {
+                let parts: Vec<Node<'t>> = match parts.as_slice() {
+                    [yes, _, no] => vec![*yes, *no],
+                    _ => parts,
+                };
+                let index = parts
+                    .iter()
+                    .position(|part| self.asked(at, *part, is_it).is_some())?;
+                let mut found = self.asked(at, parts[index], is_it)?;
+                let others = parts.iter().enumerate().filter(|(at, _)| *at != index);
+                found.extend(others.map(|(_, other)| *other));
+                Some(found)
+            }
+            "subscript" | "call" if is_it(node) => {
+                let called = node.child_by_field_name("function");
+                let place = match called.map(|called| file.text(called)) {
+                    Some("getattr") => 2,
+                    _ => 1,
+                };
+                let given = called.map(|_| Arguments::of(file, node).plain);
+                let other = given.and_then(|given| given.get(place).copied());
+                Some(other.into_iter().collect())
+            }
+            _ => None,
+        }
+    }
+
+    /// The function that a value stands for, and how many parameters come before its own values.
+    pub(super) fn function_at(&self, (at, value): In<'t>) -> Option<(usize, Node<'t>, usize)> {
+        let (target, function) = match value.kind() {
+            "function_definition" | "lambda" => (at, value),
+            "identifier" => match self.local_function(at, value) {
+                Some(function) => (at, function),
+                None => self.function_behind(at, value)?,
+            },
+            "attribute" => self.function_behind(at, value)?,
+            _ => return None,
+        };
+        let list = function
+            .child_by_field_name("parameters")
+            .map(named_children);
+        let first = list.and_then(|list| list.first().copied());
+        let first = first.and_then(|p| self.files[target].name_of_parameter(p));
+        let skip = usize::from(matches!(first, Some("self" | "cls")));
+        Some((target, function, skip))
+    }
+
+    /// The names that a table is asked for with a fixed text: `ON["*"]`, `ON.get("default")`.
+    /// They needn't be names of messages.
+    pub(super) fn asked_by_name(&self, at: usize, table: Node<'t>) -> BTreeSet<String> {
+        let file = &self.files[at];
+        let name = last_key(file.text(table));
+        let places = file.names.get(name).into_iter().flatten();
+        let places = places.filter_map(|place| {
+            let up = file.up(*place)?;
+            let whole = match up.child_by_field_name("attribute") == Some(*place) {
+                true => up,
+                false => *place,
+            };
+            (file.text(whole) == file.text(table)).then_some(())?;
+            let asks = file.up(whole)?;
+            let outer = file.up(asks)?;
+            match asks.kind() {
+                "subscript" if asks.child_by_field_name("value") == Some(whole) => {
+                    let is_set = outer.kind() == "assignment"
+                        && outer.child_by_field_name("left") == Some(asks)
+                        || outer.kind() == "attribute"
+                        || outer.kind() == "delete_statement";
+                    let key = asks.child_by_field_name("subscript").filter(|_| !is_set)?;
+                    file.plain_text(key)
+                }
+                "attribute" if outer.kind() == "call" => {
+                    let method = file.text(asks.child_by_field_name("attribute")?);
+                    let first = *Arguments::of(file, outer).plain.first()?;
+                    file.plain_text(first).filter(|_| method == "get")
+                }
+                _ => None,
+            }
+        });
+        places.collect()
+    }
+
     /// The methods that `getattr(self, "on_" + kind)` may give, and the expression of the kind.
     pub(super) fn by_its_name(&self, (at, call): In<'t>) -> Option<(Entries<'t>, Node<'t>)> {
         let file = &self.files[at];
@@ -405,7 +499,13 @@ impl<'t> Look<'_, 't> {
         let Some(needs) = self.walk.needs_of(class) else {
             return false;
         };
-        for (fields, what) in needs {
+        // `Paid(**message, at=now())`: what stands beside it is given.
+        let given = Arguments::of(&self.walk.files[place.0], place.1);
+        let is_given = |fields: &[String]| {
+            let mut names = given.named.iter();
+            names.any(|(name, _)| fields.first().is_some_and(|field| field == name))
+        };
+        for (fields, what) in needs.into_iter().filter(|(fields, _)| !is_given(fields)) {
             let mut inner = from.clone();
             for field in &fields {
                 inner.path = inner.path.with(field);

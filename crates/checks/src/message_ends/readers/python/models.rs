@@ -30,6 +30,10 @@ struct Model<'t> {
     fields: Vec<Field<'t>>,
     /// Whether an object may be sent with other fields than these.
     is_open: bool,
+    /// Whether a function of the class changes what it gets before the fields are looked at.
+    fills_first: bool,
+    /// The fields that a function of the class writes in its own way.
+    written: Vec<String>,
 }
 
 /// How the fields of an object are made a message: `None` when a call does nothing of the kind.
@@ -142,6 +146,8 @@ impl<'t> Walk<'t> {
                         kind: Kind::Dataclass,
                         fields: Vec::new(),
                         is_open: false,
+                        fills_first: false,
+                        written: Vec::new(),
                     });
                 }
                 _ => is_open = true,
@@ -159,6 +165,8 @@ impl<'t> Walk<'t> {
                 kind,
                 fields: Vec::new(),
                 is_open: false,
+                fills_first: false,
+                written: Vec::new(),
             };
             let of = match file.outside(named) {
                 Some((module, "BaseModel", _)) if module.starts_with("pydantic") => {
@@ -180,6 +188,8 @@ impl<'t> Walk<'t> {
                 (None, _) => is_open = true,
                 (Some(of), Some(model)) => {
                     model.is_open |= of.is_open;
+                    model.fills_first |= of.fills_first;
+                    model.written.extend(of.written);
                     model.fields.splice(0..0, of.fields);
                 }
                 (Some(of), None) => model = Some(of),
@@ -200,10 +210,21 @@ impl<'t> Walk<'t> {
             "expression_statement" => {}
             // `@computed_field`, `@model_serializer`; `@property` and `@validator` send nothing.
             "decorated_definition" => {
-                let mut decorators = named_children(part).into_iter();
-                model.is_open |= decorators.any(|decorator| {
-                    decorator.kind() == "decorator" && !sends_nothing(file, decorator)
-                });
+                let decorators = named_children(part).into_iter();
+                for decorator in decorators.filter(|d| d.kind() == "decorator") {
+                    model.is_open |= !sends_nothing(file, decorator);
+                    let says = file.text(decorator);
+                    // `@model_validator(mode="before")`, `@root_validator(pre=True)`
+                    let words = ["before", "wrap", "pre=True"];
+                    model.fills_first |= words.iter().any(|word| says.contains(word));
+                    if says.contains("field_serializer") {
+                        let named = named_children(decorator).first().copied();
+                        let names = named.map(|call| Arguments::of(file, call).plain);
+                        let names = names.into_iter().flatten();
+                        let names = names.filter_map(|name| file.plain_text(name));
+                        model.written.extend(names);
+                    }
+                }
                 return;
             }
             "function_definition" => {
@@ -347,6 +368,11 @@ impl<'t> Walk<'t> {
                 },
                 (shape, _) => shape,
             };
+            let is_written = |name: &String| name == field.name || name == "*";
+            let shape = match model.written.iter().any(is_written) {
+                true => Shape::Unknown,
+                false => shape,
+            };
             fields.all.insert(field.name.to_string(), shape);
         }
         Some(fields)
@@ -362,10 +388,15 @@ impl<'t> Walk<'t> {
 
     fn add_needs(&self, class: In<'t>, way: &mut Vec<String>, found: &mut Needs) -> Option<()> {
         let model = self.model(class, MAX_BASES)?;
-        if model.is_open || model.kind == Kind::TypedDict || way.len() > MAX_BASES {
+        let is_shown = !model.is_open && !model.fills_first && model.kind != Kind::TypedDict;
+        if !is_shown || way.len() > MAX_BASES {
             return None;
         }
-        for field in model.fields.iter().filter(|field| self.is_needed(field)) {
+        for field in model
+            .fields
+            .iter()
+            .filter(|f| self.is_needed(f, model.kind))
+        {
             way.push(field.name.to_string());
             let inner = self
                 .class_of_kind(field.kind)
@@ -382,18 +413,32 @@ impl<'t> Walk<'t> {
     }
 
     /// Whether an object can't be made without the field: `id: str`, `id: str = Field(...)`.
-    fn is_needed(&self, field: &Field<'t>) -> bool {
+    fn is_needed(&self, field: &Field<'t>, kind: Kind) -> bool {
         let Some((at, value)) = field.default else {
-            return true;
+            // `str | None` was optional by itself before version 2.
+            let says = self.files[field.kind.0].text(field.kind.1);
+            let may_be_none = ["Optional", "None", "Any"].iter().any(|w| says.contains(w));
+            return !(may_be_none && kind == Kind::Pydantic && self.has_old_pydantic());
         };
         let file = &self.files[at];
         let called = value.child_by_field_name("function");
         let is_field = called.is_some_and(|f| matches!(file.text(f), "Field" | "field"));
         let has_own = || {
             let named = Arguments::of(file, value).named;
-            named.iter().any(|(name, _)| name.starts_with("default"))
+            // `field(init=False)`
+            let is_own = |name: &str| name.starts_with("default") || name == "init";
+            named.iter().any(|(name, _)| is_own(name))
         };
         value.kind() == "ellipsis" || is_field && !has_own()
+    }
+
+    /// Whether the app uses a `pydantic` before version 2, or its way of working in the new one.
+    fn has_old_pydantic(&self) -> bool {
+        self.is_old_pydantic
+            || self.files.iter().any(|file| {
+                let mut imports = file.scopes.imports();
+                imports.any(|(_, _, (module, _))| module.starts_with("pydantic.v1"))
+            })
     }
 
     /// `Order` of `order: Order`.
@@ -463,6 +508,27 @@ impl<'t> Walk<'t> {
             is_set && keys.contains(&key) && file.scopes.around(*place, of) == scope
         })
     }
+}
+
+/// Whether a file that names packages asks for a `pydantic` before version 2.
+pub(super) fn asks_for_old_pydantic(path: &str, text: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let is_list = name.contains("requirements") && !name.ends_with(".py")
+        || matches!(
+            name,
+            "pyproject.toml" | "setup.py" | "setup.cfg" | "Pipfile" | "constraints.txt"
+        );
+    is_list
+        && text.lines().any(|line| {
+            let mut parts = line.split("pydantic").skip(1);
+            parts.any(|rest| {
+                let is_name = !rest.starts_with(['-', '_', '.']);
+                let rest: String = rest.chars().filter(|c| !c.is_whitespace()).collect();
+                let rest = rest.split(',').take(3).collect::<Vec<_>>().join(",");
+                let old = ["<2", "==1", "~=1", "\"1", "^1", "<=1"];
+                is_name && old.iter().any(|sign| rest.contains(sign))
+            })
+        })
 }
 
 /// Whether all settings of a class stand here: `ConfigDict(frozen=True)`, and not `CAMEL` or

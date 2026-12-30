@@ -50,6 +50,21 @@ fn tables_of(case: Node<'_>) -> Option<Vec<Table<'_>>> {
     (!found.is_empty()).then_some(found)
 }
 
+/// Whether a later `case` takes a message that lacks some field of this one:
+/// `{"type": "paid"}` below `{"type": "paid", "code": code}`.
+fn takes_more<'t>(file: &File<'t>, later: &Table<'t>, this: &Table<'t>) -> bool {
+    let fits = |(key, value): &(Node<'t>, Node<'t>)| {
+        let mut own = this.fields.iter();
+        let own = own.find(|(k, _)| file.text(*k) == file.text(*key));
+        own.is_some_and(|(_, own)| {
+            file.text(*own) == file.text(*value)
+                || name_in(file, *value).is_some()
+                || file.text(*value) == "_"
+        })
+    };
+    later.fields.len() < this.fields.len() && later.fields.iter().all(fits)
+}
+
 fn patterns_of(case: Node<'_>) -> Vec<Node<'_>> {
     let of = |name: &str| case.child_by_field_name(name);
     let others = [of("consequence"), of("guard")];
@@ -122,7 +137,12 @@ impl<'t> Walk<'t> {
             }
             if is_it {
                 // It may ask for more fields.
-                return None;
+                let own = self.names_in_case(at, case, key);
+                let may_be = match own {
+                    Some(own) => self.is_one_of(at, &own, name)?,
+                    None => true,
+                };
+                return (!may_be).then_some(false);
             }
         }
         None
@@ -149,11 +169,11 @@ impl<'t> Look<'_, 't> {
     ) {
         let file = &self.walk.files[at];
         let before = self.around_now();
-        let mut cases = descendants(whole).into_iter();
-        let mut cases = cases.by_ref().filter(|c| {
+        let cases = descendants(whole).into_iter().filter(|c| {
             c.kind() == "case_clause" && file.above(*c, &["match_statement"]) == Some(whole)
         });
-        for case in cases.by_ref() {
+        let cases: Vec<Node<'t>> = cases.collect();
+        for (index, case) in cases.iter().copied().enumerate() {
             let mut around = before.clone();
             around.push(Condition {
                 on: Some((at, subject)),
@@ -166,7 +186,16 @@ impl<'t> Look<'_, 't> {
             match tables_of(case) {
                 Some(tables) => {
                     for table in tables {
-                        self.table((at, case), function, &table, &inside, 0);
+                        let mut later = cases[index + 1..].iter();
+                        let has_other = later.any(|other| {
+                            let others = tables_of(*other).unwrap_or_default();
+                            others.iter().any(|other| takes_more(file, other, &table))
+                        });
+                        let need = match has_other {
+                            true => Need::Asked,
+                            false => Need::Needed,
+                        };
+                        self.table((at, case), function, &table, (&inside, need), 0);
                     }
                 }
                 None => {
@@ -187,7 +216,7 @@ impl<'t> Look<'_, 't> {
         (at, case): In<'t>,
         function: Node<'t>,
         table: &Table<'t>,
-        from: &From<'t>,
+        (from, need): (&From<'t>, Need),
         depth: usize,
     ) {
         let file = &self.walk.files[at];
@@ -208,12 +237,13 @@ impl<'t> Look<'_, 't> {
             let is_table = value.kind() == "dict_pattern";
             let what = is_table.then_some(What::Fields);
             // Without the field the message doesn't get to this `case`.
-            self.read((at, *key), &inner, Need::Needed, what, &[]);
+            self.read((at, *key), &inner, need, what, &[]);
             match name_in(file, value) {
                 Some("_") => {}
                 Some(name) => self.bound((at, case), function, name, &inner),
                 None if is_table && depth < 8 => {
-                    self.table((at, case), function, &Table::of(value), &inner, depth + 1);
+                    let table = Table::of(value);
+                    self.table((at, case), function, &table, (&inner, need), depth + 1);
                 }
                 None if value.kind() == "string" => {}
                 None => self.goes_on(&inner),

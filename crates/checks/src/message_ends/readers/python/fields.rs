@@ -221,6 +221,21 @@ impl<'t> Walk<'t> {
                 outer.is_some_and(|o| o.kind() == kind && o.child_by_field_name(field) == Some(up))
             };
             match up.kind() {
+                "subscript" if self.is_changed_inside(at, up) => {
+                    let mut way = Vec::new();
+                    let mut part = up;
+                    while let Some(key) = part
+                        .child_by_field_name("subscript")
+                        .filter(|_| part.kind() == "subscript")
+                    {
+                        way.push(file.plain_text(key));
+                        match file.up(part) {
+                            Some(up) => part = up,
+                            None => break,
+                        }
+                    }
+                    opened(&mut fields, &way);
+                }
                 "subscript" if up.child_by_field_name("value") == Some(*place) => {
                     if !is_outer("assignment", "left") && !is_outer("augmented_assignment", "left")
                     {
@@ -289,6 +304,53 @@ impl<'t> Walk<'t> {
             }
         }
         fields
+    }
+
+    /// Whether a part of `data["order"]` is set or put in: `data["order"]["nick"] = name`,
+    /// `data["order"].update(more)`, `order = data["order"]` and then `order["nick"] = name`.
+    fn is_changed_inside(&self, at: usize, part: Node<'t>) -> bool {
+        let file = &self.files[at];
+        let mut part = part;
+        let mut is_inside = false;
+        while let Some(up) = file.up(part) {
+            let is = |field: &str| up.child_by_field_name(field) == Some(part);
+            match up.kind() {
+                "subscript" if is("value") => is_inside = true,
+                "assignment" | "augmented_assignment" if is("left") => return is_inside,
+                "attribute" if is("object") => {
+                    let method = up.child_by_field_name("attribute");
+                    let method = method.map_or("", |m| file.text(m));
+                    return matches!(method, "update" | "setdefault" | "pop" | "clear");
+                }
+                "assignment" if is("right") => {
+                    let name = up.child_by_field_name("left");
+                    let name = name.filter(|name| name.kind() == "identifier");
+                    return name.is_some_and(|name| {
+                        let same = file.names.get(file.text(name)).into_iter().flatten();
+                        let around = |n: Node<'t>| file.scopes.around(n, file.text(n));
+                        let mut same = same.filter(|other| around(**other) == around(name));
+                        same.any(|other| {
+                            let up = file.up(*other);
+                            up.is_some_and(|up| match up.kind() {
+                                "subscript" => file.up(up).is_some_and(|outer| {
+                                    outer.kind() == "assignment"
+                                        && outer.child_by_field_name("left") == Some(up)
+                                }),
+                                "attribute" => {
+                                    let method = up.child_by_field_name("attribute");
+                                    let method = method.map_or("", |m| file.text(m));
+                                    matches!(method, "update" | "setdefault" | "pop" | "clear")
+                                }
+                                _ => false,
+                            })
+                        })
+                    });
+                }
+                _ => return false,
+            }
+            part = up;
+        }
+        false
     }
 
     /// The fields of `data.update({"at": now()})` and `data.update(at=now())`. `None` when the
@@ -609,5 +671,22 @@ impl<'t> Walk<'t> {
             look.found.most = Some(most.unwrap_or(value));
         }
         Body::Taken(look.done())
+    }
+}
+
+/// Something may be put in at the end of the way: the last field on it that is known is open.
+fn opened(fields: &mut Fields, way: &[Option<String>]) {
+    let [first, rest @ ..] = way else {
+        fields.open = true;
+        return;
+    };
+    let Some(first) = first else {
+        fields.open = true;
+        return;
+    };
+    match fields.all.get_mut(first) {
+        Some(Shape::Fields(inner)) if rest.len() > 1 => opened(inner, rest),
+        Some(Shape::Fields(inner)) => inner.open = true,
+        _ => {}
     }
 }
