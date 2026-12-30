@@ -23,6 +23,7 @@
 //! | [`parts`] | names that the code puts together while it runs |
 //! | [`stops`] | whether a program stops without a setting as soon as a file is loaded |
 //! | [`names`] | when two names are nearly one |
+//! | [`short_words`] | two short words that differ in a letter and are both meant |
 //! | [`taken_over`] | what a service of a compose file takes over from another part |
 //!
 //! # Never a value
@@ -68,6 +69,7 @@ mod prose;
 mod python;
 mod schema;
 mod set_by_code;
+mod short_words;
 mod started;
 mod stops;
 mod taken_over;
@@ -152,6 +154,7 @@ pub fn read(repo: &RepoView<'_>) -> Ends {
     longer_names(&mut ends);
     by_word::read(repo.files, &packages, &mut ends);
     odd_words::read(repo.files, &mut ends);
+    short_words::read(repo.files, &mut ends);
     may_read::read(repo, &packages, &mut ends);
     ends
 }

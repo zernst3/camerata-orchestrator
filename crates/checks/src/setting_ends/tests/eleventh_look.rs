@@ -241,3 +241,42 @@ fn one_place_with_a_wrong_letter_while_another_has_the_name() {
         assert_eq!(beside_the_app("app/b.py", line), (vec![], 0), "{line}");
     }
 }
+
+/// The certain pairs and the open ones of a compose file that gives the app `name`, when the code
+/// reads `SHOP_VENV` and another file has `text`.
+fn short_word(name: &str, text: &str) -> (usize, usize) {
+    let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.getenv('SHOP_VENV', 'a')\n";
+    let compose = format!("services:\n  web:\n    build: .\n    environment:\n      SHOP_URL: a\n      SHOP_KEY: a\n      {name}: a\n");
+    let files = [
+        ("app/a.py", code),
+        IMAGE,
+        ("compose.yml", compose.as_str()),
+        ("install.sh", text),
+    ];
+    let found = compared(&files);
+    let certain = found.other_names.iter().filter(|o| !o.is_held()).count();
+    let open = found.not_compared.iter().filter(|n| n.similar.is_some());
+    (certain, open.count())
+}
+
+#[test]
+fn two_short_words_that_the_repo_has_are_no_slip() {
+    let text = "uv venv --python 3.12 folder\nexport env=prod\n";
+    assert_eq!(short_word("SHOP_ENV", text), (0, 1));
+    // Nobody writes `vnev` or `vev`.
+    assert_eq!(short_word("SHOP_VNEV", text), (1, 0));
+    assert_eq!(short_word("SHOP_VEV", text), (1, 0));
+    assert_eq!(short_word("SHOP_VENV", text), (0, 0));
+    // A longer word that stands twice may be the same mistake twice.
+    let long = |text: &str| {
+        let code = "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_SEARCH_KEY']\n";
+        let example = "SHOP_URL=a\nSHOP_SEACH_KEY=a\n";
+        let files = [
+            ("app/a.py", code),
+            (".env.example", example),
+            ("b.md", text),
+        ];
+        compared(&files).other_names.len()
+    };
+    assert_eq!(long("The seach runs at night, and search is fast.\n"), 1);
+}

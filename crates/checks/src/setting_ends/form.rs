@@ -190,6 +190,9 @@ pub struct Ends {
     /// Names that the code reads and nothing sets, each with a word that stands nowhere else, one
     /// letter off a name in the example.
     pub odd: BTreeSet<SettingName>,
+    /// Pairs of a name that the code reads and one that a file sets, which differ in one letter of a
+    /// short word, when the repository has both words.
+    pub two_words: BTreeSet<(SettingName, SettingName)>,
     /// Names that nothing uses and that are like one the code writes as a word.
     pub like_a_word: BTreeSet<SettingName>,
     /// Longer names that a file with settings may use for a setting, each with the setting.

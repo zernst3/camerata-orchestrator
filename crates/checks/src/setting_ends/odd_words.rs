@@ -79,7 +79,7 @@ pub(super) fn read(files: &[(String, String)], ends: &mut Ends) {
 
 /// Whether the word at `at` stands for itself: a word of a sentence or a part of a name, and not of
 /// `whole`.
-fn is_word(text: &str, small: &str, at: usize, odd: &str, whole: &str) -> bool {
+pub(super) fn is_word(text: &str, small: &str, at: usize, odd: &str, whole: &str) -> bool {
     let end = at + odd.len();
     let bytes = text.as_bytes();
     let is_letter = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_alphabetic);

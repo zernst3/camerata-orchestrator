@@ -558,6 +558,12 @@ impl<'e> Look<'e> {
 
     fn judge(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Outcome<'e> {
         let found = self.judge_files(unit, name, reads);
+        if let Outcome::Other(Near::Slip, set) = found {
+            let pair = (name.clone(), set.name.clone());
+            if self.ends.two_words.contains(&pair) {
+                return Outcome::Not(Why::SimilarName, Some(set));
+            }
+        }
         let is_quiet = matches!(
             found,
             Outcome::Agree | Outcome::Given | Outcome::NotNeeded | Outcome::NotStated
