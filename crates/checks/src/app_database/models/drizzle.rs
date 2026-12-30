@@ -206,8 +206,9 @@ impl<'p, 's> Read<'p, 's> {
         let calls = module.calls.iter().map(|node| At { file, node: *node });
         let made = calls.filter_map(|call| Some((call, self.names.get(&call)?)));
         let table = |(call, name): (At, &Name)| {
-            let (columns, not_whole) = self.columns(call);
+            let (columns, unique, not_whole) = self.columns(call);
             ModelTable {
+                unique,
                 name: name.clone(),
                 place: at(path, module.tree.line(call.node) as usize),
                 columns,

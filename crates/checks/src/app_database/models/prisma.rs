@@ -87,6 +87,7 @@ fn read(folder: String, files: &[(&str, String)]) -> Model {
     for block in blocks.iter().filter(|b| b.is_table) {
         let columns = block.columns(&blocks, &tables, !has_no_keys);
         model.tables.push(ModelTable {
+            unique: block.unique(),
             name: block.table(),
             place: at(block.path, block.line),
             columns,
@@ -203,6 +204,22 @@ impl Block<'_> {
         Name::new(schema.unwrap_or(DEFAULT_SCHEMA), name.unwrap_or(self.name))
     }
 
+    /// `@@unique([shopId, email])` and `@@id([shopId, email])`, by the names in the database.
+    fn unique(&self) -> Vec<Vec<String>> {
+        let fields = self.lines.iter().filter_map(|(_, line)| Field::read(line));
+        let columns: BTreeMap<&str, &str> = fields.map(|f| (f.name, f.column())).collect();
+        let lines = self.lines.iter().map(|(_, line)| line);
+        let rules = lines
+            .filter(|line| !line.contains("where:"))
+            .filter_map(|line| {
+                let inside = argument(line, "@@unique(").or_else(|| argument(line, "@@id("))?;
+                let all = names(inside, "fields:").into_iter();
+                all.map(|name| columns.get(name).map(|c| c.to_string()))
+                    .collect::<Option<Vec<String>>>()
+            });
+        rules.filter(|rule| !rule.is_empty()).collect()
+    }
+
     fn columns(
         &self,
         blocks: &[Block<'_>],
@@ -244,6 +261,7 @@ impl Block<'_> {
             required: !field.of_type.contains(['?', '[']) || field.has("@id"),
             unique: field.has("@unique") && !field.attributes.contains("where:")
                 || alone.contains(field.name),
+            is_key: field.has("@id"),
             default: field.has("@default") || field.has("@updatedAt"),
             to: to.get(field.name).map(|to| (*to).clone()),
         })

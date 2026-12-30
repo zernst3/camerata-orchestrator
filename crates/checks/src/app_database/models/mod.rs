@@ -36,6 +36,8 @@ struct ModelTable {
     name: Name,
     place: Place,
     columns: Vec<ModelColumn>,
+    /// The columns that keep two rows apart together: the key, and each rule over some of them.
+    unique: Vec<Vec<String>>,
     /// Why it may have more columns.
     not_whole: Option<String>,
 }
@@ -46,6 +48,8 @@ struct ModelColumn {
     line: usize,
     required: bool,
     unique: bool,
+    /// It alone is the primary key.
+    is_key: bool,
     default: bool,
     /// The table that the column leads to by a key.
     to: Option<Name>,
@@ -156,7 +160,11 @@ impl Model {
             Table {
                 foreign_keys: keys.collect(),
                 keys_removed: Vec::new(),
-                unique: Vec::new(),
+                unique: {
+                    let alone = t.columns.iter().filter(|c| c.unique || c.is_key);
+                    let alone = alone.map(|c| vec![c.name.clone()]);
+                    alone.chain(t.unique.iter().cloned()).collect()
+                },
                 columns: t
                     .columns
                     .iter()

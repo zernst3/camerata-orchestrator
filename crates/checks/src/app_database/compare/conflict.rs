@@ -8,7 +8,8 @@ use super::look::Seen;
 use super::Pass;
 
 /// The database refuses such a query, but a rule may also stand where no reader looks.
-const NO_RULE: &str = "it needs a unique rule on exactly these columns, and the files show none";
+const NO_RULE: &str =
+    "it needs a unique rule on exactly these columns, and the files that make the table show none";
 
 impl Pass<'_> {
     pub(super) fn conflict(&mut self, seen: &Seen<'_>, table: &Name, columns: &[String]) {

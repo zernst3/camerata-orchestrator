@@ -15,6 +15,7 @@ mod forms_of_a_row;
 mod function_rows;
 mod given;
 mod joins;
+mod keys_of_models;
 mod letters;
 mod listeners;
 mod little_hidden;

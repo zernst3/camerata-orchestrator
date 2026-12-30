@@ -241,7 +241,9 @@ Review 2 counted 119 of 139 planted faults as certain (86 of 100) on its own app
 
 **Measured again after the three repairs:** sets 4, 5 and 6 are at 162 of 190, 111 of 169 and 151 of 173, none passed over and no look-alike reported. The first eleven apps are at 31 of 33. The reports and the open points on the unchanged apps are the same as in round 2. The numbered folder changes nothing in these sets, because none of their apps has one. Its effect can only be seen on the reviewer's apps.
 
-**State:** Usable app-database 3: ready for review. What stands against the bar is point 2 on set 5 and point 3 on the new sets (see "For the owner", numbers 6 and 7). The largest gain that is left is an upsert on columns without a unique rule, where the files show every rule of the table. The switch is off.
+**State:** Usable app-database 3: ready for review. What stands against the bar is point 2 on set 5 and point 3 on the new sets (see "For the owner", numbers 6 and 7). The switch is off.
+
+**After the marker:** a table that only a model describes has its primary key and its unique rules over several columns now, for Drizzle and Prisma. Before, an upsert on the primary key was "can't tell" with the reason "the files show none", which was untrue. Two of the seven such places on the unchanged apps were of this kind.
 
 ## For the owner
 
@@ -252,4 +254,5 @@ Review 2 counted 119 of 139 planted faults as certain (86 of 100) on its own app
 5. **New sentences** for the rules that only a model claims, and for SQL that names what is not there, need the owner's look before the switch goes on.
 6. **Fewer than two "can't tell" for an app** can't be reached on apps whose files don't describe their database, and hiding the points would hide faults. Option A: count points per app, as the bar says, and the check misses it on new apps. Option B: count points per 100 queries, or only apps whose files make the tables they use. My choice is B, with every point still shown.
 7. **How many tables that no file makes silence the missing names.** Option A, as now: two. It is the largest reason for open faults on new apps (12 of 23 tables in one app, 8 of 40 in another). Option B: a share, for example one in five. That gives more certain reports, and some of them would be about tables that somebody made by hand. My choice is A until the owner has seen the numbers.
-8. **Ideas, not built:** one parsed program for all comparisons, which would save most of the time, and reading what Prisma and Drizzle build.
+8. **An upsert on columns without a unique rule.** The database refuses it, and the review calls it the largest gain that is left (6 of its 20 open faults). The rule text names tables, columns, functions, arguments and what a model claims, and not this. On the unchanged apps there were seven such places. Read one by one, three are faults, two had the key in a model that the check didn't read (repaired), one stands on a table whose files are behind the database, and one has its rule in the model and in a script that makes the index. Option A, as now: "can't tell" with the reason. Option B: report it where the files make the table, nothing about it is unread and no model names the rule, and add a sentence to the rule. My choice is A until the owner has decided on the rule text. I would prefer B.
+9. **Ideas, not built:** one parsed program for all comparisons, which would save most of the time, and reading what Prisma and Drizzle build.

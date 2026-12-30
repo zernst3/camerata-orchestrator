@@ -6,7 +6,8 @@ const SHOP: &str = "
     create table orders (id uuid primary key, shop_id int, sku text, note text, no int unique);
     create unique index on orders (shop_id, sku);
     create table lines (order_id uuid, no int, note text, primary key (order_id, no));";
-const REASON: &str = "it needs a unique rule on exactly these columns, and the files show none";
+const REASON: &str =
+    "it needs a unique rule on exactly these columns, and the files that make the table show none";
 
 fn open(migrations: &[&str], code: &str) -> Vec<String> {
     let found = compared_with(migrations, "", &[("src/q.ts", code)]);

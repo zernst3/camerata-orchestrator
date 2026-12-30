@@ -20,6 +20,9 @@ struct Keyed {
     column: ModelColumn,
 }
 
+/// The columns of a table, the rules over more than one of them, and why it may have more columns.
+type Columns = (Vec<ModelColumn>, Vec<Vec<String>>, Option<String>);
+
 /// What gives a column its name that a function of the app makes.
 enum NamedBy {
     /// The function itself, or the key of the column.
@@ -31,8 +34,8 @@ enum NamedBy {
 
 impl Read<'_, '_> {
     /// The columns of the table that `call` makes. `Some` reason: it may have more.
-    pub(super) fn columns(&self, call: At) -> (Vec<ModelColumn>, Option<String>) {
-        let not_shown = || (Vec::new(), Some(NOT_SHOWN.to_string()));
+    pub(super) fn columns(&self, call: At) -> Columns {
+        let not_shown = || (Vec::new(), Vec::new(), Some(NOT_SHOWN.to_string()));
         let Some(object) = self.argument(call, 1).and_then(|at| self.object(at)) else {
             return not_shown();
         };
@@ -79,11 +82,11 @@ impl Read<'_, '_> {
                 }
             }
         }
-        if let Some(rules) = self.argument(call, 2) {
-            self.rules(rules, &mut found);
-        }
+        let rules = self.argument(call, 2);
+        let unique = rules.map(|rules| self.rules(rules, &mut found));
         let columns = found.into_iter().map(|k| k.column).collect();
-        (columns, (!whole).then(|| NOT_SHOWN.to_string()))
+        let not_whole = (!whole).then(|| NOT_SHOWN.to_string());
+        (columns, unique.unwrap_or_default(), not_whole)
     }
 
     /// The object at `at`, also one that a function gives back: `(t) => ({ id: t.serial() })`.
@@ -282,7 +285,10 @@ impl Read<'_, '_> {
     fn rule(&self, method: &str, call: At, column: &mut ModelColumn) {
         match method {
             "notNull" => column.required = true,
-            "primaryKey" => column.required = true,
+            "primaryKey" => {
+                column.required = true;
+                column.is_key = true;
+            }
             "unique" => column.unique = true,
             "references" => {
                 let to = self.argument(call, 0).and_then(|at| {
@@ -311,10 +317,12 @@ impl Read<'_, '_> {
         self.names.get(&table).cloned()
     }
 
-    /// The rules that stand beside the columns: `uniqueIndex("a").on(t.email)`.
-    fn rules(&self, rules: At, found: &mut [Keyed]) {
+    /// The rules that stand beside the columns: `uniqueIndex("a").on(t.email)`. Gives back those
+    /// over more than one column, and the key.
+    fn rules(&self, rules: At, found: &mut [Keyed]) -> Vec<Vec<String>> {
+        let mut unique = Vec::new();
         let Some(module) = self.program.module(rules.file) else {
-            return;
+            return unique;
         };
         let tree = &module.tree;
         let (start, end) = tree.span(rules.node);
@@ -349,6 +357,21 @@ impl Read<'_, '_> {
                 }
                 continue;
             }
+            // `primaryKey({ columns: [t.shopId, t.id] })`, or with the columns alone.
+            if self.imported(here(callee)) == Some("primaryKey") {
+                let given = module.arguments(*call);
+                let columns = given.first().filter(|node| tree.is(**node, "object"));
+                let columns = columns.and_then(|options| {
+                    let mut members = tree.children(*options);
+                    let pair = members.find(|m| {
+                        tree.child(*m, "key")
+                            .is_some_and(|k| tree.text(k) == "columns")
+                    })?;
+                    Some(tree.children(tree.child(pair, "value")?).collect())
+                });
+                unique.extend(names_of(&columns.unwrap_or(given), found, key_of));
+                continue;
+            }
             // `.on(...)`, after `unique(...)` or `uniqueIndex(...)`
             let is_on = tree.child(callee, "property").map(|p| tree.text(p)) == Some("on");
             let made = tree.child(callee, "object").filter(|_| is_on);
@@ -357,7 +380,13 @@ impl Read<'_, '_> {
             if !matches!(made, Some("unique" | "uniqueIndex")) {
                 continue;
             }
-            let [only] = module.arguments(*call)[..] else {
+            let given = module.arguments(*call);
+            // `.on(t.email).where(...)` holds for some rows only.
+            let above = tree.child(tree.parent(*call), "property");
+            let is_for_some = above.is_some_and(|p| tree.text(p) == "where");
+            let [only] = given[..] else {
+                let all = names_of(&given, found, key_of).filter(|_| !is_for_some);
+                unique.extend(all);
                 continue;
             };
             let key = key_of(only);
@@ -365,7 +394,23 @@ impl Read<'_, '_> {
                 one.column.unique = true;
             }
         }
+        unique
     }
+}
+
+/// The names in the database of the columns at `nodes`. `None` when one of them is not shown.
+fn names_of(
+    nodes: &[NodeId],
+    found: &[Keyed],
+    key_of: impl Fn(NodeId) -> Option<String>,
+) -> Option<Vec<String>> {
+    let name = |node: &NodeId| {
+        let key = key_of(*node)?;
+        let column = found.iter().find(|one| one.key == key)?;
+        Some(column.column.name.clone())
+    };
+    let names: Option<Vec<String>> = nodes.iter().map(name).collect();
+    names.filter(|names| !names.is_empty())
 }
 
 impl ModelColumn {
@@ -374,6 +419,7 @@ impl ModelColumn {
         self.line = later.line;
         self.required |= later.required;
         self.unique |= later.unique;
+        self.is_key |= later.is_key;
         self.default |= later.default;
         self.to = later.to.or(self.to);
         self
