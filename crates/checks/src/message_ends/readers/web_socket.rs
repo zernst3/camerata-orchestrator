@@ -62,6 +62,9 @@ const LIKE_THE_BROWSERS: &[&str] = &[
     "websocket",
 ];
 
+/// Functions of the app that hand a connection on, one to the next.
+const MAX_HANDED: usize = 4;
+
 /// Which end of a connection it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Part {
@@ -266,10 +269,25 @@ impl<'s> Walk<'_, '_, 's> {
         let Some((object, method)) = self.code.method(call) else {
             return;
         };
-        let is_kept = self.is_kept(object);
+        if !matches!(method, "send" | "on" | "addEventListener") {
+            return;
+        }
+        let handed = self.is_handed_in(object, MAX_HANDED);
+        let is_kept = self.is_kept(object) || handed.is_some();
+        // A function that also gets something else sends something else too.
+        let proven = handed != Some(false);
         let is_named = self.code.last_name(object).is_some_and(is_called_a_socket)
             && self.code.maker(object).is_open();
         if !(is_named || is_kept) || self.seen.iter().any(|(seen, _)| *seen == call) {
+            return;
+        }
+        if self.is_of_another_table(object) {
+            // Nothing says what is in there.
+            if let Some(part) = self.part_of(call).filter(|_| method == "send") {
+                let why = "a table holds what sends here, and nothing shows a connection in it";
+                let gap = self.code.gap(Some(Side::Sends), part.sends_on(), call, why);
+                self.lists.gaps.push(gap);
+            }
             return;
         }
         let kept = self.kept.part().filter(|_| is_kept);
@@ -280,7 +298,7 @@ impl<'s> Walk<'_, '_, 's> {
             "send" => {
                 let given = self.code.argument(call, 0);
                 if given.is_some_and(|given| !messages(self.code, given).is_empty()) {
-                    self.sends(call, part, false, true);
+                    self.sends(call, part, false, proven);
                 }
             }
             "on" => self.listens(call, part, "", false),
@@ -321,6 +339,15 @@ impl<'s> Walk<'_, '_, 's> {
                 false => self.no_name(call),
             }
             return;
+        }
+        // `waiting = localStorage.getItem("waiting")`, beside messages that are known.
+        let is_more = |item: &Item| match item {
+            Item::Object(..) => false,
+            Item::NotShown => true,
+            Item::Code(at, _) => !is_text_of(code, *at) && self.may_be_an_object(*at),
+        };
+        if code.sent(text).iter().any(is_more) {
+            self.not_shown(call, road, is_elsewhere);
         }
         for (message, outer) in messages {
             for item in code.sent(message) {
@@ -480,11 +507,16 @@ pub(super) fn messages(code: &Code<'_, '_>, at: At) -> Vec<(At, Option<By>)> {
         let Item::Code(call, by) = item else {
             return None;
         };
-        let of = code.called_from(call)?;
-        let is_it = of.0.is_empty() && of.1 == ["JSON", "stringify"];
-        Some((code.argument(call, 0).filter(|_| is_it)?, by))
+        let of = code.argument(call, 0).filter(|_| is_text_of(code, call));
+        Some((of?, by))
     });
     items.collect()
+}
+
+/// `JSON.stringify(message)`
+fn is_text_of(code: &Code<'_, '_>, call: At) -> bool {
+    let of = code.called_from(call);
+    of.is_some_and(|(package, path)| package.is_empty() && path == ["JSON", "stringify"])
 }
 
 /// The names an object may have, each with the field that holds it.

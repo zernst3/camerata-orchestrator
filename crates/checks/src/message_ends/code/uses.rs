@@ -251,6 +251,15 @@ impl<'p, 's> Code<'p, 's> {
         named().unwrap_or(Start::Made(function))
     }
 
+    /// Every call that surely runs a function, and whether those are all.
+    pub(in crate::message_ends) fn callers_of(&self, function: At) -> Option<(Vec<At>, bool)> {
+        let callers = self.callers(function);
+        let sure = callers.calls.iter().filter(|by| by.sure);
+        let sure: Vec<At> = sure.map(|by| by.call).collect();
+        let is_all = callers.complete && sure.len() == callers.calls.len();
+        (!sure.is_empty()).then_some((sure, is_all))
+    }
+
     /// Every call of a function, also of a method and of one that is handed on.
     pub(super) fn callers(&self, function: At) -> Rc<Callers> {
         if let Some(known) = self.callers.borrow().get(&function) {

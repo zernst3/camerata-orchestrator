@@ -203,6 +203,17 @@ impl<'p, 's> Code<'p, 's> {
         let (Some(left), true) = (left.checked_sub(1), found.len() < MAX_NAMES) else {
             return found.push(Item::NotShown);
         };
+        if let Some(all) = self.stored(at) {
+            for one in all {
+                if self.storing.borrow().contains(&one) {
+                    continue;
+                }
+                self.storing.borrow_mut().push(one);
+                self.sent_in(one, by, left, found);
+                self.storing.borrow_mut().pop();
+            }
+            return;
+        }
         let target = match program.value(at) {
             Value::Code(target) => target,
             Value::Param(file, param) => {

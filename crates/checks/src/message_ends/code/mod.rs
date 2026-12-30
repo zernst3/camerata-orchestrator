@@ -4,6 +4,7 @@
 mod loops;
 mod makers;
 mod names;
+mod stored;
 mod uses;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -193,6 +194,10 @@ pub(super) struct Code<'p, 's> {
     /// The interfaces and type names by their name. Built on first use.
     types: OnceCell<HashMap<&'s str, Vec<At>>>,
     packages: &'p [Package],
+    /// What was put away and is looked at now. A message that isn't sent may be put there again.
+    storing: RefCell<Vec<At>>,
+    /// The fields of a class that something else than the class uses, by file and name.
+    reached: RefCell<HashMap<(FileId, &'s str), bool>>,
 }
 
 /// What a function that is given back does with one that its maker got.
@@ -227,6 +232,8 @@ impl<'p, 's> Code<'p, 's> {
             in_types: Climbed::default(),
             types: OnceCell::new(),
             packages,
+            storing: RefCell::default(),
+            reached: RefCell::default(),
         }
     }
 

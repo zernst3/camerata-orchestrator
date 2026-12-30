@@ -278,6 +278,14 @@ impl Look<'_, '_, '_> {
                 }
                 ([_, ..], Act::Leaves(_)) | (_, Act::Copied) => {}
                 ([], Act::Leaves(Some(call))) if self.only_reads(call) => {}
+                ([], Act::Leaves(Some(call))) => match self.code.changed_in_a_list(call) {
+                    Some(changed) => {
+                        for field in changed {
+                            fields.all.insert(field.to_string(), Shape::Unknown);
+                        }
+                    }
+                    None => fields.open = true,
+                },
                 _ => fields.open = true,
             }
         }
