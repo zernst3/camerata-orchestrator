@@ -891,7 +891,8 @@ pub(super) fn array_of_loop(statement: &str) -> Option<&str> {
         }
         end.is_none()
     });
-    Some(statement[start?..end?].trim())
+    // `p::text[]` is a cast of `p` like any other.
+    Some(statement[start?..end?].trim().trim_end_matches("[]"))
 }
 
 /// The start of a query or list, up to what only picks rows. A query that goes on with another one

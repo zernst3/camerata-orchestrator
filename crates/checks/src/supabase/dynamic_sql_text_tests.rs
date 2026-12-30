@@ -517,6 +517,13 @@ fn a_query_sets_a_variable_like_an_assignment() {
         ("begin select format('select %L, x', c) || p into v from jobs where a = c; execute v; end;", JOINED),
         ("begin v := p; insert into jobs values (1); execute v; end;", "caller"),
         ("begin v := p; if c = 'x' then select body into v from jobs; end if; execute v; end;", "caller"),
+        ("begin foreach v in array p loop execute v; end loop; end;", "caller"),
+        ("begin foreach v slice 1 in array p::text[] loop execute v; end loop; end;", "caller"),
+        ("begin foreach v in array array['select 1', 'select 2'] loop execute v; end loop; end;", "nothing"),
+        ("begin v := p; foreach v in array array['select 1', 'select 2'] loop execute v; end loop; end;", "nothing"),
+        ("begin v := 'select 1'; <<each>> foreach v in array p loop execute v; end loop; end;", "caller"),
+        ("begin v := 'select 1'; loop select p into v; exit; end loop; execute v; end;", "caller"),
+        ("begin v := p; fetch k into v; execute v; end;", "nothing"),
         // A value out of a fixed list, and one that comes to the list too late.
         ("begin if p not in ('a', 'b') then raise exception 'no'; end if; v := p; execute v; end;", "a parameter"),
         ("begin if p not in ('a', 'b') then raise exception 'no'; end if; select p into v; execute v; end;", "a parameter"),
@@ -556,6 +563,12 @@ fn a_branch_that_ends_the_function_leaves_nothing() {
         "begin if c = 'x' then v := p; return; end if; v := 'select 1'; execute v; end;".to_string(),
         "begin if c = 'x' then v := p; return; else v := 'select 1'; end if; execute v; end;".to_string(),
         "begin v := 'select 1'; begin perform 1; exception when no_data_found then v := p; return; end; execute v; end;".to_string(),
+        "begin loop loop v := p; exit; end loop; v := 'select 1'; exit; end loop; execute v; end;".to_string(),
+        "begin begin perform 1; v := p; exception when others then v := 'select 1'; end; v := 'select 2'; execute v; end;".to_string(),
+        "begin begin v := 'select 1'; exception when others then v := p; raise; end; execute v; end;".to_string(),
+        "begin loop v := 'select 1'; exit; v := p; end loop; execute v; end;".to_string(),
+        "begin loop loop v := p; exit when c = 'x'; end loop; v := 'select 1'; exit; end loop; execute v; end;".to_string(),
+        "begin begin v := p; perform 1; v := 'select 1'; exception when others then v := 'select 2'; end; execute v; end;".to_string(),
     ];
     names_all(
         &nothing
@@ -571,6 +584,17 @@ fn a_branch_that_ends_the_function_leaves_nothing() {
         fixed("if c = 'x' then raise exception 'no'; end if;"),
         // The loop is over, and the function is not.
         "begin loop if p = 'a' then p := 'select 1'; else exit; end if; end loop; execute p; end;".to_string(),
+        "begin loop if c = 'x' then v := p; exit; end if; v := 'select 1'; end loop; execute v; end;".to_string(),
+        "begin loop v := p; exit when c = 'x'; v := 'select 1'; end loop; execute v; end;".to_string(),
+        "begin for i in 1..2 loop if c = 'x' then v := p; continue; end if; v := 'select 1'; end loop; execute v; end;".to_string(),
+        "begin <<outer>> loop loop if c = 'x' then v := p; exit outer; end if; v := 'select 1'; exit; end loop; v := 'select 1'; end loop; execute v; end;".to_string(),
+        "begin loop loop v := p; exit when c = 'x'; end loop; exit; end loop; execute v; end;".to_string(),
+        "begin begin v := p; perform 1; v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
+        "begin begin v := p; insert into jobs values (1); v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
+        "begin v := 'select 1'; loop exit when c = 'x'; v := p; end loop; execute v; end;".to_string(),
+        "begin begin v := p; select 1 into n; v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
+        "begin begin v := p; execute 'select 1'; v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
+        "begin v := 'select 1'; v := p; n := 1 / 0; exception when others then execute v; end;".to_string(),
         // The handler gets what was there at the error.
         "begin begin if c = 'x' then v := p; raise exception 'no'; end if; v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
         "begin begin begin v := p; raise exception 'no'; end; exception when others then null; end; execute v; end;".to_string(),

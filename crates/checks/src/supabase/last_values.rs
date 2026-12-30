@@ -44,7 +44,7 @@ struct Open {
     before: Values,
     /// What the branches so far left.
     left: Values,
-    /// What was there at a statement of a `begin` that may fail.
+    /// What was there at a statement that may fail. It counts in a `begin` with a handler.
     failed: Values,
     /// Whether one of its branches surely runs.
     complete: bool,
@@ -179,7 +179,7 @@ impl LastValues {
     fn leave(&mut self, word: &str, rest: &str) {
         let next = first_word(rest);
         if MAY_FAIL.contains(&word) {
-            for open in self.open.iter_mut().filter(|open| open.kind == Kind::Begin) {
+            for open in &mut self.open {
                 add(&mut open.failed, &self.now);
             }
         }

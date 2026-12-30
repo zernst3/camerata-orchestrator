@@ -581,6 +581,9 @@ fn a_check_on_one_way_of_several_is_a_question() {
         (caught(REFUSE, "no_data_found then null; when others then return;"), "quiet"),
         (caught(REFUSE, "raise_exception then raise; when others then null;"), "quiet"),
         (caught(REFUSE, "others then if p_name = 'x' then null; end if; raise;"), "quiet"),
+        (caught(REFUSE, "others then case p_name when 'x' then raise; else raise; end case;"), "quiet"),
+        (caught(REFUSE, "others then begin perform 1; exception when no_data_found then null; end; raise;"), "quiet"),
+        (caught(REFUSE, "others then loop exit when p_name = 'x'; end loop; raise;"), "quiet"),
         // Nobody gets to a handler when all goes well.
         (format!("begin {WIPE} exception when others then {REFUSE} raise; end;"), "caller named"),
         (format!("begin begin {WIPE} exception when no_data_found then {REFUSE} end; end;"), "caller named"),

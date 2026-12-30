@@ -642,7 +642,7 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
         }
         if starts && matches!(&*ident, "for" | "foreach") {
             let statement = rest();
-            let list = array_of_loop(&statement).filter(|_| ident == "foreach");
+            let list = array_of_loop(&statement);
             for name in filled_names(&statement).0 {
                 let value = list.and_then(|list| value_of(&name, list, &values));
                 values.set(name, value);
