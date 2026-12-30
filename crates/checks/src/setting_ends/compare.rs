@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::form::{
-    Comparison, Ends, Kind, Missing, Near, Need, NotCompared, NotRead, OtherName, Read, Set,
-    SettingName, Why,
+    Comparison, Ends, Kind, MayRead, Missing, Near, Need, NotCompared, NotRead, OtherName, Read,
+    Set, SettingName, Why,
 };
 use super::mentions::is_for_a_try;
 use super::names::{is_plural, near};
@@ -172,8 +172,30 @@ const BESIDE_THE_APP: [&str; 19] = [
     "tutorials",
 ];
 
+/// So many names in one file may be wrong by mistake.
+const MOST_WRONG: usize = 6;
+
+/// The first or the last word in the name of a script that somebody runs by hand: `e2e_orders.py`.
+const BY_HAND: [&str; 9] = [
+    "bench",
+    "benchmark",
+    "demo",
+    "e2e",
+    "example",
+    "sample",
+    "smoke",
+    "test",
+    "tutorial",
+];
+
 fn is_beside(place: &Place) -> bool {
-    place.file.starts_with(".github/") || is_folder_beside(directory_of(&place.file))
+    let file = place.file.rsplit('/').next().unwrap_or(&place.file);
+    let stem = file.split('.').next().unwrap_or(file);
+    let mut words = stem.split(['_', '-']);
+    let ends = [words.next(), words.next_back()];
+    let is_by_hand = ends.into_iter().flatten().any(|w| BY_HAND.contains(&w));
+    let is_apart = is_folder_beside(directory_of(&place.file));
+    place.file.starts_with(".github/") || is_apart || is_by_hand
 }
 
 pub(super) fn is_folder_beside(folder: &str) -> bool {
@@ -200,15 +222,56 @@ impl<'e> Look<'e> {
             }
             _ => false,
         };
-        self.unused
-            .iter()
-            .filter(is_example)
-            .filter(|s| {
-                let ends = self.ends;
-                !ends.put_together.contains(&s.name) || ends.from_outside.contains(&s.name)
-            })
-            .map(|s| (*s).clone())
-            .collect()
+        let is_made = |name: &SettingName| {
+            let ends = self.ends;
+            ends.put_together.contains(name) && !ends.from_outside.contains(name)
+        };
+        let (mut found, others) = (Vec::new(), &mut Vec::new());
+        for set in &self.unused {
+            match is_example(&set) && !is_made(&set.name) {
+                true => found.push((*set).clone()),
+                false => others.push(*set),
+            }
+        }
+        // One like a name that the code uses may be a mistake in the spelling, wherever it stands.
+        let kinds = [Kind::Page, Kind::PageLine, Kind::Started, Kind::StartedToo];
+        let may_be_wrong = others.iter().filter(|s| kinds.contains(&s.kind));
+        let mut in_file: BTreeMap<&str, Vec<&Set>> = BTreeMap::new();
+        for set in may_be_wrong.filter(|s| self.is_like_used(&s.name)) {
+            let file = in_file.entry(set.place.file.as_str()).or_default();
+            file.push(set);
+        }
+        // A file with many of them tells about settings that are read in a form nobody knows.
+        for all in in_file.into_values() {
+            let is_few = all.len() <= MOST_WRONG;
+            let sure = all
+                .into_iter()
+                .filter(|s| is_few || self.is_slip_of_used(&s.name));
+            found.extend(sure.cloned());
+        }
+        found
+    }
+
+    /// Whether the code uses another name that differs in one letter.
+    fn is_slip_of_used(&self, name: &SettingName) -> bool {
+        let read = self.ends.reads.iter().map(|r| &r.name);
+        let mut used = read.chain(&self.ends.used);
+        used.any(|used| near(used.as_str(), name.as_str()) == Some(Near::Slip))
+    }
+
+    /// Whether the code uses another name that is like `name`, and no package is known to read this
+    /// one.
+    fn is_like_used(&self, name: &SettingName) -> bool {
+        let ends = self.ends;
+        let may = ends.may_read.get(name);
+        if may.is_some_and(|may| may.is_known && may.by != MayRead::Page) {
+            return false;
+        }
+        let read = ends.reads.iter().map(|r| &r.name);
+        ends.like_a_word.contains(name)
+            || read
+                .chain(&ends.used)
+                .any(|used| near(used.as_str(), name.as_str()).is_some_and(|n| n <= Near::Similar))
     }
 
     fn new(

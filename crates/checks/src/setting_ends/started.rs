@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use super::deployment::{compose, docker, fly, Named, Service};
 use super::example_file::at;
-use super::form::{Ends, Kind, Set, SettingName};
+use super::form::{Ends, Kind, Near, Set, SettingName};
 use super::names::near;
 use super::parts::plain;
 use super::programs::{is_compose, is_dockerfile, is_host, is_published, joined, plain_image};
@@ -64,8 +64,18 @@ struct Block<'f> {
     /// The folder that shows the package.
     folder: String,
     names: Vec<Named<'f>>,
-    /// The files show that it runs code of the repository.
-    is_own: bool,
+    runs: Runs,
+}
+
+/// What the files show about the program that gets some names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Runs {
+    /// Code of the repository.
+    TheApp,
+    /// Nothing is known.
+    Something,
+    /// A program of somebody else, or a step that builds one.
+    Others,
 }
 
 pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
@@ -93,10 +103,15 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
         let builds = services.iter().any(|s| s.context.is_some());
         for service in services {
             let image = service.image.map(plain_image);
-            if service.context.is_none() && image.is_some_and(is_published) {
-                continue;
-            }
+            let is_of_others = service.context.is_none() && image.is_some_and(is_published);
             let folder = directory_of(path);
+            // What only builds the image.
+            blocks.push(Block {
+                path,
+                folder: folder.to_string(),
+                names: service.args.clone(),
+                runs: Runs::Others,
+            });
             blocks.push(Block {
                 path,
                 folder: service
@@ -104,18 +119,31 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                     .and_then(|context| joined(folder, context))
                     .unwrap_or_else(|| folder.to_string()),
                 names: service.given.clone(),
-                is_own: service.context.is_some()
+                runs: if is_of_others {
+                    Runs::Others
+                } else if service.context.is_some()
                     || image.is_some_and(|i| built.contains(i) || is_of(&projects, i))
                     || (image.is_none() && of_app.contains(&(folder, service.name)))
-                    || (service.is_shared && builds),
+                    || (service.is_shared && builds)
+                {
+                    Runs::TheApp
+                } else {
+                    Runs::Something
+                },
             });
         }
     }
     for (path, text) in own() {
         let file = path.rsplit('/').next().unwrap_or(path);
         let (names, is_own) = if is_dockerfile(path) {
-            let (names, image) = docker(text);
-            (names, !is_published(image))
+            let docker = docker(text);
+            blocks.push(Block {
+                path,
+                folder: directory_of(path).to_string(),
+                names: docker.of_others,
+                runs: Runs::Others,
+            });
+            (docker.named, !is_published(docker.image))
         } else if file == "fly.toml" {
             (fly(text).names, true)
         } else if matches!(file, "app.json" | "vercel.json") {
@@ -133,7 +161,10 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             path,
             folder: directory_of(path).to_string(),
             names,
-            is_own,
+            runs: match is_own {
+                true => Runs::TheApp,
+                false => Runs::Something,
+            },
         });
     }
     let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
@@ -141,13 +172,15 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
     for block in blocks {
         let given: BTreeSet<&str> = block.names.iter().map(|(name, _)| *name).collect();
         // A program that gets two settings of the app is the app.
-        if !block.is_own && given.intersection(&read).count() < 2 {
-            continue;
-        }
+        let is_own = match block.runs {
+            Runs::TheApp => true,
+            Runs::Something => given.intersection(&read).count() >= 2,
+            Runs::Others => false,
+        };
         let code = ends
             .reads
             .iter()
-            .filter(|r| given.contains(r.name.as_str()));
+            .filter(|r| is_own && given.contains(r.name.as_str()));
         let code = code.map(|r| (block.path.to_string(), top(&r.place.file).to_string()));
         ends.starts.extend(code);
         let inside = format!("{}/x", block.folder);
@@ -155,6 +188,11 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             .folder_of(inside.trim_start_matches('/'))
             .to_string();
         for (name, line) in block.names {
+            // Nobody has two settings that differ in one letter, whoever reads the other one.
+            let mut all = read.iter();
+            if !is_own && !all.any(|read| near(read, name) == Some(Near::Slip)) {
+                continue;
+            }
             let place = at(block.path, line + 1);
             ends.handed.insert((place.file.clone(), place.line));
             let is_right = |other: &&&str| read.contains(**other) && near(other, name).is_some();
@@ -206,7 +244,7 @@ pub(super) fn projects(repo: &RepoView<'_>, packages: &Packages) -> BTreeSet<Str
 
 /// Whether an image has the name of the project: `ghcr.io/acme/shop:3`, `shop-worker`, and
 /// `acme/shop/server` for `shop-server`.
-fn is_of(projects: &BTreeSet<String>, image: &str) -> bool {
+pub(super) fn is_of(projects: &BTreeSet<String>, image: &str) -> bool {
     let whole = plain_image(image);
     let name = whole.rsplit('/').next().unwrap_or(whole);
     let start = whole

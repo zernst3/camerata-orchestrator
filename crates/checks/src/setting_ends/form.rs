@@ -147,6 +147,8 @@ pub struct Ends {
     pub on_pages: BTreeSet<SettingName>,
     /// Names of an example file that something else than the code may read.
     pub may_read: BTreeMap<SettingName, Reader>,
+    /// Names that nothing uses and that are like one the code writes as a word.
+    pub like_a_word: BTreeSet<SettingName>,
     /// Longer names that a file with settings may use for a setting, each with the setting.
     pub also: BTreeMap<SettingName, SettingName>,
     /// Code whose names stand nowhere as a word may use any.
@@ -342,7 +344,7 @@ impl Comparison {
         let unused = unused.map(|s| {
             let words = match s.kind {
                 Kind::Started | Kind::StartedToo => UNUSED_AT_START,
-                Kind::Page => UNUSED_ON_PAGE,
+                Kind::Page | Kind::PageLine => UNUSED_ON_PAGE,
                 _ => UNUSED,
             };
             (words, s.place.clone(), None)

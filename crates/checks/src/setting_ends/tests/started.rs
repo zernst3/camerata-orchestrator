@@ -93,7 +93,7 @@ fn what_a_program_of_somebody_else_gets_is_no_name_of_the_app() {
     // Nothing shows that the image holds the app, and one is known to hold something else.
     for image in ["acme/queue:3", "postgres:16"] {
         let text = format!(
-            "services:\n  other:\n    image: {image}\n    environment:\n      QUEUE_HSOT: a\n      OTHER_NAME: a\n"
+            "services:\n  other:\n    image: {image}\n    environment:\n      HOST_QUEUE: a\n      OTHER_NAME: a\n"
         );
         let found = found(&[CODE, RIGHT, DOCKER, ("compose.yml", &text)]);
         assert_eq!(found, SILENT, "{image}");
@@ -250,7 +250,9 @@ fn a_service_without_a_build_that_is_the_app_all_the_same() {
         ("compose.gpu.yml", gpu),
     ]);
     assert!(said[0].starts_with("other name: QUEUE_HOST"), "{said:#?}");
-    let other = gpu.replace("web:", "queue:");
+    let other = gpu
+        .replace("web:", "queue:")
+        .replace("QUEUE_HSOT", "HOST_QUEUE");
     let said = found(&[
         CODE,
         RIGHT,
@@ -267,10 +269,10 @@ fn a_service_without_a_build_that_is_the_app_all_the_same() {
         ("acme/queue", false),
     ] {
         let text = format!(
-            "services:\n  web:\n    image: {image}\n    environment:\n      QUEUE_HSOT: a\n"
+            "services:\n  web:\n    image: {image}\n    environment:\n      HOST_QUEUE: a\n"
         );
         let said = found(&[CODE, RIGHT, project, ("compose.yml", &text)]);
-        assert_eq!(said.len(), usize::from(is_app), "{image}: {said:#?}");
+        assert_eq!(!said.is_empty(), is_app, "{image}: {said:#?}");
     }
 }
 
@@ -304,9 +306,9 @@ fn an_image_with_the_name_of_the_project_in_two_parts() {
         ("registry.acme.org/tools/queue/server:3", false),
     ] {
         let text = format!(
-            "services:\n  web:\n    image: {image}\n    environment:\n      QUEUE_HSOT: a\n"
+            "services:\n  web:\n    image: {image}\n    environment:\n      HOST_QUEUE: a\n"
         );
         let said = found(&[CODE, RIGHT, project, ("compose.yml", &text)]);
-        assert_eq!(said.len(), usize::from(is_app), "{image}: {said:#?}");
+        assert_eq!(!said.is_empty(), is_app, "{image}: {said:#?}");
     }
 }

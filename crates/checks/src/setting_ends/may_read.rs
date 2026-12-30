@@ -8,6 +8,7 @@ use super::deployment::compose;
 use super::form::{Ends, Kind, MayRead, Reader, SettingName};
 use super::installed;
 use super::programs::is_compose;
+use super::started::{is_of, projects};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
 use crate::ends_shared::holds_word;
@@ -33,7 +34,7 @@ const EVERYDAY: [&str; 24] = [
 
 /// The words in the names of images that a compose file hands a whole file of settings to. An image
 /// of `postgres` reads `POSTGRES_PASSWORD`, and nothing of a payment service.
-fn images_with_file((path, text): &(String, String)) -> Vec<String> {
+fn images_with_file((path, text): &(String, String), own: &BTreeSet<String>) -> Vec<String> {
     if !is_compose(path) || !text.contains("env_file") {
         return Vec::new();
     }
@@ -44,9 +45,8 @@ fn images_with_file((path, text): &(String, String)) -> Vec<String> {
     let in_braces = text.lines().filter(|line| line.contains("env_file"));
     images
         .extend(in_braces.filter_map(|line| line.split("image:").nth(1)?.split([',', '}']).next()));
-    let words = images
-        .iter()
-        .flat_map(|image| image.split(|c: char| !c.is_ascii_alphanumeric()));
+    let of_others = images.iter().filter(|image| !is_of(own, image));
+    let words = of_others.flat_map(|image| image.split(|c: char| !c.is_ascii_alphanumeric()));
     let mut words: Vec<String> = words.map(str::to_ascii_uppercase).collect();
     if words
         .iter()
@@ -79,7 +79,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             unknown.retain(|name| !is_it(package, name));
         }
     }
-    let own = super::started::projects(repo, packages);
+    let own = projects(repo, packages);
     // `ACME_TRACKING_URI` beside a package `acme`, which the table doesn't know.
     let words: BTreeSet<&str> = unknown
         .iter()
@@ -93,7 +93,8 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
         let first = name.split('_').next().unwrap_or(name).to_ascii_lowercase();
         words.contains(first.as_str()) || read_by_known.iter().any(|row| is_it(row, name))
     };
-    let images: BTreeSet<String> = files.iter().flat_map(images_with_file).collect();
+    let images = files.iter().flat_map(|file| images_with_file(file, &own));
+    let images: BTreeSet<String> = images.collect();
     let in_image = |name: &str| images.contains(name.split('_').next().unwrap_or(name));
     let pages = files.iter().filter(|(path, _)| path.ends_with(".md"));
     let pages: Vec<&str> = pages.map(|(_, text)| text.as_str()).collect();

@@ -51,6 +51,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     };
     let mut looked_at: BTreeSet<&str> = BTreeSet::new();
     let mut found: Vec<Read> = Vec::new();
+    let mut like_a_word = BTreeSet::new();
     for (path, text) in files.iter().filter(|(path, _)| is_of_the_app(path)) {
         crate::ends_stop::look_now();
         for (line, i) in text.lines().zip(1..) {
@@ -80,6 +81,10 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     near(word, name).is_some_and(|n| n <= most)
                 };
                 if !unused.iter().any(is_like) {
+                    let like = unused
+                        .iter()
+                        .filter(|n| near(word, n) == Some(Near::Similar));
+                    like_a_word.extend(like.filter_map(|name| SettingName::read(name)));
                     continue;
                 }
                 let Some(name) = SettingName::read(word) else {
@@ -95,6 +100,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         }
     }
     ends.reads.extend(found);
+    ends.like_a_word = like_a_word;
 }
 
 /// Whether the file is code that runs with the app, and no example or tool beside it.

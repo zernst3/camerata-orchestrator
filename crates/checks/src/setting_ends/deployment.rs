@@ -28,6 +28,8 @@ pub(super) struct Service<'t> {
     pub(super) names: Vec<Named<'t>>,
     /// All names it is given, also those whose value comes from outside.
     pub(super) given: Vec<Named<'t>>,
+    /// What only builds the image.
+    pub(super) args: Vec<Named<'t>>,
     /// No service: a part under `x-..` that services take over.
     pub(super) is_shared: bool,
     /// It gets a whole file of settings.
@@ -64,6 +66,10 @@ pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
                         service.names.push((name, i));
                     }
                 }
+                (["services", _, "build", "args"], Some(service)) => {
+                    let name = entry.split('=').next().unwrap_or(entry);
+                    service.args.push((name, i));
+                }
                 (["services", _, "volumes"], Some(service)) if entry.starts_with('.') => {
                     service.mounts.extend(entry.split(':').next());
                 }
@@ -94,6 +100,7 @@ pub(super) fn compose(text: &str) -> (Vec<Service<'_>>, bool) {
             }
             (["services", _], Some(service)) if key == "env_file" => service.takes_file = true,
             (["services", _], Some(service)) if key == "image" => service.image = Some(written),
+            (["services", _, "build", "args"], Some(service)) => service.args.push((key, i)),
             (["services", _, "build"], Some(service)) => match key {
                 "context" => service.context = Some(written),
                 "dockerfile" => service.dockerfile = Some(written),
@@ -155,14 +162,15 @@ pub(super) fn fly(text: &str) -> Fly<'_> {
     found
 }
 
-/// The names that `ENV` gives the last stage, also through the stages it starts from, and the
-/// image under all of them.
-pub(super) fn docker(text: &str) -> (Vec<Named<'_>>, &str) {
-    struct Stage<'t> {
-        name: &'t str,
-        from: &'t str,
-        names: Vec<Named<'t>>,
-    }
+/// One stage of a `Dockerfile`.
+struct Stage<'t> {
+    name: &'t str,
+    from: &'t str,
+    /// What `ENV` names, and whether it has a value there.
+    names: Vec<(Named<'t>, bool)>,
+}
+
+fn stages(text: &str) -> Vec<Stage<'_>> {
     let mut stages: Vec<Stage<'_>> = Vec::new();
     let mut goes_on = false;
     for (i, line) in text.lines().enumerate() {
@@ -185,29 +193,53 @@ pub(super) fn docker(text: &str) -> (Vec<Named<'_>>, &str) {
             match pairs.split_once(char::is_whitespace) {
                 // The older form: `ENV NAME value`.
                 Some((name, value)) if !name.contains('=') => {
-                    if is_value(value) {
-                        stage.names.push((name, i));
-                    }
+                    stage.names.push(((name, i), is_value(value)));
                 }
                 _ => stage.names.extend(
                     pairs
                         .split_whitespace()
                         .filter_map(|pair| pair.split_once('='))
-                        .filter(|(_, value)| is_value(value))
-                        .map(|(name, _)| (name, i)),
+                        .map(|(name, value)| ((name, i), is_value(value))),
                 ),
             }
         }
         goes_on = is_env && line.ends_with('\\');
     }
-    let (mut found, mut image) = (Vec::new(), "");
+    stages
+}
+
+/// What `ENV` gives in a `Dockerfile`.
+pub(super) struct Docker<'t> {
+    /// The names with a value in the last stage, and in the stages it starts from.
+    pub(super) given: Vec<Named<'t>>,
+    /// All names of these stages.
+    pub(super) named: Vec<Named<'t>>,
+    /// The names of the other stages, which may be for a build or for another image.
+    pub(super) of_others: Vec<Named<'t>>,
+    /// The image under the last stage.
+    pub(super) image: &'t str,
+}
+
+pub(super) fn docker(text: &str) -> Docker<'_> {
+    let stages = stages(text);
+    let mut image = "";
     let mut wanted = stages.len().checked_sub(1);
+    let mut last = Vec::new();
     while let Some(at) = wanted {
-        found.extend(stages[at].names.iter().copied());
+        last.push(at);
         image = stages[at].from;
         wanted = stages[..at]
             .iter()
             .rposition(|s| !s.name.is_empty() && s.name.eq_ignore_ascii_case(image));
     }
-    (found, image)
+    let all = |at: &usize| stages[*at].names.iter().copied();
+    let named: Vec<(Named<'_>, bool)> = last.iter().flat_map(all).collect();
+    let others = (0..stages.len()).filter(|at| !last.contains(at));
+    let others: Vec<usize> = others.collect();
+    Docker {
+        given: named.iter().filter(|n| n.1).map(|n| n.0).collect(),
+        named: named.iter().map(|n| n.0).collect(),
+        of_others: others.iter().flat_map(all).map(|n| n.0).collect(),
+        image,
+    }
 }

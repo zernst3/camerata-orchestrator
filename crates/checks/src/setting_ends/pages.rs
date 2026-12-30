@@ -1,6 +1,8 @@
 //! The settings that a README lists: rows of a table, points of a list and lines with `NAME=`. In
 //! a package with an example file they only show a name that nothing uses.
 
+use std::collections::BTreeSet;
+
 use super::example_file::at;
 use super::form::{Ends, Kind, Set, SettingName};
 use super::mentions::is_page;
@@ -17,6 +19,14 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     };
     let pages = files.iter().filter(|(path, _)| is_page(path));
     let lines = pages.flat_map(|(_, text)| text.lines());
+    // `QUEUEHOST` is `QUEUE_HOST` without its line. Another single word may be anything.
+    let read = ends.reads.iter().map(|r| r.name.as_str().replace('_', ""));
+    let joined: BTreeSet<String> = read.collect();
+    let is_name = |name: &SettingName| {
+        let name = name.as_str();
+        name.contains('_') || joined.contains(name)
+    };
+    let listed = |line| listed(line).filter(is_name);
     ends.on_pages.extend(lines.filter_map(listed));
     for (path, text) in files.iter().filter(|(path, _)| is_readme(path)) {
         let unit = packages.folder_of(path).to_string();
@@ -52,5 +62,5 @@ fn listed(line: &str) -> Option<SettingName> {
     }
     // One word may be a title: `| ID | ..`.
     let is_set = after.starts_with('=') && !after.starts_with("==");
-    (name.contains('_') && (is_entry || is_set)).then(|| SettingName::read(name))?
+    (is_entry || is_set).then(|| SettingName::read(name))?
 }

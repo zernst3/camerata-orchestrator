@@ -111,7 +111,11 @@ fn name_of(path: &str) -> &str {
 pub(super) fn is_compose(path: &str) -> bool {
     let file = name_of(path);
     let is_yaml = file.ends_with(".yml") || file.ends_with(".yaml");
-    is_yaml && matches!(file.split('.').next(), Some("docker-compose" | "compose"))
+    let start = file.split('.').next().unwrap_or(file);
+    // `docker-compose-local.yml` as well.
+    let rest = start.strip_prefix("docker-").unwrap_or(start);
+    let rest = rest.strip_prefix("compose");
+    is_yaml && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_']))
 }
 
 pub(super) fn is_dockerfile(path: &str) -> bool {
@@ -347,12 +351,17 @@ impl<'f> Reader<'f, '_> {
         let docker_file = self.files.iter().find(|(p, _)| *p == build.file);
         let docker_file = docker_file.map(|(path, text)| (path.as_str(), docker(text)));
         let mut gets = Gets::new();
-        if let Some((docker_at, (of_image, image))) = docker_file {
-            if is_published(image) {
+        if let Some((docker_at, built)) = docker_file {
+            if is_published(built.image) {
                 return;
             }
             if build.is_whole && name_of(docker_at) == "Dockerfile" {
-                gets.extend(of_image.into_iter().map(|(n, line)| (n, (docker_at, line))));
+                gets.extend(
+                    built
+                        .given
+                        .into_iter()
+                        .map(|(n, line)| (n, (docker_at, line))),
+                );
             }
         }
         gets.extend(names.into_iter().map(|(name, line)| (name, (path, line))));
@@ -396,7 +405,7 @@ impl<'f> Reader<'f, '_> {
         let docker_file = self.files.iter().find(|(p, _)| *p == file);
         let mut gets = Gets::new();
         if let Some((docker_at, text)) = docker_file.filter(|(p, _)| name_of(p) == "Dockerfile") {
-            let of_image = docker(text).0.into_iter();
+            let of_image = docker(text).given.into_iter();
             gets.extend(of_image.map(|(name, line)| (name, (docker_at.as_str(), line))));
         }
         gets.extend(
