@@ -2,6 +2,7 @@
 
 use super::dicts::bare;
 use super::flow::{operator, Flow};
+use super::listed::{names, names_of_items};
 use super::passed::given;
 use super::roles::{operands, Role, Roles};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
@@ -122,20 +123,21 @@ pub(super) fn of_a_loop(program: &PythonProgram<'_>, at: At) -> Option<Vec<Strin
     let [Bound::Other(target)] = program.bound(at.file, program.name_at(at)?) else {
         return None;
     };
-    let around = tree.parent(*target);
+    let up = tree.parent(*target);
+    // The first one of `for key, column in TABLE.items()`.
+    let is_pair = matches!(tree.kind(up), "pattern_list" | "tuple_pattern")
+        && tree.children(up).count() == 2
+        && tree.children(up).next() == Some(*target);
+    let around = if is_pair { tree.parent(up) } else { up };
     if !matches!(tree.kind(around), "for_statement" | "for_in_clause") {
         return None;
     }
-    let mut from = bare(program, here(tree.child(around, "right")?));
-    if let Value::Code(code) = program.value(from) {
-        from = code;
-    }
-    if !matches!(program.kind(from), "list" | "tuple" | "set") {
-        return None;
-    }
-    let all = program.tree(from.file)?.children(from.node);
-    let texts: Option<Vec<String>> = all.map(|node| program.text(At { node, ..from })).collect();
-    texts.filter(|texts| !texts.is_empty())
+    let over = bare(program, here(tree.child(around, "right")?));
+    let found = match is_pair {
+        true => names_of_items(program, over),
+        false => names(program, over),
+    };
+    found.filter(|names| !names.is_empty())
 }
 
 /// How much the code at `at` needs the field `key` it reads there. `None` when it writes it.

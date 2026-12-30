@@ -10,6 +10,7 @@ use super::fits::Fits;
 use super::flow::Flow;
 use super::insists::insists_on_key;
 use super::keys::{named_elsewhere, of_a_loop, Named};
+use super::listed::listed;
 use super::missing::{instead_of, leaves};
 use super::needs::need;
 use super::objects::{constant, members, object};
@@ -427,6 +428,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let Some(role) = self.flow.roles.of(at) else {
             return;
         };
+        if matches!(role, Role::Args(_)) || role.is_sifted() {
+            for key in listed(program, at).into_iter().flatten() {
+                read(&key, Need::Copes, at);
+            }
+        }
         match role {
             Role::Field(key, by) => {
                 let by = match by {

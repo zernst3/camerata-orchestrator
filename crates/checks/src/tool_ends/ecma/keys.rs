@@ -1,6 +1,7 @@
 //! Fields that are read by a name which stands elsewhere: `args[key]` in a function that is called
 //! with the name, in a loop over some names, or with a constant for the name.
 
+use super::listed::{names, names_of_entries};
 use super::needs::need;
 use super::objects::constant;
 use super::roles::{Role, Roles};
@@ -144,10 +145,14 @@ pub(super) fn of_a_loop(program: &Program<'_>, module: &Module<'_>, at: At) -> O
         around = up;
     }
     let is_of = tree.child(around, "operator").map(|o| tree.text(o)) == Some("of");
-    texts(
-        program,
-        here(tree.child(around, "right").filter(|_| is_of)?),
-    )
+    let over = here(tree.child(around, "right").filter(|_| is_of)?);
+    let is_pair = tree
+        .child(around, "left")
+        .is_some_and(|left| tree.is(left, "array_pattern"));
+    match is_pair {
+        true => names_of_entries(program, over),
+        false => names(program, over),
+    }
 }
 
 /// How much the value at `at` is needed, there or under the name it gets.
@@ -182,8 +187,14 @@ fn need_under_a_name(program: &Program<'_>, at: At, key: &str) -> Option<Need> {
 }
 
 fn is_loop_of(module: &Module<'_>, each: NodeId, name: &str) -> bool {
-    let left = module.tree.child(each, "left");
-    left.is_some_and(|left| module.tree.text(left) == name)
+    let tree = &module.tree;
+    let left = tree.child(each, "left");
+    // The first one of `[key, column]`.
+    let left = left.and_then(|left| match tree.is(left, "array_pattern") {
+        true => tree.children(left).next(),
+        false => Some(left),
+    });
+    left.is_some_and(|left| tree.text(left) == name)
 }
 
 /// The names in `["page", "size"].forEach((key) => ..)`.
@@ -206,26 +217,11 @@ fn of_a_callback(
     let list = tree
         .child(callee, "object")
         .filter(|_| goes_through.contains(&method))?;
-    texts(
+    names(
         program,
         At {
             node: list,
             ..function
         },
     )
-}
-
-/// Every text of a list that is written out.
-fn texts(program: &Program<'_>, list: At) -> Option<Vec<String>> {
-    let Value::Code(list) = program.value(list) else {
-        return None;
-    };
-    let tree = &program.module(list.file)?.tree;
-    if !tree.is(list.node, "array") {
-        return None;
-    }
-    let items = tree.children(list.node);
-    items
-        .map(|node| constant(program, At { node, ..list }))
-        .collect()
 }

@@ -15,6 +15,7 @@ use std::rc::Rc;
 use super::dispatch::called;
 use super::flow::{is_inline, Flow};
 use super::keys::named_elsewhere;
+use super::listed::listed;
 use super::mended::asks_for_none;
 use super::objects::{constant, members, says_nothing};
 use super::roles::{copies, Role, Roles};
@@ -242,6 +243,9 @@ impl<'s> Uses<'_, '_, '_, 's> {
     fn fate(&self, module: &Module<'s>, at: At, what: What, held: bool, left: usize) -> Fate {
         let tree = &module.tree;
         let here = |node| At { node, ..at };
+        if what == What::Whole && !held && listed(self.program(), at).is_some() {
+            return Understood;
+        }
         let (mut node, mut what, mut held) = (at.node, what, held);
         for left in (0..left).rev() {
             let up = tree.parent(node);

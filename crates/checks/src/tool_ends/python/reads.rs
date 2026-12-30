@@ -13,6 +13,7 @@ use super::answers::answers_all;
 use super::fits::Fits;
 use super::flow::Flow;
 use super::insists::insists_on_key;
+use super::listed::listed;
 use super::makers::filled_by_the_model;
 use super::missing::{instead_of, leaves};
 use super::needs::{asked_for, named_by_callers, need, MAX_NAMES};
@@ -532,6 +533,11 @@ impl<'s> Runner<'_, '_, '_, 's> {
         let Some(role) = self.flow.roles.of(at) else {
             return;
         };
+        if role.is_whole() && !role.is_a_call() {
+            for key in listed(program, at).into_iter().flatten() {
+                found.read(&key, Need::Copes, program.place(at), is_for_it);
+            }
+        }
         match role {
             // `args.pop("note", None)` by itself takes it out and reads nothing.
             Role::Field(..) if is_taken_out(program, at) => {}
