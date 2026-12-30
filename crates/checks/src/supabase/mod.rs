@@ -84,6 +84,8 @@ mod read_in_full_tests;
 #[cfg(test)]
 mod rls_loop_tests;
 #[cfg(test)]
+mod rls_replay_tests;
+#[cfg(test)]
 mod rls_text_tests;
 #[cfg(test)]
 mod search_path_text_tests;

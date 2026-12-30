@@ -148,6 +148,32 @@ fn a_right_is_gone_once_it_is_taken_and_back_once_it_is_given() {
     );
 }
 
+/// A block does what the same statements do beside it, when it surely runs them.
+#[test]
+fn a_block_gives_and_takes_as_plain_statements_do() {
+    let block = |body: &str| format!("{{t}} do $$ begin {body} end $$;");
+    let closed = |body: &str| format!("{{t}} {CLOSED} do $$ begin {body} end $$;");
+    let on_a_condition = format!("if current_user = 'ci' then {CLOSED} end if;");
+    all(
+        notes,
+        &[
+            (&block(CLOSED), "closed"),
+            (&block(&on_a_condition), "open"),
+            (
+                &block("raise notice 'revoke all on public.notes from anon, authenticated';"),
+                "open",
+            ),
+            (
+                &closed("grant select on public.notes to anon;"),
+                "read only",
+            ),
+            (&closed("grant all on public.notes to anon;"), "open"),
+            (&format!("{{t}} begin; {CLOSED} commit;"), "closed"),
+            (&format!("{{t}} begin; {CLOSED} rollback;"), "open"),
+        ],
+    );
+}
+
 #[test]
 fn a_table_starts_with_the_rights_that_the_defaults_give() {
     const FROM: &str = "from anon, authenticated; {t}";
