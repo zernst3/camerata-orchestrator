@@ -6,7 +6,7 @@ use super::form::{App, Does, Ending, Ends, Open, Route, Rule, Target, Why};
 use super::{frameworks, in_front, next_settings, pages, unread_servers};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::pattern::Pattern;
-use crate::client_server::server::{Framework, OpenReason, Service};
+use crate::client_server::server::{Destination, Framework, OpenReason, Service};
 use crate::client_server::server_routes;
 
 /// The apps in the folders that `ends` calls.
@@ -120,6 +120,10 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
                 does: settings
                     .as_ref()
                     .map_or(Does::NotShown, |s| s.does(&rule.place)),
+                way: match &rule.destination {
+                    Destination::Inside(to) => super::sent_on::way(Some(&rule.source), Some(to)),
+                    _ => None,
+                },
                 place: rule.place.clone(),
             }
         })

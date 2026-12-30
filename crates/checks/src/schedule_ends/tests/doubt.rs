@@ -73,7 +73,7 @@ fn a_part_that_is_not_read_hides_a_missing_route() {
 
 #[test]
 fn a_rewrite_may_answer_a_missing_address() {
-    let config = "export default { async rewrites() { return [{ source: '/api/cron/:job', destination: '/api/jobs/:job' }]; } };";
+    let config = "export default { async rewrites() { return [{ source: '/api/cron/:job', destination: 'https://jobs.example/:job' }]; } };";
     let why = "a rule may send the address somewhere else";
     assert_eq!(
         next("/api/cron/carts", &[OTHER, ("next.config.mjs", config)]),

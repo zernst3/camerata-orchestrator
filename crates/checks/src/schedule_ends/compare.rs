@@ -386,8 +386,24 @@ fn rules(app: &App, segments: &[String]) -> Taken {
         return Taken::MaybeRedirected(rule.place.clone());
     }
     all()
-        .next()
+        .find(|rule| !leads_nowhere(app, rule, segments))
         .map_or(Taken::No, |rule| Taken::HandedOn(rule.place.clone()))
+}
+
+/// Whether the rule sends the address to one that the app surely has no answer for.
+fn leads_nowhere(app: &App, rule: &Rule, segments: &[String]) -> bool {
+    let way = rule.way.as_ref().filter(|_| app.prefix == BasePath::None);
+    let Some(target) = way.and_then(|(from, to)| super::sent_on::target(from, to, segments)) else {
+        return false;
+    };
+    // `/index.html` may be a file, and `/` a page.
+    let is_file = target.last().is_none_or(|last| last.contains('.'));
+    let is_known = |r: &Route| fits(app, r, &target);
+    // Another rule may send it on from there.
+    let is_other = |r: &&Rule| r.place != rule.place || r.way != rule.way;
+    let mut others = app.rules.iter().filter(is_other);
+    let goes_on = others.any(|r| takes(&r.from, &target, true));
+    !is_file && !goes_on && !app.routes.iter().any(is_known) && open(app, &target).is_none()
 }
 
 /// The part of the app that may answer the address without a route saying so.

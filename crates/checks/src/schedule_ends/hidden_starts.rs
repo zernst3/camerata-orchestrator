@@ -70,11 +70,23 @@ fn list(program: &Program<'_>, at: At, does: Does, out: &mut Vec<Rule>, left: us
                     "string" => source_pattern(text.trim_matches(['"', '\''])).0,
                     kind => hidden(kind, text)?,
                 };
+                let plain = |at: At| {
+                    let is_plain = program.kind(at) == "string";
+                    is_plain.then(|| program.text(at).trim_matches(['"', '\'']))
+                };
+                let destination = match slot(program, entry, "destination") {
+                    Slot::Code(at) => match program.value(at) {
+                        Value::Code(at) => plain(at),
+                        _ => None,
+                    },
+                    _ => None,
+                };
                 out.push(Rule {
                     from,
                     exact: false,
                     conditional: true,
                     does,
+                    way: super::sent_on::way(plain(source), destination),
                     place: Place::of(program, entry),
                 });
             }

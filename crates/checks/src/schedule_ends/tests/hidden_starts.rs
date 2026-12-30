@@ -1,4 +1,4 @@
-//! A rule whose address begins with a setting, beside a schedule.
+//! A rule whose address begins with a setting, and one whose target is shown, beside a schedule.
 
 use super::{next, GET};
 
@@ -49,7 +49,7 @@ fn a_rule_that_may_take_the_address_still_does() {
 fn a_plain_rule_behind_a_hidden_one_is_kept() {
     let config = |plain: &str| {
         format!(
-            "const base = process.env.BASE_PATH ?? '';\nexport default {{\n  async rewrites() {{\n    return [\n      {{ source: `${{base}}/ingest/:path*`, destination: 'https://e.example/:path*' }},\n      {{ source: '{plain}', destination: '/new/:id' }},\n    ];\n  }},\n}};\n"
+            "const base = process.env.BASE_PATH ?? '';\nexport default {{\n  async rewrites() {{\n    return [\n      {{ source: `${{base}}/ingest/:path*`, destination: 'https://e.example/:path*' }},\n      {{ source: '{plain}', destination: 'https://jobs.example/:id' }},\n    ];\n  }},\n}};\n"
         )
     };
     let of = |plain| {
@@ -60,4 +60,76 @@ fn a_plain_rule_behind_a_hidden_one_is_kept() {
     };
     assert_eq!(of("/api/cron/:id"), OPEN);
     assert!(of("/old/:id")[0].starts_with("no route"));
+}
+
+/// What is said of the schedule beside a rule from `source` to `target`: in the settings of Next.js,
+/// and in the file of the host.
+fn sent(source: &str, target: &str, more: &[(&str, &str)]) -> [Vec<String>; 2] {
+    let config = format!("export default {{\n  async rewrites() {{\n    return [{{ source: '{source}', destination: '{target}' }}];\n  }},\n}};\n");
+    let mut files = vec![OTHER, ("next.config.mjs", config.as_str())];
+    files.extend(more);
+    let in_settings = next("/api/cron/carts", &files);
+    let host = format!("{{ \"rewrites\": [{{ \"source\": \"{source}\", \"destination\": \"{target}\" }}],\n\"crons\": [{{ \"path\": \"/api/cron/carts\", \"schedule\": \"0 3 * * *\" }}] }}");
+    let mut files = vec![super::NEXT, ("vercel.json", host.as_str()), OTHER];
+    files.extend(more);
+    [in_settings, super::lines(&super::compared(&files))]
+}
+
+#[test]
+fn a_rule_that_sends_the_address_where_nothing_is() {
+    for (source, target) in [
+        ("/api/cron/:job", "/api/jobs/:job"),
+        ("/api/cron/:job", "/api/jobs/all"),
+        ("/api/:path*", "/api/v1/:path*"),
+        ("/api/cron/carts", "/api/cron/cart"),
+    ] {
+        for said in sent(source, target, &[]) {
+            assert!(
+                said[0].starts_with("no route"),
+                "{source} {target}: {said:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rule_that_sends_the_address_to_a_route() {
+    let there = ("app/api/jobs/[job]/route.ts", GET);
+    for (source, target) in [
+        ("/api/cron/:job", "/api/jobs/:job"),
+        ("/api/cron/carts", "/api/jobs/all"),
+    ] {
+        for said in sent(source, target, &[there]) {
+            assert!(
+                !said.iter().any(|l| l.starts_with("no route")),
+                "{source} {target}: {said:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rule_whose_target_is_not_known_holds_the_pair() {
+    let server = (
+        "api/index.py",
+        "from http.server import BaseHTTPRequestHandler",
+    );
+    let all = ("app/api/jobs/[...rest]/route.ts", GET);
+    for (source, target, more) in [
+        ("/api/cron/:job", "https://e.example/:job", vec![]),
+        ("/(.*)", "/index.html", vec![]),
+        ("/api/cron/:job", "/", vec![]),
+        ("/api/cron/:job", "/api/index", vec![server]),
+        ("/api/cron/:job", "/api/jobs/:job", vec![all]),
+        ("/api/cron/:job", "/api/jobs/:other", vec![]),
+        ("/api/cron/:job(\\\\w+)", "/api/jobs/:job", vec![]),
+    ] {
+        for said in sent(source, target, &more) {
+            assert!(!said.is_empty(), "{source} {target}");
+            assert!(
+                said[0].starts_with("not compared"),
+                "{source} {target}: {said:#?}"
+            );
+        }
+    }
 }

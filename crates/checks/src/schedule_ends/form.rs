@@ -107,6 +107,8 @@ pub struct Rule {
     /// It holds for some requests only.
     pub conditional: bool,
     pub does: Does,
+    /// Where it sends an address, as `source` and `destination` say it, when that is in the app.
+    pub way: Option<(String, String)>,
     pub place: Place,
 }
 

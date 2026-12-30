@@ -110,6 +110,10 @@ fn settings(path: &str, text: &str, ends: &mut Ends) {
                     exact,
                     conditional: rule.get("has").is_some() || rule.get("missing").is_some(),
                     does,
+                    way: super::sent_on::way(
+                        source,
+                        rule.get("destination").and_then(Value::as_str),
+                    ),
                     place,
                 },
             ));
@@ -147,6 +151,7 @@ fn anything(does: Does, place: Place) -> Rule {
         exact: false,
         conditional: false,
         does,
+        way: None,
         place,
     }
 }
