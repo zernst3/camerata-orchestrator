@@ -114,3 +114,41 @@ fn in_each(program: &Program<'_>, at: At, key: &str) -> Option<Vec<At>> {
     }
     (!found.is_empty()).then_some(found)
 }
+
+/// What a call copies the names of: `structuredClone(row)`, `Object.assign({}, row, more)`,
+/// `Object.fromEntries(Object.entries(row).filter(...))`.
+pub(super) fn copied(program: &Program<'_>, call: At) -> Option<Vec<At>> {
+    let module = program.module(call.file)?;
+    let tree = &module.tree;
+    let here = |node| At { node, ..call };
+    let arguments = module.arguments(call.node);
+    match tree.text(tree.child(call.node, "function")?) {
+        "structuredClone" => Some(vec![here(*arguments.first()?)]),
+        "Object.assign" => Some(arguments.into_iter().map(here).collect()),
+        "Object.fromEntries" => {
+            let mut at = module.bare(*arguments.first()?);
+            loop {
+                let function = tree.child(at, "function")?;
+                if tree.text(function) == "Object.entries" {
+                    return Some(vec![here(*module.arguments(at).first()?)]);
+                }
+                let method = tree.text(tree.child(function, "property")?);
+                let keeps = match method {
+                    "filter" => true,
+                    // `.map(([key, value]) => [key, value ?? null])`
+                    "map" => {
+                        let each = tree.text(*module.arguments(at).first()?);
+                        let key = each.strip_prefix("([").and_then(|e| e.split(',').next());
+                        key.is_some_and(|key| each.contains(&format!("=> [{key},")))
+                    }
+                    _ => false,
+                };
+                if !keeps {
+                    return None;
+                }
+                at = module.bare(tree.child(function, "object")?);
+            }
+        }
+        _ => None,
+    }
+}

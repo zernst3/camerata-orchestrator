@@ -8,6 +8,7 @@ mod contexts;
 mod made_rows;
 mod many_ways;
 mod other_files;
+mod schemas;
 mod through_helpers;
 mod workspaces;
 

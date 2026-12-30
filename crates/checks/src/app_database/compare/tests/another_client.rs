@@ -14,6 +14,7 @@ impl Reader for Lines {
                 found.queries.push(Query {
                     sql: None,
                     conflict: Vec::new(),
+                    sometimes: Vec::new(),
                     database: None,
                     place: Place {
                         path: path.clone(),

@@ -115,6 +115,7 @@ pub(super) struct Reading {
     table: Asked,
     writes: BTreeSet<String>,
     writes_more: bool,
+    sometimes: BTreeSet<String>,
     adds_rows: bool,
     may_hold_more: bool,
     /// The columns of each `onConflict`.
@@ -149,6 +150,15 @@ impl Reading {
     pub(super) fn write(&mut self, names: impl IntoIterator<Item = String>, all: bool) {
         self.writes.extend(names);
         self.writes_more |= !all;
+    }
+
+    /// Names that only some forms of the row have.
+    pub(super) fn sometimes(&mut self, names: impl IntoIterator<Item = String>) {
+        self.sometimes.extend(names);
+    }
+
+    pub(super) fn only_sometimes(&self) -> Vec<String> {
+        self.sometimes.iter().cloned().collect()
     }
 
     /// The names written are the ones of new rows.

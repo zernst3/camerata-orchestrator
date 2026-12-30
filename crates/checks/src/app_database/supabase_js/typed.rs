@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use super::clients::Clients;
+use super::schema;
 use crate::client_server::syntax::module::{Binding, Origin, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Value};
@@ -20,12 +21,39 @@ const MAX_STEPS: usize = 12;
 pub(super) struct Typed {
     /// The names that the app writes down itself.
     pub(super) names: BTreeSet<String>,
+    /// The ones of these that only some of its forms have: `{ id } | { note }`.
+    pub(super) sometimes: BTreeSet<String>,
     /// The tables and functions whose types from the live database it takes.
     pub(super) of: BTreeSet<String>,
 }
 
 impl Typed {
-    fn with(mut self, other: Typed) -> Self {
+    pub(super) fn of_app(names: BTreeSet<String>) -> Self {
+        Typed {
+            names,
+            ..Typed::default()
+        }
+    }
+
+    /// One of several forms.
+    pub(super) fn or(mut self, other: Typed) -> Self {
+        let both = |name: &&String| self.always(name) && other.always(name);
+        let always: BTreeSet<String> = self.names.iter().filter(both).cloned().collect();
+        self.names.extend(other.names);
+        self.of.extend(other.of);
+        self.sometimes = self.names.difference(&always).cloned().collect();
+        self
+    }
+
+    /// Whether every form has the name.
+    fn always(&self, name: &str) -> bool {
+        self.names.contains(name) && !self.sometimes.contains(name)
+    }
+
+    pub(super) fn with(mut self, other: Typed) -> Self {
+        let unsure = |name: &&String| !self.always(name) && !other.always(name);
+        let all = self.sometimes.union(&other.sometimes);
+        self.sometimes = all.filter(unsure).cloned().collect();
         self.names.extend(other.names);
         self.of.extend(other.of);
         self
@@ -73,8 +101,15 @@ pub(super) fn of_value(program: &Clients<'_, '_>, at: At) -> Option<Typed> {
 }
 
 fn of_param(program: &Clients<'_, '_>, file: FileId, param: &Param<'_>) -> Option<Typed> {
-    let (at, given) = type_of_param(program, file, param)?;
+    let Some((at, given)) = type_of_param(program, file, param) else {
+        return schema::of_param(program, file, param);
+    };
     read(program, at, &given, MAX_STEPS)
+}
+
+/// What the type at `at` says.
+pub(super) fn of_type(program: &Clients<'_, '_>, at: At) -> Option<Typed> {
+    read(program, at, &Vec::new(), MAX_STEPS)
 }
 
 fn type_of_param<'s>(
@@ -180,7 +215,7 @@ fn read<'s>(program: &Clients<'_, 's>, at: At, given: &Given<'s>, left: usize) -
             let is_row = |n: &NodeId| !matches!(tree.text(*n), "null" | "undefined");
             let sides: Option<Vec<Typed>> =
                 tree.children(at.node).filter(is_row).map(go_on).collect();
-            Some(sides?.into_iter().fold(Typed::default(), Typed::with))
+            sides?.into_iter().reduce(Typed::or)
         }
         "lookup_type" => live(program, at, given),
         "type_identifier" | "generic_type" => named(program, at, given, left),
@@ -209,8 +244,7 @@ fn own_names(program: &Clients<'_, '_>, at: At) -> Option<Typed> {
         }
         names.insert(plain_key(tree.text(name)).to_string());
     }
-    let of = BTreeSet::new();
-    Some(Typed { names, of })
+    Some(Typed::of_app(names))
 }
 
 /// What the types of the language do that take a row and keep its names.
@@ -229,8 +263,18 @@ fn named<'s>(program: &Clients<'_, 's>, at: At, given: &Given<'s>, left: usize) 
         file: at.file,
         node,
     };
-    let name = name_of(program, at)?;
     let arguments = arguments(program, at);
+    // `z.infer<typeof Order>`
+    let written = tree.child(at.node, "name");
+    let written = written.filter(|n| tree.is(*n, "nested_type_identifier"));
+    if let Some(name) = written.and_then(|w| tree.text(w).rsplit('.').next()) {
+        let query = arguments.first().filter(|a| tree.is(**a, "type_query"));
+        let schema = tree.children(*query?).next()?;
+        let is_schema = schema::TYPES.contains(&name);
+        let names = is_schema.then(|| schema::names(program, here(schema), left))?;
+        return names;
+    }
+    let name = name_of(program, at)?;
     if let Some((_, given)) = given.iter().find(|(n, _)| *n == name) {
         return read(program, *given, &Vec::new(), left);
     }

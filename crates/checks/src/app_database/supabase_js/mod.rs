@@ -19,7 +19,9 @@ mod origin;
 mod other_places;
 mod prepared;
 mod query;
+mod rest;
 mod rows;
+mod schema;
 mod select;
 mod typed;
 
@@ -273,6 +275,7 @@ impl<'s> Asking<'_, 's> {
             found.queries.push(Query {
                 sql: None,
                 conflict: Vec::new(),
+                sometimes: Vec::new(),
                 database: None,
                 place,
                 does: chain.does(method),
@@ -305,6 +308,7 @@ impl<'s> Asking<'_, 's> {
             found.queries.push(Query {
                 sql: None,
                 conflict: read.conflict,
+                sometimes: read.sometimes,
                 database: database.clone(),
                 place: place.clone(),
                 does: chain.does(method),
@@ -455,6 +459,7 @@ impl<'s> Asking<'_, 's> {
         let adds_rows = reading.makes_rows();
         let rows_may_hold_more = reading.holds_more();
         let conflict = reading.conflict_columns();
+        let sometimes = reading.only_sometimes();
         let (reads, writes, related) = reading.into_parts();
         Read {
             asks: Asks::Table {
@@ -467,6 +472,7 @@ impl<'s> Asking<'_, 's> {
             },
             all_columns,
             conflict,
+            sometimes,
             open: (is_mixed || (varies && !is_one)).then_some(reasons::MIXED),
         }
     }
@@ -499,6 +505,8 @@ impl<'s> Asking<'_, 's> {
                 // `const rows = []`, filled in a way that was not seen: no row has no name at all.
                 let is_empty = row.names.is_empty() && row.of.is_empty();
                 let all = row.all && !is_empty && row.of.iter().all(is_checked);
+                let sometimes = row.sometimes.intersection(&row.names).cloned();
+                reading.sometimes(sometimes);
                 reading.write(row.names, all);
                 if link.method != "update" && row.of.is_empty() {
                     reading.adds_rows();
@@ -607,6 +615,7 @@ impl<'s> Asking<'_, 's> {
             },
             all_columns: false,
             conflict: Vec::new(),
+            sometimes: Vec::new(),
             open,
         }
     }
@@ -618,6 +627,7 @@ struct Read {
     all_columns: bool,
     /// The columns of `onConflict`.
     conflict: Vec<String>,
+    sometimes: Vec<String>,
     /// Why more names may be asked for.
     open: Option<&'static str>,
 }

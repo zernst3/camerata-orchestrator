@@ -175,3 +175,22 @@ fn a_column_that_the_callers_or_the_type_name() {
         );
     }
 }
+
+#[test]
+fn a_name_of_one_form_of_a_row_is_no_certain_fault() {
+    let both =
+        "const save = (row: { id: string; created_by: string } | { id: string; note: string }) =>
+        supabase.from('projects').update(row).eq('id', row.id);";
+    let found = asked(both);
+    assert_eq!(differences(&found), Vec::<String>::new());
+    let open: Vec<&str> = found
+        .not_compared
+        .iter()
+        .map(|n| n.reason.as_str())
+        .collect();
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0].contains("only some forms of the row"), "{open:?}");
+    // Every form has it, so the row that goes there has it too.
+    let every = both.replace("note: string", "created_by: string");
+    assert_eq!(asked(&every).differences.len(), 1);
+}

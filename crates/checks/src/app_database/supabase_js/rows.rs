@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 
 use super::clients::Clients;
 use super::made;
-use super::typed;
+use super::rest;
+use super::schema;
+use super::typed::{self, Typed};
 use crate::client_server::limits::MAX_USES;
 use crate::client_server::syntax::module::{Binding, Module};
 use crate::client_server::syntax::tree::NodeId;
@@ -15,6 +17,8 @@ use crate::client_server::syntax::{plain_key, At, Program, Value};
 #[derive(Debug, Default)]
 pub(super) struct Names {
     pub(super) names: BTreeSet<String>,
+    /// The ones of these that only some forms of the row have.
+    pub(super) sometimes: BTreeSet<String>,
     /// Whether these are all.
     pub(super) all: bool,
     /// Whether a condition decides which of them are there.
@@ -23,6 +27,12 @@ pub(super) struct Names {
     pub(super) by_type: bool,
     /// The tables and functions whose types from the live database a part of it has.
     pub(super) of: BTreeSet<String>,
+    /// The functions of the app that made a part of it, each with its call.
+    made_by: Vec<(At, At)>,
+    /// How many functions with several rows stand around it.
+    deep: usize,
+    /// How often its type may still be read.
+    types: usize,
 }
 
 /// How often the value behind a name is read before its type.
@@ -31,75 +41,124 @@ const MAX_DEEP: usize = 4;
 /// The names of the row or the rows at `at`. `is_own`: whether a type there belongs to this query
 /// alone, and not to a helper that writes to more than one table.
 pub(super) fn names(program: &Clients<'_, '_>, at: At, is_own: bool) -> Names {
-    names_in(program, at, if is_own { MAX_DEEP } else { 0 })
-}
-
-fn names_in(program: &Clients<'_, '_>, at: At, deep: usize) -> Names {
     let mut found = Names {
         all: true,
+        types: if is_own { MAX_DEEP } else { 0 },
         ..Names::default()
     };
-    let mut open = vec![at];
-    let mut steps = MAX_USES;
-    while let Some(at) = open.pop() {
-        let Some(left) = steps.checked_sub(1) else {
-            found.all = false;
-            break;
-        };
-        steps = left;
-        // What the value shows is exact, and its type is what is left when it shows too little.
-        let typed = match deep.checked_sub(1) {
-            Some(deep) => match typed::of_value(program, at) {
-                Some(typed) => {
-                    let by_value = names_behind(program, at, deep);
-                    if by_value.all {
-                        found.take(by_value);
-                    } else {
-                        found.names.extend(by_value.names);
-                        found.names.extend(typed.names);
-                        found.of.extend(typed.of);
-                        found.by_type = true;
-                    }
-                    true
-                }
-                None => false,
-            },
-            None => false,
-        };
-        if !typed {
-            found.all &= read(program, at, &mut found, &mut open).is_some();
-        }
-    }
-    found
-}
-
-/// The names of the value at `at` alone, without its type.
-fn names_behind(program: &Clients<'_, '_>, at: At, deep: usize) -> Names {
-    let mut found = Names {
-        all: true,
-        ..Names::default()
-    };
-    let mut open = Vec::new();
-    found.all = read(program, at, &mut found, &mut open).is_some();
-    for one in open {
-        found.take(names_in(program, one, deep));
-    }
+    found.follow(program, vec![at]);
     found
 }
 
 impl Names {
+    /// Nothing yet, for a part of this row.
+    fn part(&self) -> Names {
+        Names {
+            all: true,
+            made_by: self.made_by.clone(),
+            deep: self.deep,
+            types: self.types,
+            ..Names::default()
+        }
+    }
+
+    /// The names of the value at `at` alone, without its type.
+    fn behind(&self, program: &Clients<'_, '_>, at: At) -> Names {
+        let mut found = self.part();
+        found.types -= 1;
+        let mut open = Vec::new();
+        found.all = read(program, at, &mut found, &mut open).is_some();
+        for one in open {
+            let mut inside = found.part();
+            inside.follow(program, vec![one]);
+            found.take(inside);
+        }
+        found
+    }
+
+    fn follow(&mut self, program: &Clients<'_, '_>, mut open: Vec<At>) {
+        let mut steps = MAX_USES;
+        while let Some(at) = open.pop() {
+            let Some(left) = steps.checked_sub(1) else {
+                self.all = false;
+                break;
+            };
+            steps = left;
+            // What the value shows is exact, and its type is what is left when it shows too little.
+            let can_read = self.types > 0;
+            let typed = can_read.then(|| typed::of_value(program, at)).flatten();
+            let Some(typed) = typed else {
+                self.all &= read(program, at, self, &mut open).is_some();
+                continue;
+            };
+            let by_value = self.behind(program, at);
+            if by_value.all {
+                self.take(by_value);
+            } else {
+                self.add(by_value.shown());
+                self.add(typed);
+                self.by_type = true;
+            }
+        }
+    }
+
+    /// One of the rows that a function may give.
+    fn or(mut self, other: Names) -> Names {
+        let names = self.shown().or(other.shown());
+        self.take(other);
+        self.sometimes = names.sometimes;
+        self
+    }
+
+    fn shown(&self) -> Typed {
+        Typed {
+            names: self.names.clone(),
+            sometimes: self.sometimes.clone(),
+            ..Typed::default()
+        }
+    }
+
+    fn add(&mut self, names: Typed) {
+        let names = self.shown().with(names);
+        (self.names, self.sometimes) = (names.names, names.sometimes);
+        self.of.extend(names.of);
+    }
+
+    /// The rows that a function gives in different places: one of them, with the names of it alone.
+    fn one_of(&mut self, program: &Clients<'_, '_>, rows: Vec<At>, open: &mut Vec<At>) {
+        if rows.len() < 2 {
+            return open.extend(rows);
+        }
+        self.varies = true;
+        self.deep += 1;
+        if self.deep > MAX_DEEP {
+            self.all = false;
+            return;
+        }
+        let each = rows.into_iter().map(|row| {
+            let mut found = self.part();
+            found.follow(program, vec![row]);
+            found
+        });
+        if let Some(one) = each.reduce(Names::or) {
+            self.take(one);
+        }
+        self.deep -= 1;
+    }
+
     fn take(&mut self, other: Names) {
-        self.names.extend(other.names);
+        self.add(other.shown());
         self.of.extend(other.of);
         self.all &= other.all;
         self.varies |= other.varies;
         self.by_type |= other.by_type;
+        self.made_by.extend(other.made_by);
     }
 }
 
 /// Read what stands at `at`: the names go into `found`, and what is behind it into `open`. `None`
 /// when some names are not shown.
-fn read(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) -> Option<()> {
+fn read(program: &Clients<'_, '_>, at: At, found: &mut Names, open: &mut Vec<At>) -> Option<()> {
     let module = program.module(at.file)?;
     let tree = &module.tree;
     let node = module.bare(at.node);
@@ -143,25 +202,73 @@ fn read(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) ->
             Some(())
         }
         "call_expression" => {
+            if let Some(names) = schema::checked(program, here(node)) {
+                found.add(names);
+                return Some(());
+            }
+            if let Some(copied) = made::copied(program, here(node)) {
+                found.varies = true;
+                open.extend(copied);
+                return Some(());
+            }
+            if let Some(function) = program.callee(here(node)) {
+                found.made_by.push((function, here(node)));
+            }
             let made = made::by_call(program, here(node))?;
-            found.varies |= made.len() > 1;
-            open.extend(made);
+            found.one_of(program, made, open);
             Some(())
         }
         // `result.row`, of a function that gives `{ row }` or `{ error }`
-        "member_expression" => match made::field(program, here(node)) {
-            Some(made) => {
-                found.varies |= made.len() > 1;
-                open.extend(made);
-                Some(())
+        "member_expression" => {
+            if let Some(names) = schema::checked(program, here(node)) {
+                found.add(names);
+                return Some(());
             }
-            None => behind(program, here(node), open),
-        },
+            match made::field(program, here(node)) {
+                Some(made) => {
+                    found.one_of(program, made, open);
+                    Some(())
+                }
+                None => behind(program, here(node), found, open),
+            }
+        }
         "identifier" | "shorthand_property_identifier" => {
             let (added, rows) = added_later(module, node)?;
             open.extend(rows.into_iter().map(here));
             found.varies |= !added.is_empty();
             found.names.extend(added);
+            if let Some((from, taken)) = rest::of(program, here(node)) {
+                let left = match from {
+                    rest::From::Value(value) => {
+                        let mut whole = found.part();
+                        whole.types = whole.types.saturating_sub(1);
+                        whole.follow(program, vec![value]);
+                        whole
+                    }
+                    rest::From::Type(typed) => {
+                        let typed = typed::of_type(program, typed)?;
+                        Names {
+                            all: true,
+                            by_type: true,
+                            names: typed.names,
+                            sometimes: typed.sometimes,
+                            of: typed.of,
+                            ..Names::default()
+                        }
+                    }
+                };
+                // A type of the live database has the names that were taken out too.
+                let shows_all = left.all && left.of.is_empty();
+                let mut left = left;
+                left.names.retain(|name| !taken.contains(name));
+                left.of.clear();
+                found.take(left);
+                return shows_all.then_some(());
+            }
+            if let Some(names) = schema::checked(program, here(node)) {
+                found.add(names);
+                return Some(());
+            }
             // `{ rows }` with `const rows = [...]`
             if tree.is(node, "shorthand_property_identifier") {
                 if let Some(Binding::Value(value)) = module.binding(tree.text(node), node) {
@@ -172,22 +279,34 @@ fn read(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) ->
             // Before its value: that one says nothing of what a list got later.
             match made::taken_out(program, here(node)) {
                 Some(made) => {
-                    found.varies |= made.len() > 1;
-                    open.extend(made);
+                    found.one_of(program, made, open);
                     Some(())
                 }
-                None => behind(program, here(node), open),
+                None => behind(program, here(node), found, open),
             }
         }
-        _ => behind(program, here(node), open),
+        _ => behind(program, here(node), found, open),
     }
 }
 
-fn behind(program: &Program<'_>, at: At, open: &mut Vec<At>) -> Option<()> {
+fn behind(program: &Program<'_>, at: At, found: &mut Names, open: &mut Vec<At>) -> Option<()> {
     match program.value(at) {
         Value::Code(value) if value != at => {
             open.push(value);
             Some(())
+        }
+        // `toRow(body)` with `const toRow = (row) => ({ ...row, at })`: what the call gives it.
+        Value::Param(file, param) if param.path.is_empty() => {
+            let is_its = |made: &At| made.file == file && made.node == param.function;
+            let calls = found.made_by.iter().filter(|(made, _)| is_its(made));
+            let mut given = Vec::new();
+            for (_, call) in calls {
+                let module = program.module(call.file)?;
+                let node = *module.arguments(call.node).get(param.index)?;
+                given.push(At { node, ..*call });
+            }
+            open.extend(&given);
+            (!given.is_empty()).then_some(())
         }
         _ => None,
     }
@@ -258,6 +377,16 @@ fn added_later(module: &Module<'_>, name: NodeId) -> Option<(Vec<String>, Vec<No
                 let call = tree.parent(parent);
                 let function = tree.child(call, "function")?;
                 let method = tree.child(function, "property").map(|p| tree.text(p));
+                let only_reads = [
+                    "Object.keys",
+                    "Object.entries",
+                    "Object.values",
+                    "JSON.stringify",
+                ];
+                let written = tree.text(function);
+                if only_reads.contains(&written) || written.starts_with("console.") {
+                    continue;
+                }
                 let is_query = matches!(
                     method,
                     Some("insert" | "update" | "upsert" | "match" | "rpc")
@@ -266,9 +395,61 @@ fn added_later(module: &Module<'_>, name: NodeId) -> Option<(Vec<String>, Vec<No
                     return None;
                 }
             }
+            // `row[key]` is only read, and `row[key] = null` changes a name that it has.
+            "subscript_expression"
+                if tree.field(one) == "object" && keeps_its_names(module, parent, one) => {}
             "subscript_expression" | "augmented_assignment_expression" => return None,
             _ => {}
         }
     }
     all.then_some((names, rows))
+}
+
+/// Whether `row[key]` gives the row no name that it does not have: it is read, or the key is one of
+/// its own, `Object.keys(row).forEach((key) => { row[key] = null; })`.
+fn keeps_its_names(module: &Module<'_>, place: NodeId, row: NodeId) -> bool {
+    let tree = &module.tree;
+    let around = tree.parent(place);
+    let is_written = match tree.kind(around) {
+        "assignment_expression" => tree.field(place) == "left",
+        "augmented_assignment_expression" | "update_expression" | "unary_expression" => true,
+        _ => false,
+    };
+    if !is_written {
+        return true;
+    }
+    if !tree.is(around, "assignment_expression") {
+        return false;
+    }
+    let Some(index) = tree.child(place, "index").map(|index| module.bare(index)) else {
+        return false;
+    };
+    let (key, row) = (tree.text(index), tree.text(row));
+    let mut at = around;
+    while tree.parent(at) != at {
+        at = tree.parent(at);
+        let head = match tree.kind(at) {
+            "call_expression" => format!("Object.keys({row}).forEach(({key}"),
+            "for_in_statement" => {
+                let sides = ["left", "right"].map(|side| tree.child(at, side));
+                let [Some(left), Some(right)] = sides.map(|s| s.map(|s| tree.text(s))) else {
+                    continue;
+                };
+                let is_own = right == row || right == format!("Object.keys({row})");
+                if left == key && is_own {
+                    return true;
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let is_it = |text: &str| {
+            let next = text.strip_prefix(head.as_str());
+            next.is_some_and(|n| n.starts_with([')', ':', ',']))
+        };
+        if is_it(tree.text(at)) || is_it(&tree.text(at).replacen("forEach(", "forEach((", 1)) {
+            return true;
+        }
+    }
+    false
 }

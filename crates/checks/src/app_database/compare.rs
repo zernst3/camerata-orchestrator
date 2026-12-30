@@ -70,6 +70,8 @@ pub(in crate::app_database) mod reasons {
     pub(super) const NOT_ALL_NAMES: &str = "the code does not show all of its names";
     pub(super) const MAY_HOLD_MORE: &str =
         "the type of the new row does not name it, and the row may hold more than its type says";
+    pub(super) const SOMETIMES: &str =
+        "only some forms of the row have it, and the code does not show which form goes here";
     pub(super) const MAY_BE_ANOTHER: &str =
         "no table of the query has it, and it may be a name that the query itself gives";
     pub(super) const NO_KEY: &str =
@@ -220,6 +222,8 @@ struct Pass<'a> {
     is_said: bool,
     /// Whether the query at hand has a difference that the files alone don't prove.
     rests_on_measure: bool,
+    /// The names that only some forms of the row of the query have.
+    sometimes: &'a [String],
     /// Whether a model asks, and not a query.
     by_model: bool,
     used: BTreeSet<Name>,
@@ -247,6 +251,7 @@ impl<'a> Pass<'a> {
             whole: true,
             is_said: false,
             rests_on_measure: false,
+            sometimes: &[],
             by_model: false,
             used: BTreeSet::new(),
             made_by_none: BTreeSet::new(),
@@ -345,6 +350,7 @@ impl<'a> Pass<'a> {
         self.place = Some(&query.place);
         self.does = &query.does;
         self.sql = query.sql;
+        self.sometimes = &query.sometimes;
         let database = (self.look).database_of(self.repo, query.database.as_deref());
         self.database = database;
         for why in &query.open {
@@ -530,6 +536,11 @@ impl<'a> Pass<'a> {
                 }
             }
             Found::Hidden(why) => self.leave_open(Some(format!("{table}.{name}")), &why),
+            Found::Gone(_)
+                if used == Used::Written && self.sometimes.iter().any(|one| one == name) =>
+            {
+                self.leave_open(Some(format!("{table}.{name}")), reasons::SOMETIMES);
+            }
             Found::Gone(gone) => {
                 self.missing(What::Column, table, (Some(name), Some(used)), gone);
             }

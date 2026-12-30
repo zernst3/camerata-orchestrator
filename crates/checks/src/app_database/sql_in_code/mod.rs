@@ -450,6 +450,7 @@ impl<'s> Pass<'_, 's> {
                     .into_iter()
                     .collect(),
                 conflict: asked.conflict.into_iter().collect(),
+                sometimes: Vec::new(),
                 sql: Some(goes),
             });
         }
