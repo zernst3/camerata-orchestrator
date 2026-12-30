@@ -6,6 +6,7 @@ use camerata_ui_core::triage::TriageState;
 
 use super::*;
 use crate::cockpit::tree::{PROMPT_TEXT, UNDO_CONTROL};
+use camerata_ui_core::decide_now::HANDED_OVER_MS;
 
 const LOCKED: &str = "The project is locked.";
 
@@ -110,7 +111,8 @@ async fn when_only_the_heads_ruling_was_written_undo_takes_back_that_one() {
             .until("the prompt", |h| h.contains("batch-sentence"))
             .await;
         on.page.type_text(PROMPT_REASON, "a real finding");
-        on.page.pump(50).await;
+        // A plan commits nothing in its first moment.
+        on.page.pump(HANDED_OVER_MS + 50).await;
         *on.writes.refuse_after.borrow_mut() = Some(1);
         on.writes.away_after.set(away);
         let read = on.kept(|k| *k.reads.peek());
@@ -144,6 +146,8 @@ async fn a_text_that_is_half_typed_stays_when_its_group_is_hidden() {
         let (data, node, _) = group_with_major_rows();
         let area = TreeIndex::new(&data.tree).path_to(&node)[0].clone();
         let mut on = Page::over(data, Some(Door::Node { id: node })).await;
+        // The group's texts, not its severity.
+        on.key("e").await;
         on.key("e").await;
         assert!(on.html().contains(PROMPT_TEXT), "the form is open");
         if let Some(text) = typed {
