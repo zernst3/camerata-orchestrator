@@ -1,13 +1,16 @@
 Cloud review (App against database)
-Head: a27e8830fcf25687b6f9631872709342bee66adc
+Head: e3864fafc71b0c0e299cd19dbf317d77e885a180
 VERDICT: CHANGES
 
 The check is close. It passes over nothing any more, it reports 86 of 100 planted faults for certain, and 79 of 100 on four apps
 that nobody had looked at. Two causes stand between it and APPROVE: a false report that is new in the last step, and folders of
 numbered files that count as "may not have run". The third point of the page depends on a decision of the owner.
 
-There was no commit "Usable app-database 2: ready". The design page says "ready for review 2", so I took that as the marker, because
-little time is left. The last commit changes that page only. The code measured is the one of `fc6179315`.
+I wrote this review before the marker came, on the commit `a27e8830f`, whose design page says "ready for review 2". The marker changes one line of
+that page and no code, so the review stands for it unchanged. The code measured is the one of `fc6179315`, the last commit with code.
+
+The marker says that everything named as must be fixed in the eleven looks is repaired. Of the eleventh look, cause 4 (the folder of numbered files, must-fix 2 below) is
+not. It was pushed after the first three, so it may have been missed.
 
 ## Measurement
 
