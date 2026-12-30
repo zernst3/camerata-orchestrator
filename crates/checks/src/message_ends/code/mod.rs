@@ -1,6 +1,7 @@
 //! What every reader asks of the code: which text a name is, also through constants and helper
 //! functions, who made a value, and every place a value goes.
 
+mod handed;
 mod loops;
 mod makers;
 mod names;
@@ -193,6 +194,10 @@ pub(super) struct Code<'p, 's> {
     pub(super) in_types: Climbed,
     /// The interfaces and type names by their name. Built on first use.
     types: OnceCell<HashMap<&'s str, Vec<At>>>,
+    /// The tags of the React components, by their function. Built on first use.
+    tags: OnceCell<HashMap<At, Vec<At>>>,
+    /// The contexts of React. Built on first use.
+    contexts: OnceCell<handed::Contexts<'s>>,
     packages: &'p [Package],
     /// What was put away and is looked at now. A message that isn't sent may be put there again.
     storing: RefCell<Vec<At>>,
@@ -231,6 +236,8 @@ impl<'p, 's> Code<'p, 's> {
             only_logged: Climbed::default(),
             in_types: Climbed::default(),
             types: OnceCell::new(),
+            tags: OnceCell::new(),
+            contexts: OnceCell::new(),
             packages,
             storing: RefCell::default(),
             reached: RefCell::default(),

@@ -691,7 +691,7 @@ impl<'s> Walk<'_, '_, 's> {
                 if by.is_some_and(is_other) {
                     continue;
                 }
-                let own = names_in(code, object).into_iter();
+                let own = names_in(code, object, by).into_iter();
                 let mut all: Vec<_> = own
                     .map(|(key, name)| (key.map(ToString::to_string), name))
                     .collect();
@@ -777,7 +777,7 @@ fn names_inside(code: &Code<'_, '_>, object: At) -> Vec<(Option<String>, Written
                 }
                 continue;
             };
-            for (key, mut name) in names_in(code, object) {
+            for (key, mut name) in names_in(code, object, by) {
                 name.by = both(name.by, by);
                 let key = key.unwrap_or("type");
                 found.push((Some(format!("{holder}.{key}")), name));

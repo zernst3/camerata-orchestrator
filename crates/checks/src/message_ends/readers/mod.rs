@@ -134,7 +134,7 @@ fn read_apart(sources: &[Source<'_>]) -> Lists {
         let mut read_in_python = python::read(source, &mut lists);
         let is_followed_in_python = python::follows_sockets(source);
         mentions::of_code(&code, source.spec, &mut others);
-        own_functions::asked(&code, source.spec, &lists, &mut names);
+        own_functions::asked(&code, source.spec, &lists, sources.len() == 1, &mut names);
         for (path, text) in source.files {
             let is_read = is_ecma(path) && !skipped(path) && !unread.contains_key(path);
             if !is_read && may_tell(path) {

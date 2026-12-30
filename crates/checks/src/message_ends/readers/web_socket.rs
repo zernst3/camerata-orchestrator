@@ -360,7 +360,7 @@ impl<'s> Walk<'_, '_, 's> {
                         continue;
                     }
                 };
-                let names = names_in(code, object);
+                let names = names_in(code, object, by);
                 if names.is_empty() {
                     self.no_name(call);
                 }
@@ -567,7 +567,11 @@ fn is_text_of(code: &Code<'_, '_>, call: At) -> bool {
 }
 
 /// The names an object may have, each with the field that holds it.
-pub(super) fn names_in(code: &Code<'_, '_>, object: At) -> Vec<(Option<&'static str>, Written)> {
+pub(super) fn names_in(
+    code: &Code<'_, '_>,
+    object: At,
+    by: Option<By>,
+) -> Vec<(Option<&'static str>, Written)> {
     let mut found = Vec::new();
     let mut is_open = false;
     for key in KEYS {
@@ -581,6 +585,15 @@ pub(super) fn names_in(code: &Code<'_, '_>, object: At) -> Vec<(Option<&'static 
             match name.pattern.is_open() {
                 true => is_open = true,
                 false => found.push((Some(*key), name)),
+            }
+        }
+    }
+    // `{ id, ...message }` for a caller that gives the type.
+    if let (true, Some(by)) = (found.is_empty(), by) {
+        if let Some(more) = code.spread_by(object, by) {
+            found = names_in(code, more, None);
+            for (_, name) in &mut found {
+                name.by = name.by.or(Some(by));
             }
         }
     }

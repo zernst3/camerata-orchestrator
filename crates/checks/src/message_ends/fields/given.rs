@@ -5,7 +5,7 @@ use crate::client_server::app::flow::{uses, Act, Reach, Start};
 use crate::client_server::app::kept::is_changed;
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::{plain_key, At, Value};
-use crate::message_ends::code::{Code, Run};
+use crate::message_ends::code::Code;
 
 /// Objects in objects, names for names, functions that give a value back.
 const MAX_DEPTH: usize = 6;
@@ -148,9 +148,7 @@ impl Look<'_, '_, '_> {
         if let Some(called) = self.code.program.callee(by) {
             return called == function;
         }
-        let runs = self.code.runs_of(function);
-        runs.iter()
-            .any(|run| matches!(run, Run::Called(call) if *call == by))
+        self.code.is_called_by(function, by)
     }
 
     /// What a call gives: a known one, or a function of the repository with one `return`.
@@ -252,6 +250,22 @@ impl Look<'_, '_, '_> {
             let node = tree.child(node, field)?;
             Some(self.shape(At { node, ..at }, left))
         };
+        // `...more` of a caller that gives nothing there.
+        if let Value::Param(file, param) = self.code.program.value(at) {
+            let of = At {
+                file,
+                node: param.function,
+            };
+            let by = self.by.filter(|by| self.is_run_by(of, *by));
+            let given = by.map(|by| self.code.arguments(by));
+            let is_nothing = given.is_some_and(|given| {
+                let is_spread = |at: &At| self.code.program.kind(*at) == "spread_element";
+                given.len() <= param.index && !given.iter().any(is_spread)
+            });
+            if is_nothing && param.path.is_empty() && param.default.is_none() {
+                return Shape::Fields(Fields::default());
+            }
+        }
         let (one, other) = match tree.kind(node) {
             "binary_expression" => (Some(Shape::Fields(Fields::default())), part("right")),
             "ternary_expression" => (part("consequence"), part("alternative")),
@@ -295,6 +309,7 @@ impl Look<'_, '_, '_> {
     fn only_reads(&self, call: At) -> bool {
         call == self.call
             || call == self.sends
+            || Some(call) == self.by
             || self.code.program.module(call.file).is_some_and(|module| {
                 let called = module.tree.child(call.node, "function");
                 let name = called.map_or("", |c| module.tree.text(c));

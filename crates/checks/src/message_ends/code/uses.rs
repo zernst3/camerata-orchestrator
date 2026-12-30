@@ -260,6 +260,12 @@ impl<'p, 's> Code<'p, 's> {
         (!sure.is_empty()).then_some((sure, is_all))
     }
 
+    /// Whether `call` is one of the calls of a function.
+    pub(in crate::message_ends) fn is_called_by(&self, function: At, call: At) -> bool {
+        let callers = self.callers(function);
+        callers.calls.iter().any(|by| by.call == call)
+    }
+
     /// Every call of a function, also of a method and of one that is handed on.
     pub(super) fn callers(&self, function: At) -> Rc<Callers> {
         if let Some(known) = self.callers.borrow().get(&function) {
@@ -273,6 +279,7 @@ impl<'p, 's> Code<'p, 's> {
         let walked = flow::uses(self.program, &[self.start_of(function)], reach);
         let mut calls: Vec<(At, bool)> = Vec::new();
         let mut complete = true;
+        let mut lost = 0;
         for used in walked.uses {
             match used.act {
                 Act::Called(call) if used.path.is_empty() => {
@@ -284,16 +291,29 @@ impl<'p, 's> Code<'p, 's> {
                             called(self.program, call).is_some_and(|c| !self.maker(c).is_open())
                         }
                     };
-                    if !runs_another {
-                        calls.push((call, runs.is_some()));
+                    // `send(m) { this.socket.send(m); }` would never end if it ran itself.
+                    let runs_itself = || runs.is_none() && self.around(call).contains(&function);
+                    if !runs_another && !runs_itself() {
+                        let is_handed = || {
+                            let called = called(self.program, call);
+                            called.is_some_and(|called| self.is_handed(called, function))
+                        };
+                        calls.push((call, runs.is_some() || is_handed()));
                     }
                 }
+                Act::Leaves(None) if used.path.is_empty() => lost += 1,
                 Act::Leaves(_) => complete = false,
                 _ => {}
             }
         }
-        calls.sort();
-        calls.dedup();
+        // `<Live.Provider value={{ send }}>`
+        if lost > 0 {
+            let through = self.through_contexts(function);
+            complete &= through.is_all && lost <= through.tags;
+            calls.extend(through.calls.into_iter().map(|call| (call, true)));
+        }
+        calls.sort_by_key(|(call, is_sure)| (*call, !is_sure));
+        calls.dedup_by_key(|(call, _)| *call);
         let found = Rc::new(Callers {
             // Nobody calls it: the framework does, or code that isn't here.
             complete: complete

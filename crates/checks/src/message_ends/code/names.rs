@@ -246,7 +246,7 @@ impl<'p, 's> Code<'p, 's> {
             node,
         };
         match tree.kind(target.node) {
-            "object" => found.push(Item::Object(target, by)),
+            "object" => self.object_by_callers(target, by, found),
             "array" => {
                 for item in tree.children(target.node) {
                     let inner = if tree.is(item, "spread_element") {
@@ -279,6 +279,17 @@ impl<'p, 's> Code<'p, 's> {
                             found.push(Item::NotShown);
                         }
                         for back in returns {
+                            // `build(message)` for `(message) => ({ id, ...message })`
+                            let param = match program.value(back) {
+                                Value::Code(object) => self.spread_param(object),
+                                _ => None,
+                            };
+                            let call = By {
+                                call: target,
+                                sure: true,
+                            };
+                            let is_own = param.is_some_and(|p| p.function == function);
+                            let by = if is_own { Some(through(call, by)) } else { by };
                             self.sent_in(back, by, left, found);
                         }
                     }

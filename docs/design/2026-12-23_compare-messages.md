@@ -250,8 +250,13 @@ These times are of my own lister. It left one app out of this list: there the li
 | `onSaved` as a value anywhere in the repository | It counts only in the component itself and in the scripts that it imports. So an event that nobody sends is found again |
 | Both packages of Socket.IO on one line of a `package.json` | What stands between a key and the library has to be one value, so the package beside it is no other name for it |
 | A task name that is put together and only compared, `f"app.{name}" in KNOWN` | It isn't named as a place that may start the task |
+| The app's own `send` that arrives as an argument, as an attribute of a React component or through a context | It counts as proven when the caller, the tag or the provider really gives that function. Before, only its names were compared, and through a context nothing |
+| `{ id, ...message }` in the app's own way of sending | Its type and its fields are read once for each caller |
+| A method `send` around `this.socket.send(...)` | The inner call no longer counts as a caller of the method itself. Before, each such class gave one open message |
 
 After the first four: first set 43 certain, 7 "can't tell", 1 without a word; second set 6, 5 and 1. No number is better yet: these four remove false reports and silent ways, they don't make a fault certain. The one without a word in the second set is another one than before. The rows from the alias on change no number of planted faults: the practice apps with faults are not written like that. In three unchanged apps five more messages are open, because a text that can't be read is sent there too, which was not said before. In one app the server is read for the first time, and 36 of its messages agree instead of 22. After all of them: first set unchanged, second set 7 certain, 5 "can't tell", none without a word, no false report. The 63 practice apps have 47 lines "can't tell" (45 before).
+
+**Ways of writing.** From here on each cause is tried in all ways of writing it, not only in the one that was found. A message with a type inside was sent in 23 ways (plain, through a function, a class, another file, a promise, a queue, a prop, a context, a spread and others), over Socket.IO and over plain web sockets, to a server in JavaScript and in Python. Each has a correct form and faults in the type, in an inner field and in an outer one. Before, 5 of 17 ways over Socket.IO were not certain in any fault or only in the type. Now every fault that a way can have is certain in all of them, with no false report. That says what the check can read, not how often real apps write so. In one unchanged app 17 more messages agree. The numbers of both sets stay: 43 of 51 and 7 of 12.
 
 ## For the owner
 

@@ -57,9 +57,19 @@ pub(in crate::message_ends) fn asked(
     code: &Code<'_, '_>,
     repo: &str,
     lists: &Lists,
+    is_only_one: bool,
     found: &mut Names,
 ) {
     let receivers = receivers(code, repo, lists);
+    // Looking for the callers of every function that asks for something takes long. Where nobody
+    // sends one of its names it says nothing. Another repository may still be to come.
+    let sent = lists.ends.iter().filter(|end| end.side == Side::Sends);
+    let sent: HashSet<&str> = sent.filter_map(|end| end.name.plain()).collect();
+    let is_sent = |tree: &Syntax<'_>, node: &NodeId| {
+        let text = tree.text(*node);
+        let inside = text.get(1..text.len().saturating_sub(1));
+        !is_only_one || inside.is_some_and(|name| sent.contains(name))
+    };
     for (file, module) in code.program.files() {
         let at_file = file;
         let tree = &module.tree;
@@ -124,7 +134,9 @@ pub(in crate::message_ends) fn asked(
         let roads = receivers.iter().filter(|(_, all)| all.iter().any(meet));
         let roads: BTreeSet<&'static str> = roads.map(|(road, _)| *road).collect();
         for (what, texts) in of.into_values() {
-            let is_open = !roads.is_empty() && !has_words_of_its_own(code, At { file, node: what });
+            let is_open = !roads.is_empty()
+                && texts.iter().any(|text| is_sent(tree, text))
+                && !has_words_of_its_own(code, At { file, node: what });
             let read = |node: NodeId| {
                 let text = tree.text(node);
                 let inside = text.get(1..text.len().saturating_sub(1))?;
