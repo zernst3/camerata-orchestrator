@@ -262,6 +262,25 @@ After the first four: first set 43 certain, 7 "can't tell", 1 without a word; se
 
 **Ways of writing.** From here on each cause is tried in all ways of writing it, not only in the one that was found. A message with a type inside was sent in 23 ways (plain, through a function, a class, another file, a promise, a queue, a prop, a context, a spread and others), over Socket.IO and over plain web sockets, to a server in JavaScript and in Python. Each has a correct form and faults in the type, in an inner field and in an outer one. Before, 5 of 17 ways over Socket.IO were not certain in any fault or only in the type. Now every fault that a way can have is certain in all of them, with no false report. The other way round, 26 ways of receiving were tried with a server in JavaScript and in Python. Before, 11 of them were silent about the fields or left everything open. Now 25 are certain in each fault. The one left sends each message on through an event emitter of the app, and that is named as not compared. That says what the check can read, not how often real apps write so. In one unchanged app 17 more messages agree. The numbers of both sets stay: 43 of 51 and 7 of 12.
 
+A server in Python was tried in the same way. Of 33 ways of sending, 25 were certain in every fault and 31 are now. Left are a method that is handed on as a value (`work(ws.send_json)`) and the `group` events of a channel layer. Of 27 ways of receiving, 13 were certain and 27 are now: tables, a register with a decorator, `getattr`, `match`, models, loops and queues.
+
+**Round 11, the points of the review on the way to marker 3.** The last look before this round found 21 of 40 faults for certain, no false report on the real apps, and new false reports on small correct apps: 6 of 32 in JavaScript and 9 of 29 in Python. Repaired:
+
+| Repaired | How |
+|---|---|
+| A way for all other messages: `handlers[type] ?? other`, `handlers.get("*")`, `handlers.default`, `emit("*", message)`, `ON.get(kind, other)`, `ON["*"]`, the third value of `getattr` | The function behind it takes every message that has none of its own. When it only logs, the message still has no receiver. The name the table is asked for with a fixed text is no name of a message, so nobody has to send it |
+| `Pay(**message, at=now())`, a model that fills in fields itself, `Optional` before version 2 of Pydantic, `field(init=False)`, a serializer in the outer model | These fields are not missing |
+| Two shapes of one kind in `match` | A field is needed only when no later `case` takes the message. A `case` of another kind says nothing about this one |
+| `message["order"]["nick"] = name` on the way | The inner part is open from there on, also through another name and `update` |
+| A table in a file of its own, filled in other files, in both languages | The files that import the table are read with it, and what they put in counts. A table that is handed to code that isn't shown stays open |
+| A table that also changes in a way that isn't read | A message without a function of its own is "can't tell" and no longer "agrees". Taking one out with `filter` puts nothing in, so it closes nothing |
+| `data["type"] = kind`, `**data`, `send_json(await queue.get())` | The name is found where it is put in, at each caller, and at each `put` |
+| `dispatch({ type: "RESET" })` beside the messages of the connection | The page gives itself this message, so no server has to |
+| One place named twice in a line, and counted twice | Each place once |
+| Time: 25 s for one app and 28 s for one with 1.4 million lines | 6.5 s and 18 s. The rest is reading the files |
+
+Own numbers after it: first set 43 certain, 7 "can't tell", 1 without a word. Second set 7, 5 and 0. No false report on the correct look-alikes of either set. The 63 practice apps have 49 lines "can't tell" on the 36 apps that have something to do with messages, 1.4 for each. After round 8 it was 45 lines and 1.25. **No number of planted faults has moved in this round,** because the faults of both sets are not written in these ways. What the round gives on apps the author hasn't seen, only the next review can say. The bar of 8 in 10 is not known to be reached.
+
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.
