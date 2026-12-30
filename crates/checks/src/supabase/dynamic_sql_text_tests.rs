@@ -491,3 +491,207 @@ fn a_value_that_reaches_no_statement_changes_nothing() {
         assert!(with(declared, before, run), "a fault: {before} {run}");
     }
 }
+
+fn names_all(cases: &[(&str, &str)]) {
+    let wrong = cases.iter().filter(|(body, says)| named(body) != *says);
+    let wrong: Vec<String> = wrong
+        .map(|(b, says)| format!("{} and not {says}: {b}", named(b)))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+const JOINED: &str = "string concatenation (`||`)";
+
+/// A query that fills a variable is one more value of it, in its place.
+#[test]
+fn a_query_sets_a_variable_like_an_assignment() {
+    names_all(&[
+        ("begin select body into v from jobs; if v is null then v := format(p, c); end if; execute v; end;", "caller"),
+        ("begin select body into v from jobs; if v is null then v := p; end if; execute v; end;", "caller"),
+        ("begin select body into v from jobs; if v is null then v := 'select ' || p; end if; execute v; end;", JOINED),
+        ("begin select p into v; execute v; end;", "caller"),
+        ("begin select 'a', p into w, v; execute v; end;", "caller"),
+        ("begin select into v p; execute v; end;", "caller"),
+        ("begin select into strict v trim(p) as text from jobs; execute v; end;", "caller"),
+        ("begin select 'select ' || p into v; execute v; end;", JOINED),
+        ("begin select format('select %L, x', c) || p into v from jobs where a = c; execute v; end;", JOINED),
+        ("begin v := p; insert into jobs values (1); execute v; end;", "caller"),
+        ("begin v := p; if c = 'x' then select body into v from jobs; end if; execute v; end;", "caller"),
+        // The query is the last to set it.
+        ("begin v := p; select body into v from jobs; execute v; end;", "nothing"),
+        ("begin v := p; select body, 1 into v, w from jobs; execute v; end;", "nothing"),
+        ("begin v := p; select 'a', p into v, w; execute v; end;", "nothing"),
+        ("begin v := p; execute 'select 1' into v; execute v; end;", "nothing"),
+        ("begin v := p; insert into jobs values (1) returning body into v; execute v; end;", "nothing"),
+        ("begin v := p; for v in select body from jobs loop execute v; end loop; end;", "nothing"),
+    ]);
+}
+
+/// What a branch leaves counts only when the function goes on behind it.
+#[test]
+fn a_branch_that_ends_the_function_leaves_nothing() {
+    let fixed = |other: &str| {
+        format!("begin if p = 'a' then p := 'select 1'; elsif p = 'b' then p := 'select 2'; else {other} end if; execute p; end;")
+    };
+    let nothing = [
+        fixed("raise exception 'no';"),
+        fixed("raise 'no';"),
+        fixed("raise using message = 'no';"),
+        fixed("return;"),
+        fixed("raise notice 'no'; raise exception 'no';"),
+        fixed("if c = 'x' then raise exception 'no'; else return; end if;"),
+        fixed("begin raise exception 'no'; end;"),
+        "begin case p when 'a' then p := 'select 1'; else raise exception 'no'; end case; execute p; end;".to_string(),
+        "begin v := lower(p); if v = 'a' then v := 'select 1'; else return; end if; execute v; end;".to_string(),
+        "begin v := 'select ' || p; if c = 'a' then v := 'select 1'; else return; end if; execute v; end;".to_string(),
+        "begin v := p; if c = 'x' then return; end if; v := 'select 1'; execute v; end;".to_string(),
+        "begin if c = 'x' then v := p; return; end if; v := 'select 1'; execute v; end;".to_string(),
+        "begin if c = 'x' then v := p; return; else v := 'select 1'; end if; execute v; end;".to_string(),
+        "begin v := 'select 1'; begin perform 1; exception when no_data_found then v := p; return; end; execute v; end;".to_string(),
+    ];
+    names_all(
+        &nothing
+            .iter()
+            .map(|body| (body.as_str(), "nothing"))
+            .collect::<Vec<_>>(),
+    );
+    let sent = [
+        fixed("raise notice 'no';"),
+        fixed("raise warning 'no';"),
+        fixed("return query select 1;"),
+        fixed("return next 1;"),
+        fixed("if c = 'x' then raise exception 'no'; end if;"),
+        // The loop is over, and the function is not.
+        "begin loop if p = 'a' then p := 'select 1'; else exit; end if; end loop; execute p; end;".to_string(),
+        // The handler gets what was there at the error.
+        "begin begin if c = 'x' then v := p; raise exception 'no'; end if; v := 'select 1'; exception when others then null; end; execute v; end;".to_string(),
+        "begin begin begin v := p; raise exception 'no'; end; exception when others then null; end; execute v; end;".to_string(),
+        "begin begin perform 1; exception when no_data_found then return; when others then v := p; end; execute v; end;".to_string(),
+        "begin begin perform 1; exception when no_data_found then v := p; when others then v := 'select 1'; end; execute v; end;".to_string(),
+        // An assignment in the first branch and none in the other one.
+        "begin v := p; if c = 'x' then v := 'select 1'; else null; end if; execute v; end;".to_string(),
+    ];
+    names_all(
+        &sent
+            .iter()
+            .map(|body| (body.as_str(), "caller"))
+            .collect::<Vec<_>>(),
+    );
+}
+
+/// `declare v text := ...` sets a variable as `v := ...` does.
+#[test]
+fn a_start_value_in_the_declaration_counts() {
+    let row = |declared: &str, body: &str| {
+        let vs = found(&format!(
+            "create function public.f(p text, c text) returns void language plpgsql security \
+             definer as $body$ declare {declared} begin {body} end; $body$;"
+        ));
+        match vs.first() {
+            None => "nothing",
+            Some(v) if v.message.contains("runs any SQL its caller sends") => "caller",
+            Some(v) if v.message.contains("calls this correct because") => "held",
+            Some(v) if v.message.contains(JOINED) && v.grade == ViolationGrade::Defect => "joined",
+            Some(_) => "other",
+        }
+    };
+    let list = "if p not in ('a', 'b') then raise exception 'no'; end if;";
+    for (declared, body, says) in [
+        ("v text := 'select ' || p;", "execute v;", "joined"),
+        ("v text default 'select ' || p;", "execute v;", "joined"),
+        ("v text = 'select ' || p;", "execute v;", "joined"),
+        (
+            "v constant text not null := 'select ' || p;",
+            "execute v;",
+            "joined",
+        ),
+        (
+            "n int; v varchar(200) := 'select ' || p; w text;",
+            "execute v;",
+            "joined",
+        ),
+        (
+            "v text := 'select ' || p; w text := v;",
+            "execute w;",
+            "joined",
+        ),
+        (
+            "v text := p;",
+            "if c = 'x' then v := 'select 1'; end if; execute v;",
+            "caller",
+        ),
+        ("v text := p;", "execute v;", "caller"),
+        (
+            "n int;",
+            "declare v text := 'select ' || p; begin execute v; end;",
+            "joined",
+        ),
+        (
+            "v text := 'select ' || quote_literal(p);",
+            "execute v;",
+            "nothing",
+        ),
+        (
+            "v text := 'select ' || p;",
+            "v := 'select 1'; execute v;",
+            "nothing",
+        ),
+        (
+            "v text := 'select 1'; w text := p;",
+            "execute v;",
+            "nothing",
+        ),
+        ("p text := 'select 1';", "execute p;", "nothing"),
+        (
+            "k cursor for select body from jobs; v text;",
+            "execute v;",
+            "nothing",
+        ),
+    ] {
+        assert_eq!(row(declared, body), says, "{declared} {body}");
+    }
+    let checked = format!("{list} v := 'select ' || p; execute v;");
+    assert_eq!(row("v text;", &checked), "held");
+    let checked = format!("{list} execute coalesce('select ' || p, 'select 1');");
+    assert_eq!(row("v text;", &checked), "held");
+}
+
+#[test]
+fn a_statement_from_the_caller_stays_one_through_a_choice() {
+    names_all(&[
+        (
+            "begin execute coalesce('select ' || p, 'select 1'); end;",
+            JOINED,
+        ),
+        ("begin execute left(p, 200); end;", "caller"),
+        ("begin execute substr(p, 1, 200); end;", "caller"),
+        (
+            "begin v := case when c = 'x' then p else 'select 1' end; execute v; end;",
+            "caller",
+        ),
+        (
+            "begin execute case when c = 'x' then 'select 1' else trim(p) end; end;",
+            "caller",
+        ),
+        (
+            "begin v := case when c = 'x' then 'select ' || p else 'select 1' end; execute v; end;",
+            JOINED,
+        ),
+        (
+            "begin v := coalesce(format('select %L', p), 'select ' || c); execute v; end;",
+            JOINED,
+        ),
+        (
+            "begin v := case when p = 'x' then 'select 1' else 'select 2' end; execute v; end;",
+            "nothing",
+        ),
+        (
+            "begin v := coalesce('select ' || quote_literal(p), 'select 1'); execute v; end;",
+            "nothing",
+        ),
+        (
+            "begin execute coalesce('select ' || p::uuid, 'select 1'); end;",
+            "nothing",
+        ),
+    ]);
+}

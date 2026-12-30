@@ -43,7 +43,7 @@ pub(super) struct Names {
     fixed: BTreeMap<String, Reason>,
     /// Names that carry text of the caller's, a new row's or the request's.
     outside: BTreeSet<String>,
-    /// Names that a query fills at some place, or that hold a statement out of a fixed list.
+    /// Names that hold a statement out of a fixed list.
     never_sent: BTreeSet<String>,
     /// Names that some text with a `%s` is put into: as a template they take a value as it is.
     templates: BTreeSet<String>,
@@ -109,6 +109,10 @@ const STILL_A_STATEMENT: &[&str] = &[
     "regexp_replace",
     "nullif",
     "format",
+    "left",
+    "right",
+    "substr",
+    "substring",
 ];
 
 impl Names {
@@ -130,10 +134,7 @@ impl Names {
             text.is_some_and(|at| at.is_none_or(|at| !at.is_empty()))
         };
         let templates = assignments.iter().filter(|(_, v)| v.iter().any(has_gap));
-        let by_query = |v: &Value| v.expression().is_none();
-        let filled = assignments.iter().filter(|(_, v)| v.iter().any(by_query));
         let mut names = Self {
-            never_sent: filled.map(|(name, _)| name.clone()).collect(),
             templates: templates.map(|(name, _)| name.clone()).collect(),
             harmless: declared
                 .into_iter()
@@ -168,7 +169,7 @@ impl Names {
         let declared = |name: &str| known.contains(name);
         let listed = listed_statements(body, &assignments, &own, &unquoted);
         names.fixed = fixed_names(body, &assignments, &own, declared, &unquoted);
-        names.never_sent.extend(listed);
+        names.never_sent = listed.into_iter().collect();
         for (index, param) in params.iter().enumerate() {
             let position = format!("${}", index + 1);
             if param.harmless {
@@ -296,23 +297,18 @@ impl Names {
     /// The names of which `expr` is one, as they are or as good as that: `v`, `trim(v)` and
     /// `coalesce(v, w)`. One that holds only fixed text counts by itself alone.
     pub(super) fn handed_back(&self, expr: &str) -> Vec<String> {
-        let expr = unwrap(expr).to_lowercase();
-        let Some((function, args)) = whole_call(&expr) else {
-            let name = expr
-                .rsplit_once('.')
-                .filter(|(function, _)| is_name(function))
-                .map_or(expr.as_str(), |(_, name)| name);
-            return vec![name.to_string()];
-        };
-        let mut args = split_top_level(args, ",");
-        match function.strip_prefix("pg_catalog.").unwrap_or(function) {
-            "coalesce" => {}
-            name if STILL_A_STATEMENT.contains(&name) => args.truncate(1),
-            _ => return Vec::new(),
-        }
-        let names = args.into_iter().flat_map(|arg| self.handed_back(arg));
-        names
-            .filter(|name| !self.fixed.contains_key(name))
+        let alone = unwrap(expr);
+        let ends = given_back(expr).into_iter().map(|end| {
+            let end = unwrap(end);
+            let name = end.to_lowercase();
+            let of_function = name.rsplit_once('.').filter(|(owner, _)| is_name(owner));
+            (
+                end == alone,
+                of_function.map_or(name.clone(), |(_, name)| name.to_string()),
+            )
+        });
+        ends.filter(|(alone, name)| *alone || !self.fixed.contains_key(name))
+            .map(|(_, name)| name)
             .collect()
     }
 
@@ -489,6 +485,27 @@ fn joined_parts(expr: &str) -> Vec<&str> {
     }
     parts.push(expr[start..].trim());
     parts
+}
+
+/// The parts of `expr` of which it hands one back as it is, or nearly: each result of a `case`,
+/// each value of a `coalesce` and what a function of [`STILL_A_STATEMENT`] works on. A cast stays.
+pub(super) fn given_back<'a>(expr: &'a str) -> Vec<&'a str> {
+    let inner = unwrap(expr);
+    let all = |parts: Vec<&'a str>| parts.into_iter().flat_map(given_back).collect();
+    if let Some(results) = case_results(inner) {
+        return all(results);
+    }
+    let Some((function, args)) = whole_call(inner) else {
+        return vec![expr];
+    };
+    let mut args = split_top_level(args, ",");
+    let function = function.to_lowercase();
+    match function.strip_prefix("pg_catalog.").unwrap_or(&function) {
+        "coalesce" => {}
+        name if STILL_A_STATEMENT.contains(&name) => args.truncate(1),
+        _ => return vec![expr],
+    }
+    all(args)
 }
 
 /// What `case when ... then a else b end` can give, when that is all of `expr`.
@@ -745,27 +762,125 @@ pub(super) fn assignments(body: &str) -> (Assignments, Declared) {
                 ),
                 _ => continue,
             };
-            for target in targets.split(',') {
-                let mut parts = target.split_whitespace();
-                let name = match parts.next() {
-                    Some(w) if w.eq_ignore_ascii_case("strict") => parts.next(),
-                    other => other,
-                };
-                match name.and_then(|name| name.split('.').next()) {
-                    Some(name) if is_name(name) => {
-                        let filled = Value::FilledBy(source.to_string());
-                        found.entry(name.to_lowercase()).or_default().push(filled);
-                    }
-                    _ => break,
-                }
-                // `into a, b from t`: the list ends at the first target followed by a word.
-                if parts.next().is_some() {
-                    break;
-                }
+            for name in filled_names(targets).0 {
+                let filled = Value::FilledBy(source.to_string());
+                found.entry(name).or_default().push(filled);
             }
         }
     }
     (found, declared)
+}
+
+/// The variables that an `INTO` or a loop fills, from its start on, and what follows them.
+/// `into a, b from t`: the list ends at the first target followed by a word.
+pub(super) fn filled_names(text: &str) -> (Vec<String>, &str) {
+    let mut names = Vec::new();
+    let mut rest = text;
+    loop {
+        let start = rest.trim_start();
+        let word = |text: &str| {
+            let end = text.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.')));
+            end.unwrap_or(text.len())
+        };
+        let start = match &start[..word(start)] {
+            strict if strict.eq_ignore_ascii_case("strict") => start[strict.len()..].trim_start(),
+            _ => start,
+        };
+        let (target, after) = start.split_at(word(start));
+        let Some(name) = target.split('.').next().filter(|name| is_name(name)) else {
+            return (names, rest);
+        };
+        names.push(name.to_lowercase());
+        rest = after.trim_start();
+        let Some(more) = rest.strip_prefix(',') else {
+            return (names, rest);
+        };
+        rest = more;
+    }
+}
+
+/// The variables that a statement with an `INTO` fills, each with the expression that it gets.
+/// There is none for a value that the code does not show (`select * into r`, `fetch c into v`).
+pub(super) fn filled_by(statement: &str) -> Vec<(String, Option<&str>)> {
+    let mut words: Vec<(usize, String)> = Vec::new();
+    walk(statement, |at, depth, word| {
+        if depth == 0 {
+            words.push((at, word.to_lowercase()));
+        }
+        true
+    });
+    let into = (0..words.len()).find(|&i| {
+        words[i].1 == "into" && !(i > 0 && ["insert", "merge"].contains(&words[i - 1].1.as_str()))
+    });
+    let Some(into) = into else { return Vec::new() };
+    let (names, after) = filled_names(&statement[words[into].0 + "into".len()..]);
+    // What stands from `at` on, up to the word that ends a list of expressions.
+    let list_from = |at: usize| {
+        let ends = [
+            "into", "from", "where", "group", "having", "order", "limit", "union",
+        ];
+        let end = words
+            .iter()
+            .find(|(place, word)| *place >= at && ends.contains(&word.as_str()));
+        statement[at..end.map_or(statement.len(), |(place, _)| *place)].trim()
+    };
+    let opens = words[..into]
+        .iter()
+        .rfind(|(_, word)| ["select", "returning"].contains(&word.as_str()));
+    let list = opens.map_or("", |(at, word)| {
+        let list = list_from(at + word.len());
+        if list.is_empty() {
+            list_from(statement.len() - after.len())
+        } else {
+            list
+        }
+    });
+    let without_name = |item: &str| {
+        let mut end = item.len();
+        walk(item, |at, depth, word| {
+            if depth == 0 && word.eq_ignore_ascii_case("as") {
+                end = at;
+            }
+            true
+        });
+        end
+    };
+    let items = split_top_level(list, ",").into_iter();
+    let mut items = items.map(|item| item[..without_name(item)].trim());
+    names
+        .into_iter()
+        .map(|name| (name, items.next().filter(|item| !item.is_empty())))
+        .collect()
+}
+
+/// The variable that a declaration makes, and its start value.
+pub(super) fn declared_value(statement: &str) -> Option<(String, Option<&str>)> {
+    let mut name = None;
+    let mut default = None;
+    walk(statement, |at, depth, word| {
+        name.get_or_insert_with(|| word.to_lowercase());
+        if depth == 0 && word.eq_ignore_ascii_case("default") {
+            default = Some(at + word.len());
+        }
+        default.is_none()
+    });
+    let start = default.or(assignment_sign(statement).map(|(_, value)| value));
+    Some((name?, start.map(|at| statement[at..].trim())))
+}
+
+/// The list that `foreach v in array list loop` goes through.
+pub(super) fn array_of_loop(statement: &str) -> Option<&str> {
+    let mut start = None;
+    let mut end = None;
+    walk(statement, |at, depth, word| {
+        if depth == 0 && start.is_none() && word.eq_ignore_ascii_case("array") {
+            start = Some(at + word.len());
+        } else if depth == 0 && word.eq_ignore_ascii_case("loop") {
+            end = Some(at);
+        }
+        end.is_none()
+    });
+    Some(statement[start?..end?].trim())
 }
 
 /// The start of a query or list, up to what only picks rows. A query that goes on with another one

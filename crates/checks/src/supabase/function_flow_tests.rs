@@ -557,6 +557,17 @@ fn a_check_on_one_way_of_several_is_a_question() {
         (format!("begin if p_name = 'x' then {WIPE} return; end if; {REFUSE} end;"), "caller named"),
         (format!("begin {WIPE} if p_name = 'x' then return; end if; {REFUSE} end;"), "caller named"),
         (format!("begin {WIPE} {REFUSE} return; end;"), "quiet"),
+        (format!("begin {WIPE} if p_name = 'x' then return; elsif auth.uid() is null then raise exception 'no'; end if; end;"), "caller named"),
+        (format!("begin {WIPE} if p_name = 'x' then null; end if; if auth.uid() is null then raise exception 'no'; else return; end if; end;"), "quiet"),
+        // A handler that raises or returns on a condition, or for another error.
+        (caught(REFUSE, "others then if p_name = 'x' then raise; end if;"), "caller named"),
+        (caught(REFUSE, "others then if p_name = 'x' then return; end if;"), "caller named"),
+        (caught(REFUSE, "raise_exception then null; when others then raise;"), "caller named"),
+        (caught(REFUSE, "insufficient_privilege then raise; when others then null;"), "caller named"),
+        (caught(REFUSE, "no_data_found then null; when others then raise;"), "quiet"),
+        (caught(REFUSE, "no_data_found then null; when others then return;"), "quiet"),
+        (caught(REFUSE, "raise_exception then raise; when others then null;"), "quiet"),
+        (caught(REFUSE, "others then if p_name = 'x' then null; end if; raise;"), "quiet"),
         // Nobody gets to a handler when all goes well.
         (format!("begin {WIPE} exception when others then {REFUSE} raise; end;"), "caller named"),
         (format!("begin begin {WIPE} exception when no_data_found then {REFUSE} end; end;"), "caller named"),

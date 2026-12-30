@@ -40,8 +40,8 @@
 //!
 //! `EXECUTE p_sql` runs whatever the caller passes. The statement counts as the caller's when it
 //! is an input parameter of the function (by name, as `$1`, in parentheses, cast or written
-//! `function.parameter`) or a local variable that was only ever set from one. A variable that is
-//! also set from something else is left alone, and so is a parameter the body assigns to first.
+//! `function.parameter`) or a variable that was set from one last, on some way to the statement
+//! ([`super::last_values`]). A query that fills a variable sets it too.
 //! The message says to remove the function or give it one single named job, because quoting a
 //! whole statement protects nothing. See [`super::query_text`].
 //!
@@ -108,11 +108,10 @@
 //! disambiguating "statement-level assignment" from "equality test" from text alone risks
 //! treating a conditional comparison as if it reassigned the variable; `:=` is unambiguous, so
 //! restricting to it accepts a handful of false negatives (an unusual `=`-style assignment)
-//! rather than invent a new false-positive surface. A `DECLARE v_sql text := format(...);`
-//! initializer (the assignment folded into the declaration itself, rather than a separate
-//! statement in the body) is likewise not tracked — same "false negative over false positive"
-//! floor-detector call as every other scope line in this module. The caller-SQL and quoted-value
-//! readings do see both forms: missing an assignment there would report a safe function.
+//! rather than invent a new false-positive surface. In a declaration (`v_sql text := format(...)`)
+//! every form of the start value counts, for there `=` compares nothing. The caller-SQL and
+//! quoted-value readings do see both forms: missing an assignment there would report a safe
+//! function.
 //!
 //! # What this deliberately does NOT do
 //!
@@ -125,8 +124,11 @@ use super::function_access::{
     functions_of, input_parameters, without_repeats, Parameter, Reach, UndoFiles,
     FUNCTION_RULE_GLOBS,
 };
-use super::last_values::{Held, LastValues};
-use super::query_text::{query_expression, Names, Origin, PutIn};
+use super::last_values::{starts_statement, Held, LastValues};
+use super::query_text::{
+    array_of_loop, declared_value, filled_by, filled_names, given_back, query_expression, Names,
+    Origin, PutIn,
+};
 use super::splitter::{parse_dollar_tag, SqlStatement};
 use super::sql_quotes::{closing_paren, quoted_end, strip_sql_comments};
 use crate::arch_checker::{
@@ -457,6 +459,12 @@ fn find_statement_end(chars: &[char], from: usize) -> (usize, usize) {
 /// channel it uses and whether a variable did so before, or `None` for every safe shape (see the
 /// module doc's safe twins).
 fn classify_expr(expr: &str, names: &Names, known: &LastValues) -> Option<(&'static str, bool)> {
+    let part = |part| classify_part(part, names, known);
+    // `coalesce('select ' || p, 'select 1')` and what a `case` can give.
+    part(expr).or_else(|| given_back(expr).into_iter().find_map(part))
+}
+
+fn classify_part(expr: &str, names: &Names, known: &LastValues) -> Option<(&'static str, bool)> {
     let joined = names
         .concatenates_unquoted(expr)
         .then_some(("string concatenation (`||`)", false));
@@ -502,6 +510,11 @@ fn parse_bare_ident_at(lower: &[char], pos: usize) -> Option<(String, usize)> {
     Some((lower[pos..i].iter().collect(), i))
 }
 
+/// The statements that can fill a variable through an `INTO`, but for `EXECUTE`.
+const FILLS: &[&str] = &[
+    "select", "with", "insert", "update", "delete", "merge", "fetch",
+];
+
 /// Scan a function body for an unsafe `EXECUTE`: SQL the caller sends, a statement built INLINE
 /// at the `EXECUTE` site (see [`classify_expr`]) or one built in a local variable one or more
 /// statements earlier (see the module doc's "intra-function dataflow" section). Comments are
@@ -525,7 +538,17 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
         let names = names.handed_back(expr).into_iter();
         names.filter_map(|name| values.get(&name)).max()
     };
+    let value_of = |name: &str, expr: &str, values: &LastValues| {
+        let passed = held(expr, values);
+        let sent = names.is_caller_sql(expr) || passed == Some(Held::Sent);
+        if sent && names.may_be_sent(name) {
+            return Some(Held::Sent);
+        }
+        let built = classify_expr(expr, &names, values).map(|(state, _)| Held::Built(state));
+        built.or(passed.filter(|held| *held != Held::Sent))
+    };
     let mut worst: Option<(String, Origin)> = None;
+    let mut declaring = false;
 
     let mut pos = 0usize;
     while pos < lower.len() {
@@ -537,6 +560,23 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
             pos += 1;
             continue;
         };
+
+        let starts = starts_statement(lower[..pos].iter().rev().copied());
+        let rest = || -> String {
+            let statement = &chars[after_ident..find_statement_end(&chars, after_ident).0];
+            statement.iter().collect()
+        };
+        if starts && matches!(&*ident, "declare" | "begin") {
+            declaring = ident == "declare";
+        } else if starts && declaring {
+            let statement = format!("{ident}{}", rest());
+            if let Some((name, start)) = declared_value(&statement) {
+                let value = start.and_then(|start| value_of(&name, start, &values));
+                values.set(name, value);
+            }
+            pos = find_statement_end(&chars, after_ident).1;
+            continue;
+        }
 
         if ident == "execute" {
             let expr_start = skip_ws(&chars, after_ident);
@@ -572,16 +612,40 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
                     worst = Some((mechanism, origin));
                 }
             }
+            values.step("execute", "", true);
+            for (name, _) in filled_by(&statement[expr.len()..]) {
+                values.set(name, None);
+            }
             // What follows the query (`LOOP` and the first statement of its body) is read too.
             pos = expr_start + expr.chars().count();
             continue;
         }
 
-        let statement = lower[after_ident..].iter().take_while(|c| **c != ';');
-        if matches!(&*ident, "if" | "exception" | "end") {
-            values.step(&ident, &statement.collect::<String>());
+        if starts || matches!(&*ident, "if" | "exception" | "end") {
+            values.step(&ident, &rest().to_lowercase(), starts);
         } else {
-            values.step(&ident, "");
+            values.step(&ident, "", false);
+        }
+        if starts && FILLS.contains(&ident.as_str()) {
+            let statement = format!("{ident}{}", rest());
+            let filled: Vec<(String, Option<Held>)> = filled_by(&statement)
+                .into_iter()
+                .map(|(name, expr)| {
+                    let value = expr.and_then(|expr| value_of(&name, expr, &values));
+                    (name, value)
+                })
+                .collect();
+            for (name, value) in filled {
+                values.set(name, value);
+            }
+        }
+        if starts && matches!(&*ident, "for" | "foreach") {
+            let statement = rest();
+            let list = array_of_loop(&statement).filter(|_| ident == "foreach");
+            for name in filled_names(&statement).0 {
+                let value = list.and_then(|list| value_of(&name, list, &values));
+                values.set(name, value);
+            }
         }
 
         // Assignment? `ident := expr;` is the only form tracked here (see module doc).
@@ -590,13 +654,7 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
             let expr_start = skip_ws(&chars, after_ws + 2);
             let (expr_end, next_from) = find_statement_end(&chars, expr_start);
             let expr: String = chars[expr_start..expr_end.max(expr_start)].iter().collect();
-            let built = || classify_expr(&expr, &names, &values).map(|(state, _)| state);
-            let passed = held(&expr, &values);
-            let value = if names.is_caller_sql(&expr) || passed == Some(Held::Sent) {
-                names.may_be_sent(&ident).then_some(Held::Sent)
-            } else {
-                built().map(Held::Built).or(passed)
-            };
+            let value = value_of(&ident, &expr, &values);
             values.set(ident, value);
             pos = next_from.max(after_ws + 2);
             continue;

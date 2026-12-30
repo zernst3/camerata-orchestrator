@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use super::do_block::has_word;
 use super::function_access::split_at_commas;
+use super::last_values::{always_ends, MESSAGES, ROWS};
 use super::sql_quotes::closing_paren;
 
 /// What a function does with the id of its caller.
@@ -57,28 +58,46 @@ impl Branched {
 struct Handled {
     body: Range<usize>,
     handler: Range<usize>,
-    /// Whether the handler catches the error that a `raise` in `body` made and raises none.
-    swallows: bool,
-    /// Whether the handler ends the function.
-    returns: bool,
+    /// In their order. The first one that fits an error gets it.
+    cases: Vec<Caught>,
+}
+
+/// `when ... then ...` of a handler.
+struct Caught {
+    /// What it catches, in small letters.
+    errors: String,
+    /// Whether it raises an error on every way.
+    raises: bool,
+    /// Whether nobody gets behind the block from it.
+    ends: bool,
+}
+
+impl Caught {
+    /// Whether it gets the error that `raise` makes.
+    fn fits(&self, raise: &str) -> bool {
+        let one_of = |names: &[&str]| names.iter().any(|name| self.errors.contains(name));
+        let its_state = || {
+            let states = self.errors.split('\'').skip(1).step_by(2);
+            states.into_iter().any(|state| raise.contains(state))
+        };
+        has_word(&self.errors, "others")
+            || if NO_RIGHT.iter().any(|name| raise.contains(name)) {
+                one_of(NO_RIGHT)
+            } else if raise.contains("errcode") || raise.contains("sqlstate") {
+                its_state()
+            } else {
+                one_of(CATCHES)
+            }
+    }
 }
 
 /// The words that open a condition, and those that open a value.
 const ASKS: &[&str] = &[
     "where", "if", "when", "elsif", "elseif", "and", "or", "on", "assert", "having",
 ];
-/// The levels of a `raise` that is only a message.
-const MESSAGES: &[&str] = &["notice", "warning", "info", "log", "debug"];
-/// What a handler names that catches a plain `raise`.
-const CATCHES: &[&str] = &[
-    "others",
-    "raise_exception",
-    "plpgsql_error",
-    "insufficient_privilege",
-];
-const CAUGHT_STATES: &[&str] = &["sqlstate 'p0001'", "sqlstate 'p0000'", "sqlstate '42501'"];
-/// What follows a `return` that only hands over rows and goes on.
-const ROWS: &[&str] = &["query", "next"];
+/// What a handler names that catches a plain `raise`, and one for a missing right.
+const CATCHES: &[&str] = &["raise_exception", "plpgsql_error", "'p0001'", "'p0000'"];
+const NO_RIGHT: &[&str] = &["insufficient_privilege", "'42501'"];
 const GIVES: &[&str] = &["set", "values", "insert"];
 const ACTS: &[&str] = &[
     "insert", "update", "delete", "truncate", "merge", "execute", "from",
@@ -145,12 +164,16 @@ impl<'a> Flow<'a> {
         let ends = one.whole.start < act && self.returns(&rest);
         let raises = self.raises(&rest);
         let swallowed = self.handled.iter().any(|block| {
-            let goes_on = !block.returns || block.handler.contains(&act);
-            block.swallows && block.body.contains(&from) && !block.body.contains(&act) && goes_on
+            let inside = block.body.contains(&from) && !block.body.contains(&act);
+            let raise = &self.text[rest.clone()];
+            let caught = block.cases.iter().find(|one| one.fits(raise));
+            inside
+                && caught
+                    .is_some_and(|one| !one.raises && (!one.ends || block.handler.contains(&act)))
         });
         // An error takes back what was written before it, unless the function was over already.
         let over = act < one.whole.start && {
-            let between = &self.code[act..one.whole.start];
+            let between = &self.code[act..from];
             find_marks(between, "return").any(|at| {
                 let next = between[at + "return".len()..].split_whitespace().next();
                 !next.is_some_and(|next| ROWS.contains(&next))
@@ -738,25 +761,53 @@ fn handled(text: &str, code: &str) -> Vec<Handled> {
                 let Some((Some(start), Some(handler))) = open.pop() else {
                     continue;
                 };
-                let does = &code[handler..at];
-                let has = |word: &str| find_marks(does, word).next().is_some();
-                let raises = find_marks(does, "raise").any(|at| {
-                    let level = does[at + "raise".len()..].split_whitespace().next();
-                    !level.is_some_and(|level| MESSAGES.contains(&level))
-                });
-                let catches = CATCHES.iter().any(|name| has(name))
-                    || CAUGHT_STATES
-                        .iter()
-                        .any(|state| text[handler..at].contains(state));
+                let cases = cases_of(text, code, &words, handler..at, &found);
                 found.push(Handled {
                     body: start..handler,
                     handler: handler..at,
-                    swallows: catches && !raises,
-                    returns: has("return"),
+                    cases,
                 });
             }
             _ => {}
         }
+    }
+    found
+}
+
+/// The cases of the handler at `part`. `inner` holds the blocks that ended before.
+fn cases_of(
+    text: &str,
+    code: &str,
+    words: &[(usize, &str)],
+    part: Range<usize>,
+    inner: &[Handled],
+) -> Vec<Caught> {
+    let within: Vec<(usize, &str)> = words
+        .iter()
+        .filter(|(at, _)| part.contains(at))
+        .copied()
+        .collect();
+    let choices = branched(&code[..part.end]);
+    let own = |at: usize| {
+        let of_case = |one: &Branched| one.whole.start > part.start && one.whole.contains(&at);
+        !choices.iter().any(of_case) && !inner.iter().any(|block| block.handler.contains(&at))
+    };
+    let starts: Vec<usize> = (1..within.len())
+        .filter(|&i| within[i].1 == "when" && own(within[i].0))
+        .filter(|&i| !["exit", "continue"].contains(&within[i - 1].1))
+        .collect();
+    let mut found = Vec::new();
+    for (index, &start) in starts.iter().enumerate() {
+        let end = starts.get(index + 1).copied().unwrap_or(within.len());
+        let Some(then) = (start..end).find(|&i| within[i].1 == "then") else {
+            continue;
+        };
+        let does = &within[then + 1..end];
+        found.push(Caught {
+            errors: text[within[start].0..within[then].0].to_string(),
+            raises: always_ends(does, code, &["raise"]),
+            ends: always_ends(does, code, &["raise", "return"]),
+        });
     }
     found
 }
