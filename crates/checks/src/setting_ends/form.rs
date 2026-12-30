@@ -11,6 +11,10 @@ const UNUSED: &str = "an example file names it, and no file we read uses it";
 const ONLY_WRITTEN: &str =
     "an example file names it, and the code writes the name, and no line we read asks for it";
 
+/// The same for a name that may be made of parts.
+const MAYBE_MADE: &str =
+    "a file names it, and the code asks for it only if it puts that name together while it runs";
+
 /// The same for a name that a program of the app is given.
 const UNUSED_AT_START: &str = "a file that starts the app names it, and no file we read uses it";
 
@@ -132,6 +136,8 @@ pub struct Ends {
     pub described: BTreeSet<String>,
     /// The lines that give a setting to a program of somebody else: the password of a database.
     pub of_others: BTreeSet<(String, u32)>,
+    /// What programs get that nothing shows to be the app, or another one.
+    pub given: Vec<Set>,
     /// Names that stand as a word in a file that may set them and that no reader knows.
     pub elsewhere: BTreeSet<SettingName>,
     /// Those of them that get a value there. A line that only hands a name on, `A: ${A}`, or lists
@@ -358,6 +364,8 @@ pub struct Comparison {
     pub set_and_not_used: Vec<Set>,
     /// What an example file names, and the code only writes.
     pub only_written: Vec<Set>,
+    /// What a file names, and code that puts names together may ask for.
+    pub maybe_made: Vec<Set>,
     pub not_read: Vec<NotRead>,
 }
 
@@ -399,6 +407,15 @@ impl Comparison {
         let written = self.only_written.iter();
         let written = written.filter(|s| !is_in_pair(s) && !is_similar(s));
         let written = written.map(|s| (ONLY_WRITTEN, s.place.clone(), Vec::new()));
-        pairs(open.chain(not_read).chain(unused).chain(written))
+        let is_said = |s: &&Set| self.set_and_not_used.iter().any(|o| o.place == s.place);
+        let made = self.maybe_made.iter();
+        let made = made.filter(|s| !is_in_pair(s) && !is_similar(s) && !is_said(s));
+        let made = made.map(|s| (MAYBE_MADE, s.place.clone(), Vec::new()));
+        pairs(
+            open.chain(not_read)
+                .chain(unused)
+                .chain(written)
+                .chain(made),
+        )
     }
 }

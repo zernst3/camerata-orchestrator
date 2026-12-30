@@ -126,7 +126,7 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
                 [28, 17, 0, 0, 4, 3, 2, 2],
                 [0; 4],
                 [5, 3, 0],
-                [16, 3, 10, 2],
+                [17, 3, 10, 2],
             ),
         ),
         (

@@ -50,6 +50,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         not_read: ends.not_read.clone(),
         set_and_not_used: look.unused_examples(),
         only_written: look.only_written(),
+        maybe_made: look.maybe_made(),
         ..Comparison::default()
     };
     for ((unit, name), reads) in &by_name {
@@ -258,13 +259,13 @@ impl<'e> Look<'e> {
             Kind::Example | Kind::EnvFile => true,
             Kind::Page => {
                 let is_told = self.ends.may_read.contains_key(&s.name);
-                self.of_the_app.contains(s.place.file.as_str()) && !is_told
+                let is_of_the_app = self.of_the_app.contains(s.place.file.as_str());
+                (is_of_the_app || !is_beside(&s.place)) && !is_told
             }
             // One or two names on a page of the app are no list, and still a person sets them.
             Kind::PageLine => {
                 let is_told = self.ends.may_read.contains_key(&s.name);
-                let may_be_made = self.ends.put_together.contains(&s.name);
-                !is_told && !may_be_made && !is_beside(&s.place)
+                !is_told && !is_beside(&s.place)
             }
             // A package, or a program of the image, may read what it is given at the start.
             Kind::Started | Kind::StartedToo => {
@@ -300,7 +301,34 @@ impl<'e> Look<'e> {
                 .filter(|s| is_few || self.is_slip_of_used(&s.name));
             found.extend(sure.cloned());
         }
+        found.extend(self.given_and_like_used().cloned());
         found
+    }
+
+    /// What only code that puts names together may ask for.
+    fn maybe_made(&self) -> Vec<Set> {
+        let ends = self.ends;
+        let is_made = |s: &&&Set| {
+            ends.put_together.contains(&s.name)
+                && !ends.from_outside.contains(&s.name)
+                && !ends.may_read.contains_key(&s.name)
+                && !is_beside(&s.place)
+        };
+        let all = self.unused.iter().filter(is_made);
+        all.map(|s| (*s).clone()).collect()
+    }
+
+    /// What a program gets that nobody can place, when the code uses a name with one other letter. In
+    /// another order the words may well be a name of that program.
+    fn given_and_like_used(&self) -> impl Iterator<Item = &'e Set> + '_ {
+        let ends = self.ends;
+        let is_known = |name: &SettingName| {
+            ends.may_read.contains_key(name)
+                || ends.used.contains(name)
+                || ends.reads.iter().any(|r| r.name == *name)
+        };
+        let given = ends.given.iter();
+        given.filter(move |s| !is_known(&s.name) && self.is_slip_of_used(&s.name))
     }
 
     /// What an example names and the code only writes.

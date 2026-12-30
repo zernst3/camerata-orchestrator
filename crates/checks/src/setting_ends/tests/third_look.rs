@@ -200,12 +200,12 @@ fn a_name_on_a_page_like_one_that_the_code_uses_is_said() {
         "SHOP_PASSWORD",
         "SHOP_ADMIN_PASWORD",
         "OTHER_TOOL_HOME",
+        // The code may make this one, and nobody can tell.
+        "SHOP_COLOURS",
     ] {
         assert!(of(wrong), "{wrong}");
     }
-    for right in ["SHOP_ADMIN_PASSWORD", "SHOP_COLOURS"] {
-        assert!(!of(right), "{right}");
-    }
+    assert!(!of("SHOP_ADMIN_PASSWORD"));
 }
 
 #[test]
@@ -311,9 +311,12 @@ fn an_image_of_the_app_itself_reads_nothing_else() {
             ("README.md", page),
             ("Dockerfile", "FROM python"),
         ];
-        found(&files).len()
+        found(&files)
     };
-    assert_eq!(of("acme/acme-shop:3"), 1);
+    let said = of("acme/acme-shop:3");
+    // One for the port, and the line for what the page lists of another program.
+    assert_eq!(said.len(), 2, "{said:#?}");
+    assert!(said[0].contains("SHOP_HTTP_PORT"), "{said:#?}");
 }
 
 /// Code that reads `NEW` and still says the old name to a person.

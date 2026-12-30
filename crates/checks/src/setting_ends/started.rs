@@ -291,6 +291,13 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 _ => false,
             };
             if !is_own && !all.any(is_like) {
+                let name = SettingName::read(name).filter(|_| block.runs == Runs::Something);
+                ends.given.extend(name.map(|name| Set {
+                    name,
+                    kind: Kind::Started,
+                    unit: unit.clone(),
+                    place: at(block.path, line + 1),
+                }));
                 continue;
             }
             let place = at(block.path, line + 1);

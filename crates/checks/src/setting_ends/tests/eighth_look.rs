@@ -216,3 +216,49 @@ fn a_setting_of_another_part_of_the_app_sets_nothing_for_this_one() {
     assert_eq!(in_a_sister(both, "COPY api/ .\n"), 0);
     assert_eq!(in_a_sister("import shop\nshop.run()\n", "COPY api/ .\n"), 0);
 }
+
+#[test]
+fn a_page_of_the_app_with_names_that_are_mostly_not_read() {
+    let page =
+        "| `SHOP_URL` | a |\n| `PROXY_POLL` | b |\n| `PROXY_KIND` | c |\n| `PROXY_WAIT` | d |\n";
+    let files = [EXAMPLE, ("app/a.py", CODE), ("README.md", page)];
+    assert!(says(&files, "README.md:2", LISTED));
+}
+
+#[test]
+fn a_name_that_the_code_may_put_together() {
+    let code = format!(
+        "{CODE}for kind in ['colour']:\n    c = os.environ.get(f'SHOP_{{kind.upper()}}')\n"
+    );
+    let example = (
+        ".env.example",
+        "SHOP_URL=a\nSHOP_KEY=a\nSHOP_AUTH_SECRET=a\nSHOP_COLOUR=a\nSHOP_WAIT=a\n",
+    );
+    let files = [example, ("app/a.py", &code)];
+    let made = "only if it puts that name together while it runs";
+    assert!(says(&files, ".env.example:4", made));
+    // The other part stands nowhere, so nothing asks for this one.
+    let unused = "an example file names it, and no file we read uses it";
+    assert!(says(&files, ".env.example:5", unused));
+}
+
+#[test]
+fn a_name_for_a_program_that_nobody_can_place() {
+    // The code reads it out of a map that it was handed, so the name is only known as a word.
+    let code = format!("{CODE}def start(env):\n    return env.get('SHOP_MODELS_DIR')\n");
+    let of = |name: &str| {
+        let compose = format!("services:\n  tool:\n    image: ghcr.io/acme/tool:1\n    environment:\n      {name}: /a\n");
+        let more = "SHOP_URL=a\nSHOP_KEY=a\nSHOP_AUTH_SECRET=a\nSHOP_MODELS_DIR=a\n";
+        let files = [
+            (".env.example", more),
+            ("app/a.py", &code),
+            ("compose.yml", &compose),
+        ];
+        says(&files, "compose.yml:5", "no file we read uses it")
+    };
+    assert!(of("SHOP_MODLS_DIR"));
+    // The right one, and two of the other program.
+    for name in ["SHOP_MODELS_DIR", "MODELS_SHOP_DIR", "TOOL_LEVEL"] {
+        assert!(!of(name), "{name}");
+    }
+}

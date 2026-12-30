@@ -397,6 +397,7 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         .iter()
         .map(|r| r.name.as_str())
         .chain(ends.sets.iter().map(|s| s.name.as_str()))
+        .chain(ends.given.iter().map(|s| s.name.as_str()))
         .collect();
     // Where code sets a name it doesn't use it.
     let written: BTreeSet<(&str, u32, &str)> = ends
@@ -608,6 +609,8 @@ fn from_outside<'n>(
         let longest = wanted.iter().map(|w| w.len()).max().unwrap_or(0);
         let words = text.split(|c| !is_part(c));
         let words = words.filter(|w| !w.is_empty() && w.len() <= 2 * longest);
+        // The name itself, where the app is started, is no part of one.
+        let words = words.filter(|w| !beside.contains_key(w));
         let here: BTreeSet<String> = words
             .map(plain)
             .filter(|word| wanted.contains(word.as_str()))
