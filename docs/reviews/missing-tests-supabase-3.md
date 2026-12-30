@@ -10,6 +10,10 @@ one is a sentence on the page that GitHub has since shown to be wrong. The piece
 few lines in one function, with a test. The second is a correction of the page and a decision about one test of `server`. Whoever reads
 the difference can settle both.
 
+**Added after the review:** while I wrote it, the author pushed `e844cf5c4`. I read its difference, two files, and ran nothing. It
+makes the test wait until the run knows of the stop, explains the third failure on the page and weakens nothing. So it does what
+the second must-fix asks, and only the first one is open. The verdict and everything below are about the commit named at the top.
+
 Read: the difference from `d1c5290ef` to this commit (5 commits, 8 files), the page and all new tests. Paths are in
 `crates/checks/src/supabase/` unless they say otherwise. The examples are short and made-up code. No model was run.
 
