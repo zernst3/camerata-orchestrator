@@ -28,7 +28,7 @@ pub(super) fn add(lists: &mut Lists) {
         // One end at the app, and one at the server.
         let of = |is_app: bool| {
             let all = lists.sockets.iter();
-            all.filter(|(of, app)| *of == repo && *app == is_app)
+            all.filter(|one| one.repo == repo && one.is_app == is_app)
                 .count()
         };
         if (of(true), of(false)) != (1, 1) {

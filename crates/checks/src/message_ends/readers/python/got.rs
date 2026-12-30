@@ -10,6 +10,7 @@ use super::{Arguments, Walk};
 use crate::message_ends::fields::got::{Form, Gets, Got, Wired};
 use crate::message_ends::fields::{Body, Fields, Given, Shape};
 use crate::message_ends::form::End;
+use crate::message_ends::readers::web_socket::address::{Address, Socket};
 use crate::message_ends::readers::web_socket::{TO_APP, TO_SERVER};
 
 impl<'t> Walk<'t> {
@@ -224,7 +225,7 @@ impl<'t> Walk<'t> {
 
     /// The connections without a library that the code makes or takes, each with whether it is
     /// the end of the app.
-    pub(super) fn sockets(&self) -> Vec<(String, bool)> {
+    pub(super) fn sockets(&self) -> Vec<Socket> {
         const MAKES: &[&str] = &[
             "ws_connect(",
             "websockets.connect(",
@@ -244,11 +245,36 @@ impl<'t> Walk<'t> {
         let mut found = Vec::new();
         for file in &self.files {
             for (signs, is_app) in [(MAKES, true), (TAKES, false)] {
-                let count = signs.iter().map(|sign| file.source.matches(sign).count());
-                let one = (self.repo.to_string(), is_app);
-                found.extend(std::iter::repeat_n(one, count.sum()));
+                for sign in signs {
+                    for (start, _) in file.source.match_indices(sign) {
+                        let given = &file.source[start + sign.len()..];
+                        found.push(Socket {
+                            repo: self.repo.to_string(),
+                            is_app,
+                            address: address(given, is_app),
+                        });
+                    }
+                }
             }
         }
         found
+    }
+}
+
+/// The address in the arguments of a call: `"/live")`, `handler, "localhost", 8765)`.
+fn address(given: &str, is_app: bool) -> Address {
+    let line = given.trim_start().lines().next().unwrap_or_default();
+    let first = line.trim_start_matches('f');
+    let quote = first.chars().next().filter(|c| matches!(c, '"' | '\''));
+    let text = quote.and_then(|quote| first[1..].split(quote).next());
+    match (is_app, text) {
+        (true, Some(text)) => Address::of_page(text),
+        (true, None) => Address::default(),
+        (false, Some(path)) => Address::of_server(None, Some(path)),
+        (false, None) => {
+            let mut all = line.split([',', '=', ')']).map(str::trim);
+            let port = all.find(|one| one.len() > 1 && one.chars().all(|c| c.is_ascii_digit()));
+            Address::of_server(port, None)
+        }
     }
 }

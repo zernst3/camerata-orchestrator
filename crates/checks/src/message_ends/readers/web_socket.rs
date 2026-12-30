@@ -2,12 +2,15 @@
 //! `socket.send(JSON.stringify({ type: "paid", ... }))`. That field is the name, and which field
 //! it is counts as the channel.
 
+pub(in crate::message_ends) mod address;
 mod kept;
 mod sent_on;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{Library, Use};
+use address::{own_pairs, Address, Socket};
+
 use crate::client_server::app::flow::{Act, Start};
 use crate::client_server::syntax::{plain_key, At, FileId, Value};
 use crate::message_ends::code::written::Runs;
@@ -166,7 +169,13 @@ impl<'s> Walk<'_, '_, 's> {
         };
         let handler = code.argument(call, index);
         if let Some(function) = handler.and_then(|h| code.function(h)) {
-            self.count(Part::Server, function);
+            let path = code.argument(call, 0).map(|path| code.names(path));
+            let path = path.as_deref().and_then(only_text);
+            self.count(
+                Part::Server,
+                function,
+                Address::of_server(None, path.as_deref()),
+            );
             self.follow(Start::Param(function, 0), function, Part::Server, false);
         }
     }
@@ -188,7 +197,8 @@ impl<'s> Walk<'_, '_, 's> {
             self.lists.gaps.extend(gap.map(|gap| Gap { place, ..gap }));
         }
         if !is_elsewhere {
-            self.count(Part::App, call);
+            let address = self.address_of_page(call);
+            self.count(Part::App, call, address);
         }
         let address = self.code.argument(call, 0);
         let is_given = |a: At| matches!(self.code.program.value(a), Value::Param(..));
@@ -213,7 +223,8 @@ impl<'s> Walk<'_, '_, 's> {
             match handler.and_then(|h| self.code.function(h)) {
                 Some(function) => {
                     if path != ["clients", "forEach"] {
-                        self.count(Part::Server, function);
+                        let address = self.address_of_server(call);
+                        self.count(Part::Server, function, address);
                     }
                     let start = Start::Param(function, 0);
                     self.follow(start, function, Part::Server, false);
@@ -237,9 +248,44 @@ impl<'s> Walk<'_, '_, 's> {
     }
 
     /// One more connection of the repository, or one more place where a server takes them.
-    fn count(&mut self, part: Part, at: At) {
+    fn count(&mut self, part: Part, at: At, address: Address) {
         let repo = self.code.gap(None, TO_APP, at, "").repo;
-        self.lists.sockets.push((repo, part == Part::App));
+        self.lists.sockets.push(Socket {
+            repo,
+            is_app: part == Part::App,
+            address,
+        });
+    }
+
+    /// `new WebSocket(url)`: what all texts that it may be have in common.
+    fn address_of_page(&self, call: At) -> Address {
+        let names = self.code.argument(call, 0).map(|a| self.code.names(a));
+        let all = names.unwrap_or_default().into_iter();
+        let mut all = all.map(|name| Address::of_page(&name.pattern.to_string()));
+        match all.next() {
+            Some(first) if all.all(|other| other == first) => first,
+            _ => Address::default(),
+        }
+    }
+
+    /// `new WebSocketServer({ port: 8080, path: "/live" })`
+    fn address_of_server(&self, call: At) -> Address {
+        let options = self.code.argument(call, 0);
+        let Some(options) = options.and_then(|options| self.code.object(options)) else {
+            return Address::default();
+        };
+        let path = self.code.names_of_member(options, "path");
+        let port = self.code.member_in(options, "port").and_then(|port| {
+            let port = match self.code.program.value(port) {
+                Value::Code(made) => made,
+                _ => port,
+            };
+            let module = self.code.program.module(port.file)?;
+            // `process.env.PORT || 8080`
+            let text = module.tree.text(port.node);
+            Some(text.rsplit(['|', '?']).next().unwrap_or(text).trim())
+        });
+        Address::of_server(port, path.as_deref().and_then(only_text).as_deref())
     }
 
     fn follow(&mut self, start: Start<'s>, at: At, part: Part, is_elsewhere: bool) {
@@ -550,7 +596,7 @@ impl<'s> Walk<'_, '_, 's> {
                     continue;
                 }
                 let method = At { file, node };
-                self.count(Part::Server, method);
+                self.count(Part::Server, method, Address::default());
                 self.follow(Start::Param(method, 0), method, Part::Server, false);
                 self.receives_as(method, method, Part::Server, ("", 1), false);
             }
@@ -777,6 +823,14 @@ fn is_foreign(address: &str) -> bool {
     host.contains('.') && !is_own.iter().any(|own| host.starts_with(own))
 }
 
+/// The one text that a value is.
+fn only_text(names: &[Written]) -> Option<String> {
+    match names {
+        [only] => only.pattern.plain().map(str::to_string),
+        _ => None,
+    }
+}
+
 fn is_called_a_socket(name: &str) -> bool {
     let name = name.to_lowercase();
     let whole = ["ws", "client", "conn", "connection", "peer"];
@@ -787,6 +841,7 @@ fn is_called_a_socket(name: &str) -> bool {
 /// other end nobody knows is one where not a single name of its file is known there.
 pub(in crate::message_ends) fn settle(lists: &mut Lists) {
     let is_ours = |end: &End| matches!(end.road, TO_APP | TO_SERVER);
+    let own = own_pairs(lists);
     let all_apart = std::mem::take(&mut lists.apart);
     let mut taken: BTreeSet<(&'static str, Pattern)> = BTreeSet::new();
     for end in lists.ends.iter().filter(|end| is_ours(end)) {
@@ -869,6 +924,7 @@ pub(in crate::message_ends) fn settle(lists: &mut Lists) {
                     && is_by_its_messages(&of_connection(apart, &apart.connection), true)
             })
     };
+    let has_met = |of: &(String, String, bool)| own.contains(&of.0) || has_met(of);
     let is_known = |end: &End| has_met(&end_of(end));
     let every = Pattern::any();
     // A connection to another program says nothing of the names that ours takes and sends.

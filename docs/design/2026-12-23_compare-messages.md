@@ -361,6 +361,12 @@ Own numbers: both sets are as before (43 certain, 7 "can't tell", 1 without a wo
 
 Still open: a message that is stored or cleaned before it goes out (`m = clean(m)`, `await save(m)`), a text put together around it, and two connections in one page without a type.
 
+**Round 14, third part: the address of a web socket.** "The code does not show the program at the other end" was also said when a page and the one server of the repository had no name in common because one of them was wrong. Now the address decides too. When the repository has one connection at each end, and the page's address has the server's path or port, the two belong together, and a type that only one side knows is a difference.
+
+It stays "can't tell" when the address has neither, as with `location.host` alone, when the server asks for no type, and when the two sides hold the type in fields of different names. Tried with 25 correct ways of reading a type and with 5 addresses that lead somewhere else: no false report. The second and the third of these limits came from an older test, where the first version of this rule gave a false "agrees" and four false reports.
+
+Own numbers: nothing moved, neither in the two sets nor on the 63 practice apps. Hardly any of them has both ends of a plain web socket in one repository.
+
 ## For the owner
 
 1. **The sentence about fields.** Section 6 says that fields wait until the owner approves a sentence in the rule. The order of 2026-12-29 asks for the comparison of fields, so it is built and speaks to the operator only. No text of a rule has changed. Before a client sees such a finding, the rule needs that sentence.

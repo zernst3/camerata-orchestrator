@@ -6,6 +6,7 @@ use super::code::Written;
 use super::fields::got::Gets;
 use super::fields::Body;
 use super::pattern::Pattern;
+use super::readers::web_socket::address::Socket;
 use crate::client_server::Place;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -234,8 +235,8 @@ pub struct Lists {
     pub(super) nameless: Vec<End>,
     /// Where a message is received that only goes out again.
     pub(super) sent_on: Vec<(String, Place)>,
-    /// The connections without a library: the repository, and whether it is the end of the app.
-    pub(super) sockets: Vec<(String, bool)>,
+    /// The connections without a library.
+    pub(super) sockets: Vec<Socket>,
     /// The functions that get a message whole, for what they send on.
     pub(super) gets: BTreeSet<Gets>,
 }
