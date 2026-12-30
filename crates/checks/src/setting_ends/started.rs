@@ -8,7 +8,7 @@ use super::deployment::{compose, docker, fly, Named, Service};
 use super::example_file::at;
 use super::form::{Ends, Kind, Near, Set, SettingName};
 use super::images::{lies_in, Images};
-use super::names::near;
+use super::names::{is_other_order, near};
 use super::parts::plain;
 use super::programs::{is_compose, is_dockerfile, is_host, is_published, joined, plain_image};
 use crate::arch_checker::RepoView;
@@ -71,6 +71,8 @@ struct Block<'f> {
     runs: Runs,
     /// The files and folders whose code the program has.
     has: Vec<String>,
+    /// It is built from the repository, or shares its settings with something that is.
+    is_built: bool,
 }
 
 /// What the files show about the program that gets some names.
@@ -154,6 +156,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 names: service.args.clone(),
                 runs: Runs::Others,
                 has: Vec::new(),
+                is_built: false,
             });
             blocks.push(Block {
                 path,
@@ -170,6 +173,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                     Runs::Something
                 },
                 has: of_app.unwrap_or_default(),
+                is_built: service.context.is_some() || service.is_shared,
             });
         }
     }
@@ -185,6 +189,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 names: docker.of_others,
                 runs: Runs::Others,
                 has: Vec::new(),
+                is_built: false,
             });
             let has = images.of_file(path).filter(&reads_there);
             let is_own = has.is_some();
@@ -212,6 +217,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
                 false => Runs::Something,
             },
             has: parts,
+            is_built: true,
         });
     }
     let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
@@ -246,15 +252,30 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             .to_string();
         for (name, line) in block.names {
             // Nobody has two settings that differ in one letter, whoever reads the other one.
+            // What is built here has a line for a name with another word too, and is no proof.
             let mut all = read.iter();
-            if !is_own && !all.any(|read| near(read, name) == Some(Near::Slip)) {
+            let is_like = |read: &&str| match near(read, name) {
+                Some(Near::Slip) => true,
+                Some(near) if block.is_built && block.runs != Runs::Others => {
+                    is_other_order(read, name)
+                        || (near <= Near::Similar
+                            && read.split('_').next() == name.split('_').next())
+                }
+                _ => false,
+            };
+            if !is_own && !all.any(is_like) {
                 continue;
             }
             let place = at(block.path, line + 1);
             ends.handed.insert((place.file.clone(), place.line));
-            if block.runs == Runs::TheApp {
+            if block.runs == Runs::TheApp || (block.is_built && !is_own) {
+                // Without any code it is no proof.
                 let line = (place.file.clone(), place.line);
-                ends.own_starts.insert(line, block.has.clone());
+                let has = match is_own {
+                    true => block.has.clone(),
+                    false => Vec::new(),
+                };
+                ends.own_starts.insert(line, has);
             }
             let is_right = |other: &&&str| read.contains(**other) && near(other, name).is_some();
             let kind = match given.iter().find(is_right) {

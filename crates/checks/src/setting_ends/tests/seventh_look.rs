@@ -208,3 +208,27 @@ fn a_name_with_the_word_of_a_tool_and_another_word() {
     assert!(!of("HF_HOME").iter().any(|l| l.contains("HF_")));
     assert!(!of("PIP_NO_CACHE_DIR").iter().any(|l| l.contains("PIP_")));
 }
+
+#[test]
+fn a_name_in_an_image_that_is_no_proof_still_has_its_line() {
+    let text = "services:\n  web:\n    build: .\n    environment:\n      MAIL_KEY: a\n";
+    for name in ["MAIL_KEY", "MAIL_KEY_API"] {
+        let text = text.replace("MAIL_KEY", name);
+        let docker = "FROM acme/base:1\nCOPY . .\n";
+        let files = [
+            ("app/a.py", CODE),
+            EXAMPLE,
+            ("compose.yml", &text),
+            ("Dockerfile", docker),
+        ];
+        let said = lines(&compared(&files));
+        assert!(
+            said.iter().any(|l| l.contains("MAIL_")),
+            "{name}: {said:#?}"
+        );
+        assert!(
+            !said.iter().any(|l| l.starts_with("other name")),
+            "{name}: {said:#?}"
+        );
+    }
+}
