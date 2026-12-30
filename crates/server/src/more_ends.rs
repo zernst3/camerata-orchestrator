@@ -10,6 +10,7 @@
 //! Each has a switch of its own, off by default ([`MoreEnds::from_env`]). With all of them off
 //! nothing here runs. The table of what was decided is `docs/design/three-comparisons.md`.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,7 +18,9 @@ use std::time::Duration;
 use camerata_api_types::features::Feature;
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::client_server::Place;
-use camerata_checks::ends_files::{is_env_file, may_hold_code, may_name_something};
+use camerata_checks::ends_files::{
+    is_env_file, may_hold_code, may_name_something, text_of_code, MAX_LOOKED_THROUGH,
+};
 use camerata_checks::ends_stop::Stop;
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::{message_ends, schedule_ends, setting_ends, stored_ends, tool_ends};
@@ -154,6 +157,8 @@ pub(crate) struct Repo {
     files: Vec<(String, String)>,
     /// Files that exist and are not in `files`, each with the reason. An end may stand there.
     missing: Vec<(String, String)>,
+    /// The text of those that are only too large or too deep to be read as code.
+    texts: BTreeMap<String, String>,
 }
 
 /// The most that is read beside the inspected files.
@@ -186,6 +191,28 @@ impl Repo {
         }
         let folder = |path: &String| (path.clone(), "a submodule that was not fetched".to_string());
         missing.extend(found.submodules.iter().map(folder));
+        // A zero sign in the text of code: the file is read all the same.
+        let mut left = MAX_MORE_BYTES;
+        for path in &found.skipped_unreadable {
+            if let Ok(text) = read_text(&root.join(path), root, left) {
+                left -= text.len();
+                missing.retain(|(known, _)| known != path);
+                files.push((path.clone(), text));
+            }
+        }
+        let mut texts = BTreeMap::new();
+        let too_much = [
+            &found.skipped_oversize,
+            &found.skipped_long_line,
+            &found.skipped_too_deep,
+        ];
+        for path in too_much.into_iter().flatten().filter(|p| may_hold_code(p)) {
+            let limit = left.min(MAX_LOOKED_THROUGH);
+            if let Ok(text) = read_up_to(&root.join(path), root, limit) {
+                left -= text.len();
+                texts.insert(path.clone(), text);
+            }
+        }
         if found.reference_truncated {
             let why = "over the limit on the number of files".to_string();
             missing.push(("(more files that a tool wrote)".to_string(), why));
@@ -194,7 +221,6 @@ impl Repo {
             let why = "the list of committed files could not be read".to_string();
             missing.push(("(files that git ignores)".to_string(), why));
         }
-        let mut left = MAX_MORE_BYTES;
         for (paths, is_text) in [
             (&found.generated, true),
             (&found.not_inspected, true),
@@ -212,7 +238,11 @@ impl Repo {
                 }
             }
         }
-        Self { files, missing }
+        Self {
+            files,
+            missing,
+            texts,
+        }
     }
 
     /// The missing files that code may stand in.
@@ -259,18 +289,20 @@ fn links_out(root: &Path, found: &ExtractedRepo) -> Vec<String> {
 const NOT_TEXT: &str = "it could not be read as text";
 
 fn read_text(full: &Path, root: &Path, left: usize) -> Result<String, &'static str> {
+    read_up_to(full, root, left.min(MAX_FILE_BYTES))
+}
+
+fn read_up_to(full: &Path, root: &Path, left: usize) -> Result<String, &'static str> {
     if !is_regular_file_inside(root, full) {
         return Err("links are not followed");
     }
     let size = std::fs::metadata(full).map_or(u64::MAX, |m| m.len());
-    if size > MAX_FILE_BYTES.min(left) as u64 {
+    if size > left as u64 {
         return Err("it is too large to read");
     }
-    let text = std::fs::read(full).ok().map(String::from_utf8);
-    match text {
-        Some(Ok(text)) if !text.contains('\0') => Ok(text),
-        _ => Err(NOT_TEXT),
-    }
+    let bytes = std::fs::read(full).ok();
+    let text = bytes.and_then(|bytes| text_of_code(&full.to_string_lossy(), bytes));
+    text.ok_or(NOT_TEXT)
 }
 
 /// One comparison inside a repository: its lines.
@@ -384,13 +416,10 @@ fn ai_tools(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
 fn stored_data(view: &RepoView<'_>, repo: &Repo) -> Vec<String> {
     let mut ends = stored_ends::stored_ends(view);
     if !ends.uses.is_empty() {
-        let missing = repo.missing_code();
-        ends.not_counted
-            .extend(missing.map(|(path, why)| stored_ends::form::NotCounted {
-                place: top(path),
-                reason: why.clone(),
-                hides: stored_ends::form::Hides::of_missing(path),
-            }));
+        for (path, why) in repo.missing_code() {
+            let text = repo.texts.get(path).map(String::as_str);
+            stored_ends::add_unread(&mut ends, path, why, text);
+        }
     }
     stored_ends::compare::compare(&ends).lines()
 }

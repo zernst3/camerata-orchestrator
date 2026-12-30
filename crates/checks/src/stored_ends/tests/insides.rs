@@ -274,3 +274,99 @@ export const load = () => {{
 export const load = (me) => { const saved = JSON.parse(localStorage.getItem('line') ?? '{}'); return saved.principal !== me || typeof saved.n !== 'number' ? 0 : saved.n; };";
     is_fault(bad, "`owner` is written");
 }
+
+/// What an older version saved is taken over, and the new value has a version or a date that
+/// nobody reads.
+#[test]
+fn an_old_field_beside_a_date_that_nobody_reads_is_no_fault() {
+    let app = |written: &str, read: &str| {
+        format!("export const save = (items, theme) => localStorage.setItem('line', JSON.stringify({{ {written} }}));
+export const load = () => {{ const p = JSON.parse(localStorage.getItem('line') ?? '{{}}'); {read} }};")
+    };
+    for (written, read) in [
+        (
+            "version: 2, items",
+            "return { items: p.items ?? [], coupon: p.coupon ?? null };",
+        ),
+        (
+            "theme, savedAt: Date.now()",
+            "const old = p.colour; if (old) return old; return p.theme;",
+        ),
+        (
+            "theme, savedAt: Date.now()",
+            "if (p.mode === 'night') return 'dark'; return p.theme;",
+        ),
+    ] {
+        let found = compared(&[("src/a.ts", &app(written, read))]);
+        assert_eq!(differences(&found), [""; 0], "{read}");
+        assert_eq!(found.without.len(), 1, "{read} {:#?}", found.lines());
+    }
+    // The two names are alike.
+    is_fault(
+        &app("version: 2, itemsList: items", "return p.items ?? [];"),
+        "reads `items` from it, and nothing writes that. `itemsList` is written",
+    );
+}
+
+#[test]
+fn a_text_of_an_older_version_is_worth_knowing() {
+    let save =
+        "export const save = (dark) => localStorage.setItem('mode', dark ? 'dark' : 'light');\n";
+    let old = "export const load = () => { if (localStorage.getItem('mode') === 'night') return 'dark'; return localStorage.getItem('mode'); };";
+    let found = compared(&[("src/a.ts", &format!("{save}{old}"))]);
+    assert_eq!(
+        (found.differences.len(), found.without.len()),
+        (0, 1),
+        "{:#?}",
+        found.lines()
+    );
+    is_fault(
+        &format!("{save}export const isDark = () => localStorage.getItem('mode') === 'night';"),
+        "compares it with `night`",
+    );
+}
+
+/// The key comes from a function with a parameter, and the app calls it with a plain text or with
+/// a value.
+#[test]
+fn a_key_from_a_function_is_compared_whatever_it_is_called_with() {
+    let app = |read: &str, calls: &str| {
+        format!("const key = (s) => `ui.${{s}}`;
+export const save = (s, a) => localStorage.setItem(key(s), JSON.stringify({{ open: a, width: 3 }}));
+export const load = (s) => {{ const p = JSON.parse(localStorage.getItem(key(s))); return [p.{read}, p.width]; }};
+{calls}")
+    };
+    for calls in [
+        "",
+        "load('a'); save(user.id, 1);",
+        "load(user.id); save('a', 1);",
+        "load('a'); save('a', 1);",
+        "load('a'); load(user.id); save(user.id, 1);",
+    ] {
+        is_quiet(&app("open", calls));
+        is_fault(&app("isOpen", calls), "reads `isOpen` from it");
+    }
+}
+
+/// The helper of an app is one object, and its methods call one another by `this`.
+#[test]
+fn a_method_that_uses_another_one_of_its_object_is_followed() {
+    let store = "export const Store = {
+  get(key) { return JSON.parse(localStorage.getItem(key)); },
+  set(key, value) { localStorage.setItem(key, JSON.stringify(value)); },
+  add(key, name) { const all = this.get(key) || {}; all[name] = true; [1].forEach(() => this.set(key, all)); },
+};";
+    let app = |key: &str| {
+        let used = format!("import {{ Store }} from './store';\nexport const open = () => Store.get('open-parts');\nexport const fold = (n) => Store.add('{key}', n);");
+        compared(&[("src/store.js", store), ("src/a.js", &used)])
+    };
+    assert_eq!(app("open-parts").both_ends, 1);
+    let wrong = differences(&app("openParts"));
+    assert_eq!(wrong.len(), 1);
+    // Both places are those that give the name, and not the helper.
+    assert!(
+        wrong[0].contains("in src/a.js:2, and nothing writes it"),
+        "{wrong:?}"
+    );
+    assert!(wrong[0].contains("in src/a.js:3"), "{wrong:?}");
+}

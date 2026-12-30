@@ -273,6 +273,7 @@ fn the_left_out_files_are_read_or_named() {
         ("Makefile", "run:\n\tSHOP_URL=x node a.js\n"),
         ("src/made.ts", "// @generated\nexport const b = 2;\n"),
         ("src/agreed.ts", "export const c = 3;\n"),
+        ("src/zero.ts", "export const separator = \"a\0b\";\n"),
         ("blob.bin", "a\0b"),
         ("logo.png", "png"),
     ]);
@@ -296,7 +297,7 @@ fn the_left_out_files_are_read_or_named() {
     let repo = Repo::read(dir.path(), &found);
     let mut read: Vec<&str> = repo.files.iter().map(|(path, _)| path.as_str()).collect();
     read.sort_unstable();
-    assert_eq!(read, ["Makefile", "src/a.ts", "src/made.ts"]);
+    assert_eq!(read, ["Makefile", "src/a.ts", "src/made.ts", "src/zero.ts"]);
     let mut missing: Vec<(&str, &str)> = repo
         .missing
         .iter()

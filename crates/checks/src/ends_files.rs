@@ -76,9 +76,44 @@ pub fn may_hold_code(path: &str) -> bool {
         && !NO_CODE.iter().any(|end| lower.ends_with(end))
 }
 
+/// The most of a file that is looked through for the names of its ends when it is too large to be
+/// read as code.
+pub const MAX_LOOKED_THROUGH: usize = 16 * 1024 * 1024;
+
+/// The text of a file with code. A zero sign inside a text (`"a\0b"`, written as it is) is valid
+/// code, and only a few of them stand there: many mean another encoding or no text at all. Each
+/// becomes another control sign, because a parser takes a zero for the end of the file.
+pub fn text_of_code(path: &str, bytes: Vec<u8>) -> Option<String> {
+    let text = String::from_utf8(bytes).ok()?;
+    let zeros = text.bytes().filter(|byte| *byte == 0).count();
+    match zeros {
+        0 => Some(text),
+        1..=20 if may_hold_code(path) && has_a_code_ending(path) => {
+            Some(text.replace('\0', "\u{1}"))
+        }
+        _ => None,
+    }
+}
+
+fn has_a_code_ending(path: &str) -> bool {
+    crate::client_server::syntax::is_ecma(path) || path.to_ascii_lowercase().ends_with(".py")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_sign_in_the_text_of_code_is_no_reason_to_leave_the_file_out() {
+        let read = |path: &str, text: &str| text_of_code(path, text.as_bytes().to_vec());
+        let known = read("src/a.ts", "const SEP = '\0';");
+        assert_eq!(known.as_deref(), Some("const SEP = '\u{1}';"));
+        assert!(read("a.py", "S = '\0'").is_some());
+        assert_eq!(read("blob.bin", "a\0b"), None);
+        assert_eq!(read("src/a.ts", &"a\0".repeat(100)), None);
+        assert_eq!(text_of_code("src/a.ts", vec![0xff, 0xfe]), None);
+        assert!(read("notes", "text").is_some());
+    }
 
     #[test]
     fn a_file_that_could_not_be_read_matters_when_an_end_may_stand_in_it() {

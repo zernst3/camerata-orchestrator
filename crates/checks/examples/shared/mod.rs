@@ -1,17 +1,21 @@
 //! Both examples walk the same way. Keep the original message counter's file set and gap texts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use camerata_checks::ends_files::may_name_something;
+use camerata_checks::ends_files::{
+    may_hold_code, may_name_something, text_of_code, MAX_LOOKED_THROUGH,
+};
 
 #[derive(Default)]
 pub struct Folder {
     pub name: String,
     pub files: Vec<(String, String)>,
     pub not_given: Vec<(String, String)>,
+    /// The text of those that are only too large to be read as code.
+    pub texts: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,6 +104,16 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
     let inspection = selection == Selection::Inspection;
     let limit = if inspection { 1024 * 1024 } else { 1_000_000 };
     let too_large = entry.metadata().is_ok_and(|m| m.len() > limit);
+    let is_looked_through = || {
+        let size = entry.metadata().map_or(u64::MAX, |m| m.len());
+        inspection && may_hold_code(&path) && size <= MAX_LOOKED_THROUGH as u64
+    };
+    if too_large && is_looked_through() {
+        let text = fs::read(entry.path()).ok();
+        if let Some(text) = text.and_then(|bytes| text_of_code(&path, bytes)) {
+            folder.texts.insert(path.clone(), text);
+        }
+    }
     let why = if too_large {
         if inspection {
             "it is too large to read"
@@ -109,9 +123,15 @@ fn read_file(entry: fs::DirEntry, path: String, selection: Selection, folder: &m
     } else if inspection && folder.files.len() >= 20_000 {
         "over the limit on the number of files"
     } else {
-        match fs::read_to_string(entry.path()) {
-            Ok(text) if inspection && text.contains('\0') => "it could not be read as text",
+        let text = match inspection {
+            true => fs::read(entry.path()).and_then(|bytes| {
+                text_of_code(&path, bytes).ok_or_else(|| io::ErrorKind::InvalidData.into())
+            }),
+            false => fs::read_to_string(entry.path()),
+        };
+        match text {
             Ok(text) if inspection && text.lines().any(|line| line.len() > 99_984) => {
+                folder.texts.insert(path.clone(), text);
                 "a line in it is too long"
             }
             Ok(text) => {

@@ -28,7 +28,19 @@ pub(super) struct Words(HashMap<String, usize>);
 impl Words {
     pub(super) fn new<'a>(keys: impl Iterator<Item = &'a str>) -> Self {
         let mut found: HashMap<String, usize> = HashMap::new();
-        for key in keys.collect::<BTreeSet<_>>() {
+        let keys: BTreeSet<&str> = keys.collect();
+        // A helper that keeps the time beside each key makes `cart:ts` and `theme:ts`. They say
+        // nothing about how common a word is.
+        let extended = |key: &'a str| {
+            let mut splits = key.char_indices().filter(|(_, c)| !c.is_alphanumeric());
+            splits.find_map(|(at, _)| keys.contains(&key[..at]).then(|| &key[at..]))
+        };
+        let mut endings: HashMap<&str, usize> = HashMap::new();
+        for ending in keys.iter().filter_map(|key| extended(key)) {
+            *endings.entry(ending).or_default() += 1;
+        }
+        let is_beside = |key: &&&'a str| extended(key).is_some_and(|end| endings[end] > 1);
+        for key in keys.iter().filter(|key| !is_beside(key)) {
             for word in words(key).into_iter().collect::<BTreeSet<_>>() {
                 *found.entry(word).or_default() += 1;
             }
@@ -74,6 +86,31 @@ impl Words {
         let is_near = same.len() + 1 == short.len() && same.iter().any(is_rare);
         is_near.then_some(Near::OneWord)
     }
+}
+
+/// Whether two names are the same words with another ending (`app.lang`, `app.language`), or one
+/// has a word more at its end.
+pub(super) fn are_variants(one: &str, other: &str) -> bool {
+    let (short, long) = (words(one), words(other));
+    let (short, long) = match short.len() <= long.len() {
+        true => (short, long),
+        false => (long, short),
+    };
+    if short.is_empty() || one.matches("{}").count() != other.matches("{}").count() {
+        return false;
+    }
+    if long.len() == short.len() + 1 {
+        return long.starts_with(&short);
+    }
+    let same = short.iter().zip(&long).filter(|(one, other)| one != other);
+    let mut others = same.map(|(one, other)| match one.len() <= other.len() {
+        true => (one, other),
+        false => (other, one),
+    });
+    let (Some((start, whole)), None) = (others.next(), others.next()) else {
+        return false;
+    };
+    short.len() == long.len() && start.chars().count() > 2 && whole.starts_with(start.as_str())
 }
 
 /// The words of a key in small letters: `cartItems:v2` is `cart`, `items`, `v2`.

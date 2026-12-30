@@ -9,7 +9,7 @@ use camerata_checks::client_server::Place;
 use camerata_checks::ends_files::{is_env_file, may_hold_code};
 use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::message_ends::{self, Like, Outcome, Reason, Side};
-use camerata_checks::stored_ends::form::{Act, Hides, NotCounted};
+use camerata_checks::stored_ends::form::Act;
 use camerata_checks::tool_ends::form::{NotRead, RunBy};
 use camerata_checks::{schedule_ends, setting_ends, stored_ends, tool_ends};
 use serde::Serialize;
@@ -270,12 +270,10 @@ fn tools(view: &RepoView<'_>, folder: &Folder) -> Counts {
 fn stored(view: &RepoView<'_>, folder: &Folder) -> Counts {
     let mut ends = stored_ends::stored_ends(view);
     if !ends.uses.is_empty() {
-        let missing = missing_code(folder).map(|(path, why)| NotCounted {
-            place: top(path),
-            reason: why.clone(),
-            hides: Hides::of_missing(path),
-        });
-        ends.not_counted.extend(missing);
+        for (path, why) in missing_code(folder) {
+            let text = folder.texts.get(path).map(String::as_str);
+            stored_ends::add_unread(&mut ends, path, why, text);
+        }
     }
     let found = stored_ends::compare::compare(&ends);
     let uses = |act| ends.uses.iter().filter(|u| u.act == act).count();

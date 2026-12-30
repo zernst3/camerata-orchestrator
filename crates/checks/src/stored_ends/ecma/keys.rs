@@ -78,6 +78,7 @@ impl<'s> Finder<'_, '_, 's> {
             program: self.program,
             callers: self.callers,
             key: text,
+            calls,
             looks: Cell::new(MAX_LOOKS),
         };
         let nothing = Got {
@@ -114,7 +115,8 @@ impl<'s> Finder<'_, '_, 's> {
             store: done.store,
             act: done.act,
             key: text,
-            place: Place::of(program, self.here(node)),
+            // Where the name is given. A helper that all keys go through says nothing about one.
+            place: Place::of(program, last),
             named,
             within,
             inside: got.inside,

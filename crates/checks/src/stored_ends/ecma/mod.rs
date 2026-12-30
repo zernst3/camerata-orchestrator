@@ -4,15 +4,18 @@
 //! browser's own: <https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API> and
 //! <https://developer.mozilla.org/en-US/docs/Web/API/Document/cookie>.
 
+mod aliases;
 mod inside;
 mod keys;
 mod looked_at;
 mod names;
 mod packages;
 mod page;
+mod scripts;
 mod written;
 
 use self::keys::Done;
+pub(super) use self::scripts::beside_code;
 use super::form::{Act, Hides, NotCounted, Store, StoredEnds};
 use super::packages::{not_read, reason};
 use crate::client_server::syntax::module::Module;
@@ -32,6 +35,30 @@ const MAX_KEYS: usize = 40;
 const OF_STORE: &[&str] = &["getItem", "setItem", "removeItem", "clear", "key", "length"];
 
 pub(super) fn read(files: &[(String, String)]) -> StoredEnds {
+    let pages = scripts::of_pages(files);
+    let settings = aliases::of_folders(files);
+    if pages.is_empty() && settings.is_empty() {
+        return read_code(files);
+    }
+    // The program holds one list of files, and only such an app pays for the copy.
+    let is_replaced = |path: &str| {
+        let folder = &path[..path.rfind('/').map_or(0, |at| at + 1)];
+        let is_config = path[folder.len()..].contains("sconfig");
+        is_config
+            && settings
+                .iter()
+                .any(|(own, _)| own.strip_prefix(folder) == Some("jsconfig.json"))
+    };
+    let code = files
+        .iter()
+        .filter(|(path, _)| scripts::is_for_code(path) && !is_replaced(path));
+    let all: Vec<(String, String)> = code.cloned().chain(pages).chain(settings.clone()).collect();
+    let mut ends = read_code(&all);
+    scripts::name_pages(&mut ends);
+    ends
+}
+
+fn read_code(files: &[(String, String)]) -> StoredEnds {
     let (program, unread) = Program::read(files, |path| !skipped(path));
     let mut ends = StoredEnds::default();
     let callers = CallsByFunction::default();
@@ -48,8 +75,13 @@ pub(super) fn read(files: &[(String, String)]) -> StoredEnds {
         }
     }
     names::find(&program, &mut ends);
+    let is_whole = |file: &str| {
+        let module = program.file_at(file).and_then(|file| program.module(file));
+        module.is_some_and(|module| !module.tree.lacks_code())
+    };
+    let unread = unread.into_iter().filter(|(file, _)| !is_whole(file));
     ends.not_counted
-        .extend(unread.into_iter().map(|(file, reason)| NotCounted {
+        .extend(unread.map(|(file, reason)| NotCounted {
             place: Place::top(&file),
             reason: reason.to_string(),
             hides: Hides::File,

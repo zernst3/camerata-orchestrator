@@ -6,7 +6,7 @@
 //! holds its parent, its scope and the end of its subtree, so each question is one lookup, no
 //! walk recurses and the tree itself can be dropped.
 
-use tree_sitter::{Language, Tree};
+use tree_sitter::{Language, Node, Tree};
 
 /// One node of a [`Syntax`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -118,6 +118,12 @@ impl<'s> Syntax<'s> {
     /// Whether the grammar could not read some part of the file.
     pub(crate) fn damaged(&self) -> bool {
         self.damaged
+    }
+
+    /// Whether some code of the file may be missing. A damaged file whose only trouble is a sign in
+    /// the text of a page lacks nothing.
+    pub(crate) fn lacks_code(&self) -> bool {
+        !self.breaks.is_empty()
     }
 
     /// Whether code around or inside the node may be missing, because the grammar could not read
@@ -248,8 +254,10 @@ impl<'s> Syntax<'s> {
     }
 }
 
-/// What the grammar could not read, but for two things that take nothing away: a sign such as `&`
-/// in the text of a page, and the `!` it wants after the types of a tagged template.
+/// What the grammar could not read, but for things that take nothing away: a sign such as `&` in the
+/// text of a page, the tag of a template that names its types (``sql<Row[]>`..` ``, or the `!` it
+/// wants after them), and a type such as `import('./x').T['id']` with the `;` it wants after a part
+/// of it.
 fn breaks(tree: &Tree) -> Vec<(u32, u32)> {
     let mut found = Vec::new();
     let mut open = vec![tree.root_node()];
@@ -257,12 +265,15 @@ fn breaks(tree: &Tree) -> Vec<(u32, u32)> {
         if !node.has_error() && !node.is_missing() {
             continue;
         }
-        let is_text = node.is_error()
-            && node
-                .parent()
-                .is_some_and(|up| matches!(up.kind(), "jsx_element" | "jsx_fragment"));
+        let is_no_code = node.is_error()
+            && node.parent().is_some_and(|up| {
+                matches!(
+                    up.kind(),
+                    "jsx_element" | "jsx_fragment" | "type_annotation"
+                )
+            });
         if node.is_error() || node.is_missing() {
-            if !is_text && node.kind() != "!" {
+            if !is_no_code && !is_tag(node) && !matches!(node.kind(), "!" | ";") {
                 let place = |byte| u32::try_from(byte).unwrap_or(u32::MAX);
                 found.push((place(node.start_byte()), place(node.end_byte())));
             }
@@ -272,4 +283,15 @@ fn breaks(tree: &Tree) -> Vec<(u32, u32)> {
         open.extend(node.children(&mut cursor));
     }
     found
+}
+
+/// `sql<Row[]>` in front of a template: a name with types, and nothing else.
+fn is_tag(error: Node<'_>) -> bool {
+    let only = error
+        .named_child(0)
+        .filter(|_| error.named_child_count() == 1);
+    only.is_some_and(|only| only.kind() == "instantiation_expression" && !only.has_error())
+        && error
+            .next_sibling()
+            .is_some_and(|next| next.kind() == "template_string")
 }

@@ -39,6 +39,8 @@ pub(super) struct Ends {
     pub(super) is_written: bool,
     pub(super) is_read: bool,
     pub(super) is_removed: bool,
+    /// The missing end is only one that a key with a gap may become: that key, and its place.
+    pub(super) fits: Option<(String, Place)>,
 }
 
 /// Every key, each store by itself, in the order of the code.
@@ -56,6 +58,7 @@ pub(super) fn keys(ends: &StoredEnds) -> Vec<Ends> {
                 is_written: false,
                 is_read: false,
                 is_removed: false,
+                fits: None,
             });
             keys.len() - 1
         });
@@ -68,6 +71,19 @@ pub(super) fn keys(ends: &StoredEnds) -> Vec<Ends> {
         place.get_or_insert_with(|| one.place.clone());
         *is_done = true;
     }
+    // Uses that are made at one place of the code belong together whatever stands in the gap.
+    let is_one_place = |one: &Ends, other: &Ends, act: Act| {
+        let of = |key: &Ends| -> Vec<&super::form::StoredUse> {
+            let uses = ends.uses.iter();
+            uses.filter(|u| u.store == key.store && u.key == key.key)
+                .collect()
+        };
+        let there = of(other);
+        let there: Vec<_> = there.into_iter().filter(|u| u.act == act).collect();
+        of(one)
+            .iter()
+            .any(|a| there.iter().any(|b| a.is_named_as(b)))
+    };
     // Only a key with a gap can meet one that is written in another way.
     let with_gap: Vec<usize> = (0..keys.len())
         .filter(|at| keys[*at].key.contains("{}"))
@@ -82,6 +98,20 @@ pub(super) fn keys(ends: &StoredEnds) -> Vec<Ends> {
                 && meets(&keys[gap].key, &keys[other].key);
             if is_one {
                 for (to, from) in [(gap, other), (other, gap)] {
+                    let missing = match (&keys[to].written, &keys[to].read) {
+                        (Some(_), None) if !keys[to].is_read => Some((Act::Read, &keys[from].read)),
+                        (None, Some(_)) if !keys[to].is_written => {
+                            Some((Act::Write, &keys[from].written))
+                        }
+                        _ => None,
+                    };
+                    if let (false, Some((act, Some(place)))) =
+                        (keys[to].key.contains("{}"), missing)
+                    {
+                        if !is_one_place(&keys[to], &keys[from], act) {
+                            keys[to].fits = Some((keys[from].key.clone(), place.clone()));
+                        }
+                    }
                     keys[to].is_written |= keys[from].written.is_some();
                     keys[to].is_read |= keys[from].read.is_some();
                     keys[to].is_removed |= keys[from].removed.is_some();
@@ -98,6 +128,22 @@ pub(super) fn loose(ends: &StoredEnds) -> Vec<LooseEnd> {
 }
 
 impl Ends {
+    /// The key as one with one end, when its other end only fits a gap.
+    pub(super) fn fitting(&self) -> Option<LooseEnd> {
+        self.fits.as_ref()?;
+        let (side, place) = match (&self.written, &self.read) {
+            (Some(place), None) => (Side::Written, place),
+            (None, Some(place)) => (Side::Read, place),
+            _ => return None,
+        };
+        Some(LooseEnd {
+            store: self.store,
+            key: self.key.clone(),
+            side,
+            place: place.clone(),
+        })
+    }
+
     /// The key as one with one end, when it is.
     pub(super) fn loose(&self) -> Option<LooseEnd> {
         let (side, place) = match (&self.written, &self.read, &self.removed) {

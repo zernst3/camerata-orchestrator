@@ -10,9 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::count::{keys, Ends, LooseEnd, Side};
 use super::form::{last_of, way_to, ITEM};
 use super::form::{Act, Field, Hides, Inside, NotCounted, Store, StoredEnds, StoredUse};
-use super::near::{Near, Words};
+use super::near::{are_variants, meets, Near, Words};
 use crate::client_server::Place;
-use crate::ends_notes::listed;
 use crate::ends_shared::spot;
 
 /// What does not fit.
@@ -74,6 +73,8 @@ pub struct Compared {
     pub with_fields: usize,
     pub fields_not_shown: Vec<String>,
     pub not_counted: Vec<NotCounted>,
+    /// Keys whose other end is only a key with a part that is not shown, and that key.
+    pub by_a_gap: Vec<(String, String)>,
 }
 
 /// Hold the two ends of every key against each other.
@@ -84,8 +85,12 @@ pub fn compare(ends: &StoredEnds) -> Compared {
         words: Words::new(keys.iter().map(|k| k.key.as_str())),
         found: Compared {
             keys: keys.len(),
-            both_ends: keys.iter().filter(|k| k.is_written && k.is_read).count(),
+            both_ends: keys
+                .iter()
+                .filter(|k| k.is_written && k.is_read && k.fits.is_none())
+                .count(),
             not_counted: ends.not_counted.clone(),
+            by_a_gap: by_a_gap(&keys),
             ..Compared::default()
         },
         keys: &keys,
@@ -93,6 +98,13 @@ pub fn compare(ends: &StoredEnds) -> Compared {
     comparison.names();
     comparison.insides();
     comparison.found
+}
+
+/// The keys that have both ends only because something may stand in the gap of another key.
+fn by_a_gap(keys: &[Ends]) -> Vec<(String, String)> {
+    let fits = keys.iter().filter_map(|k| Some((k, k.fits.as_ref()?)));
+    fits.map(|(k, (gap, _))| (k.key.clone(), gap.clone()))
+        .collect()
 }
 
 struct Comparison<'a> {
@@ -147,10 +159,57 @@ impl Comparison<'_> {
                 false => self.found.held.push(difference),
             }
         }
+        self.only_by_a_gap(&loose, &mut done);
         let rest = loose
             .into_iter()
             .filter(|end| !done.contains(&(end.store, end.key.clone())));
         self.found.loose = rest.collect();
+    }
+
+    /// Two keys alike of which one is read and the other one written, where a key with a gap may
+    /// become either: `quiz_collapsed` and `quiz_side_collapsed` beside `quiz_{}`.
+    fn only_by_a_gap(&mut self, loose: &[LooseEnd], done: &mut BTreeSet<(Store, String)>) {
+        let fitting: Vec<LooseEnd> = self.keys.iter().filter_map(Ends::fitting).collect();
+        let all = || loose.iter().chain(&fitting);
+        for other in all().filter(|end| end.side == Side::Read) {
+            crate::ends_stop::look();
+            let writes = all().filter(|end| {
+                end.side == Side::Written
+                    && is_cookie(end.store) == is_cookie(other.store)
+                    && !done.contains(&(end.store, end.key.clone()))
+            });
+            let mut alike = writes.filter(|end| {
+                self.words
+                    .near(&other.key, &end.key)
+                    .is_some_and(|n| n > Near::OtherStore)
+            });
+            let (Some(written), None) = (alike.next(), alike.next()) else {
+                continue;
+            };
+            let gap = [other, written].into_iter().find_map(|end| {
+                let mut keys = self.keys.iter();
+                let key = keys.find(|key| key.store == end.store && key.key == end.key)?;
+                key.fits.clone()
+            });
+            let Some((gap, place)) = gap else {
+                continue;
+            };
+            if self.is_beside(other, written) {
+                continue;
+            }
+            self.found.not_compared.push(NotCompared {
+                key: other.key.clone(),
+                place: other.place.clone(),
+                reason: format!(
+                    "`{}` is written in {}, and `{gap}` in {} may become either of them",
+                    written.key,
+                    spot(&written.place),
+                    spot(&place)
+                ),
+            });
+            done.insert((other.store, other.key.clone()));
+            done.insert((written.store, written.key.clone()));
+        }
     }
 
     /// What may write a key that is only read here.
@@ -179,7 +238,16 @@ impl Comparison<'_> {
                     false => !key.is_read,
                 }
         });
-        if let Some((near, written)) = self.nearest(other, missing) {
+        // One that is written and read elsewhere: this reader looks under a wrong name, or it
+        // still looks under an old one.
+        let used = self
+            .keys
+            .iter()
+            .filter(|key| family(key.store) && key.is_read);
+        let used = self.nearest(other, used);
+        let is_nearest = |near: Near| used.as_ref().is_none_or(|(of_used, _)| near <= *of_used);
+        let missing = self.nearest(other, missing);
+        if let Some((near, written)) = missing.filter(|(near, _)| is_nearest(*near)) {
             let is_other = near > Near::Order;
             let is_old = match is_removal {
                 true => is_other || self.is_beside(other, &written),
@@ -191,13 +259,7 @@ impl Comparison<'_> {
         if moves {
             return None;
         }
-        // One that is written and read elsewhere: this reader looks under a wrong name, or it
-        // still looks under an old one.
-        let used = self
-            .keys
-            .iter()
-            .filter(|key| family(key.store) && key.is_read);
-        if let Some((near, written)) = self.nearest(other, used) {
+        if let Some((near, written)) = used {
             let is_removed = self
                 .uses(other.store, &other.key)
                 .any(|one| one.act == Act::Remove);
@@ -210,8 +272,11 @@ impl Comparison<'_> {
         if is_removal {
             return None;
         }
+        if let Some(written) = self.only_pair(other, loose) {
+            return Some((written, true, true));
+        }
         // Nothing but the place: the one key of a file that is only read, and the one that is only
-        // written.
+        // written. The place alone proves nothing.
         let mut here = loose
             .iter()
             .filter(|end| family(end.store) && end.place.file == other.place.file);
@@ -221,10 +286,51 @@ impl Comparison<'_> {
             .partition(|end| end.side == Side::Read);
         match (reads.as_slice(), writes.as_slice()) {
             ([_], [written]) if !self.ends.mentions.contains_key(&written.key) => {
-                Some(((*written).clone(), !is_cookie(other.store), true))
+                let is_sure = self.holds_the_same(other, written)?;
+                Some(((*written).clone(), is_sure, true))
             }
             _ => None,
         }
+    }
+
+    /// The key that is only written and that differs from `other` in the ending of a word or in a
+    /// word more, however common the words they share are. No third key may fit either of them.
+    fn only_pair(&self, other: &LooseEnd, loose: &[LooseEnd]) -> Option<LooseEnd> {
+        let fit = |one: &LooseEnd, side: Side| -> Vec<&LooseEnd> {
+            let ends = loose.iter().filter(|end| {
+                end.side == side
+                    && end.store == one.store
+                    && are_variants(&one.key, &end.key)
+                    && !self.ends.mentions.contains_key(&end.key)
+            });
+            ends.collect()
+        };
+        let written = fit(other, Side::Written);
+        let [written] = written.as_slice() else {
+            return None;
+        };
+        let is_only = fit(written, Side::Read).len() == 1 && !self.is_beside(other, written);
+        is_only.then(|| (*written).clone())
+    }
+
+    /// Whether what is read from one key is what is written under the other one. `None`: it is not.
+    fn holds_the_same(&self, other: &LooseEnd, written: &LooseEnd) -> Option<bool> {
+        let all = |end: &LooseEnd, act: Act| {
+            let uses = self.uses(end.store, &end.key).filter(|one| one.act == act);
+            uses.map(|one| one.inside.clone())
+                .reduce(Inside::or)
+                .unwrap_or_default()
+        };
+        let (read, put) = (all(other, Act::Read), all(written, Act::Write));
+        if read.fields.keys().any(|way| put.fields.contains_key(way)) {
+            return Some(true);
+        }
+        if !read.texts.is_empty() {
+            // `=== "1"` of a flag that a person sets, beside the time of the last visit.
+            return (!read.texts.is_disjoint(&put.texts)).then_some(true);
+        }
+        let is_other = !read.fields.is_empty() && !put.fields.is_empty() && put.shows("");
+        (!is_other).then_some(false)
     }
 
     /// The one key that is written and that is likest to `other`.
@@ -273,15 +379,44 @@ impl Comparison<'_> {
         for one in &self.ends.uses {
             by_key.entry((one.store, &one.key)).or_default().push(one);
         }
-        for ((store, key), uses) in by_key {
-            let of = |act| uses.iter().filter(move |one| one.act == act);
-            let writes: Vec<&StoredUse> = of(Act::Write).copied().collect();
+        let mut with_gap: Vec<(Store, &str)> = by_key.keys().copied().collect();
+        with_gap.retain(|(_, key)| key.contains("{}"));
+        for (at, uses) in &by_key {
+            let (store, key) = *at;
+            let of = |act| uses.iter().copied().filter(move |one| one.act == act);
+            // `ui.{}` of `save(user.id)` is written by the function that writes `ui.a`.
+            let others = |act: Act| -> Vec<&StoredUse> {
+                let all: Vec<(Store, &str)> = match key.contains("{}") {
+                    true => by_key.keys().copied().collect(),
+                    false => with_gap.clone(),
+                };
+                let all = all
+                    .into_iter()
+                    .filter(|(of, other)| *of == store && *other != key && meets(key, other));
+                let all = all.flat_map(|other| by_key.get(&other).into_iter().flatten().copied());
+                all.filter(|one| one.act == act).collect()
+            };
+            let mut writes: Vec<&StoredUse> = of(Act::Write).collect();
+            let reads: Vec<&StoredUse> = of(Act::Read).collect();
+            if reads.is_empty() {
+                continue;
+            }
+            let more = others(Act::Write);
+            let is_one = |one: &&StoredUse| reads.iter().any(|read| read.is_named_as(one));
+            if writes.is_empty() && !more.iter().any(is_one) {
+                // What stands in the gap is not known, so neither is what is read.
+                if !more.is_empty() && reads.iter().any(|one| !one.inside.fields.is_empty()) {
+                    self.found.with_fields += 1;
+                    self.found.fields_not_shown.push(key.to_string());
+                }
+                continue;
+            }
+            writes.extend(more);
             let Some(first) = writes.first() else {
                 continue;
             };
             let all = writes.iter().map(|one| one.inside.clone());
             let written = all.reduce(Inside::or).unwrap_or_default();
-            let reads: Vec<&StoredUse> = of(Act::Read).copied().collect();
             let value = Written {
                 store,
                 key,
@@ -344,14 +479,15 @@ impl Comparison<'_> {
             .names_of(of)
             .filter(|name| is_all_read && !is_read(name))
             .collect();
-        let is_near = |one: &&&str| {
-            Words::new([name, **one].into_iter())
-                .near(name, one)
-                .is_some()
+        let is_near = |one: &&str| {
+            are_variants(name, one)
+                || Words::new([name, *one].into_iter())
+                    .near(name, one)
+                    .is_some()
         };
         let instead = match lost.as_slice() {
             [one] => Some(*one),
-            _ => lost.iter().find(is_near).copied(),
+            _ => lost.iter().copied().find(is_near),
         };
         let Some(first) = places.first() else {
             return;
@@ -370,8 +506,33 @@ impl Comparison<'_> {
             written: place.map_or(value.place, |field| &field.place).clone(),
             instead: instead.map(|name| way_to(of, name)),
         };
-        // The code does without it, and nothing that is written gets lost.
-        match copes && instead.is_none() {
+        // `ui.a` and `ui.{}` of one function: its fault is named once.
+        let is_named = |known: &Difference| match (known, &difference) {
+            (
+                Difference::Field { field, read, .. },
+                Difference::Field {
+                    field: this,
+                    read: at,
+                    ..
+                },
+            ) => field == this && read == at,
+            _ => false,
+        };
+        if self
+            .found
+            .differences
+            .iter()
+            .chain(&self.found.without)
+            .any(is_named)
+        {
+            return;
+        }
+        // The code does without it. A field beside it that nobody reads, such as a version, is no
+        // proof, unless the two names are alike or nothing of the value is read.
+        let is_matched = places.iter().any(|field| field.is_matched);
+        let is_all_lost = lost.len() == written.names_of(of).count();
+        let is_meant = instead.is_some_and(|name| is_near(&name) || is_matched || is_all_lost);
+        match copes && !is_meant {
             true => self.found.without.push(difference),
             false => self.found.differences.push(difference),
         }
@@ -382,19 +543,27 @@ impl Comparison<'_> {
         if !value.inside.shows("") || writes.is_empty() || !value.inside.fields.is_empty() {
             return;
         }
+        // Beside a place that knows what is written, a text may be one of an older version.
+        let is_known = reads
+            .iter()
+            .any(|one| one.inside.texts.is_empty() || !one.inside.texts.is_disjoint(writes));
         for one in reads {
             let compared = &one.inside.texts;
             if compared.is_empty() || !compared.is_disjoint(writes) {
                 continue;
             }
-            self.found.differences.push(Difference::Text {
+            let difference = Difference::Text {
                 store: value.store,
                 key: value.key.to_string(),
                 compared: compared.iter().cloned().collect(),
                 read: one.place.clone(),
                 writes: writes.iter().cloned().collect(),
                 written: value.place.clone(),
-            });
+            };
+            match is_known {
+                true => self.found.without.push(difference),
+                false => self.found.differences.push(difference),
+            }
         }
     }
 }
@@ -405,168 +574,4 @@ struct Written<'a> {
     key: &'a str,
     place: &'a Place,
     inside: Inside,
-}
-
-fn name_of(store: Store) -> &'static str {
-    match store {
-        Store::Cookie => "a cookie",
-        Store::Local => "local storage",
-        Store::Session => "session storage",
-    }
-}
-
-fn quoted(texts: &[String]) -> String {
-    let texts: Vec<String> = texts.iter().map(|text| format!("`{text}`")).collect();
-    texts.join(", ")
-}
-
-impl Difference {
-    /// The difference as a sentence for the operator, with both places.
-    pub fn line(&self) -> String {
-        match self {
-            Difference::Name {
-                other,
-                written,
-                is_lost,
-            } => {
-                let done = match other.side {
-                    Side::Removed => "removed from",
-                    _ => "read from",
-                };
-                let start = format!(
-                    "`{}` is {done} {} in {}, and nothing writes it",
-                    other.key,
-                    name_of(other.store),
-                    spot(&other.place)
-                );
-                let there = format!(
-                    "`{}` is written to {} in {}",
-                    written.key,
-                    name_of(written.store),
-                    spot(&written.place)
-                );
-                match (is_lost, other.side) {
-                    (true, Side::Removed) => format!("{start}. {there}, and nothing removes it."),
-                    (true, _) => format!("{start}. {there}, and nothing reads it."),
-                    (false, Side::Removed) => {
-                        format!("{start}. {there}, and removed elsewhere.")
-                    }
-                    (false, _) => format!("{start}. {there}."),
-                }
-            }
-            Difference::Field {
-                store,
-                key,
-                field,
-                read,
-                written,
-                instead,
-            } => {
-                let start = format!(
-                    "`{key}` in {}: the code in {} reads `{field}` from it, and nothing writes that",
-                    name_of(*store),
-                    spot(read)
-                );
-                match instead {
-                    Some(name) => format!(
-                        "{start}. `{name}` is written in {}, and nothing reads it.",
-                        spot(written)
-                    ),
-                    None => format!("{start}. The value is written in {}.", spot(written)),
-                }
-            }
-            Difference::Text {
-                store,
-                key,
-                compared,
-                read,
-                writes,
-                written,
-            } => format!(
-                "`{key}` in {}: the code in {} compares it with {}, and only {} is written, in {}.",
-                name_of(*store),
-                spot(read),
-                quoted(compared),
-                quoted(writes),
-                spot(written)
-            ),
-        }
-    }
-}
-
-impl Compared {
-    /// The lines for the operator: the numbers and what was not looked at, each difference, what
-    /// nobody can tell, and each key with one end.
-    pub fn lines(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        if self.keys > 0 {
-            lines.push(self.coverage());
-        }
-        lines.extend(self.differences.iter().map(Difference::line));
-        let held = self.held.iter();
-        lines.extend(
-            held.map(|one| format!("Likely a fault, for a person to check: {}", one.line())),
-        );
-        for one in &self.not_compared {
-            lines.push(format!(
-                "Can't tell whether both ends of `{}` ({}) say the same: {}.",
-                one.key,
-                spot(&one.place),
-                one.reason
-            ));
-        }
-        for one in &self.without {
-            lines.push(format!("Worth knowing: {}", one.line()));
-        }
-        for end in &self.loose {
-            let (key, store, place) = (&end.key, name_of(end.store), spot(&end.place));
-            lines.push(match end.side {
-                Side::Written => format!(
-                    "`{key}` is written to {store} in {place}, and no file we read reads it."
-                ),
-                Side::Read => format!(
-                    "`{key}` is read from {store} in {place}, and no file we read writes it."
-                ),
-                Side::Removed => format!(
-                    "`{key}` is removed from {store} in {place}, and no file we read writes it."
-                ),
-            });
-        }
-        let mut reasons: Vec<(&str, Vec<String>)> = Vec::new();
-        for one in &self.not_counted {
-            let place = spot(&one.place);
-            match reasons.iter_mut().find(|(reason, _)| *reason == one.reason) {
-                Some((_, places)) => places.push(place),
-                None => reasons.push((&one.reason, vec![place])),
-            }
-        }
-        for (reason, places) in reasons {
-            lines.push(format!("Not counted: {reason}, in {}.", listed(places)));
-        }
-        lines
-    }
-
-    /// The first line: how much was compared, and what was not.
-    fn coverage(&self) -> String {
-        let word = if self.keys == 1 { "key" } else { "keys" };
-        let mut line = format!(
-            "Stored data: {} {word}, {} with both ends.",
-            self.keys, self.both_ends
-        );
-        let shown = self.with_fields - self.fields_not_shown.len();
-        if self.with_fields > 0 {
-            line.push_str(&format!(
-                " The fields inside a value were compared for {shown} of the {} whose fields the code reads.",
-                self.with_fields
-            ));
-        }
-        if !self.fields_not_shown.is_empty() {
-            let names = self.fields_not_shown.iter().map(|key| format!("`{key}`"));
-            line.push_str(&format!(
-                " Not compared, because the code does not show what is written: {}.",
-                listed(names)
-            ));
-        }
-        line
-    }
 }

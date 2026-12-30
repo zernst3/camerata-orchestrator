@@ -18,7 +18,6 @@ fn app(title: &str) -> Compared {
 fn each_fault_is_reported_with_both_names() {
     for (title, one, other) in [
         ("BAD 01", "`cartItems` is read", "`cart-items` is written"),
-        ("BAD 02", "`cart` is read", "`basket` is written"),
         ("BAD 03", "reads `quantity`", "`qty` is written"),
         ("BAD 04", "from local storage", "to session storage"),
         ("BAD 05", "reads `currency`", "`currency_code` is written"),
@@ -29,6 +28,13 @@ fn each_fault_is_reported_with_both_names() {
         assert_eq!(said.len(), 1, "{title}: {said:?}");
         assert!(said[0].contains(one) && said[0].contains(other), "{said:?}");
     }
+}
+
+/// Only their file holds the two names together.
+#[test]
+fn a_name_that_shares_nothing_but_the_file_is_for_a_person() {
+    let found = app("BAD 02");
+    assert_eq!((found.differences.len(), found.held.len()), (0, 1));
 }
 
 #[test]

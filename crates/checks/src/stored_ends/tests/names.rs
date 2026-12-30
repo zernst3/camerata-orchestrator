@@ -89,15 +89,25 @@ fn a_key_that_was_renamed_at_one_end_is_a_fault() {
 }
 
 #[test]
-fn two_names_in_one_file_with_one_end_each_belong_together() {
+fn two_names_in_one_file_with_one_end_each_are_for_a_person() {
     let app = |read: &str| {
         format!("export const save = (v) => localStorage.setItem('basket', v);\nexport const load = () => localStorage.getItem('{read}');")
     };
     is_quiet(&[("a.ts", &app("basket"))]);
+    // The place alone is no proof: a person decides.
+    let found = compared(&[("a.ts", &app("cart"))]);
+    assert_eq!((found.differences.len(), found.held.len()), (0, 1));
+    // The same field in both values is.
+    let same = |read: &str| {
+        format!("export const save = (n) => localStorage.setItem('basket', JSON.stringify({{ items: n }}));\nexport const load = () => JSON.parse(localStorage.getItem('cart') ?? '{{}}').{read};")
+    };
     is_fault(
-        &[("a.ts", &app("cart"))],
+        &[("a.ts", &same("items"))],
         ["`cart` is read", "`basket` is written"],
     );
+    // A flag that a person sets, a sign-in of another page, and what another program reads.
+    is_quiet(&[("a.ts", &same("token"))]);
+    is_quiet(&[("a.ts", "if (localStorage.getItem('debug') === '1') show();\nlocalStorage.setItem('last_visit', String(Date.now()));")]);
     // In two files nothing holds them together.
     is_quiet(&[
         (
@@ -167,7 +177,7 @@ fn a_key_that_goes_to_code_that_is_not_known_is_no_certain_fault() {
             "{hidden}"
         );
     }
-    let page = "<script>localStorage.setItem('cartItems', x)</script>";
+    let page = "<body data-key='cartItems'></body>";
     let found = compared(&[("a.ts", SAVE), ("b.ts", load), ("page.html", page)]);
     assert!(found.not_compared[0].reason.ends_with("in page.html:1"));
     // Neither a type nor a comparison keeps anything.
@@ -190,6 +200,41 @@ fn a_file_that_nobody_saw_may_be_the_other_end() {
     assert!(found.not_compared[0]
         .reason
         .ends_with("it is too large to read in big.ts:1"));
+}
+
+/// With the text of such a file only the keys that stand in it are open.
+#[test]
+fn a_file_that_is_too_large_opens_the_keys_that_stand_in_it() {
+    let load = "export const count = () => localStorage.getItem('cartItems');";
+    let with = |text: &str| {
+        let mut ends = super::ends(&[("a.ts", SAVE), ("b.ts", load)]);
+        crate::stored_ends::add_unread(&mut ends, "big.ts", "it is too large to read", Some(text));
+        super::compare(&ends)
+    };
+    let data = with("export const names = ['cart', 'tide'];");
+    assert_eq!((data.differences.len(), data.not_compared.len()), (1, 0));
+    // It is still said that the file was not read.
+    assert!(data
+        .lines()
+        .iter()
+        .any(|line| line.contains("too large to read, in big.ts:1")));
+    // It uses the store with keys of its own.
+    let other = with("localStorage.setItem('cart' , a); localStorage.setItem(x + 'Item', a);");
+    assert_eq!((other.differences.len(), other.not_compared.len()), (1, 0));
+    for text in [
+        "\nkeep('cartItems', items);",
+        "localStorage.setItem('cart' + part, items)",
+        "localStorage.setItem(`cart${part}`, items)",
+        "localStorage.setItem(kind+\"Items\", items)",
+        "localStorage.setItem(`${kind}Items`, items)",
+    ] {
+        let open = with(text);
+        assert_eq!(
+            (open.differences.len(), open.not_compared.len()),
+            (0, 1),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -238,4 +283,75 @@ fn a_folder_for_tools_hides_no_code_of_the_product() {
     ] {
         assert_eq!(Hides::of_missing(path), hides, "{path}");
     }
+}
+
+#[test]
+fn two_names_of_which_only_the_ending_differs_belong_together() {
+    // `app` stands in many keys.
+    let more = "localStorage.setItem('app.a', '1'); show(localStorage.getItem('app.a')); localStorage.setItem('app.b', '1'); show(localStorage.getItem('app.b'));";
+    let app = |written: &str, read: &str| {
+        let write = format!("export const save = (v) => localStorage.setItem('{written}', v);");
+        let read = format!("export const load = () => localStorage.getItem('{read}');");
+        compared(&[("a.ts", &write), ("b.ts", &read), ("c.ts", more)])
+    };
+    for (written, read) in [
+        ("app.language", "app.lang"),
+        ("app.sort", "app.sort.order"),
+        ("app.filters", "app.filter"),
+    ] {
+        assert!(app(written, written).differences.is_empty());
+        let found = app(written, read);
+        assert_eq!(found.differences.len(), 1, "{written} {:#?}", found.lines());
+    }
+    for (written, read) in [("app.visit", "app.debug"), ("app.id", "app.identity")] {
+        let found = app(written, read);
+        let said = (found.differences.len(), found.held.len(), found.loose.len());
+        assert_eq!(said, (0, 0, 2), "{written} {:#?}", found.lines());
+    }
+    // A third key fits one of them as well.
+    let third = "localStorage.setItem('app.languages', v);";
+    let found = compared(&[
+        ("a.ts", "localStorage.setItem('app.language', v);"),
+        ("b.ts", "localStorage.getItem('app.lang');"),
+        ("c.ts", more),
+        ("d.ts", third),
+    ]);
+    assert!(found.differences.is_empty(), "{:#?}", found.lines());
+}
+
+/// The app keeps `quiz_` and a subject, and two more keys with that beginning.
+#[test]
+fn a_key_that_only_fits_a_gap_is_no_pair() {
+    let app = |read: &str| {
+        let write = "export const save = (s, v) => localStorage.setItem('quiz_' + s, v);\nexport const load = (s) => localStorage.getItem('quiz_' + s);";
+        let page = format!("export const fold = (v) => localStorage.setItem('quiz_side_collapsed', v);\nexport const isFolded = () => localStorage.getItem('{read}');");
+        compared(&[("a.ts", write), ("b.ts", &page)])
+    };
+    let right = app("quiz_side_collapsed");
+    assert_eq!((right.both_ends, right.not_compared.len()), (2, 0));
+    let wrong = app("quiz_collapsed");
+    assert_eq!((wrong.differences.len(), wrong.not_compared.len()), (0, 1));
+    let lines = wrong.lines();
+    let says = |line: &String| {
+        line.starts_with("Can't tell whether both ends of `quiz_collapsed`")
+            && line.contains("`quiz_side_collapsed` is written")
+            && line.contains("`quiz_{}` in a.ts:")
+    };
+    assert!(lines.iter().any(says), "{lines:?}");
+}
+
+/// The helper keeps the time beside each key, so each word stands in twice as many keys.
+#[test]
+fn a_key_that_is_kept_beside_each_key_makes_no_word_common() {
+    let helper = "export const put = (key, v) => { localStorage.setItem(key, v); localStorage.setItem(key + ':ts', '1'); };\nexport const get = (key) => localStorage.getItem(key);";
+    let used = "import { put, get } from './helper';\nput('dismissedPlatformBanners', 1); put('dismissedUpdates', 1); get('dismissedUpdates');";
+    let read =
+        "import { get } from './helper';\nexport const seen = () => get('dismissedBanners');";
+    is_fault(
+        &[("helper.ts", helper), ("a.ts", used), ("b.ts", read)],
+        [
+            "`dismissedBanners` is read",
+            "`dismissedPlatformBanners` is written",
+        ],
+    );
 }

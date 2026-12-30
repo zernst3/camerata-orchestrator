@@ -39,6 +39,13 @@ pub struct StoredUse {
     pub(crate) moves: bool,
 }
 
+impl StoredUse {
+    /// Whether both keys are made at one place of the code: by one function, or of one text.
+    pub(crate) fn is_named_as(&self, other: &StoredUse) -> bool {
+        self.named.iter().any(|place| other.named.contains(place))
+    }
+}
+
 /// What stands inside a value, as one place writes or reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Inside {
@@ -56,6 +63,8 @@ pub(crate) struct Field {
     pub(crate) place: Place,
     /// The code that reads it does without it: `settings.size ?? 12`.
     pub(crate) copes: bool,
+    /// The code holds it against a value of its own: `saved.owner !== me`.
+    pub(crate) is_matched: bool,
     /// The code that reads the value puts this field into it.
     pub(crate) is_set: bool,
     /// Fields that are read in its stead: `line.quantity ?? line.qty`.

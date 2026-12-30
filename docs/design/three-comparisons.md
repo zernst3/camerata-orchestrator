@@ -419,10 +419,10 @@ The first review planted six faults in stored data and none was reported: four w
 
 | What | A certain report | No report |
 |---|---|---|
-| **The key** | A key is read, nothing writes it, and a written key is like it: the same key in the other store, another spelling, the parts in another order, a word more or less, one other word. Or both are the only ones of their file with one end | A key with one end and nothing like it: a flag for finding faults, a key another program sets. It is a note |
+| **The key** | A key is read, nothing writes it, and a written key is like it: the same key in the other store, another spelling, the parts in another order, a word more or less, one other word. Two keys that are only alike in their place (both the only ones of their file with one end) are for a person, or certain where the same fields or texts are in both | A key with one end and nothing like it: a flag for finding faults, a key another program sets. It is a note. A key whose other end is only a key with a part that isn't shown (`cart:1` and `cart:{}`) is named in the first line |
 | **An old name** | none | The reader looks under the new name first, moves the value, or removes the old key |
 | **A key that is removed** | Nothing writes it, a written key is like it, and nobody removes that one | Both names are removed in one function. Where the right one is removed elsewhere, it is a question for a person |
-| **A field inside the value** | The code reads it, nothing writes it, and the code needs it, or a written field nobody reads is left over | The code does without it, or reads it beside the new name. It is "Worth knowing" |
+| **A field inside the value** | The code reads it, nothing writes it, and the code needs it, or a written field nobody reads is left over | The code does without it, or reads it beside the new name. It is "Worth knowing", also when a field that nobody reads (`version`, `savedAt`) stands beside it |
 | **A text** | The code compares the value with texts of which none is ever written | One of them is written |
 
 Fields are compared at any depth and in the items of a list (`items[].quantity`). What is written is read from the code, from schemas and from TypeScript types; what is read is followed through functions, loops, the state of a page and schemas. Functions of fourteen packages that keep a value under a key count as both ends of it.
@@ -437,7 +437,24 @@ Fields are compared at any depth and in the items of a list (`items[].quantity`)
 | 1, the comparison | 567 | 473 | 0 | 0 | 14 | 0 | 6 | 2 | 0 |
 | 2, its own first misses | 567 | 473 | 0 | 0 | 19 | 1 | 2 | 0 | 0 |
 
+| 3, the causes of the second look (all seventeen again) | 574 | 477 | 0 | 0 | 18 | 1 | 3 | 0 | 0 |
+
+**Round 3** repairs the seven causes and the two small ones that the reviewer named on 2026-12-29, and the typed templates of the third set:
+
+- Two keys that share a file and nothing else are a question for a person. An old field or text beside one that nobody reads is "Worth knowing". That costs one certain report of the 22, on purpose.
+- Code in `.vue`, `.svelte`, `.astro` and `.html` files is read: scripts, handlers and what stands in braces.
+- A key that a function with a parameter puts together is held against the plain text of the other side.
+- A key with a gap takes no key away any more. Where it is the only other end, that is said.
+- A file that can't be read opens only the keys that stand in it, or that its text may put together. Its text is looked through up to 16 MiB. A zero sign in a text no longer hides a file.
+- Words count as common only when keys that a helper keeps beside each other (`cart:ts`, `theme:ts`) are left out.
+- A lone `&` in the text of a page, `import('./x').T['id']` and ``sql<Row[]>`..` `` take no file away.
+- A short name for a folder that stands in no `tsconfig.json` (`$lib`, names in the settings of a bundler) is known from the imports themselves. A method that calls another one of its object by `this` is followed.
+
+Two more apps, one written with Svelte and one with Vue, have 125 keys and 102 with both ends, with no report. Five faults were planted there. The first run reported one for certain, three were "can't tell" because of one large file, and one was only a note. After the last three repairs of the list all five are certain. Three correct changes are quiet.
+
 The two notes of round 2: a wrong name that is read in one function with the right one, which looks like an old name; and a value that is written from code which does not show its fields, named in the first line.
+
+The third note of round 3 is a renamed field that the code can do without: it looks like an old field beside a new one that nobody reads.
 
 **Time.** The check of stored data got faster, because the callers of a function are looked up once for the repository and no longer once for each file: 52 to 17 seconds for the largest app (3.4 million lines), 2.2 to 1.6 for a middle one.
 
@@ -446,4 +463,5 @@ The two notes of round 2: a wrong name that is read in one function with the rig
 1. **Stored data compares now.** The brief of 2026-12-29 asks for it (causes 6 and 7). The lines still start with "Counted stored data in", because other places know that start. "Compared stored data in" would be truer.
 2. **New sentences for the operator, none for clients:** "`cartItems` is read from local storage in ..., and nothing writes it. `cart-items` is written ..., and nothing reads it."; "the code in ... reads `quantity` from it, and nothing writes that"; "compares it with `true`, and only `1` is written"; "Worth knowing: ...".
 3. **Two choices that can be taken back.** A folder whose name starts with a dot (`.agents`) hides no code of the product. An old name that is read in the same function as the new one is never a certain report: reporting it would find one more of the 22 planted faults, and accuse every app that still looks under an old name.
+   Also from round 3: "Their other end is only a key with a part that the code does not show: ...".
 4. **AI tools are compared with their descriptions as written** where the code that changes them later is not followed. New sentences for the operator: "45 tools were compared with their descriptions as written, because what the code does with their descriptions later is not followed, first in ...", and "Worth knowing about ...: ... never reads it, unless ... takes it out of the description." What it could get wrong: code that builds the new name from parts (`"har" + "bour"`), or a package that renames fields. Neither was met in the practice apps.

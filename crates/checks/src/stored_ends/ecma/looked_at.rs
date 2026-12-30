@@ -72,10 +72,8 @@ impl<'s> Values<'_, '_, 's> {
         for call in calls {
             match self.handed_back(at, form, *call, MAX_DEPTH) {
                 Some(as_what) => form = as_what,
-                None => {
-                    got.inside = Inside::unknown();
-                    return got;
-                }
+                // The value stays in this function, or parts of it go to its caller.
+                None => break,
             }
             at = *call;
         }
@@ -248,7 +246,12 @@ impl<'s> Values<'_, '_, 's> {
             return;
         }
         let state = self.state_from(function);
-        let callers = self.callers(function);
+        // Of several callers the one that gave the key gets this value.
+        let of_key = self
+            .calls
+            .iter()
+            .find(|call| self.program.callee(**call) == Some(function));
+        let callers = of_key.map_or_else(|| self.callers(function), std::slice::from_ref);
         for path in ways {
             let path = if is_whole(form, path) { &[][..] } else { path };
             let (to, is_known) = way_of(way, path);
@@ -449,6 +452,16 @@ impl<'s> Values<'_, '_, 's> {
                         }
                         "===" | "==" | "!==" | "!=" => {
                             found.copes = true;
+                            let sides = ["left", "right"].map(|side| tree.child(up, side));
+                            let mut others = sides.into_iter().flatten().filter(|n| *n != node);
+                            // `saved.owner !== me`: without the field the answer is always one.
+                            found.is_matched |= !is_asked
+                                && others.any(|other| {
+                                    let kind = tree.kind(module.bare(other));
+                                    let is_name =
+                                        matches!(kind, "identifier" | "member_expression");
+                                    is_name && tree.text(other) != "undefined"
+                                });
                             is_asked = true;
                         }
                         _ => return found,

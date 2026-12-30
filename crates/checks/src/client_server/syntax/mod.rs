@@ -609,9 +609,10 @@ impl<'s> Program<'s> {
             "identifier" | "shorthand_property_identifier" => {
                 self.name_in(here, tree.text(node), left)
             }
-            "this" => match self.class_of(here) {
-                Some(class) => Value::Instance(class),
-                None => Value::Unknown,
+            "this" => match (self.class_of(here), self.object_of(here)) {
+                (Some(class), _) => Value::Instance(class),
+                (None, Some(object)) => Value::Code(object),
+                (None, None) => Value::Unknown,
             },
             "member_expression" => {
                 let object = tree.child(node, "object");
@@ -713,6 +714,33 @@ impl<'s> Program<'s> {
                     node,
                 });
             }
+        }
+        None
+    }
+
+    /// The object whose method `at` stands in: `{ get(key) {..}, load() { this.get("a") } }`.
+    fn object_of(&self, at: At) -> Option<At> {
+        let tree = &self.module(at.file)?.tree;
+        let mut node = at.node;
+        for _ in 0..super::limits::MAX_SCOPES {
+            if node == tree.root() {
+                return None;
+            }
+            node = tree.parent(node);
+            // An arrow function has no `this` of its own.
+            if !is_function(tree.kind(node)) || tree.is(node, "arrow_function") {
+                continue;
+            }
+            let up = tree.parent(node);
+            let object = if tree.is(up, "pair") {
+                tree.parent(up)
+            } else {
+                up
+            };
+            return tree.is(object, "object").then_some(At {
+                file: at.file,
+                node: object,
+            });
         }
         None
     }

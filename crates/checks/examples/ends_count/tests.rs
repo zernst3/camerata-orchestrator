@@ -33,6 +33,7 @@ fn folder(name: &str, files: &[(&str, &str)]) -> Folder {
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect(),
         not_given: Vec::new(),
+        texts: Default::default(),
     }
 }
 
@@ -118,11 +119,11 @@ fn shop_has_a_difference_at_both_places_and_storage_only_counts() {
     assert_eq!(tools.differences[0].matches("src/chat.ts:").count(), 2);
 
     let stored = counts::in_folder(Check::Stored, &app);
-    assert_eq!(stored.extra["loose ends"], 2);
-    assert_eq!(stored.extra["pairs"], 1);
-    assert!(stored.differences.is_empty());
+    // Two names that share nothing but the file are for a person.
+    assert_eq!((stored.certain, stored.held), (0, 1));
+    assert_eq!(stored.extra["keys"], 2);
     assert!(stored
-        .notes
+        .differences
         .iter()
         .any(|s| s.contains("cart.ts:1") && s.contains("cart.ts:2")));
 }
@@ -179,7 +180,7 @@ fn an_unread_env_file_only_limits_settings() {
     assert_eq!(tools.certain, 1);
     assert!(tools.notes.iter().any(|line| line.contains("more.ts")));
     let stored = counts::in_folder(Check::Stored, &app);
-    assert_eq!(stored.causes["too large"], 1);
+    assert_eq!((stored.held, stored.cant_tell), (0, 1));
     let messages = counts::messages(&[app]);
     assert_eq!(messages.causes["too large"], 2);
 }

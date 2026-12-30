@@ -198,3 +198,15 @@ export async function answer(messages) {{
         assert!(said[0].contains(part), "{said:?}");
     }
 }
+
+/// The grammar stumbles over the types of a tagged template, and no code is missing for it.
+#[test]
+fn a_template_with_types_in_front_of_it_leaves_the_file_whole() {
+    let field = "port: z.string()";
+    is_quiet(field, "return db.run(sql<Row[]>`select ${args.port}`);");
+    is_fault(
+        field,
+        "return db.run(sql<Row[]>`select ${args.harbour}`);",
+        "search needs harbour [port]",
+    );
+}

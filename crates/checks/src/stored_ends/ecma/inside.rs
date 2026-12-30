@@ -22,6 +22,8 @@ pub(super) struct Values<'a, 'p, 's> {
     pub(super) callers: &'a CallsByFunction,
     /// The key the value is kept under.
     pub(super) key: &'a str,
+    /// The calls that gave the key.
+    pub(super) calls: &'a [At],
     /// Expressions that may still be looked at.
     pub(super) looks: Cell<usize>,
 }
@@ -117,6 +119,7 @@ pub(super) fn field(place: Place) -> Field {
         place,
         copes: false,
         is_set: false,
+        is_matched: false,
         beside: BTreeSet::new(),
     }
 }

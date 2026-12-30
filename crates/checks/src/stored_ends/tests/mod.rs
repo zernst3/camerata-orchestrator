@@ -6,6 +6,7 @@ mod ecma;
 mod insides;
 mod names;
 mod packages;
+mod pages;
 mod python;
 
 use super::compare::{compare, Compared, Difference};
@@ -121,7 +122,13 @@ export const first = () => localStorage.getItem("cart:1");
 export const old = (id) => localStorage.getItem(`${id}:basket`);
 "#,
     )]);
-    assert_eq!(found.both_ends, 2);
+    // `cart:1` is one that `cart:{}` may become. It is no loose end, and no proven pair.
+    assert_eq!(found.both_ends, 1);
+    assert_eq!(
+        found.by_a_gap,
+        [("cart:1".to_string(), "cart:{}".to_string())]
+    );
+    assert!(found.lines()[0].ends_with("`cart:1` (`cart:{}`)."));
     let loose: Vec<&str> = found.loose.iter().map(|l| l.key.as_str()).collect();
     assert_eq!(loose, ["{}:basket"]);
 }

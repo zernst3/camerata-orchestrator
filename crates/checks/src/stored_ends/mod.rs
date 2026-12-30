@@ -20,13 +20,14 @@ pub mod form;
 mod near;
 mod packages;
 mod python;
+mod said;
 
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::form::{Hides, StoredEnds};
+use self::form::{Hides, NotCounted, StoredEnds};
 use crate::arch_checker::RepoView;
 use crate::client_server::syntax::is_ecma;
 use crate::client_server::Place;
@@ -54,6 +55,9 @@ pub fn stored_ends(repo: &RepoView<'_>) -> StoredEnds {
         if skipped(path) || NO_CODE.contains(&ending) || (is_ecma(path) && !is_damaged) {
             continue;
         }
+        // The code inside a page was read.
+        let rest = ecma::beside_code(path, source);
+        let source = rest.as_ref().unwrap_or(source);
         for (key, known) in &keys {
             crate::ends_stop::look_now();
             if let Some(line) = quoted(source, key, |line| known.contains(&(path.clone(), line))) {
@@ -67,6 +71,81 @@ pub fn stored_ends(repo: &RepoView<'_>) -> StoredEnds {
         }
     }
     ends
+}
+
+/// Say that a file of the repository was not read as code. Without its text it may use any key.
+/// With it only the keys are open whose name stands in it, or a part it may be put together from.
+pub fn add_unread(ends: &mut StoredEnds, path: &str, reason: &str, text: Option<&str>) {
+    if let Some(text) = text {
+        for end in count::loose(ends) {
+            crate::ends_stop::look_now();
+            let at = quoted(text, &end.key, |_| false).or_else(|| built(text, &end.key));
+            if let Some(line) = at {
+                let place = Place {
+                    file: path.to_string(),
+                    line,
+                    end_line: line,
+                };
+                ends.mentions.entry(end.key).or_insert(place);
+            }
+        }
+    }
+    ends.not_counted.push(NotCounted {
+        place: Place::top(path),
+        reason: reason.to_string(),
+        hides: match text {
+            Some(_) => Hides::Nothing,
+            None => Hides::of_missing(path),
+        },
+    });
+}
+
+/// The first line where `key` may be put together: `"cart:" + id`, `${name}:cart`.
+fn built(text: &str, key: &str) -> Option<u32> {
+    let line = |at: usize| {
+        let before = text[..at].bytes().filter(|byte| *byte == b'\n').count();
+        u32::try_from(before + 1).unwrap_or(u32::MAX)
+    };
+    let is_quote = |sign: char| "\"'`".contains(sign);
+    let (start, end) = (key.split("{}").next()?, key.rsplit("{}").next()?);
+    // Two signs say little, and they are what a search needs.
+    let first: String = start.chars().take(2).collect();
+    let last: String = end
+        .chars()
+        .rev()
+        .take(2)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let starts = text.match_indices(first.as_str()).find(|(at, _)| {
+        let same = text[*at..].char_indices().zip(start.chars());
+        let same = same.take_while(|((_, one), other)| one == other).last();
+        let Some(((offset, sign), _)) = same else {
+            return false;
+        };
+        let after = &text[at + offset + sign.len_utf8()..];
+        let is_joined = after.starts_with("${")
+            || after.strip_prefix(is_quote).is_some_and(|after| {
+                after.trim_start().starts_with('+') || after.starts_with(".concat(")
+            });
+        first.chars().count() == 2 && text[..*at].ends_with(is_quote) && is_joined
+    });
+    let ends = text.match_indices(last.as_str()).find(|(at, _)| {
+        let to = at + last.len();
+        let same = text[..to].chars().rev().zip(end.chars().rev());
+        let length: usize = same
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        let before = &text[..to - length];
+        let is_joined = before.ends_with('}')
+            || before.strip_suffix(is_quote).is_some_and(|before| {
+                before.trim_end().ends_with('+') || before.ends_with(".concat(")
+            });
+        last.chars().count() == 2 && text[to..].starts_with(is_quote) && is_joined
+    });
+    starts.or(ends).map(|(at, _)| line(at))
 }
 
 /// The keys that are written and not read, or read or removed and not written, with the lines
