@@ -458,3 +458,66 @@ it, or after `push`: six). No example of either has changed since the last look.
 adds, and `(table orders) t`, are also still there.
 
 Time for the 16 apps is up by about a tenth, which is fine.
+
+## A fifth short look, at `d72a480ffd361b4a5aefb41df2d374b6347d164d`, before the second marker
+
+No verdict, no marker yet. **One of the two new steps can end the whole run without a result. Please mend that before anything else.**
+
+| | `450974727` | `d72a480ff` |
+|---|---|---|
+| Planted faults | 81 | 81 |
+| Reported for certain | 67 | 67 |
+| Can't tell | 14 | 14 |
+| Passed over without a word | 0 | 0 |
+| Correct look-alikes reported | 0 of 52 | 0 of 52 |
+| False reports on the unchanged apps | 2 | 2 (the same) |
+| Can't tell on the unchanged apps | 34 (2.1 per app) | 34 (2.1 per app) |
+| Clients that aren't traced | 60 | 59 |
+| All places that aren't read | 131 | 62 |
+
+The last line fell because the files of one app in a language that isn't read are now one point with their number. That is right, nothing is
+hidden by it. The run is a little faster.
+
+The measured apps don't show what is new in these two steps, good or bad. So I wrote 75 small made-up apps for it, and the numbers above
+say nothing about what follows.
+
+**Good:** the rows of a function are compared, both `returns setof orders` and `returns table (...)`: six of eight wrong ones are
+certain, nine of eleven correct ones are quiet, and the other four (`out` arguments, a composite type) are "can't tell" with a true reason. A helper that gets a column as a
+parameter, a function given to a helper, two pieces of SQL under one condition and extensions that only make functions all work as they should.
+
+**New, must be mended.** In the step before, all of these were "can't tell", except where point 6 says otherwise:
+
+1. **The run ends with a stack overflow.** A name gets a new value that comes out of its own old one, by way of a rest:
+
+   ```ts
+   let row = { total: b.t, shop_id: b.s, note: "x" };
+   const { error } = await db.from("orders").insert(row);
+   if (error) {
+     const { note, ...rest } = row;
+     row = rest;                       // row -> rest -> row -> ...
+     await db.from("orders").insert(row);
+   }
+   ```
+
+   This is ordinary code: try again without the new column. The process is aborted, so no other result of the run is left either. The new
+   lookup of every value of a name has to remember which names it has already been to. A test for the text of the name isn't enough, because the way back
+   goes through another name. It would be good to have one limit for the whole reader of rows, so that the next new way can't do the same.
+2. **A name that is used twice is reported falsely for certain.** `payload = { title }`, `insert(payload)` into `shops`, then `payload = { total, shop_id }`,
+   `insert(payload)` into `orders`: both queries get all the names of both objects, and three true columns are reported as never made. The same with
+   an `if` and an `else` that each fill the name and each ask their own table. A value counts for a query only when it is given before the query, isn't
+   replaced in between, and doesn't stand in another branch. Where that isn't clear, "can't tell" was the better answer.
+3. **A list with a new value that is filled afterwards** (`rows = b.map(...)`, then `rows.forEach((r) => { r.shop_id = s; })`) is reported for a missing
+   needed column. This is the old cause 2, and the new step opens one more way into it.
+4. **Another project with the app's own one in reserve.** `PARTNER_SUPABASE_URL ?? SUPABASE_URL` now counts as the app's own project, so
+   every table and column of the partner is reported for certain. The code does show that the own project may be asked, but not that it has
+   the partner's names. A way that keeps your gain: take it as the own project only when every table that is asked through this client is made by
+   the files, else "can't tell" as before.
+5. **A shape written by hand is taken for the client of Supabase.** `type Box = { from(table: string): any; rpc(name: string): any }` on a value
+   that comes from another package gives a certain report. Where the value leads to another package, the package decides and not the type.
+6. **Lists that change after they are made.** `const COLS = ["id"]; COLS.push("wrong"); select(COLS.join(", "))` is **passed over without a word**, and
+   `COLS.pop()` gives a false report. A list of tables with a later `push` is passed over too, and already was in the step before. `let [by, value] = [...]`
+   with a later `by = "total"` is reported falsely. A list or a pair counts only when nothing changes it, else "can't tell".
+
+**Still open from the looks before:** cause 1 (a second app with its own project: four made-up apps), cause 2 (a row changed after a function gave it, or
+after `push`: six), the condition on the name of a variable table (the false report and the lost fault from the fourth look), and `(table orders) t`.
+None of these examples has changed.
