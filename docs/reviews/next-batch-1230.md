@@ -40,10 +40,11 @@ only to this branch and to its review branch. The commits can be taken over as t
 | The assistant can look something up in the inspected code | Look up in the code 1b | `b30db7399` | none |
 | Missing tests of the recent parts, and a getter named by a text | Missing tests recent 2 | `329c6da6e` | One: two test modules at the end of `decide_guard.rs`. They are one now, with the tests of both |
 | The test of a deleted project's questions always ends | Cost words 3 | `31113185c` | none. Its ledger row stands here already, with the same text |
-| The look-up in the code: three smaller points of its review | Look up in the code, open points 1 | `9f8470cc6` | none. Only this one commit: the piece below it on its branch, "Depends on a check, open points", has a must-fix |
+| The look-up in the code: three smaller points of its review | Look up in the code, open points 1 | `9f8470cc6` | none. Only this one commit: the piece below it on its branch, "Depends on a check, open points", had a must-fix then and came later |
 | Two tests of the recent parts know the joined group forms | Written for this batch, see below | not reviewed by another session yet | none |
 | A group decision that stopped counting, and how severe a row was shown | Group decision stopped 2 and Row severity seen 2 | `679a30ebf`, `2f6bb5369` | Three, see below |
 | The recorded form of the review names the mark and the hold of a check | Written for this batch: "Depends on a check" brought two new words into closed lists that the train records | not reviewed by another session yet | none |
+| Half a question of a check stays on its row, and an undo that stopped is ended | Depends on a check, open points 1b | `16a4aefe4` | One: the line of a decision that waits. It says both that the answer was taken back and that the code moved |
 | Batch 3: the chat leaves out the review logs | Written for this batch | not reviewed by another session yet | none |
 
 **The proof for the test:** the report is stored a moment before the job is over. With 300 ms added between the two,
@@ -153,6 +154,8 @@ secrets search ran at `f798bbd33`. Nothing in those two crates changed since.
 container. One asks that the repository doesn't lie under `/tmp`. Two of the deletion tests fail here because of the container's rights. Four stumble over a git variable
 (`GIT_CONFIG_COUNT`) that the container sets, and pass without it.
 
+**Still running:** the tests of the last join, "Depends on a check, open points". Clippy is clean with it.
+
 **The repair in the check of one row** (`refuse_raised`): without it the new test fails.
 
 **Not run:** macOS, a release build, the reference pictures and the other click-throughs. The commits on this branch carry `[skip ci]` at their head,
@@ -160,14 +163,13 @@ so CI hasn't run for it. No model was run.
 
 ## What waits for an approval
 
-Looked at on December 30, 06:20 UTC.
+Looked at on December 30, 06:35 UTC.
 
 | Piece | State |
 |---|---|
 | Next rules drafts | 5 is **approved** (`3ceaf39a5`), and it stays out all the same: it waits for the owner, see below |
 | Undo after a lost answer | 1 was CHANGES |
 | Usable settings | 1 was CHANGES |
-| Depends on a check, open points | 1 was CHANGES (`depends-on-a-check-6.md`). The approved 2b is in this batch |
 | Messages | 2 was CHANGES |
 | App against database | 1 was CHANGES (`94d423f24`) |
 
