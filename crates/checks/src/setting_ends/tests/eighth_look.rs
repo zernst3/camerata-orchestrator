@@ -100,3 +100,119 @@ fn one_name_alone_on_a_page_has_its_line() {
     ];
     assert!(!says(&files, "examples/one/README.md:4", LISTED));
 }
+
+const DOCKER: &str = "FROM python:3.12\nCOPY . /app\nCMD python app/a.py\n";
+const STORE: &str =
+    "import os\na = os.environ['SHOP_URL'], os.environ['SHOP_KEY']\nb = os.environ['POSTGRES_PASSWORD']\n";
+
+/// The certain rows for an app that needs the password of its database, with `third` as the last line
+/// of the example, `web` in its own service and `store` as the service beside it.
+fn beside(third: &str, web: &str, store: &str) -> usize {
+    let example = format!("SHOP_URL=a\nSHOP_KEY=a\n{third}");
+    let compose = format!(
+        "services:\n  web:\n    build: .\n    environment:\n      SHOP_URL: a\n      SHOP_KEY: a\n{web}  store:\n{store}"
+    );
+    let found = compared(&[
+        ("app/a.py", STORE),
+        ("Dockerfile", DOCKER),
+        (".env.example", &example),
+        ("docker-compose.yml", &compose),
+    ]);
+    let other = found.other_names.iter().filter(|o| !o.is_held()).count();
+    other + found.missing.len()
+}
+
+#[test]
+fn a_setting_of_another_program_sets_nothing_for_the_app() {
+    for given in [
+        "      POSTGRES_PASSWORD: a\n",
+        "      - POSTGRES_PASSWORD=a\n",
+    ] {
+        let store = format!("    image: postgres:16\n    environment:\n{given}");
+        for third in ["POSTGRES_PASS=a\n", ""] {
+            assert_eq!(beside(third, "", &store), 1, "{third} {given}");
+        }
+        assert_eq!(beside("POSTGRES_PASSWORD=a\n", "", &store), 0);
+    }
+}
+
+/// The same with the setting in the image of the store.
+fn in_image(image: &str) -> usize {
+    let example = "SHOP_URL=a\nSHOP_KEY=a\nPOSTGRES_PASS=a\n";
+    let compose = "services:\n  web:\n    build: .\n    environment:\n      SHOP_URL: a\n      SHOP_KEY: a\n  store:\n    build:\n      context: .\n      dockerfile: store/Dockerfile\n";
+    let found = compared(&[
+        ("app/a.py", STORE),
+        ("Dockerfile", DOCKER),
+        ("store/Dockerfile", image),
+        (".env.example", example),
+        ("docker-compose.yml", compose),
+    ]);
+    found.other_names.iter().filter(|o| !o.is_held()).count()
+}
+
+#[test]
+fn a_setting_in_the_image_of_another_program() {
+    let env = "ENV POSTGRES_PASSWORD=a\n";
+    let copy = "COPY store/first.sql /docker-entrypoint-initdb.d/\n";
+    assert_eq!(in_image(&format!("FROM postgres:16\n{env}")), 1);
+    assert_eq!(in_image(&format!("FROM postgres:16\n{copy}{env}")), 1);
+    // It has the code of the app, or may have it.
+    assert_eq!(
+        in_image(&format!("FROM postgres:16\nCOPY . /app\n{env}")),
+        0
+    );
+    assert_eq!(in_image(&format!("FROM python:3.12\n{copy}{env}")), 0);
+    assert_eq!(in_image(&format!("FROM nginx\n{copy}{env}")), 0);
+    assert_eq!(in_image(&format!("FROM acme/tool\n{copy}{env}")), 0);
+}
+
+#[test]
+fn a_setting_that_the_app_may_get_still_holds_the_pair() {
+    let given = "    environment:\n      POSTGRES_PASSWORD: a\n";
+    let own = "      POSTGRES_PASSWORD: a\n";
+    let lent = "    image: postgres:16\n    environment: &all\n      POSTGRES_PASSWORD: a\n";
+    for third in ["POSTGRES_PASS=a\n", ""] {
+        for store in [
+            // Nobody knows what is in this one.
+            format!("    image: acme/tool\n{given}"),
+            format!("    build: .\n{given}"),
+            // A web server hands out the app, and may put the value in it.
+            format!("    image: nginx\n    volumes:\n      - ./dist:/www\n{given}"),
+            lent.to_string(),
+        ] {
+            assert_eq!(beside(third, "", &store), 0, "{third} {store}");
+        }
+        let store = format!("    image: postgres:16\n{given}");
+        assert_eq!(beside(third, own, &store), 0, "{third}");
+    }
+}
+
+/// Two programs of the app. `page` reads the key, and the compose file gives it to `api`.
+fn in_a_sister(api: &str, copies: &str) -> usize {
+    let page = "import os\na = os.environ['SHOP_URL'], os.environ['MAIL_API_KEY']\n";
+    let docker = format!("FROM python:3.12\n{copies}CMD python a.py\n");
+    let compose = "services:\n  page:\n    build: ./page\n    environment:\n      SHOP_URL: a\n  api:\n    build:\n      context: .\n      dockerfile: api/Dockerfile\n    environment:\n      SHOP_KEY: a\n      MAIL_API_KEY: a\n";
+    let found = compared(&[
+        ("page/a.py", page),
+        ("api/a.py", api),
+        (
+            "page/Dockerfile",
+            "FROM python:3.12\nCOPY . .\nCMD python a.py\n",
+        ),
+        ("api/Dockerfile", &docker),
+        (".env.example", "SHOP_URL=a\nSHOP_KEY=a\nMAIL_API_TOKEN=a\n"),
+        ("docker-compose.yml", compose),
+    ]);
+    found.other_names.iter().filter(|o| !o.is_held()).count()
+}
+
+#[test]
+fn a_setting_of_another_part_of_the_app_sets_nothing_for_this_one() {
+    let other = "import os\nb = os.environ['SHOP_KEY']\n";
+    assert_eq!(in_a_sister(other, "COPY api/ .\n"), 1);
+    // It has the code of both, or reads the key too, or nobody knows what it has.
+    assert_eq!(in_a_sister(other, "COPY . .\n"), 0);
+    let both = "import os\nb = os.environ['SHOP_KEY'], os.environ['MAIL_API_KEY']\n";
+    assert_eq!(in_a_sister(both, "COPY api/ .\n"), 0);
+    assert_eq!(in_a_sister("import shop\nshop.run()\n", "COPY api/ .\n"), 0);
+}

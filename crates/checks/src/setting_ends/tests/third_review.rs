@@ -139,16 +139,11 @@ fn a_file_that_only_hands_it_on_or_runs_something_else_leaves_it_open() {
             "services:\n  app:\n    build: .\n    environment:\n      - A_URL\n",
         ),
         ("Dockerfile", "FROM node\nARG A_URL\nENV A_URL=$A_URL\n"),
-        // Another program gets it.
-        (
-            "compose.yml",
-            "services:\n  db:\n    image: postgres\n    environment:\n      A_URL: x\n",
-        ),
+        // It may be another program that gets it.
         (
             "compose.yml",
             "services:\n  db:\n    build: ./db\n    environment:\n      A_URL: x\n",
         ),
-        ("db/Dockerfile", "FROM postgres\nENV A_URL=x\n"),
         (
             "Dockerfile",
             "FROM node AS build\nENV A_URL=x\nFROM nginx\n",
@@ -162,6 +157,22 @@ fn a_file_that_only_hands_it_on_or_runs_something_else_leaves_it_open() {
             ("a.ts", "go(process.env.A_URL!);"),
         ]);
         assert_eq!(lines(&found), maybe, "{path}: {text}");
+    }
+    // A program of somebody else gets it, and the app doesn't.
+    for (path, text) in [
+        (
+            "compose.yml",
+            "services:\n  db:\n    image: postgres\n    environment:\n      A_URL: x\n",
+        ),
+        ("db/Dockerfile", "FROM postgres\nENV A_URL=x\n"),
+    ] {
+        let found = compared(&[
+            (".env.example", "Z_URL=\n"),
+            (path, text),
+            ("a.ts", "go(process.env.A_URL!);"),
+        ]);
+        let nothing = ["left out: A_URL: nothing in the files sets it, and a host may"];
+        assert_eq!(lines(&found), nothing, "{path}: {text}");
     }
 }
 

@@ -7,10 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::deployment::{compose, docker, fly, Named, Service};
 use super::example_file::at;
 use super::form::{Ends, Kind, Near, Set, SettingName};
-use super::images::{lies_in, Images};
+use super::images::{build, lies_in, Images};
 use super::names::{is_other_order, near};
 use super::parts::plain;
-use super::programs::{is_compose, is_dockerfile, is_host, is_published, joined, plain_image};
+use super::programs::{
+    is_compose, is_dockerfile, is_host, is_of_somebody, is_published, joined, plain_image,
+};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
 use crate::extract::resolver::directory_of;
@@ -127,6 +129,12 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
         .flat_map(|(path, all)| all.iter().map(|s| (directory_of(path), s)))
         .filter_map(|(folder, s)| Some(((folder, s.name), has(folder, s)?)))
         .collect();
+    // A `Dockerfile` that begins with a database, and has no code that reads settings.
+    let is_store = |file: &str| {
+        let beside = images.beside_a_program(file);
+        beside.is_some_and(|parts| !reads_there(&parts))
+    };
+    let of_app_named = |folder, name| of_app.contains_key(&(folder, name));
     for (path, services) in &composed {
         let of_path = |s: &Service<'_>| {
             let folder = directory_of(path);
@@ -149,6 +157,20 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
             let image = service.image.map(plain_image);
             let is_of_others = service.context.is_none() && image.is_some_and(is_published);
             let folder = directory_of(path);
+            // What another service or file changes may be for the app.
+            let is_alone = !service.lends
+                && !image.is_some_and(|image| built.contains(image))
+                && !of_app_named(folder, service.name);
+            let is_of_somebody = match (service.context, service.image) {
+                (None, Some(image)) => is_of_somebody(image),
+                _ => build(folder, service).is_some_and(|(_, file)| is_store(&file)),
+            };
+            if is_of_somebody && is_alone {
+                let lines = service.given.iter();
+                let lines = lines.map(|(_, line)| at(path, line + 1));
+                let lines = lines.map(|place| (place.file, place.line));
+                ends.of_others.extend(lines);
+            }
             // What only builds the image.
             blocks.push(Block {
                 path,
@@ -183,6 +205,11 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
         let mut parts = vec![folder.to_string()];
         let (names, is_own) = if is_dockerfile(path) {
             let docker = docker(text);
+            if is_store(path) {
+                let lines = docker.named.iter().map(|(_, line)| at(path, line + 1));
+                let lines = lines.map(|place| (place.file, place.line));
+                ends.of_others.extend(lines);
+            }
             blocks.push(Block {
                 path,
                 folder: directory_of(path).to_string(),

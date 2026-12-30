@@ -130,6 +130,8 @@ pub struct Ends {
     pub not_read: Vec<NotRead>,
     /// Packages with a file that would name their settings: an example, a compose or a deploy file.
     pub described: BTreeSet<String>,
+    /// The lines that give a setting to a program of somebody else: the password of a database.
+    pub of_others: BTreeSet<(String, u32)>,
     /// Names that stand as a word in a file that may set them and that no reader knows.
     pub elsewhere: BTreeSet<SettingName>,
     /// Those of them that get a value there. A line that only hands a name on, `A: ${A}`, or lists

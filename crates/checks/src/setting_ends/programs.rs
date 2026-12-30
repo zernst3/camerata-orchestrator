@@ -160,6 +160,13 @@ pub(super) fn is_published(image: &str) -> bool {
     PUBLISHED.contains(&plain_image(image))
 }
 
+/// Whether an image is a finished program that never has a part of the app in it. A web server may
+/// hand out the pages of the app and put a value in them.
+pub(super) fn is_of_somebody(image: &str) -> bool {
+    let is_server = matches!(plain_image(image), "caddy" | "httpd" | "nginx");
+    is_published(image) && !is_server
+}
+
 /// `path` as seen from `folder`, or `None` when it lies outside or is not a plain path.
 pub(super) fn joined(folder: &str, path: &str) -> Option<String> {
     if path.starts_with('/') || path.contains(['$', '{', ':']) {

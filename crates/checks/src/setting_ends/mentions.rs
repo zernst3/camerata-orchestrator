@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::example_file::{is_env_file, is_example};
-use super::form::{Ends, Kind, SettingName};
+use super::form::{Ends, Kind, Read, SettingName};
+use super::images::lies_in;
 use super::odd_words::is_in_list;
 use super::parts::{plain, Parts};
 use super::prose::Prose;
@@ -404,6 +405,11 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
         .filter(|s| s.kind == Kind::Code)
         .map(|s| (s.place.file.as_str(), s.place.line, s.name.as_str()))
         .collect();
+    let of_others: BTreeSet<(&str, u32)> = ends
+        .of_others
+        .iter()
+        .map(|(file, line)| (file.as_str(), *line))
+        .collect();
     let own = own_variables(files);
     let fields = fields(files, ends, &wanted);
     let mut given_in: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
@@ -509,7 +515,12 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
                     _ if is_markup(path) && !before.ends_with(['$', '{']) => Does::Nothing,
                     _ => Does::Uses,
                 };
-                if sets && !is_workflow && matches!(does, Does::Sets | Does::Both) {
+                let is_foreign = || {
+                    of_others.contains(&(path.as_str(), at))
+                        || is_for_a_sister(ends, path, at, word)
+                };
+                if sets && !is_workflow && matches!(does, Does::Sets | Does::Both) && !is_foreign()
+                {
                     elsewhere.insert(word);
                     set_in.entry(word).or_insert((path, at));
                     let is_env = is_env_file(path);
@@ -566,6 +577,17 @@ pub(super) fn read(files: &[(String, String)], packages: &Packages, ends: &mut E
     let only_written = used.iter().copied().filter(|name| !asked.contains(name));
     ends.only_written = kept(only_written.collect());
     ends.used = kept(used);
+}
+
+/// Whether a line gives the setting to a program of the app that has none of the code that reads it,
+/// and reads settings of its own.
+fn is_for_a_sister(ends: &Ends, path: &str, line: u32, name: &str) -> bool {
+    let Some(parts) = ends.own_starts.get(&(path.to_string(), line)) else {
+        return false;
+    };
+    let mut reads = ends.reads.iter().filter(|r| r.name.as_str() == name);
+    let is_there = |r: &Read| parts.iter().any(|part| lies_in(&r.place.file, part));
+    !parts.is_empty() && !reads.any(is_there)
 }
 
 /// The names of which no file holds the other part. `beside` has those parts of each name.

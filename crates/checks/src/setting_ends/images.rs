@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::deployment::{docker, Service};
-use super::programs::{is_dockerfile, is_published, joined, plain_image};
+use super::programs::{is_dockerfile, is_of_somebody, is_published, joined, plain_image};
 use crate::extract::resolver::directory_of;
 
 /// Who publishes images with a language, a system or a tool that builds, and no program.
@@ -53,6 +53,8 @@ const LANGUAGES: [&str; 14] = [
 struct Image<'f> {
     /// Something else than a language may be in it.
     has_more: bool,
+    /// It is a finished program, such as a database.
+    is_of_somebody: bool,
     copies: Vec<&'f str>,
     /// The folders that compose files build it from.
     contexts: Vec<String>,
@@ -77,6 +79,7 @@ impl<'f> Images<'f> {
                 }
                 let image = Image {
                     has_more: !is_plain(docker.image),
+                    is_of_somebody: is_of_somebody(docker.image),
                     copies,
                     contexts: Vec::new(),
                 };
@@ -93,6 +96,15 @@ impl<'f> Images<'f> {
             }
         }
         Images(found)
+    }
+
+    /// What the image of a `Dockerfile` has beside a finished program of somebody else. `None` for
+    /// every other image.
+    pub(super) fn beside_a_program(&self, path: &str) -> Option<Vec<String>> {
+        let image = self.0.get(path).filter(|image| image.is_of_somebody)?;
+        let own = [directory_of(path), ""].into_iter();
+        let all = own.chain(image.contexts.iter().map(String::as_str));
+        Some(all.flat_map(|c| sources(c, &image.copies)).collect())
     }
 
     /// The files and folders that a service has the code of. `None` when that isn't sure.
@@ -126,7 +138,7 @@ impl<'f> Images<'f> {
     }
 }
 
-fn build(folder: &str, service: &Service<'_>) -> Option<(String, String)> {
+pub(super) fn build(folder: &str, service: &Service<'_>) -> Option<(String, String)> {
     let context = joined(folder, service.context?)?;
     let file = joined(&context, service.dockerfile.unwrap_or("Dockerfile"))?;
     Some((context, file))
