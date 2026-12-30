@@ -88,3 +88,61 @@ On the small apps the gain is real. The false report about an overwritten kind i
 2. **`delete data.nick; data.nick ??= "b"`** is a new false report. `??=`, `||=` and `&&=` set a field too.
 3. **A read of every message now takes a certain fault away.** `const view = getView(msg.vId)` in front of the `switch` is no handler of an unknown kind. The reason for the change is right: such a read must not hide a wrong name. But the certain report is now "for a person", with the line "a function that sees every message may handle it". A read of one field that isn't the kind, whose result is only used inside the branches, handles nothing. If the function gets only that one field and not the message, that is shown.
 4. **`handlers.get("*")?.(msg)`** right after `handlers.get(msg.type)?.(msg)`, with a listener for `*` that does real work, is "can't tell" now and agreed before. Through `emit("*", msg)` it is right.
+
+## Where it stands at the end of the watch (December 30, 12:20 UTC): `820300df5`
+
+No marker "Usable messages 4: ready" had come by 12:00 UTC, so the verdict at the top stays **CHANGES**. This is the newest state of the author's branch, built and run on all my apps. The tests of `camerata-checks` pass here, and `cargo fmt` is clean. Clippy was not repeated.
+
+| | marker 3 | `16892e8b9` | `820300df5` |
+|---|---|---|---|
+| planted | 58 | 58 | 58 |
+| reported for certain | 31 | 30 | **34** |
+| left to a person | 2 | 3 | 4 |
+| false reports, real apps and look-alikes | 0 | 0 | 0 |
+| can't tell on the 13 unchanged apps, in lines | 29 | 29 | 28 |
+
+99 further packages have no new certain report. The times moved no more than between two runs of the same program.
+
+**What the last commits brought.** Causes 1, 2, 3 and 5 of this page are repaired in small apps, and cause 4 (fields of messages through functions of the app) is there for the first time. All four new certain faults are in the newer apps, where 9 of 18 were certain and 13 are now. Every false report that I named in the look ahead is gone. A mistyped name (cause 6) is still left to a person.
+
+**The older apps did not move: 21 of 40.** They now hold 19 of the 24 faults that aren't certain. So the largest part of the way left is what "The nine older apps" says above: one open place keeps a whole connection open, and one sender hands on a whole object.
+
+### To repair
+
+1. **New false reports: a message that is made anew on the receiving side.** The fields of messages through own functions are compared as they were sent, unless something puts a field in. Only a spread and an assignment count as that. Three ways that aren't seen, each with a certain and wrong "no sender gives it":
+
+   ```js
+   all.forEach((one) => one(name, Object.assign(data, { nick })));
+   const { id, day } = data; all.forEach((one) => one(name, { id, day, nick: names[id] }));
+   const more = new Map(Object.entries(data)); more.set("nick", names[data.id]); // Object.fromEntries(more)
+   ```
+
+   On the sending side the same three are quiet. A repair that covers more than these three: what the own function hands to its listeners has to be the very value that it got. Anything else that it hands on opens the fields.
+2. **A method on a prototype that another file wraps** (`module.exports = (of) => { const old = of.prototype.create; of.prototype.create = function ... }`) is still a false report. `820300df5` repaired the two ways in the same file. When the function that makes the object is handed to anything the code doesn't follow, its methods are open.
+3. **One name of a real app has no line at all, whatever is done to it.** The first of three values is left out there (cause 3), and nothing is said. When I rename the message on one side only, nothing is said either, while the other names of the same connection are certain. A small app with the same two places has a line, and in the real one changing the bodies on both sides makes no difference. I did not find the cause. It is the one that I would look for first, because it is silent. The name of the message is also the name of a method and of an event that the page gives itself.
+4. **A wrong reason:** "A text speaks of it in ...:1", and the text is a comment for a linter with an everyday word in it. A dead end that is true is left to a person because of that.
+
+### Two apps that nobody has seen
+
+Prepared for the next round, with 8 faults and 7 look-alikes. The answers were written down before the first run.
+
+| planted | reported for certain | can't tell or left to a person | no line | false reports | can't tell, unchanged |
+|---|---|---|---|---|---|
+| 8 | 4 | 0 | 4 | 0 | 0 |
+
+The unchanged apps are quiet, and that is good. But **half of the faults have no line**, so point 2 fails here in both of its parts. Three of the four are tasks of a queue, so "13 of 13" above was too kind to that kind of message. The causes in general:
+
+- the task is no plain name at the place of the call, but the result of a function or a part of a chain, and then neither its name nor its number of values is compared;
+- a message changes its form, from a text to an object, and the other side reads another field than the one that is given.
+
+### The five points
+
+| | |
+|---|---|
+| 1. no false report | holds on real apps, not in small correct ones (1 and 2 above) |
+| 2. at least 8 of 10 for certain, none silent | **no**: 34 of 58 and 4 of 8, some without a line |
+| 3. fewer than two "can't tell" per app | **nearly**: 28 lines on 13 apps, so 2.2. With the two new ones, which have none, 1.9 on 15. One dead end on an unchanged app is left to a person now, and it is a true one |
+| 4. says what it can't read | mostly, but not where a fault has no line |
+| 5. time | holds |
+
+**In this order:** 1 and 2 above, then the silent ones (3, and tasks that are no plain name), then the open places of the older apps, then the mistyped name.

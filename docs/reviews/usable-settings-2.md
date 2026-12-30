@@ -97,3 +97,64 @@ The two new ones come from two different repairs: one name left over on each sid
 3. **Data still keeps pairs open in two other shapes.** A program library over the limit on size, under an ending of its own ("too large to read"), and a `.json` full of test data with one very long line. On one of the new apps the two faults of cause 33 are therefore still open. The start of a large file is enough to see an empty byte. For the `.json`, `may_name_something` could ask whether the text has the setting's name in it at all: a search needs no short lines.
 
 **Still without any line (3):** a renamed setting whose old name stands in the example, while the old name is also a constant in the code, or stands in a remark, a page or a test. A constant that has the name of a setting doesn't read it. For the commented lines `may_read` is asked, and it takes any of these for a reader.
+
+## Where it stands at the end of the watch (December 30, 12:20 UTC): `aa2a36f22`
+
+No marker "Usable settings 3: ready" had come by 12:00 UTC, so the verdict at the top stays **CHANGES**. This is the newest state of the author's branch, built and run on all my apps. The tests of `camerata-checks` pass here, and `cargo fmt` is clean. Clippy was not repeated, and the tests of the server neither.
+
+| | `226812d4e` (the marker) | `0e9fc5fc6` | `aa2a36f22` |
+|---|---|---|---|
+| planted | 74 | 74 | 74 |
+| reported for certain | 36 | 38 | **41** |
+| without any line | 4 | 3 | 2 |
+| false reports, real apps and look-alikes | 0 | 0 | 0 |
+
+99 further packages still have no certain report, and the "can't tell" on them are the same 35. The times moved no more than between two runs of the same program.
+
+**What the last commits brought.** All three points of the second look are repaired. Two words left over are each said by themselves, and the sentence is true. A source file with an empty byte is named again. Large data keeps nothing open. `PROXY` and `PROXIES`, a `COPY` over several lines, a program from the web in front of the app, mounted code, and `_FILE` found by `rpartition` or by a slice are right now, too. Of the correct small apps that I had named, none is reported any more.
+
+### To repair
+
+1. **New false reports: a name that stands beside a value counts as a mere label (`is_a_label`).** Often it isn't one. It is a table of settings that the code then reads, name by name. All three were "can't tell" at `0e9fc5fc6`, and now they are certain and wrong ("no file we read uses it"):
+
+   ```python
+   DEFAULTS = {"MAIL_HOSTS": users(), "MAIL_PORT": "25"}
+   conf = {k: os.environ.get(k, v) for k, v in DEFAULTS.items()}
+   for name, of in (("MAIL_HOSTS", conf.mail), ("MAIL_PORT", conf.mail)): setattr(of, name, os.environ.get(name))
+   ```
+
+   ```js
+   const spec = { "MAIL_HOSTS": words(), "MAIL_PORT": words() };
+   Object.entries(spec).map(([k, take]) => [k, take(process.env[k])]);
+   ```
+
+   The run knows of the danger: the line "the code puts the name together while it runs" stands right beside the wrong report, with the very place. **When a file asks for a setting by a name that it puts together, no key and no first value of a pair in that file is a label.** With a table that no one goes through, the rule stays as it is.
+2. **Two long names left over are certain though nothing stops.** The code reads `SHOP_MAIL_SMTP_TIMEOUT` with a default, and the compose file has an old `SHOP_MAIL_SMTP_SENDER`. With four words or more this is now reported for certain, and with three it is "can't tell". The words of the report are true, but the app works, and the two have nothing to do with each other. The number of words says nothing about that. Please ask here, too, whether the code stops without it.
+
+### Two apps that nobody has seen
+
+Prepared for the next round, with 10 faults and 7 look-alikes, and a third app that is only measured unchanged. The answers were written down before the first run.
+
+| planted | reported for certain | can't tell | no line | false reports | can't tell, three unchanged apps |
+|---|---|---|---|---|---|
+| 10 | 2 | 7 | 1 | 0 | 5 |
+
+One certain report on the unchanged code is true: that app has the mistake itself, between two of its own files. So the check finds real mistakes in real apps.
+
+**But 2 of 10 is far from 8 of 10.** The number was the same at `0e9fc5fc6`: what helped on the apps of the older rounds helped nothing here. The causes in general:
+
+- **a settings class renames its field, and the compose file keeps the old name.** Only one of the two sides is named, and nothing says that they belong together. In one app it is the code's side ("a host may set it"), in the other the file's;
+- **an hour or a day that never comes, in a call of a scheduler library** and not in a `cron` text. That has no line at all, and is the only silent one here. The hour 24 can be read off the call;
+- **another word, or a word more at the beginning or the end, in a compose file**, for a setting that has a default. It is said to be "a similar setting", or just a name that nobody uses.
+
+### The five points
+
+| | |
+|---|---|
+| 1. no false report | holds on real apps, not in small correct ones (1 above) |
+| 2. at least 8 of 10 for certain, none silent | **no**: 41 of 74 and 2 of 10, and three without a line |
+| 3. fewer than two "can't tell" per app | holds: 25 on 16 apps, and 5 on the three new ones |
+| 4. says what it can't read | holds |
+| 5. time | holds |
+
+**In this order:** 1 above, then the hour in a call, then the renamed field of a settings class, which is the largest group on every set of apps so far.
