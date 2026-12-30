@@ -85,21 +85,31 @@ fn where_more_than_one_pair_fits_nothing_is_certain() {
 #[test]
 fn a_partner_that_something_uses_is_none() {
     let example = ("config/.env.example", "API_MAIL_KEY=\n");
-    // The code reads the other one: these are two settings.
+    // The code has both, and a second file has this one too: these are two settings.
     let nothing = ["left out: MAIL_API_KEY: nothing in the files sets it, and a host may"];
-    for user in [
-        ("src/other.ts", "send(process.env.API_MAIL_KEY!);"),
-        ("jobs/mail.py", "import os\na = os.environ['API_MAIL_KEY']"),
-    ] {
-        assert_eq!(lines(&app(SEND, &[example, user])), nothing, "{user:?}");
-    }
     let both = ["not compared: MAIL_API_KEY: another place names a similar setting, and the code writes both names"];
-    for user in [
-        ("src/other.ts", "send(config.get('API_MAIL_KEY'));"),
-        ("scripts/send.sh", "curl -H \"$API_MAIL_KEY\""),
-        ("prisma/schema.prisma", "url = env(\"API_MAIL_KEY\")"),
+    // Only one file has it, and all others the one of the example.
+    let wrong =
+        ["other name: MAIL_API_KEY @ src/app.ts:1 and API_MAIL_KEY @ config/.env.example:1"];
+    let more = ("notes.txt", "MAIL_API_KEY is for the shop");
+    for (user, two) in [
+        (
+            ("src/other.ts", "send(process.env.API_MAIL_KEY!);"),
+            nothing,
+        ),
+        (
+            ("jobs/mail.py", "import os\na = os.environ['API_MAIL_KEY']"),
+            nothing,
+        ),
+        (("src/other.ts", "send(config.get('API_MAIL_KEY'));"), both),
+        (("scripts/send.sh", "curl -H \"$API_MAIL_KEY\""), both),
+        (
+            ("prisma/schema.prisma", "url = env(\"API_MAIL_KEY\")"),
+            both,
+        ),
     ] {
-        assert_eq!(lines(&app(SEND, &[example, user])), both, "{user:?}");
+        assert_eq!(lines(&app(SEND, &[example, user, more])), two, "{user:?}");
+        assert_eq!(lines(&app(SEND, &[example, user])), wrong, "{user:?}");
     }
 }
 

@@ -20,10 +20,14 @@ const KNOWN: &str = include_str!("package_settings.txt");
 /// Names that the system reads itself. None of them is another spelling of a setting of the app.
 const OF_THE_SYSTEM: &str = include_str!("system_names.txt");
 
+/// The names that the system gives their meaning.
+pub(super) fn of_the_system() -> impl Iterator<Item = &'static str> {
+    OF_THE_SYSTEM.lines().filter(|row| !row.starts_with('#'))
+}
+
 /// Whether the system, and nobody else, gives the name its meaning.
 pub(super) fn is_of_the_system(name: &str) -> bool {
-    let mut rows = OF_THE_SYSTEM.lines().filter(|row| !row.starts_with('#'));
-    rows.any(|row| row == name)
+    of_the_system().any(|row| row == name)
 }
 
 /// Whether `name` is what the table calls `row`: the same name, or one of a family such as

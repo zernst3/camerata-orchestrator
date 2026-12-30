@@ -15,6 +15,7 @@ use super::programs::{
 };
 use crate::arch_checker::RepoView;
 use crate::client_server::server::packages::Packages;
+use crate::client_server::Place;
 use crate::extract::resolver::directory_of;
 use crate::model_calls::skipped;
 
@@ -253,6 +254,7 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
     }
     let read: BTreeSet<&str> = ends.reads.iter().map(|r| r.name.as_str()).collect();
     let mut found = Vec::new();
+    ends.started = blocks.iter().map(names_of).collect();
     for block in blocks {
         let is_for_others = |name: &str| {
             // `NODE_NV` beside `NODE_ENV` in the code is a name of the app, or was meant to be.
@@ -340,6 +342,15 @@ pub(super) fn read(repo: &RepoView<'_>, packages: &Packages, ends: &mut Ends) {
         }
     }
     ends.sets.extend(found);
+}
+
+/// The settings that one program gets, whoever it is.
+fn names_of(block: &Block<'_>) -> Vec<(SettingName, Place)> {
+    let names = block.names.iter();
+    let names = names.filter_map(|(name, line)| Some((SettingName::read(name)?, *line)));
+    names
+        .map(|(name, line)| (name, at(block.path, line + 1)))
+        .collect()
 }
 
 /// The names of the project, as [`plain`] writes them: of the repository, of its packages, and of the

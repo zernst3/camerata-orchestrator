@@ -26,6 +26,16 @@ const UNUSED_AT_START: &str = "a file that starts the app names it, and no file 
 const LIKE_ONE_OF_THE_APP: &str = "a program that may not be the app gets it, and the code reads \
     a name that is like it";
 
+/// The same for a name that stands in one line of the repository.
+const ODD_AT_START: &str =
+    "a program gets it, no other line of the repo has this name, and one that \
+    is nearly the same is known";
+
+/// The same for a name that the code asks for and can do without.
+const OWN_VALUE: &str =
+    "the code has a value of its own for it, and no file names the setting, so a \
+    wrong name would show nowhere";
+
 /// The same for a name in the list of a page.
 const UNUSED_ON_PAGE: &str = "a page lists it, and no file we read uses it";
 
@@ -150,6 +160,14 @@ pub struct Ends {
     pub of_the_system: Vec<Set>,
     /// The folders of images of other programs, such as a database.
     pub stores: Vec<String>,
+    /// Names that only one file has, which reads them, each with a setting of other files that is nearly
+    /// the same.
+    pub lone: BTreeSet<(SettingName, SettingName)>,
+    /// What each program gets that a file starts or builds, whoever reads it.
+    pub started: Vec<Vec<(SettingName, Place)>>,
+    /// Those of them that stand nowhere else, and are nearly another name that the repository or an
+    /// image everybody knows has.
+    pub odd_starts: Vec<(SettingName, Place)>,
     /// What programs get that nothing shows to be the app, or another one.
     pub given: Vec<Set>,
     /// Names that stand as a word in a file that may set them and that no reader knows.
@@ -222,6 +240,7 @@ pub enum Why {
     OnlyElsewhere,
     SetElsewhere,
     SimilarName,
+    StandsOnce,
     BothWritten,
     NamesHidden,
     ListCutOff,
@@ -245,6 +264,9 @@ impl Why {
             Why::SetElsewhere => "the code or another file may set it",
             Why::SimilarName => {
                 "another place names a similar setting, and no file we read uses it"
+            }
+            Why::StandsOnce => {
+                "only this file has the name, and other files have one that is nearly the same"
             }
             Why::BothWritten => {
                 "another place names a similar setting, and the code writes both names"
@@ -415,6 +437,10 @@ pub struct Comparison {
     pub only_beside: Vec<Set>,
     /// What a program gets that may not be the app, like a name that the code reads.
     pub like_one_of_the_app: Vec<Set>,
+    /// Those of them that a file could name, because the package has one that names its settings.
+    pub with_own_value: Vec<Place>,
+    /// What a program gets under a name that stands once and is nearly another one.
+    pub odd_starts: Vec<Place>,
     pub not_read: Vec<NotRead>,
 }
 
@@ -466,13 +492,30 @@ impl Comparison {
         let like = self.like_one_of_the_app.iter();
         let like = like.filter(|s| !is_in_pair(s) && !is_said(s));
         let like = like.map(|s| (LIKE_ONE_OF_THE_APP, s.place.clone(), Vec::new()));
+        let is_said = |at: &&Place| {
+            let mut unused = self.set_and_not_used.iter();
+            let mut like = self.like_one_of_the_app.iter();
+            let mut pairs = self.other_names.iter().map(|o| &o.set_at);
+            let open = self.not_compared.iter().chain(&self.left_out);
+            let mut open = open.filter_map(|n| n.similar.as_ref());
+            unused.any(|s| s.place == **at)
+                || like.any(|s| s.place == **at)
+                || pairs.any(|o| o == *at)
+                || open.any(|s| s.place == **at)
+        };
+        let odd = self.odd_starts.iter().filter(|at| !is_said(at));
+        let odd = odd.map(|at| (ODD_AT_START, at.clone(), Vec::new()));
+        let own_value = self.with_own_value.iter();
+        let own_value = own_value.map(|at| (OWN_VALUE, at.clone(), Vec::new()));
         pairs(
             open.chain(not_read)
                 .chain(unused)
                 .chain(written)
                 .chain(made)
                 .chain(beside)
-                .chain(like),
+                .chain(like)
+                .chain(odd)
+                .chain(own_value),
         )
     }
 }

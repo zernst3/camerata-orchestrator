@@ -12,6 +12,7 @@ use super::form::{
 };
 use super::images::lies_in;
 use super::left_over::other_half;
+use super::lone_reads;
 use super::mentions::is_for_a_try;
 use super::names::{is_other_order, is_plural, near};
 use super::started::{is_of_a_tool, top};
@@ -54,6 +55,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         maybe_made: look.maybe_made(),
         only_beside: look.only_beside(),
         like_one_of_the_app: look.like_one_of_the_app(),
+        odd_starts: ends.odd_starts.iter().map(|(_, at)| at.clone()).collect(),
         ..Comparison::default()
     };
     for ((unit, name), reads) in &by_name {
@@ -61,7 +63,13 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
         match look.judge(unit, name, reads) {
             Outcome::Agree => found.agree += 1,
             Outcome::Given => found.given += 1,
-            Outcome::NotNeeded => found.not_needed += 1,
+            Outcome::NotNeeded => {
+                found.not_needed += 1;
+                let place = reads.iter().map(|r| &r.place).find(|at| !is_beside(at));
+                if ends.described.contains(*unit) {
+                    found.with_own_value.extend(place.cloned());
+                }
+            }
             Outcome::NotStated => found.not_stated += 1,
             Outcome::Other(near, set) => found.other_names.push(OtherName {
                 read: (*name).clone(),
@@ -92,6 +100,7 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
                     .filter(|_| !(near == Near::Similar && look.is_documented(name, set)))
                     // A package may read the right name, and nobody means the wrong one.
                     .filter(|_| !(is_slip_behind(near, name, &set.name) && look.is_odd(name)))
+                    .filter(|_| lone_reads::meant(ends, name) != Some(&set.name))
                     .map(|may| may.by)
                     .or_else(|| look.reads_both(name, set, reads).then_some(MayRead::Code)),
             }),
@@ -580,6 +589,11 @@ impl<'e> Look<'e> {
                 return Outcome::Not(Why::SimilarName, Some(set));
             }
         }
+        if !matches!(found, Outcome::Other(..) | Outcome::Given) {
+            if let Some((near, set)) = self.meant(unit, name, reads) {
+                return Outcome::Other(near, set);
+            }
+        }
         let is_quiet = matches!(
             found,
             Outcome::Agree | Outcome::Given | Outcome::NotNeeded | Outcome::NotStated
@@ -592,8 +606,31 @@ impl<'e> Look<'e> {
                 Outcome::Other(Near::Slip, set)
             }
             Some((set, _)) => Outcome::Not(Why::SimilarName, Some(set)),
+            None if self.is_lone(name, reads) && !matches!(found, Outcome::Given) => {
+                Outcome::Not(Why::StandsOnce, None)
+            }
             None => found,
         }
+    }
+
+    /// The name of the example that is surely meant by one that a single file of the app has.
+    fn meant(&self, unit: &str, name: &SettingName, reads: &[&Read]) -> Option<(Near, &'e Set)> {
+        let ends = self.ends;
+        let is_beside = reads.iter().all(|r| is_beside(&r.place));
+        if is_beside || !self.files_whole || ends.any_name {
+            return None;
+        }
+        let right = lone_reads::meant(ends, name)?;
+        let mut examples = self.examples_in_files();
+        let set = examples.find(|s| s.unit == unit && s.name == *right)?;
+        let near = near(name.as_str(), right.as_str());
+        Some((near.unwrap_or(Near::Spelling), set))
+    }
+
+    /// Whether one file of the app has the name, and other files have nearly the same one.
+    fn is_lone(&self, name: &SettingName, reads: &[&Read]) -> bool {
+        let mut lone = self.ends.lone.iter();
+        lone.any(|(n, _)| n == name) && !reads.iter().all(|r| is_beside(&r.place))
     }
 
     /// What the files say that set settings.

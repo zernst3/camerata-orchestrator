@@ -388,10 +388,13 @@ fn a_name_like_one_that_the_code_only_writes_is_left_to_a_person() {
         ("app/b.py", "import os\nos.system('echo $QUEUE_HOST')\n"),
     ] {
         for wrong in ["HOST_QUEUE", "QUEUE_MAIN_HOST"] {
+            // A page has the name too, so somebody may mean it.
+            let page = format!("The other one is {wrong}.\n");
+            let page = ("notes.txt", page.as_str());
             let code = format!(
                 "import os\na = os.environ.get('{wrong}', 'a')\nb = os.environ.get('QUEUE_KEY')\n"
             );
-            let said = found(&[("app/a.py", &code), more, example]);
+            let said = found(&[("app/a.py", &code), more, example, page]);
             assert!(
                 said.iter().any(|l| l.contains(BOTH)),
                 "{more:?} {wrong}: {said:#?}"
@@ -479,7 +482,11 @@ fn one_wrong_letter_in_the_code_beside_the_right_name() {
         );
         // `mode` is a word of its own, and here the code has it.
         assert_eq!(of(&format!("{}mode = a\n", read("QUEUE_MODE"))), None);
-        assert_eq!(of(&read("QUEUE_USERNAME")), None);
+        // The same words, and no other file has them parted so.
+        assert_eq!(
+            of(&read("QUEUE_USERNAME")).as_deref(),
+            Some("other name: QUEUE_USERNAME @ app/a.py:2 and QUEUE_USER_NAME @ .env.example:4")
+        );
         assert_eq!(of(&read("QUEUE_MAIN_TOKEN")), None);
         // The old name is asked for on purpose.
         let both = "import os\na = os.environ.get('QUEUE_TOKEN') or os.environ.get('QUEUE_TOKN')\n";

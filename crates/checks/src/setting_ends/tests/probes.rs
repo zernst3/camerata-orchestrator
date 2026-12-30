@@ -108,7 +108,7 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
                 [45, 36, 0, 1, 0, 0, 0, 8],
                 [9, 7, 0, 2],
                 [7, 9, 0],
-                [14, 2, 23, 3],
+                [15, 2, 23, 3],
             ),
         ),
         (
@@ -136,7 +136,7 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
         (
             include_str!("probes/third-settings.txt"),
             // E09 reads a name of Vercel, and no file shows that the app runs there.
-            expected([66, 49, 4, 9, 0, 0, 2, 2], [0; 4], [5, 1, 0], [6, 1, 6, 1]),
+            expected([66, 49, 4, 9, 0, 0, 2, 2], [0; 4], [5, 1, 0], [11, 2, 6, 1]),
         ),
         (
             include_str!("probes/third-schedules.txt"),
@@ -158,7 +158,7 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
                 [17, 9, 2, 4, 1, 1, 0, 0],
                 [13, 12, 0, 1],
                 [6, 7, 0],
-                [6, 2, 14, 2],
+                [9, 2, 15, 3],
             ),
         ),
         (
@@ -184,7 +184,7 @@ fn no_correct_app_gets_a_certain_difference_and_no_fault_passes_without_a_word()
                 [20, 7, 1, 1, 0, 0, 0, 11],
                 [2, 2, 0, 0],
                 [0; 3],
-                [7, 2, 0, 0],
+                [8, 2, 0, 0],
             ),
         ),
     ] {
