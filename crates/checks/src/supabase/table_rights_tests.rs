@@ -71,6 +71,11 @@ fn a_right_is_gone_once_it_is_taken_and_back_once_it_is_given() {
     all(
         notes,
         &[
+            // The owner is nobody from outside.
+            (
+                &format!("{{t}} {CLOSED} grant select on public.notes to postgres;"),
+                "closed",
+            ),
             ("{t}", "open"),
             (&after(""), "closed"),
             (&after("grant select on public.notes to anon;"), "read only"),

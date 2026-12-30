@@ -284,6 +284,9 @@ fn a_question_about_a_called_function_says_what_that_one_does() {
     let asked = "select exists (select 1 from invoices where id = p and owner = auth.uid())";
     assert_eq!(with(&tells(asked), used), "helper asks");
     assert_eq!(with(&tells("select true"), used), "helper is hollow");
+    // Whoever sends another name is never asked.
+    let skipped = "if p_name = 'x' and not is_owner(p_id) then raise exception 'no'; end if;";
+    assert_ne!(with(&tells(asked), skipped), "helper asks");
     let shown = "role_of() returns text language sql as $$ select auth.role() $$";
     let used = "if role_of() <> 'admin' then raise exception 'no'; end if;";
     assert_eq!(with(shown, used), "helper asks");
@@ -411,6 +414,13 @@ fn a_revoke_beside_the_migrations_is_a_question() {
     let files = |path: &'static str| files_say(&[(MIGRATION, &new), (path, TAKE)]);
     assert_eq!(files("supabase/migrations/2_b.sql"), "quiet");
     assert_eq!(files("db/rights.sql"), "another question");
+    // Nobody knows whether it ran before the function was made again or after it.
+    let again = format!(
+        "drop function if exists public.f(uuid, text);{}",
+        made(BODY)
+    );
+    let files = [("supabase/after.sql", TAKE), (MIGRATION, &*again)];
+    assert_eq!(files_say(&files), "another question");
 }
 
 #[test]
@@ -516,4 +526,45 @@ fn call_of(statement: &str) -> &str {
     let start = statement.find("verify_caller(").expect("a call");
     let end = statement[start..].find(')').expect("its end");
     &statement[start..=start + end]
+}
+
+/// Forms of the same two faults: whoever picks another branch, or whose error is caught, writes.
+#[test]
+fn a_check_on_one_way_of_several_is_a_question() {
+    let after = |text: &str| format!("begin {text} {WIPE} end;");
+    let caught = |body: &str, handler: &str| {
+        format!("begin begin {body} exception when {handler} end; {WIPE} end;")
+    };
+    let inner = format!("if p_name = 'x' then perform 1; {WIPE} elsif auth.uid() is null then raise exception 'no'; end if;");
+    let cases = [
+        (format!("begin {inner} end;"), "caller named"),
+        (after(&format!("case when p_name = 'x' then null; else {REFUSE} end case;")), "caller named"),
+        (after(&format!("case p_name when 'x' then {REFUSE} else null; end case;")), "caller named"),
+        (format!("begin case p_name when 'x' then {REFUSE} else {WIPE} end case; end;"), "caller named"),
+        (format!("begin if p_name = 'x' then {REFUSE} else {WIPE} end if; end;"), "caller named"),
+        (format!("begin if p_name = 'x' then {REFUSE} else perform 1; {WIPE} end if; end;"), "caller named"),
+        (format!("begin if p_name = 'x' or auth.uid() = p_id then perform 1; {WIPE} end if; end;"), "caller named"),
+        (format!("begin if p_name = 'x' and auth.uid() is null then raise exception 'no'; else perform 1; {WIPE} end if; end;"), "caller named"),
+        (format!("declare v text; begin v := p_name; if v = 'x' then null; elsif auth.uid() is null then raise exception 'no'; end if; {WIPE} end;"), "caller named"),
+        (format!("declare v text; w text; begin v := lower(p_name); w := v; if w = 'x' then null; elsif auth.uid() is null then raise exception 'no'; end if; {WIPE} end;"), "caller named"),
+        (format!("begin {REFUSE} exception when others then {WIPE} end;"), "caller named"),
+        (format!("begin {REFUSE} exception when others then {WIPE} return; end;"), "caller named"),
+        (caught(REFUSE, "sqlstate 'P0001' then null;"), "caller named"),
+        (caught(REFUSE, "plpgsql_error then null;"), "caller named"),
+        (caught("if auth.uid() is null then raise exception 'no'; elsif p_name = 'x' then return; end if;", "others then null;"), "caller named"),
+        // Every way goes past the check.
+        (after(&format!("case when p_name = 'x' then null; else null; end case; {REFUSE}")), "quiet"),
+        (format!("begin case when p_name = 'x' then {REFUSE} {WIPE} else null; end case; end;"), "quiet"),
+        (format!("begin case when p_name = 'x' then null; else {REFUSE} {WIPE} end case; end;"), "quiet"),
+        (format!("begin if p_name = 'x' then null; else {REFUSE} {WIPE} end if; end;"), "quiet"),
+        (format!("begin if auth.uid() = p_id then perform 1; {WIPE} end if; end;"), "quiet"),
+        (format!("begin if auth.uid() is null then raise exception 'no'; else perform 1; {WIPE} end if; end;"), "quiet"),
+        (format!("begin if p_name = 'x' and auth.uid() = p_id then perform 1; {WIPE} end if; end;"), "quiet"),
+        (format!("declare v text; begin v := 'a'; if v = 'x' then null; elsif auth.uid() is null then raise exception 'no'; end if; {WIPE} end;"), "quiet"),
+        (format!("begin {REFUSE} exception when others then {WIPE} raise; end;"), "quiet"),
+        (caught(REFUSE, "sqlstate '22012' then null;"), "quiet"),
+        (caught(REFUSE, "others then return;"), "quiet"),
+    ];
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(b, says)| (b.as_str(), *says)).collect();
+    all(write, &cases);
 }

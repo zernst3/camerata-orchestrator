@@ -30,6 +30,7 @@ pub(super) struct Flow<'a> {
     params: &'a [String],
     pieces: Vec<Range<usize>>,
     ifs: Vec<If>,
+    branched: Vec<Branched>,
     handled: Vec<Handled>,
 }
 
@@ -38,9 +39,26 @@ struct If {
     conditions: Vec<Range<usize>>,
 }
 
-/// A block whose handler goes on after an error that a `raise` in `body` made.
+/// An `if` or a `case` of which one branch runs at the most.
+struct Branched {
+    whole: Range<usize>,
+    /// Where each branch after the first condition starts.
+    cuts: Vec<usize>,
+}
+
+impl Branched {
+    fn hold_together(&self, one: usize, other: usize) -> bool {
+        let branch = |at: usize| self.cuts.iter().filter(|cut| **cut <= at).count();
+        self.whole.contains(&other) && branch(one) == branch(other)
+    }
+}
+
+/// A block whose handler catches the error that a `raise` in `body` made and raises none.
 struct Handled {
     body: Range<usize>,
+    handler: Range<usize>,
+    /// Whether the handler ends the function.
+    returns: bool,
 }
 
 /// The words that open a condition, and those that open a value.
@@ -49,7 +67,18 @@ const ASKS: &[&str] = &[
 ];
 /// The levels of a `raise` that is only a message.
 const MESSAGES: &[&str] = &["notice", "warning", "info", "log", "debug"];
+/// What a handler names that catches a plain `raise`.
+const CATCHES: &[&str] = &[
+    "others",
+    "raise_exception",
+    "plpgsql_error",
+    "insufficient_privilege",
+];
+const CAUGHT_STATES: &[&str] = &["sqlstate 'p0001'", "sqlstate 'p0000'", "sqlstate '42501'"];
 const GIVES: &[&str] = &["set", "values", "insert"];
+const ACTS: &[&str] = &[
+    "insert", "update", "delete", "truncate", "merge", "execute", "from",
+];
 const WRITES: &[&str] = &["update", "delete", "truncate", "merge"];
 
 impl<'a> Flow<'a> {
@@ -67,7 +96,8 @@ impl<'a> Flow<'a> {
             params,
             pieces,
             ifs: ifs(code),
-            handled: handled(code),
+            branched: branched(code),
+            handled: handled(text, code),
         }
     }
 
@@ -89,11 +119,11 @@ impl<'a> Flow<'a> {
                     let Some(asked) = self.asks(one, marks, &derived) else {
                         return false;
                     };
-                    if one.whole.contains(&act.start) {
-                        // What stands in a branch before the question is done without it.
-                        return act.start > asked.start;
+                    let act = self.first_word(act);
+                    if one.whole.contains(&act) {
+                        return self.is_behind(one, asked, act, marks, &derived);
                     }
-                    self.stops_before(one, asked.start, act.start)
+                    self.stops_before(one, asked.start, act)
                         && !self.is_avoided(one, asked, marks, &derived)
                 })
         };
@@ -109,19 +139,74 @@ impl<'a> Flow<'a> {
     fn stops_before(&self, one: &If, from: usize, act: usize) -> bool {
         let rest = from..one.whole.end;
         let ends = one.whole.start < act && self.returns(&rest);
-        let swallowed = self
-            .handled
-            .iter()
-            .any(|block| block.body.contains(&from) && !block.body.contains(&act));
-        ((self.raises(&rest) && !swallowed) || ends)
-            && self.around(one).all(|other| other.whole.contains(&act))
+        let raises = self.raises(&rest);
+        let swallowed = self.handled.iter().any(|block| {
+            let goes_on = !block.returns || block.handler.contains(&act);
+            block.body.contains(&from) && !block.body.contains(&act) && goes_on
+        });
+        let start = one.whole.start;
+        // With one branch that returns the error of the other is swallowed all the same.
+        (raises || ends)
+            && !(raises && swallowed)
+            && self
+                .around(one)
+                .all(|other| other.hold_together(start, act))
     }
 
-    /// Every `if` that holds `one`.
-    fn around<'f>(&'f self, one: &'f If) -> impl Iterator<Item = &'f If> {
-        self.ifs.iter().filter(|other| {
+    /// Every `if` and `case` that holds `one`.
+    fn around<'f>(&'f self, one: &'f If) -> impl Iterator<Item = &'f Branched> {
+        self.branched.iter().filter(|other| {
             other.whole.start < one.whole.start && other.whole.contains(&one.whole.start)
         })
+    }
+
+    /// Whether `act`, inside `one`, runs only after the answer to `asked`, whatever the caller
+    /// sends. What stands in a branch before the question is done without it.
+    fn is_behind(
+        &self,
+        one: &If,
+        asked: &Range<usize>,
+        act: usize,
+        marks: &[String],
+        derived: &BTreeSet<String>,
+    ) -> bool {
+        let later = self.branched.iter().any(|other| {
+            other.whole.start == one.whole.start && !other.hold_together(asked.end, act)
+        });
+        // `if p_all or buyer = auth.uid() then`, and `if p_strict and auth.uid() is null then ...
+        // else`.
+        let around = if later { "and" } else { "or" };
+        act > asked.start && !self.is_optional(asked, around, marks, derived)
+    }
+
+    /// Where the statement of `act` starts that does it, behind the `else` or `if ... then` that
+    /// stands before it.
+    fn first_word(&self, act: &Range<usize>) -> usize {
+        let acts = |code: &str| ACTS.iter().any(|w| has_word(code, w));
+        let mut start = act.start;
+        loop {
+            let code = &self.code[start..act.end];
+            let word = code.trim_start();
+            start += code.len() - word.len();
+            let end = word.find(|c: char| !c.is_ascii_alphabetic());
+            let past = match &word[..end.unwrap_or(word.len())] {
+                "else" => Some("else".len()),
+                "begin" => Some("begin".len()),
+                "loop" => Some("loop".len()),
+                "if" | "elsif" | "elseif" | "case" | "when" | "exception" => {
+                    find_marks(word, "then").next().map(|at| at + "then".len())
+                }
+                "for" | "foreach" | "while" => {
+                    find_marks(word, "loop").next().map(|at| at + "loop".len())
+                }
+                _ => None,
+            };
+            // `if exists (select ...) then null` does it in the condition.
+            let Some(past) = past.filter(|past| acts(&word[*past..])) else {
+                return start;
+            };
+            start += past;
+        }
     }
 
     /// Whether an `if` on one of `marks` stops whoever called the function: only an error does.
@@ -160,18 +245,50 @@ impl<'a> Flow<'a> {
         marks: &[String],
         derived: &BTreeSet<String>,
     ) -> bool {
+        let sent = self.sent_by_the_caller(marks);
         let goes_on = one.conditions.windows(2).any(|pair| {
             let branch = pair[0].end..pair[1].start;
+            let code = &self.code[pair[0].clone()];
             pair[0].start < asked.start
-                && self.names_a_parameter(&pair[0])
+                && sent.iter().any(|name| has_word(code, name))
                 && !(self.raises(&branch) || self.returns(&branch))
         });
-        if goes_on {
-            return true;
-        }
+        goes_on || self.is_optional(asked, "and", marks, derived)
+    }
+
+    fn is_optional(
+        &self,
+        asked: &Range<usize>,
+        around: &str,
+        marks: &[String],
+        derived: &BTreeSet<String>,
+    ) -> bool {
         let mut places = self.places(asked.clone(), marks, derived).into_iter();
         // A condition on `found` holds no such place.
-        places.len() > 0 && places.all(|at| self.has_a_way_around(at, asked, "and", marks, derived))
+        places.len() > 0
+            && places.all(|at| self.has_a_way_around(at, asked, around, marks, derived))
+    }
+
+    /// The parameters, and the variables that are set to one of them, not to what a query found by
+    /// it.
+    fn sent_by_the_caller(&self, marks: &[String]) -> BTreeSet<String> {
+        let mut found: BTreeSet<String> = self.params.iter().cloned().collect();
+        loop {
+            let known = found.len();
+            for piece in &self.pieces {
+                for (names, value) in self.assignments(piece) {
+                    let code = &self.code[value.clone()];
+                    let is_query = ["select", "into", "for"].iter().any(|w| has_word(code, w));
+                    let caller = !self.places(value, marks, &BTreeSet::new()).is_empty();
+                    if !is_query && !caller && found.iter().any(|name| has_word(code, name)) {
+                        found.extend(names);
+                    }
+                }
+            }
+            if found.len() == known {
+                return found;
+            }
+        }
     }
 
     /// Whether the caller can send a value that makes the condition at `at`, inside `range`, count
@@ -255,7 +372,7 @@ impl<'a> Flow<'a> {
             asked
                 && acts
                     .iter()
-                    .all(|act| self.stops_before(one, from, act.start))
+                    .all(|act| self.stops_before(one, from, self.first_word(act)))
         })
     }
 
@@ -291,7 +408,7 @@ impl<'a> Flow<'a> {
 
     /// Whether `call` stands where it always runs, and nothing swallows its error.
     pub(super) fn always_runs(&self, call: &str) -> bool {
-        let inside = |at: usize| self.ifs.iter().any(|one| one.whole.contains(&at));
+        let inside = |at: usize| self.branched.iter().any(|one| one.whole.contains(&at));
         !self.handles_errors()
             && !has_word(self.code, "loop")
             && find_marks(self.code, call).any(|at| !inside(at))
@@ -320,7 +437,7 @@ impl<'a> Flow<'a> {
             let next = code[at + word.len()..].split_whitespace().next();
             let place = part.start + at;
             let inner = self
-                .ifs
+                .branched
                 .iter()
                 .any(|other| other.whole.start > part.start && other.whole.contains(&place));
             !inner && !next.is_some_and(|next| but.contains(&next))
@@ -527,6 +644,10 @@ impl<'a> Flow<'a> {
         for at in find_marks(code, "case") {
             let end = find_marks(code, "end").find(|end| *end > at);
             let whole = at..end.unwrap_or(code.len());
+            if code[whole.clone()].contains(';') {
+                // A statement, and no value.
+                continue;
+            }
             let chosen = code[whole.clone()]
                 .rsplit("else")
                 .next()
@@ -563,21 +684,26 @@ fn starts_word(code: &str, at: usize, word: &str) -> bool {
         && !code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
 }
 
-/// Every `begin ... exception when ...` whose handler catches a plain `raise` and neither raises one
-/// itself nor ends the function.
-fn handled(code: &str) -> Vec<Handled> {
+/// The words of `code`, and where each starts.
+fn words(code: &str) -> Vec<(usize, &str)> {
     let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let words: Vec<(usize, &str)> = code
-        .split(|c| !in_name(c))
+    code.split(|c| !in_name(c))
         .filter(|word| !word.is_empty())
         .map(|word| (word.as_ptr() as usize - code.as_ptr() as usize, word))
-        .collect();
-    let next = |i: usize| words.get(i + 1).map_or("", |(_, word)| *word);
-    // `end if` and not `end; if`.
-    let ends_other = |i: usize, at: usize| {
-        let same = |(place, _): &&(usize, &str)| !code[at..*place].contains(';');
-        words.get(i + 1).filter(same).is_some() && matches!(next(i), "if" | "loop")
-    };
+        .collect()
+}
+
+/// The word behind the one at `i` in the same statement: `end if`, and not `end; if`.
+fn next_word<'c>(code: &str, words: &[(usize, &'c str)], i: usize) -> &'c str {
+    let next = words.get(i + 1);
+    next.filter(|(at, _)| !code[words[i].0..*at].contains(';'))
+        .map_or("", |(_, word)| *word)
+}
+
+/// Every `begin ... exception when ...` whose handler catches a plain `raise` and raises none
+/// itself. `text` holds the quoted texts too.
+fn handled(text: &str, code: &str) -> Vec<Handled> {
+    let words = words(code);
     // Where each open `begin` stands, and where its handler starts. A `case` has no place.
     let mut open: Vec<(Option<usize>, Option<usize>)> = Vec::new();
     let mut found = Vec::new();
@@ -586,30 +712,85 @@ fn handled(code: &str) -> Vec<Handled> {
         match word {
             "begin" => open.push((Some(at), None)),
             "case" if !closes => open.push((None, None)),
-            "exception" if next(i) == "when" => {
+            "exception" if next_word(code, &words, i) == "when" => {
                 if let Some(block) = open.last_mut() {
                     block.1 = Some(at);
                 }
             }
-            "end" if !ends_other(i, at) => {
+            "end" if !matches!(next_word(code, &words, i), "if" | "loop") => {
                 let Some((Some(start), Some(handler))) = open.pop() else {
                     continue;
                 };
-                let text = &code[handler..at];
-                let catches = ["others", "raise_exception", "insufficient_privilege"];
-                let has = |word: &str| find_marks(text, word).next().is_some();
-                let raises = find_marks(text, "raise").any(|at| {
-                    let level = text[at + "raise".len()..].split_whitespace().next();
+                let does = &code[handler..at];
+                let has = |word: &str| find_marks(does, word).next().is_some();
+                let raises = find_marks(does, "raise").any(|at| {
+                    let level = does[at + "raise".len()..].split_whitespace().next();
                     !level.is_some_and(|level| MESSAGES.contains(&level))
                 });
-                if catches.iter().any(|name| has(name)) && !raises && !has("return") {
-                    let body = start..handler;
-                    found.push(Handled { body });
+                let catches = CATCHES.iter().any(|name| has(name))
+                    || CAUGHT_STATES
+                        .iter()
+                        .any(|state| text[handler..at].contains(state));
+                if catches && !raises {
+                    found.push(Handled {
+                        body: start..handler,
+                        handler: handler..at,
+                        returns: has("return"),
+                    });
                 }
             }
             _ => {}
         }
     }
+    found
+}
+
+/// Every `if` and every `case`, statement or value, with its branches.
+fn branched(code: &str) -> Vec<Branched> {
+    let words = words(code);
+    // The word that opened each, and what it is. A `begin` has no branches.
+    let mut open: Vec<(&str, Branched)> = Vec::new();
+    let mut found = Vec::new();
+    for (i, &(at, word)) in words.iter().enumerate() {
+        let previous = if i > 0 { words[i - 1].1 } else { "" };
+        let closes = previous == "end" && next_word(code, &words, i - 1) == word;
+        let kind = open.last().map_or("", |(kind, _)| *kind);
+        let statement = code[at..].split(';').next().unwrap_or_default();
+        match word {
+            // `drop table if exists x` is none.
+            "if" if !closes && !has_word(statement, "then") => {}
+            "if" | "case" | "begin" if !closes => {
+                let whole = at..code.len();
+                let cuts = Vec::new();
+                open.push((word, Branched { whole, cuts }));
+            }
+            "elsif" | "elseif" | "else" | "when" => {
+                let cuts = match word {
+                    "when" => kind == "case" && !matches!(previous, "exit" | "continue"),
+                    "else" => kind == "if" || kind == "case",
+                    _ => kind == "if",
+                };
+                if let Some((_, one)) = open.last_mut().filter(|_| cuts) {
+                    one.cuts.push(at);
+                }
+            }
+            "end" => {
+                let next = next_word(code, &words, i);
+                let same = match next {
+                    "loop" => false,
+                    "if" | "case" => kind == next,
+                    _ => kind == "begin" || kind == "case",
+                };
+                if let Some((kind, mut one)) = same.then(|| open.pop()).flatten() {
+                    one.whole.end = at;
+                    found.extend((kind != "begin").then_some(one));
+                }
+            }
+            _ => {}
+        }
+    }
+    let open = open.into_iter().filter(|(kind, _)| *kind != "begin");
+    found.extend(open.map(|(_, one)| one));
     found
 }
 
