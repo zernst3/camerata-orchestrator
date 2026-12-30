@@ -270,11 +270,42 @@ impl<'t> Walk<'t> {
                         let given = Arguments::of(file, call).plain;
                         let key = given.first().and_then(|key| file.plain_text(*key));
                         gone.push((key, *place));
+                    } else if let Some(call) =
+                        outer.filter(|call| key == "setdefault" && call.kind() == "call")
+                    {
+                        let given = Arguments::of(file, call).plain;
+                        match given.first().and_then(|key| file.plain_text(*key)) {
+                            Some(_) if self.runs(at, *place, name) == Runs::After => {}
+                            Some(key) => {
+                                set.push((key.clone(), *place));
+                                fields.all.entry(key).or_insert(Shape::Unknown);
+                            }
+                            None => fields.open = true,
+                        }
                     } else if !matches!(key, "get" | "items" | "keys" | "values" | "copy") {
                         fields.open = true;
                     }
                 }
+                // `data = {"at": now(), **data}` for the `**data` of a function
+                "assignment"
+                    if made.kind() == "function_definition"
+                        && up.child_by_field_name("left") == Some(*place) =>
+                {
+                    let right = up.child_by_field_name("right");
+                    match right.and_then(|right| self.made_anew(at, right, of)) {
+                        _ if self.runs(at, *place, name) == Runs::After => {}
+                        Some(more) => {
+                            let more = more.into_iter().map(|key| (key, Shape::Unknown));
+                            fields.all.extend(more);
+                        }
+                        None => {
+                            fields.all.clear();
+                            fields.open = true;
+                        }
+                    }
+                }
                 // `data |= {"at": now()}`
+                "augmented_assignment" if self.runs(at, *place, name) == Runs::After => {}
                 "augmented_assignment" => match self.put_in_by(at, up) {
                     Some(more) => {
                         let more = more.into_iter().map(|key| (key, Shape::Unknown));
@@ -405,6 +436,40 @@ impl<'t> Walk<'t> {
             }
         }
         (!given.is_open).then_some(found)
+    }
+
+    /// The keys that `{"at": now(), **data}` and `dict(data, at=now())` have beside those of
+    /// `data`. `None` for anything else.
+    fn made_anew(&self, at: usize, node: Node<'t>, data: &str) -> Option<Vec<String>> {
+        let file = &self.files[at];
+        let mut found = Vec::new();
+        let mut has_data = false;
+        match node.kind() {
+            "dictionary" => {
+                for part in named_children(node) {
+                    match part.kind() {
+                        "pair" => {
+                            found.push(file.plain_text(part.child_by_field_name("key")?)?);
+                        }
+                        "comment" => {}
+                        _ => {
+                            let of = named_children(part);
+                            (file.text(*of.first()?) == data).then_some(())?;
+                            has_data = true;
+                        }
+                    }
+                }
+            }
+            "call" => {
+                let called = file.text(node.child_by_field_name("function")?);
+                let given = Arguments::of(file, node);
+                (called == "dict" && !given.is_open).then_some(())?;
+                has_data = matches!(given.plain.as_slice(), [one] if file.text(*one) == data);
+                found.extend(given.named.iter().map(|(name, _)| name.to_string()));
+            }
+            _ => {}
+        }
+        has_data.then_some(found)
     }
 
     /// What `data["order"] = {...}` gives, when it stands beside the line that made `data`, so

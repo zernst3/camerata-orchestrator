@@ -635,10 +635,11 @@ fn set_later(
         let (Some(key), Some(value)) = (key, change.value) else {
             continue;
         };
-        if change.when == Runs::After {
+        let is_known = names.iter().any(|(of, _)| of.is_some_and(|of| of == *key));
+        if change.when == Runs::After || change.is_filled && is_known {
             continue;
         }
-        if change.when == Runs::Always {
+        if change.when == Runs::Always && !change.is_filled {
             names.retain(|(of, _)| of.is_some_and(|of| of != *key));
         }
         let more = code.names(value).into_iter();

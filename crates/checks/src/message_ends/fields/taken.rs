@@ -171,6 +171,8 @@ pub(super) enum Way {
     Named(String),
     /// The name of the message isn't in the table that is asked.
     Rest,
+    /// Always: `handlers.get("*")(message)`.
+    Every,
     NotKnown,
 }
 

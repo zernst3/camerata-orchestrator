@@ -153,3 +153,139 @@ fn a_receiver_of_something_else() {
     assert_eq!(count("store(p);"), 0);
     assert_eq!(count("draw(p.room.toFixed());"), 0);
 }
+
+const LIVE: &str = "const ws = new WebSocket(`ws://${location.host}/live`);\nws.onmessage = (e) => {\n  const m = JSON.parse(e.data);\n  if (m.type === \"paid\") pay(m.id.trim(), m.nick.trim());\n  if (m.type === \"left\") leave(m.id.trim());\n};\n";
+
+/// `send(self, kind, **data)` that adds a field before it sends the message.
+#[test]
+fn everything_a_caller_names_is_changed() {
+    let count = |change: &str| {
+        let server = format!("from fastapi import FastAPI, WebSocket\napp = FastAPI()\nclass Line:\n    def __init__(self, ws: WebSocket):\n        self.ws = ws\n    async def send(self, kind, **data):\n        {change}\n        await self.ws.send_json({{\"type\": kind, **data}})\n@app.websocket(\"/live\")\nasync def live(ws: WebSocket):\n    await ws.accept()\n    line = Line(ws)\n    await line.send(\"paid\", id=\"a\")\n    await line.send(\"left\", id=\"a\")\n");
+        let seen = repo(&[("server/live.py", &server), ("web/live.js", LIVE)]);
+        (
+            seen.found.differences.len(),
+            lines(&seen).concat().contains("Can't tell"),
+        )
+    };
+    for change in [
+        "data.setdefault(\"nick\", \"-\")",
+        "data[\"nick\"] = \"-\"",
+        "data.update(nick=\"-\")",
+        "data |= {\"nick\": \"-\"}",
+        "data = {\"nick\": \"-\", **data}",
+        "data = dict(data, nick=\"-\")",
+    ] {
+        assert_eq!(count(change), (0, false), "{change}");
+    }
+    for change in [
+        "pass",
+        "data[\"nack\"] = \"-\"",
+        "data = {\"nack\": \"-\", **data}",
+    ] {
+        assert_eq!(count(change), (1, false), "{change}");
+    }
+    for change in ["fill(data)", "data = fill(data)", "data[name()] = \"-\""] {
+        assert_eq!(count(change), (0, true), "{change}");
+    }
+}
+
+/// `data.nick ??= "b"` gives a field too.
+#[test]
+fn a_field_that_is_filled() {
+    let count = |change: &str| {
+        let server = format!("import {{ WebSocketServer }} from \"ws\";\nconst wss = new WebSocketServer({{ port: 1 }});\nwss.on(\"connection\", (ws) => {{\n  ws.send(JSON.stringify({{ type: \"left\", id: \"a\" }}));\n  const d = {{ type: \"paid\", id: \"a\", nick: \"b\" }};\n  {change}\n  ws.send(JSON.stringify(d));\n}});\n");
+        let seen = repo(&[("server/live.js", &server), ("web/live.js", LIVE)]);
+        (
+            seen.found.differences.len(),
+            lines(&seen).concat().contains("Can't tell"),
+        )
+    };
+    assert_eq!(count("delete d.nick;"), (1, false));
+    assert_eq!(count("delete d.nick; d.nick ??= \"b\";"), (0, false));
+    assert_eq!(count("delete d.nick; d[\"nick\"] ||= \"b\";"), (0, false));
+    // It has a name already.
+    assert_eq!(count("d.type ||= \"other\";"), (0, false));
+    assert_eq!(count("d.type += \".late\";"), (0, true));
+}
+
+const TWO: &str = "import { WebSocketServer } from \"ws\";\nconst wss = new WebSocketServer({ port: 1 });\nwss.on(\"connection\", (ws) => {\n  ws.send(JSON.stringify({ type: \"paid\", id: \"a\", view: 1 }));\n  ws.send(JSON.stringify({ type: \"KIND\", id: \"a\", view: 1 }));\n});\n";
+
+/// `const view = getView(m.view)` in front of the `switch` handles no unknown message.
+#[test]
+fn what_only_the_branches_use() {
+    let count = |ahead: &str, kind: &str| {
+        let page = format!("const ws = new WebSocket(`ws://${{location.host}}/live`);\nws.onmessage = (e) => {{\n  const m = JSON.parse(e.data);\n  {ahead}\n  switch (m.type) {{\n    case \"paid\": pay(view, m.id); break;\n    case \"left\": leave(view, m.id); break;\n  }}\n}};\n");
+        let server = TWO.replace("KIND", kind);
+        let seen = repo(&[("server/live.js", &server), ("web/live.js", &page)]);
+        seen.found.differences.len()
+    };
+    for ahead in [
+        "const view = getView(m.view);",
+        "const view = views[m.view]; if (!view) return;",
+    ] {
+        assert_eq!(count(ahead, "gone"), 2, "{ahead}");
+        assert_eq!(count(ahead, "left"), 0, "{ahead}");
+    }
+    // It may be all that is done with `gone`.
+    for ahead in [
+        "show(m.view);",
+        "const view = getView(m.view); view.touch();",
+        "const view = getView(m.view); remember(m);",
+    ] {
+        assert_eq!(count(ahead, "gone"), 1, "{ahead}");
+    }
+}
+
+#[test]
+fn what_only_the_branches_use_in_python() {
+    let count = |ahead: &str, kind: &str| {
+        let server = format!("from fastapi import FastAPI, WebSocket\napp = FastAPI()\n@app.websocket(\"/live\")\nasync def live(ws: WebSocket):\n    m = await ws.receive_json()\n    {ahead}\n    if m[\"type\"] == \"paid\":\n        pay(view, m[\"id\"])\n    elif m[\"type\"] == \"left\":\n        leave(view, m[\"id\"])\n");
+        let page = format!("const ws = new WebSocket(`ws://${{location.host}}/live`);\nexport const a = () => ws.send(JSON.stringify({{ type: \"paid\", id: \"a\", view: 1 }}));\nexport const b = () => ws.send(JSON.stringify({{ type: \"{kind}\", id: \"a\", view: 1 }}));\n");
+        let seen = repo(&[("server/live.py", &server), ("web/live.js", &page)]);
+        seen.found.differences.len()
+    };
+    assert_eq!(count("view = get_view(m[\"view\"])", "gone"), 2);
+    assert_eq!(count("view = get_view(m[\"view\"])", "left"), 0);
+    assert_eq!(
+        count("view = get_view(m[\"view\"]); view.touch()", "gone"),
+        1
+    );
+    assert_eq!(count("show(m[\"view\"])", "gone"), 1);
+}
+
+/// `handlers.get("*")?.(m)` beside `handlers.get(m.type)?.(m)`
+#[test]
+fn a_listener_for_all() {
+    let count = |all: &str| {
+        let page = format!("const on = new Map();\non.set(\"paid\", (m) => pay(m.id));\non.set(\"left\", (m) => leave(m.id));\n{all}\nconst ws = new WebSocket(`ws://${{location.host}}/live`);\nws.onmessage = (e) => {{ const m = JSON.parse(e.data); on.get(m.type)?.(m); on.get(\"*\")?.(m); }};\n");
+        let sends = "view: 1 }));\n  ws.send(JSON.stringify({ type: \"gone\", id: \"a\" }));\n});";
+        let server = TWO
+            .replace("KIND", "left")
+            .replace("view: 1 }));\n});\n", sends);
+        let seen = repo(&[("server/live.js", &server), ("web/live.js", &page)]);
+        (
+            seen.found.differences.len(),
+            lines(&seen).concat().contains("Can't tell"),
+        )
+    };
+    assert_eq!(
+        count("on.set(\"*\", (m) => show(m.id.trim()));"),
+        (0, false)
+    );
+    assert_eq!(count(""), (1, false));
+}
+
+/// The branches of one file, and what they use in another.
+#[test]
+fn a_name_that_two_files_tell_apart() {
+    let long = "export const nothing = 1;\n".repeat(60);
+    let first = format!("{long}import {{ more }} from \"./more\";\nconst ws = new WebSocket(`ws://${{location.host}}/live`);\nws.onmessage = (e) => {{\n  const m = JSON.parse(e.data);\n  const view = getView(m.view);\n  if (m.type === \"paid\") pay(view, m.id);\n  more(m);\n}};\n");
+    let more = "export function more(m) { if (m.type === \"left\") leave(m.id); }\n";
+    let server = TWO.replace("KIND", "left");
+    let seen = repo(&[
+        ("server/live.js", &server),
+        ("web/live.js", &first),
+        ("web/more.js", more),
+    ]);
+    assert_eq!(seen.found.differences.len(), 0, "{:#?}", lines(&seen));
+}

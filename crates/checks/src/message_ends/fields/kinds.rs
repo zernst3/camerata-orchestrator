@@ -524,12 +524,15 @@ impl Look<'_, '_, '_> {
         // No name is empty.
         const NO_NAME: &str = "";
         let is_name = |path: &Path| is_at(path, key);
+        let prepared = self.prepared(key);
         let reads = self.raw.iter().filter(|(read, _)| {
             let is_name = is_on_the_way(&read.path, key);
-            read.need != Need::Asked && !read.path.fields.is_empty() && !is_name
+            let is_one = !read.path.fields.is_empty() && !prepared.contains(&read.path);
+            read.need != Need::Asked && is_one && !is_name
         });
         let reads = reads.map(|(read, depends_on)| (&read.path, depends_on));
-        let went = self.went.iter().filter(|(path, _)| !is_name(path));
+        let went = self.went.iter();
+        let went = went.filter(|(path, _)| !is_name(path) && !prepared.contains(path));
         let went = went.map(|(path, depends_on)| (path, depends_on));
         let all = reads
             .chain(went)
@@ -538,7 +541,8 @@ impl Look<'_, '_, '_> {
                 let left = self.left_of(depends_on, key, NO_NAME)?;
                 // `last = message.id` for all of them may be all that is done with this one, or
                 // something beside it.
-                let is_part = !path.fields.is_empty() && !key.is_empty();
+                let takes_all = depends_on.iter().any(|c| c.way == Way::Every);
+                let is_part = !path.fields.is_empty() && !key.is_empty() && !takes_all;
                 Some(
                     match is_part || left.iter().any(|c| self.is_of_message(c)) {
                         true => Others::NotKnown,
@@ -607,6 +611,7 @@ impl Look<'_, '_, '_> {
     fn is_met(&self, condition: &Condition, key: &str, name: &str) -> Option<bool> {
         let on = condition.on?;
         match &condition.way {
+            Way::Every => Some(true),
             Way::NotKnown | Way::Tried => None,
             Way::True => self.holds(on, key, name),
             Way::False => self.holds(on, key, name).map(|holds| !holds),

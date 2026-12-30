@@ -199,7 +199,8 @@ impl<'t> Walk<'t> {
                 fields.all.insert(name.to_string(), shape);
             }
         }
-        Some(Shape::Fields(fields))
+        // `data.setdefault("at", now())` before it is sent
+        Some(Shape::Fields(self.changed(at, node, function, fields)))
     }
 
     /// The function whose `**data` this name is, and its parameters.

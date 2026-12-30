@@ -62,8 +62,10 @@ impl<'c, 'p, 's> Look<'c, 'p, 's> {
                 }
             }
             if let Some(fixed) = fixed.get(asked) {
+                // Beside a table that is asked for the name it is the one for all others.
+                let when = rest.clone().or(Some((*asked, Way::Every)));
                 for (_, _, function) in all.iter().filter(|(_, name, _)| name == fixed) {
-                    self.into(*function, rest.clone(), call, index, from);
+                    self.into(*function, when.clone(), call, index, from);
                 }
                 if !complete {
                     self.goes_on(from);

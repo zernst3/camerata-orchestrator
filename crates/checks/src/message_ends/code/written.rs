@@ -22,6 +22,8 @@ pub(in crate::message_ends) struct Change {
     /// What it gets. `None` when it is taken out.
     pub(in crate::message_ends) value: Option<At>,
     pub(in crate::message_ends) when: Runs,
+    /// `data.type ||= "paid"`: only when there was none.
+    pub(in crate::message_ends) is_filled: bool,
     /// The name of the object in it, and the key behind it.
     place: [At; 2],
 }
@@ -54,11 +56,14 @@ impl Code<'_, '_> {
         for place in places.iter().copied().filter(|place| *place != node) {
             let up = tree.parent(place);
             let over = tree.parent(up);
+            let sign = tree.child(over, "operator").map_or("", |o| tree.text(o));
+            let is_filled = matches!(sign, "??=" | "||=");
             let mut add = |key: Option<String>, value: Option<At>| {
                 found.push(Change {
                     key,
                     value,
                     when: runs(module, places, place, node),
+                    is_filled,
                     place: [here(place), here(up)],
                 });
             };
@@ -74,11 +79,21 @@ impl Code<'_, '_> {
                             key.map(|key| plain_key(tree.text(key)).to_string())
                         }
                     };
-                    let is_set = tree.is(over, "assignment_expression")
-                        && tree.child(over, "left") == Some(up);
+                    let sets = ["assignment_expression", "augmented_assignment_expression"];
+                    let is_set =
+                        sets.contains(&tree.kind(over)) && tree.child(over, "left") == Some(up);
                     let is_gone =
                         tree.is(over, "unary_expression") && tree.text(over).starts_with("delete");
-                    if let Some(value) = tree.child(over, "right").filter(|_| is_set) {
+                    // `data.type += ".done"`: no part of the line is the value.
+                    let is_changed = tree.is(over, "augmented_assignment_expression")
+                        && !is_filled
+                        && sign != "&&=";
+                    let value = if is_changed {
+                        Some(over)
+                    } else {
+                        tree.child(over, "right")
+                    };
+                    if let Some(value) = value.filter(|_| is_set) {
                         let is_nothing = tree.text(value) == "undefined";
                         add(key, (!is_nothing).then(|| here(value)));
                     } else if is_gone {

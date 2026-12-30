@@ -162,7 +162,7 @@ impl<'t> Walk<'t> {
     }
 
     /// The part of the message that an expression stands for.
-    fn path_of(&self, told: &Told<'t>, (at, node): In<'t>) -> Option<Path> {
+    pub(super) fn path_of(&self, told: &Told<'t>, (at, node): In<'t>) -> Option<Path> {
         if told.start == Some((at, node)) {
             return Some(Path::of(0));
         }
@@ -212,11 +212,11 @@ impl<'t> Walk<'t> {
     }
 
     /// The one field that an expression stands for.
-    fn key_at(&self, told: &Told<'t>, node: In<'t>) -> Option<String> {
+    pub(super) fn key_at(&self, told: &Told<'t>, node: In<'t>) -> Option<String> {
         key_of(&self.path_of(told, node)?)
     }
 
-    fn files_of(told: &Told<'t>) -> BTreeSet<usize> {
+    pub(super) fn files_of(told: &Told<'t>) -> BTreeSet<usize> {
         let named = told.names.keys().map(|(at, ..)| *at);
         named.chain(told.start.map(|(at, _)| at)).collect()
     }
@@ -540,6 +540,10 @@ impl<'t> Walk<'t> {
     /// What is done with a name that the receiver doesn't mention.
     fn others(&mut self, told: &Told<'t>, key: &str) -> Others {
         let is_name = |path: &Path| is_at(path, key);
+        let prepared = match key.is_empty() {
+            true => HashSet::new(),
+            false => self.prepared(told, key),
+        };
         let mut found = Others::Nothing;
         // That a class of the message has a field does nothing with it.
         let made: Vec<Place> = told
@@ -553,7 +557,8 @@ impl<'t> Walk<'t> {
         let reads = reads.filter(|(read, _)| !made.contains(&read.place));
         let reads = reads.filter(|(read, _)| {
             let is_name = is_on_the_way(&read.path, key);
-            read.need != Need::Asked && !read.path.fields.is_empty() && !is_name
+            let is_one = !read.path.fields.is_empty() && !prepared.contains(&read.path);
+            read.need != Need::Asked && is_one && !is_name
         });
         let reads = reads.map(|(_, depends_on)| (false, true, depends_on));
         if told.went.iter().any(|w| self.takes_the_rest(told, w, key)) {
@@ -561,6 +566,7 @@ impl<'t> Walk<'t> {
         }
         let went = told.went.iter();
         let went = went.filter(|went| self.of_table(told, went.to).is_none());
+        let went = went.filter(|went| !prepared.contains(&went.path));
         let went: Vec<_> = went
             .map(|went| {
                 let is_part = !went.path.fields.is_empty();
@@ -939,7 +945,7 @@ fn is_no_text(node: Node<'_>) -> bool {
 }
 
 /// The names of `case "paid" | "sent":`. Empty for one that takes everything.
-fn names_of_case(case: Node<'_>) -> Vec<Node<'_>> {
+pub(super) fn names_of_case(case: Node<'_>) -> Vec<Node<'_>> {
     let body = case.child_by_field_name("consequence");
     let guard = case.child_by_field_name("guard");
     let patterns = named_children(case).into_iter();
