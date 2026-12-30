@@ -331,6 +331,55 @@ Time on the largest practice app (511,000 lines): settings 2.4 to 2.6 seconds, b
 before none, because it had no schedule that was read. For 100,000 lines that is about half a second and
 a tenth of one.
 
+### Usable, round one: what the looks of the review showed
+
+The review looked at the work six times before the first marker and named 26 causes. All are worked on. Then two
+more groups of published packages were met, 215 and 230 apps, so there are 1,502 now. No certain row on any of them is false as far as
+the author can judge, who read the code behind each one.
+
+| Changes now, one draw for each | Changes | Certain | For a person | Can't tell or a note | No word |
+|---|---|---|---|---|---|
+| A name in an example file, four groups | 872 | 710 (81 of 100) | 27 | 127 | 8 |
+| A name in a compose file, a Dockerfile or a README, four groups | 1,120 | 861 (77 of 100) | 23 | 170 | 66 |
+| A name changed only in the code, two groups | 296 | 105 (35 of 100) | 29 | 135 | 27 |
+
+At the first look at the last group, 230 apps, it was 83, 79 and 24 of 100. "Can't tell" stands at 0.24 to 0.58 for each
+unchanged app, by group, and the middle app has none.
+
+**The last row is the weak one.** The change leaves the old name in every other place, and there it often still
+counts: another program of the repository reads it, a compose file hands it on, a list of names is read
+in a loop. Many of the 27 without a word are of that kind and are no faults of the app. With one wrong letter it is 45 of
+69 on the last group. A whole other word (`SHOP_ID` for `SHOP_ADDRESS`) is nearly never certain, because two real settings
+may have such names.
+
+What changed, by the numbers of the review:
+
+- **Files that load only when they are wanted (1, 21, 22, 26).** An import inside a function, a branch, `a && require(..)`,
+  both arms of `?:`, and a file that nothing names as a start: a setting that only such a file needs is "can't tell".
+- **One of two is enough (2)**, and a schema whose value comes from another name.
+- **A large file of data (4)** no longer keeps the whole repository open.
+- **Compose files, Dockerfiles, a README with one name, app manifests and cron files are ends (5 to 9)**, also with a finished
+  image or a second program beside. Point 4 of the bar: the counts name them, and a file that can't be read has its line.
+- **Reasons that are true (11, 15, 17).** The line names the kind of file, and what may set the name. A doubt about a schedule
+  names the schedule and what holds it back.
+- **An address in a schedule (10, 15)** that is wrong under every base path is certain, also when the app has a home page.
+- **Packages of the app's own family (12)** hold no name.
+- **A name changed only in the code (14, 16, 23).** One wrong letter is certain when the odd word stands nowhere else. Words in
+  another order, or two words glued, are certain when the name stands nowhere else and nothing may ask for the
+  right one. Two names that are both read are for a person. A word of one to three letters is never a mistake.
+- **Another word where the app is started or on its page (18)** is certain when the example has the right name and the order differs, or
+  a word is missing or too many. Two words more on a page are no proof.
+- **Settings of other tools (21, 24)** are known by their first word, but not when the code reads a name one letter away.
+- **`%NAME%` in a batch file (25)** only asks.
+- **A workflow that a scheduled one calls** has to be there, and what it starts is looked at as well.
+
+Some older tests of the author said otherwise and were changed, because these findings overruled them: a file that nobody
+loads was certain, and a test that only gives a name kept a pair apart.
+
+Time for apps of about 110,000 lines: settings 0.3 to 0.5 seconds (0.2 at the start, when Python and the files that start an
+app were not read), schedules up to 0.1. The largest practice app, with 4.3 million lines: 2.0 and 0.6 seconds. The
+slowest, with 1.4 million: 7.4 and 1.0.
+
 ### For the owner
 
 1. Settings reach 75 to 85 of 100 on random changes, by group. What is left are mostly names where two real settings are
@@ -338,7 +387,11 @@ a tenth of one.
    missing word for certain also when another file gives the right name a value: about 3 more
    of 100, but then a correct app that sets the right name itself and still has an old
    name in its example gets a false row. The first review had such an app. The author chose A.
-2. The apps are published packages. Practice on full checkouts needs access to a few public repositories
+2. A name changed only in the code reaches 35 of 100. **A:** as now, "can't tell" while the old name stands in the code in a way
+   that may use it. **B:** certain whenever no line that we know reads the old name. Tried on the same draws: 48 of 100, and 29 new certain rows on
+   the 1,502 unchanged apps. Most are false, such as settings of one family where the example names only some of
+   them. The author chose A, because it hides nothing: these places still have a line.
+3. The apps are published packages. Practice on full checkouts needs access to a few public repositories
    for the session.
 
 The four planted faults for settings that are not certain: one is needed in code beside a program that
