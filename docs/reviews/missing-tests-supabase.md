@@ -179,9 +179,9 @@ and told the client the wrong thing. Whole functions could be emptied without a 
   text further down ends it: what stands between is not read. PostgreSQL refuses such a file, so the rows about Supabase
   are safe. The readers for other databases use the same splitter, and it does not know which database a file is for.
 
-## The two failed runs of CI
+## The three failed runs of CI
 
-Each failed on one test of more than 23,000, and neither has to do with the rows about Supabase. Both tests are repaired.
+Each failed on one test of more than 23,000, and none has to do with the rows about Supabase. The tests are repaired.
 
 - **`329c6da6e`: `live_semgrep_leaves_nothing_out_without_a_word`.** A check of Semgrep has 30 seconds for a file, and the runner
   was slow. Most of the time went into parsing the padding of a test file, 60,000 one-line comments. It is one comment of
@@ -190,7 +190,17 @@ Each failed on one test of more than 23,000, and neither has to do with the rows
 - **`22bd8e754`: `the_report_and_the_prompts_are_those_of_the_old_order`.** It resumed an inspection as soon as its report was
   saved. The job ends a moment later, and until then the app rightly refuses a second start. The test waits for the end of
   the job now, and so does a second test that did the same. With two more seconds in that gap the old test failed with the
-  message of CI, and both pass now. **The same test is on `feat/audit-report-export`**, so other branches can meet it.
+  message of CI, and both pass now.
+- **`d1c5290ef`: the same test, for another reason.** It presses Stop just before a call to the reviewer and expects the two orders
+  of the tools to stop at the same place. The app looks for a press every 200 ms (`CANCEL_POLL`), so chance decided whether that
+  call was still sent. With an interval near zero the old test failed with the message of CI: 3 calls in one order, 4 in the
+  other. It waits until the run knows of the stop now, and gives 3 and 3 at 200 ms and at 2 seconds. The 113 other tests about a
+  stop pass at both ends.
+
+**This test is on `feat/audit-report-export` too**, with both faults, so other branches can meet them.
+
+**For the owner:** after a press on Stop the app can still start a call that costs money, for up to 200 ms. That is how it is
+written down, so I left it.
 
 "Supply chain" is red on several other branches because of three new advisories about `zbus` and `zvariant`
 (RUSTSEC-2026-0724, -0740, -0741). This branch's runs skip that check. Whoever lands it will meet it.
